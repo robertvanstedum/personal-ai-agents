@@ -235,6 +235,7 @@ BACKEND_IMPORT_EXPECTED = {
     "core/memory_shelf/report.py": ("core.jobs",),
     "scripts/jobs/watchdog.py": ("core.jobs",),
     "scripts/jobs/exporter.py": ("core.jobs",),               # WS3 trap exporter: reads job health, runs on the hosts
+    "scripts/jobs/coverage_audit.py": ("core.jobs",),         # WS3 offline registry coverage audit (saved inputs only)
     # FF-19 (#537): the daily health check and the cross-host pull read job status only; host tools, not a release image.
     "scripts/jobs/daily_health.py": ("core.jobs",),
     "scripts/jobs/pull_health.py": ("core.jobs",),

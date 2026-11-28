@@ -154,5 +154,22 @@
     "unverified",
     "verified",
     "violated"
+  ],
+  "coverage_sources": [
+    "cron",
+    "systemd",
+    "launchd",
+    "compose",
+    "docker"
+  ],
+  "coverage_results": [
+    "registered_observed",
+    "observed_unregistered",
+    "identity_unresolved",
+    "registered_not_observed",
+    "retired_observed",
+    "retired_not_observed",
+    "observation_unknown",
+    "out_of_scope"
   ]
 }
