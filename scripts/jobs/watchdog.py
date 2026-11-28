@@ -112,9 +112,17 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
         prior = state.get(job.id)
         if verdict.state == "red":
             mark = {"condition": verdict.code, "key": verdict.key}
+            evidence = health.evidence_at(verdict.code, doc)
+            # The incident's evidence watermark only moves forward, and is updated before any "already told" exit, so
+            # a newer failure raises it and a replayed older record can never lower it (Codex integration recheck v0.3).
+            watermark = _later((prior or {}).get("since"), evidence)
             if prior and {k: prior.get(k) for k in mark} == mark:
+                prior["since"] = watermark
                 continue                                                        # already told
-            mark["since"] = health.evidence_at(verdict.code, doc)              # the incident's own evidence time
+            if prior and prior.get("condition") == verdict.code and _not_after(evidence, prior.get("since")):
+                prior["since"] = watermark                                      # a replayed older record: no new alert
+                continue
+            mark["since"] = watermark
             if verdict.code == "failed" and doc and doc.get("alert") == "sent":
                 state[job.id] = mark                                            # the wrapper already told Robert
                 continue
@@ -132,6 +140,21 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
             else:
                 delivered = False
     return codes, delivered
+
+
+def _later(a, b):
+    """The later of two ISO times (either may be missing), as text."""
+    ta, tb = status.parse_time(a), status.parse_time(b)
+    if ta is None:
+        return b if tb is not None else a
+    if tb is None:
+        return a
+    return a if ta >= tb else b
+
+
+def _not_after(a, b) -> bool:
+    ta, tb = status.parse_time(a), status.parse_time(b)
+    return ta is not None and tb is not None and ta <= tb
 
 
 def _recovered(doc: dict | None, prior: dict) -> bool:

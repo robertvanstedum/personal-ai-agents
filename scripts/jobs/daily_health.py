@@ -22,8 +22,8 @@ than 24 h; ``core.jobs.health.severity``). Kept in ``health-daily-state.json`` i
 * a told condition is announced as recovered only on affirmative evidence: its host's report is fresh (not stale, not
   dated in the future) **and** lists the same job green (``ok``) with a last success *strictly newer than the incident's
   evidence time* (``evidence_at``: a failed run's finish, a stuck run's start, a missed job's last success). A retry
-  still running beside an older success, or a completion replayed from before the failure, is not a recovery. A job observed yellow ``late``/``warn`` is announced as
-  improved. Anything else (a missing or stale report, the job absent from the report, ``not_tracked``, unknown,
+  still running beside an older success, or a completion replayed from before the failure, is not a recovery. A job observed yellow ``late``/``warn`` with a last success
+  newer than the incident is announced as improved (a stale warning from before the failure is not). Anything else (a missing or stale report, the job absent from the report, ``not_tracked``, unknown,
   ``skew``, ``not_due``) is lost observation: the condition is carried, unresolved. A job retired or removed from the
   registry is dropped without a message. A recovery whose message fails is retried on the next run. (This host's watchdog may also
   announce a recovery it sent itself; a second "recovered" line beats a silent one.)
@@ -112,8 +112,15 @@ def build(reg, health_dir, now: datetime) -> dict:
             "text": text}
 
 
-def _key(item: dict, day: str) -> str:
-    return f"{item['code']}|{item.get('off_since') or ''}|{day}|{item['host']}|{item.get('evidence_at') or ''}"
+def _key(item: dict, day: str, prior: str | None = None) -> str:
+    """The told key. Its 5th part is the incident's evidence watermark: the later of the prior key's and this item's
+    evidence time, so it only moves forward and a replayed older record never lowers it."""
+    watermark = item.get("evidence_at") or ""
+    before = _boundary(prior) if prior else None
+    now_ev = status.parse_time(watermark)
+    if before is not None and (now_ev is None or before > now_ev):
+        watermark = status.iso(before)
+    return f"{item['code']}|{item.get('off_since') or ''}|{day}|{item['host']}|{watermark}"
 
 
 def _split(key: str) -> tuple[str, str, str]:
@@ -154,11 +161,12 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
     for item in daily["items"]:
         if item["severity"] != health.NEEDS_ACTION:
             continue
-        key, prior = _key(item, day), told.get(item["id"])
-        condition = "|".join(_key(item, day).split("|")[:2])
+        prior = told.get(item["id"])
         prior_condition, prior_day, _ = _split(prior) if prior else ("", "", "")
+        condition = "|".join(_key(item, day).split("|")[:2])
+        key = _key(item, day, prior if prior_condition == condition else None)   # watermark carried for the same incident
         if prior_condition == condition and prior_day == day:
-            current[item["id"]] = prior                 # already told today
+            current[item["id"]] = key                   # already told today; the watermark still advances
             continue
         repeat = prior_condition == condition
         record = watchdog_told.get(item["id"]) or {}
@@ -173,7 +181,10 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
         else:
             delivered = False                           # not recorded for today: the next run tries again
             if prior:
-                current[item["id"]] = prior
+                parts = prior.split("|")
+                if len(parts) >= 5:                     # keep yesterday's day (so it retries) with today's watermark
+                    parts[4] = key.split("|")[4]
+                current[item["id"]] = "|".join(parts)
     for job_id, prior in told.items():
         if job_id in current:
             continue
@@ -191,7 +202,7 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
         newer = success is not None and (boundary is None or success > boundary)   # strictly after the incident's evidence
         if seen.get("light") == "green" and seen.get("code") == "ok" and newer:
             text = f"minimoi health, recovered: {job_id} ({host}) is green again"
-        elif seen.get("light") == "yellow" and seen.get("code") in ("late", "warn") and job_id in by_id:
+        elif seen.get("light") == "yellow" and seen.get("code") in ("late", "warn") and job_id in by_id and newer:
             text = f"minimoi health, improved: {health.line(by_id[job_id])}"   # an observed operational downgrade
         else:
             current[job_id] = prior                     # absent, not tracked, unknown, skewed, not due: observation lost,

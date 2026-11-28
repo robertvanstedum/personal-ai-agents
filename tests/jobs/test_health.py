@@ -932,3 +932,68 @@ def test_a_completion_replayed_from_before_the_failure_is_not_recovery_daily(tmp
     _republish(folder, r, jobs, NOW + 5 * MIN)
     run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
     assert len(sent) == 2 and "recovered" in sent[1]
+
+
+# ---- Codex stack integration recheck v0.3: a monotonic evidence watermark; improvement gated too --------------------
+
+def test_hourly_a_replayed_older_failure_never_lowers_the_watermark(tmp_path):
+    """B: failure T0 -> newer failure T+5 -> replay of T0 -> ok completion at T+1: not a recovery."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    send = lambda t: sent.append(t) or "sent"                                                    # noqa: E731
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")
+    wd.check(jobs, [j], state, send, NOW + MIN)
+    _doc(jobs, j, state="failed", started=NOW + 4 * MIN, finished=NOW + 5 * MIN, success=NOW - 10 * MIN, run="f5")
+    wd.check(jobs, [j], state, send, NOW + 6 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN)
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")   # replay
+    wd.check(jobs, [j], state, send, NOW + 7 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN) and len(sent) == 2      # no third alert for a replay
+    _doc(jobs, j, state="ok", started=NOW, finished=NOW + MIN, success=NOW + MIN, run="ok1")
+    wd.check(jobs, [j], state, send, NOW + 8 * MIN)
+    assert not any("recovered" in t for t in sent) and "broken" in state
+    _doc(jobs, j, state="ok", started=NOW + 8 * MIN, finished=NOW + 9 * MIN, success=NOW + 9 * MIN, run="ok2")
+    wd.check(jobs, [j], state, send, NOW + 10 * MIN)
+    assert sum("recovered" in t for t in sent) == 1
+
+
+def test_daily_a_replayed_older_failure_never_lowers_the_watermark(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    send = lambda t: sent.append(t) or "sent"                                                    # noqa: E731
+
+    def step(state, started, finished, success, run, at):
+        _doc(jobs, j, state=state, started=started, finished=finished, success=success, run=run)
+        _republish(folder, r, jobs, at)
+        run_daily(jobs, folder, path, send, now=at)
+
+    step("failed", NOW - MIN, NOW, NOW - 10 * MIN, "f0", NOW + MIN)
+    step("failed", NOW + 4 * MIN, NOW + 5 * MIN, NOW - 10 * MIN, "f5", NOW + 6 * MIN)      # same condition, same day
+    step("failed", NOW - MIN, NOW, NOW - 10 * MIN, "f0", NOW + 7 * MIN)                    # replay
+    step("ok", NOW, NOW + MIN, NOW + MIN, "ok1", NOW + 8 * MIN)                            # older than T+5
+    assert not any("recovered" in t for t in sent)
+    assert "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    step("ok", NOW + 8 * MIN, NOW + 9 * MIN, NOW + 9 * MIN, "ok2", NOW + 10 * MIN)
+    assert sum("recovered" in t for t in sent) == 1
+
+
+def test_daily_a_stale_warning_from_before_the_failure_is_not_improved(tmp_path):
+    """A: a warn completed before the failure is observed afterwards: neither improved nor recovered."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")
+    _republish(folder, r, jobs, NOW + MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + MIN)
+    _doc(jobs, j, state="warn", started=NOW - 6 * MIN, finished=NOW - 5 * MIN, success=NOW - 5 * MIN, run="w-old")
+    _republish(folder, r, jobs, NOW + 2 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    _doc(jobs, j, state="warn", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="w-new")
+    _republish(folder, r, jobs, NOW + 5 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
+    assert len(sent) == 2 and "improved" in sent[1]

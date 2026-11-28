@@ -113,7 +113,7 @@ def test_a_failed_run_alerts_once_per_run_and_a_new_failed_run_alerts_again(tmp_
     go(tmp_path, s)
     go(tmp_path, s)
     assert len(s.sent) == 1 and "last run failed" in s.sent[0]
-    put(tmp_path, state="failed", run="run-2", success=NOW - 20 * H)
+    put(tmp_path, state="failed", run="run-2", success=NOW - 20 * H, started=NOW - 4 * H)   # a later failed run
     go(tmp_path, s)
     assert len(s.sent) == 2
 
