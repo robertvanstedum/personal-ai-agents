@@ -26,6 +26,7 @@
     "intelligence-mac",
     "jobs-daily-health",
     "jobs-daily-health-dev",
+    "jobs-exporter-ec2",
     "jobs-helper-check",
     "jobs-watchdog",
     "jobs-watchdog-dev",

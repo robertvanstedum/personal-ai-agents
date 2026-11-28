@@ -1,0 +1,36 @@
+# Grafana Alloy on production (WS3 Wave 2 baseline). Started by scripts/observability/install_alloy.sh, which the
+# release lead runs on Robert's word. Pinned image (digest recorded at install, VERSIONS.md); memory capped;
+# read-only mounts; no published ports (the UI listens on loopback inside the container only).
+services:
+  alloy:
+    image: grafana/alloy:v1.22.0
+    container_name: minimoi-alloy
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      MINIMOI_HOST_ALIAS: ${MINIMOI_HOST_ALIAS:?set to ec2 or dev}
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - ./secrets:/etc/alloy/secrets:ro
+      - /var/lib/minimoi-metrics:/var/lib/minimoi-metrics:ro
+      - /:/host/root:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - alloy-data:/var/lib/alloy/data
+    mem_limit: 256m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+volumes:
+  alloy-data: {}

@@ -1,0 +1,56 @@
+# Routing for the baseline (WS3 Wave 2, plan v0.2 §5, §7), adapted from spec 161 / observability-o1.
+# Loaded into Grafana Cloud's hosted Alertmanager by scripts/observability/grafana_apply.sh, which fills the two
+# placeholders (the bot token and the healthchecks.io URL) from SSM in memory and never prints them. This file holds no secret.
+#
+#   route=deadman  -> healthchecks.io (Grafana's own always-firing Watchdog; healthchecks pages when it stops)
+#   route=page     -> the ops Telegram bot. Red at once; warnings (yellow that lasted a day) held 22:00-07:00 Chicago
+#   route=board    -> nowhere (seen in Grafana; job lights are paged by the #707 watchdog until the cutover)
+global:
+  resolve_timeout: 5m
+route:
+  receiver: blackhole
+  group_by: [minimoi_alert_key]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 24h
+  routes:
+  - matchers: ['route="deadman"']
+    receiver: deadman
+    group_wait: 0s
+    group_interval: 1m
+    repeat_interval: 5m
+  - matchers: ['route="page"', 'severity="critical"']
+    receiver: ops-telegram
+  - matchers: ['route="page"', 'severity="warning"']
+    receiver: ops-telegram
+    mute_time_intervals: [quiet-hours]
+  - matchers: ['route="board"']
+    receiver: blackhole
+inhibit_rules:
+- source_matchers: ['severity="critical"']
+  target_matchers: ['severity="warning"']
+  equal: [minimoi_alert_key]
+- source_matchers: ['alertname="HostSilent"']
+  target_matchers: ['alertname=~"ExporterStale|ExporterAbsent|WatchdogReportStale|HostScrapeFailing"']
+  equal: [instance]
+time_intervals:
+- name: quiet-hours
+  time_intervals:
+  - times:
+    - {start_time: '22:00', end_time: '24:00'}
+    - {start_time: '00:00', end_time: '07:00'}
+    location: America/Chicago
+receivers:
+- name: blackhole
+- name: ops-telegram
+  telegram_configs:
+  - bot_token: '@@OPS_TELEGRAM_BOT_TOKEN@@'
+    chat_id: 8379221702                 # Robert's chat (already in host_watchdog.sh); not a secret
+    send_resolved: true
+    parse_mode: HTML
+    message: '{{ template "minimoi.telegram" . }}'
+- name: deadman
+  webhook_configs:
+  - url: '@@GRAFANA_DEADMAN_URL@@'
+    send_resolved: false
+templates: ['telegram.tmpl']

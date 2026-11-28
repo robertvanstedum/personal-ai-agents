@@ -35,6 +35,7 @@ case "$host" in
     ( umask 022
       printf '%s\n' "# minimoi-jobs-health (FF-19 #537): installed by scripts/jobs/install_host_watchdog.sh; edit the repo, not this file" \
         "7 * * * * root $w ec2 watch >> /opt/minimoi/logs/jobs-watchdog.log 2>&1" \
+        "* * * * * root $w ec2 export >> /opt/minimoi/logs/jobs-exporter.log 2>&1" \
         "CRON_TZ=America/Chicago" \
         "10 9 * * * root $w ec2 daily >> /opt/minimoi/logs/jobs-daily-health.log 2>&1" \
         "15 9 * * * root /usr/bin/docker exec minimoi-portal python /app/scripts/jobs/helper_check.py >> /opt/minimoi/logs/jobs-helper-check.log 2>&1" > "$tmp" )

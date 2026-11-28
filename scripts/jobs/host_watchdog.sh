@@ -3,6 +3,7 @@
 #
 #   host_watchdog.sh ec2|dev watch     judge this host's jobs, write health-<host>.json (hourly)
 #   host_watchdog.sh ec2|dev daily     the daily check for MC (scripts/jobs/daily_health.py; ec2 only sends Telegram)
+#   host_watchdog.sh ec2 export        the trap exporter, every minute (scripts/jobs/exporter.py, WS3 Wave 2)
 #
 # Installed by scripts/jobs/install_host_watchdog.sh, which the deploy runs (ec2: host_script_parity.py install-cron;
 # dev: the lead's deploy step). Runs as root from the tools folder the deploy fills, with the host's own python3 and the
@@ -19,7 +20,7 @@ host="${1:-}"; mode="${2:-watch}"
 case "$host" in
   ec2) tools=/opt/minimoi/jobs-tools; jobs=/opt/minimoi/jobs; logs=/opt/minimoi/logs ;;
   dev) tools=/opt/minimoi-staging/jobs-tools; jobs=/opt/minimoi-staging/data/jobs; logs=/opt/minimoi-staging/logs ;;
-  *) echo "usage: $0 ec2|dev watch|daily" >&2; exit 2 ;;
+  *) echo "usage: $0 ec2|dev watch|daily|export" >&2; exit 2 ;;
 esac
 
 volume_source() {
@@ -59,10 +60,17 @@ case "$mode" in
     # production: the Mac's and Dev's latest reports first, so MC's answer covers every host
     [ "$host" = ec2 ] && /usr/bin/python3 -I -B "$tools/scripts/jobs/pull_health.py" || true
     exec /usr/bin/python3 -I -B "$tools/scripts/jobs/watchdog.py" ;;
+  export)
+    # The trap exporter (WS3 C1.1), every minute on production: job health as Prometheus text for Grafana Alloy
+    # (WS3 Wave 2 baseline). Reads only; publishes fixed aliases, never content.
+    # Shipped by the ops bundle (config/host_scripts_ops.json); until it is installed the minute line does nothing.
+    [ -f "$tools/scripts/jobs/exporter.py" ] || exit 0
+    export MINIMOI_METRICS_FILE="${MINIMOI_METRICS_FILE:-/var/lib/minimoi-metrics/minimoi.prom}"
+    exec /usr/bin/python3 -I -B "$tools/scripts/jobs/exporter.py" ;;
   daily)
     # Dev reports for Dev's MC only; Telegram stays production's (its token is production's)
     [ "$host" = ec2 ] || export MINIMOI_JOBS_NOTIFY=off
     [ "$host" = ec2 ] && /usr/bin/python3 -I -B "$tools/scripts/jobs/pull_health.py" || true
     exec /usr/bin/python3 -I -B "$tools/scripts/jobs/daily_health.py" ;;
-  *) echo "usage: $0 ec2|dev watch|daily" >&2; exit 2 ;;
+  *) echo "usage: $0 ec2|dev watch|daily|export" >&2; exit 2 ;;
 esac

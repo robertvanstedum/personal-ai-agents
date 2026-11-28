@@ -1,0 +1,324 @@
+# promtool tests for minimoi_baseline.yaml: one firing and one quiet case per rule (check_rules_meta.py enforces it).
+# Run: promtool test rules config/observability/rules/tests/minimoi_baseline_test.yaml
+rule_files:
+  - ../minimoi_baseline.yaml
+evaluation_interval: 1m
+
+tests:
+# --- the monitor itself ----------------------------------------------------------------------------------------
+- interval: 1m
+  input_series: []
+  alert_rule_test:
+  - eval_time: 1m
+    alertname: Watchdog
+    exp_alerts:
+    - exp_labels: {severity: none, route: deadman, minimoi_alert_key: 'monitor:watchdog'}
+      exp_annotations:
+        summary: 'Always firing: proves the alerting path works end to end (healthchecks.io pages when it stops)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 11m
+    alertname: HostSilent
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:host-silent:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Production has sent no metrics for 10 minutes (host, agent or network down)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 16m
+    alertname: ExporterAbsent
+    exp_alerts: []                      # the host is silent: HostSilent says so, not a second alert
+
+- interval: 1m
+  input_series:
+  - series: 'up{job="minimoi-host", instance="ec2"}'
+    values: '1x20'
+  - series: 'minimoi_exporter_snapshot_timestamp_seconds{job="minimoi-host", instance="ec2"}'
+    values: '0+60x20'
+  alert_rule_test:
+  - eval_time: 11m
+    alertname: HostSilent
+    exp_alerts: []
+  - eval_time: 10m
+    alertname: HostScrapeFailing
+    exp_alerts: []
+  - eval_time: 16m
+    alertname: ExporterStale
+    exp_alerts: []
+  - eval_time: 16m
+    alertname: ExporterAbsent
+    exp_alerts: []
+
+- interval: 1m
+  input_series:
+  - series: 'up{job="minimoi-host", instance="ec2"}'
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: HostScrapeFailing
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:scrape-failing:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'The agent on ec2 cannot read its own host metrics (also: over the sample limit)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- interval: 1m
+  input_series:
+  - series: 'up{job="minimoi-host", instance="ec2"}'
+    values: '1x20'
+  - series: 'minimoi_exporter_snapshot_timestamp_seconds{job="minimoi-host", instance="ec2"}'
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 17m
+    alertname: ExporterStale
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:exporter-stale:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'The trap exporter on ec2 has not written a snapshot for over 10 minutes'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- interval: 1m
+  input_series:
+  - series: 'up{job="minimoi-host", instance="ec2"}'
+    values: '1x20'
+  alert_rule_test:
+  - eval_time: 16m
+    alertname: ExporterAbsent
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:exporter-absent:ec2', instance: ec2}
+      exp_annotations:
+        summary: 'Production metrics arrive but the trap exporter snapshot is missing (not scheduled, or not readable)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+
+# --- watchdog reports ------------------------------------------------------------------------------------------
+- interval: 1m
+  input_series:
+  - series: 'minimoi_health_report_timestamp_seconds{host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '0x240'
+  - series: 'minimoi_health_report_timestamp_seconds{host="dev", job="minimoi-host", instance="ec2"}'
+    values: '0x240'
+  - series: 'minimoi_health_report_timestamp_seconds{host="mac", job="minimoi-host", instance="ec2"}'
+    values: '0x240'
+  alert_rule_test:
+  - eval_time: 3h10m
+    alertname: WatchdogReportStale
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:report-stale:ec2', host: ec2, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'The production watchdog report is over 3 hours old (healthchecks.io should have paged first)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 3h30m
+    alertname: OtherHostReportStale
+    exp_alerts:                         # dev only: the Mac's report runs daily and is allowed 30 h
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:report-stale:dev', host: dev, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'The dev watchdog report is late'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- interval: 1m
+  input_series:
+  - series: 'minimoi_health_report_timestamp_seconds{host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '0+60x240'
+  - series: 'minimoi_health_report_timestamp_seconds{host="dev", job="minimoi-host", instance="ec2"}'
+    values: '0+60x240'
+  alert_rule_test:
+  - eval_time: 3h30m
+    alertname: WatchdogReportStale
+    exp_alerts: []
+  - eval_time: 3h30m
+    alertname: OtherHostReportStale
+    exp_alerts: []
+
+# --- exporter hygiene ------------------------------------------------------------------------------------------
+- interval: 1m
+  input_series:
+  - series: 'minimoi_exporter_dropped{job="minimoi-host", instance="ec2"}'
+    values: '3x40'
+  - series: 'minimoi_exporter_invalid{job="minimoi-host", instance="ec2"}'
+    values: '1x40'
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: ExporterDroppedLabels
+    exp_alerts:
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:exporter-dropped:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Samples were held back because a label value is not in the public alias table (add the job id after review)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 35m
+    alertname: ExporterInvalidEntries
+    exp_alerts:
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:exporter-invalid:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'A watchdog report has malformed or duplicate entries'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- interval: 1m
+  input_series:
+  - series: 'minimoi_exporter_dropped{job="minimoi-host", instance="ec2"}'
+    values: '0x40'
+  - series: 'minimoi_exporter_invalid{job="minimoi-host", instance="ec2"}'
+    values: '0x40'
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: ExporterDroppedLabels
+    exp_alerts: []
+  - eval_time: 35m
+    alertname: ExporterInvalidEntries
+    exp_alerts: []
+
+# --- host resources --------------------------------------------------------------------------------------------
+- interval: 1m
+  input_series:
+  - series: 'node_filesystem_avail_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '5x30'
+  - series: 'node_filesystem_size_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '100x30'
+  - series: 'node_memory_MemAvailable_bytes{job="minimoi-host", instance="ec2"}'
+    values: '5x30'
+  - series: 'node_memory_MemTotal_bytes{job="minimoi-host", instance="ec2"}'
+    values: '100x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: DiskCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'host:disk:ec2', mountpoint: /, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Root disk on ec2 is 95% full'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 20m
+    alertname: DiskHigh
+    exp_alerts:
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'host:disk:ec2', mountpoint: /, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Root disk on ec2 is 95% full'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 20m
+    alertname: DiskHighForADay
+    exp_alerts: []                      # not yet a day
+  - eval_time: 20m
+    alertname: MemoryCritical
+    exp_alerts:
+    - exp_labels: {severity: critical, route: page, minimoi_alert_key: 'host:memory:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Available memory on ec2 is 5%'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 20m
+    alertname: MemoryLow
+    exp_alerts:
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'host:memory:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Available memory on ec2 is 5%'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 20m
+    alertname: MemoryLowForADay
+    exp_alerts: []
+
+- interval: 1m
+  input_series:
+  - series: 'node_filesystem_avail_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '50x30'
+  - series: 'node_filesystem_size_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '100x30'
+  - series: 'node_memory_MemAvailable_bytes{job="minimoi-host", instance="ec2"}'
+    values: '50x30'
+  - series: 'node_memory_MemTotal_bytes{job="minimoi-host", instance="ec2"}'
+    values: '100x30'
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: DiskCritical
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: DiskHigh
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: MemoryCritical
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: MemoryLow
+    exp_alerts: []
+
+- interval: 4m                          # under the 5 min lookback, so a day of samples stays continuous
+  input_series:
+  - series: 'node_filesystem_avail_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '15x400'
+  - series: 'node_filesystem_size_bytes{mountpoint="/", job="minimoi-host", instance="ec2"}'
+    values: '100x400'
+  - series: 'node_memory_MemAvailable_bytes{job="minimoi-host", instance="ec2"}'
+    values: '10x400'
+  - series: 'node_memory_MemTotal_bytes{job="minimoi-host", instance="ec2"}'
+    values: '100x400'
+  alert_rule_test:
+  - eval_time: 24h30m
+    alertname: DiskHighForADay
+    exp_alerts:
+    - exp_labels: {severity: warning, route: page, minimoi_alert_key: 'host:disk-day:ec2', mountpoint: /, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Root disk on ec2 has been over 80% full for a day (85%)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 24h30m
+    alertname: MemoryLowForADay
+    exp_alerts:
+    - exp_labels: {severity: warning, route: page, minimoi_alert_key: 'host:memory-day:ec2', job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Available memory on ec2 has been under 15% for a day'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 24h30m
+    alertname: DiskCritical
+    exp_alerts: []                      # 85% is high, not critical
+
+# --- jobs (board during the baseline) --------------------------------------------------------------------------
+- interval: 1m
+  input_series:
+  - series: 'minimoi_job_light{job_id="vault-apply", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '2x20'
+  - series: 'minimoi_job_light{job_id="backup-s3", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '0x20'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: JobRed
+    exp_alerts:
+    - exp_labels: {severity: critical, route: board, minimoi_alert_key: 'job:vault-apply:ec2:red', job_id: vault-apply, host: ec2, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Job vault-apply on ec2 is red'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 10m
+    alertname: JobUnknown
+    exp_alerts: []
+
+- interval: 1h
+  input_series:
+  - series: 'minimoi_job_light{job_id="vault-cos-export", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '1x30'
+  - series: 'minimoi_job_off_since_timestamp_seconds{job_id="vault-cos-export", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '0x30'
+  - series: 'minimoi_job_light{job_id="mc-github-awareness", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '1x30'
+  - series: 'minimoi_job_off_since_timestamp_seconds{job_id="mc-github-awareness", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '10000x30'
+  alert_rule_test:
+  - eval_time: 25h
+    alertname: JobYellowForADay
+    exp_alerts:                         # only the one yellow for more than 24 h
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'job:vault-cos-export:ec2:yellow-day', job_id: vault-cos-export, host: ec2, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'Job vault-cos-export on ec2 has been yellow for over a day'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 25h
+    alertname: JobRed
+    exp_alerts: []
+
+- interval: 1m
+  input_series:
+  - series: 'minimoi_job_light{job_id="vault-mc-index", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '3x200'
+  - series: 'minimoi_job_light{job_id="vault-sync", host="ec2", job="minimoi-host", instance="ec2"}'
+    values: '1x200'
+  alert_rule_test:
+  - eval_time: 2h10m
+    alertname: JobUnknown
+    exp_alerts:
+    - exp_labels: {severity: warning, route: board, minimoi_alert_key: 'job:vault-mc-index:ec2:unknown', job_id: vault-mc-index, host: ec2, job: minimoi-host, instance: ec2}
+      exp_annotations:
+        summary: 'The state of job vault-mc-index on ec2 cannot be judged (unknown, not healthy)'
+        runbook_url: 'docs/runbooks/ops_monitor.md'
+  - eval_time: 2h10m
+    alertname: JobYellowForADay
+    exp_alerts: []

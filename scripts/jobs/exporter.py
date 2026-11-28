@@ -184,8 +184,34 @@ def publish(text: str, out_path: str | Path) -> Path:
     return path
 
 
+def record_run(env, host: str, started: datetime, finished: datetime, code: int) -> None:
+    """The exporter's own status file (``jobs-exporter-<host>.json`` in ``MINIMOI_JOBS_ROOT``), so the hourly watchdog
+    judges it like any registered job (WS3 Wave 2). Best effort: a status write never changes the exit code."""
+    root = env.get("MINIMOI_JOBS_ROOT")
+    if not root:
+        return
+    job_id = f"jobs-exporter-{host}"
+    sf = f"{job_id}.json"
+    prior = status.read_status(root, sf, job_id) or {}
+    last = finished if code == 0 else status.parse_time(prior.get("last_success_at"))
+    try:
+        status.write_status(root, sf, status.build(
+            job_id=job_id, host=host, run_id=started.strftime("%Y%m%dT%H%M%SZ"), state="ok" if code == 0 else "failed",
+            started_at=started, finished_at=finished, exit_code=code,
+            summary="snapshot written" if code == 0 else "snapshot not written", last_success_at=last))
+    except (OSError, status.StatusError):
+        pass
+
+
 def run(*, environ=None, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc), err=sys.stderr) -> int:
     env = os.environ if environ is None else environ
+    started = now()
+    code = _run(env, now, err)
+    record_run(env, env.get("MINIMOI_JOBS_HOST", "ec2"), started, now(), code)
+    return code
+
+
+def _run(env, now: Callable[[], datetime], err) -> int:
     try:
         reg = registry.load(env.get("MINIMOI_JOBS_REGISTRY") or None)
         aliases = Aliases.load(env.get("MINIMOI_METRICS_ALIASES") or ALIASES_PATH)

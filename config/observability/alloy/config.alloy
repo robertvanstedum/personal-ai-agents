@@ -1,0 +1,112 @@
+// Grafana Alloy on a mini-moi host (WS3 Wave 2 baseline, plan v0.2 §3, §6.2, §6.4).
+//
+// Reads the trap exporter's textfile (/var/lib/minimoi-metrics/*.prom) and a small set of host metrics, keeps only
+// the allow-listed metric names and labels, and remote-writes them to Grafana Cloud. Nothing else leaves the host:
+// no logs, no traces, no container or image labels, no paths, no hostnames (the instance label is a fixed alias).
+//
+// Secrets: three files that install_alloy.sh writes from SSM (Robert stores them; agents never see them).
+// The HTTP UI listens on loopback only (see docker-compose.alloy.yml).
+
+local.file "metrics_url" {
+  filename = "/etc/alloy/secrets/metrics_url"
+}
+
+local.file "metrics_user" {
+  filename = "/etc/alloy/secrets/metrics_user"
+}
+
+local.file "metrics_token" {
+  filename  = "/etc/alloy/secrets/metrics_token"
+  is_secret = true
+}
+
+prometheus.exporter.unix "host" {
+  rootfs_path    = "/host/root"
+  procfs_path    = "/host/proc"
+  sysfs_path     = "/host/sys"
+  set_collectors = ["cpu", "filesystem", "loadavg", "meminfo", "textfile"]
+
+  textfile {
+    directory = "/var/lib/minimoi-metrics"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  forward_to      = [prometheus.relabel.public.receiver]
+  job_name        = "minimoi-host"
+  scrape_interval = "60s"
+  // A scrape over this many raw samples fails as a whole (up == 0, which pages): the series budget's hard stop.
+  sample_limit    = 5000
+}
+
+prometheus.relabel "public" {
+  forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+
+  // The series budget (config/observability/series_budget.json): only these metric names leave the host.
+  // tests/observability/test_baseline.py keeps this list and the exporter's metric names in step.
+  rule {
+    source_labels = ["__name__"]
+    // KEEP-NAMES
+    regex  = "minimoi_.+|up|scrape_samples_scraped|scrape_samples_post_metric_relabeling|node_textfile_scrape_error|node_filesystem_avail_bytes|node_filesystem_size_bytes|node_memory_MemAvailable_bytes|node_memory_MemTotal_bytes|node_load1|node_load5|node_load15|node_cpu_seconds_total"
+    action = "keep"
+  }
+
+  // Filesystems: the root filesystem only. CPU: idle time only (one series per CPU). Everything else of those two
+  // families is marked and dropped; the temporary label never leaves (it is not in the label allow-list).
+  rule {
+    source_labels = ["__name__"]
+    regex         = "node_cpu_seconds_total|node_filesystem_.+"
+    target_label  = "__tmp_scope"
+    replacement   = "drop"
+  }
+
+  rule {
+    source_labels = ["__name__", "mode"]
+    regex         = "node_cpu_seconds_total;idle"
+    target_label  = "__tmp_scope"
+    replacement   = "keep"
+  }
+
+  rule {
+    source_labels = ["__name__", "mountpoint"]
+    regex         = "node_filesystem_[a-z_]+;/"
+    target_label  = "__tmp_scope"
+    replacement   = "keep"
+  }
+
+  rule {
+    source_labels = ["__tmp_scope"]
+    regex         = "drop"
+    action        = "drop"
+  }
+
+  // Labels: an allow-list. Device, fstype, container, image and every other default label are dropped.
+  rule {
+    action = "labelkeep"
+    // KEEP-LABELS
+    regex  = "__name__|instance|job|job_id|host|code|phase|reason|kind|mountpoint|mode|cpu"
+  }
+
+  // The host as a fixed alias (ec2 or dev), never its hostname or address.
+  rule {
+    target_label = "instance"
+    replacement  = sys.env("MINIMOI_HOST_ALIAS")
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "minimoi-host"
+  }
+}
+
+prometheus.remote_write "grafana_cloud" {
+  endpoint {
+    url = local.file.metrics_url.content
+
+    basic_auth {
+      username = local.file.metrics_user.content
+      password = local.file.metrics_token.content
+    }
+  }
+}
