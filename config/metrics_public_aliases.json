@@ -171,5 +171,11 @@
     "retired_not_observed",
     "observation_unknown",
     "out_of_scope"
+  ],
+  "coverage_evidence": [
+    "current",
+    "historical",
+    "stale",
+    "none"
   ]
 }

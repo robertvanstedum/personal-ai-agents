@@ -43,16 +43,25 @@ def env(collector, namespace, items, *, host="ec2", status="complete", plane="co
             "scope": "fixture", "provenance_sha256": sha, "items": items}
 
 
-def binding(kind, tid, entries, host="ec2", mode="all"):
-    return {"kind": kind, "id": tid, "host": host, "mode": mode,
+def binding(kind, tid, entries, host="ec2", mode="all", environment="prod", plane=None):
+    if plane is None:
+        plane = "runtime" if entries[0][0] == "docker" else "source" if entries[0][0] == "compose" else "configured"
+    return {"kind": kind, "id": tid, "host": host, "mode": mode, "environment": environment, "plane": plane,
             "entries": [{"collector": c, "namespace": n, "native_id": i} for c, n, i in entries]}
 
 
-def run(bindings, envelopes, complete_scopes=(), policy=None):
-    doc = {"schema_version": 1, "targets": bindings,
-           "complete_scopes": [{"host": h, "collector": c, "namespace": n} for h, c, n in complete_scopes]}
-    targets, scopes = C.parse_bindings(doc, REG, SERVICES)
-    return C.compare(REG, SERVICES, targets, scopes, [C.parse_envelope(e) for e in envelopes], NOW, policy)
+def scope_doc(bindings, complete_scopes=(), hosts=("ec2", "mac"), exclude=()):
+    return {"schema_version": 1, "targets": bindings,
+            "complete_scopes": [{"host": h, "environment": "prod", "collector": c, "namespace": n,
+                                 "plane": "runtime" if c == "docker" else "configured"} for h, c, n in complete_scopes],
+            "selected_scope": {"hosts": list(hosts), "environment": "prod", "exclude": list(exclude)}}
+
+
+def run(bindings, envelopes, complete_scopes=(), policy=None, selected=True, **kw):
+    """Every row by default (as the code returns them); ``selected=False`` drops the declared scope's unbound rows."""
+    targets, scopes, sel = C.parse_bindings(scope_doc(bindings, complete_scopes, **kw), REG, SERVICES)
+    rows = C.compare(REG, SERVICES, targets, scopes, [C.parse_envelope(e) for e in envelopes], NOW, policy, sel)
+    return rows if selected else [r for r in rows if "unbound" not in r["flags"] and "excluded" not in r["flags"]]
 
 
 def result(rows, target):
@@ -65,7 +74,7 @@ CRON_B = binding("job", "nightly-backup", [("cron", "root", "minimoi:backup-loca
 # 1 ---------------------------------------------------------------------------------------------------------------------
 def test_1_exact_complete_match_and_duplicates_do_not_inflate():
     e = env("cron", "root", [{"native_id": "minimoi:backup-local"}, {"native_id": "minimoi:backup-local"}])
-    rows = run([CRON_B], [e])
+    rows = run([CRON_B], [e], selected=False)
     assert result(rows, "job:nightly-backup")["result"] == "registered_observed"
     assert C.parse_envelope(e).duplicates == 1 and len(rows) == 1
 
@@ -196,7 +205,7 @@ def test_12_private_values_never_reach_public_output(tmp_path):
     obs = tmp_path / "o.json"
     obs.write_text(json.dumps(env("cron", "root", secret_items)))
     b = tmp_path / "b.json"
-    b.write_text(json.dumps({"schema_version": 1, "targets": [CRON_B], "complete_scopes": []}))
+    b.write_text(json.dumps(scope_doc([CRON_B])))
     s = tmp_path / "s.json"
     s.write_text(json.dumps({"schema_version": 1, "services": []}))
     regf = tmp_path / "reg.json"
@@ -213,8 +222,8 @@ def test_12_private_values_never_reach_public_output(tmp_path):
     assert code == 0
     for private in ("acme", "merger", ".ssh", "AKIA", "robert", "backup-local", "root"):
         assert private not in public, private
-    assert 'minimoi_registry_coverage{host="ec2",result="registered_observed",source="cron"} 1' in public
-    assert 'minimoi_registry_coverage{host="ec2",result="identity_unresolved",source="cron"} 1' in public
+    assert 'minimoi_registry_coverage{evidence="historical",host="ec2",result="registered_observed",source="cron"} 1' in public
+    assert 'minimoi_registry_coverage{evidence="historical",host="ec2",result="identity_unresolved",source="cron"} 1' in public
     # a refused input prints a fixed code only
     obs.write_text(json.dumps(dict(env("cron", "root", secret_items), collector="AKIAFAKEKEY123")))
     err = io.StringIO()
@@ -225,9 +234,11 @@ def test_12_private_values_never_reach_public_output(tmp_path):
 
 def test_public_counts_drop_unknown_aliases():
     aliases = json.loads((REPO / "config/metrics_public_aliases.json").read_text())
-    counts, dropped = C.public_counts([{"host": "secret-box", "source": "cron", "result": "registered_observed"},
-                                       {"host": "ec2", "source": "cron", "result": "registered_observed"}], aliases)
-    assert dropped == 1 and counts == {("ec2", "cron", "registered_observed"): 1}
+    counts, dropped = C.public_counts([{"host": "secret-box", "source": "cron", "result": "registered_observed",
+                                        "evidence": "current"},
+                                       {"host": "ec2", "source": "cron", "result": "registered_observed",
+                                        "evidence": "current"}], aliases)
+    assert dropped == 1 and counts == {("ec2", "cron", "registered_observed", "current"): 1}
 
 
 def test_the_dated_inventory_import_keeps_its_original_limits(tmp_path):
@@ -243,8 +254,98 @@ def test_the_dated_inventory_import_keeps_its_original_limits(tmp_path):
     e = C.parse_envelope(doc)
     assert e.status == "partial" and e.observed_at.isoformat().startswith("2026-11-28T07:13:23")
     assert set(e.items) == {"minimoi-portal", "epic_davinci"} and len(doc["provenance_sha256"]) == 64
-    rows = C.compare(REG, SERVICES, *C.parse_bindings({"schema_version": 1, "targets": [
+    targets, scopes, _sel = C.parse_bindings(scope_doc([
         binding("service", "portal", [("docker", "engine", "minimoi-portal")]),
-        binding("service", "vault-ask", [("docker", "engine", "minimoi-vault-ask")])]}, REG, SERVICES), [e], NOW)
+        binding("service", "vault-ask", [("docker", "engine", "minimoi-vault-ask")])]), REG, SERVICES)
+    rows = C.compare(REG, SERVICES, targets, scopes, [e], NOW)
     assert result(rows, "service:portal")["result"] == "registered_observed"
     assert result(rows, "service:vault-ask")["result"] == "observation_unknown"          # partial: no absence claim
+
+
+# ---- Codex C3.2 review (OPS_REGISTRY_COVERAGE_REVIEW_v0.1) -------------------------------------------------------------
+
+def test_review_1_environment_and_plane_are_comparison_identities():
+    staging = dict(env("cron", "root", [{"native_id": "minimoi:backup-local"}]), environment="staging", snapshot_id="st")
+    source = dict(env("cron", "root", [{"native_id": "minimoi:backup-local"}], plane="source"), snapshot_id="src")
+    prod_newer_staging = dict(staging, observed_at=(NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    rows = run([CRON_B], [staging, source, prod_newer_staging])
+    r = result(rows, "job:nightly-backup")
+    assert r["result"] == "out_of_scope" and (r["environment"], r["plane"]) == ("prod", "configured")
+    prod = env("cron", "root", [{"native_id": "minimoi:backup-local"}], snap="p")
+    rows = run([CRON_B], [prod, staging, source])                     # no replacement by the other identities
+    assert result(rows, "job:nightly-backup")["result"] == "registered_observed"
+
+
+@pytest.mark.parametrize("status_", ["invalid", "unavailable"])
+def test_review_2_invalid_or_unavailable_evidence_establishes_no_positive(status_):
+    e = env("cron", "root", [{"native_id": "minimoi:backup-local"}, {"native_id": "unbound"}], status=status_)
+    rows = run([CRON_B], [e], complete_scopes=[("ec2", "cron", "root")])
+    assert result(rows, "job:nightly-backup")["result"] == "observation_unknown"
+    assert not any(r.get("native") == "unbound" for r in rows)
+
+
+def test_review_2_future_and_stale_evidence_for_unbound_rows():
+    future = env("cron", "root", [{"native_id": "unbound"}], at=NOW + timedelta(days=1))
+    assert not any(r.get("native") == "unbound" for r in run([CRON_B], [future], complete_scopes=[("ec2", "cron", "root")]))
+    stale = env("cron", "root", [{"native_id": "unbound"}], at=NOW - timedelta(days=2))
+    rows = run([CRON_B], [stale], complete_scopes=[("ec2", "cron", "root")], policy={"max_age_s": 3600})
+    r = next(x for x in rows if x.get("native") == "unbound")
+    assert r["result"] == "observed_unregistered" and r["evidence"] == "stale" and "stale" in r["flags"]
+
+
+def test_review_2_a_partial_positive_is_qualified_and_evidence_is_labelled():
+    e = env("cron", "root", [{"native_id": "minimoi:backup-local"}], status="partial")
+    r = result(run([CRON_B], [e], policy={"max_age_s": 7200}), "job:nightly-backup")
+    assert r["result"] == "registered_observed" and r["evidence"] == "current" and "partial_collection" in r["flags"]
+    r = result(run([CRON_B], [e]), "job:nightly-backup")
+    assert r["evidence"] == "historical"
+
+
+def test_review_3_unbound_expectations_in_scope_are_reported_not_hidden():
+    rows = run([], [], selected=True, hosts=("ec2",), exclude=("loop-g",))
+    by = {r["target"]: r for r in rows}
+    assert by["job:nightly-backup"]["result"] == "identity_unresolved" and "unbound" in by["job:nightly-backup"]["flags"]
+    assert by["service:portal"]["result"] == "identity_unresolved"
+    assert by["job:loop-g"]["result"] == "out_of_scope" and "excluded" in by["job:loop-g"]["flags"]
+    assert "retired" in by["job:old-sync"]["flags"]
+    assert "job:mac-agent" not in by                                              # another host: not in scope
+    partly = run([binding("service", "portal", [("docker", "engine", "minimoi-portal")])], [], selected=True, hosts=("ec2",))
+    assert {r["target"] for r in partly if "unbound" in r["flags"]} >= {"service:vault-ask", "job:nightly-backup"}
+    assert "service:portal" not in {r["target"] for r in partly if "unbound" in r["flags"]}
+
+
+def test_review_4_the_saved_report_keeps_its_provenance(tmp_path):
+    import io
+    obs = tmp_path / "o.json"
+    obs.write_text(json.dumps(env("cron", "root", [{"native_id": "minimoi:backup-local"}],
+                                  at=datetime(2026, 11, 28, 7, 13, 23, tzinfo=timezone.utc), sha="c" * 64)))
+    b = tmp_path / "b.json"
+    b.write_text(json.dumps(scope_doc([CRON_B], hosts=("ec2",))))
+    s = tmp_path / "s.json"
+    s.write_text(json.dumps({"schema_version": 1, "services": []}))
+    regf = tmp_path / "reg.json"
+    regf.write_text(json.dumps({"schema_version": 1, "jobs": ROWS}))
+    spec = importlib.util.spec_from_file_location("cov_audit4", REPO / "scripts/jobs/coverage_audit.py")
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    code = audit.run(["--bindings", str(b), "--services", str(s), "--observations", str(obs), "--registry", str(regf),
+                      "--private-report", str(tmp_path / "r.json"), "--max-age-s", "86400"], now=NOW,
+                     out=io.StringIO(), err=io.StringIO())
+    assert code == 0
+    report = json.loads((tmp_path / "r.json").read_text())
+    import hashlib
+    ev = report["evidence_index"][0]
+    assert ev["observed_at"] == "2026-11-28T07:13:23Z" and ev["asserted_provenance_sha256"] == "c" * 64
+    assert ev["input_sha256"] == hashlib.sha256(obs.read_bytes()).hexdigest()
+    assert (ev["environment"], ev["plane"], ev["status"]) == ("prod", "configured", "complete")
+    row = next(r for r in report["rows"] if r.get("target") == "job:nightly-backup")
+    assert row["evidence_refs"] == [ev["ref"]]
+    assert report["policy"] == {"max_age_s": 86400} and report["selected_scope"]["hosts"] == ["ec2"]
+    assert set(report["input_sha256"]) == {"registry", "services", "bindings", "observation_0"}
+
+
+def test_review_3_no_declared_scope_reports_every_expectation_rather_than_nothing():
+    rows = C.compare(REG, SERVICES, [], set(), [], NOW)
+    targets = {r["target"] for r in rows}
+    assert {"job:nightly-backup", "job:mac-agent", "service:portal", "service:vault-ask"} <= targets
+    assert all(r["result"] in ("identity_unresolved",) for r in rows)
