@@ -349,3 +349,17 @@ def test_review_3_no_declared_scope_reports_every_expectation_rather_than_nothin
     targets = {r["target"] for r in rows}
     assert {"job:nightly-backup", "job:mac-agent", "service:portal", "service:vault-ask"} <= targets
     assert all(r["result"] in ("identity_unresolved",) for r in rows)
+
+
+def test_scope_a_staging_binding_does_not_cover_a_missing_production_expectation():
+    """Codex C3.2 recheck: bound targets were keyed by (kind, id) only."""
+    staging_only = binding("job", "nightly-backup", [("cron", "root", "minimoi:backup-local")], environment="staging")
+    rows = run([staging_only], [], hosts=("ec2",))
+    prod_rows = [r for r in rows if r.get("target") == "job:nightly-backup" and r["environment"] == "prod"]
+    assert prod_rows and prod_rows[0]["result"] == "identity_unresolved" and "unbound" in prod_rows[0]["flags"]
+
+
+def test_scope_an_excluded_bound_target_is_not_evaluated():
+    rows = run([CRON_B], [env("cron", "root", [])], hosts=("ec2",), exclude=("nightly-backup",))
+    mine = [r for r in rows if r.get("target") == "job:nightly-backup"]
+    assert len(mine) == 1 and mine[0]["result"] == "out_of_scope" and "excluded" in mine[0]["flags"]

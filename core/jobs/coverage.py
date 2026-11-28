@@ -224,9 +224,15 @@ def compare(reg, services: dict, targets: list[Target], complete_scopes: set, en
             now: datetime, policy: dict | None = None, selected: dict | None = None) -> list[dict]:
     index = _index(envelopes)
     collected = {(h, env, c, p) for (h, env, c, _ns, p) in index}
+    if selected is None:                               # no declared scope: every registered expectation is in it,
+        selected = {"hosts": tuple({j.host for j in reg.jobs} | {v["host"] for v in services.values()}),
+                    "environment": "unscoped", "exclude": ()}           # so a missing binding can never hide
     rows, bound, bound_targets = [], set(), set()
     for t in targets:
-        bound_targets.add((t.kind, t.id))
+        if t.id in selected["exclude"]:
+            continue                                   # deliberately excluded: reported as out_of_scope, not evaluated
+        if t.environment == selected["environment"] or selected["environment"] == "unscoped":
+            bound_targets.add((t.kind, t.id))          # only a binding in the selected environment covers it
         states, flags, evidence, refs = [], set(), [], []
         for collector, ns, native in t.entries:
             bound.add((t.host, t.environment, collector, ns, t.plane, native))
@@ -279,9 +285,6 @@ def compare(reg, services: dict, targets: list[Target], complete_scopes: set, en
             rows.append({"native": native, "namespace": ns, "host": host, "environment": envname, "plane": plane,
                          "source": collector, "result": result, "evidence": timing, "flags": flags,
                          "evidence_refs": [env.ref]})
-    if selected is None:                               # no declared scope: every registered expectation is in it,
-        selected = {"hosts": tuple({j.host for j in reg.jobs} | {v["host"] for v in services.values()}),
-                    "environment": "unscoped", "exclude": ()}           # so a missing binding can never hide
     rows += _unbound_expectations(reg, services, bound_targets, selected)
     return rows
 
