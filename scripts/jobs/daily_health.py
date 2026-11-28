@@ -131,6 +131,22 @@ def _split(key: str) -> tuple[str, str, str]:
     return "|".join(parts[:2]), "", ""
 
 
+def _with_watermark(prior: str, key: str) -> str:
+    """``prior`` with its 5th part (the watermark) replaced by ``key``'s, which is never lower."""
+    parts = prior.split("|")
+    while len(parts) < 5:
+        parts.append("")
+    parts[4] = key.split("|")[4]
+    return "|".join(parts)
+
+
+def _not_after_boundary(item: dict, prior: str) -> bool:
+    """True when the item's evidence is strictly older than the incident's watermark: a replayed older record. The
+    same record seen again (equal evidence) is the same incident, still repeated once a day."""
+    ev, bnd = status.parse_time(item.get("evidence_at")), _boundary(prior)
+    return ev is not None and bnd is not None and ev < bnd
+
+
 def _boundary(key: str):
     """The incident's evidence time recorded in a told key (5th part), else its off_since (older keys)."""
     parts = key.split("|")
@@ -163,14 +179,21 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
             continue
         prior = told.get(item["id"])
         prior_condition, prior_day, _ = _split(prior) if prior else ("", "", "")
+        pending = prior_day == "pending"                # an alert that was never delivered
         condition = "|".join(_key(item, day).split("|")[:2])
-        key = _key(item, day, prior if prior_condition == condition else None)   # watermark carried for the same incident
+        # The watermark (5th part) is carried across condition changes and never lowered before a verified recovery;
+        # delivery state (condition, day) is separate (Codex integration recheck v0.4).
+        key = _key(item, day, prior)
+        if prior and not pending and _not_after_boundary(item, prior):
+            current[item["id"]] = _with_watermark(prior, key)   # a replayed older record, any condition: no message
+            continue
         if prior_condition == condition and prior_day == day:
             current[item["id"]] = key                   # already told today; the watermark still advances
             continue
-        repeat = prior_condition == condition
+        repeat = prior_condition == condition and not pending
         record = watchdog_told.get(item["id"]) or {}
         sent_by_watchdog = (item["host"] == own_host and item.get("light") == "red" and item.get("key")
+                            and not record.get("pending")
                             and record.get("condition") == item["code"] and record.get("key") == item["key"])
         if not repeat and sent_by_watchdog:
             current[item["id"]] = key                   # this host's watchdog recorded sending it; repeat from tomorrow
@@ -180,17 +203,26 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
             current[item["id"]] = key
         else:
             delivered = False                           # not recorded for today: the next run tries again
-            if prior:
-                parts = prior.split("|")
-                if len(parts) >= 5:                     # keep yesterday's day (so it retries) with today's watermark
-                    parts[4] = key.split("|")[4]
+            if prior and not pending:
+                current[item["id"]] = _with_watermark(prior, key)       # keep the old day (retry) with the new watermark
+            else:
+                parts = key.split("|")
+                parts[2] = "pending"                    # never delivered: retried, and never announced as recovered
                 current[item["id"]] = "|".join(parts)
     for job_id, prior in told.items():
         if job_id in current:
             continue
-        _, _, host = _split(prior)
+        _, prior_day, host = _split(prior)
         if not host:
             continue                                    # a key from before C0.1: forgotten quietly, once
+        if prior_day == "pending":
+            seen_p = observed.get(host, {}).get(job_id) or {}
+            succ_p = status.parse_time(seen_p.get("last_success_at"))
+            bnd_p = _boundary(prior)
+            if host in fresh and seen_p.get("code") == "ok" and succ_p and (bnd_p is None or succ_p > bnd_p):
+                continue                                # never delivered and now recovered: dropped quietly
+            current[job_id] = prior
+            continue
         if job_id not in registered:
             continue                                    # retired or removed from the registry: not a recovery, dropped quietly
         if host not in fresh:

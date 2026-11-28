@@ -113,16 +113,23 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
         if verdict.state == "red":
             mark = {"condition": verdict.code, "key": verdict.key}
             evidence = health.evidence_at(verdict.code, doc)
-            # The incident's evidence watermark only moves forward, and is updated before any "already told" exit, so
-            # a newer failure raises it and a replayed older record can never lower it (Codex integration recheck v0.3).
+            # Two separate things are kept per job (Codex integration rechecks v0.3, v0.4):
+            #   since      the incident's evidence watermark: only ever moves forward, whatever the condition, and is
+            #              advanced before any exit, including a failed send;
+            #   condition/key/told  what was *delivered* (dedup) and the evidence time of that delivery; a replay is a
+            #              record no newer than "told", so a failed send's retry is never mistaken for one;
+            #              "pending" marks an alert not yet delivered (retried, never announced as recovered).
             watermark = _later((prior or {}).get("since"), evidence)
-            if prior and {k: prior.get(k) for k in mark} == mark:
+            delivered_prior = bool(prior) and not prior.get("pending")
+            if delivered_prior and {k: prior.get(k) for k in mark} == mark:
                 prior["since"] = watermark
                 continue                                                        # already told
-            if prior and prior.get("condition") == verdict.code and _not_after(evidence, prior.get("since")):
-                prior["since"] = watermark                                      # a replayed older record: no new alert
+            told_at = (prior or {}).get("told", (prior or {}).get("since"))     # evidence of what was delivered
+            if delivered_prior and _not_after(evidence, told_at):
+                prior["since"] = watermark                                      # a replayed older record, any condition
                 continue
             mark["since"] = watermark
+            mark["told"] = evidence                                             # set only when this alert is delivered
             if verdict.code == "failed" and doc and doc.get("alert") == "sent":
                 state[job.id] = mark                                            # the wrapper already told Robert
                 continue
@@ -131,7 +138,13 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
                 state[job.id] = mark
             else:
                 delivered = False
-        elif verdict.code in ("ok", "warn") and prior and _recovered(doc, prior):
+                if delivered_prior:
+                    prior["since"] = watermark                                  # the old delivery stays; evidence advances
+                else:
+                    state[job.id] = {"pending": True, "since": watermark}       # retried next run; never "recovered"
+        elif prior and prior.get("pending") and verdict.code in ("ok", "warn") and _recovered(doc, prior):
+            state.pop(job.id, None)                                             # never delivered: dropped quietly
+        elif verdict.code in ("ok", "warn") and prior and not prior.get("pending") and _recovered(doc, prior):
             # Affirmative recovery only (WS3 C0.2; Codex stack integration review): a run that *completed after* the
             # incident. A retry still running beside a recent old success, a first run, late, unknown or skew is not
             # proof the incident is over; the state is kept.
