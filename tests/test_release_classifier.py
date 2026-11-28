@@ -238,6 +238,10 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/jobs/daily_health.py": ("core.jobs",),
     "scripts/jobs/pull_health.py": ("core.jobs",),
     "scripts/jobs/helper_check.py": ("core.jobs",),
+    # The two-layer health checks (28 Nov 2026): host tools (EC2 jobs-tools; canary_emit on the Mac), not a release image.
+    "scripts/jobs/service_probes.py": ("core.jobs",),
+    "scripts/jobs/functional_weekly.py": ("core.jobs",),
+    "scripts/jobs/canary_emit.py": ("core.jobs",),
     # The Apprentice's scheduled health check (FF-19): helpers run the cos-scheduler image, which a core/jobs change rebuilds.
     "services/helper_seats/types.py": ("core.jobs",),
     # MC's voice status digest (#542), in the portal, which a core/jobs change rebuilds.
@@ -642,7 +646,11 @@ def _vault_runtime_importers(root):
                      "core/mc_learning/statements.py": ("core.memory_shelf.render",),
                      # FF-19 (#537): the Mac push of its health report uses the Vault Dest; the import runs only on the Mac,
                      # from its runtime pin, never in a release image or on EC2/Dev (they push with the instance role).
-                     "core/jobs/health.py": ("core.memory_backup.backup",)}
+                     "core/jobs/health.py": ("core.memory_backup.backup",),
+                     # The weekly canary emit (28 Nov 2026): runs on the Mac from the main checkout, never in an image.
+                     "scripts/jobs/canary_emit.py": ("core.memory_shelf.canary", "core.memory_shelf.codes",
+                                                     "core.memory_shelf.inbox", "core.memory_shelf.config",
+                                                     "core.memory_shelf.shelf")}
     report_dependencies = {
         "core/memory_ask/regression.py": ("core.memory_ask.runner",),
         "core/memory_ask/runner.py": ("core.memory_ask.consumer", "core.memory_ask.context", "core.memory_ask.citation"),

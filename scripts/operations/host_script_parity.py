@@ -14,6 +14,10 @@ listed entry, the sha256 it must have at this commit. On the host, as root:
     shipped their tools, so every deploy keeps them in place; and MC's read-only planning copy every 5 minutes
     (/etc/cron.d/minimoi-planning-mirror, #587) when the deploy has shipped scripts/operations/planning_mirror.sh.
 
+Two parts (28 Nov 2026): the bundle travels base64 inside one SSM command each, and AWS refuses a command over ~97 KB. An
+entry with ``"part": 2`` (the jobs tools) ships in a second bundle (``bundle --part 2``), installed by its own SSM command
+before part 1 (``install --part 2``). Every part carries the full manifest and this tool; ``install`` puts in place only its
+own part's files. Without ``--part``, one bundle holds everything (tests, a manual install).
 Why: the deploy copied a fixed list of scripts, so the hand-installed backup script stayed old and the CoS store had no
 backup in production (#505). Standard library only; nothing here reads file contents beyond hashing.
 """
@@ -68,7 +72,7 @@ def build_manifest(repo: Path, entries: list[dict], commit: str) -> dict:
         if not src.is_file():
             raise SystemExit(f"listed repo file missing: {e['repo']}")
         files[e["host"]] = {"repo": e["repo"], "sha256": sha256_file(src), "ship": bool(e.get("ship")),
-                            "mode": e.get("mode", "0755")}
+                            "mode": e.get("mode", "0755"), "part": int(e.get("part", 1))}
     return {"format": FORMAT, "commit": commit, "files": files}
 
 
@@ -81,7 +85,10 @@ def _plain(info: tarfile.TarInfo) -> tarfile.TarInfo:
     return info
 
 
-def bundle(repo: Path, config: Path, commit: str, out: Path) -> dict:
+SELF = "scripts/operations/host_script_parity.py"
+
+
+def bundle(repo: Path, config: Path, commit: str, out: Path, part: int | None = None) -> dict:
     entries = load_config(config)
     manifest = build_manifest(repo, entries, commit)
     raw = json.dumps(manifest, indent=2, sort_keys=True).encode()
@@ -91,19 +98,24 @@ def bundle(repo: Path, config: Path, commit: str, out: Path) -> dict:
         info = tarfile.TarInfo(MANIFEST_NAME)
         info.size, info.mode = len(raw), 0o644
         tar.addfile(info, io.BytesIO(raw))
+        names = []
         for e in entries:
-            if e.get("ship"):
-                tar.add(repo / e["repo"], arcname=e["repo"], recursive=False, filter=_plain)
+            if e.get("ship") and (part is None or int(e.get("part", 1)) == part):
+                names.append(e["repo"])
+        if part is not None and SELF not in names:
+            names.append(SELF)                        # every part needs the tool to install itself
+        for name in dict.fromkeys(names):
+            tar.add(repo / name, arcname=name, recursive=False, filter=_plain)
     return manifest
 
 
-def install(src: Path, manifest_out: Path) -> dict:
+def install(src: Path, manifest_out: Path, part: int | None = None) -> dict:
     manifest = json.loads((src / MANIFEST_NAME).read_text())
     if manifest.get("format") != FORMAT:
         raise SystemExit("unexpected manifest format")
     installed = []
     for host, f in sorted(manifest["files"].items()):
-        if not f["ship"]:
+        if not f["ship"] or (part is not None and int(f.get("part", 1)) != part):
             continue
         body = src / f["repo"]
         if sha256_file(body) != f["sha256"]:
@@ -193,8 +205,10 @@ def main(argv=None) -> int:
     b.add_argument("--config", default="config/host_scripts.json")
     b.add_argument("--commit", required=True)
     b.add_argument("--out", required=True)
+    b.add_argument("--part", type=int, choices=(1, 2), default=None)
     i = sub.add_parser("install")
     i.add_argument("--from", dest="src", required=True)
+    i.add_argument("--part", type=int, choices=(1, 2), default=None)
     i.add_argument("--manifest", default=DEFAULT_MANIFEST)
     c = sub.add_parser("check")
     c.add_argument("--manifest", default=DEFAULT_MANIFEST)
@@ -202,11 +216,11 @@ def main(argv=None) -> int:
     sub.add_parser("install-cron")
     a = ap.parse_args(argv)
     if a.cmd == "bundle":
-        m = bundle(Path(a.repo), Path(a.config), a.commit, Path(a.out))
+        m = bundle(Path(a.repo), Path(a.config), a.commit, Path(a.out), a.part)
         print(json.dumps({"files": len(m["files"]), "shipped": sum(f["ship"] for f in m["files"].values())}))
         return 0
     if a.cmd == "install":
-        print(json.dumps(install(Path(a.src), Path(a.manifest))))
+        print(json.dumps(install(Path(a.src), Path(a.manifest), a.part)))
         return 0
     if a.cmd == "check":
         res = check(Path(a.manifest))

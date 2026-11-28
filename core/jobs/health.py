@@ -35,7 +35,7 @@ from core.jobs import judge, status
 REPORT_VERSION = 1
 NEEDS_ACTION, WATCH, FINE = "needs action", "watch", "fine"
 SEVERITY_ORDER = {NEEDS_ACTION: 0, WATCH: 1, FINE: 2}
-RED_CODES = ("failed", "missed", "stuck", "never_ran", "no_success")
+RED_CODES = ("failed", "missed", "stuck", "never_ran", "no_success", "not_registered")
 REPO_CODES = ("repo_skipped", "repo_behind", "repo_unreadable")      # MC's repository copy (#585)
 WATCH_CODES = ("late", "warn", "skew", "report_stale", "report_missing", "report_unreadable") + REPO_CODES
 REPO_COPY_MAX = 1024                # the deploy writes one short line
@@ -52,6 +52,7 @@ HOW = {"failed": "last run failed", "missed": "no completed run in time", "stuck
        "not_due": "not due yet", "first_run": "first run in progress", "not_tracked": "not watched yet",
        "report_stale": "no new watchdog report", "report_missing": "no watchdog report has arrived",
        "report_unreadable": "watchdog report unreadable", "ok": "ok",
+       "not_registered": "expected, but not in the jobs registry, so nothing runs or watches it",
        "repo_skipped": "the deploy could not refresh MC's repository copy, so MC reads older code",
        "repo_behind": "MC's repository copy is not at the commit the deploy wanted",
        "repo_unreadable": "the deploy's record of MC's repository copy is unreadable"}
@@ -82,6 +83,8 @@ def observe(job, roots: dict, now: datetime):
     kind = job.evidence.get("kind", "status_file")
     if kind == "none":
         return None, judge.Verdict("unknown", "not_tracked", "none")
+    if kind == "unregistered":                          # config/services.json requires it; the registry lacks it
+        return None, judge.Verdict("red", "not_registered", "registry")
     if kind == "mtime":
         path = Path(job.evidence["path"])
         try:
@@ -183,9 +186,69 @@ def host_report(reg, host: str, roots: dict, now: datetime, previous: dict | Non
                       "last_success_at": (doc or {}).get("last_success_at"), "off_since": since,
                       "summary": (doc or {}).get("summary", "")
                       if job.evidence.get("kind") in ("status_file", "repo_copy") else ""})
-    return {"schema_version": REPORT_VERSION, "host": host, "checked_at": status.iso(now),
-            "worst": judge.worst(i["light"] for i in items if i["code"] != "not_tracked"),
-            "counts": _counts(items), "items": items}
+    report = {"schema_version": REPORT_VERSION, "host": host, "checked_at": status.iso(now),
+              "worst": judge.worst(i["light"] for i in items if i["code"] != "not_tracked"),
+              "counts": _counts(items), "items": items}
+    layers = two_layers(items, now)
+    if layers["liveness"]["total"] or layers["functional"]:
+        report["layers"] = layers
+    return report
+
+
+# ── the two layers (28 Nov 2026): "is everything up?" daily, "does it work?" weekly ─────────────────────────────────
+
+PROBE_PREFIX, ROUTE_PREFIX = "svc-", "fn-"          # == core.jobs.services
+ROUTE_RESULT = {"ok": "pass", "failed": "fail", "warn": "skip", "missed": "stale", "never_ran": "missing",
+                "no_success": "fail", "not_due": "not_yet", "late": "pass", "skew": "unknown"}
+
+
+def route_result(item: dict) -> str:
+    """One word for a weekly route: pass | fail | skip | stale | missing | not_yet | unknown. ``late`` (between the week
+    and the 8-day limit) still counts as the last pass."""
+    code = item.get("code")
+    said = str(item.get("summary", "")).split(":", 1)[0]
+    if code in ("late", "warn", "failed", "no_success") and said in ("pass", "fail", "skip"):
+        return said                                   # the run's own word (a skip with no earlier pass is red, but a skip)
+    return ROUTE_RESULT.get(code, "unknown")
+
+
+def two_layers(items, now: datetime) -> dict:
+    """Both layers from a host's items: liveness {up, total, down: [ids]} and functional {route: {result, light,
+    checked_at, age_s}}. Stale (over 8 days) or missing weekly results are red already in the items (missed / never_ran)."""
+    probes = [i for i in items if str(i.get("id", "")).startswith(PROBE_PREFIX)]
+    down = sorted(i["id"][len(PROBE_PREFIX):] for i in probes if i.get("light") != "green")
+    functional = {}
+    for i in items:
+        if not str(i.get("id", "")).startswith(ROUTE_PREFIX):
+            continue
+        at = status.parse_time(i.get("evidence_at"))
+        functional[i["id"][len(ROUTE_PREFIX):]] = {
+            "result": route_result(i), "light": i.get("light"), "checked_at": i.get("evidence_at"),
+            "age_s": None if at is None else max(0, int((now - at).total_seconds())), "name": i.get("name", "")}
+    return {"liveness": {"up": len(probes) - len(down), "total": len(probes), "down": down}, "functional": functional}
+
+
+def layer_lines(reports: dict) -> list[str]:
+    """Plain lines for MC: liveness per host, then each weekly route with its result and age. A host with routes in the
+    registry but no layers in its report reads as missing, never as fine."""
+    lines = []
+    for host, report in sorted(reports.items()):
+        layers = (report or {}).get("layers")
+        if not layers:
+            continue
+        live = layers["liveness"]
+        if live["total"]:
+            text = f"Up ({host}): {live['up']} of {live['total']} services answering"
+            lines.append(text + (f"; down: {', '.join(live['down'])}." if live["down"] else "."))
+        routes = layers.get("functional") or {}
+        if routes:
+            parts = []
+            for rid, r in sorted(routes.items(), key=lambda kv: (kv[1]["result"] == "pass", kv[0])):
+                age = duration(r.get("age_s"))
+                word = r["result"].upper() if r["result"] != "pass" else "pass"
+                parts.append(f"{rid} {word}" + (f" ({age} ago)" if age else ""))
+            lines.append(f"Weekly functional check ({host}; stale over 8 days or missing is red): " + "; ".join(parts) + ".")
+    return lines
 
 
 def evidence_at(code: str, doc: dict | None) -> str | None:
