@@ -110,6 +110,9 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
         if not alerts:
             continue
         prior = state.get(job.id)
+        if prior and not prior.get("pending") and "told" not in prior:
+            prior["told"] = prior.get("since")          # a legacy entry: its 'since' was the delivered evidence time;
+            #                                             keep it as 'told' before the watermark moves (recheck v0.5)
         if verdict.state == "red":
             mark = {"condition": verdict.code, "key": verdict.key}
             evidence = health.evidence_at(verdict.code, doc)
@@ -124,7 +127,7 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
             if delivered_prior and {k: prior.get(k) for k in mark} == mark:
                 prior["since"] = watermark
                 continue                                                        # already told
-            told_at = (prior or {}).get("told", (prior or {}).get("since"))     # evidence of what was delivered
+            told_at = (prior or {}).get("told")                                 # evidence of what was delivered
             if delivered_prior and _not_after(evidence, told_at):
                 prior["since"] = watermark                                      # a replayed older record, any condition
                 continue

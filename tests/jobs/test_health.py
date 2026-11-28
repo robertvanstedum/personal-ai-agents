@@ -784,7 +784,7 @@ def test_hourly_watchdog_does_not_call_a_running_first_run_recovered(tmp_path):
     state = {"broken": {"condition": "failed", "key": "old-run"}}
     sent = []
     wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
-    assert sent == [] and state["broken"] == {"condition": "failed", "key": "old-run"}
+    assert sent == [] and {k: state["broken"][k] for k in ("condition", "key")} == {"condition": "failed", "key": "old-run"}
 
 
 def test_hourly_watchdog_announces_recovery_on_green_only(tmp_path):
@@ -997,3 +997,17 @@ def test_daily_a_stale_warning_from_before_the_failure_is_not_improved(tmp_path)
     _republish(folder, r, jobs, NOW + 5 * MIN)
     run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
     assert len(sent) == 2 and "improved" in sent[1]
+
+
+def test_a_legacy_state_entry_keeps_its_delivery_time_so_a_failed_newer_alert_is_retried(tmp_path):
+    """Codex recheck v0.5: legacy {condition, key, since} with no 'told', then a newer failure whose send fails."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs = tmp_path / "jobs"
+    state = {"broken": {"condition": "failed", "key": "f0", "since": status.iso(NOW)}}       # written before 'told'
+    _doc(jobs, j, state="failed", started=NOW + 4 * MIN, finished=NOW + 5 * MIN, success=NOW - 10 * MIN, run="f5")
+    wd.check(jobs, [j], state, lambda t: "not_sent", NOW + 6 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN) and state["broken"]["told"] == status.iso(NOW)
+    sent = []
+    wd.check(jobs, [j], json.loads(json.dumps(state)), lambda t: sent.append(t) or "sent", NOW + 7 * MIN)
+    assert len(sent) == 1 and "failed" in sent[0]
