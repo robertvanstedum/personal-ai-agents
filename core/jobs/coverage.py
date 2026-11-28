@@ -230,6 +230,8 @@ def compare(reg, services: dict, targets: list[Target], complete_scopes: set, en
     rows, bound, bound_targets = [], set(), set()
     for t in targets:
         if t.id in selected["exclude"]:
+            for collector, ns, native in t.entries:    # its native identities are still known: never "unregistered"
+                bound.add((t.host, t.environment, collector, ns, t.plane, native))
             continue                                   # deliberately excluded: reported as out_of_scope, not evaluated
         if t.environment == selected["environment"] or selected["environment"] == "unscoped":
             bound_targets.add((t.kind, t.id))          # only a binding in the selected environment covers it

@@ -363,3 +363,12 @@ def test_scope_an_excluded_bound_target_is_not_evaluated():
     rows = run([CRON_B], [env("cron", "root", [])], hosts=("ec2",), exclude=("nightly-backup",))
     mine = [r for r in rows if r.get("target") == "job:nightly-backup"]
     assert len(mine) == 1 and mine[0]["result"] == "out_of_scope" and "excluded" in mine[0]["flags"]
+
+
+def test_scope_an_excluded_targets_observed_native_is_not_unregistered():
+    """Codex C3.2 recheck v0.3: the excluded target's binding was dropped before the unbound loop."""
+    e = env("cron", "root", [{"native_id": "minimoi:backup-local"}])
+    rows = run([CRON_B], [e], complete_scopes=[("ec2", "cron", "root")], hosts=("ec2",), exclude=("nightly-backup",))
+    assert not any(r.get("native") == "minimoi:backup-local" for r in rows)
+    mine = [r for r in rows if r.get("target") == "job:nightly-backup"]
+    assert len(mine) == 1 and mine[0]["result"] == "out_of_scope"
