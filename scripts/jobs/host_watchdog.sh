@@ -49,9 +49,18 @@ export AWS_DEFAULT_REGION=us-east-1
 vault="${MINIMOI_JOBS_HEALTH_DEST:-s3://minimoi-backups/vault}"
 if [ "$host" = ec2 ]; then
   export MINIMOI_TELEGRAM_SSM_PARAM=/minimoi/production/telegram_bot_token TELEGRAM_CHAT_ID=8379221702
+  # The one ops bot (WS3 C0.5): used once Robert stores its token here; until then the current bot sends.
+  export MINIMOI_OPS_TELEGRAM_SSM_PARAM=/minimoi/production/ops_telegram_bot_token
   export MINIMOI_JOBS_HEALTH_PULL="$vault"
 else
   export MINIMOI_JOBS_HEALTH_PUSH="$vault"
+fi
+# The outer dead-man's switch (WS3 C0.4): each run pings the check URL Robert stores at <prefix><job id>
+# (jobs-watchdog-<host>, jobs-daily-health[-dev]). Nothing stored: no ping. Deleting the parameter stops it.
+if [ "$host" = ec2 ]; then
+  export MINIMOI_DEADMAN_SSM_PREFIX=/minimoi/production/deadman_url_
+else
+  export MINIMOI_DEADMAN_SSM_PREFIX=/minimoi/staging/deadman_url_
 fi
 mkdir -p "$logs"
 case "$mode" in

@@ -48,7 +48,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from core.jobs import alert, health, judge, registry, schedule, status  # noqa: E402
+from core.jobs import alert, deadman, health, judge, registry, schedule, status  # noqa: E402
 
 JOB_ID = "jobs-watchdog"
 DEFAULT_JOBS_ROOT = "~/minimoi-staging/data/jobs"
@@ -316,11 +316,14 @@ def run(*, jobs_root, host="mac", registry_path=None, sender=alert.send,
 
 def main() -> int:
     root = Path(os.environ.get("MINIMOI_JOBS_ROOT") or DEFAULT_JOBS_ROOT).expanduser()
-    return run(jobs_root=root, host=os.environ.get("MINIMOI_JOBS_HOST") or "mac",
+    host = os.environ.get("MINIMOI_JOBS_HOST") or "mac"
+    code = run(jobs_root=root, host=host,
                registry_path=os.environ.get("MINIMOI_JOBS_REGISTRY") or None, roots=roots_from_env(root),
                alerts=(os.environ.get("MINIMOI_JOBS_ALERT") or "on") != "off",
                health_dir=os.environ.get("MINIMOI_JOBS_HEALTH_DIR") or None,
                push_dest=os.environ.get("MINIMOI_JOBS_HEALTH_PUSH") or None)
+    deadman.report(watchdog_id(host), code)          # outer dead-man's switch (WS3 C0.4); never changes the code
+    return code
 
 
 if __name__ == "__main__":

@@ -155,10 +155,17 @@ def check(manifest_path: Path) -> dict:
             "mismatched": mismatched, "missing": missing}
 
 
+OPS_BOT_PARAMS = ("/minimoi/production/ops_telegram_bot_token", "/minimoi/production/telegram_bot_token")
+
+
 def notify(result: dict) -> None:
-    token = subprocess.run(["aws", "ssm", "get-parameter", "--name", "/minimoi/production/telegram_bot_token",
-                            "--with-decryption", "--query", "Parameter.Value", "--output", "text",
-                            "--region", "us-east-1"], capture_output=True, text=True).stdout.strip()
+    token = ""
+    for param in OPS_BOT_PARAMS:                       # the one ops bot (WS3 C0.5) first, then the current bot
+        token = subprocess.run(["aws", "ssm", "get-parameter", "--name", param,
+                                "--with-decryption", "--query", "Parameter.Value", "--output", "text",
+                                "--region", "us-east-1"], capture_output=True, text=True).stdout.strip()
+        if token:
+            break
     if not token:
         return
     names = [os.path.basename(h) for h in result["mismatched"] + result["missing"]]

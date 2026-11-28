@@ -23,13 +23,17 @@ mkdir -p /opt/minimoi/logs
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"; }
 
 notify_failure() {
-    local token
-    token=$(aws ssm get-parameter \
-        --name /minimoi/production/telegram_bot_token \
-        --with-decryption \
-        --query Parameter.Value \
-        --output text \
-        --region us-east-1 2>/dev/null || true)
+    local token param
+    # The one ops bot (WS3 C0.5) once its token is stored; until then the current bot.
+    for param in /minimoi/production/ops_telegram_bot_token /minimoi/production/telegram_bot_token; do
+        token=$(aws ssm get-parameter \
+            --name "$param" \
+            --with-decryption \
+            --query Parameter.Value \
+            --output text \
+            --region us-east-1 2>/dev/null || true)
+        [ -n "$token" ] && break
+    done
     if [ -n "$token" ]; then
         curl -sf "https://api.telegram.org/bot${token}/sendMessage" \
             -d chat_id="${TELEGRAM_CHAT_ID}" \

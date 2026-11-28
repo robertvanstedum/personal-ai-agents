@@ -20,7 +20,7 @@ set -eu
 host="${1:-}"; shift || true
 etc="${MINIMOI_ETC:-/etc}"
 systemctl_bin="${SYSTEMCTL:-systemctl}"
-FILES="core/__init__.py core/jobs/__init__.py core/jobs/alert.py core/jobs/health.py core/jobs/judge.py
+FILES="core/__init__.py core/jobs/__init__.py core/jobs/alert.py core/jobs/deadman.py core/jobs/health.py core/jobs/judge.py
 core/jobs/registry.py core/jobs/schedule.py core/jobs/status.py core/jobs/services.py core/jobs/probes.py
 scripts/jobs/watchdog.py scripts/jobs/daily_health.py scripts/jobs/pull_health.py scripts/jobs/service_probes.py
 scripts/jobs/functional_weekly.py scripts/jobs/host_watchdog.sh config/scheduled_jobs.json config/services.json"

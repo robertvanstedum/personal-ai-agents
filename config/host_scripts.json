@@ -16,6 +16,7 @@
     {"host": "/opt/minimoi/jobs-tools/core/__init__.py", "repo": "core/__init__.py", "ship": true, "mode": "0644", "part": 2},
     {"host": "/opt/minimoi/jobs-tools/core/jobs/__init__.py", "repo": "core/jobs/__init__.py", "ship": true, "mode": "0644", "part": 2},
     {"host": "/opt/minimoi/jobs-tools/core/jobs/alert.py", "repo": "core/jobs/alert.py", "ship": true, "mode": "0644", "part": 2},
+    {"host": "/opt/minimoi/jobs-tools/core/jobs/deadman.py", "repo": "core/jobs/deadman.py", "ship": true, "mode": "0644", "part": 2},
     {"host": "/opt/minimoi/jobs-tools/core/jobs/health.py", "repo": "core/jobs/health.py", "ship": true, "mode": "0644", "part": 2},
     {"host": "/opt/minimoi/jobs-tools/core/jobs/judge.py", "repo": "core/jobs/judge.py", "ship": true, "mode": "0644", "part": 2},
     {"host": "/opt/minimoi/jobs-tools/core/jobs/registry.py", "repo": "core/jobs/registry.py", "ship": true, "mode": "0644", "part": 2},

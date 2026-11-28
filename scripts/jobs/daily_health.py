@@ -50,7 +50,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from core.jobs import alert, health, judge, registry, schedule, status  # noqa: E402
+from core.jobs import alert, deadman, health, judge, registry, schedule, status  # noqa: E402
 
 JOB_ID = "jobs-daily-health"
 DAILY_NAME = "health-daily.json"
@@ -292,9 +292,11 @@ def run(*, jobs_root, health_dir, registry_path=None, sender=alert.send, notify_
 def main() -> int:
     root = Path(os.environ.get("MINIMOI_JOBS_ROOT") or "/opt/minimoi/jobs")
     folder = os.environ.get("MINIMOI_JOBS_HEALTH_DIR") or str(root)
-    return run(jobs_root=root, health_dir=folder, registry_path=os.environ.get("MINIMOI_JOBS_REGISTRY") or None,
-               notify_on=(os.environ.get("MINIMOI_JOBS_NOTIFY") or "on") != "off",
-               host=os.environ.get("MINIMOI_JOBS_HOST") or "ec2")
+    host = os.environ.get("MINIMOI_JOBS_HOST") or "ec2"
+    code = run(jobs_root=root, health_dir=folder, registry_path=os.environ.get("MINIMOI_JOBS_REGISTRY") or None,
+               notify_on=(os.environ.get("MINIMOI_JOBS_NOTIFY") or "on") != "off", host=host)
+    deadman.report(daily_id(host), code)             # outer dead-man's switch (WS3 C0.4); never changes the code
+    return code
 
 
 if __name__ == "__main__":

@@ -2,7 +2,8 @@
 
 Token and chat id: macOS Keychain (service ``telegram``: ``bot_token`` and ``chat_id``), then the
 ``TELEGRAM_BOT_TOKEN`` / ``TELEGRAM_CHAT_ID`` environment, then (a Linux host, FF-19) the token from the SSM parameter
-named by ``MINIMOI_TELEGRAM_SSM_PARAM``, read with the host's own role through the aws CLI. The token is never printed, logged or put in an
+named by ``MINIMOI_OPS_TELEGRAM_SSM_PARAM`` (the one ops bot, WS3 C0.5) or, while that is unset or not yet stored,
+``MINIMOI_TELEGRAM_SSM_PARAM``, read with the host's own role through the aws CLI. The token is never printed, logged or put in an
 error: every failure becomes the word ``not_sent``. Messages carry a job id, a state and fixed codes only;
 anything outside a narrow character set is dropped before sending, so a message cannot carry content.
 """
@@ -56,8 +57,12 @@ def send(text: str, *, env=None, keychain: Callable[[str], str | None] = _keycha
     env = os.environ if env is None else env
     try:
         token = keychain("bot_token") or env.get("TELEGRAM_BOT_TOKEN")
-        if not token and env.get("MINIMOI_TELEGRAM_SSM_PARAM"):
-            token = ssm(env["MINIMOI_TELEGRAM_SSM_PARAM"])
+        # One ops bot (WS3 C0.5, #213): its parameter first; while it is not stored, the current bot's.
+        for name in (env.get("MINIMOI_OPS_TELEGRAM_SSM_PARAM"), env.get("MINIMOI_TELEGRAM_SSM_PARAM")):
+            if token:
+                break
+            if name:
+                token = ssm(name)
         chat_id = keychain("chat_id") or env.get("TELEGRAM_CHAT_ID")
         if not token or not chat_id:
             return NOT_SENT
