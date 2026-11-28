@@ -26,9 +26,10 @@ its last run failed, it has been ``running`` longer than ``stuck_after_s``, or i
   ``<dest>/health/<host>/`` so production MC sees this host (``core.jobs.health.push``). A failed push makes the run
   ``warn`` (result ``health-push: failed``); the report itself is still written here.
 * Its own status file lists each judged job's code while they fit the contract's 20 result parts. A host with more
-  (production judges 24) keeps the problems by name and counts the rest (``fit_results``); the full list is in the report.
-* ``MINIMOI_JOBS_ALERT=off`` judges and reports without sending anything: on EC2 and Dev the daily check
-  (``scripts/jobs/daily_health.py``) is the one that sends, and only for ``needs action``.
+  (production judges 27) keeps the problems by name and counts the rest (``fit_results``); the full list is in the report.
+* ``MINIMOI_JOBS_ALERT=off`` judges and reports without sending anything. Dev runs that way. Production sends red items
+  and recoveries hourly (``host_watchdog.sh``, WS3 C0.2); the daily check (``scripts/jobs/daily_health.py``) adds yellow
+  items off for more than a day and repeats open problems daily.
 
 Exit codes: 0 done (all alerts delivered or none needed); 1 an alert could not be sent, or the registry is unreadable;
 2 the watchdog's own status file could not be written.
@@ -109,10 +110,29 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
         if not alerts:
             continue
         prior = state.get(job.id)
+        if prior and not prior.get("pending") and "told" not in prior:
+            prior["told"] = prior.get("since")          # a legacy entry: its 'since' was the delivered evidence time;
+            #                                             keep it as 'told' before the watermark moves (recheck v0.5)
         if verdict.state == "red":
             mark = {"condition": verdict.code, "key": verdict.key}
-            if prior and {k: prior.get(k) for k in mark} == mark:
+            evidence = health.evidence_at(verdict.code, doc)
+            # Two separate things are kept per job (Codex integration rechecks v0.3, v0.4):
+            #   since      the incident's evidence watermark: only ever moves forward, whatever the condition, and is
+            #              advanced before any exit, including a failed send;
+            #   condition/key/told  what was *delivered* (dedup) and the evidence time of that delivery; a replay is a
+            #              record no newer than "told", so a failed send's retry is never mistaken for one;
+            #              "pending" marks an alert not yet delivered (retried, never announced as recovered).
+            watermark = _later((prior or {}).get("since"), evidence)
+            delivered_prior = bool(prior) and not prior.get("pending")
+            if delivered_prior and {k: prior.get(k) for k in mark} == mark:
+                prior["since"] = watermark
                 continue                                                        # already told
+            told_at = (prior or {}).get("told")                                 # evidence of what was delivered
+            if delivered_prior and _not_after(evidence, told_at):
+                prior["since"] = watermark                                      # a replayed older record, any condition
+                continue
+            mark["since"] = watermark
+            mark["told"] = evidence                                             # set only when this alert is delivered
             if verdict.code == "failed" and doc and doc.get("alert") == "sent":
                 state[job.id] = mark                                            # the wrapper already told Robert
                 continue
@@ -121,12 +141,56 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
                 state[job.id] = mark
             else:
                 delivered = False
-        elif verdict.state in ("green", "yellow") and prior:
+                if delivered_prior:
+                    prior["since"] = watermark                                  # the old delivery stays; evidence advances
+                else:
+                    state[job.id] = {"pending": True, "since": watermark}       # retried next run; never "recovered"
+        elif prior and prior.get("pending") and verdict.code in ("ok", "warn") and _recovered(doc, prior):
+            state.pop(job.id, None)                                             # never delivered: dropped quietly
+        elif verdict.code in ("ok", "warn") and prior and not prior.get("pending") and _recovered(doc, prior):
+            # Affirmative recovery only (WS3 C0.2; Codex stack integration review): a run that *completed after* the
+            # incident. A retry still running beside a recent old success, a first run, late, unknown or skew is not
+            # proof the incident is over; the state is kept.
             if _send(sender, f"minimoi job {job.id} on {job.host}: recovered, now {verdict.code}"):
                 state.pop(job.id, None)
             else:
                 delivered = False
     return codes, delivered
+
+
+def _later(a, b):
+    """The later of two ISO times (either may be missing), as text."""
+    ta, tb = status.parse_time(a), status.parse_time(b)
+    if ta is None:
+        return b if tb is not None else a
+    if tb is None:
+        return a
+    return a if ta >= tb else b
+
+
+def _not_after(a, b) -> bool:
+    ta, tb = status.parse_time(a), status.parse_time(b)
+    return ta is not None and tb is not None and ta <= tb
+
+
+def _recovered(doc: dict | None, prior: dict) -> bool:
+    """True when ``doc`` records a completed run strictly newer than the incident in ``prior``: its state is ok or warn
+    and its ``last_success_at`` is later than the incident's evidence time (``since``: a failed run's finish, a stuck
+    run's start, a missed job's last success; for a legacy mark of a missed job its key). A completion replayed from
+    before the failure, or at the same instant, is not a recovery; a stuck run that later completes is (its finish is
+    after its start)."""
+    if not doc or doc.get("state") not in ("ok", "warn"):
+        return False
+    success = status.parse_time(doc.get("last_success_at"))
+    if success is None:
+        return False
+    if "since" in prior:
+        before = status.parse_time(prior.get("since"))
+        return before is None or success > before
+    before = status.parse_time(prior.get("key"))                         # a missed job's key is its last success
+    if before is not None:
+        return success > before
+    return bool(doc.get("run_id")) and doc.get("run_id") != prior.get("key")   # legacy failed mark: a different run
 
 
 QUIET = ("ok", "not_tracked", "not_due")             # dropped first when the codes do not fit the status file

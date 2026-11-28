@@ -271,6 +271,9 @@ def test_daily_check_reports_every_non_green_item_and_tells_telegram_once(tmp_pa
 
 def test_only_needs_action_reaches_telegram(tmp_path):
     jobs, folder, path = daily_setup(tmp_path, state="warn")
+    r = registry.load(path)
+    put(jobs, r.get("broken"), state="warn", finished=NOW - H, success=NOW - H)    # a fresh warning, not a day-old one
+    _republish(folder, r, jobs, NOW)
     sent = []
     code, text = run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
     assert code == 0 and sent == [] and "[watch]" in text
@@ -286,10 +289,13 @@ def test_an_unsent_message_is_retried_and_the_run_warns(tmp_path):
 
 
 def test_a_host_that_alerts_itself_is_not_told_twice(tmp_path):
+    # WS3 C0.1: only a recorded send by this host's watchdog counts as "already told" (not alerts: on alone)
     jobs, folder, path = daily_setup(tmp_path)
     doc = json.loads((folder / "health-ec2.json").read_text())
     doc["alerts"] = "on"
     (folder / "health-ec2.json").write_text(json.dumps(doc))
+    status.write_json_atomic(jobs, "watchdog-state.json",
+                             {"schema_version": 1, "jobs": {"broken": {"condition": "failed", "key": "r1"}}})
     sent = []
     run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
     assert sent == []
@@ -523,3 +529,485 @@ def test_mc_sees_the_macs_pulled_report(tmp_path):
 def test_the_mac_runtime_pushes_its_report():
     src = (REPO / "scripts/vault/runtime_install.py").read_text()
     assert "'MINIMOI_JOBS_HEALTH_PUSH': cfg['backup_dest']" in src
+
+
+# ---- WS3 Wave 0a (28 Nov 2026): yellow escalates, open problems repeat daily, recoveries are told ---------------------
+
+def test_yellow_for_more_than_a_day_needs_action():
+    base = {"id": "x", "name": "X", "host": "ec2", "light": "yellow", "code": "warn"}
+    assert health.severity({**base, "off_for_s": 23 * 3600}) == health.WATCH
+    assert health.severity({**base, "off_for_s": 25 * 3600}) == health.NEEDS_ACTION
+    assert health.severity({**base, "code": "late", "off_for_s": 25 * 3600}) == health.NEEDS_ACTION
+    stale = {**base, "light": "unknown", "code": "report_stale"}
+    assert health.severity({**stale, "off_for_s": 25 * 3600}) == health.WATCH       # the 72 h host rule decides
+    assert health.severity({**stale, "off_for_s": 73 * 3600}) == health.NEEDS_ACTION
+
+
+def test_a_long_warning_reaches_telegram_through_the_daily_check(tmp_path):
+    jobs, folder, path = tmp_path / "jobs", tmp_path / "health", None
+    path = registry_file(tmp_path, job(id="export", status_file="export.json"))
+    r = registry.load(path)
+    put(jobs, r.get("export"), state="warn", finished=NOW - H, success=NOW - H)
+    first = health.host_report(r, "ec2", {"jobs": str(jobs)}, NOW - 30 * H)      # yellow since 30 h ago
+    report = health.host_report(r, "ec2", {"jobs": str(jobs)}, NOW, previous=first)
+    report["alerts"] = "off"
+    health.publish(folder, "health-ec2.json", report)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert len(sent) == 1 and "needs action" in sent[0] and "30 h" in sent[0]
+
+
+def test_an_open_problem_is_repeated_once_a_chicago_day(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * H)      # same day: quiet
+    assert len(sent) == 1
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + D)          # next day: repeated
+    assert len(sent) == 2 and sent[1].startswith("minimoi health, still needs action")
+
+
+def _republish(folder, r, jobs, now, alerts="off"):
+    report = health.host_report(r, "ec2", {"jobs": str(jobs)}, now)
+    report["alerts"] = alerts
+    health.publish(folder, "health-ec2.json", report)
+
+
+def test_a_recovery_is_told_once_when_the_host_is_seen_fresh(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    put(jobs, r.get("broken"), state="ok", finished=NOW + H, success=NOW + H)
+    _republish(folder, r, jobs, NOW + 2 * H)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * H)
+    assert len(sent) == 2 and "recovered: broken (ec2)" in sent[1]
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 3 * H)
+    assert len(sent) == 2                                                                    # once only
+
+
+def test_a_silent_host_is_never_called_recovered(tmp_path):
+    """Codex review finding 1: an observation that cannot be made must not close a problem."""
+    jobs, folder, path = daily_setup(tmp_path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    (folder / "health-ec2.json").unlink()                                                   # the report goes missing
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * H)
+    assert not any("recovered" in t for t in sent)
+    state = json.loads((jobs / "health-daily-state.json").read_text())
+    assert "broken" in state["told"]                                                        # carried, not forgotten
+
+
+def test_a_stale_report_saying_alerts_on_does_not_silence_the_daily_check(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    doc = json.loads((folder / "health-ec2.json").read_text())
+    doc["alerts"] = "on"
+    (folder / "health-ec2.json").write_text(json.dumps(doc))
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * H)      # report 5 h old: stale
+    assert len(sent) == 1
+
+
+def test_a_red_the_hourly_watchdog_recorded_sending_is_repeated_from_the_next_day(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    _republish(folder, r, jobs, NOW, alerts="on")
+    status.write_json_atomic(jobs, "watchdog-state.json",
+                             {"schema_version": 1, "jobs": {"broken": {"condition": "failed", "key": "r1"}}})
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert sent == []                                                                       # its watchdog sent it
+    _republish(folder, r, jobs, NOW + D, alerts="on")
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + D)
+    assert len(sent) == 1 and "still needs action" in sent[0]
+
+
+def test_a_told_key_from_before_wave0a_is_forgotten_quietly(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path, state="ok")
+    r = registry.load(path)
+    put(jobs, r.get("broken"), state="ok", finished=NOW - H, success=NOW - H)
+    _republish(folder, r, jobs, NOW)
+    (jobs / "health-daily-state.json").write_text(json.dumps({"schema_version": 1, "told": {"gone": "failed|x"}}))
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert sent == []
+
+
+def test_ec2_hourly_watchdog_alerts_on_and_dev_stays_off():
+    text = (REPO / "scripts/jobs/host_watchdog.sh").read_text()
+    assert 'MINIMOI_JOBS_ALERT="${MINIMOI_JOBS_ALERT_EC2:-on}"' in text
+    assert "export MINIMOI_JOBS_ALERT=off" in text                                          # the dev branch
+
+
+def test_alerts_on_without_a_recorded_send_is_not_proof_of_delivery(tmp_path):
+    """Codex acceptance review: ``alerts: on`` alone proves no delivery."""
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    _republish(folder, r, jobs, NOW, alerts="on")                  # switch on, but no watchdog-state record
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert len(sent) == 1 and "needs action" in sent[0]
+
+
+def test_a_downgrade_is_improved_not_recovered(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    put(jobs, r.get("broken"), state="warn", finished=NOW + H, success=NOW + H)    # red -> fresh yellow
+    _republish(folder, r, jobs, NOW + 2 * H)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * H)
+    assert len(sent) == 2 and "improved" in sent[1] and "recovered" not in sent[1]
+
+
+def _told_then_publish(tmp_path, mutate, now_offset=2):
+    """A told red for job 'broken', then a report rewritten by ``mutate(doc)``; returns (sent, told)."""
+    jobs, folder, path = daily_setup(tmp_path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    doc = json.loads((folder / "health-ec2.json").read_text())
+    doc["checked_at"] = status.iso(NOW + now_offset * H)
+    mutate(doc)
+    (folder / "health-ec2.json").write_text(json.dumps(doc))
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + now_offset * H)
+    return sent, json.loads((jobs / "health-daily-state.json").read_text())["told"]
+
+
+def test_a_job_absent_from_a_fresh_report_stays_open(tmp_path):
+    """Codex Wave 0a review P1: absence is lost observation, not recovery."""
+    def drop(doc):
+        doc["items"] = [i for i in doc["items"] if i["id"] != "broken"]
+    sent, told = _told_then_publish(tmp_path, drop)
+    assert len(sent) == 1 and "broken" in told
+
+
+def test_a_job_turned_not_tracked_stays_open(tmp_path):
+    def untrack(doc):
+        for i in doc["items"]:
+            if i["id"] == "broken":
+                i.update(light="unknown", code="not_tracked")
+    sent, told = _told_then_publish(tmp_path, untrack)
+    assert len(sent) == 1 and "broken" in told
+
+
+def test_a_skewed_job_is_neither_improved_nor_recovered(tmp_path):
+    def skew(doc):
+        for i in doc["items"]:
+            if i["id"] == "broken":
+                i.update(light="unknown", code="skew")
+    sent, told = _told_then_publish(tmp_path, skew)
+    assert len(sent) == 1 and "broken" in told
+
+
+def test_a_future_dated_report_is_not_fresh_and_cannot_recover(tmp_path):
+    """Codex Wave 0a review P2: a report dated beyond the skew tolerance is not evidence."""
+    def future_green(doc):
+        doc["checked_at"] = status.iso(NOW + 10 * D)
+        for i in doc["items"]:
+            if i["id"] == "broken":
+                i.update(light="green", code="ok")
+    sent, told = _told_then_publish(tmp_path, future_green)
+    assert len(sent) == 1 and "broken" in told
+
+
+def test_a_report_just_within_the_skew_tolerance_is_fresh(tmp_path):
+    def near_green(doc):
+        doc["checked_at"] = status.iso(NOW + 2 * H + timedelta(seconds=30))
+        for i in doc["items"]:
+            if i["id"] == "broken":
+                i.update(light="green", code="ok", last_success_at=status.iso(NOW + H))   # a newer completion
+    sent, told = _told_then_publish(tmp_path, near_green)
+    assert len(sent) == 2 and "recovered" in sent[1] and "broken" not in told
+
+
+def test_a_job_removed_from_the_registry_is_dropped_without_a_message(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    other = registry_file(tmp_path, job(id="dev-thing", host="dev", status_file="dev-thing.json"))
+    doc = json.loads((folder / "health-ec2.json").read_text())
+    doc["items"], doc["checked_at"] = [], status.iso(NOW + 2 * H)
+    (folder / "health-ec2.json").write_text(json.dumps(doc))
+    run_daily(jobs, folder, other, lambda t: sent.append(t) or "sent", now=NOW + 2 * H)
+    assert len(sent) == 1 and "broken" not in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+
+
+def test_a_failed_watchdog_send_is_retried_by_the_daily_check(tmp_path):
+    """Codex Wave 0a review P1 #2: the real watchdog fails to send, its report still says alerts: on; the daily check
+    must try, and must not record a delivery it did not make."""
+    jobs, folder, path = tmp_path / "jobs", tmp_path / "health", registry_file(
+        tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    put(jobs, r.get("broken"), state="failed", success=NOW - 2 * D)
+    code = wd.run(jobs_root=jobs, host="ec2", registry_path=path, sender=lambda t: "not_sent", now=lambda: NOW,
+                  out=io.StringIO(), err=io.StringIO(), alerts=True, health_dir=folder)
+    assert code == 1 and json.loads((folder / "health-ec2.json").read_text())["alerts"] == "on"
+    attempts = []
+    code, _ = run_daily(jobs, folder, path, lambda t: attempts.append(t) or "not_sent")
+    assert code == 1 and len(attempts) == 1                                     # tried; failure stays retryable
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + H)
+    assert len(sent) == 1 and "needs action" in sent[0]
+
+
+def test_a_watchdog_send_for_another_condition_does_not_suppress(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    _republish(folder, r, jobs, NOW, alerts="on")
+    status.write_json_atomic(jobs, "watchdog-state.json",
+                             {"schema_version": 1, "jobs": {"broken": {"condition": "missed", "key": "x"}}})
+    sent = []
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert len(sent) == 1
+
+
+def test_a_failed_recovery_message_is_retried(tmp_path):
+    jobs, folder, path = daily_setup(tmp_path)
+    r = registry.load(path)
+    run_daily(jobs, folder, path, lambda t: "sent")
+    put(jobs, r.get("broken"), state="ok", finished=NOW + H, success=NOW + H)
+    _republish(folder, r, jobs, NOW + 2 * H)
+    code, _ = run_daily(jobs, folder, path, lambda t: "not_sent", now=NOW + 2 * H)
+    assert code == 1
+    sent = []
+    _republish(folder, r, jobs, NOW + 3 * H)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 3 * H)
+    assert len(sent) == 1 and "recovered" in sent[0]
+
+
+def test_hourly_watchdog_does_not_call_a_running_first_run_recovered(tmp_path):
+    """Codex Wave 0a recheck A: a prior failed incident, then a running status with no last success, is not recovery."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    jobs = tmp_path / "jobs"
+    put(jobs, r.get("broken"), state="running", finished=NOW - 10 * 60 * timedelta(seconds=1), success=None)
+    state = {"broken": {"condition": "failed", "key": "old-run"}}
+    sent = []
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert sent == [] and {k: state["broken"][k] for k in ("condition", "key")} == {"condition": "failed", "key": "old-run"}
+
+
+def test_hourly_watchdog_announces_recovery_on_green_only(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    jobs = tmp_path / "jobs"
+    put(jobs, r.get("broken"), state="ok", finished=NOW - H)
+    state = {"broken": {"condition": "failed", "key": "old-run"}}
+    sent = []
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and "recovered" in sent[0] and "broken" not in state
+
+
+def test_a_watchdog_record_of_an_older_run_does_not_suppress_a_new_failed_run(tmp_path):
+    """Codex Wave 0a recheck B: same condition, different occurrence key, failed hourly send: the daily check tries."""
+    jobs, folder, path = daily_setup(tmp_path)                                  # failed run "r1"
+    r = registry.load(path)
+    _republish(folder, r, jobs, NOW, alerts="on")
+    status.write_json_atomic(jobs, "watchdog-state.json",
+                             {"schema_version": 1, "jobs": {"broken": {"condition": "failed", "key": "old-run"}}})
+    sent = []
+    code, _ = run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert code == 0 and len(sent) == 1 and "needs action" in sent[0]
+
+
+# ---- Codex stack integration review (OPS_STACK_INTEGRATION_REVIEW_v0.1): a running retry is not a recovery --------
+
+def _failed_then(jobs, r, *, retry_state, retry_success, run="r2"):
+    """A failed run whose last success is recent (1 h ago), then a retry document."""
+    j = r.get("broken")
+    status.write_status(jobs, j.status_file, status.build(
+        job_id=j.id, host="ec2", run_id=run, state=retry_state, started_at=NOW - 5 * timedelta(minutes=1),
+        finished_at=None if retry_state == "running" else NOW - timedelta(minutes=1),
+        exit_code=None if retry_state == "running" else 0, summary="x", last_success_at=retry_success))
+
+
+def test_watchdog_a_running_retry_beside_a_recent_old_success_is_not_recovered(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    put(jobs, r.get("broken"), state="failed", finished=NOW - 30 * timedelta(minutes=1), success=NOW - H)
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and state["broken"]["since"] == status.iso(NOW - 30 * timedelta(minutes=1))   # failure time
+    _failed_then(jobs, r, retry_state="running", retry_success=NOW - H)                  # retry in progress
+    assert health.observe(r.get("broken"), {"jobs": str(jobs)}, NOW)[1].code == "ok"     # the judge says green
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and "broken" in state                                          # no recovery yet
+    _failed_then(jobs, r, retry_state="ok", retry_success=NOW - H, run="stale")          # completion, old success
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and "broken" in state                                          # stale completion: no
+    _failed_then(jobs, r, retry_state="ok", retry_success=NOW - timedelta(minutes=1))     # a newer success
+    restarted = json.loads(json.dumps(state))                                           # state survives a restart
+    wd.check(jobs, [r.get("broken")], restarted, lambda t: sent.append(t) or "sent", NOW)
+    wd.check(jobs, [r.get("broken")], restarted, lambda t: sent.append(t) or "sent", NOW + H)
+    assert len(sent) == 2 and "recovered" in sent[1] and "broken" not in restarted       # exactly one recovery
+
+
+def test_watchdog_a_legacy_mark_without_since_still_needs_a_newer_run(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    jobs, sent = tmp_path / "jobs", []
+    _failed_then(jobs, r, retry_state="ok", retry_success=NOW - H, run="r1")
+    state = {"broken": {"condition": "failed", "key": "r1"}}                              # the run that failed
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert sent == [] and "broken" in state
+    _failed_then(jobs, r, retry_state="ok", retry_success=NOW - H, run="r2")
+    wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and "recovered" in sent[0]
+
+
+def test_daily_a_running_retry_beside_a_recent_old_success_is_not_recovered(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    put(jobs, r.get("broken"), state="failed", finished=NOW - 30 * timedelta(minutes=1), success=NOW - H)
+    _republish(folder, r, jobs, NOW)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent")
+    assert len(sent) == 1
+    _failed_then(jobs, r, retry_state="running", retry_success=NOW - H)
+    _republish(folder, r, jobs, NOW + timedelta(minutes=10))
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + timedelta(minutes=10))
+    assert len(sent) == 1                                                                # green, but not newer
+    assert "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    _failed_then(jobs, r, retry_state="ok", retry_success=NOW + timedelta(minutes=15))
+    _republish(folder, r, jobs, NOW + timedelta(minutes=20))
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + timedelta(minutes=20))
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + timedelta(minutes=25))
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+# ---- Codex stack integration recheck v0.2: the boundary is the incident's evidence time, strictly ------------------
+
+MIN = timedelta(minutes=1)
+
+
+def _doc(jobs, j, *, state, started, finished, success, run):
+    status.write_status(jobs, j.status_file, status.build(
+        job_id=j.id, host="ec2", run_id=run, state=state, started_at=started, finished_at=finished,
+        exit_code=None if state == "running" else (1 if state == "failed" else 0), summary="x", last_success_at=success))
+
+
+@pytest.mark.parametrize("replay_success", [NOW - MIN, NOW])        # before the failure; at the same instant
+def test_a_completion_replayed_from_before_the_failure_is_not_recovery_hourly(tmp_path, replay_success):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    _doc(jobs, j, state="failed", started=NOW - 2 * MIN, finished=NOW, success=NOW - 10 * MIN, run="fail")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + MIN)
+    assert len(sent) == 1 and state["broken"]["since"] == status.iso(NOW)
+    _doc(jobs, j, state="ok", started=replay_success - MIN, finished=replay_success, success=replay_success, run="replay")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in state
+    _doc(jobs, j, state="ok", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="good")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 5 * MIN)
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+def test_a_stuck_run_that_later_completes_is_a_recovery(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json", stuck_after_s=600))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    _doc(jobs, j, state="running", started=NOW - 20 * MIN, finished=None, success=NOW - 2 * H, run="long")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and state["broken"]["condition"] == "stuck"
+    _doc(jobs, j, state="ok", started=NOW - 20 * MIN, finished=NOW + MIN, success=NOW + MIN, run="long")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 2 * MIN)
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+@pytest.mark.parametrize("replay_success", [NOW - MIN, NOW])
+def test_a_completion_replayed_from_before_the_failure_is_not_recovery_daily(tmp_path, replay_success):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    _doc(jobs, j, state="failed", started=NOW - 2 * MIN, finished=NOW, success=NOW - 10 * MIN, run="fail")
+    _republish(folder, r, jobs, NOW + MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + MIN)
+    assert len(sent) == 1
+    _doc(jobs, j, state="ok", started=replay_success - MIN, finished=replay_success, success=replay_success, run="replay")
+    _republish(folder, r, jobs, NOW + 2 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    _doc(jobs, j, state="ok", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="good")
+    _republish(folder, r, jobs, NOW + 5 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+# ---- Codex stack integration recheck v0.3: a monotonic evidence watermark; improvement gated too --------------------
+
+def test_hourly_a_replayed_older_failure_never_lowers_the_watermark(tmp_path):
+    """B: failure T0 -> newer failure T+5 -> replay of T0 -> ok completion at T+1: not a recovery."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    send = lambda t: sent.append(t) or "sent"                                                    # noqa: E731
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")
+    wd.check(jobs, [j], state, send, NOW + MIN)
+    _doc(jobs, j, state="failed", started=NOW + 4 * MIN, finished=NOW + 5 * MIN, success=NOW - 10 * MIN, run="f5")
+    wd.check(jobs, [j], state, send, NOW + 6 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN)
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")   # replay
+    wd.check(jobs, [j], state, send, NOW + 7 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN) and len(sent) == 2      # no third alert for a replay
+    _doc(jobs, j, state="ok", started=NOW, finished=NOW + MIN, success=NOW + MIN, run="ok1")
+    wd.check(jobs, [j], state, send, NOW + 8 * MIN)
+    assert not any("recovered" in t for t in sent) and "broken" in state
+    _doc(jobs, j, state="ok", started=NOW + 8 * MIN, finished=NOW + 9 * MIN, success=NOW + 9 * MIN, run="ok2")
+    wd.check(jobs, [j], state, send, NOW + 10 * MIN)
+    assert sum("recovered" in t for t in sent) == 1
+
+
+def test_daily_a_replayed_older_failure_never_lowers_the_watermark(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    send = lambda t: sent.append(t) or "sent"                                                    # noqa: E731
+
+    def step(state, started, finished, success, run, at):
+        _doc(jobs, j, state=state, started=started, finished=finished, success=success, run=run)
+        _republish(folder, r, jobs, at)
+        run_daily(jobs, folder, path, send, now=at)
+
+    step("failed", NOW - MIN, NOW, NOW - 10 * MIN, "f0", NOW + MIN)
+    step("failed", NOW + 4 * MIN, NOW + 5 * MIN, NOW - 10 * MIN, "f5", NOW + 6 * MIN)      # same condition, same day
+    step("failed", NOW - MIN, NOW, NOW - 10 * MIN, "f0", NOW + 7 * MIN)                    # replay
+    step("ok", NOW, NOW + MIN, NOW + MIN, "ok1", NOW + 8 * MIN)                            # older than T+5
+    assert not any("recovered" in t for t in sent)
+    assert "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    step("ok", NOW + 8 * MIN, NOW + 9 * MIN, NOW + 9 * MIN, "ok2", NOW + 10 * MIN)
+    assert sum("recovered" in t for t in sent) == 1
+
+
+def test_daily_a_stale_warning_from_before_the_failure_is_not_improved(tmp_path):
+    """A: a warn completed before the failure is observed afterwards: neither improved nor recovered."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    _doc(jobs, j, state="failed", started=NOW - MIN, finished=NOW, success=NOW - 10 * MIN, run="f0")
+    _republish(folder, r, jobs, NOW + MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + MIN)
+    _doc(jobs, j, state="warn", started=NOW - 6 * MIN, finished=NOW - 5 * MIN, success=NOW - 5 * MIN, run="w-old")
+    _republish(folder, r, jobs, NOW + 2 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    _doc(jobs, j, state="warn", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="w-new")
+    _republish(folder, r, jobs, NOW + 5 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
+    assert len(sent) == 2 and "improved" in sent[1]
+
+
+def test_a_legacy_state_entry_keeps_its_delivery_time_so_a_failed_newer_alert_is_retried(tmp_path):
+    """Codex recheck v0.5: legacy {condition, key, since} with no 'told', then a newer failure whose send fails."""
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs = tmp_path / "jobs"
+    state = {"broken": {"condition": "failed", "key": "f0", "since": status.iso(NOW)}}       # written before 'told'
+    _doc(jobs, j, state="failed", started=NOW + 4 * MIN, finished=NOW + 5 * MIN, success=NOW - 10 * MIN, run="f5")
+    wd.check(jobs, [j], state, lambda t: "not_sent", NOW + 6 * MIN)
+    assert state["broken"]["since"] == status.iso(NOW + 5 * MIN) and state["broken"]["told"] == status.iso(NOW)
+    sent = []
+    wd.check(jobs, [j], json.loads(json.dumps(state)), lambda t: sent.append(t) or "sent", NOW + 7 * MIN)
+    assert len(sent) == 1 and "failed" in sent[0]
