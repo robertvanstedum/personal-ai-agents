@@ -178,7 +178,7 @@ def host_report(reg, host: str, roots: dict, now: datetime, previous: dict | Non
         doc, verdict = observe(job, roots, now)
         since = _off_since(verdict.code, doc, job, prior_items.get(job.id), now)
         items.append({"id": job.id, "name": job.name, "host": host, "light": verdict.state, "code": verdict.code,
-                      "key": verdict.key,
+                      "key": verdict.key, "evidence_at": evidence_at(verdict.code, doc),
                       "evidence": job.evidence.get("kind", "status_file"),
                       "last_success_at": (doc or {}).get("last_success_at"), "off_since": since,
                       "summary": (doc or {}).get("summary", "")
@@ -186,6 +186,21 @@ def host_report(reg, host: str, roots: dict, now: datetime, previous: dict | Non
     return {"schema_version": REPORT_VERSION, "host": host, "checked_at": status.iso(now),
             "worst": judge.worst(i["light"] for i in items if i["code"] != "not_tracked"),
             "counts": _counts(items), "items": items}
+
+
+def evidence_at(code: str, doc: dict | None) -> str | None:
+    """The time of the evidence that makes a condition, the boundary a recovery must be strictly newer than (Codex
+    stack integration recheck): a failed run's finish, a stuck run's start, a missed job's last success; otherwise the
+    document's finish or start. None when there is no document."""
+    if not doc:
+        return None
+    if code == "failed":
+        return doc.get("finished_at") or doc.get("started_at")
+    if code == "stuck":
+        return doc.get("started_at")
+    if code == "missed":
+        return doc.get("last_success_at")
+    return doc.get("finished_at") or doc.get("started_at")
 
 
 def _counts(items) -> dict:

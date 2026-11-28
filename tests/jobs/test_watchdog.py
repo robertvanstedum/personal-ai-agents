@@ -123,7 +123,7 @@ def test_a_failure_the_wrapper_already_sent_is_not_sent_twice_but_still_recovers
     s = Sender()
     go(tmp_path, s)
     assert s.sent == []
-    put(tmp_path, state="ok", run="run-2")
+    put(tmp_path, state="ok", run="run-2", started=NOW - H)            # a later run (recovery must be newer)
     go(tmp_path, s)
     assert len(s.sent) == 1 and "recovered" in s.sent[0]
 
@@ -139,7 +139,7 @@ def test_one_recovered_message_when_the_condition_clears_and_none_after(tmp_path
     put(tmp_path, state="failed", success=NOW - 20 * H)
     s = Sender()
     go(tmp_path, s)
-    put(tmp_path, state="ok", run="run-2")
+    put(tmp_path, state="ok", run="run-2", started=NOW - 2 * H)        # a later run (recovery must be newer)
     go(tmp_path, s)
     go(tmp_path, s)
     assert len(s.sent) == 2 and "recovered" in s.sent[1]
@@ -152,7 +152,7 @@ def test_a_warn_after_a_failure_also_counts_as_recovered_from_the_red(tmp_path):
     put(tmp_path, state="failed", success=NOW - 20 * H)
     s = Sender()
     go(tmp_path, s)
-    put(tmp_path, state="warn", run="run-2", results={"codex": "not_approved"})
+    put(tmp_path, state="warn", run="run-2", results={"codex": "not_approved"}, started=NOW - H)
     go(tmp_path, s)
     assert "recovered" in s.sent[-1]
 

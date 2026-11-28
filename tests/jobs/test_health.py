@@ -827,7 +827,7 @@ def test_watchdog_a_running_retry_beside_a_recent_old_success_is_not_recovered(t
     jobs, state, sent = tmp_path / "jobs", {}, []
     put(jobs, r.get("broken"), state="failed", finished=NOW - 30 * timedelta(minutes=1), success=NOW - H)
     wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
-    assert len(sent) == 1 and state["broken"]["since"] == status.iso(NOW - H)
+    assert len(sent) == 1 and state["broken"]["since"] == status.iso(NOW - 30 * timedelta(minutes=1))   # failure time
     _failed_then(jobs, r, retry_state="running", retry_success=NOW - H)                  # retry in progress
     assert health.observe(r.get("broken"), {"jobs": str(jobs)}, NOW)[1].code == "ok"     # the judge says green
     wd.check(jobs, [r.get("broken")], state, lambda t: sent.append(t) or "sent", NOW)
@@ -872,4 +872,63 @@ def test_daily_a_running_retry_beside_a_recent_old_success_is_not_recovered(tmp_
     _republish(folder, r, jobs, NOW + timedelta(minutes=20))
     run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + timedelta(minutes=20))
     run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + timedelta(minutes=25))
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+# ---- Codex stack integration recheck v0.2: the boundary is the incident's evidence time, strictly ------------------
+
+MIN = timedelta(minutes=1)
+
+
+def _doc(jobs, j, *, state, started, finished, success, run):
+    status.write_status(jobs, j.status_file, status.build(
+        job_id=j.id, host="ec2", run_id=run, state=state, started_at=started, finished_at=finished,
+        exit_code=None if state == "running" else (1 if state == "failed" else 0), summary="x", last_success_at=success))
+
+
+@pytest.mark.parametrize("replay_success", [NOW - MIN, NOW])        # before the failure; at the same instant
+def test_a_completion_replayed_from_before_the_failure_is_not_recovery_hourly(tmp_path, replay_success):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    _doc(jobs, j, state="failed", started=NOW - 2 * MIN, finished=NOW, success=NOW - 10 * MIN, run="fail")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + MIN)
+    assert len(sent) == 1 and state["broken"]["since"] == status.iso(NOW)
+    _doc(jobs, j, state="ok", started=replay_success - MIN, finished=replay_success, success=replay_success, run="replay")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in state
+    _doc(jobs, j, state="ok", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="good")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 5 * MIN)
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+def test_a_stuck_run_that_later_completes_is_a_recovery(tmp_path):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json", stuck_after_s=600))
+    j = registry.load(path).get("broken")
+    jobs, state, sent = tmp_path / "jobs", {}, []
+    _doc(jobs, j, state="running", started=NOW - 20 * MIN, finished=None, success=NOW - 2 * H, run="long")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW)
+    assert len(sent) == 1 and state["broken"]["condition"] == "stuck"
+    _doc(jobs, j, state="ok", started=NOW - 20 * MIN, finished=NOW + MIN, success=NOW + MIN, run="long")
+    wd.check(jobs, [j], state, lambda t: sent.append(t) or "sent", NOW + 2 * MIN)
+    assert len(sent) == 2 and "recovered" in sent[1]
+
+
+@pytest.mark.parametrize("replay_success", [NOW - MIN, NOW])
+def test_a_completion_replayed_from_before_the_failure_is_not_recovery_daily(tmp_path, replay_success):
+    path = registry_file(tmp_path, job(id="broken", status_file="broken.json"))
+    r = registry.load(path)
+    j = r.get("broken")
+    jobs, folder, sent = tmp_path / "jobs", tmp_path / "health", []
+    _doc(jobs, j, state="failed", started=NOW - 2 * MIN, finished=NOW, success=NOW - 10 * MIN, run="fail")
+    _republish(folder, r, jobs, NOW + MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + MIN)
+    assert len(sent) == 1
+    _doc(jobs, j, state="ok", started=replay_success - MIN, finished=replay_success, success=replay_success, run="replay")
+    _republish(folder, r, jobs, NOW + 2 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 2 * MIN)
+    assert len(sent) == 1 and "broken" in json.loads((jobs / "health-daily-state.json").read_text())["told"]
+    _doc(jobs, j, state="ok", started=NOW + 3 * MIN, finished=NOW + 4 * MIN, success=NOW + 4 * MIN, run="good")
+    _republish(folder, r, jobs, NOW + 5 * MIN)
+    run_daily(jobs, folder, path, lambda t: sent.append(t) or "sent", now=NOW + 5 * MIN)
     assert len(sent) == 2 and "recovered" in sent[1]

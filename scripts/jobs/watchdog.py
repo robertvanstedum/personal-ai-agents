@@ -114,7 +114,7 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
             mark = {"condition": verdict.code, "key": verdict.key}
             if prior and {k: prior.get(k) for k in mark} == mark:
                 continue                                                        # already told
-            mark["since"] = (doc or {}).get("last_success_at")                  # the last success the incident follows
+            mark["since"] = health.evidence_at(verdict.code, doc)              # the incident's own evidence time
             if verdict.code == "failed" and doc and doc.get("alert") == "sent":
                 state[job.id] = mark                                            # the wrapper already told Robert
                 continue
@@ -135,9 +135,11 @@ def check(jobs_root, jobs, state: dict, sender, now, roots=None, alerts=True) ->
 
 
 def _recovered(doc: dict | None, prior: dict) -> bool:
-    """True when ``doc`` records a completed run newer than the incident in ``prior``: its state is ok or warn and its
-    ``last_success_at`` is later than the success the incident followed (``since``, or for a legacy mark of a missed
-    job its key). Without such ordering evidence it is not a recovery."""
+    """True when ``doc`` records a completed run strictly newer than the incident in ``prior``: its state is ok or warn
+    and its ``last_success_at`` is later than the incident's evidence time (``since``: a failed run's finish, a stuck
+    run's start, a missed job's last success; for a legacy mark of a missed job its key). A completion replayed from
+    before the failure, or at the same instant, is not a recovery; a stuck run that later completes is (its finish is
+    after its start)."""
     if not doc or doc.get("state") not in ("ok", "warn"):
         return False
     success = status.parse_time(doc.get("last_success_at"))

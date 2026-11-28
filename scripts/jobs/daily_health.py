@@ -20,8 +20,9 @@ than 24 h; ``core.jobs.health.severity``). Kept in ``health-daily-state.json`` i
   (``watchdog-state.json``: same job, same condition, same occurrence key); it is repeated on later days. ``alerts: on`` in a report proves
   no delivery, so another host's red items (the Mac's) are told here too: a duplicate beats silence;
 * a told condition is announced as recovered only on affirmative evidence: its host's report is fresh (not stale, not
-  dated in the future) **and** lists the same job green (``ok``) with a last success *newer than the incident* (a retry
-  still running beside an older success is green to the judge but is not a recovery). A job observed yellow ``late``/``warn`` is announced as
+  dated in the future) **and** lists the same job green (``ok``) with a last success *strictly newer than the incident's
+  evidence time* (``evidence_at``: a failed run's finish, a stuck run's start, a missed job's last success). A retry
+  still running beside an older success, or a completion replayed from before the failure, is not a recovery. A job observed yellow ``late``/``warn`` is announced as
   improved. Anything else (a missing or stale report, the job absent from the report, ``not_tracked``, unknown,
   ``skew``, ``not_due``) is lost observation: the condition is carried, unresolved. A job retired or removed from the
   registry is dropped without a message. A recovery whose message fails is retried on the next run. (This host's watchdog may also
@@ -112,7 +113,7 @@ def build(reg, health_dir, now: datetime) -> dict:
 
 
 def _key(item: dict, day: str) -> str:
-    return f"{item['code']}|{item.get('off_since') or ''}|{day}|{item['host']}"
+    return f"{item['code']}|{item.get('off_since') or ''}|{day}|{item['host']}|{item.get('evidence_at') or ''}"
 
 
 def _split(key: str) -> tuple[str, str, str]:
@@ -121,6 +122,14 @@ def _split(key: str) -> tuple[str, str, str]:
     if len(parts) >= 4:
         return "|".join(parts[:2]), parts[2], parts[3]
     return "|".join(parts[:2]), "", ""
+
+
+def _boundary(key: str):
+    """The incident's evidence time recorded in a told key (5th part), else its off_since (older keys)."""
+    parts = key.split("|")
+    if len(parts) >= 5 and parts[4]:
+        return status.parse_time(parts[4])
+    return status.parse_time(parts[1]) if len(parts) >= 2 else None
 
 
 def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdog_told: dict | None = None,
@@ -146,7 +155,7 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
         if item["severity"] != health.NEEDS_ACTION:
             continue
         key, prior = _key(item, day), told.get(item["id"])
-        condition = _key(item, day).rsplit("|", 2)[0]
+        condition = "|".join(_key(item, day).split("|")[:2])
         prior_condition, prior_day, _ = _split(prior) if prior else ("", "", "")
         if prior_condition == condition and prior_day == day:
             current[item["id"]] = prior                 # already told today
@@ -177,10 +186,9 @@ def notify(daily: dict, told: dict, sender, now: datetime | None = None, watchdo
             current[job_id] = prior                     # cannot see that host now: carried, never called recovered
             continue
         seen = observed.get(host, {}).get(job_id) or {}
-        condition, _, _ = _split(prior)
-        off_since = status.parse_time(condition.split("|", 1)[1] if "|" in condition else None)
+        boundary = _boundary(prior)
         success = status.parse_time(seen.get("last_success_at"))
-        newer = success is not None and (off_since is None or success > off_since)   # completed after the incident
+        newer = success is not None and (boundary is None or success > boundary)   # strictly after the incident's evidence
         if seen.get("light") == "green" and seen.get("code") == "ok" and newer:
             text = f"minimoi health, recovered: {job_id} ({host}) is green again"
         elif seen.get("light") == "yellow" and seen.get("code") in ("late", "warn") and job_id in by_id:
