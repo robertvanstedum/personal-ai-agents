@@ -419,6 +419,17 @@
             ]
           },
           "uniqueItems": true
+        },
+        "team_repositories": {
+          "description": "Core-team repository read/write grant. Fixed server destinations; no public publication or build authority.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "uniqueItems": true
         }
       }
     },

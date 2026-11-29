@@ -4,6 +4,7 @@ services:
   partnership-tasks:
     environment:
       PARTNERSHIP_PLANNING_CONFIG: /run/secrets/planning-writer/config.json
+      PARTNERSHIP_REPOSITORIES_CONFIG: ${PARTNERSHIP_REPOSITORIES_CONFIG:-}
       HTTPS_PROXY: http://planning-egress:3128
       https_proxy: http://planning-egress:3128
       NO_PROXY: localhost,127.0.0.1,partnership-tasks

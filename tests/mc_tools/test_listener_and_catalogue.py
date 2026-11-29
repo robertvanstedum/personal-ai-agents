@@ -253,3 +253,12 @@ def test_multilingual_work_document_request_fits_listener():
     assert reply.status_code == 200
     assert len(service.calls) == 1
     assert t.post(t.client(service),body,name='minimoi_guest_requests').status_code==413
+
+
+def test_repository_save_large_body_is_bounded_and_reaches_mc_service():
+    helper=ListenerTests()
+    service=FakeService()
+    r=helper.post(helper.client(service),{'arguments':{'repository':'studio','path':'inbox/long.md','revision':'new','content':'x'*90000}},name='minimoi_repository_save')
+    assert r.status_code==200 and len(service.calls)==1
+    r=helper.post(helper.client(service),{'arguments':{'repository':'studio','path':'inbox/long.md','revision':'new','content':'x'*140000}},name='minimoi_repository_save')
+    assert r.status_code==413 and len(service.calls)==1

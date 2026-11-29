@@ -310,8 +310,13 @@ def validate_inputs(doc) -> dict:
     if not isinstance(seats, dict) or set(seats) != set(SEAT_TOKENS):
         refuse(f"input seats: exactly {sorted(SEAT_TOKENS)}")
     for name, row in seats.items():
-        if not isinstance(row, dict) or set(row) - {"work_artifacts", "professional_initiatives", "planning_initiatives"} != {"origin", "scopes", "read_scopes", "operations"}:
+        if not isinstance(row, dict) or set(row) - {"work_artifacts", "professional_initiatives", "planning_initiatives", "team_repositories"} != {"origin", "scopes", "read_scopes", "operations"}:
             refuse(f"input seat {name}")
+        if "team_repositories" in row:
+            permissions = row["team_repositories"]
+            if (name not in ("mc", "cos") or row["origin"] != "agent" or not isinstance(permissions, list)
+                    or any(x not in ("read", "write") for x in permissions) or len(set(permissions)) != len(permissions)):
+                refuse(f"input seat {name}: team_repositories")
         if "planning_initiatives" in row:
             permissions = row["planning_initiatives"]
             if (name not in ("mc", "cos") or row["origin"] != "agent" or not isinstance(permissions, list)
@@ -590,7 +595,9 @@ def seat_bindings(root: Path, doc: dict) -> list:
              **({"professional_initiatives": doc["seats"][seat]["professional_initiatives"]}
                 if "professional_initiatives" in doc["seats"][seat] else {}),
              **({"planning_initiatives": doc["seats"][seat]["planning_initiatives"]}
-                if "planning_initiatives" in doc["seats"][seat] else {})}
+                if "planning_initiatives" in doc["seats"][seat] else {}),
+             **({"team_repositories": doc["seats"][seat]["team_repositories"]}
+                if "team_repositories" in doc["seats"][seat] else {})}
             for seat, rel in SEAT_TOKENS.items()] + [
             {"binding_id": "bind-prod-principal", "token_sha256": sha256(read_private(root, PORTAL_PRINCIPAL)), "seat": "principal",
              "principal": doc["owner_principal"], "environment": "prod", "origin": "owner_session", "scopes": ["personal"],

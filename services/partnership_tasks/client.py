@@ -40,8 +40,8 @@ class TaskServiceRefused(RuntimeError):
 
 
 DEFINITE_REFUSALS = {
-    503: {"work_artifacts_disabled", "professional_initiatives_disabled", "planning_initiatives_disabled"},
-    403: {"work_scope_unavailable", "initiative_scope_unavailable", "planning_scope_unavailable"},
+    503: {"work_artifacts_disabled", "professional_initiatives_disabled", "planning_initiatives_disabled", "team_repositories_disabled"},
+    403: {"work_scope_unavailable", "initiative_scope_unavailable", "planning_scope_unavailable", "repository_scope_unavailable"},
     400: {"work_arguments_invalid", "initiative_arguments_invalid"},
     401: {"not_authenticated"},
     413: {"too_large"},
@@ -104,10 +104,10 @@ class TaskClient:
         return {"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"}
 
     def _call(self, method: str, path: str, body=None):
-        data = None if body is None else json.dumps(body)
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
         headers = self._headers()
         if self._signer is not None:
-            headers.update(self._signer(method, path, (data or "").encode("utf-8")))
+            headers.update(self._signer(method, path, (data or b"")))
         return self.session.request(method, self.base + path, headers=headers, data=data, timeout=self.timeout,
                                     allow_redirects=False)
 
@@ -138,6 +138,20 @@ class TaskClient:
             return r.json()
         except (requests.RequestException, ValueError) as exc:
             raise TaskServiceUnavailable("Planning Studio outcome unconfirmed") from exc
+
+    def team_repositories(self, operation, arguments, *, scope):
+        """Fixed core-team repository destinations. No blind retries after unknown remote outcomes."""
+        try:
+            r = self._call("POST", "/v1/team-repositories",
+                           {"operation": operation, "scope": scope, "arguments": arguments})
+            if r.status_code != 200:
+                code = _refusal(r)
+                if code is not None:
+                    raise TaskServiceRefused(code)
+                raise TaskServiceUnavailable("Team repository outcome unconfirmed")
+            return r.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise TaskServiceUnavailable("Team repository outcome unconfirmed") from exc
 
     def initiatives(self, operation, arguments, *, scope):
         """The professional-initiative store (#680). One attempt; a write is idempotent on its source and intent,

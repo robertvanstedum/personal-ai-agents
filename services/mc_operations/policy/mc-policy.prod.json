@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261128-planning-write",
+  "revision": "mc-prod-20261128-team-repositories",
   "rules": [
     {
       "capability": "host.health",
@@ -988,6 +988,42 @@
       "source_requirement": "current_owner_turn",
       "handler": "planning_write_v1",
       "verify": "planning_repository_readback_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "team.repository.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "repository_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "team.repository.save",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "repository_save_v1",
+      "verify": "repository_readback_v1",
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 5

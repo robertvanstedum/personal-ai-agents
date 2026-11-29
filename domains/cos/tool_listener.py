@@ -55,7 +55,7 @@ LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc":
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
 # such a turn is refused before admission, so nothing changes and no quota is spent.
-READ_OPERATIONS = {"cos_tasks": frozenset({"planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"})}
+READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"})}
 READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                      "and tell him that a change needs him to ask for it, so he can confirm it.")
 _log = logging.getLogger("cos_tools")
@@ -117,7 +117,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             raise RequestEntityTooLarge()
         try:
             body = json.loads(raw)
-            if not isinstance(body, dict) or not isinstance(body.get("arguments"), dict) or body["arguments"].get("operation") != "work_save":
+            if not isinstance(body, dict) or not isinstance(body.get("arguments"), dict) or body["arguments"].get("operation") not in ("work_save", "repository_save", "planning_create", "planning_update"):
                 raise RequestEntityTooLarge()
         except (ValueError, UnicodeError, RecursionError):
             raise RequestEntityTooLarge()
@@ -262,7 +262,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was done.")
         if name == "cos_tasks":
             try:
-                if op in ("work_save", "planning_create", "planning_update"):
+                if op in ("repository_save", "work_save", "planning_create", "planning_update"):
                     with bindings.hold_live(binding, tool_call_id=ids["tool_call_id"],
                                             instance_id=ids["instance_id"], session_user=user):
                         out = task_tools.serve(binding, op, args)

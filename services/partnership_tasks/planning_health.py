@@ -12,6 +12,14 @@ def check():
         if repo is None:
             return {'writer': 'failed', 'reconciliation': 'failed', 'code': 'not_configured'}
         evidence = repo.reconcile()
+        from .team_repositories import from_config as team_config
+        team = team_config(os.environ.get('PARTNERSHIP_REPOSITORIES_CONFIG'), os.environ.get('PARTNERSHIP_ENVIRONMENT'))
+        if team is not None:
+            for entry in team.entries.values():
+                checked = entry['transport'].reconcile(validate_initiatives=False)
+                for key in ('writer', 'reconciliation'):
+                    if checked[key] != 'ok': evidence[key] = 'failed'
+
         port = int(os.environ.get('PARTNERSHIP_PORT', '8772'))
         if not 1 <= port <= 65535:
             raise ValueError('port_invalid')

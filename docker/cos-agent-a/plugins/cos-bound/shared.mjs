@@ -4,6 +4,7 @@ import {openSync, closeSync, fstatSync, readSync, lstatSync, constants} from 'no
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
 
 const MAX_BYTES = 65536;
+const MAX_ARGUMENT_BYTES = 128 * 1024;
 
 export const SEAL = '__minimoi_run';
 export const RUN_ID = /^chatcmpl_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -124,7 +125,7 @@ export function runBoundSealer({key = randomBytes(32), entries = new Map(), now 
   function argumentsDigest(args) {
     if (!args || Object.getPrototypeOf(args) !== Object.prototype) throw Error('Not arguments');
     const serialized = JSON.stringify(canonical(args));
-    if (Buffer.byteLength(serialized) > MAX_BYTES) throw Error('Arguments too large');
+    if (Buffer.byteLength(serialized) > MAX_ARGUMENT_BYTES) throw Error('Arguments too large');
     return createHash('sha256').update(serialized).digest('hex');
   }
   const retire = row => { row.state = 'retired'; delete row.sealed; };

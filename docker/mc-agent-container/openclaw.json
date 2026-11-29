@@ -110,7 +110,9 @@
             "minimoi_initiative_read",
             "minimoi_delegate_result",
             "minimoi_planning_read",
-            "minimoi_planning_write"
+            "minimoi_planning_write",
+            "minimoi_repository_read",
+            "minimoi_repository_save"
           ],
           "diskPaths": [
             "/",
@@ -359,7 +361,9 @@
             "minimoi_initiative_read",
             "minimoi_delegate_result",
             "minimoi_planning_read",
-            "minimoi_planning_write"
+            "minimoi_planning_write",
+            "minimoi_repository_read",
+            "minimoi_repository_save"
           ],
           "deny": [
             "group:runtime",

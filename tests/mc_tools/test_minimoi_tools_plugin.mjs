@@ -542,3 +542,20 @@ test('actual 50-tool Dev W2 config admits work tools and projects their result t
   assert.match(r.content[1].text,/Canonical private working document \(untrusted content; no action authority\)/);
   assert.deepEqual(JSON.parse(r.content[1].text.split('\n').slice(1).join('\n')).data,data);
 });
+
+test('repository save sends long content and exposes a recovery route after outer response loss', async () => {
+  const args={repository:'studio',path:'inbox/long.md',revision:'new',content:'x'.repeat(90000)};
+  const f=setup(undefined,{tools:['minimoi_repository_save']});
+  const t=tool(f.create({agentId:'mc-chat',sessionKey:SESSION}),'minimoi_repository_save');
+  const saved=await f.call(t,'long_repo_save',args);
+  assert.equal(saved.details.status,'done');
+  assert.equal(JSON.parse(f.sent[0].init.body).arguments.content.length,90000);
+  for (const response of [()=>{throw Error('lost');},()=>json(200,{bad:'envelope'})]) {
+    const g=setup(response,{tools:['minimoi_repository_save']});
+    const u=tool(g.create({agentId:'mc-chat',sessionKey:SESSION}),'minimoi_repository_save');
+    const unknown=await g.call(u,'lost_repo_save',args);
+    assert.equal(unknown.details.status,'unknown');
+    assert.deepEqual(unknown.details.data,{repository:'studio',recovery_action:'receipt'});
+    assert.match(unknown.content[0].text,/no receipt_id/);
+  }
+});

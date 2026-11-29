@@ -227,14 +227,15 @@ class Repository:
                 rows.pop(key)
             write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
 
-    def reconcile(self):
+    def reconcile(self, *, validate_initiatives=True):
         """Read-only remote check; resolves uncertain receipts, never retries a write."""
         from core.jobs.status import write_json_atomic
         with self._lock():
             if self.verify_private() is not True:
                 raise Unavailable('planning_private_destination_unverified')
             head = self._refresh()
-            self._catalog(self._tree(head))
+            if validate_initiatives:
+                self._catalog(self._tree(head))
             rows = self._outcomes()
             unresolved = 0
             for opid, row in rows.items():
@@ -444,9 +445,13 @@ def from_config(path, environment):
     """
     if not path:
         return None
+    return from_settings(json.loads(Path(path).read_text()), environment)
+
+
+def from_settings(cfg, environment, *, expected_private=True):
+    # Shared transport only. Generic repository files do not use the INIT allocator.
     import base64
     import requests
-    cfg = json.loads(Path(path).read_text())
     if set(cfg) != {'checkout', 'repository', 'branch', 'principal', 'environment', 'token_file'}:
         raise ValueError('invalid Planning Studio configuration')
     if cfg['environment'] != environment or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', cfg['repository']):
@@ -476,7 +481,7 @@ def from_config(path, environment):
             r = requests.get('https://api.github.com/repos/' + cfg['repository'],
                              headers={'Authorization': 'Bearer ' + token(), 'Accept': 'application/vnd.github+json'},
                              timeout=15, allow_redirects=False)
-            return (r.status_code == 200 and r.json().get('private') is True and
+            return (r.status_code == 200 and r.json().get('private') is expected_private and
                     r.json().get('full_name', '').lower() == cfg['repository'].lower())
         except (requests.RequestException, OSError, ValueError, Unavailable):
             return False

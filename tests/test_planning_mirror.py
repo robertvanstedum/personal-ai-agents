@@ -24,16 +24,13 @@ NOW_MD = "initiatives/INIT-2026-0007-interaction-vision/NOW.md"
 EXCLUDED = [
     "initiatives/INIT-2026-0007-interaction-vision/partner-interaction-2026-11-13/partner-test-set-TEST/scorers-only/key.md",
     "initiatives/INIT-2026-0007-interaction-vision/partner-interaction-2026-11-13/partner-test-set-TEST/scorers-only/sealed/k.md",
-    "library/sources/career-cover-letter-vision/README.md",
-    "operations/threads/START_CAREER_2026-10-28.md",
-    "initiatives/INIT-2026-0007-interaction-vision/documents/resume-blurb-revision-notes-2026-10-18.md",
-    "library/records/Cover-Letter-draft.md",
     "initiatives/INIT-2026-0007-interaction-vision/screens/home-1280.PNG",
     "archive/export-2026-09.zip",
     "library/sources/paper.pdf",
 ]
 KEPT = [NOW_MD, "README.md", "library/sources/notes.docx", "registry/index.json", "initiatives/INIT-2026-0007-interaction-vision/partner-interaction-2026-11-13/partner-test-set-TEST/larkspur/q1.md"]
 
+KEPT += ["library/sources/career-cover-letter-vision/README.md", "operations/threads/START_CAREER_2026-10-28.md", "initiatives/INIT-2026-0007-interaction-vision/documents/resume-blurb-revision-notes-2026-10-18.md", "library/records/Cover-Letter-draft.md"]
 
 def git(*args, cwd=None, env=None):
     return subprocess.run([REAL_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True,
@@ -94,7 +91,7 @@ def all_files(path):
     return [p for p in path.rglob("*") if p.is_file()]
 
 
-def test_sparse_rules_exclude_scorers_only_and_career_and_their_blobs_never_arrive(host):
+def test_sparse_rules_keep_career_but_exclude_scorers_and_binaries(host):
     done = refresh(host)
     assert done.returncode == 0, done.stderr
     tree = host["root"] / "tree"
@@ -250,7 +247,7 @@ def test_bundle_is_xz_and_the_deploy_extracts_xz(tmp_path):
     assert out.read_bytes()[:6] == b"\xfd7zXZ\x00"
     step = (ROOT / ".github/workflows/deploy.yml").read_text().split("- name: Install host scripts and check parity on EC2", 1)[1]
     step = step.split("- name:", 1)[0]
-    assert "--out /tmp/host-scripts.txz" in step and "tar -xJf - --no-same-owner" in step and "tar -xzf" not in step
+    assert "send_part 1 /tmp/host-scripts.txz" in step and "send_part 2 /tmp/host-scripts-2.txz" in step and "tar -xJf - --no-same-owner" in step and "tar -xzf" not in step
 
 
 def test_index_lists_each_now_md_newest_first_and_git_ignores_it(host):
