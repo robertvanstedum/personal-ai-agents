@@ -1250,6 +1250,94 @@
       "defined_in": [
         "scripts/operations/run_priority_feed_cron.sh::StartInterval"
       ]
+    },
+    {
+      "id": "planning-writer",
+      "name": "Planning Studio writer",
+      "host": "ec2",
+      "schedule": {
+        "text": "every 5 min, with writer activation",
+        "kind": "interval",
+        "every_s": 300
+      },
+      "expected_every_s": 300,
+      "missed_after_s": 900,
+      "stuck_after_s": 600,
+      "grace_s": 300,
+      "status_file": "planning-writer.json",
+      "owner": "robert",
+      "runbook": "scripts/jobs/planning_health.py",
+      "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
+      "defined_in": [
+        "scripts/jobs/planning_health.py"
+      ],
+      "active_from": "2026-11-29T03:00:00Z"
+    },
+    {
+      "id": "planning-reconcile",
+      "name": "Planning Studio receipt reconciliation",
+      "host": "ec2",
+      "schedule": {
+        "text": "every 5 min, with writer activation",
+        "kind": "interval",
+        "every_s": 300
+      },
+      "expected_every_s": 300,
+      "missed_after_s": 900,
+      "stuck_after_s": 600,
+      "grace_s": 300,
+      "status_file": "planning-reconcile.json",
+      "owner": "robert",
+      "runbook": "scripts/jobs/planning_health.py",
+      "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
+      "defined_in": [
+        "scripts/jobs/planning_health.py"
+      ],
+      "active_from": "2026-11-29T03:00:00Z"
+    },
+    {
+      "id": "planning-writer-dev",
+      "name": "Planning Studio writer",
+      "host": "dev",
+      "schedule": {
+        "text": "every 5 min, with writer activation",
+        "kind": "interval",
+        "every_s": 300
+      },
+      "expected_every_s": 300,
+      "missed_after_s": 900,
+      "stuck_after_s": 600,
+      "grace_s": 300,
+      "status_file": "planning-writer-dev.json",
+      "owner": "robert",
+      "runbook": "scripts/jobs/planning_health.py",
+      "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
+      "defined_in": [
+        "scripts/jobs/planning_health.py"
+      ],
+      "active_from": "2026-11-29T03:00:00Z"
+    },
+    {
+      "id": "planning-reconcile-dev",
+      "name": "Planning Studio receipt reconciliation",
+      "host": "dev",
+      "schedule": {
+        "text": "every 5 min, with writer activation",
+        "kind": "interval",
+        "every_s": 300
+      },
+      "expected_every_s": 300,
+      "missed_after_s": 900,
+      "stuck_after_s": 600,
+      "grace_s": 300,
+      "status_file": "planning-reconcile-dev.json",
+      "owner": "robert",
+      "runbook": "scripts/jobs/planning_health.py",
+      "healthy": "private writer reachable; no failed or unresolved filing; committed receipts match remote blobs",
+      "defined_in": [
+        "scripts/jobs/planning_health.py"
+      ],
+      "active_from": "2026-11-29T03:00:00Z"
     }
   ],
   "not_jobs": [

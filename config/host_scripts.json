@@ -50,6 +50,7 @@
     {"host": "/opt/minimoi/scripts/mc_prod_db_migrate.sh", "repo": "scripts/operations/mc_prod_db_migrate.sh", "ship": false},
     {"host": "/opt/minimoi/scripts/production_activation.py", "repo": "scripts/operations/production_activation.py", "ship": false},
     {"host": "/opt/minimoi/scripts/setup_backup_cron.sh", "repo": "scripts/setup_backup_cron.sh", "ship": true, "mode": "0755"},
-    {"host": "/opt/minimoi/scripts/judgment_store.py", "repo": "scripts/judgment/judgment_store.py", "ship": false}
+    {"host": "/opt/minimoi/scripts/judgment_store.py", "repo": "scripts/judgment/judgment_store.py", "ship": false},
+    {"host": "/opt/minimoi/jobs-tools/scripts/jobs/planning_health.py", "repo": "scripts/jobs/planning_health.py", "ship": true, "mode": "0755", "part": 2}
   ]
 }

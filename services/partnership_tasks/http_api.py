@@ -65,7 +65,7 @@ OWNER_HEADER = "X-Portal-Owner-Assertion"
 
 def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None, owner_subject: str | None = None,
                spend=None, work_artifacts_root=None,
-               initiatives_root=None) -> Flask:
+               initiatives_root=None, planning_repository=None) -> Flask:
     """``owner_key`` (kid, secret), ``owner_env``, ``owner_subject`` ("owner:<portal id>") and ``spend`` (a nonce
     store) configure the owner rule (B4 design v0.2 §2, v0.3 R-N1/R-N3): a request made with an owner_session
     binding is accepted only with a portal-signed assertion for this exact method, route and body, naming the
@@ -135,6 +135,23 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
             return jsonify(error="work_arguments_invalid"), 400
         except (JournalError, OSError, RuntimeError):
             return jsonify(error="work_store_unavailable"), 503
+
+    @app.post("/v1/planning-initiatives")
+    def planning_initiatives():
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        if planning_repository is None:
+            return jsonify(error="planning_initiatives_disabled"), 503
+        from services.partnership_tasks import planning_studio as PS
+        try:
+            return _json(PS.execute(svc, t, planning_repository, body()))
+        except PS.Refused as exc:
+            return jsonify(error=str(exc)), 422
+        except PermissionError:
+            return jsonify(error="planning_scope_unavailable"), 403
+        except (PS.Unavailable, OSError, UnicodeError) as exc:
+            return jsonify(error="planning_outcome_unconfirmed", operation_id=getattr(exc, "operation_id", None)), 503
 
     @app.post("/v1/professional-initiatives")
     def professional_initiatives():
@@ -343,7 +360,9 @@ def main(argv=None) -> int:
                       helper_returns=os.environ.get("PARTNERSHIP_HELPER_RETURNS") == "1")
     from core import portal_assertion as PA
     nonce_file = os.environ.get("PARTNERSHIP_OWNER_NONCE_FILE")
-    app = create_app(svc, owner_key=PA.load_key(os.environ.get("PARTNERSHIP_OWNER_KEY_FILE")),
+    from services.partnership_tasks.planning_studio import from_config
+    planning = from_config(os.environ.get("PARTNERSHIP_PLANNING_CONFIG"), environment)
+    app = create_app(svc, planning_repository=planning, owner_key=PA.load_key(os.environ.get("PARTNERSHIP_OWNER_KEY_FILE")),
                      owner_env=os.environ.get("PARTNERSHIP_OWNER_ENV"),
                      owner_subject=os.environ.get("PARTNERSHIP_OWNER_SUBJECT"),
                      spend=PA.NonceFile(nonce_file) if nonce_file else None,

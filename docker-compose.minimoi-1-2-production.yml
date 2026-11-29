@@ -225,6 +225,9 @@ services:
       # CoS's private professional-initiative store (#680), under /data/store/professional-initiatives. CoS files
       # and MC reads only with professional_initiatives in its bindings.json row.
       PARTNERSHIP_PROFESSIONAL_INITIATIVES: "1"
+      # Opt-in formal INIT writer; dedicated writer-only secret mount in docker-compose.planning-writer.yml.
+      # Never put its credential in the shared partnership secrets directory. Checkout lives under /data.
+      PARTNERSHIP_PLANNING_CONFIG: ${PARTNERSHIP_PLANNING_CONFIG:-}
       PYTHONPATH: /app
     volumes:
       - {type: bind, source: "${MINIMOI_1_2_STATE:?}/partnership", target: /data, bind: {create_host_path: false}}

@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261127-delegate-result",
+  "revision": "mc-prod-20261128-planning-write",
   "rules": [
     {
       "capability": "host.health",
@@ -952,6 +952,42 @@
       "source_requirement": "current_owner_turn",
       "handler": "delegate_result_v1",
       "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "planning.initiative.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "planning_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "planning.initiative.write",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "planning_write_v1",
+      "verify": "planning_repository_readback_v1",
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 5

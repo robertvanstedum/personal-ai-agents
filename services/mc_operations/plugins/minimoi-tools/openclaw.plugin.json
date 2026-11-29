@@ -62,7 +62,9 @@
       "minimoi_work_read",
       "minimoi_work_save",
       "minimoi_initiative_read",
-      "minimoi_delegate_result"
+      "minimoi_delegate_result",
+      "minimoi_planning_read",
+      "minimoi_planning_write"
     ]
   },
   "configSchema": {

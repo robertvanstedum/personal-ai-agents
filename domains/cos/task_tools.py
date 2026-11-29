@@ -33,7 +33,7 @@ ARGS.update(work_find={"query"}, work_read={"artifact_id", "revision"},
 REQUIRED.update(work_find={"query"}, work_read={"artifact_id"},
                 work_save={"expected_revision", "title", "content", "unresolved"})
 # #680: the private professional-initiative store (parked PI- records with a packet). Planning Studio's INIT- numbers
-# are a different series; CoS never writes there.
+# are a different series; the planning_* operations below write those records.
 ARGS.update(initiative_file={"title", "summary", "packet_file_ids"}, initiative_attach={"initiative_id", "file_id"},
             initiative_list=set(), initiative_read={"initiative_id"})
 REQUIRED.update(initiative_file={"title", "summary"}, initiative_attach={"initiative_id", "file_id"},
@@ -46,6 +46,12 @@ ARGS.update(initiative_find={"query"}, initiative_update={"initiative_id", "titl
 REQUIRED.update(initiative_find={"query"}, initiative_update={"initiative_id"},
                 initiative_doc_save={"initiative_id", "kind", "text"}, initiative_doc_read={"initiative_id", "kind"},
                 initiative_attach_text={"initiative_id", "name", "text"})
+ARGS.update(planning_receipt={"operation_id"}, planning_read={"planning_id", "document"}, planning_create={"title", "content"},
+            planning_update={"planning_id", "document", "content", "base_revision",
+                             "title", "status", "roadmap_authority", "implementation_authority",
+                             "next_gate", "steward", "decision_owner", "release_target"})
+REQUIRED.update(planning_receipt={"operation_id"}, planning_read=set(), planning_create={"title", "content"},
+                planning_update={"planning_id", "base_revision"})
 INITIATIVE_READS = frozenset({"initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"})
 REFUSAL_WORDS = {
     "work_artifacts_disabled": "private working documents are switched off on this server",
@@ -109,6 +115,8 @@ class CosTaskTools:
             given = set(args) if isinstance(args, dict) else set()
             return _refuse(422, "unexpected_or_missing_fields", allowed=sorted(ARGS[op]),
                            required=sorted(REQUIRED[op]), missing=sorted(REQUIRED[op] - given))
+        if op.startswith("planning_"):
+            return self._planning(binding, op, args)
         if op.startswith("work_"):
             return self._work(binding, op, args)
         if op.startswith("initiative_"):
@@ -122,6 +130,34 @@ class CosTaskTools:
                 return _refuse(403, "scope_read_only")
             return self._helper(binding, op, args)
         return self._status(args)
+
+    def _planning(self, binding, op, args):
+        from services.partnership_tasks.work_artifact_source import prepare_source
+        if binding.scope not in ("owner", "meeting") or binding.origin not in ("owner", "meeting"):
+            return _refuse(403, "private_owner_turn_required")
+        try:
+            outgoing = {({"planning_id": "initiative_id", "base_revision": "expected_revision"}.get(k, k)): v
+                        for k, v in args.items()}
+            if op not in ("planning_read", "planning_receipt"):
+                source, refusal = self._owner_source(binding)
+                if refusal:
+                    return refusal
+                sid, cmd = prepare_source(source=source[0], words=source[1], environment=self.environment, scope=self.scope)
+                if self.platform.submit(cmd).get("outcome") != "accepted":
+                    return _refuse(409, "source_not_recorded")
+                outgoing["source_event_id"] = sid
+            operation_handle = None
+            if op in ("planning_create", "planning_update"):
+                from services.partnership_tasks.planning_studio import operation_id
+                operation_handle = operation_id(self.environment, "cos", sid, op.removeprefix("planning_"),
+                                                {k: v for k, v in outgoing.items() if k != "source_event_id"})
+            data = self.cos.planning_initiatives(op.removeprefix("planning_"), outgoing, scope=self.scope)
+            return {"status": 200, "body": {**data, "message":
+                    "Authoritative Planning Studio repository result. Owner-requested initiative changes; no build starts or runtime permissions change. Mirror freshness is separate."}}
+        except TaskServiceRefused as exc:
+            return _refuse(409, exc.code)
+        except TaskServiceUnavailable:
+            return _refuse(503, "planning_outcome_unconfirmed", operation_id=locals().get("operation_handle"), message="Use planning_receipt with this operation_id. Do not claim registered or create again until reconciled.")
 
     def _work(self, binding, op, args):
         if binding.scope != "owner" or binding.origin != "owner":

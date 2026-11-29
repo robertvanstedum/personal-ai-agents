@@ -1,0 +1,42 @@
+# Apply with the environment's existing compose stack after provisioning the writer.
+# Only partnership-tasks receives this directory; never mount it into workers or agents.
+services:
+  partnership-tasks:
+    environment:
+      PARTNERSHIP_PLANNING_CONFIG: /run/secrets/planning-writer/config.json
+      HTTPS_PROXY: http://planning-egress:3128
+      https_proxy: http://planning-egress:3128
+      NO_PROXY: localhost,127.0.0.1,partnership-tasks
+      no_proxy: localhost,127.0.0.1,partnership-tasks
+    volumes:
+      - type: bind
+        source: ${MINIMOI_PLANNING_SECRETS:?dedicated writer-only secret directory required}
+        target: /run/secrets/planning-writer
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      planning-egress:
+        condition: service_healthy
+    networks: [partnership, planning-writer-private]
+  planning-egress:
+    image: ${MINIMOI_PLANNING_EGRESS_IMAGE:?reviewed MC image containing the existing CONNECT proxy required}
+    container_name: minimoi-planning-egress
+    entrypoint: [tini, -g, --, node, /opt/minimoi/mc-agent/egress-proxy.mjs]
+    environment:
+      EGRESS_ALLOW: github.com,api.github.com
+    networks: [planning-writer-private, planning-egress-out]
+    read_only: true
+    restart: unless-stopped
+    mem_limit: 96m
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, node, -e, "require('net').connect(3128,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+networks:
+  planning-writer-private:
+    internal: true
+  planning-egress-out: {}

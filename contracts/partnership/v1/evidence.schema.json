@@ -408,6 +408,17 @@
             ]
           },
           "uniqueItems": true
+        },
+        "planning_initiatives": {
+          "description": "Formal Planning Studio private repository access for MC/CoS. Separate from PI store; absent grants none. No build or publication authority.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "uniqueItems": true
         }
       }
     },

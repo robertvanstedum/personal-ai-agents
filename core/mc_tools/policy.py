@@ -53,6 +53,8 @@ class Handler:
 # is tier 3 only: an exact owner approval for each effect (spec §8.1 floors, §8.2 placement).
 HANDLERS = {
     "work_read_v1": Handler("minimoi_work_read", "work.artifact.read", frozenset({1}), None, "none"),
+    "planning_read_v1": Handler("minimoi_planning_read", "planning.initiative.read", frozenset({1}), None, "none"),
+    "planning_write_v1": Handler("minimoi_planning_write", "planning.initiative.write", frozenset({2}), "planning_repository_readback_v1", "none"),
     "initiative_read_v1": Handler("minimoi_initiative_read", "professional.initiative.read", frozenset({1}), None, "none"),
     "work_save_v1": Handler("minimoi_work_save", "work.artifact.save", frozenset({2}), "work_artifact_readback_v1", "none"),
     "recall_v1": Handler("minimoi_recall", "mc.records.read", frozenset({1}), None, "none"),
