@@ -89,8 +89,11 @@ def test_the_deploy_workflow_runs_the_host_install_for_a_host_release():
 
 def test_test_selection_for_a_host_release_runs_the_changed_tools_tests_and_the_release_guards():
     result = select_tests.select(["scripts/jobs/watchdog.py"], "host", "push")
-    targets = set(result["test_targets"]) if result["test_scope"] == "focused" else None
-    if targets is not None:
+    assert result["test_scope"] in ("focused", "full")
+    targets = set(result["test_targets"])
+    if result["test_scope"] == "full":
+        assert "tests/" in targets
+    else:
         assert {"tests/jobs/test_watchdog.py", "tests/ci/test_host_script_release.py",
                 "tests/test_release_classifier.py", "tests/test_immutable_production_deploy.py"} <= targets
 
