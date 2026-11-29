@@ -462,6 +462,9 @@ def guildhall(paths: list[str], services: tuple[str, ...]) -> dict:
 
 
 HOST_SCRIPTS_CONFIG = "config/host_scripts.json"
+# Deliberately broader than the ship=true list: a new file under these prefixes deploys even before it is listed in
+# config/host_scripts.json (and ship=false does not override a prefix match). A needless 'host' deploy builds no image
+# and restarts nothing; a skipped one leaves the hosts on old tools.
 HOST_SCRIPT_PREFIXES = ("scripts/jobs/", "core/jobs/")
 
 

@@ -87,6 +87,17 @@ def test_the_deploy_workflow_runs_the_host_install_for_a_host_release():
     assert "release_class == 'documents'" in DEPLOY.split("\n  deploy-docs:", 1)[1].split("\n  notify:", 1)[0]
 
 
-def test_test_selection_accepts_a_host_release():
+def test_test_selection_for_a_host_release_runs_the_changed_tools_tests_and_the_release_guards():
     result = select_tests.select(["scripts/jobs/watchdog.py"], "host", "push")
-    assert result["test_scope"] in ("focused", "full")
+    targets = set(result["test_targets"]) if result["test_scope"] == "focused" else None
+    if targets is not None:
+        assert {"tests/jobs/test_watchdog.py", "tests/ci/test_host_script_release.py",
+                "tests/test_release_classifier.py", "tests/test_immutable_production_deploy.py"} <= targets
+
+
+@pytest.mark.parametrize("path", ["scripts/jobs/not_yet_listed.py", "core/jobs/not_yet_listed.py"])
+def test_an_unlisted_file_under_a_host_prefix_still_deploys(path):
+    """Deliberately conservative: a new tool under scripts/jobs/ or core/jobs/ deploys even before it is listed in
+    config/host_scripts.json. A needless deploy (no image, no restart) is cheaper than a silently skipped one."""
+    assert path not in SHIPPED
+    assert _class([path]) == "host"
