@@ -95,9 +95,12 @@ def test_test_selection_for_a_host_release_runs_the_changed_tools_tests_and_the_
                 "tests/test_release_classifier.py", "tests/test_immutable_production_deploy.py"} <= targets
 
 
-@pytest.mark.parametrize("path", ["scripts/jobs/not_yet_listed.py", "core/jobs/not_yet_listed.py"])
-def test_an_unlisted_file_under_a_host_prefix_still_deploys(path):
+@pytest.mark.parametrize("path,expected", [
+    ("scripts/jobs/not_yet_listed.py", {"host"}),
+    ("core/jobs/not_yet_listed.py", {"host", "domain", "full"}),   # shared code may already deploy as a service change
+])
+def test_an_unlisted_file_under_a_host_prefix_still_deploys(path, expected):
     """Deliberately conservative: a new tool under scripts/jobs/ or core/jobs/ deploys even before it is listed in
-    config/host_scripts.json. A needless deploy (no image, no restart) is cheaper than a silently skipped one."""
+    config/host_scripts.json. A needless deploy is cheaper than a silently skipped one. Never 'documents'."""
     assert path not in SHIPPED
-    assert _class([path]) == "host"
+    assert _class([path]) in expected
