@@ -40,6 +40,8 @@ def overview(root=None, *, registry_path=None, host=None, now=None):
                 if doc is None or doc.get("host") != host:
                     raise OSError("invalid status")
                 verdict = judge.judge(job, doc, now)
+            if job.optional and verdict.state == "red":      # a best-effort extra is shown, never red
+                verdict = judge.Verdict("yellow", "optional_failed", verdict.key)
             state, reason = verdict.state, verdict.code.replace("_", " ")
         except (OSError, ValueError, TypeError):
             doc = None
