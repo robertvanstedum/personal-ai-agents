@@ -43,8 +43,18 @@ def _ssm(name: str) -> str | None:
     return read(name)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: only the validated URL is ever fetched. A 3xx reply raises, so the ping is not_sent."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401, PLR0913
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _get(url: str, timeout: float) -> int:
-    with urllib.request.urlopen(urllib.request.Request(url, method="GET"), timeout=timeout) as response:  # noqa: S310
+    with _OPENER.open(urllib.request.Request(url, method="GET"), timeout=timeout) as response:  # noqa: S310
         return response.status
 
 
@@ -90,5 +100,8 @@ def report(job_id: str, exit_code: int, *, err=None, **kwargs) -> str:
     """Ping, then write one fixed line to the log (``deadman: sent``). The job's exit code is the caller's, unchanged."""
     result = ping(job_id, exit_code, **kwargs)
     if result != NOT_CONFIGURED:
-        print(f"deadman: {result}", file=err or sys.stderr)
+        try:
+            print(f"deadman: {result}", file=err or sys.stderr, flush=True)
+        except Exception:                               # noqa: BLE001 - a broken log stream never changes the job's code
+            pass
     return result

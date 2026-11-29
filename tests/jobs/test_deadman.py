@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from urllib import error as urllib_error
 
 from core.jobs import alert, deadman
 
@@ -186,3 +187,83 @@ def test_raw_senders_try_the_ops_bot_first_then_the_current_bot(rel):
     ops, old = text.find("/minimoi/production/ops_telegram_bot_token"), text.find("/minimoi/production/telegram_bot_token")
     assert 0 <= ops < old
     assert not re.search(r"echo[^\n]*token", text)       # the token is never echoed
+
+
+# --- Codex review of b7084d4f: redirects and a broken log stream ---------------------------------------------------
+
+def test_a_redirect_is_never_followed_and_the_ping_is_not_sent():
+    """Real transport: a 302 to another server must not cause a second request."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits = {"first": 0, "second": 0}
+
+    def handler(name, reply):
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits[name] += 1
+                reply(self)
+
+            def log_message(self, *a):
+                pass
+        return H
+
+    second = HTTPServer(("127.0.0.1", 0), handler("second", lambda h: (h.send_response(200), h.end_headers())))
+
+    def redirect(h):
+        h.send_response(302)
+        h.send_header("Location", f"http://127.0.0.1:{second.server_port}/stolen")
+        h.end_headers()
+
+    first = HTTPServer(("127.0.0.1", 0), handler("first", redirect))
+    for s in (first, second):
+        threading.Thread(target=s.handle_request, daemon=True).start()
+    try:
+        with pytest.raises(Exception):
+            deadman._get(f"http://127.0.0.1:{first.server_port}/abc", 5)
+    finally:
+        first.server_close()
+        second.server_close()
+    assert hits == {"first": 1, "second": 0}
+
+
+def test_ping_reports_not_sent_when_the_transport_refuses_a_redirect():
+    def refuses(target, timeout):
+        raise urllib_error.HTTPError(target, 302, "Found", {}, None)
+
+    result = deadman.ping("x", 0, env={"MINIMOI_DEADMAN_SSM_PREFIX": "/p/"}, ssm=lambda n: GOOD, get=refuses)
+    assert result == deadman.NOT_SENT
+
+
+class _BrokenStream:
+    def write(self, *_):
+        raise OSError("disk full")
+
+    def flush(self):
+        raise OSError("disk full")
+
+
+def test_a_broken_log_stream_never_raises_from_report():
+    result = deadman.report("x", 0, err=_BrokenStream(), env={"MINIMOI_DEADMAN_SSM_PREFIX": "/p/"},
+                            ssm=lambda n: GOOD, get=lambda u, t: 500)
+    assert result == deadman.NOT_SENT
+
+
+@pytest.mark.parametrize("module", ["scripts.jobs.watchdog", "scripts.jobs.daily_health"])
+@pytest.mark.parametrize("code", [0, 1])
+def test_senders_keep_their_code_with_a_failed_ping_and_a_broken_stderr(monkeypatch, module, code):
+    """The real report path: ping fails, stderr write fails, the sender still returns its own code."""
+    import importlib
+    import sys
+    mod = importlib.import_module(module)
+    monkeypatch.setattr(mod, "run", lambda **kw: code)
+    monkeypatch.setenv("MINIMOI_JOBS_HOST", "ec2")
+    monkeypatch.setenv("MINIMOI_DEADMAN_SSM_PREFIX", "/p/")
+    monkeypatch.setattr(deadman, "_ssm", lambda name: GOOD)
+
+    def boom(url, timeout):
+        raise OSError("no route")
+
+    monkeypatch.setattr(deadman, "_get", boom)
+    monkeypatch.setattr(sys, "stderr", _BrokenStream())
+    assert mod.main() == code
