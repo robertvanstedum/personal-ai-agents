@@ -1,6 +1,7 @@
 name: observability-config
 # WS3 Wave 2 baseline: every change to the rules, routing, agent config or dashboards is validated with the real tools
-# (adapted from spec 161 / observability-o1). Read-only: no secret, no account, nothing is loaded anywhere.
+# (adapted from spec 161 / observability-o1). Routing is Grafana-managed (grafana_notifications.json) and
+# is checked by tests/observability. Read-only: no secret, no account, nothing is loaded anywhere.
 on:
   pull_request:
     paths: ['config/observability/**', 'scripts/observability/**', 'scripts/jobs/exporter.py',
@@ -21,15 +22,6 @@ jobs:
           check rules rules/minimoi_baseline.yaml
         docker run --rm -v "$PWD/config/observability:/c:ro" -w /c --entrypoint promtool prom/prometheus:v3.13.5 \
           test rules rules/tests/minimoi_baseline_test.yaml
-    - name: Routing (amtool check-config on a copy with dummy values of the right shape)
-      run: |
-        mkdir -p /tmp/am
-        OPS_TELEGRAM_BOT_TOKEN="123456789:AAH$(printf 'x%.0s' $(seq 32))" \
-        GRAFANA_DEADMAN_URL="https://hc-ping.com/00000000-0000-0000-0000-000000000000" \
-          python3 scripts/observability/render.py routing config/observability/alertmanager.yml /tmp/am/alertmanager.yml
-        cp config/observability/templates/telegram.tmpl /tmp/am/
-        chmod 644 /tmp/am/*
-        docker run --rm -v /tmp/am:/am:ro -w /am --entrypoint amtool prom/alertmanager:v0.34.1 check-config alertmanager.yml
     - name: Agent config (alloy fmt parses it)
       run: |
         docker run --rm -v "$PWD/config/observability/alloy:/a:ro" grafana/alloy:v1.22.0 fmt /a/config.alloy > /dev/null

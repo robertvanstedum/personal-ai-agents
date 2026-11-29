@@ -1,37 +1,34 @@
 #!/bin/sh
-# Load the baseline rules and routing into Grafana Cloud (WS3 Wave 2). Run by the release lead on Robert's word,
-# from production (its role reads SSM), with Docker for the pinned mimirtool image.
+# Load the baseline into the Grafana Cloud stack's Grafana-managed alerting (WS3 Wave 2). Run by the release lead on
+# Robert's word, from production (its role reads SSM). Needs only python3 (scripts/observability/grafana_api.py).
 #
-#   grafana_apply.sh check      which SSM parameters exist (names only)
-#   grafana_apply.sh diff       what `rules sync` would change (dry run)
-#   grafana_apply.sh rules      sync config/observability/rules/minimoi_baseline.yaml to the hosted ruler
-#   grafana_apply.sh routing    load alertmanager.yml + telegram.tmpl into the hosted Alertmanager
+#   grafana_apply.sh check       SSM names present? then: token works, the stack's Prometheus data source, what exists
+#   grafana_apply.sh plan        what rules and routing would change (writes nothing)
+#   grafana_apply.sh rules       Prometheus-format rules -> Grafana-managed rules, folder "minimoi-baseline" only
+#   grafana_apply.sh routing     Telegram + healthchecks contact points, quiet hours, the notification policy tree
+#   grafana_apply.sh dashboard   the platform overview board
 #
-# Inputs, created by Robert in SSM under /minimoi/production/grafana_cloud/ (agents never handle the values):
-#   ruler_url, ruler_user               the stack's Prometheus URL and instance id                (String)
-#   alertmanager_url, alertmanager_user the stack's Alertmanager URL and instance id              (String)
-#   admin_token                         access-policy token: rules:read/write, alerts:read/write  (SecureString)
-# and, for routing, /minimoi/production/ops_telegram_bot_token and /minimoi/production/grafana_deadman_url.
-#
-# Secrets travel only in the environment (docker run -e NAME, never NAME=value on a command line) and in a 0600
-# rendered copy under a private temporary folder, removed on exit. Nothing is echoed.
-# Rollback: `mimirtool rules delete` / `alertmanager delete` by hand, or load the previous commit's files.
-# Test hooks: AWS, DOCKER, PYTHON, MIMIRTOOL_IMAGE.
+# Inputs, created by Robert in SSM (agents never handle the values):
+#   /minimoi/production/grafana_cloud/grafana_url        https://<stack>.grafana.net                       (String)
+#   /minimoi/production/grafana_cloud/grafana_sa_token   service-account token, role Editor, in the stack  (SecureString)
+#   /minimoi/production/ops_telegram_bot_token           the ops bot (Wave 0b)                             (SecureString)
+#   /minimoi/production/grafana_deadman_url              healthchecks.io check "grafana-watchdog"          (SecureString)
+# Values travel only in the environment of the python3 process: never on a command line, never printed.
+# Rollback: load the previous commit's files the same way; DELETE /api/v1/provisioning/policies resets the tree.
+# Test hooks: AWS, PYTHON.
 set -eu
 
 mode="${1:-check}"
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-conf="$here/config/observability"
 aws_bin="${AWS:-aws}"
-docker_bin="${DOCKER:-docker}"
-image="${MIMIRTOOL_IMAGE:-grafana/mimirtool:latest}"     # pin the digest at install (VERSIONS.md)
+py="${PYTHON:-/usr/bin/python3}"
 gc=/minimoi/production/grafana_cloud
-RULES_NAMES="$gc/ruler_url $gc/ruler_user $gc/admin_token"
-ROUTING_NAMES="$gc/alertmanager_url $gc/alertmanager_user $gc/admin_token /minimoi/production/ops_telegram_bot_token /minimoi/production/grafana_deadman_url"
+BASE_NAMES="$gc/grafana_url $gc/grafana_sa_token"
+ROUTING_NAMES="/minimoi/production/ops_telegram_bot_token /minimoi/production/grafana_deadman_url"
 
 param() {
   "$aws_bin" ssm get-parameter --region us-east-1 --name "$1" --with-decryption --query Parameter.Value \
-    --output text 2>/dev/null
+    --output text 2>/dev/null || true
 }
 
 exists() {
@@ -39,46 +36,25 @@ exists() {
         --query 'length(Parameters)' --output text 2>/dev/null || echo 0)" = 1 ]
 }
 
-mimir() {   # mimirtool in the pinned image, as the calling user; address, tenant and key in the environment only
-  dir="$1"; shift
-  "$docker_bin" run --rm --user "$(id -u):$(id -g)" -e MIMIR_ADDRESS -e MIMIR_TENANT_ID -e MIMIR_API_KEY \
-    -v "$dir:/work:ro" -w /work "$image" "$@"
-}
-
-private_dir() {
-  work="$(umask 077; mktemp -d)"
-  trap 'rm -rf "$work"' EXIT INT TERM
-}
-
 case "$mode" in
-  check)
-    missing=0
-    for n in $(printf '%s\n' $RULES_NAMES $ROUTING_NAMES | sort -u); do
-      if exists "$n"; then echo "present $n"; else echo "missing $n"; missing=1; fi
-    done
-    exit "$missing" ;;
-  diff|rules)
-    MIMIR_ADDRESS="$(param "$gc/ruler_url")"; MIMIR_TENANT_ID="$(param "$gc/ruler_user")"; MIMIR_API_KEY="$(param "$gc/admin_token")"
-    export MIMIR_ADDRESS MIMIR_TENANT_ID MIMIR_API_KEY
-    [ -n "$MIMIR_ADDRESS" ] && [ -n "$MIMIR_TENANT_ID" ] && [ -n "$MIMIR_API_KEY" ] || { echo "ruler parameters missing (run check)" >&2; exit 1; }
-    private_dir
-    "${PYTHON:-/usr/bin/python3}" -I -B "$here/scripts/observability/render.py" rules "$conf/rules/minimoi_baseline.yaml" "$work/minimoi_baseline.yaml"
-    if [ "$mode" = diff ]; then
-      mimir "$work" rules diff --rule-files=minimoi_baseline.yaml --namespaces=minimoi-baseline
-    else
-      mimir "$work" rules sync --rule-files=minimoi_baseline.yaml --namespaces=minimoi-baseline   # never touches other namespaces
-    fi ;;
-  routing)
-    MIMIR_ADDRESS="$(param "$gc/alertmanager_url")"; MIMIR_TENANT_ID="$(param "$gc/alertmanager_user")"; MIMIR_API_KEY="$(param "$gc/admin_token")"
-    OPS_TELEGRAM_BOT_TOKEN="$(param /minimoi/production/ops_telegram_bot_token)"
-    GRAFANA_DEADMAN_URL="$(param /minimoi/production/grafana_deadman_url)"
-    export MIMIR_ADDRESS MIMIR_TENANT_ID MIMIR_API_KEY OPS_TELEGRAM_BOT_TOKEN GRAFANA_DEADMAN_URL
-    for v in "$MIMIR_ADDRESS" "$MIMIR_TENANT_ID" "$MIMIR_API_KEY" "$OPS_TELEGRAM_BOT_TOKEN" "$GRAFANA_DEADMAN_URL"; do
-      [ -n "$v" ] || { echo "routing parameters missing (run check)" >&2; exit 1; }
-    done
-    private_dir
-    "${PYTHON:-/usr/bin/python3}" -I -B "$here/scripts/observability/render.py" routing "$conf/alertmanager.yml" "$work/alertmanager.yml"
-    cp "$conf/templates/telegram.tmpl" "$work/telegram.tmpl"
-    mimir "$work" alertmanager load alertmanager.yml telegram.tmpl ;;
-  *) echo "usage: $0 check|diff|rules|routing" >&2; exit 2 ;;
+  check|plan|rules|routing|dashboard) ;;
+  *) echo "usage: $0 check|plan|rules|routing|dashboard" >&2; exit 2 ;;
 esac
+
+if [ "$mode" = check ]; then
+  missing=0
+  for n in $BASE_NAMES $ROUTING_NAMES; do
+    if exists "$n"; then echo "present $n"; else echo "missing $n"; missing=1; fi
+  done
+  [ "$missing" = 0 ] || exit 1
+fi
+
+GRAFANA_URL="$(param "$gc/grafana_url")"; GRAFANA_TOKEN="$(param "$gc/grafana_sa_token")"
+[ -n "$GRAFANA_URL" ] && [ -n "$GRAFANA_TOKEN" ] || { echo "grafana_url or grafana_sa_token missing (run check)" >&2; exit 1; }
+export GRAFANA_URL GRAFANA_TOKEN
+if [ "$mode" = routing ] || [ "$mode" = plan ]; then
+  OPS_TELEGRAM_BOT_TOKEN="$(param /minimoi/production/ops_telegram_bot_token)"
+  GRAFANA_DEADMAN_URL="$(param /minimoi/production/grafana_deadman_url)"
+  export OPS_TELEGRAM_BOT_TOKEN GRAFANA_DEADMAN_URL
+fi
+exec "$py" -I -B "$here/scripts/observability/grafana_api.py" "$mode"

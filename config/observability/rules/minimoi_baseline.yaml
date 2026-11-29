@@ -1,14 +1,15 @@
-# mini-moi baseline alert rules (WS3 Wave 2, plan v0.2 §4, §5, §7). Prometheus format, loaded into Grafana Cloud's
-# hosted ruler with `mimirtool rules sync` (scripts/observability/grafana_apply.sh). Adapted by hand from spec 161 /
+# mini-moi baseline alert rules (WS3 Wave 2, plan v0.2 §4, §5, §7). Prometheus format, imported as Grafana-managed
+# rules (folder "minimoi-baseline") through Grafana's Prometheus-rule import API by scripts/observability/grafana_api.py;
+# rules/minimoi_baseline.json is the same content for the standard-library loader (a test keeps them equal). From spec 161 /
 # claude/observability-o1 (research R6): the rule shape, labels, Watchdog, thresholds and promtool tests are kept;
 # JobMissed / JobStuck / JobFailed become the judge's own light, so the cloud, MC and the daily check agree.
 #
 # Every rule carries: severity (critical | warning | none), route (page | board | deadman), minimoi_alert_key,
 # a summary and a runbook_url; check_rules_meta.py and the promtool tests enforce it.
 #
-# Routing during the baseline (alertmanager.yml):
+# Routing during the baseline (grafana_notifications.json):
 #   route=page    -> the ops Telegram bot. Red at once; a yellow that lasted 24 h, held 22:00-07:00 Chicago.
-#   route=board   -> visible in Grafana only. Job lights stay with the #707 watchdog and daily sender, which
+#   route=board   -> visible in Grafana only (always muted). Job lights stay with the #707 watchdog and daily sender, which
 #                    already page; flipping these to page is the cutover step (one sender, never two).
 #   route=deadman -> healthchecks.io (the always-firing Watchdog).
 groups:

@@ -1,6 +1,4 @@
-{{/* mini-moi ops alert (WS3 Wave 2; from spec 161 / o1). Only fixed rule text and alias-table labels reach this
-     template: severity, summary, key, start time, runbook. Nothing from source data. */}}
-{{ define "minimoi.telegram" }}{{ range .Alerts }}{{ if eq .Status "firing" }}{{ if eq .Labels.severity "critical" }}🔴{{ else }}🟡{{ end }} <b>{{ .Labels.severity | toUpper }}</b>{{ else }}✅ <b>RECOVERED</b>{{ end }} {{ .Annotations.summary }}
-<code>{{ .Labels.minimoi_alert_key }}</code> · since {{ .StartsAt.Format "2006-01-02 15:04 MST" }}
+{{ define "minimoi.telegram" }}{{ range .Alerts }}{{ if eq .Status "firing" }}{{ if eq .Labels.severity "critical" }}🔴 RED{{ else }}🟡 YELLOW, a day{{ end }}{{ else }}✅ RECOVERED{{ end }}: {{ .Annotations.summary }}
+{{ .Labels.minimoi_alert_key }} · since {{ .StartsAt.Format "2006-01-02 15:04 MST" }}
 Runbook: https://github.com/robertvanstedum/personal-ai-agents/blob/main/{{ .Annotations.runbook_url }}
 {{ end }}{{ end }}

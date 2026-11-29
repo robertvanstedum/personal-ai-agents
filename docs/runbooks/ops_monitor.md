@@ -8,9 +8,9 @@ Every baseline alert links here. Format from spec 161 / o1: what it means, read-
 ```
 jobs ─status files─► watchdog (hourly) ─► health-<host>.json ─► trap exporter (every minute, ec2)
                                                               └► /var/lib/minimoi-metrics/minimoi.prom
-host metrics + minimoi.prom ─► Grafana Alloy (ec2, allow-listed) ─► Grafana Cloud ─► rules ─► Alertmanager
+host metrics + minimoi.prom ─► Grafana Alloy (ec2, allow-listed) ─► Grafana Cloud ─► Grafana-managed rules ─► policies
    route=page    ─► ops Telegram bot (red now; a yellow that lasted a day, held 22:00–07:00 Chicago)
-   route=board   ─► Grafana only (job lights stay with the #707 watchdog until the cutover below)
+   route=board   ─► Grafana only, always muted (job lights stay with the #707 watchdog until the cutover below)
    Watchdog      ─► healthchecks.io (pages when Grafana alerting itself stops)
 watchdog and daily-sender runs ─► healthchecks.io pings (Wave 0b; pages when a sender stops)
 ```
@@ -30,7 +30,7 @@ watchdog and daily-sender runs ─► healthchecks.io pings (Wave 0b; pages when
 | DiskCritical / DiskHigh / DiskHighForADay | root disk ≥ 90 % / ≥ 80 % / ≥ 80 % for 24 h | `df -h /`; `docker system df`; `du -xh /opt/minimoi/logs \| sort -h \| tail` | log rotation, `docker image prune` (Robert approves anything that deletes data) |
 | MemoryCritical / MemoryLow / MemoryLowForADay | available memory < 8 % / < 15 % / < 15 % for 24 h | `free -m`; `docker stats --no-stream` | Robert decides restarts or resizing |
 | JobRed / JobYellowForADay / JobUnknown | board only: the judge's light for a job | MC's health board; the job's own runbook in `config/scheduled_jobs.json` | as the job's runbook says |
-| Watchdog | always firing, by design | healthchecks.io `grafana-watchdog` shows pings every 5 min | if healthchecks pages: Grafana Cloud alerting is down or the routing was changed |
+| Watchdog | always firing, by design | healthchecks.io `grafana-watchdog` (mini-moi project) shows pings every 5 min | if healthchecks pages: Grafana Cloud alerting is down or the routing was changed; `grafana_apply.sh check` |
 
 ## The cutover (later, one sender only)
 
@@ -42,5 +42,7 @@ When Robert chooses, one PR flips JobRed and JobYellowForADay to `route=page`, a
 
 - Stop sending metrics: `scripts/observability/install_alloy.sh ec2 remove`.
 - Stop the exporter: remove its line by re-running the installer from the previous commit.
-- Rules and routing: load the previous commit's files with `scripts/observability/grafana_apply.sh`.
+- Rules and routing: load the previous commit's files with `scripts/observability/grafana_apply.sh rules|routing`
+  (`plan` first). Everything lives in folder `minimoi-baseline` and the provisioned contact points, mute timings and
+  policy tree; the policy PUT replaces the stack's whole tree.
 - Dead-man pings: delete the SSM parameter; ops bot: delete its parameter and the old bot sends again.

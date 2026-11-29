@@ -31,7 +31,7 @@ def _load(name, rel):
 
 
 meta = _load("check_rules_meta_t", "scripts/observability/check_rules_meta.py")
-render = _load("render_t", "scripts/observability/render.py")
+gapi = _load("grafana_api_t", "scripts/observability/grafana_api.py")
 exporter = _load("exporter_t2", "scripts/jobs/exporter.py")
 
 
@@ -258,41 +258,57 @@ def _rules():
     return {r["alert"]: r for r in meta.load_rules()}
 
 
-def _route(labels: dict, am: dict) -> tuple[str, list]:
+SPEC = json.loads((CONF / "grafana_notifications.json").read_text())
+
+
+def _route(labels: dict, policies: dict) -> tuple[str, list]:
+    """Grafana's first-match routing over object_matchers (no continue in this tree)."""
     def matches(matchers):
-        for m in matchers:
-            key, op, val = re.fullmatch(r'(\w+)(=~|=)"(.*)"', m).groups()
+        for key, op, val in matchers:
             have = labels.get(key, "")
-            if not (re.fullmatch(val, have) if op == "=~" else have == val):
+            ok = {"=": have == val, "!=": have != val, "=~": bool(re.fullmatch(val, have)),
+                  "!~": not re.fullmatch(val, have)}[op]
+            if not ok:
                 return False
         return True
-    for route in am["route"].get("routes", []):
-        if matches(route.get("matchers", [])):
+    for route in policies.get("routes", []):
+        assert not route.get("continue")
+        if matches(route.get("object_matchers", [])):
             return route["receiver"], route.get("mute_time_intervals", [])
-    return am["route"]["receiver"], []
-
-
-AM = yaml.safe_load((CONF / "alertmanager.yml").read_text().replace("@@OPS_TELEGRAM_BOT_TOKEN@@", "x")
-                    .replace("@@GRAFANA_DEADMAN_URL@@", "https://hc-ping.com/x"))
+    return policies["receiver"], []
 
 
 @pytest.mark.parametrize("name", sorted(_rules()))
 def test_every_rule_reaches_the_receiver_its_route_names(name):
     labels = {"alertname": name, **_rules()[name]["labels"]}
-    receiver, mutes = _route(labels, AM)
-    want = {"page": "ops-telegram", "board": "blackhole", "deadman": "deadman"}[labels["route"]]
-    assert receiver == want
-    if labels["severity"] == "critical":
+    receiver, mutes = _route(labels, SPEC["policies"])
+    if labels["route"] == "deadman":
+        assert receiver == "deadman" and mutes == []
+    else:
+        assert receiver == "ops-telegram"
+    if labels["route"] == "board":
+        assert mutes == ["board-only"]                           # seen in Grafana, never sent
+    elif labels["severity"] == "critical":
         assert mutes == []                                       # red is never held
-    if labels["route"] == "page" and labels["severity"] == "warning":
+    elif labels["route"] == "page":
         assert mutes == ["quiet-hours"]
 
 
-def test_quiet_hours_are_22_to_07_chicago():
-    (interval,) = AM["time_intervals"]
-    (spec,) = interval["time_intervals"]
-    assert interval["name"] == "quiet-hours" and spec["location"] == "America/Chicago"
-    assert spec["times"] == [{"start_time": "22:00", "end_time": "24:00"}, {"start_time": "00:00", "end_time": "07:00"}]
+def test_every_receiver_and_mute_timing_the_tree_names_is_defined():
+    names = {c["name"] for c in SPEC["contact_points"]}
+    timings = {m["name"] for m in SPEC["mute_timings"]}
+    routes = [SPEC["policies"]] + SPEC["policies"]["routes"]
+    assert {r["receiver"] for r in routes} <= names
+    assert {t for r in routes for t in r.get("mute_time_intervals", [])} <= timings
+
+
+def test_quiet_hours_are_22_to_07_chicago_and_board_only_is_always():
+    timings = {m["name"]: m for m in SPEC["mute_timings"]}
+    (quiet,) = timings["quiet-hours"]["time_intervals"]
+    assert quiet["location"] == "America/Chicago"
+    assert quiet["times"] == [{"start_time": "22:00", "end_time": "24:00"}, {"start_time": "00:00", "end_time": "07:00"}]
+    (always,) = timings["board-only"]["time_intervals"]
+    assert always == {"times": [{"start_time": "00:00", "end_time": "24:00"}]}
 
 
 def test_job_lights_stay_on_the_board_until_the_cutover():
@@ -302,44 +318,181 @@ def test_job_lights_stay_on_the_board_until_the_cutover():
 
 
 def test_routing_holds_no_secret():
-    raw = (CONF / "alertmanager.yml").read_text()
+    raw = (CONF / "grafana_notifications.json").read_text()
     assert "@@OPS_TELEGRAM_BOT_TOKEN@@" in raw and "@@GRAFANA_DEADMAN_URL@@" in raw
     assert not re.search(r"\d{6,}:[A-Za-z0-9_-]{30,}", raw) and "hc-ping.com/" not in raw
 
 
-# --- render.py -------------------------------------------------------------------------------------------------
+def test_rules_json_is_the_yaml_file():
+    assert json.loads((CONF / "rules" / "minimoi_baseline.json").read_text()) == \
+        yaml.safe_load((CONF / "rules" / "minimoi_baseline.yaml").read_text())
 
-def test_routing_render_fills_placeholders_into_a_private_file(tmp_path):
-    dst = tmp_path / "am.yml"
-    assert render.main(["routing", str(CONF / "alertmanager.yml"), str(dst)],
-                       env={"OPS_TELEGRAM_BOT_TOKEN": TOKEN, "GRAFANA_DEADMAN_URL": DEADMAN}) == 0
-    text = dst.read_text()
-    assert TOKEN in text and DEADMAN in text and "@@" not in text
-    assert stat.S_IMODE(dst.stat().st_mode) == 0o600
-    doc = yaml.safe_load(text)
-    assert doc["receivers"][1]["telegram_configs"][0]["bot_token"] == TOKEN
+
+def test_the_telegram_template_is_plain_text_and_defines_its_name():
+    text = (CONF / "templates" / "telegram.tmpl").read_text()
+    assert '{{ define "minimoi.telegram" }}' in text and "<b>" not in text and "<code>" not in text
+
+
+# --- render (inside grafana_api.py) ----------------------------------------------------------------------------
+
+ROUTING_ENV = {"OPS_TELEGRAM_BOT_TOKEN": TOKEN, "GRAFANA_DEADMAN_URL": DEADMAN}
+
+
+def test_routing_render_fills_placeholders_and_reads_the_template():
+    spec = gapi.render_spec(ROUTING_ENV)
+    cps = {c["name"]: c for c in spec["contact_points"]}
+    assert cps["ops-telegram"]["settings"]["bottoken"] == TOKEN and cps["deadman"]["settings"]["url"] == DEADMAN
+    assert "@@" not in json.dumps(spec)
+    assert spec["templates"][0]["template"].startswith('{{ define "minimoi.telegram" }}')
 
 
 @pytest.mark.parametrize("token,url", [
     ("", DEADMAN),
-    (TOKEN + "'\n  evil: 1", DEADMAN),                           # YAML injection
+    (TOKEN + '", "evil": "1', DEADMAN),                         # injection attempt
     (TOKEN, "https://evil.example/abc"),
     (TOKEN, DEADMAN + "?x=1"),
 ])
-def test_routing_render_refuses_bad_values_without_echoing_them(tmp_path, capsys, token, url):
-    dst = tmp_path / "am.yml"
-    assert render.main(["routing", str(CONF / "alertmanager.yml"), str(dst)],
-                       env={"OPS_TELEGRAM_BOT_TOKEN": token, "GRAFANA_DEADMAN_URL": url}) == 1
-    err = capsys.readouterr().err
-    assert not dst.exists() or dst.read_text() == ""
-    assert (not token or token[:12] not in err) and "evil" not in err
+def test_routing_render_refuses_bad_values_without_echoing_them(token, url):
+    with pytest.raises(gapi.ApiError) as exc:
+        gapi.render_spec({"OPS_TELEGRAM_BOT_TOKEN": token, "GRAFANA_DEADMAN_URL": url})
+    assert (not token or token[:12] not in str(exc.value)) and "evil" not in str(exc.value)
 
 
-def test_rules_render_adds_the_namespace(tmp_path):
-    dst = tmp_path / "r.yml"
-    assert render.main(["rules", str(CONF / "rules" / "minimoi_baseline.yaml"), str(dst)], env={}) == 0
-    doc = yaml.safe_load(dst.read_text())
-    assert doc["namespace"] == "minimoi-baseline" and len(doc["groups"]) == 3
+# --- grafana_api.py against a fake Grafana ---------------------------------------------------------------------
+
+class FakeGrafana:
+    def __init__(self, groups=(), contact_points=(), mute_timings=(), datasources=None, fail=None):
+        self.groups = {g: {"name": g} for g in groups}
+        self.cps = {c: {"uid": c, "name": c} for c in contact_points}
+        self.mts = set(mute_timings)
+        self.datasources = datasources if datasources is not None else [
+            {"name": "grafanacloud-zestydragonfly854-prom", "uid": "grafanacloud-prom", "type": "prometheus"},
+            {"name": "grafanacloud-zestydragonfly854-usage-insights", "uid": "u1", "type": "loki"},
+            {"name": "grafanacloud-zestydragonfly854-alert-state-history", "uid": "u2", "type": "loki"}]
+        self.fail, self.calls, self.policies, self.dashboards, self.templates = fail, [], None, {}, {}
+
+    def __call__(self, method, url, data, headers):
+        assert url.startswith("https://zestydragonfly854.grafana.net/")
+        path = url.split(".grafana.net", 1)[1]
+        body = json.loads(data) if data else None
+        self.calls.append((method, path, headers))
+        if self.fail and self.fail in path:
+            return 500, b'{"message": "boom with secret glsa_ECHO"}'
+        conv = gapi.CONVERT + "/" + gapi.NAMESPACE
+        if path == "/api/datasources":
+            return 200, json.dumps(self.datasources).encode()
+        if path == conv and method == "GET":
+            if not self.groups:
+                return 404, b""
+            return 200, ("minimoi-baseline:\n" + "".join(f"    - name: {g}\n      rules: []\n" for g in self.groups)).encode()
+        if path == conv and method == "POST":
+            assert headers["X-Grafana-Alerting-Datasource-UID"] == "grafanacloud-prom"
+            self.groups[body["name"]] = body
+            return 202, b"{}"
+        if path.startswith(conv + "/") and method == "DELETE":
+            self.groups.pop(path.rsplit("/", 1)[1])
+            return 202, b"{}"
+        if path == gapi.PROV + "/contact-points" and method == "GET":
+            return 200, json.dumps(list(self.cps.values())).encode()
+        if path == gapi.PROV + "/contact-points" and method == "POST":
+            self.cps[body["uid"]] = body
+            return 202, b"{}"
+        if path.startswith(gapi.PROV + "/contact-points/") and method == "PUT":
+            self.cps[body["uid"]] = body
+            return 202, b"{}"
+        if path.startswith(gapi.PROV + "/mute-timings/") and method == "GET":
+            return (200, b"{}") if path.rsplit("/", 1)[1] in self.mts else (404, b"")
+        if path.startswith(gapi.PROV + "/mute-timings") and method in ("POST", "PUT"):
+            self.mts.add(body["name"])
+            return 201, b"{}"
+        if path.startswith(gapi.PROV + "/templates/") and method == "PUT":
+            self.templates[path.rsplit("/", 1)[1]] = body["template"]
+            return 202, b"{}"
+        if path == gapi.PROV + "/policies" and method == "PUT":
+            self.policies = body
+            return 202, b"{}"
+        if path == "/api/dashboards/db" and method == "POST":
+            self.dashboards[body["dashboard"]["uid"]] = body
+            return 200, b"{}"
+        return 404, b""
+
+
+BASE_ENV = {"GRAFANA_URL": "https://zestydragonfly854.grafana.net", "GRAFANA_TOKEN": "glsa_SECRETTOKEN"}
+
+
+def _run(fake, mode, env=None):
+    import io
+    out, err = io.StringIO(), io.StringIO()
+    code = gapi.main([mode], env={**BASE_ENV, **(env or {})}, opener=fake, out=out, err=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_rules_import_every_group_into_our_folder_and_delete_only_our_stale_groups():
+    fake = FakeGrafana(groups=["minimoi-old", "minimoi-jobs"])
+    code, out, err = _run(fake, "rules")
+    assert code == 0, err
+    assert set(fake.groups) == {"minimoi-monitor", "minimoi-host", "minimoi-jobs"}
+    assert all(p.startswith(gapi.CONVERT + "/minimoi-baseline") for m, p, h in fake.calls if "convert" in p)
+    assert '"delete": ["minimoi-old"]' in out
+    posted = fake.groups["minimoi-monitor"]
+    assert [r["alert"] for r in posted["rules"]][0] == "Watchdog"
+
+
+def test_plan_writes_nothing():
+    fake = FakeGrafana(groups=["minimoi-jobs"], contact_points=["minimoi-deadman"])
+    code, out, err = _run(fake, "plan", ROUTING_ENV)
+    assert code == 0, err
+    assert not [c for c in fake.calls if c[0] in ("POST", "PUT", "DELETE")]
+    assert '"create": ["minimoi-monitor", "minimoi-host"]' in out
+    assert '"ops-telegram": "create"' in out and '"deadman": "update"' in out
+
+
+def test_routing_provisions_template_contact_points_timings_then_the_tree():
+    fake = FakeGrafana(mute_timings=["quiet-hours"])
+    code, out, err = _run(fake, "routing", ROUTING_ENV)
+    assert code == 0, err
+    writes = [(m, p) for m, p, h in fake.calls if m in ("POST", "PUT")]
+    assert writes[0][1].endswith("/templates/minimoi.telegram") and writes[-1][1].endswith("/policies")
+    assert fake.cps["minimoi-ops-telegram"]["settings"]["bottoken"] == TOKEN
+    assert fake.policies == SPEC["policies"] and fake.mts == {"quiet-hours", "board-only"}
+    assert TOKEN not in out + err and DEADMAN not in out + err
+
+
+def test_the_token_goes_only_in_the_authorization_header():
+    fake = FakeGrafana()
+    _run(fake, "rules")
+    assert all(h["Authorization"] == "Bearer glsa_SECRETTOKEN" for m, p, h in fake.calls)
+    assert all("glsa_" not in p for m, p, h in fake.calls)
+
+
+def test_errors_say_the_step_and_status_never_the_body():
+    code, out, err = _run(FakeGrafana(fail="/policies"), "routing", ROUTING_ENV)
+    assert code == 1 and "notification policies: HTTP 500" in err and "glsa_" not in err + out
+
+
+def test_the_prometheus_data_source_is_found_or_the_run_stops():
+    assert _run(FakeGrafana(), "check")[1].startswith("datasource: grafanacloud-prom")
+    two = [{"name": "grafanacloud-a-prom", "uid": "a", "type": "prometheus"},
+           {"name": "grafanacloud-b-prom", "uid": "b", "type": "prometheus"}]
+    code, out, err = _run(FakeGrafana(datasources=two), "rules")
+    assert code == 1 and "found 2" in err
+    code, out, err = _run(FakeGrafana(datasources=two), "check", {"MINIMOI_GRAFANA_DS_UID": "b"})
+    assert code == 0 and "datasource: b" in out
+
+
+@pytest.mark.parametrize("url", ["http://zestydragonfly854.grafana.net", "https://evil.example",
+                                 "https://zestydragonfly854.grafana.net.evil.example", ""])
+def test_only_a_grafana_net_stack_url_is_used(url):
+    fake = FakeGrafana()
+    code, out, err = _run(fake, "check", {"GRAFANA_URL": url})
+    assert code == 1 and fake.calls == []
+
+
+def test_dashboard_is_loaded_by_uid_with_overwrite():
+    fake = FakeGrafana()
+    code, out, err = _run(fake, "dashboard")
+    assert code == 0 and fake.dashboards["minimoi-platform-overview"]["overwrite"] is True
+
 
 
 # --- dashboard -------------------------------------------------------------------------------------------------
@@ -354,7 +507,7 @@ def test_dashboard_queries_only_series_that_can_arrive():
     assert all(p["datasource"]["uid"] == "${datasource}" for p in dash["panels"])
 
 
-# --- operator scripts, with fake aws and docker ----------------------------------------------------------------
+# --- operator scripts, with fake aws, docker and python ----------------------------------------------------------------
 
 def _fakes(tmp_path, values: dict) -> dict:
     bin_ = tmp_path / "bin"
@@ -394,43 +547,57 @@ with open({str(log)!r}, "a") as fh:
 GC = "/minimoi/production/grafana_cloud"
 
 
-def test_grafana_apply_routing_keeps_secrets_off_the_command_line(tmp_path):
-    hooks = _fakes(tmp_path, {f"{GC}/alertmanager_url": "https://am.example", f"{GC}/alertmanager_user": "123",
-                              f"{GC}/admin_token": "glc_ADMINSECRET", "/minimoi/production/ops_telegram_bot_token": TOKEN,
-                              "/minimoi/production/grafana_deadman_url": DEADMAN})
-    log = hooks.pop("log")
-    done = subprocess.run(["/bin/sh", str(REPO / "scripts/observability/grafana_apply.sh"), "routing"],
-                          env={**os.environ, **hooks}, capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr
-    calls = Path(log).read_text()
-    argv = "\n".join(l for l in calls.splitlines() if l.startswith("ARGV"))
-    assert "alertmanager load alertmanager.yml telegram.tmpl" in argv
-    for secret in (TOKEN, "glc_ADMINSECRET", DEADMAN, "https://am.example"):
-        assert secret not in argv and secret not in done.stdout + done.stderr
-    assert "ENVKEYS MIMIR_ADDRESS MIMIR_API_KEY MIMIR_TENANT_ID" in calls
-    assert re.search(r"FILE alertmanager.yml 0o600 .*" + re.escape(TOKEN), calls)
+def _fake_python(tmp_path) -> str:
+    log = tmp_path / "py.log"
+    fake = tmp_path / "bin" / "fakepy"
+    fake.write_text(f"""#!{sys.executable}
+import os, sys
+with open({str(log)!r}, "a") as fh:
+    fh.write("ARGV " + " ".join(sys.argv[1:]) + "\\n")
+    for k in ("GRAFANA_URL", "GRAFANA_TOKEN", "OPS_TELEGRAM_BOT_TOKEN", "GRAFANA_DEADMAN_URL"):
+        fh.write(k + "=" + os.environ.get(k, "<unset>") + "\\n")
+""")
+    fake.chmod(0o755)
+    return str(fake)
 
 
-def test_grafana_apply_rules_syncs_only_our_namespace(tmp_path):
-    hooks = _fakes(tmp_path, {f"{GC}/ruler_url": "https://p.example", f"{GC}/ruler_user": "1",
-                              f"{GC}/admin_token": "glc_ADMINSECRET"})
-    log = hooks.pop("log")
-    done = subprocess.run(["/bin/sh", str(REPO / "scripts/observability/grafana_apply.sh"), "rules"],
-                          env={**os.environ, **hooks}, capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr
-    calls = Path(log).read_text()
-    assert "rules sync --rule-files=minimoi_baseline.yaml --namespaces=minimoi-baseline" in calls
-    assert "FILE minimoi_baseline.yaml 0o600 namespace: minimoi-baseline" in calls
-    assert "glc_ADMINSECRET" not in calls
+SSM_ALL = {f"{GC}/grafana_url": "https://zestydragonfly854.grafana.net", f"{GC}/grafana_sa_token": "glsa_SECRETTOKEN",
+           "/minimoi/production/ops_telegram_bot_token": TOKEN, "/minimoi/production/grafana_deadman_url": DEADMAN}
 
 
-def test_grafana_apply_check_lists_names_only(tmp_path):
-    hooks = _fakes(tmp_path, {f"{GC}/admin_token": "glc_ADMINSECRET"})
+@pytest.mark.parametrize("mode,routing", [("routing", True), ("plan", True), ("rules", False), ("dashboard", False)])
+def test_grafana_apply_passes_values_only_through_the_environment(tmp_path, mode, routing):
+    hooks = _fakes(tmp_path, SSM_ALL)
     hooks.pop("log")
+    hooks["PYTHON"] = _fake_python(tmp_path)
+    done = subprocess.run(["/bin/sh", str(REPO / "scripts/observability/grafana_apply.sh"), mode],
+                          env={**os.environ, **hooks}, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    log = (tmp_path / "py.log").read_text()
+    argv = [l for l in log.splitlines() if l.startswith("ARGV")]
+    assert argv == [f"ARGV -I -B {REPO}/scripts/observability/grafana_api.py {mode}"]
+    assert "GRAFANA_TOKEN=glsa_SECRETTOKEN" in log
+    assert (f"OPS_TELEGRAM_BOT_TOKEN={TOKEN}" in log) == routing
+    for secret in ("glsa_SECRETTOKEN", TOKEN, DEADMAN):
+        assert secret not in done.stdout + done.stderr
+
+
+def test_grafana_apply_check_lists_names_only_and_stops_when_missing(tmp_path):
+    hooks = _fakes(tmp_path, {f"{GC}/grafana_sa_token": "glsa_SECRETTOKEN"})
+    hooks.pop("log")
+    hooks["PYTHON"] = _fake_python(tmp_path)
     done = subprocess.run(["/bin/sh", str(REPO / "scripts/observability/grafana_apply.sh"), "check"],
                           env={**os.environ, **hooks}, capture_output=True, text=True)
-    assert done.returncode == 1 and f"present {GC}/admin_token" in done.stdout
-    assert f"missing {GC}/ruler_url" in done.stdout and "glc_" not in done.stdout
+    assert done.returncode == 1 and f"present {GC}/grafana_sa_token" in done.stdout
+    assert f"missing {GC}/grafana_url" in done.stdout and "glsa_" not in done.stdout
+    assert not (tmp_path / "py.log").exists()
+
+
+def test_the_old_ruler_and_alertmanager_parameters_are_not_needed():
+    text = (REPO / "scripts/observability/grafana_apply.sh").read_text()
+    for gone in ("ruler_url", "ruler_user", "alertmanager_url", "alertmanager_user", "admin_token", "mimirtool"):
+        assert gone not in text
+
 
 
 def test_install_alloy_writes_private_secret_files_and_starts_compose(tmp_path):
@@ -485,10 +652,10 @@ def _entries(name):
 def test_every_operator_file_is_in_the_ops_bundle_and_not_the_main_one():
     ops, main = _entries("host_scripts_ops.json"), _entries("host_scripts.json")
     need = {"scripts/jobs/exporter.py", "config/metrics_public_aliases.json", "config/observability/alloy/config.alloy",
-            "config/observability/alloy/docker-compose.alloy.yml", "config/observability/rules/minimoi_baseline.yaml",
-            "config/observability/alertmanager.yml", "config/observability/templates/telegram.tmpl",
-            "scripts/observability/install_alloy.sh", "scripts/observability/grafana_apply.sh",
-            "scripts/observability/render.py"}
+            "config/observability/alloy/docker-compose.alloy.yml", "config/observability/rules/minimoi_baseline.json",
+            "config/observability/dashboards/platform_overview.json", "config/observability/grafana_notifications.json",
+            "config/observability/templates/telegram.tmpl", "scripts/observability/install_alloy.sh",
+            "scripts/observability/grafana_apply.sh", "scripts/observability/grafana_api.py"}
     assert need == set(ops) and all(e["ship"] for e in ops.values())
     assert not set(ops) & set(main)                              # one owner per host file
     assert all(e["host"] == "/opt/minimoi/jobs-tools/" + repo for repo, e in ops.items())
