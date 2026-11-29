@@ -325,6 +325,10 @@ VAULT_COS_FILES = frozenset({"core/memory_ask/consumer.py", "core/memory_ask/con
 VAULT_SERVER_FILES = frozenset({
     "core/memory_ask/__init__.py",
     "core/memory_ask/ask.py",
+    # The weekly functional check (28 Nov 2026) runs these inside the vault-ask and vault-ask-mc containers (portal image):
+    # ``docker exec minimoi-vault-ask python -m core.memory_ask.route_check ...`` (scripts/jobs/functional_weekly.py).
+    "core/memory_ask/canary_check.py",
+    "core/memory_ask/route_check.py",
     "core/memory_ask/citation.py",
     "core/memory_ask/identity.py",
     "core/memory_ask/querylog.py",
@@ -378,6 +382,7 @@ VAULT_SYNC_IMAGE_FILES = frozenset({"scripts/vault/vault_apply.py", "scripts/vau
 # Route this exact reviewed family conservatively to portal, never documents.
 REGRESSION_REPORT_FILES = frozenset({"core/memory_ask/assessment.py", "core/memory_ask/regression.py", "core/memory_ask/runner.py"})
 VAULT_LOCAL_FILES = frozenset({"core/memory_ask/agents_cli.py", "core/memory_ask/ask.py", "core/memory_ask/canary_check.py",
+                             "core/memory_ask/route_check.py",
                              "core/memory_ask/cli.py", "core/memory_ask/identity.py", "core/memory_ask/querylog.py",
                              "core/memory_ask/service.py", "core/memory_ask/tool.py",
                              # Pure shelf export seam: only fixture/laptop callers, never a portal entrypoint.

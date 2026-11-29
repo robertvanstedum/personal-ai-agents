@@ -1,0 +1,172 @@
+"""Regression for the weekly functional routes, end to end on a temp tree with a stub embedder (28 Nov 2026).
+
+Robert: "the end-to-end check goes into regression tests (CI)". The production weekly run (scripts/jobs/functional_weekly.py)
+asks the same questions of the live system; these tests prove the paths themselves on every PR:
+
+* chat -> Vault: the Mac's canary-emit puts the fixed canary on the master shelf through a canary-only inbox; the real
+  Vault sync (file:// for S3) and the production apply carry it over; a meaning index over production's shelf finds it by
+  keyword and by meaning (``route_check canary``); a keyword-only index is a fail (``meaning_missing``), not a pass.
+* synthetic never mixes with real: real records are untouched, the real inbox is never read, ordinary Asks never see the
+  canary, and the check writes no query-log line.
+* MC's search: a career-filtered meaning index passes ``route_check mc``; an unfiltered or keyword-only index fails.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from core.memory_ask import querylog, route_check
+from core.memory_index import career_filter, indexer, mc_index, policy, search
+from core.memory_index.embedder import PIN_DIGEST_FULL
+from core.memory_shelf import canary
+from tests.memory_index.helpers import FakeEmbedder, add_record, make_shelf, tree_digest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+EMIT = _load("canary_emit_job", "scripts/jobs/canary_emit.py")
+
+
+def pinned():
+    return FakeEmbedder(digest=PIN_DIGEST_FULL)
+
+
+# ── chat -> Vault, the whole path: Mac emit, sync, production apply, Ask by keyword and meaning ─────────────────────
+
+@pytest.fixture
+def world(tmp_path):
+    E = _load("sync_e2e_fixture", "scripts/vault/sync_e2e_fixture.py")
+    from tests.memory_backup.test_production_transport import make_age
+    age_bin, recipient, identity = make_age(tmp_path)
+    w = E.World(tmp_path / "e2e", age_bin, recipient, identity)
+    E.seed(w)                                                    # three real-looking synthetic records, synced and applied
+    return E, w
+
+
+def test_the_canary_travels_from_the_mac_to_production_and_is_found_by_keyword_and_meaning(world, tmp_path):
+    E, w = world
+    real_inbox = tmp_path / "real-inbox"
+    real_inbox.mkdir()
+    (real_inbox / "private-notes.json").write_text('{"not": "for the canary job"}')
+    before_real = {rid: w.shelf.find_record(rid).read_bytes() for rid in w.ids.values()}
+
+    now = w.clock.t
+    jobs = tmp_path / "jobs"
+    assert EMIT.run(jobs_root=jobs, shelf=w.shelf, canary_inbox=tmp_path / "canary-inbox", now=lambda: now,
+                    sender=lambda text: "not_sent") == 0
+    own = json.loads((jobs / "canary-emit.json").read_text())
+    assert own["state"] == "ok" and own["results"] == {"day": now.strftime("%Y-%m-%d"), "inbox": "taken"}
+    assert (real_inbox / "private-notes.json").exists()                     # the real inbox is never read or moved
+    assert {rid: w.shelf.find_record(rid).read_bytes() for rid in w.ids.values()} == before_real
+
+    E.converge(w)                                                            # vault-sync and vault-apply, as scheduled
+    prod_shelf = w.serving() / "shelf"
+    day = now.strftime("%Y-%m-%d")
+
+    # production's served index here is keyword-only: found by keyword alone is a FAIL, not a pass
+    keyword_only = w.serving() / "index" / "memory.sqlite"
+    verdict = route_check.canary([day], shelf_root=prod_shelf, embedder=pinned(), index_path=keyword_only)
+    assert verdict == {"result": "fail", "code": "meaning_missing", "days": 1}
+
+    meaning = tmp_path / "prod-meaning.sqlite"
+    assert indexer.update(prod_shelf, pinned(), index_path=meaning, min_free_bytes=0)["code"] == "ok"
+    verdict = route_check.canary(["2026-01-01", day], shelf_root=prod_shelf, embedder=pinned(), index_path=meaning)
+    assert verdict == {"result": "pass", "code": "found_keyword_and_meaning", "day": day}
+    assert not querylog.path_for(meaning).exists()                           # monitoring leaves no query-log line
+
+    # ordinary Asks never see the canary; the canary check never sees real records
+    plain = search.search(canary.TURNS[0][1], shelf_root=prod_shelf, embedder=pinned(), index_path=meaning,
+                          caller=policy.Caller(tier="all"), k=5)
+    assert all("canary" not in h["file"] for h in plain["keyword"] + plain["meaning"])
+
+
+def test_no_canary_this_week_is_a_fail(world, tmp_path):
+    E, w = world
+    meaning = tmp_path / "m.sqlite"
+    assert indexer.update(w.serving() / "shelf", pinned(), index_path=meaning, min_free_bytes=0)["code"] == "ok"
+    out = route_check.canary(["2026-10-18", "2026-10-19"], shelf_root=w.serving() / "shelf", embedder=pinned(),
+                             index_path=meaning)
+    assert out["result"] == "fail" and out["code"] == "missing"
+
+
+def test_canary_emit_only_ever_takes_canary_files(tmp_path):
+    shelf = make_shelf(tmp_path)
+    folder = tmp_path / "canary-inbox"
+    folder.mkdir()
+    (folder / "slipped-in.json").write_text(json.dumps({"format": "minimoi-canary/1", "id": "canary-2026-10-04",
+                                                        "turns": [{"speaker": "human", "text": "real words"}]}))
+    digest = tree_digest(shelf.root)
+    out = EMIT.put_on_shelf(shelf, folder, datetime(2026, 10, 4, 18, 0, tzinfo=timezone.utc))
+    assert out["day"] == "2026-10-04"
+    records = list(shelf.list_records(canary=True))
+    assert len(records) == 1                                                   # only the fixed canary went on
+    assert (folder / "slipped-in.json").exists()                              # a look-alike with other words stays out
+    assert tree_digest(shelf.root) != digest
+    again = EMIT.put_on_shelf(shelf, folder, datetime(2026, 10, 4, 19, 0, tzinfo=timezone.utc))
+    assert again["inbox"] in ("already", "taken") and len(list(shelf.list_records(canary=True))) == 1
+
+
+# ── MC's minimoi_vault_search index: meaning-labelled and career-filtered ──────────────────────────────────────────
+
+CAREER = "Help me tighten my resume and the cover letter for the recruiter."
+
+
+def mc_world(tmp_path):
+    shelf = make_shelf(tmp_path)
+    add_record(shelf, "codex", "c-index", [("human", "How do we index and search the vault quickly?"),
+                                           ("assistant", "Index the shelf, then search by keyword and meaning.")], normalizer=5)
+    add_record(shelf, "grok", "g-career", [("human", "Draft a cover letter for the hiring manager."),
+                                           ("assistant", "Here is a cover letter. " + CAREER),
+                                           ("human", "Now the job search plan and my resume."),
+                                           ("assistant", "Week one: recruiters and the LinkedIn profile.")])
+    full = tmp_path / "full.sqlite"
+    assert indexer.update(shelf.root, pinned(), index_path=full, min_free_bytes=0)["code"] == "ok"
+    return shelf, full
+
+
+def test_mc_index_passes_when_meaning_labelled_and_career_filtered(tmp_path):
+    shelf, full = mc_world(tmp_path)
+    f = career_filter.load()
+    mc = tmp_path / "mc.sqlite"
+    assert mc_index.build(shelf.root, mc, f, release="r1", embedder=pinned(), donor_path=full)["kind"] == "meaning"
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc)
+    assert out["result"] == "pass" and out["code"] == "meaning_labelled_and_filtered", out
+    assert out["career_hits"] == 0 and out["meaning_hits"] > 0
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                          expect_digest="000000")["code"] == "career_filter_changed"
+    assert not querylog.path_for(mc).exists()
+
+
+def test_an_unfiltered_or_keyword_only_index_fails_the_mc_check(tmp_path):
+    shelf, full = mc_world(tmp_path)
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=full)["code"] == "not_mc_profile"
+    keyword = tmp_path / "mc-keyword.sqlite"
+    assert mc_index.build(shelf.root, keyword, career_filter.load(), release="r1")["kind"] == "keyword"
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=keyword)["result"] == "fail"
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=tmp_path / "none.sqlite")["result"] == "fail"
+
+
+def test_the_embedder_check_needs_the_pinned_model(tmp_path):
+    from core.memory_index.embedder import PinMismatch
+    assert route_check.embedder_check(pinned()) == {"result": "pass", "code": "pinned_and_embeds", "dims": 768}
+    assert route_check.embedder_check(FakeEmbedder(down=True))["code"] == "embedder_unavailable"
+    with pytest.raises(PinMismatch):
+        route_check.embedder_check(FakeEmbedder(digest="0" * 64))
+
+
+def test_route_check_cli_prints_one_line_of_codes_only(tmp_path, capsys):
+    shelf, full = mc_world(tmp_path)
+    assert route_check.main(["mc", "--shelf-root", str(shelf.root), "--index", str(full)], embedder=pinned()) == 1
+    line = capsys.readouterr().out.strip()
+    assert json.loads(line) == {"result": "fail", "code": "not_mc_profile"} and "\n" not in line
