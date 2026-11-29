@@ -238,6 +238,7 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/jobs/daily_health.py": ("core.jobs",),
     "scripts/jobs/pull_health.py": ("core.jobs",),
     "scripts/jobs/helper_check.py": ("core.jobs",),
+    "scripts/jobs/planning_health.py": ("core.jobs.registry", "core.jobs.status"),
     # The two-layer health checks (28 Nov 2026): host tools (EC2 jobs-tools; canary_emit on the Mac), not a release image.
     "scripts/jobs/service_probes.py": ("core.jobs",),
     "scripts/jobs/functional_weekly.py": ("core.jobs",),
@@ -262,6 +263,10 @@ BACKEND_IMPORT_EXPECTED = {
     "core/work_artifacts.py": ("core.workshop_journal",),
     "services/partnership_tasks/http_api.py": ("core.workshop_journal.errors",),
     "services/partnership_tasks/work_artifact_source.py": ("core.workshop_journal",),
+    # The task service uses atomic job-file writes for receipts and scrubs
+    # repository text. Both dependencies already rebuild its scheduler image.
+    "services/partnership_tasks/planning_studio.py": ("core.jobs.status",),
+    "services/partnership_tasks/team_repositories.py": ("utils.credential_scrub",),
 }
 SKIPPED_DIRS = {".git", "node_modules", "venv", "ai-env", ".venv", "_working", ".claude", "__pycache__"}
 
