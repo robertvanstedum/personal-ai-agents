@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "_about": "Services and routes to watch beyond the scheduled jobs (Robert, 28 Nov 2026: a daily check that everything is up, a weekly check that it works). Loader and rules: core/jobs/services.py. probes: hourly liveness, each judged as svc-<id>. routes: weekly functional checks (scripts/jobs/functional_weekly.py), each judged as fn-<id>; stale over 8 days or missing is red. required_jobs: must be in config/scheduled_jobs.json, else red (not_registered). Plan: planning-studio/operations/OPS-2026-11-28-solution-review-and-rvs-design/workstream-3-platform-operations/HEALTH_CHECKS_TWO_LAYER_PLAN_v0.1.md (copy in docs/operations/).",
+  "probes": [
+    {
+      "id": "curator",
+      "name": "Curator container",
+      "route": "curator",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-curator",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "curator-http",
+      "name": "Curator /health",
+      "route": "curator",
+      "host": "ec2",
+      "kind": "http",
+      "url": "http://127.0.0.1:8766/health",
+      "expect_status": 200,
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "german",
+      "name": "Mein Deutsch container",
+      "route": "mein-deutsch",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-german",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "german-http",
+      "name": "Mein Deutsch /health",
+      "route": "mein-deutsch",
+      "host": "ec2",
+      "kind": "http",
+      "url": "http://127.0.0.1:8767/health",
+      "expect_status": 200,
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "portuguese",
+      "name": "Meu Portuguese container",
+      "route": "meu-portuguese",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-portuguese",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "portuguese-http",
+      "name": "Meu Portuguese /health",
+      "route": "meu-portuguese",
+      "host": "ec2",
+      "kind": "http",
+      "url": "http://127.0.0.1:8770/health",
+      "expect_status": 200,
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "portal",
+      "name": "Portal container (MC chat, Guild, Vault tools)",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-portal",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "portal-http",
+      "name": "Portal /health",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "http",
+      "url": "http://127.0.0.1:5001/health",
+      "expect_status": 200,
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "postgres",
+      "name": "Postgres",
+      "route": "platform",
+      "host": "ec2",
+      "kind": "container",
+      "container": "postgres-ai-agents",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "system-bot",
+      "name": "System bot",
+      "route": "platform",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-system-bot",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "cos-bot",
+      "name": "CoS Telegram bot",
+      "route": "cos-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-cos-bot",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "cos-agent-a",
+      "name": "CoS Agent A",
+      "route": "cos-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-cos-agent-a",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "model-gateway",
+      "name": "Model gateway",
+      "route": "cos-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-model-gateway",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "cos-scheduler",
+      "name": "CoS scheduler",
+      "route": "cos-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-cos-scheduler",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "cos-board",
+      "name": "CoS board",
+      "route": "cos-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-cos-board",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "mc-agent",
+      "name": "MC agent",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-mc-agent",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "mc-relay",
+      "name": "MC relay",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-mc-relay",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "mc-tools-door",
+      "name": "MC tools door",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-mc-tools-door",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "mc-fetch",
+      "name": "MC fetch",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-mc-fetch",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "mc-egress",
+      "name": "MC egress proxy",
+      "route": "mc-chat",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-mc-egress",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "vault-ask",
+      "name": "Vault Ask (CoS, full index)",
+      "route": "chat-vault",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-vault-ask",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/vault/RECOVERY.md"
+    },
+    {
+      "id": "vault-ask-mc",
+      "name": "Vault Ask for MC (career-filtered index)",
+      "route": "mc-vault",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-vault-ask-mc",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/vault/RECOVERY.md"
+    },
+    {
+      "id": "vault-embedder",
+      "name": "Vault embedder (nomic-embed-text)",
+      "route": "chat-vault",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-vault-embedder",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/vault/RECOVERY.md"
+    },
+    {
+      "id": "guildhall-cos",
+      "name": "Guildhall (CoS seat)",
+      "route": "guildhall",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-guildhall-cos",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "guildhall-mc",
+      "name": "Guildhall (MC seat)",
+      "route": "guildhall",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-guildhall-mc",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "partnership-tasks",
+      "name": "Partnership tasks",
+      "route": "guildhall",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-partnership-tasks",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "partnership-worker",
+      "name": "Partnership worker",
+      "route": "guildhall",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-partnership-worker",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    },
+    {
+      "id": "records",
+      "name": "Records",
+      "route": "records",
+      "host": "ec2",
+      "kind": "container",
+      "container": "minimoi-records",
+      "active_from": "2026-12-01T15:00:00Z",
+      "runbook": "docs/OPERATIONS.md"
+    }
+  ],
+  "routes": [
+    {
+      "id": "chat-vault",
+      "name": "Chat to Vault (canary: Mac emit, sync, production apply, Ask by keyword and meaning)",
+      "route": "chat-vault",
+      "host": "ec2",
+      "check": "vault_canary",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "the fixed canary conversation only (kind canary, excluded from every ordinary query); read through route_check, no Ask log line"
+    },
+    {
+      "id": "mc-vault",
+      "name": "MC minimoi_vault_search index (meaning-labelled hits, career filter)",
+      "route": "mc-vault",
+      "host": "ec2",
+      "check": "mc_vault",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "fixed neutral and career questions searched in-process; counts only leave the container; no Ask log line",
+      "args": {
+        "expect_digest": "d9ceb28ffeea"
+      }
+    },
+    {
+      "id": "embedder",
+      "name": "Vault embedder (pinned identity, one embedding)",
+      "route": "chat-vault",
+      "host": "ec2",
+      "check": "embedder",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "one fixed text"
+    },
+    {
+      "id": "curator",
+      "name": "Curator (today's briefing produced and served)",
+      "route": "curator",
+      "host": "ec2",
+      "check": "curator",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "reads the latest briefing file and GET /api/briefing; writes nothing"
+    },
+    {
+      "id": "mein-deutsch",
+      "name": "Mein Deutsch (personas served)",
+      "route": "mein-deutsch",
+      "host": "ec2",
+      "check": "german",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "GETs only"
+    },
+    {
+      "id": "meu-portuguese",
+      "name": "Meu Portuguese (reading list from Postgres)",
+      "route": "meu-portuguese",
+      "host": "ec2",
+      "check": "portuguese",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "GETs only"
+    },
+    {
+      "id": "cos-chat",
+      "name": "CoS chat (one model turn through CoS Agent A)",
+      "route": "cos-chat",
+      "host": "ec2",
+      "check": "cos_chat",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "a fixed [minimoi-synthetic-probe] prompt as session user probe-health:weekly, straight to CoS Agent A; no CoS history, so no Vault export"
+    },
+    {
+      "id": "mc-chat",
+      "name": "MC chat (one turn through the relay to the MC agent)",
+      "route": "mc-chat",
+      "host": "ec2",
+      "check": "mc_chat",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "a fixed [minimoi-synthetic-probe] prompt as guild-mc:health-probe through the relay; never the portal, so no MC conversation"
+    },
+    {
+      "id": "guildhall-records",
+      "name": "Guildhall and Records (workers looping, Records answers)",
+      "route": "guildhall",
+      "host": "ec2",
+      "check": "guildhall_records",
+      "active_from": "2026-12-01T18:00:00Z",
+      "runbook": "config/services.json",
+      "synthetic": "heartbeat file and the workers' read-only housekeeping GET"
+    }
+  ],
+  "required_jobs": [
+    {
+      "id": "canary-emit",
+      "host": "mac",
+      "why": "day 1 of the weekly chat to Vault check; never scheduled before 28 Nov 2026"
+    },
+    {
+      "id": "functional-weekly",
+      "host": "ec2",
+      "why": "the weekly functional check of every route"
+    },
+    {
+      "id": "service-probes",
+      "host": "ec2",
+      "why": "the hourly liveness probes"
+    },
+    {
+      "id": "vault-sync",
+      "host": "mac",
+      "why": "Mac to production Vault sync"
+    },
+    {
+      "id": "vault-apply",
+      "host": "ec2",
+      "why": "production Vault apply"
+    },
+    {
+      "id": "curator-daily",
+      "host": "ec2",
+      "why": "the Curator's daily briefing"
+    }
+  ]
+}
