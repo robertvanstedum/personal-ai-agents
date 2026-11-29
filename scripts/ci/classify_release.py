@@ -461,9 +461,44 @@ def guildhall(paths: list[str], services: tuple[str, ...]) -> dict:
     return {"guildhall": bool(reasons), "rooms_worker_image": bool(worker), "reasons": reasons}
 
 
-def release_class_with_stacks(release_class: str, stacks: dict) -> str:
-    """A release that changes only Guildhall still deploys: 'guildhall' rather than 'documents'."""
-    return "guildhall" if release_class == "documents" and stacks["guildhall"] else release_class
+HOST_SCRIPTS_CONFIG = "config/host_scripts.json"
+# Deliberately broader than the ship=true list: a new file under these prefixes deploys even before it is listed in
+# config/host_scripts.json (and ship=false does not override a prefix match). A needless 'host' deploy builds no image
+# and restarts nothing; a skipped one leaves the hosts on old tools.
+HOST_SCRIPT_PREFIXES = ("scripts/jobs/", "core/jobs/")
+
+
+def shipped_host_scripts(root: Optional[Path] = None) -> frozenset[str]:
+    """Every repository path the deploy job installs on a production host (config/host_scripts.json, ship=true)."""
+    path = (root or Path(__file__).resolve().parents[2]) / HOST_SCRIPTS_CONFIG
+    try:
+        entries = json.loads(path.read_text("utf-8"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()
+    return frozenset(e["repo"] for e in entries
+                     if isinstance(e, dict) and e.get("ship") and isinstance(e.get("repo"), str))
+
+
+def touches_host_scripts(paths, shipped: Optional[frozenset] = None) -> bool:
+    shipped = shipped_host_scripts() if shipped is None else shipped
+    return any(p == HOST_SCRIPTS_CONFIG or p in shipped or p.startswith(HOST_SCRIPT_PREFIXES)
+               for p in (item.strip() for item in paths) if p)
+
+
+def release_class_with_stacks(release_class: str, stacks: dict, paths=(), shipped: Optional[frozenset] = None) -> str:
+    """A release that changes only Guildhall still deploys: 'guildhall' rather than 'documents'.
+
+    A release that changes only host scripts (files the deploy job installs on the hosts, outside any image) is 'host':
+    no image is built and no service restarts, but the deploy job runs, so its host-script install puts the new files
+    in place. As 'documents' they were skipped and reached the hosts only with the next real deploy (#716 review,
+    28 Nov 2026)."""
+    if release_class != "documents":
+        return release_class
+    if stacks["guildhall"]:
+        return "guildhall"
+    if touches_host_scripts(paths, shipped):
+        return "host"
+    return release_class
 
 
 # Master Craftsman's own image (deploy-mc-agent.yml, on an mc-agent-v* tag). What it holds is what its Dockerfile copies,
@@ -632,7 +667,7 @@ def main() -> int:
     release_class, services = classify(paths, git_compose_diff(args.base, args.head) if args.base else None)
     stacks = guildhall(paths, services)
     result = {
-        "release_class": release_class_with_stacks(release_class, stacks),
+        "release_class": release_class_with_stacks(release_class, stacks, paths),
         "services": " ".join(services),
         "services_json": json.dumps(services),
         "guildhall": "true" if stacks["guildhall"] else "false",
