@@ -116,7 +116,8 @@
     "repo_skipped",
     "repo_behind",
     "repo_unreadable",
-    "not_registered"
+    "not_registered",
+    "optional_failed"
   ],
   "phases": [
     "active",
