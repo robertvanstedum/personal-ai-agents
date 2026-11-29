@@ -1170,3 +1170,13 @@ def test_the_cos_auth_status_sets_only_a_placeholder():
     text = (Path(bind.__file__)).read_text()
     assert '"MINIMOI_MODEL_GATEWAY_KEY=status-check-placeholder"' in text
     assert "exec\", \"-e\", \"MINIMOI_MODEL_GATEWAY_KEY=status-check-placeholder\", COS_AGENT" in text
+
+
+def test_team_repository_grants_survive_binding_generation(monkeypatch,tmp_path):
+    monkeypatch.setattr(bind,'read_private',lambda root,rel:str(rel))
+    doc=_doc()
+    for seat in ('mc','cos'):doc['seats'][seat]['team_repositories']=['read','write']
+    bind.validate_inputs(doc)
+    assert {r['seat'] for r in bind.seat_bindings(tmp_path,doc) if r.get('team_repositories')}=={'mc','cos'}
+    doc['seats']['outbox-drainer']['team_repositories']=['read']
+    with pytest.raises(SystemExit,match='team_repositories'):bind.validate_inputs(doc)

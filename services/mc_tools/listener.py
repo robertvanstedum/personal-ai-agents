@@ -73,7 +73,7 @@ def create_app(service, *, token_sha256: str, handoff=None, handoff_token_sha256
         raw = request.get_data(cache=True)
         if len(raw) <= MAX_BODY:
             return None
-        if request.path != '/internal/mc/v1/tools/minimoi_work_save':
+        if request.path not in ('/internal/mc/v1/tools/minimoi_work_save', '/internal/mc/v1/tools/minimoi_repository_save', '/internal/mc/v1/tools/minimoi_planning_write'):
             raise RequestEntityTooLarge()
         return None
 

@@ -284,3 +284,38 @@ test('the served report carries the runtime trace id, the same id the gateway re
   assert.equal(traceIdOf({traceId: '0'.repeat(32)}), undefined);
   assert.equal(traceIdOf(undefined), undefined);
 });
+
+test('repository save seals and sends a document above the former 64KiB limit', async () => {
+  const {tools,h,context,fetchImpl}=rig();
+  const args={operation:'repository_save',repository:'studio',path:'inbox/long.md',revision:'new',content:'x'.repeat(90000)};
+  const sealed=h({toolName:'cos_tasks',params:args},{...context,runId:RUN,toolCallId:'large-save'});
+  const out=await tools.find(t=>t.name==='cos_tasks').execute('large-save',sealed.params);
+  assert.equal(out.details.status,'done');
+  assert.equal(fetchImpl.calls.find(c=>c.url.endsWith('/tools/cos_tasks')).body.arguments.content.length,90000);
+});
+
+test('a lost outer repository save response preserves a route to recent attempts', async () => {
+  const sealer=runSealer();
+  const f=async(url)=>{if(url.endsWith('/instance'))return new Response(JSON.stringify({status:'recorded'}));throw Error('lost outer response');};
+  const created=toolFactory({endpoint:ENDPOINT,token:TOKEN,tokenFile:'/private/token',agents:['cos-agent-a'],acceptCredentialReadableBy:['cos-agent-a'],sealer,instance:'a'.repeat(32),fetchImpl:f});
+  const tool=created({sessionKey:SESSION,agentId:'cos-agent-a',workspaceDir:'/ws'}).find(t=>t.name==='cos_tasks');
+  const args={operation:'repository_save',repository:'studio',path:'inbox/x.md',revision:'new',content:'Keep'};
+  const sealed=sealer.seal(args,{runId:RUN,toolCallId:'lost-save',agentId:'cos-agent-a',sessionKey:SESSION});
+  const out=await tool.execute('lost-save',sealed);
+  assert.equal(out.details.status,'unknown');
+  assert.deepEqual(out.details.data,{repository:'studio',recovery_operation:'repository_receipt'});
+  assert.match(out.content[0].text,/no receipt_id/);
+});
+
+test('a lost formal initiative response recovers through the planning repository alias', async () => {
+  const sealer=runSealer();
+  const f=async(url)=>{if(url.endsWith('/instance'))return new Response(JSON.stringify({status:'recorded'}));throw Error('lost outer response');};
+  const created=toolFactory({endpoint:ENDPOINT,token:TOKEN,tokenFile:'/private/token',agents:['cos-agent-a'],acceptCredentialReadableBy:['cos-agent-a'],sealer,instance:'a'.repeat(32),fetchImpl:f});
+  const tool=created({sessionKey:SESSION,agentId:'cos-agent-a',workspaceDir:'/ws'}).find(t=>t.name==='cos_tasks');
+  const args={operation:'planning_create',title:'Test initiative',content:'Keep'};
+  const sealed=sealer.seal(args,{runId:RUN,toolCallId:'lost-save',agentId:'cos-agent-a',sessionKey:SESSION});
+  const out=await tool.execute('lost-save',sealed);
+  assert.equal(out.details.status,'unknown');
+  assert.deepEqual(out.details.data,{repository:'planning',recovery_operation:'repository_receipt'});
+  assert.match(out.content[0].text,/no receipt_id/);
+});

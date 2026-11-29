@@ -38,8 +38,8 @@ from .service import refused, result
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("minimoi_task_list", "minimoi_task_delegate", "minimoi_task_submit", "minimoi_task_accept",
-         "minimoi_task_adopt", "minimoi_build_item", "minimoi_helper_ask", "minimoi_helper_result", "minimoi_helper_review", "minimoi_work_read", "minimoi_work_save", "minimoi_initiative_read")
-CAPABILITY = {"minimoi_initiative_read": "professional.initiative.read", "minimoi_work_read": "work.artifact.read", "minimoi_work_save": "work.artifact.save", "minimoi_task_list": "partnership.task.read", "minimoi_task_delegate": "partnership.task.delegate_child",
+         "minimoi_task_adopt", "minimoi_build_item", "minimoi_helper_ask", "minimoi_helper_result", "minimoi_helper_review", "minimoi_work_read", "minimoi_work_save", "minimoi_initiative_read", "minimoi_planning_read", "minimoi_planning_write", "minimoi_repository_read", "minimoi_repository_save")
+CAPABILITY = {"minimoi_repository_read": "team.repository.read", "minimoi_repository_save": "team.repository.save", "minimoi_planning_read": "planning.initiative.read", "minimoi_planning_write": "planning.initiative.write", "minimoi_initiative_read": "professional.initiative.read", "minimoi_work_read": "work.artifact.read", "minimoi_work_save": "work.artifact.save", "minimoi_task_list": "partnership.task.read", "minimoi_task_delegate": "partnership.task.delegate_child",
               "minimoi_task_submit": "partnership.task.submit_parent", "minimoi_task_accept": "partnership.task.accept",
               "minimoi_task_adopt": "partnership.task.adopt_interpretation",
               "minimoi_build_item": "partnership.task.propose_build", "minimoi_helper_ask": "partnership.helper.ask",
@@ -69,6 +69,10 @@ class TasksAdapter:
 
     # -- dispatch -------------------------------------------------------------------------------------------------
     def call(self, host, name, args, caller):
+        if name == "minimoi_repository_read":
+            return self.repository_read(host, args, caller)
+        if name == "minimoi_planning_read":
+            return self.planning_read(host, args, caller)
         if name == "minimoi_work_read":
             return self.work_read(host, args, caller)
         if name == "minimoi_initiative_read":
@@ -79,7 +83,7 @@ class TasksAdapter:
             return self.helper_result(host, args, caller)
         if not host._tier2(caller):
             return refused("tool_unavailable")
-        return {"minimoi_work_save": self.work_save, "minimoi_task_delegate": self.delegate, "minimoi_task_submit": self.submit,
+        return {"minimoi_repository_save": self.repository_save, "minimoi_planning_write": self.planning_write, "minimoi_work_save": self.work_save, "minimoi_task_delegate": self.delegate, "minimoi_task_submit": self.submit,
                 "minimoi_task_accept": self.accept, "minimoi_task_adopt": self.adopt,
                 "minimoi_build_item": self.build_item, "minimoi_helper_ask": self.helper_ask,
                 "minimoi_helper_review": self.helper_review}[name](host, args, caller)
@@ -199,6 +203,132 @@ class TasksAdapter:
         except TaskServiceUnavailable:
             return result("unknown", "initiatives_unavailable", "The initiative store could not be read. Do not infer "
                           "that no initiative exists.")
+
+    def repository_read(self, host, args, caller):
+        from services.partnership_tasks.client import TaskServiceRefused, TaskServiceUnavailable
+        from core.minimoi_actions.receipts import _cursor
+        with host._tx() as conn:
+            b = host._bind(conn, caller)
+            if args.get("action") != "receipt":
+                with _cursor(conn) as cur:
+                    cur.execute("UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s AND claim_generation=%s", (b.ledger_id, b.generation))
+                    cur.execute("INSERT INTO guild.mc_tool_conversation_taint(principal_id,environment,conversation_id) VALUES (%s,%s,%s) ON CONFLICT(principal_id,environment,conversation_id) DO UPDATE SET last_read_at=clock_timestamp()", (host.principal, host.environment, b.conversation_id))
+        try:
+            action = args["action"]
+            request = {k: v for k, v in args.items() if k != "action"}
+            data = self.client.team_repositories(action, request, scope=self.scope)
+            with host._tx() as conn:
+                host._bind_again(conn, caller, b)
+            return result("done", "repository_read", "Repository evidence; catalogue entries are configured, file reads verify live access. No changes.", data)
+        except TaskServiceRefused as exc:
+            return result("refused", exc.code, "Team repositories read refused.")
+        except TaskServiceUnavailable:
+            return result("unknown", "repository_unavailable", "Team repositories could not be read; do not infer a file is absent.")
+
+    def repository_save(self, host, args, caller):
+        from services.partnership_tasks.work_artifact_source import prepare_source
+        if self.platform is None:
+            return refused("tool_unavailable")
+        with host._tx() as conn:
+            b = host._bind(conn, caller)
+        words, refusal = host._owner_words(b)
+        if refusal:
+            return refusal
+        sid, source = prepare_source(source={"store":"mc-floor", "id":b.conversation_id+":"+b.note_request_id, "position":1},
+                                     words=words, environment=self.env, scope=self.scope)
+        action = "save"
+        canonical = {"source_event_id":sid, **{k: v for k, v in args.items() if k != "action"}}
+        capability = CAPABILITY["minimoi_repository_save"]
+        op = host._operation_id(b, capability, canonical)
+        from services.partnership_tasks.planning_studio import operation_id
+        from services.partnership_tasks.client import TaskServiceRefused
+        recovery_id = operation_id(self.env, "mc", sid, "repository_save", {k: v for k, v in canonical.items() if k != "source_event_id"})
+        saved = {}
+        adapter = self
+        class Writer:
+            def submit(self, command):
+                # Keep the live owner-turn lock through dispatch. Stop committed
+                # first refuses; a dispatched private save may settle its receipt.
+                with host._tx() as conn:
+                    host._bind_again(conn, caller, b)
+                    try:
+                        saved.update(adapter.client.team_repositories(action, command, scope=adapter.scope))
+                    except TaskServiceRefused as exc:
+                        return {"outcome": "refused", "code": exc.code}
+                return {"outcome":"accepted" if saved.get("status")=="saved" else "refused",
+                        "code":saved.get("reason") or saved.get("status"),
+                        "committed":saved.get("committed", False)}
+        answer = self._effect(host, caller, b, capability, canonical, op,
+                              [lambda:(self.platform,source), lambda:(Writer(),canonical)],
+                              lambda:saved.get("status")=="saved", "Private repository document saved at Robert's request. No build or publication.")
+        if answer.get("status") == "unknown":
+            answer["message"] = "Repository save is unconfirmed. Use minimoi_repository_read with action receipt, the same repository, and receipt_id set to operation_id. Do not retry blindly."
+            answer["data"] = {"operation_id": recovery_id, "repository": args.get("repository")}
+        answer.setdefault("data", {})["repository_receipt"] = saved
+        return answer
+
+    def planning_read(self, host, args, caller):
+        from services.partnership_tasks.client import TaskServiceRefused, TaskServiceUnavailable
+        from core.minimoi_actions.receipts import _cursor
+        with host._tx() as conn:
+            b = host._bind(conn, caller)
+            if "receipt_id" not in args:
+                with _cursor(conn) as cur:
+                    cur.execute("UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s AND claim_generation=%s", (b.ledger_id, b.generation))
+                    cur.execute("INSERT INTO guild.mc_tool_conversation_taint(principal_id,environment,conversation_id) VALUES (%s,%s,%s) ON CONFLICT(principal_id,environment,conversation_id) DO UPDATE SET last_read_at=clock_timestamp()", (host.principal, host.environment, b.conversation_id))
+        try:
+            action = "receipt" if "receipt_id" in args else "read"
+            request = {"operation_id": args["receipt_id"]} if action == "receipt" else args
+            data = self.client.planning_initiatives(action, request, scope=self.scope)
+            with host._tx() as conn:
+                host._bind_again(conn, caller, b)
+            return result("done", "planning_read", "Formal INIT records from the authoritative private repository; no changes.", data)
+        except TaskServiceRefused as exc:
+            return result("refused", exc.code, "Planning Studio read refused.")
+        except TaskServiceUnavailable:
+            return result("unknown", "planning_unavailable", "Planning Studio could not be read; do not infer no initiative exists.")
+
+    def planning_write(self, host, args, caller):
+        from services.partnership_tasks.work_artifact_source import prepare_source
+        if self.platform is None:
+            return refused("tool_unavailable")
+        with host._tx() as conn:
+            b = host._bind(conn, caller)
+        words, refusal = host._owner_words(b)
+        if refusal:
+            return refusal
+        sid, source = prepare_source(source={"store":"mc-floor", "id":b.conversation_id+":"+b.note_request_id, "position":1},
+                                     words=words, environment=self.env, scope=self.scope)
+        action = args["action"]
+        canonical = {"source_event_id":sid, **{k: v for k, v in args.items() if k != "action"}}
+        capability = CAPABILITY["minimoi_planning_write"]
+        op = host._operation_id(b, capability, canonical)
+        from services.partnership_tasks.planning_studio import operation_id
+        from services.partnership_tasks.client import TaskServiceRefused
+        recovery_id = operation_id(self.env, "mc", sid, action, {k: v for k, v in canonical.items() if k != "source_event_id"})
+        saved = {}
+        adapter = self
+        class Writer:
+            def submit(self, command):
+                # Keep the live owner-turn lock through dispatch. Stop committed
+                # first refuses; a dispatched private save may settle its receipt.
+                with host._tx() as conn:
+                    host._bind_again(conn, caller, b)
+                    try:
+                        saved.update(adapter.client.planning_initiatives(action, command, scope=adapter.scope))
+                    except TaskServiceRefused as exc:
+                        return {"outcome": "refused", "code": exc.code}
+                return {"outcome":"accepted" if saved.get("status")=="saved" else "refused",
+                        "code":saved.get("reason") or saved.get("status"),
+                        "committed":saved.get("committed", False)}
+        answer = self._effect(host, caller, b, capability, canonical, op,
+                              [lambda:(self.platform,source), lambda:(Writer(),canonical)],
+                              lambda:saved.get("status")=="saved", "Planning Studio INIT changes saved at Robert's request. No build started or runtime permissions changed.")
+        if answer.get("status") == "unknown":
+            answer["message"] = "Planning Studio write is unconfirmed. Do not claim registration or retry blindly; use minimoi_planning_read with receipt_id set to the returned operation_id to reconcile its exact receipt."
+            answer["data"] = {"operation_id": recovery_id, "initiative_id": args.get("initiative_id")}
+        answer.setdefault("data", {})["planning"] = saved
+        return answer
 
     def work_save(self, host, args, caller):
         from services.partnership_tasks.work_artifact_source import prepare_source

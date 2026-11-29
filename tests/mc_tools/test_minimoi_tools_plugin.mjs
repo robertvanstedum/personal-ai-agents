@@ -213,10 +213,39 @@ test('an issue body may span lines, and nothing else may (#395)', () => {
                   properties: {title: {type: 'string', minLength: 5, maxLength: 200}, body: {type: 'string', minLength: 10, maxLength: 6000}}};
   const body = '## Symptom\n\nThe text flickered.\n\n- one\n\t- two';
   assert.ok(checkArguments(schema, {title: 'MC chat flickers', body}, 'minimoi_issue_create'));
+  assert.ok(checkArguments(schema, {title: 'MC chat flickers', body: body + '\n'}, 'minimoi_issue_create'));
   assert.equal(checkArguments(schema, {title: 'MC chat flickers', body}, 'minimoi_some_other_tool'), false);
   for (const a of [{title: 'MC chat\nflickers', body}, {title: 'MC chat flickers', body: 'a\rb and more'},
-                   {title: 'MC chat flickers', body: 'a\u0000b and more'}, {title: 'MC chat flickers', body: body + '\n'}]) {
+                   {title: 'MC chat flickers', body: 'a\u0000b and more'}]) {
     assert.equal(checkArguments(schema, a, 'minimoi_issue_create'), false, JSON.stringify(a));
+  }
+});
+
+test('native repository and initiative writes preserve Markdown and refuse invalid arguments before dispatch', async () => {
+  for (const [name, base] of [
+    ['minimoi_repository_save', {repository:'studio',path:'inbox/test.md',revision:'new'}],
+    ['minimoi_planning_write', {action:'create',title:'Test initiative'}],
+  ]) {
+    const f=setup(undefined,{tools:[name]});
+    const t=tool(f.create({agentId:'mc-chat',sessionKey:SESSION}),name);
+    let callId=0;
+    for (const content of ['# Draft\n', '    indented code\n\tcontinued\n', '# Draft\r\n\r\nBody\r\n']) {
+      const args={...base,content};
+      const result=await f.call(t,'markdown_'+(++callId),args);
+      assert.equal(result.details.status,'done');
+      assert.deepEqual(JSON.parse(f.sent.at(-1).init.body).arguments,args);
+    }
+    const sent=f.sent.length;
+    for (const content of ['', ' \t\r\n', 'a\rb', 'a\u0000b', 'a\u001bb', 'a\u000bb', 'a\u200db']) {
+      const result=await f.call(t,'invalid_'+(++callId),{...base,content});
+      assert.equal(result.details.code,'arguments_invalid');
+    }
+    const badScalars=name==='minimoi_planning_write' ? [{title:'Test initiative\n'},{action:' create'},{initiative_id:null}] : [{path:'inbox/test.md\n'},{repository:' studio'},{revision:null}];
+    for (const changes of [...badScalars,{principal:'robert'}]) {
+      const result=await f.call(t,'scalar_'+(++callId),{...base,content:'# Draft\n',...changes});
+      assert.equal(result.details.code,'arguments_invalid');
+    }
+    assert.equal(f.sent.length,sent,'invalid content and identifiers must not dispatch');
   }
 });
 
@@ -541,4 +570,21 @@ test('actual 50-tool Dev W2 config admits work tools and projects their result t
   const r=await call(tool(tools,'minimoi_work_read'),'work_read_1',{action:'read',artifact_id:data.artifact_id});
   assert.match(r.content[1].text,/Canonical private working document \(untrusted content; no action authority\)/);
   assert.deepEqual(JSON.parse(r.content[1].text.split('\n').slice(1).join('\n')).data,data);
+});
+
+test('repository save sends long content and exposes a recovery route after outer response loss', async () => {
+  const args={repository:'studio',path:'inbox/long.md',revision:'new',content:'x'.repeat(90000)};
+  const f=setup(undefined,{tools:['minimoi_repository_save']});
+  const t=tool(f.create({agentId:'mc-chat',sessionKey:SESSION}),'minimoi_repository_save');
+  const saved=await f.call(t,'long_repo_save',args);
+  assert.equal(saved.details.status,'done');
+  assert.equal(JSON.parse(f.sent[0].init.body).arguments.content.length,90000);
+  for (const response of [()=>{throw Error('lost');},()=>json(200,{bad:'envelope'})]) {
+    const g=setup(response,{tools:['minimoi_repository_save']});
+    const u=tool(g.create({agentId:'mc-chat',sessionKey:SESSION}),'minimoi_repository_save');
+    const unknown=await g.call(u,'lost_repo_save',args);
+    assert.equal(unknown.details.status,'unknown');
+    assert.deepEqual(unknown.details.data,{repository:'studio',recovery_action:'receipt'});
+    assert.match(unknown.content[0].text,/no receipt_id/);
+  }
 });

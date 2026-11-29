@@ -35,6 +35,8 @@ class Binding:
     work_artifacts: frozenset = frozenset()
     helper_return_commit: bool = False
     professional_initiatives: frozenset = frozenset()
+    planning_initiatives: frozenset = frozenset()
+    team_repositories: frozenset = frozenset()
 
     @property
     def is_owner(self) -> bool:
@@ -65,13 +67,19 @@ class Bindings:
             pi = set(rec.get("professional_initiatives", []))
             if pi and (rec["origin"] != "agent" or rec["seat"] not in ("mc", "cos") or ("file" in pi and rec["seat"] != "cos")):
                 raise ValueError("professional initiatives: read for MC or CoS agents, file for CoS only")
+            tr = set(rec.get("team_repositories", []))
+            if tr and (rec["origin"] != "agent" or rec["seat"] not in ("mc", "cos")):
+                raise ValueError("Team repositories require an MC or CoS agent binding")
+            ps = set(rec.get("planning_initiatives", []))
+            if ps and (rec["origin"] != "agent" or rec["seat"] not in ("mc", "cos")):
+                raise ValueError("Planning Studio permissions require an MC or CoS agent binding")
             if rec["token_sha256"] in self._by_hash:
                 raise ValueError("two bindings share one token")
             self._by_hash[rec["token_sha256"]] = Binding(
                 rec["binding_id"], rec["seat"], rec["principal"], rec["environment"], rec["origin"],
                 frozenset(rec["scopes"]), frozenset(rec["read_scopes"]), frozenset(rec["operations"]),
                 rec.get("expires_at"), rec.get("revoked_at"), frozenset(rec.get("work_artifacts", [])), rec.get("helper_return_commit", False),
-                frozenset(rec.get("professional_initiatives", [])))
+                frozenset(rec.get("professional_initiatives", [])), frozenset(rec.get("planning_initiatives", [])), frozenset(rec.get("team_repositories", [])))
 
     @classmethod
     def load(cls, path: Path | str) -> "Bindings":

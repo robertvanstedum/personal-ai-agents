@@ -1,5 +1,7 @@
 FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
 
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY docker/requirements.cos-agent.txt requirements.txt
@@ -23,6 +25,12 @@ COPY services/helper_seats/ services/helper_seats/
 COPY config/partnership/charters/ config/partnership/charters/
 # The portal's sandboxed upload reader, loaded by path for CoS Confer attachments (domains/cos/files.py).
 COPY minimoi_portal/guild_ui/doc_reader.py minimoi_portal/guild_ui/doc_reader.py
+# Lead-return and UAT helpers also use these shared floor types. Keep fresh
+# builds consistent with the files carried by the existing Dev overlay.
+COPY minimoi_portal/guild_ui/conversations.py minimoi_portal/guild_ui/conversations.py
+COPY minimoi_portal/guild_ui/stores.py minimoi_portal/guild_ui/stores.py
+COPY minimoi_portal/guild_ui/board.py minimoi_portal/guild_ui/board.py
+COPY minimoi_portal/guild_ui/adapters/contract.py minimoi_portal/guild_ui/adapters/contract.py
 
 ENV PORT=8769
 ENV PYTHONPATH=/app

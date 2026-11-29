@@ -25,12 +25,16 @@ class ArgumentsRefused(ActionContractError):
 
 
 # Fields that hold written text (an issue body, a comment) may span lines: a line break and a tab are allowed there and
-# nowhere else (#395: every issue MC proposed in prod was refused for its line breaks). Mirrored in the minimoi-tools plugin.
-MULTILINE = frozenset({("minimoi_work_save", "content"),("minimoi_issue_create", "body"), ("minimoi_issue_update", "body"),
+# nowhere else (#395: every issue MC proposed in prod was refused for its line breaks). CRLF and surrounding
+# whitespace are preserved in these text fields; identifiers remain trimmed. Mirrored in the minimoi-tools plugin.
+MULTILINE = frozenset({("minimoi_repository_save", "content"),("minimoi_planning_write", "content"),("minimoi_work_save", "content"),("minimoi_issue_create", "body"), ("minimoi_issue_update", "body"),
                        ("minimoi_issue_comment", "summary")})
 
 
 def _text_ok(value: str, multiline: bool = False) -> bool:
+    # Inspect CRLF as a line break, but never normalize the caller's stored text. A lone CR stays forbidden.
+    if multiline:
+        value = value.replace("\r\n", "\n")
     return not any(unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") and not (multiline and c in "\n\t")
                    for c in value)
 
@@ -38,7 +42,8 @@ def _text_ok(value: str, multiline: bool = False) -> bool:
 def _check(spec: dict, value, multiline: bool = False) -> None:
     kind = spec["type"]
     if kind == "string":
-        if type(value) is not str or not _text_ok(value, multiline) or value != value.strip():
+        if (type(value) is not str or not _text_ok(value, multiline)
+                or (not value.strip() if multiline else value != value.strip())):
             raise ArgumentsRefused("tool_argument_invalid")
         if not spec.get("minLength", 0) <= len(value) <= spec.get("maxLength", 1000):
             raise ArgumentsRefused("tool_argument_invalid")

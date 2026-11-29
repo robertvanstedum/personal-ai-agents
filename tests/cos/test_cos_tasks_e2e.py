@@ -221,7 +221,7 @@ def test_naming_the_seats_is_the_same_proposal_as_leaving_them_out(rig, advertis
 def test_each_operations_required_fields_are_enough_to_pass_validation(rig, advertised, op):
     tasks, history, bindings, client = rig
     owner_turn(history, bindings, "Track a test task.")
-    sample = {"task_id": "TK-none-0001", "type_id": "recall-search", "verdict": "approve", "artifact_id": "wa-" + "a" * 32, "expected_revision": 0, "unresolved": [], "initiative_id": "PI-2026-0001"}
+    sample = {"repository":"studio", "path":"inbox/test.md", "revision":"new", "receipt_id":"b"*64, "operation_id":"a"*64, "planning_id":"INIT-2026-0001", "base_revision":"a"*64, "task_id": "TK-none-0001", "type_id": "recall-search", "verdict": "approve", "artifact_id": "wa-" + "a" * 32, "expected_revision": 0, "unresolved": [], "initiative_id": "PI-2026-0001"}
     args = {"operation": op, **{f: sample.get(f, "words") for f in REQUIRED[op]}}
     assert schema_allows(advertised, args)
     assert call(client, args)["code"] != "unexpected_or_missing_fields"

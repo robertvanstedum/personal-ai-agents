@@ -138,6 +138,14 @@ if [[ -f "$GUILDHALL_LAYER" ]]; then
   COMPOSE+=(-f "$GUILDHALL_LAYER")
 fi
 
+# The operator installs this rendered, nonsecret layer only after provisioning the
+# private repository writer. Preserve its secret mount and restricted egress on
+# later releases; an absent layer leaves the existing installation unchanged.
+PLANNING_WRITER_LAYER=/opt/minimoi/docker-compose.planning-writer-production.yml
+if [[ -f "$PLANNING_WRITER_LAYER" ]]; then
+  COMPOSE+=(-f "$PLANNING_WRITER_LAYER")
+fi
+
 # MINIMOI_PARTNERSHIP_CARD_REF for this release; an exported value beats .env. EXACT=1: this release recreates the portal, so
 # the commit must be this tag's. EXACT=0: the portal isn't recreated, so any good commit lets the layer render; with none,
 # nothing is exported and the render below stops the release. Reads no other setting from the portal.

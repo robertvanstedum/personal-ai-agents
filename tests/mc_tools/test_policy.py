@@ -27,6 +27,11 @@ def rule(doc, tool):
 
 
 class CompileTests(unittest.TestCase):
+    def test_standing_policy_capabilities_have_effect_grants(self):
+        from core.mc_tools.effects import STANDING_CAPABILITIES
+        standing = {r["capability"] for r in EXAMPLE["rules"] if r["approval"] == "standing"}
+        self.assertEqual(standing - set(STANDING_CAPABILITIES), set())
+
     def test_the_example_compiles_and_names_every_tool_at_its_floor(self):
         c = compiled(EXAMPLE)
         self.assertEqual(c.version, f"mc-policy:{EXAMPLE['revision']}:{P.digest_of(EXAMPLE)}")

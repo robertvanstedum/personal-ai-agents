@@ -1,0 +1,491 @@
+"""Owner-requested formal INIT writes to the existing private Planning Studio Git repository.
+
+This is not the PI store and never writes the refreshable agent mirror. A configured
+Git checkout supplies credentials/remote configuration; a separate index builds commits
+without changing its worktree or ordinary index. Only a confirmed remote write is saved.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from core.canonical_json import digest
+
+ID = re.compile(r"INIT-(\d{4})-(\d{4})\Z")
+PREFIX = re.compile(r"initiatives/(INIT-(\d{4})-(\d{4}))(?:-|/)")
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+MAX_CONTENT = 120_000
+# Initiative metadata only: these record Robert's decisions, never runtime grants.
+METADATA_FIELDS = {'title': 160, 'status': 80, 'roadmap_authority': 80,
+                   'implementation_authority': 80, 'next_gate': 240,
+                   'steward': 80, 'decision_owner': 160, 'release_target': 80}
+
+
+
+class Refused(ValueError):
+    pass
+
+
+class Unavailable(RuntimeError):
+    pass
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or not value.strip() or len(value.encode('utf-8')) > limit or '\x00' in value:
+        raise Refused('planning_text_invalid')
+    return value
+
+
+def _document(value):
+    if not isinstance(value, str) or len(value) > 180 or '\\' in value:
+        raise Refused('planning_document_invalid')
+    p = PurePosixPath(value)
+    if str(p) != value or p.is_absolute() or any(x in ('.', '..') for x in p.parts):
+        raise Refused('planning_document_invalid')
+    if value not in ('README.md', 'NOW.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
+        raise Refused('planning_document_invalid')
+    if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', x) for x in p.parts):
+        raise Refused('planning_document_invalid')
+    return value
+
+
+class Repository:
+    """One administrator-bound owner/environment and existing PRIVATE remote repository.
+
+    verify_private must positively check the configured destination; never supplied by
+    an agent. False/unknown disables writes. No provisioning/credential work occurs here.
+    """
+    def __init__(self, checkout, *, principal, environment, verify_private, branch='main', clock=None):
+        self.checkout = Path(checkout).resolve()
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_/-]{0,100}', branch) or '..' in branch:
+            raise ValueError('invalid branch')
+        self.principal, self.environment, self.branch = principal, environment, branch
+        self.verify_private = verify_private
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.gitdir = Path(self._git('rev-parse', '--absolute-git-dir').decode().strip())
+        self.ref = 'refs/remotes/origin/' + branch
+
+    def _git(self, *args, data=None, env=None):
+        e = dict(os.environ)
+        for k in list(e):
+            if k.startswith('GIT_TRACE') or k in ('GIT_CURL_VERBOSE', 'GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE'):
+                e.pop(k)
+        e.update(GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false')
+        e.update(env or {})
+        try:
+            r = subprocess.run(['git', '-C', str(self.checkout), *args], input=data, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=45, env=e)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Unavailable('planning_repository_unavailable') from exc
+        if r.returncode:
+            raise Unavailable('planning_git_failed')  # never forward URLs, credentials or remote stderr
+        return r.stdout
+
+    @contextmanager
+    def _lock(self):
+        with open(self.gitdir / 'minimoi-initiative.lock', 'a') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def _refresh(self):
+        self._git('fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + self.branch + ':' + self.ref)
+        head = self._git('rev-parse', self.ref).decode().strip()
+        if not SHA.fullmatch(head):
+            raise Unavailable('planning_head_invalid')
+        return head
+
+    def _tree(self, head):
+        out = {}
+        for entry in self._git('ls-tree', '-rz', head).split(b'\0'):
+            if not entry:
+                continue
+            attrs, name = entry.split(b'\t', 1)
+            mode, kind, sha = attrs.decode().split()
+            out[name.decode('utf-8')] = (mode, kind, sha)
+        return out
+
+    def _blob(self, entry):
+        if entry[0] not in ('100644', '100755') or entry[1] != 'blob':
+            raise Refused('planning_not_regular_file')
+        data = self._git('cat-file', 'blob', entry[2])
+        if len(data) > 512_000:
+            raise Refused('planning_file_too_large')
+        return data
+
+    def _catalog(self, tree):
+        found, reserved = {}, set()
+        for path, entry in tree.items():
+            m = PREFIX.match(path)
+            if m:
+                reserved.add(m[1])
+            if not re.fullmatch(r'initiatives/[^/]+/initiative\.json', path):
+                continue
+            try:
+                meta = json.loads(self._blob(entry))
+            except (UnicodeError, ValueError) as exc:
+                raise Refused('planning_metadata_invalid') from exc
+            iid = meta.get('initiative_id') if isinstance(meta, dict) else None
+            if not isinstance(iid, str) or not ID.fullmatch(iid):
+                raise Refused('planning_metadata_invalid')
+            reserved.add(iid)
+            if iid in found:
+                raise Refused('planning_duplicate_canonical_id')
+            found[iid] = (path.rsplit('/', 1)[0], meta)
+        return found, reserved
+
+    @staticmethod
+    def _revision(tree, folder, document):
+        return digest([tree[folder + '/initiative.json'][2], tree.get(folder + '/' + document)])
+
+    def _read(self, head, tree, iid, document):
+        catalog, _ = self._catalog(tree)
+        if iid not in catalog:
+            raise Refused('planning_initiative_not_found')
+        folder, meta = catalog[iid]
+        entry = tree.get(folder + '/' + document)
+        text = None if entry is None else self._blob(entry).decode('utf-8')
+        return {'initiative_id': iid, 'metadata': meta, 'document': document, 'content': text,
+                'revision': self._revision(tree, folder, document), 'repository_commit': head}
+
+    def read(self, args):
+        if not isinstance(args, dict) or set(args) - {'initiative_id', 'document'}:
+            raise Refused('planning_arguments_invalid')
+        iid = args.get('initiative_id')
+        doc = _document(args.get('document', 'README.md'))
+        with self._lock():
+            if self.verify_private() is not True:
+                raise Refused('planning_private_destination_unverified')
+            head = self._refresh()
+            tree = self._tree(head)
+            if iid is None:
+                catalog, _ = self._catalog(tree)
+                return {'repository_commit': head, 'initiatives': [
+                    {'initiative_id': i, 'title': m.get('title'), 'status': m.get('status')}
+                    for i, (_, m) in sorted(catalog.items())]}
+            if not isinstance(iid, str) or not ID.fullmatch(iid):
+                raise Refused('planning_id_invalid')
+            return self._read(head, tree, iid, doc)
+
+    def receipt(self, operation_id):
+        if not isinstance(operation_id, str) or not re.fullmatch(r'[0-9a-f]{64}', operation_id):
+            raise Refused('planning_operation_id_invalid')
+        with self._lock():
+            if self.verify_private() is not True:
+                raise Refused('planning_private_destination_unverified')
+            head = self._refresh()
+            found = self._receipt(head, operation_id)
+            return found or {'status': 'not_found', 'operation_id': operation_id,
+                             'repository_commit': head, 'message': 'No committed receipt found. This is not permission to create again.'}
+
+    def _receipt(self, head, operation_id):
+        # Receipts live in the existing repository's commit history, not another store.
+        hits = self._git('log', head, '--format=%H', '--grep=^MiniMoi-Operation: ' + operation_id + '$').decode().splitlines()
+        if not hits:
+            return None
+        message = self._git('show', '-s', '--format=%B', hits[0]).decode()
+        for line in message.splitlines():
+            if line.startswith('MiniMoi-Receipt: '):
+                try:
+                    receipt = json.loads(line.removeprefix('MiniMoi-Receipt: '))
+                    return {**receipt, 'repository_commit': hits[0], 'replayed': True}
+                except (ValueError, TypeError) as exc:
+                    raise Unavailable('planning_receipt_invalid') from exc
+        raise Unavailable('planning_receipt_missing')
+
+    def _outcomes(self):
+        path = self.gitdir / 'minimoi-planning-outcomes.json'
+        if not path.exists():
+            return {}
+        try:
+            rows = json.loads(path.read_text())
+            if not isinstance(rows, dict) or any(not re.fullmatch(r'[0-9a-f]{64}', k) or
+                    not isinstance(v, dict) or v.get('state') not in ('pending', 'unknown', 'saved', 'refused')
+                    for k, v in rows.items()):
+                raise ValueError()
+            return rows
+        except (OSError, ValueError) as exc:
+            raise Unavailable('planning_health_ledger_unreadable') from exc
+
+    def _outcome(self, opid, state):
+        # Operational evidence only, never an initiative authority or content store.
+        from core.jobs.status import write_json_atomic
+        with self._lock():
+            rows = self._outcomes()
+            rows[opid] = {'state': state, 'at': self.clock().isoformat(),
+                          'sequence': max((v.get('sequence', 0) for v in rows.values()), default=0) + 1}
+            terminal = sorted((k for k, v in rows.items() if v['state'] in ('saved', 'refused')),
+                              key=lambda k: rows[k].get('sequence', 0))
+            for key in terminal[:-100]:
+                rows.pop(key)
+            write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
+
+    def reconcile(self, *, validate_initiatives=True):
+        """Read-only remote check; resolves uncertain receipts, never retries a write."""
+        from core.jobs.status import write_json_atomic
+        with self._lock():
+            if self.verify_private() is not True:
+                raise Unavailable('planning_private_destination_unverified')
+            head = self._refresh()
+            if validate_initiatives:
+                self._catalog(self._tree(head))
+            rows = self._outcomes()
+            unresolved = 0
+            for opid, row in rows.items():
+                if row['state'] == 'refused':
+                    continue
+                receipt = self._receipt(head, opid)
+                if not receipt:
+                    unresolved += 1
+                    continue
+                tree = self._tree(receipt['repository_commit'])
+                hashes = receipt.get('content_sha256')
+                if not isinstance(hashes, dict) or not hashes:
+                    raise Unavailable('planning_receipt_evidence_missing')
+                for path, expected in hashes.items():
+                    if path not in tree or hashlib.sha256(self._blob(tree[path])).hexdigest() != expected:
+                        raise Unavailable('planning_receipt_readback_failed')
+                row['state'] = 'saved'
+            write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
+            last = max(rows.values(), key=lambda v: v.get('sequence', 0)) if rows else {'state': 'saved'}
+            return {'writer': 'ok' if last['state'] == 'saved' else 'failed',
+                    'reconciliation': 'ok' if not unresolved else 'failed',
+                    'unresolved': unresolved}
+
+    def write(self, action, args, *, operation_id, source, seat, validate):
+        validate()
+        if not isinstance(operation_id, str) or not re.fullmatch(r'[0-9a-f]{64}', operation_id):
+            raise Refused('planning_operation_id_invalid')
+        self._outcome(operation_id, 'pending')
+        try:
+            result = self._write(action, args, operation_id=operation_id, source=source, seat=seat, validate=validate)
+        except (Refused, PermissionError):
+            self._outcome(operation_id, 'refused')
+            raise
+        except (Unavailable, OSError, UnicodeError):
+            self._outcome(operation_id, 'unknown')
+            raise
+        self._outcome(operation_id, 'saved')
+        return result
+
+    def _write(self, action, args, *, operation_id, source, seat, validate):
+        if action not in ('create', 'update') or not isinstance(args, dict):
+            raise Refused('planning_arguments_invalid')
+        required = {'title', 'content'} if action == 'create' else {'initiative_id', 'expected_revision'}
+        allowed = required if action == 'create' else required | {'document', 'content'} | set(METADATA_FIELDS)
+        if not required <= set(args) or set(args) - allowed or not re.fullmatch(r'[0-9a-f]{64}', operation_id):
+            raise Refused('planning_arguments_invalid')
+        changes = {k: _text(args[k], limit).strip() for k, limit in METADATA_FIELDS.items()
+                   if k in args} if action == 'update' else {}
+        if action == 'update' and 'content' not in args and not changes:
+            raise Refused('planning_nothing_to_update')
+        content = _text(args['content'], MAX_CONTENT) if 'content' in args else None
+        for attempt in range(3):
+            with self._lock():
+                validate()
+                if self.verify_private() is not True:
+                    raise Refused('planning_private_destination_unverified')
+                head = self._refresh()
+                old = self._receipt(head, operation_id)
+                if old:
+                    validate()
+                    return old
+                tree = self._tree(head)
+                catalog, reserved = self._catalog(tree)
+                moment = self.clock().astimezone(timezone.utc)
+                stamp = moment.date().isoformat()
+                if action == 'create':
+                    title = _text(args['title'], 160).strip()
+                    year = stamp[:4]
+                    number = max([int(i[-4:]) for i in reserved if i.startswith('INIT-' + year + '-')] or [0]) + 1
+                    if number > 9999:
+                        raise Refused('planning_number_series_full')
+                    iid = f'INIT-{year}-{number:04d}'
+                    slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:70].rstrip('-') or 'initiative'
+                    folder, document = 'initiatives/' + iid + '-' + slug, 'README.md'
+                    meta = {'schema_version': '0.1', 'initiative_id': iid, 'slug': slug, 'title': title,
+                            'created_at': stamp, 'updated_at': stamp, 'status': 'captured',
+                            'origin': {'type': 'conversation', 'source': source, 'filed_by': seat},
+                            'steward': 'cos', 'decision_owner': 'Robert', 'domains': ['planning_studio'],
+                            'roadmap_authority': 'none', 'implementation_authority': 'none',
+                            'release_target': None, 'next_gate': 'owner_review'}
+                else:
+                    iid = args['initiative_id']
+                    if not isinstance(iid, str) or not ID.fullmatch(iid) or iid not in catalog:
+                        raise Refused('planning_initiative_not_found')
+                    folder, meta = catalog[iid]
+                    document = _document(args.get('document', 'README.md'))
+                    if args['expected_revision'] != self._revision(tree, folder, document):
+                        raise Refused('planning_revision_conflict')
+                    if folder + '/' + document in tree:
+                        self._blob(tree[folder + '/' + document])  # no symlink replacement
+                    meta = {**meta, **changes, 'updated_at': stamp}  # explicit owner-requested initiative decisions; no runtime grants
+                target = folder + '/' + document
+                # No file may replace an existing directory; no symlink/submodule ancestors.
+                if any(x.startswith(target + '/') for x in tree) or any(
+                        '/'.join(target.split('/')[:i]) in tree for i in range(1, len(target.split('/')))):
+                    raise Refused('planning_path_conflict')
+                files = {folder + '/initiative.json': (json.dumps(meta, ensure_ascii=False, indent=2) + '\n').encode()}
+                if content is not None:
+                    files[target] = content.encode('utf-8')
+                receipt = {'status': 'saved', 'initiative_id': iid, 'document': document,
+                           'action': action, 'operation_id': operation_id,
+                           'written_by': seat, 'requested_by': 'Robert', 'request_principal': self.principal,
+                           'requested_from': source, 'written_at': moment.isoformat(),
+                           'paths': sorted(files), 'metadata_fields_changed': sorted(changes),
+                           'build_started': False, 'mirror_status': 'not_checked',
+                           'content_sha256': {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}}
+                with tempfile.TemporaryDirectory(prefix='planning-index-', dir=self.gitdir) as td:
+                    env = {'GIT_INDEX_FILE': str(Path(td) / 'index'), 'GIT_AUTHOR_NAME': 'MiniMoi ' + seat,
+                           'GIT_AUTHOR_EMAIL': 'minimoi@localhost', 'GIT_COMMITTER_NAME': 'MiniMoi Planning Studio',
+                           'GIT_COMMITTER_EMAIL': 'minimoi@localhost'}
+                    self._git('read-tree', head, env=env)
+                    for path, data in files.items():
+                        sha = self._git('hash-object', '-w', '--stdin', data=data).decode().strip()
+                        self._git('update-index', '--add', '--cacheinfo', '100644', sha, path, env=env)
+                    new_tree = self._git('write-tree', env=env).decode().strip()
+                    message = ('Planning Studio ' + action + ' ' + iid + '\n\nMiniMoi-Operation: ' + operation_id +
+                               '\nMiniMoi-Receipt: ' + json.dumps(receipt, sort_keys=True) + '\n')
+                    commit = self._git('commit-tree', new_tree, '-p', head, data=message.encode(), env=env).decode().strip()
+                validate()
+                if self.verify_private() is not True:
+                    raise Refused('planning_private_destination_unverified')
+                try:
+                    self._git('push', '--porcelain', 'origin', commit + ':refs/heads/' + self.branch)
+                except Unavailable:
+                    # A lost response may follow a successful push. Reconcile the exact operation.
+                    latest = self._refresh()
+                    matched = self._receipt(latest, operation_id)
+                    if matched:
+                        return matched
+                    if latest != head:
+                        if action == 'create':
+                            continue  # old-parent non-forced push cannot subsequently succeed
+                        raise Refused('planning_revision_conflict')
+                    raise Unavailable('planning_write_unconfirmed')
+                latest = self._refresh()
+                confirmed = self._receipt(latest, operation_id)
+                if not confirmed:
+                    raise Unavailable('planning_write_unconfirmed')
+                # Read exact committed bytes, not a mutable local worktree.
+                actual = self._read(commit, self._tree(commit), iid, document)
+                if (content is not None and actual['content'] != content) or actual['metadata'] != meta:
+                    raise Unavailable('planning_readback_failed')
+                return {**confirmed, 'replayed': False, 'revision': actual['revision']}
+
+        raise Unavailable('planning_concurrent_write_unconfirmed')
+
+
+def execute(svc, token, repository, payload):
+    if not isinstance(payload, dict) or set(payload) != {'operation', 'scope', 'arguments'}:
+        raise Refused('planning_arguments_invalid')
+    action, scope, args = payload['operation'], payload['scope'], payload['arguments']
+    if action not in ('read', 'receipt', 'create', 'update') or not isinstance(scope, str) or not isinstance(args, dict):
+        raise Refused('planning_arguments_invalid')
+
+    def bound():
+        b = svc.bindings.resolve(token, svc._clock())
+        need = 'read' if action in ('read', 'receipt') else 'write'
+        if (b is None or b.origin != 'agent' or b.seat not in ('cos', 'mc') or
+                b.principal != repository.principal or b.environment != repository.environment or
+                b.environment != svc.environment or scope not in b.read_scopes or
+                need not in b.planning_initiatives or (action not in ('read', 'receipt') and scope not in b.scopes)):
+            raise PermissionError('planning_scope_unavailable')
+        return b
+
+    b = bound()
+    if action == 'read':
+        return repository.read(args)
+    if action == 'receipt':
+        if set(args) != {'operation_id'}:
+            raise Refused('planning_arguments_invalid')
+        return repository.receipt(args['operation_id'])
+    sid = args.get('source_event_id')
+    if not isinstance(sid, str):
+        raise Refused('planning_owner_source_required')
+    source = svc.get('source_event', sid, token)
+    allowed = {'cos': {'cos-history', 'cos-meeting-owner'}, 'mc': {'mc-floor'}}
+    if (not source or source.get('producer') != 'platform' or source.get('data_scope') != scope or
+            source.get('source', {}).get('store') not in allowed[b.seat]):
+        raise PermissionError('planning_owner_source_required')
+
+    def validate():
+        if bound() != b or svc.get('source_event', sid, token) != source:
+            raise PermissionError('planning_source_or_binding_changed')
+
+    outgoing = {k: v for k, v in args.items() if k != 'source_event_id'}
+    opid = operation_id(b.environment, b.seat, sid, action, outgoing)
+    try:
+        return repository.write(action, outgoing, operation_id=opid, source={'source_event_id': sid, **source['source']},
+                                seat=b.seat, validate=validate)
+    except Unavailable as exc:
+        exc.operation_id = opid
+        raise
+
+
+def operation_id(environment, seat, source_id, action, arguments):
+    # Deterministic at the trusted caller too, so even a lost HTTP response retains a recovery handle.
+    return hashlib.sha256(json.dumps([environment, seat, source_id, action, arguments],
+                                    sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+
+def from_config(path, environment):
+    """Opt-in runtime configuration; never creates a checkout or changes any credential/grant.
+
+    Both Git fetch/push and the privacy check use the named token file. A scoped credential
+    and a dedicated checkout of the existing private repo must be provisioned by the operator.
+    """
+    if not path:
+        return None
+    return from_settings(json.loads(Path(path).read_text()), environment)
+
+
+def from_settings(cfg, environment, *, expected_private=True):
+    # Shared transport only. Generic repository files do not use the INIT allocator.
+    import base64
+    import requests
+    if set(cfg) != {'checkout', 'repository', 'branch', 'principal', 'environment', 'token_file'}:
+        raise ValueError('invalid Planning Studio configuration')
+    if cfg['environment'] != environment or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', cfg['repository']):
+        raise ValueError('invalid Planning Studio destination binding')
+    expected_url = 'https://github.com/' + cfg['repository'] + '.git'
+
+    def token():
+        t = Path(cfg['token_file']).read_text().strip()
+        if not t or any(c.isspace() for c in t):
+            raise Unavailable('planning_credential_unavailable')
+        return t
+
+    class PrivateGitHubRepository(Repository):
+        def _git(self, *args, data=None, env=None):
+            auth = base64.b64encode(('x-access-token:' + token()).encode()).decode()
+            configured = {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
+                          'GIT_CONFIG_VALUE_0': 'AUTHORIZATION: basic ' + auth}
+            return super()._git(*args, data=data, env={**configured, **(env or {})})
+
+    def private():
+        try:
+            if repo._git('remote', 'get-url', '--all', 'origin').decode().splitlines() != [expected_url]:
+                return False
+            # A distinct pushurl could bypass the checked destination.
+            if repo._git('remote', 'get-url', '--push', '--all', 'origin').decode().splitlines() != [expected_url]:
+                return False
+            r = requests.get('https://api.github.com/repos/' + cfg['repository'],
+                             headers={'Authorization': 'Bearer ' + token(), 'Accept': 'application/vnd.github+json'},
+                             timeout=15, allow_redirects=False)
+            return (r.status_code == 200 and r.json().get('private') is expected_private and
+                    r.json().get('full_name', '').lower() == cfg['repository'].lower())
+        except (requests.RequestException, OSError, ValueError, Unavailable):
+            return False
+
+    repo = PrivateGitHubRepository(cfg['checkout'], principal=cfg['principal'], environment=environment,
+                                  branch=cfg['branch'], verify_private=private)
+    return repo
