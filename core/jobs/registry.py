@@ -33,6 +33,12 @@ Optional fields (FF-19, #537: one master list of every background job on every h
                              {"kind": "repo_copy", "path": P}: P is the deploy's ``status=ok|skipped commit=..
                              wanted=.. at=..`` line for MC's repository copy (#585); skipped, or a commit other than the
                              one deployed, is "watch"; no file yet is "not watched"
+                             {"kind": "unregistered", "why": W}: made only by the merge below, for a job
+                             ``config/services.json`` requires that is not in this file; always red (``not_registered``)
+
+Merged at load (28 Nov 2026, the two-layer health checks): ``config/services.json`` beside this file adds one job per
+liveness probe (``svc-<id>``), one per weekly functional route (``fn-<id>``) and a red placeholder per required job that
+is missing here (``core.jobs.services``). ``parse`` alone never merges; ``load`` does when that file is present.
 
 Loading never touches a status file and never needs the time-zone database (the portal image
 may lack one); ``tests/jobs`` checks the shipped zone names against it.
@@ -56,7 +62,7 @@ _TZ = re.compile(r"^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2})$")
 _ROOT = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _PATH = re.compile(r"^/[A-Za-z0-9._/@ -]{1,240}$")
 _MARKER = re.compile(r"^[A-Za-z0-9 _:.,;=()+\"-]{1,40}$")
-EVIDENCE_KINDS = ("status_file", "mtime", "none", "repo_copy")
+EVIDENCE_KINDS = ("status_file", "mtime", "none", "repo_copy", "unregistered")
 
 
 class RegistryError(ValueError):
@@ -152,7 +158,7 @@ def _evidence(raw: object, where: str) -> dict:
     kind = raw["kind"]
     if kind == "status_file":
         return {"kind": kind}
-    if kind == "none":
+    if kind in ("none", "unregistered"):
         return {"kind": kind, "why": _text(raw, "why", f"{where} evidence")}
     path = raw.get("path")
     if not isinstance(path, str) or not _PATH.match(path) or ".." in path:
@@ -222,7 +228,8 @@ def parse(doc: object) -> Registry:
     return Registry(tuple(jobs))
 
 
-def load(path: str | Path | None = None) -> Registry:
+def load(path: str | Path | None = None, *, services: bool = True) -> Registry:
+    """The registry file, with ``services.json`` beside it merged in (``services=False``: the file alone)."""
     target = Path(path) if path else DEFAULT_PATH
     try:
         doc = json.loads(target.read_text("utf-8"))
@@ -230,4 +237,20 @@ def load(path: str | Path | None = None) -> Registry:
         raise RegistryError("the registry file cannot be read") from exc
     except ValueError as exc:
         raise RegistryError("the registry file is not valid JSON") from exc
+    if services and isinstance(doc, dict) and isinstance(doc.get("jobs"), list):
+        doc = merge_services(doc, target)
     return parse(doc)
+
+
+def merge_services(doc: dict, registry_path) -> dict:
+    """``doc`` with the rows of ``services.json`` beside ``registry_path`` appended (unchanged when there is none).
+    An unusable services list is a registry error: silence is never health."""
+    from core.jobs import services as S
+    try:
+        parsed = S.load(S.path_beside(registry_path))
+    except S.ServicesError as exc:
+        raise RegistryError(f"services list: {exc}") from exc
+    if parsed is None:
+        return doc
+    known = {row.get("id") for row in doc["jobs"] if isinstance(row, dict)}
+    return {**doc, "jobs": [*doc["jobs"], *S.registry_rows(parsed, known)]}

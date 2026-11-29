@@ -371,6 +371,28 @@
       ]
     },
     {
+      "id": "canary-emit",
+      "name": "Vault canary emit (weekly, day 1 of the chat to Vault check)",
+      "host": "mac",
+      "schedule": {
+        "text": "Sundays 12:00 Chicago (launchd StartCalendarInterval Weekday 0)",
+        "kind": "interval",
+        "every_s": 604800
+      },
+      "expected_every_s": 604800,
+      "missed_after_s": 691200,
+      "stuck_after_s": 1800,
+      "grace_s": 86400,
+      "active_from": "2026-11-29T18:00:00Z",
+      "status_file": "canary-emit.json",
+      "owner": "robert",
+      "runbook": "scripts/jobs/canary_emit.py",
+      "healthy": "the canary went onto the shelf this week; production finds it Monday (fn-chat-vault)",
+      "defined_in": [
+        "infrastructure/launchd/com.vanstedum.minimoi-canary-emit.plist::StartCalendarInterval"
+      ]
+    },
+    {
       "id": "private-repo-sync",
       "name": "Private repo sync (Mac, com.user.private-sync)",
       "host": "mac",
@@ -809,6 +831,50 @@
       "runbook": "scripts/jobs/helper_check.py",
       "defined_in": [
         "scripts/jobs/install_host_watchdog.sh::helper_check.py"
+      ]
+    },
+    {
+      "id": "service-probes",
+      "name": "Liveness probes (every service and route answers)",
+      "host": "ec2",
+      "schedule": {
+        "text": "hourly at :07, with the watchdog (host_watchdog.sh ec2 watch)",
+        "kind": "interval",
+        "every_s": 3600
+      },
+      "expected_every_s": 3600,
+      "missed_after_s": 10800,
+      "stuck_after_s": 1800,
+      "grace_s": 1800,
+      "active_from": "2026-12-01T15:00:00Z",
+      "status_file": "service-probes.json",
+      "owner": "robert",
+      "runbook": "config/services.json",
+      "healthy": "ran this hour; each service's own result is its svc-<id> item",
+      "defined_in": [
+        "scripts/jobs/host_watchdog.sh::service_probes.py"
+      ]
+    },
+    {
+      "id": "functional-weekly",
+      "name": "Weekly functional check (every route end to end, synthetic data)",
+      "host": "ec2",
+      "schedule": {
+        "text": "weekly, Mondays from 16:00 UTC, from the hourly watch (host_watchdog.sh ec2 watch)",
+        "kind": "interval",
+        "every_s": 604800
+      },
+      "expected_every_s": 604800,
+      "missed_after_s": 691200,
+      "stuck_after_s": 3600,
+      "grace_s": 86400,
+      "active_from": "2026-12-01T18:00:00Z",
+      "status_file": "functional-weekly.json",
+      "owner": "robert",
+      "runbook": "config/services.json",
+      "healthy": "ran within the week; each route's result is its fn-<id> item",
+      "defined_in": [
+        "scripts/jobs/host_watchdog.sh::functional_weekly.py"
       ]
     },
     {
