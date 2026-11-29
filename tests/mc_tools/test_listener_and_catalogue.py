@@ -197,12 +197,37 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(v("minimoi_issue_create", {"title": "MC chat flickers", "body": body})["body"], body)
         self.assertEqual(v("minimoi_issue_update", {"number": 402, "body": body})["body"], body)
         self.assertEqual(v("minimoi_issue_comment", {"number": 402, "summary": body, "refs": ["guild:3"]})["summary"], body)
+        self.assertEqual(v("minimoi_issue_create", {"title": "MC chat flickers", "body": body + "\n"})["body"], body + "\n")
         for args in ({"title": "MC chat\nflickers", "body": body},          # a title stays one line
                      {"title": "MC chat flickers", "body": "a\rb and more"},  # other control characters still refuse
-                     {"title": "MC chat flickers", "body": "a\x00b and more"},
-                     {"title": "MC chat flickers", "body": body + "\n"}):     # untrimmed still refuses
+                     {"title": "MC chat flickers", "body": "a\x00b and more"}):
             with self.assertRaises(catalogue.ArgumentsRefused, msg=repr(args)):
                 v("minimoi_issue_create", args)
+
+    def test_declared_written_text_preserves_markdown_bytes_and_keeps_authority_strict(self):
+        examples = {
+            "minimoi_repository_save": {"repository": "studio", "path": "inbox/test.md", "revision": "new"},
+            "minimoi_planning_write": {"action": "create", "title": "Test initiative"},
+            "minimoi_work_save": {"title": "Test document", "unresolved": [], "expected_revision": 0},
+            "minimoi_issue_create": {"title": "Test issue"},
+            "minimoi_issue_update": {"number": 402},
+            "minimoi_issue_comment": {"number": 402, "refs": ["guild:3"]},
+        }
+        for name, field in catalogue.MULTILINE:
+            base = examples[name]
+            for content in ("# Draft document\n", "    indented code\n\tcontinued\n", "# Draft\r\n\r\nBody\r\n"):
+                with self.subTest(tool=name, content=repr(content)):
+                    args = {**base, field: content}
+                    self.assertEqual(catalogue.validate(name, args), args)
+            for content in ("", " \t\r\n" * 5, "Draft\rcontent", "Draft\x00content", "Draft\x1bcontent",
+                            "Draft\x0bcontent", "Draft\u200dcontent"):
+                with self.subTest(tool=name, invalid=repr(content)), self.assertRaises(catalogue.ArgumentsRefused):
+                    catalogue.validate(name, {**base, field: content})
+        base = {"action": "create", "title": "Test initiative", "content": "# Draft\n"}
+        for change in ({"title": "Test initiative\n"}, {"action": " create"}, {"principal": "robert"},
+                       {"initiative_id": None}, {"content": "x" * 6001}):
+            with self.subTest(change=change), self.assertRaises(catalogue.ArgumentsRefused):
+                catalogue.validate("minimoi_planning_write", {**base, **change})
 
     def test_session_key_parsing(self):
         user = "guild-mc:" + "0" * 32

@@ -216,7 +216,10 @@ const okText = s => typeof s === 'string' && s === s.trim() && !/[\p{Cc}\p{Cf}\p
 // Written text (an issue body, a comment) may span lines: a line break and a tab are allowed there and nowhere else
 // (#395: every issue MC proposed in prod was refused for its line breaks). Mirrored in core/mc_tools/catalogue.py.
 const MULTILINE = new Set(['minimoi_repository_save.content','minimoi_planning_write.content','minimoi_work_save.content','minimoi_issue_create.body', 'minimoi_issue_update.body', 'minimoi_issue_comment.summary']);
-const okLines = s => typeof s === 'string' && okText(s.replace(/[\n\t]/g, ' '));
+// Preserve Markdown indentation, final newline and CRLF verbatim. Only CRLF (not a lone CR)
+// is a line break; all other forbidden controls and invisible characters stay forbidden.
+const okLines = s => typeof s === 'string' && s.trim().length > 0 &&
+  !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/u.test(s.replace(/\r\n/g, '\n').replace(/[\n\t]/g, ' '));
 
 /** The same strict check MiniMoi repeats: unknown keys, wrong types and out-of-range values refuse. */
 export function checkArguments(schema, args, tool = '') {
