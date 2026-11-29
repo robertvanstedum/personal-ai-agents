@@ -155,3 +155,13 @@ def test_a_refusal_is_published_even_when_the_status_file_is_missing(tmp_path):
     (jobs / seed.status_file).unlink()
     text = ex.build(reg, hdir, {"jobs": str(jobs)}, "ec2", ex.Aliases.load(), NOW)
     assert 'minimoi_job_last_refusal_timestamp_seconds{host="ec2",job_id="vault-meaning-seed",reason="apply_busy"}' in text
+
+
+def test_every_red_and_watch_job_code_is_publishable():
+    """An unlisted code drops the whole sample, so a red job would vanish from Grafana (found when #715 added
+    not_registered). Host-report codes (report_*) describe a host, not a job, and are not job conditions."""
+    import json
+    from core.jobs import health
+    codes = set(json.loads((REPO / "config" / "metrics_public_aliases.json").read_text())["codes"])
+    job_codes = set(health.RED_CODES) | {c for c in health.WATCH_CODES if not c.startswith("report_")}
+    assert job_codes <= codes, sorted(job_codes - codes)
