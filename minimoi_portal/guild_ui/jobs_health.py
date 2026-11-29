@@ -57,6 +57,7 @@ def block(principal, *, environ, now=None, root=ROOT, registry_loader=None, dail
         text = health.words(seen["items"], hosts=sorted(reporting), not_tracked=seen["not_tracked"])
         when = ", ".join(f"{h} {r['checked_at']}" for h, r in sorted(reporting.items()))
         lines = [HEAD, text]
+        lines.extend(health.layer_lines(reporting))   # both layers: services up (hourly), routes working (weekly)
         if when:
             lines.append(f"Checked: {when}.")
         if missing:

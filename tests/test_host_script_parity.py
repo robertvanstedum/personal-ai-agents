@@ -31,7 +31,7 @@ def test_the_backup_scripts_are_shipped_by_the_deploy():
     shipped = {e["repo"] for e in hsp.load_config(CONFIG) if e.get("ship")}
     assert {"scripts/backup_local.sh", "scripts/backup_s3.sh", "scripts/backup_dropbox.sh",
             "scripts/operations/host_script_parity.py"} <= shipped
-    assert "host_script_parity.py bundle" in DEPLOY and "host_script_parity.py install --from" in DEPLOY
+    assert "host_script_parity.py bundle" in DEPLOY and "host_script_parity.py install --part $PART --from" in DEPLOY
     assert "host_script_parity.py check --notify || echo parity: drift reported" in DEPLOY   # never fatal
 
 
@@ -139,10 +139,37 @@ def test_the_host_scripts_ssm_command_stays_under_the_limit(tmp_path):
     import base64, subprocess
     from pathlib import Path as _P
     repo = _P(__file__).resolve().parents[1]
-    out = tmp_path / "host-scripts.tgz"
-    subprocess.run([sys.executable, str(repo / "scripts/operations/host_script_parity.py"), "bundle", "--commit", "0" * 40,
-                    "--out", str(out)], cwd=repo, check=True, capture_output=True)
-    assert len(base64.b64encode(out.read_bytes())) < 95_000, "host-scripts bundle near AWS's 97 KB SSM limit: trim or split it"
+    for part in ("1", "2"):                     # the deploy sends each part in its own SSM command (28 Nov 2026)
+        out = tmp_path / f"host-scripts-{part}.txz"
+        subprocess.run([sys.executable, str(repo / "scripts/operations/host_script_parity.py"), "bundle", "--part", part,
+                        "--commit", "0" * 40, "--out", str(out)], cwd=repo, check=True, capture_output=True)
+        assert len(base64.b64encode(out.read_bytes())) < 95_000, \
+            f"host-scripts bundle part {part} near AWS's 97 KB SSM limit: trim it or move entries to the other part"
+
+
+def test_each_part_installs_only_its_own_files_and_both_parts_cover_every_shipped_file(tmp_path):
+    import importlib.util
+    import tarfile
+    spec = importlib.util.spec_from_file_location("parity_parts", ROOT / "scripts/operations/host_script_parity.py")
+    parity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(parity)
+    entries = parity.load_config(ROOT / "config/host_scripts.json")
+    shipped = {e["repo"] for e in entries if e.get("ship")}
+    seen = set()
+    for part in (1, 2):
+        out = tmp_path / f"p{part}.txz"
+        manifest = parity.bundle(ROOT, ROOT / "config/host_scripts.json", "0" * 40, out, part)
+        assert len(manifest["files"]) == len(entries)                                  # every part: the full manifest
+        with tarfile.open(out) as tar:
+            names = set(tar.getnames()) - {parity.MANIFEST_NAME}
+        own = {e["repo"] for e in entries if e.get("ship") and int(e.get("part", 1)) == part}
+        assert names == own | {parity.SELF}
+        seen |= own
+    assert seen == shipped
+    assert all(e["host"].startswith("/opt/minimoi/jobs-tools/") for e in entries if int(e.get("part", 1)) == 2)
+    step = (ROOT / ".github/workflows/deploy.yml").read_text().split("- name: Install host scripts and check parity on EC2", 1)[1]
+    step = step.split("- name:", 1)[0]
+    assert step.index("send_part 2 ") < step.index("send_part 1 ") and "install --part $PART" in step
 
 
 def test_bundle_is_xz_and_the_deploy_extracts_xz(tmp_path):
@@ -156,4 +183,4 @@ def test_bundle_is_xz_and_the_deploy_extracts_xz(tmp_path):
     assert out.read_bytes()[:6] == b"\xfd7zXZ\x00"
     step = (ROOT / ".github/workflows/deploy.yml").read_text().split("- name: Install host scripts and check parity on EC2", 1)[1]
     step = step.split("- name:", 1)[0]
-    assert "--out /tmp/host-scripts.txz" in step and "tar -xJf - --no-same-owner" in step and "tar -xzf" not in step
+    assert "/tmp/host-scripts.txz" in step and "--out \"$FILE\"" in step and "tar -xJf - --no-same-owner" in step and "tar -xzf" not in step
