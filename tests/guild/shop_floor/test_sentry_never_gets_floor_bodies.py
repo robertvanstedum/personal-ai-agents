@@ -57,7 +57,16 @@ def test_the_portal_installs_the_hook(load_portal, monkeypatch):
     monkeypatch.setenv("SENTRY_DSN", "https://public@sentry.invalid/1")   # a stand-in, never contacted
     portal = load_portal()
     assert calls, "the portal did not initialise Sentry with a DSN present"
-    assert calls[-1]["before_send"] is sentry_before_send
-    assert calls[-1]["before_send_transaction"] is sentry_before_send
+    hook = calls[-1]["before_send"]
+    assert calls[-1]["before_send_transaction"] is hook
+    # The installed hook wraps the Guild filter with the UAT scrub (e30d2109), so check what it does, not its identity.
+    floor = hook(_event("https://dev.minimoi.ai/guild-next/api/v1/notes"), None)["request"]
+    assert "data" not in floor and "query_string" not in floor and "cookies" not in floor
+    assert floor["headers"] == {"User-Agent": "ua"}
+    other = _event("https://minimoi.ai/api/curator/x")
+    other["request"]["headers"]["X-MiniMoi-UAT-Token"] = "uat-secret"
+    out = hook(other, None)["request"]
+    assert out["headers"]["X-MiniMoi-UAT-Token"] == "[removed]" and "uat-secret" not in repr(out)
+    assert out["data"] == {"text": "Visa 4242 secret note"}   # non-floor events keep their body, as before
     assert calls[-1]["include_local_variables"] is False
     assert portal.module.GUILD_MOUNTS["guild_next"] == "on"
