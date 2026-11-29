@@ -236,7 +236,11 @@ def test_ping_reports_not_sent_when_the_transport_refuses_a_redirect():
 
 
 class _BrokenStream:
+    def __init__(self):
+        self.writes = 0
+
     def write(self, *_):
+        self.writes += 1
         raise OSError("disk full")
 
     def flush(self):
@@ -244,26 +248,35 @@ class _BrokenStream:
 
 
 def test_a_broken_log_stream_never_raises_from_report():
-    result = deadman.report("x", 0, err=_BrokenStream(), env={"MINIMOI_DEADMAN_SSM_PREFIX": "/p/"},
+    stream = _BrokenStream()
+    result = deadman.report("x", 0, err=stream, env={"MINIMOI_DEADMAN_SSM_PREFIX": "/p/"},
                             ssm=lambda n: GOOD, get=lambda u, t: 500)
-    assert result == deadman.NOT_SENT
+    assert result == deadman.NOT_SENT and stream.writes == 1
 
 
-@pytest.mark.parametrize("module", ["scripts.jobs.watchdog", "scripts.jobs.daily_health"])
+@pytest.mark.parametrize("module,expected_id", [("scripts.jobs.watchdog", "jobs-watchdog-ec2"),
+                                                ("scripts.jobs.daily_health", "jobs-daily-health")])
 @pytest.mark.parametrize("code", [0, 1])
-def test_senders_keep_their_code_with_a_failed_ping_and_a_broken_stderr(monkeypatch, module, code):
-    """The real report path: ping fails, stderr write fails, the sender still returns its own code."""
+def test_senders_keep_their_code_with_a_failed_ping_and_a_broken_stderr(monkeypatch, module, expected_id, code):
+    """The real report path: the URL is read, the transport fails, the stderr write fails, and the sender still
+    returns its own code. Every fake records that it was reached, so the test can't pass by doing nothing."""
     import importlib
     import sys
     mod = importlib.import_module(module)
+    reads, fetches, stream = [], [], _BrokenStream()
     monkeypatch.setattr(mod, "run", lambda **kw: code)
     monkeypatch.setenv("MINIMOI_JOBS_HOST", "ec2")
     monkeypatch.setenv("MINIMOI_DEADMAN_SSM_PREFIX", "/p/")
-    monkeypatch.setattr(deadman, "_ssm", lambda name: GOOD)
+    monkeypatch.setattr(deadman, "_ssm", lambda name: reads.append(name) or GOOD)
 
     def boom(url, timeout):
+        fetches.append(url)
         raise OSError("no route")
 
     monkeypatch.setattr(deadman, "_get", boom)
-    monkeypatch.setattr(sys, "stderr", _BrokenStream())
+    monkeypatch.setattr(deadman, "_keychain", lambda account: pytest.fail("the Keychain must not be read"))
+    monkeypatch.setattr(sys, "stderr", stream)
     assert mod.main() == code
+    assert reads == ["/p/" + expected_id]
+    assert fetches == [GOOD if code == 0 else GOOD + "/fail"]
+    assert stream.writes >= 1

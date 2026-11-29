@@ -70,19 +70,21 @@ def valid(url) -> bool:
             and bool(_PATH.match(parts.path)))
 
 
-def url_for(job_id: str, *, env=None, ssm: Callable[[str], str | None] = _ssm,
-            keychain: Callable[[str], str | None] = _keychain) -> str | None:
+def url_for(job_id: str, *, env=None, ssm: Callable[[str], str | None] | None = None,
+            keychain: Callable[[str], str | None] | None = None) -> str | None:
     env = os.environ if env is None else env
+    ssm, keychain = ssm or _ssm, keychain or _keychain      # looked up at call time, so the module's readers apply
     prefix = env.get("MINIMOI_DEADMAN_SSM_PREFIX")
     if prefix:
         return ssm(prefix + job_id)
     return keychain(job_id)
 
 
-def ping(job_id: str, exit_code: int, *, env=None, ssm: Callable[[str], str | None] = _ssm,
-         keychain: Callable[[str], str | None] = _keychain, get: Callable[[str, float], int] = _get,
+def ping(job_id: str, exit_code: int, *, env=None, ssm: Callable[[str], str | None] | None = None,
+         keychain: Callable[[str], str | None] | None = None, get: Callable[[str, float], int] | None = None,
          timeout: float = 10.0) -> str:
     """One ping for one finished run. Returns a fixed word; never raises, never echoes the URL."""
+    get = get or _get
     try:
         url = url_for(job_id, env=env, ssm=ssm, keychain=keychain)
         if not url:
