@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "about": "The series budget for Grafana Cloud's free tier (10k active series; plan v0.2 §6.2 sets ~3k as our ceiling). tests/observability/test_baseline.py computes the worst case from the registry and the alias table and fails above budget.",
+  "budget_series": 3000,
+  "free_tier_series": 10000,
+  "node_series_max": 64,
+  "scrape_sample_limit": 5000
+}

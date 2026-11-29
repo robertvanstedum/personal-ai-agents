@@ -1,0 +1,34 @@
+name: observability-config
+# WS3 Wave 2 baseline: every change to the rules, routing, agent config or dashboards is validated with the real tools
+# (adapted from spec 161 / observability-o1). Routing is Grafana-managed (grafana_notifications.json) and
+# is checked by tests/observability. Read-only: no secret, no account, nothing is loaded anywhere.
+on:
+  pull_request:
+    paths: ['config/observability/**', 'scripts/observability/**', 'scripts/jobs/exporter.py',
+            'config/metrics_public_aliases.json', 'tests/observability/**', 'docs/runbooks/ops_monitor.md']
+  push:
+    branches: [main]
+    paths: ['config/observability/**', 'scripts/observability/**']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Rules (promtool check + unit tests)
+      run: |
+        docker run --rm -v "$PWD/config/observability:/c:ro" -w /c --entrypoint promtool prom/prometheus:v3.13.5 \
+          check rules rules/minimoi_baseline.yaml
+        docker run --rm -v "$PWD/config/observability:/c:ro" -w /c --entrypoint promtool prom/prometheus:v3.13.5 \
+          test rules rules/tests/minimoi_baseline_test.yaml
+    - name: Agent config (alloy fmt parses it)
+      run: |
+        docker run --rm -v "$PWD/config/observability/alloy:/a:ro" grafana/alloy:v1.22.0 fmt /a/config.alloy > /dev/null
+    - uses: actions/setup-python@v5
+      with: {python-version: '3.12'}
+    - name: Hygiene and tests
+      run: |
+        pip install -q pytest PyYAML
+        python scripts/observability/check_rules_meta.py
+        PYTHONPATH=. python -m pytest -q tests/observability

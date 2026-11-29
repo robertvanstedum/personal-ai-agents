@@ -1,0 +1,36 @@
+{
+  "about": "Routing for the baseline in Grafana-managed alerting (WS3 Wave 2, plan v0.2 §5, §7). Applied through the Grafana provisioning API by scripts/observability/grafana_api.py routing; the two placeholders (bot token, healthchecks URL) are filled from SSM at apply time and checked for shape. No secret is in this file. route=page: the ops Telegram bot (warnings held 22:00-07:00 Chicago); route=board: always muted (seen in Grafana only; job lights are paged by the #707 watchdog until the cutover); route=deadman: healthchecks.io.",
+  "templates": [
+    {"name": "minimoi.telegram", "file": "templates/telegram.tmpl"}
+  ],
+  "contact_points": [
+    {"uid": "minimoi-ops-telegram", "name": "ops-telegram", "type": "telegram", "disableResolveMessage": false,
+     "settings": {"bottoken": "@@OPS_TELEGRAM_BOT_TOKEN@@", "chatid": "8379221702",
+                  "message": "{{ template \"minimoi.telegram\" . }}"}},
+    {"uid": "minimoi-deadman", "name": "deadman", "type": "webhook", "disableResolveMessage": true,
+     "settings": {"url": "@@GRAFANA_DEADMAN_URL@@", "httpMethod": "POST"}}
+  ],
+  "mute_timings": [
+    {"name": "quiet-hours",
+     "time_intervals": [{"times": [{"start_time": "22:00", "end_time": "24:00"}, {"start_time": "00:00", "end_time": "07:00"}],
+                         "location": "America/Chicago"}]},
+    {"name": "board-only",
+     "time_intervals": [{"times": [{"start_time": "00:00", "end_time": "24:00"}]}]}
+  ],
+  "policies": {
+    "receiver": "ops-telegram",
+    "group_by": ["minimoi_alert_key"],
+    "group_wait": "30s",
+    "group_interval": "5m",
+    "repeat_interval": "24h",
+    "routes": [
+      {"receiver": "deadman", "object_matchers": [["route", "=", "deadman"]],
+       "group_wait": "0s", "group_interval": "1m", "repeat_interval": "5m"},
+      {"receiver": "ops-telegram", "object_matchers": [["route", "=", "page"], ["severity", "=", "critical"]]},
+      {"receiver": "ops-telegram", "object_matchers": [["route", "=", "page"], ["severity", "=", "warning"]],
+       "mute_time_intervals": ["quiet-hours"]},
+      {"receiver": "ops-telegram", "object_matchers": [["route", "=", "board"]],
+       "mute_time_intervals": ["board-only"]}
+    ]
+  }
+}

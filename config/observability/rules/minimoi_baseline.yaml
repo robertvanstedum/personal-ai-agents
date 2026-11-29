@@ -1,0 +1,145 @@
+# mini-moi baseline alert rules (WS3 Wave 2, plan v0.2 §4, §5, §7). Prometheus format, imported as Grafana-managed
+# rules (folder "minimoi-baseline") through Grafana's Prometheus-rule import API by scripts/observability/grafana_api.py;
+# rules/minimoi_baseline.json is the same content for the standard-library loader (a test keeps them equal). From spec 161 /
+# claude/observability-o1 (research R6): the rule shape, labels, Watchdog, thresholds and promtool tests are kept;
+# JobMissed / JobStuck / JobFailed become the judge's own light, so the cloud, MC and the daily check agree.
+#
+# Every rule carries: severity (critical | warning | none), route (page | board | deadman), minimoi_alert_key,
+# a summary and a runbook_url; check_rules_meta.py and the promtool tests enforce it.
+#
+# Routing during the baseline (grafana_notifications.json):
+#   route=page    -> the ops Telegram bot. Red at once; a yellow that lasted 24 h, held 22:00-07:00 Chicago.
+#   route=board   -> visible in Grafana only (always muted). Job lights stay with the #707 watchdog and daily sender, which
+#                    already page; flipping these to page is the cutover step (one sender, never two).
+#   route=deadman -> healthchecks.io (the always-firing Watchdog).
+groups:
+- name: minimoi-monitor
+  rules:
+  - alert: Watchdog
+    expr: vector(1)
+    labels: {severity: none, route: deadman, minimoi_alert_key: 'monitor:watchdog'}
+    annotations:
+      summary: 'Always firing: proves the alerting path works end to end (healthchecks.io pages when it stops)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: HostSilent
+    expr: absent_over_time(up{job="minimoi-host", instance="ec2"}[10m])
+    labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:host-silent:ec2'}
+    annotations:
+      summary: 'Production has sent no metrics for 10 minutes (host, agent or network down)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: HostScrapeFailing
+    expr: up{job="minimoi-host"} == 0
+    for: 5m
+    labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:scrape-failing:{{ $labels.instance }}'}
+    annotations:
+      summary: 'The agent on {{ $labels.instance }} cannot read its own host metrics (also: over the sample limit)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: ExporterStale
+    expr: (time() - minimoi_exporter_snapshot_timestamp_seconds) > 600
+    for: 5m
+    labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:exporter-stale:{{ $labels.instance }}'}
+    annotations:
+      summary: 'The trap exporter on {{ $labels.instance }} has not written a snapshot for over 10 minutes'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: ExporterAbsent
+    expr: absent_over_time(minimoi_exporter_snapshot_timestamp_seconds{instance="ec2"}[15m]) and on() (count(up{job="minimoi-host", instance="ec2"} == 1) > 0)
+    labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:exporter-absent:ec2'}
+    annotations:
+      summary: 'Production metrics arrive but the trap exporter snapshot is missing (not scheduled, or not readable)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: WatchdogReportStale
+    expr: (time() - minimoi_health_report_timestamp_seconds{host="ec2"}) > 10800
+    for: 5m
+    labels: {severity: critical, route: page, minimoi_alert_key: 'monitor:report-stale:ec2'}
+    annotations:
+      summary: 'The production watchdog report is over 3 hours old (healthchecks.io should have paged first)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: OtherHostReportStale
+    expr: ((time() - minimoi_health_report_timestamp_seconds{host="dev"}) > 10800) or ((time() - minimoi_health_report_timestamp_seconds{host="mac"}) > 108000)
+    for: 15m
+    labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:report-stale:{{ $labels.host }}'}
+    annotations:
+      summary: 'The {{ $labels.host }} watchdog report is late'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: ExporterDroppedLabels
+    expr: minimoi_exporter_dropped > 0
+    for: 30m
+    labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:exporter-dropped:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Samples were held back because a label value is not in the public alias table (add the job id after review)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: ExporterInvalidEntries
+    expr: minimoi_exporter_invalid > 0
+    for: 30m
+    labels: {severity: warning, route: board, minimoi_alert_key: 'monitor:exporter-invalid:{{ $labels.instance }}'}
+    annotations:
+      summary: 'A watchdog report has malformed or duplicate entries'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- name: minimoi-host
+  rules:
+  - alert: DiskCritical
+    expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) >= 0.90
+    for: 10m
+    labels: {severity: critical, route: page, minimoi_alert_key: 'host:disk:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Root disk on {{ $labels.instance }} is {{ $value | humanizePercentage }} full'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: DiskHigh
+    expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) >= 0.80
+    for: 15m
+    labels: {severity: warning, route: board, minimoi_alert_key: 'host:disk:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Root disk on {{ $labels.instance }} is {{ $value | humanizePercentage }} full'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: DiskHighForADay
+    expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) >= 0.80
+    for: 24h
+    labels: {severity: warning, route: page, minimoi_alert_key: 'host:disk-day:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Root disk on {{ $labels.instance }} has been over 80% full for a day ({{ $value | humanizePercentage }})'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: MemoryCritical
+    expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.08
+    for: 10m
+    labels: {severity: critical, route: page, minimoi_alert_key: 'host:memory:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Available memory on {{ $labels.instance }} is {{ $value | humanizePercentage }}'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: MemoryLow
+    expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.15
+    for: 15m
+    labels: {severity: warning, route: board, minimoi_alert_key: 'host:memory:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Available memory on {{ $labels.instance }} is {{ $value | humanizePercentage }}'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: MemoryLowForADay
+    expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.15
+    for: 24h
+    labels: {severity: warning, route: page, minimoi_alert_key: 'host:memory-day:{{ $labels.instance }}'}
+    annotations:
+      summary: 'Available memory on {{ $labels.instance }} has been under 15% for a day'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+
+- name: minimoi-jobs
+  rules:
+  - alert: JobRed
+    expr: minimoi_job_light == 2
+    for: 5m
+    labels: {severity: critical, route: board, minimoi_alert_key: 'job:{{ $labels.job_id }}:{{ $labels.host }}:red'}
+    annotations:
+      summary: 'Job {{ $labels.job_id }} on {{ $labels.host }} is red'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: JobYellowForADay
+    expr: (minimoi_job_light == 1) and on(job_id, host, instance) ((time() - minimoi_job_off_since_timestamp_seconds) > 86400)
+    labels: {severity: warning, route: board, minimoi_alert_key: 'job:{{ $labels.job_id }}:{{ $labels.host }}:yellow-day'}
+    annotations:
+      summary: 'Job {{ $labels.job_id }} on {{ $labels.host }} has been yellow for over a day'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
+  - alert: JobUnknown
+    expr: minimoi_job_light == 3
+    for: 2h
+    labels: {severity: warning, route: board, minimoi_alert_key: 'job:{{ $labels.job_id }}:{{ $labels.host }}:unknown'}
+    annotations:
+      summary: 'The state of job {{ $labels.job_id }} on {{ $labels.host }} cannot be judged (unknown, not healthy)'
+      runbook_url: 'docs/runbooks/ops_monitor.md'
