@@ -55,6 +55,16 @@ def test_main_workflow_waits_for_compose_sync_before_deploying():
     assert "brief wait is sufficient" not in sync_step
 
 
+def test_activated_repository_writer_survives_future_compose_releases():
+    for path in ('scripts/operations/deploy_scoped_release.sh', 'scripts/deploy.sh'):
+        script = (ROOT / path).read_text()
+        layer = 'PLANNING_WRITER_LAYER=/opt/minimoi/docker-compose.planning-writer-production.yml'
+        inclusion = 'if [[ -f "$PLANNING_WRITER_LAYER" ]]; then\n  COMPOSE+=(-f "$PLANNING_WRITER_LAYER")\nfi'
+        assert layer in script and inclusion in script, path
+        assert script.index(inclusion) < script.index('"${COMPOSE[@]}" config -q'), path
+        assert script.index(inclusion) < script.index('"${COMPOSE[@]}" pull'), path
+
+
 def test_remote_deploy_stops_on_failure_and_manages_unused_images():
     workflow = (ROOT / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
     deploy_step = workflow[workflow.index("- name: Deploy on EC2") :]
