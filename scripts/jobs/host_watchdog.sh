@@ -58,6 +58,13 @@ case "$mode" in
   watch)
     # production: the Mac's and Dev's latest reports first, so MC's answer covers every host
     [ "$host" = ec2 ] && /usr/bin/python3 -I -B "$tools/scripts/jobs/pull_health.py" || true
+    # the two-layer health checks (28 Nov 2026): liveness probes every hour (config/services.json), and on production the
+    # weekly functional check, which runs only when due (Mondays from 16:00 UTC). Both write status files the watchdog
+    # judges next; neither can stop the watchdog from running.
+    if [ "$host" = ec2 ]; then
+      /usr/bin/python3 -I -B "$tools/scripts/jobs/service_probes.py" || true
+      timeout 1800 /usr/bin/python3 -I -B "$tools/scripts/jobs/functional_weekly.py" || true
+    fi
     exec /usr/bin/python3 -I -B "$tools/scripts/jobs/watchdog.py" ;;
   daily)
     # Dev reports for Dev's MC only; Telegram stays production's (its token is production's)

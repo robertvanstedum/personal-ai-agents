@@ -55,7 +55,8 @@ DEFAULT_JOBS_ROOT = "~/minimoi-staging/data/jobs"
 STATE_FILE = "watchdog-state.json"
 REGISTRY_KEY = "_registry"
 HOW = {"never_ran": "never ran", "failed": "last run failed", "stuck": "stuck, still running",
-       "missed": "no completed run in time", "no_success": "no completed run on record"}
+       "missed": "no completed run in time", "no_success": "no completed run on record",
+       "not_registered": "expected, but not in the jobs registry"}
 
 
 def load_state(jobs_root) -> dict:
