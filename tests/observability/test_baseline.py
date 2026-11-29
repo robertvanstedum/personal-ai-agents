@@ -649,28 +649,34 @@ def _entries(name):
     return {e["repo"]: e for e in json.loads((REPO / "config" / name).read_text())["entries"]}
 
 
-def test_every_operator_file_is_in_the_ops_bundle_and_not_the_main_one():
-    ops, main = _entries("host_scripts_ops.json"), _entries("host_scripts.json")
+def test_every_operator_file_ships_in_the_host_scripts_bundle():
+    """One bundle, so every deploy ships and parity-checks the operator files. #715 split it into two SSM commands:
+    the exporter and its alias list go with the jobs tools (part 2), the Grafana files with part 1."""
+    main = _entries("host_scripts.json")
     need = {"scripts/jobs/exporter.py", "config/metrics_public_aliases.json", "config/observability/alloy/config.alloy",
             "config/observability/alloy/docker-compose.alloy.yml", "config/observability/rules/minimoi_baseline.json",
             "config/observability/dashboards/platform_overview.json", "config/observability/grafana_notifications.json",
             "config/observability/templates/telegram.tmpl", "scripts/observability/install_alloy.sh",
             "scripts/observability/grafana_apply.sh", "scripts/observability/grafana_api.py"}
-    assert need == set(ops) and all(e["ship"] for e in ops.values())
-    assert not set(ops) & set(main)                              # one owner per host file
-    assert all(e["host"] == "/opt/minimoi/jobs-tools/" + repo for repo, e in ops.items())
+    assert need <= set(main)
+    for repo in need:
+        e = main[repo]
+        assert e["ship"] and e["host"] == "/opt/minimoi/jobs-tools/" + repo
+        assert e.get("part", 1) == (2 if repo in {"scripts/jobs/exporter.py", "config/metrics_public_aliases.json"} else 1)
+    assert not (REPO / "config" / "host_scripts_ops.json").exists()
 
 
-def test_the_ops_bundle_stays_well_under_the_ssm_limit(tmp_path):
+@pytest.mark.parametrize("part", ["1", "2"])
+def test_each_part_stays_under_the_ssm_limit_with_headroom(tmp_path, part):
     import base64
-    out = tmp_path / "ops.txz"
+    out = tmp_path / f"part{part}.txz"
     subprocess.run([sys.executable, str(REPO / "scripts/operations/host_script_parity.py"), "bundle", "--config",
-                    "config/host_scripts_ops.json", "--commit", "0" * 40, "--out", str(out)], cwd=REPO, check=True,
-                   capture_output=True)
-    assert len(base64.b64encode(out.read_bytes())) < 60_000
+                    "config/host_scripts.json", "--part", part, "--commit", "0" * 40, "--out", str(out)], cwd=REPO,
+                   check=True, capture_output=True)
+    assert len(base64.b64encode(out.read_bytes())) < 85_000
 
 
-def test_the_minute_line_is_a_no_op_until_the_ops_bundle_is_installed():
+def test_the_minute_line_is_a_no_op_until_part_2_is_installed():
     sh = (REPO / "scripts/jobs/host_watchdog.sh").read_text()
     assert '[ -f "$tools/scripts/jobs/exporter.py" ] || exit 0' in sh
 

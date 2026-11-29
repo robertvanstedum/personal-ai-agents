@@ -70,7 +70,7 @@ case "$mode" in
   export)
     # The trap exporter (WS3 C1.1), every minute on production: job health as Prometheus text for Grafana Alloy
     # (WS3 Wave 2 baseline). Reads only; publishes fixed aliases, never content.
-    # Shipped by the ops bundle (config/host_scripts_ops.json); until it is installed the minute line does nothing.
+    # Shipped in part 2 of the host-scripts bundle (config/host_scripts.json); until it is installed the minute line does nothing.
     [ -f "$tools/scripts/jobs/exporter.py" ] || exit 0
     export MINIMOI_METRICS_FILE="${MINIMOI_METRICS_FILE:-/var/lib/minimoi-metrics/minimoi.prom}"
     exec /usr/bin/python3 -I -B "$tools/scripts/jobs/exporter.py" ;;
