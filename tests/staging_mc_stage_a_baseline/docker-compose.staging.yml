@@ -116,6 +116,10 @@ services:
       # Production intake activation never enables the staging receiver/sender.
       - MINIMOI_LIBRARY_INTAKE=0
       - BASE_URL=https://dev.minimoi.ai
+      # Automatic UAT (SPEC_AUTOMATIC_UAT §2): the staging-only sign-in door. The hash of the SSM token, never the
+      # token; empty keeps the door closed. Never set in production (tests/test_uat_signin.py).
+      - MINIMOI_ENV=staging
+      - MINIMOI_UAT_SIGNIN_SHA256=${MINIMOI_UAT_SIGNIN_SHA256:-}
       - CURATOR_BACKEND=http://curator:8766
       - GERMAN_BACKEND=http://german:8767
       - PORTUGUESE_BACKEND=http://portuguese:8770
@@ -219,6 +223,17 @@ services:
     pull_policy: never
     environment:
       - MINIMOI_ROLE=standby
+  # MC's Vault Ask (#594): same rule, production's opt-in `vault-mc` profile kept.
+  vault-ask-mc:
+    image: minimoi-staging/portal:${MINIMOI_IMAGE_TAG:?run scripts/staging/build.sh}
+    pull_policy: never
+    environment:
+      - MINIMOI_ROLE=standby
+  # The Vault's pinned embedder (#660): the same Dockerfile and pins, built on this host (docs/runbooks/vault_meaning_search.md);
+  # the production service otherwise (internal network only, limits, identity health check).
+  vault-embedder:
+    image: minimoi-staging/vault-embedder:${MINIMOI_VAULT_EMBEDDER_TAG:-pinned}
+    pull_policy: never
 
   # The build supervisor (#365) answers to production's approvals bot: here it keeps production's opt-in profile and a
   # standby role, so a staging stack never starts a second poller of the same bot.
