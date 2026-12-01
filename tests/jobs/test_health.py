@@ -402,7 +402,32 @@ def test_mc_block_never_fails_the_turn(tmp_path):
 
 def test_mc_turn_context_carries_the_block():
     src = (REPO / "minimoi_portal/guild_ui/api.py").read_text()
-    assert "jobs_health.block(principal, environ=feature_environ(), daily_note=not trim or asks_status)" in src   # #592
+    assert "jobs_health.block(principal, environ=feature_environ(), daily_note=not trim or asks_status," in src
+    assert "owner_text=owner_text)" in src
+
+
+@pytest.mark.parametrize("question", ["Check staging-backup", "How are the backups?"])
+def test_mc_requested_backup_includes_success(tmp_path, question):
+    from minimoi_portal.guild_ui import jobs_health
+    r = reg(job(id="staging-backup", name="Dev backup", host="dev"))
+    put(tmp_path / "jobs", r.get("staging-backup"))
+    report = health.host_report(r, "dev", {"jobs": tmp_path / "jobs"}, NOW)
+    status.write_json_atomic(tmp_path / "health", "health-dev.json", report)
+    text = jobs_health.block("robert", environ={"MINIMOI_SUPERVISION_OWNER": "robert"}, now=NOW,
+                            root=tmp_path / "health", registry_loader=lambda: r, owner_text=question)
+    assert "staging-backup (dev): reported result ok" in text
+    assert "last success 2026-11-14T13:00:00Z" in text
+
+
+def test_mc_requested_job_does_not_claim_stale_or_missing_success(tmp_path):
+    from minimoi_portal.guild_ui import jobs_health
+    r = reg(job(id="staging-backup", host="dev"))
+    put(tmp_path / "jobs", r.get("staging-backup"))
+    report = health.host_report(r, "dev", {"jobs": tmp_path / "jobs"}, NOW)
+    details = jobs_health._requested_details("staging-backup", r, {"dev": report}, NOW + 4 * H)
+    assert "stale report; last recorded result ok" in details[0]
+    assert "unverified" in jobs_health._requested_details("staging-backup", r, {}, NOW)[0]
+    assert jobs_health._requested_details("unrelated question", r, {"dev": report}, NOW) == []
 
 
 # ---- across hosts: push, pull, silence (FF-19 follow-up) -----------------------------------------------------------

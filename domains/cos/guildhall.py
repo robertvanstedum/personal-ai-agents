@@ -67,10 +67,12 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
     def meeting_files(value, facts):
         """Lane G (#681 D): the files shared in this owner-private meeting, saved once per room into the CoS inbox
         (hash-checked twice), as DATA lines for this turn. Returns '' when there are none or files are off."""
+        transcript = facts['context'].get('transcript') or []
         if files is None or verifier is None or not hasattr(verifier, 'document'):
-            return ''
+            return ('[Platform: meeting files are not configured here; say so if asked.]'
+                    if any(isinstance(row, dict) and row.get('file') for row in transcript) else '')
         seen, ids, missing = set(), [], 0
-        for row in (facts['context'].get('transcript') or []):
+        for row in transcript:
             f = row.get('file') if isinstance(row, dict) else None
             if not isinstance(f, dict) or not f.get('id') or f['id'] in seen:
                 continue
@@ -78,21 +80,29 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             with db() as c:
                 kept = c.execute('SELECT file_id FROM room_files WHERE room=? AND sha256=?', (value['room'], f.get('sha256'))).fetchone()
             if kept:
-                ids.append(kept[0]); continue
+                try:
+                    files.read_upload(kept[0], expected_sha256=f.get('sha256'))
+                except FileRefused:
+                    pass  # Re-fetch through this live claim; never offer a missing or changed cached copy.
+                else:
+                    ids.append(kept[0]); continue
             got = verifier.document(value['id'], facts['claim_id'], f['id'])
             if got is None or got[2] != f.get('sha256'):
                 missing += 1; continue
             try:
                 meta = files.save_upload(got[0], got[1])
-            except FileRefused:                 # e.g. empty, or over CoS's own upload limit: say so, keep the turn
+                files.read_upload(meta['file_id'], expected_sha256=f.get('sha256'))
+            except (FileRefused, OSError):                 # e.g. empty, or over CoS's own upload limit: say so, keep the turn
                 missing += 1; continue
             with db() as c:
-                c.execute('INSERT OR IGNORE INTO room_files VALUES(?,?,?)', (value['room'], got[2], meta['file_id']))
+                c.execute('INSERT INTO room_files VALUES(?,?,?) ON CONFLICT(room,sha256) DO UPDATE SET file_id=excluded.file_id', (value['room'], got[2], meta['file_id']))
             ids.append(meta['file_id'])
         ids = ids[-5:]
         text = ''
         if ids:
-            text = files.compose_turn('', ids).replace(
+            text, ids, lost = files.compose_available_turn('', ids)
+            missing += lost
+            text = text.replace(
                 '[Platform: Robert sent the attached file(s) without a message.]', '').replace(
                 'files Robert attached to this message', 'files shared in this meeting (file ids for initiative_attach: '
                 + ', '.join(ids) + ')').strip()
@@ -182,11 +192,11 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
                                            (lambda turn,reason:stop_turn(turn,reason)) if stop_turn
                                            else (lambda turn,reason:None))
                             if facts is not None and binding is not None else (lambda:None))
-                if room_proposal is not None:room_proposal(value['room'])   # drop any card left by an earlier failed turn
-                if binding is not None and facts is not None:
-                    shared=meeting_files(value,facts)
-                    if shared:text=text+'\n\n'+shared
                 try:
+                    if room_proposal is not None:room_proposal(value['room'])   # drop any card left by an earlier failed turn
+                    if binding is not None and facts is not None:
+                        shared=meeting_files(value,facts)
+                        if shared:text=text+'\n\n'+shared
                     result=run_turn(text,meeting_context=prompt,channel='guildhall',conversation_id='guildhall:'+value['room']+':'+value['id'],request_id=value['id'],turn_id=value['id'],meeting_scope=scope,binding=binding)
                 finally:
                     stop_watch()

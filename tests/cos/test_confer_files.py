@@ -245,3 +245,17 @@ def test_a_file_claim_without_a_delivered_file_gets_the_platform_notice(cos, mon
                         lambda self, prompt, context, policy: "Done. I saved it as a downloadable file.")
     r = cos.app.test_client().post("/ui/send", json={"text": "make me a file"})
     assert r.status_code == 200 and "files" not in r.json and r.json["reply"].endswith(FILE_NOTICE)
+
+
+@pytest.mark.parametrize('part', ['meta.json', 'notes.txt', 'extracted.txt'])
+def test_direct_chat_still_refuses_an_incomplete_attachment(files, part):
+    meta = files.save_upload('notes.txt', b'Original contents.')
+    (files.inbox / meta['file_id'] / part).unlink()
+    with pytest.raises(cos_files.FileRefused):
+        files.compose_turn('Read it.', [meta['file_id']])
+
+
+def test_available_composition_does_not_offer_an_unreadable_copy(files):
+    meta = files.save_upload('notes.txt', b'Original contents.')
+    (files.inbox / meta['file_id'] / 'notes.txt').unlink()
+    assert files.compose_available_turn('', [meta['file_id']]) == ('', [], 1)

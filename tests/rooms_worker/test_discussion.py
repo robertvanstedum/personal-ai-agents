@@ -111,3 +111,18 @@ def test_discussion_reply_knows_who_is_in_the_meeting(setup):
     calls.clear(); turn.pop('brief')
     transport.stream([], 'u', 'c', turn=turn, admit=lambda: (True, None))
     assert json.loads(calls[0][1]['json']['messages'][1]['content'])['meeting_participants'] == []
+
+
+@pytest.mark.parametrize('teammate', ['mc', 'cos'])
+def test_owner_discussion_addresses_you_and_distinguishes_this_turns_tools(setup, teammate):
+    transport, turn, calls, _ = setup
+    transport.teammate = teammate
+    turn['addressee'] = teammate
+    turn['discussion_reply']['actor'] = 'robert'
+    assert transport.stream([], 'u', 'c', turn=turn, admit=lambda: (True, None))['outcome'] == 'done'
+    system = calls[0][1]['json']['messages'][0]['content']
+    assert "speak to him directly as 'you', never about him in the third person" in system
+    assert 'normal owner-addressed turns lack tools' in system
+    assert 'Never retract a verified earlier capability' in system
+    assert 'Never say you have no tools without that hint' in system
+    assert 'tools' not in calls[0][1]['json']  # wording never grants execution to a discussion reply

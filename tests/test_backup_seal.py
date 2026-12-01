@@ -151,3 +151,160 @@ def test_volume_names_match_with_either_compose_prefix():
     assert bs.match_volume(vols, "cos-agent-a-state") == ["minimoi-staging-cos-agent-a-state"]
     assert bs.match_volume(vols, "cos-agent-a-auth") == ["minimoi_cos-agent-a-auth"]
     assert bs.match_volume(["cos-agent-a-state", "x-cos-agent-a-state"], "cos-agent-a-state") == ["cos-agent-a-state"]
+
+
+# --- Records and Master Craftsman in the daily backup -----------------------------------------------------------------
+MC_VOLUMES = ["minimoi-mc-state", "minimoi-mc-auth", "minimoi-mc-claude-home", "minimoi-mc-relay-state"]
+EXTRA_PATHS = {"records-production": "/opt/minimoi/state/records-production", "mc-work": "/opt/minimoi/mc/work",
+               "mc-inbox": "/opt/minimoi/mc/inbox", "mc-workshops": "/opt/minimoi/mc/workshops",
+               "mc-artifacts": "/opt/minimoi/mc/artifacts", "mc-portal": "/opt/minimoi/mc/portal",
+               "mc.env": "/opt/minimoi/mc/mc.env"}
+
+
+def _records(root):
+    root.mkdir(parents=True)
+    con = sqlite3.connect(root / "records.sqlite3")
+    con.execute("pragma journal_mode=wal")
+    con.execute("create table r(x)")
+    con.execute("insert into r values (7)")
+    con.commit()
+    (root / "journal.jsonl").write_text('{"a": 1}\n')
+    return con                                       # left open, as while Records runs
+
+
+def test_capture_paths_copies_a_live_sqlite_store_a_file_and_names_what_is_absent(tmp_path):
+    con = _records(tmp_path / "records")
+    (tmp_path / "mc.env").write_text("TOKEN=x\n")
+    dest = tmp_path / "capture"
+    res = bs.capture_paths(dest, {"records-production": tmp_path / "records", "mc.env": tmp_path / "mc.env",
+                                  "mc-work": tmp_path / "nowhere"})
+    con.close()
+    assert res == {"records-production": {"files": 2, "sqlite": 1}, "mc.env": {"files": 1, "sqlite": 0},
+                   "mc-work": "absent"}
+    out = dest / "records-production"
+    assert not list(out.rglob("*-wal")) and not (dest / "mc-work").exists()
+    assert sqlite3.connect(out / "records.sqlite3").execute("select x from r").fetchone() == (7,)
+    assert (dest / "mc.env").read_text() == "TOKEN=x\n" and (dest / "mc.env").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_source_over_the_cap_fails_before_anything_is_copied(tmp_path):
+    (tmp_path / "big").mkdir()
+    (tmp_path / "big" / "blob").write_bytes(b"x" * (2 * 1024 * 1024))
+    with pytest.raises(bs.SealError, match="over the 1 MB cap"):
+        bs.capture_paths(tmp_path / "capture", {"mc-work": tmp_path / "big"}, max_mb=1)
+    assert not (tmp_path / "capture" / "mc-work").exists()
+    with pytest.raises(bs.SealError, match="over the 1 MB cap"):
+        bs.capture_volumes(tmp_path / "capture", ["v"], resolver=lambda n: str(tmp_path / "big"), max_mb=1)
+    assert bs.capture_paths(tmp_path / "capture", {"mc-work": tmp_path / "big"}, max_mb=3)["mc-work"]["files"] == 1
+
+
+def test_an_optional_volume_this_host_has_not_got_is_absent_and_a_required_one_still_fails(tmp_path):
+    def none(name):
+        raise bs.VolumeAbsent(f"volume {name}: 0 matches")
+    assert bs.capture_volumes(tmp_path, ["minimoi-mc-state"], resolver=none, optional=True) == {
+        "minimoi-mc-state": "absent"}
+    with pytest.raises(bs.SealError):
+        bs.capture_volumes(tmp_path, ["cos-agent-a-state"], resolver=none)
+
+
+def test_optional_volume_still_refuses_ambiguous_match(tmp_path):
+    def ambiguous(name):
+        raise bs.SealError(f"volume {name}: 2 matches")
+    with pytest.raises(bs.SealError, match="2 matches"):
+        bs.capture_volumes(tmp_path, ["v"], resolver=ambiguous, optional=True)
+
+
+def test_size_cap_counts_sqlite_pending_wal(tmp_path):
+    src = tmp_path / "store"
+    src.mkdir()
+    db = sqlite3.connect(src / "live.sqlite3")
+    try:
+        db.execute("pragma journal_mode=wal")
+        db.execute("pragma wal_autocheckpoint=0")
+        db.execute("create table payload(value blob)")
+        db.execute("insert into payload values (zeroblob(2097152))")
+        db.commit()
+        with pytest.raises(bs.SealError, match="over the 1 MB cap"):
+            bs.capture_paths(tmp_path / "capture", {"records": src}, max_mb=1)
+        assert not (tmp_path / "capture" / "records").exists()
+    finally:
+        db.close()
+
+
+def test_capture_paths_refuses_a_name_that_could_leave_its_folder(tmp_path):
+    for bad in ("../x", "a/b", ".hidden", ""):
+        with pytest.raises(bs.SealError):
+            bs.capture_paths(tmp_path, {bad: tmp_path})
+
+
+def _extra_block():
+    return LOCAL[LOCAL.index('CAPTURE="${BACKUP_ROOT}/.capture-${DATE}"'):LOCAL.index('log "=== Local backup complete')]
+
+
+def test_the_daily_backup_names_every_mc_volume_and_the_records_and_mc_host_stores():
+    import yaml
+    block = _extra_block()
+    declared = {v["name"] for v in yaml.safe_load((ROOT / "docker-compose.mc.prod.yml").read_text())["volumes"].values()}
+    assert declared == set(MC_VOLUMES)                                   # a fifth MC volume must be added here too
+    assert set(re.findall(r"--volume (\S+)", block)) == declared
+    assert dict(p.split("=", 1) for p in re.findall(r"--path (\S+)", block)) == EXTRA_PATHS
+    assert 'STATE_PARENT="$ROOT/state/records-production"' in (ROOT / "scripts/operations/guildhall_prod.sh").read_text()
+    # Everything captured is sealed, in a folder outside the dated one; only ciphertext is moved in.
+    seal_cmd = block[block.index('"$SEAL" seal'):]
+    assert sorted(re.findall(r"--item (\S+)", seal_cmd)) == sorted([f"vol-{v}" for v in MC_VOLUMES] + list(EXTRA_PATHS))
+    assert "$LOCAL_BACKUP" not in block[:block.index("-exec mv")]
+    assert "-name '*.tar.gz.age' -exec mv {} \"$LOCAL_BACKUP\"/" in block
+    assert LOCAL.index('CAPTURE="') > LOCAL.index("--item vol-cos-agent-a-auth")  # after the first seal has finished
+    assert LOCAL.index('rm -rf "$CAPTURE"') < LOCAL.index("Pruning backups older")
+
+
+def _run_extra_block(tmp_path, env, age):
+    """The real lines of backup_local.sh, pointed at a scratch host: Records running, MC's work folder, no MC volumes."""
+    import os, subprocess
+    host = tmp_path / "host"
+    con = _records(host / "state" / "records-production")
+    (host / "mc" / "work").mkdir(parents=True)
+    (host / "mc" / "work" / "note.md").write_text("draft\n")
+    (host / "mc" / "mc.env").write_text("TOKEN=x\n")
+    (tmp_path / "bin").mkdir()
+    docker = tmp_path / "bin" / "docker"
+    docker.write_text("#!/bin/sh\nexit 0\n")                       # `docker volume ls -q` lists nothing: no MC volumes
+    docker.chmod(0o755)
+    backups = host / "backups"
+    (backups / "2026-12-01").mkdir(parents=True)
+    (backups / ".capture-2026-11-30" / "records-production").mkdir(parents=True)   # left by a run that failed
+    block = _extra_block().replace("/opt/minimoi/backup.recipients", str(env["rec"])) \
+        .replace("/opt/minimoi", str(host)).replace('"$SEAL" seal', f'"$SEAL" seal --age {age}') \
+        .replace("python3 -I -B", sys.executable + " -I -B")
+    script = ("set -euo pipefail\nlog() { :; }\nLOG_FILE=/dev/null\n"
+              f'BACKUP_ROOT="{backups}"\nDATE=2026-12-01\nLOCAL_BACKUP="$BACKUP_ROOT/$DATE"\n'
+              f'SEAL="{ROOT / "scripts" / "operations" / "backup_seal.py"}"\n' + block)
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                          env={**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"})
+    con.close()
+    return done, backups
+
+
+def test_the_real_block_leaves_only_ciphertext_in_the_dated_folder_and_it_restores(tmp_path, env):
+    done, backups = _run_extra_block(tmp_path, env, env["age"])
+    assert done.returncode == 0, done.stderr
+    dated = backups / "2026-12-01"
+    assert sorted(p.name for p in dated.iterdir()) == ["mc-work.tar.gz.age", "mc.env.tar.gz.age",
+                                                      "records-production.tar.gz.age"]
+    assert all(p.read_bytes().startswith(bs.AGE_HEADER) for p in dated.iterdir())
+    assert not list(backups.glob(".capture-*"))                    # today's and the stale one are both gone
+    live = tmp_path / "host"
+    res = bs.drill(dated, env["ident"], {"records-production": live / "state" / "records-production",
+                                         "mc-work": live / "mc" / "work"}, env["age"])
+    assert res["ok"], res
+
+
+def test_when_sealing_fails_no_plaintext_and_no_partial_reaches_the_dated_folder(tmp_path, env):
+    broken = tmp_path / "broken-age"
+    broken.write_text("#!/bin/sh\nexit 1\n")
+    broken.chmod(0o755)
+    done, backups = _run_extra_block(tmp_path, env, broken)
+    assert done.returncode != 0
+    assert list((backups / "2026-12-01").iterdir()) == []
+    held = backups / ".unsealed-.capture-2026-12-01"
+    assert (held / "records-production" / "records.sqlite3").exists() and held.stat().st_mode & 0o777 == 0o700
