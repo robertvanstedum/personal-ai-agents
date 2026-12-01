@@ -116,3 +116,15 @@ def test_venv_executable_symlink_allowed_but_state_symlink_refused(tmp_path):
     c['root'] = str(state)
     with pytest.raises(ValueError):
         pc.validate(c)
+
+
+def test_only_content_free_job_status_can_use_existing_mac_watchdog_root(tmp_path):
+    c = config(tmp_path.resolve())
+    c['jobs_root'] = str(tmp_path.resolve() / 'minimoi-staging/data/jobs')
+    pc.validate(c)
+    env = pc.environment(c, 'codex')
+    assert all('minimoi-staging' not in value for value in env.values())
+    for key in ('root', 'release'):
+        changed = dict(c, **{key: str(tmp_path.resolve() / 'minimoi-staging/production')})
+        with pytest.raises(ValueError):
+            pc.validate(changed)

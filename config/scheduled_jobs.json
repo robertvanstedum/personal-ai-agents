@@ -1359,8 +1359,7 @@
       "defined_in": [
         "scripts/rooms/production_connector.py::StartInterval"
       ],
-      "active_from": "2026-12-01T04:00:00Z",
-      "status_root": "rooms-production"
+      "active_from": "2026-12-01T04:00:00Z"
     },
     {
       "id": "rooms-production-codex",
@@ -1382,8 +1381,7 @@
       "defined_in": [
         "scripts/rooms/production_connector.py::StartInterval"
       ],
-      "active_from": "2026-12-01T04:00:00Z",
-      "status_root": "rooms-production"
+      "active_from": "2026-12-01T04:00:00Z"
     }
   ],
   "not_jobs": [

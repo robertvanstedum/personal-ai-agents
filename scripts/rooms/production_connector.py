@@ -22,9 +22,9 @@ AGENTS = ('claude-code', 'codex')
 PREFIX = 'ai.minimoi.production.rooms'
 
 
-def absolute(value, *, canonical=True):
+def absolute(value, *, canonical=True, staging_ok=False):
     p = Path(value)
-    if not p.is_absolute() or '..' in p.parts or '~' in str(p) or 'minimoi-staging' in p.resolve().parts:
+    if not p.is_absolute() or '..' in p.parts or '~' in str(p) or (not staging_ok and 'minimoi-staging' in p.resolve().parts):
         raise ValueError('production_path_required')
     if canonical and p.resolve() != p:
         raise ValueError('canonical_path_required')
@@ -34,8 +34,10 @@ def absolute(value, *, canonical=True):
 def validate(config):
     root = absolute(config['root'])
     absolute(config['python'], canonical=False)
-    for key in ('release', 'jobs_root'):
-        absolute(config[key])
+    absolute(config['release'])
+    # The existing Mac watchdog reads one shared status directory. Only fixed
+    # health codes go there; credentials, sessions and meeting data stay isolated.
+    absolute(config['jobs_root'], staging_ok=True)
     if root == Path.home() or len(root.parts) < 4:
         raise ValueError('dedicated_production_root_required')
     if set(config['agents']) != set(AGENTS):
