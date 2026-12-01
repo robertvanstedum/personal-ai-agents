@@ -398,7 +398,8 @@ GUILD_BACKEND_PREFIXES = ("core/agent_requests/",)
 # GitHub awareness: the observation module and its one-shot CLI run only in the
 # portal image (it copies the repository); nothing else imports them.
 GUILD_BACKEND_FILES = frozenset({"core/limits.py", "core/github_awareness.py", "scripts/mc/github_awareness.py"})
-GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_requests.py"})
+GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_requests.py",
+                               "scripts/rooms/production_connector.py"})
 
 # The MC delegation runner (core/mc_delegation_runner/). Its one production consumer is the portal image, through:
 # - the delegation dispatcher the portal runs (core/mc_delegation_dispatcher: store.py reads envelope.py, door.py reads

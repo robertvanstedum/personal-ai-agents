@@ -229,6 +229,7 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/mc/morning.py": ("core.jobs.registry", "core.jobs.schedule", "core.jobs.status"),
     "scripts/mc/github_awareness.py": ("core.jobs.registry", "core.jobs.status"),
     "scripts/rooms/archive.py": ("core.jobs.registry", "core.jobs.schedule", "core.jobs.status"),
+    "scripts/rooms/production_connector.py": ("core.jobs.status",),
     # The agents' action-waiting CLI (Mac only) scrubs the words of its fallback Telegram message.
     "scripts/agents/waiting.py": ("utils.credential_scrub", "utils.payment_scrub"),
     "core/memory_shelf/render.py": ("utils.credential_scrub", "utils.payment_scrub"),
@@ -371,6 +372,7 @@ GUILD_ALLOWED_PREFIXES = ("core/agent_requests/", "minimoi_portal/", "tests/",
                           "services/rooms_connector/", "services/rooms_worker/",
                           "services/agent_installer/")
 GUILD_ALLOWED_FILES = {"core/limits.py", "scripts/agent_connection.py", "scripts/agent_requests.py",
+                       "scripts/rooms/production_connector.py",
                        # MC tools served by the portal's MC tools listener (Codex's MC runtime work, 24 Oct).
                        "core/mc_tools/agent_contact.py", "core/mc_tools/approved_handoff.py", "core/mc_tools/task_watch.py",
                        # MC's typed requests (front door spec §4.2), the same listener.
@@ -1261,3 +1263,7 @@ def test_mc_agent_cli_mode(tmp_path):
     result = subprocess.run([sys.executable, str(root / "scripts/ci/classify_release.py"), "--mc-agent"],
                             input="services/mc_operations/personas/mc-chat/pin.json\ndocs/a.md\n", capture_output=True, text=True, cwd=root)
     assert json.loads(result.stdout) == {"mc_agent_changes": ["services/mc_operations/personas/mc-chat/pin.json"], "count": 1}
+
+
+def test_production_connector_is_a_workstation_operator_not_a_service():
+    assert classify(["scripts/rooms/production_connector.py"]) == ("documents", ())
