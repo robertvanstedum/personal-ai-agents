@@ -6,7 +6,11 @@
   * ``capture-volumes --dest <dated> --volume <name>...``: copies each Docker named volume (found by its compose
     name, with or without the project prefix) into ``vol-<name>/``. SQLite databases are copied with SQLite's online
     backup, so a copy taken while the agent runs is consistent (``-wal``/``-shm`` are not copied). A top-level
-    ``tmp/`` is skipped.
+    ``tmp/`` is skipped. With ``--optional`` a volume this host has not got is named as absent instead of failing.
+  * ``capture-paths --dest <folder> --path <name>=<host path>...``: the same consistent copy for a host folder (or one
+    file) into ``<name>``. A path this host has not got is named as absent.
+    Both captures take ``--max-mb``: a source larger than that fails before anything of it is copied, so a store that
+    has grown past what the host can keep 14 copies of alerts instead of filling the disk.
   * ``seal --dir <dated> --recipients <file> --item <name>...``: each listed item present in the folder becomes
     ``<name>.tar.gz.age``, encrypted with the pinned ``age`` to every public key in the recipients file. The plaintext
     is then removed, so S3 (03:00) and Dropbox (Sundays) only ever see ciphertext. If anything fails, every remaining
@@ -42,6 +46,10 @@ class SealError(Exception):
     pass
 
 
+class VolumeAbsent(SealError):
+    """Only a genuinely missing volume may be skipped by an optional capture."""
+
+
 def tree_digest(root: Path) -> tuple[int, str]:
     """(file count, sha256 over sorted 'sha256  relpath' lines), skipping lock files and SQLite side files."""
     lines = []
@@ -64,6 +72,8 @@ def match_volume(names: list[str], name: str) -> list[str]:
 def _find_volume(name: str) -> str:
     out = subprocess.run(["docker", "volume", "ls", "-q"], capture_output=True, text=True, check=True).stdout.split()
     hits = match_volume(out, name)
+    if not hits:
+        raise VolumeAbsent(f"volume {name}: 0 matches")
     if len(hits) != 1:
         raise SealError(f"volume {name}: {len(hits)} matches")
     return subprocess.run(["docker", "volume", "inspect", "-f", "{{.Mountpoint}}", hits[0]],
@@ -100,16 +110,66 @@ def copy_tree_consistent(src: Path, dest: Path) -> dict:
     return {"files": copied, "sqlite": dbs}
 
 
-def capture_volumes(dest: Path, names: list[str], resolver=_find_volume) -> dict:
+def _check_size(name: str, src: Path, max_mb: int | None) -> None:
+    """Bound the preflight footprint, including WAL that SQLite's online backup incorporates."""
+    if max_mb is None:
+        return
+    files = [src] if src.is_file() else [
+        p for p in src.rglob("*")
+        if p.is_file() and not p.is_symlink() and (not _side_file(p) or p.name.endswith("-wal"))
+        and p.relative_to(src).parts[0] != "tmp"]
+    size = sum(p.stat().st_size for p in files)
+    if size > max_mb * 1024 * 1024:
+        raise SealError(f"{name}: {size // (1024 * 1024)} MB is over the {max_mb} MB cap; nothing of it was copied")
+
+
+def _fresh(target: Path) -> None:
+    if target.is_dir():
+        shutil.rmtree(target)
+    elif target.exists():
+        target.unlink()
+
+
+def capture_volumes(dest: Path, names: list[str], resolver=_find_volume, optional: bool = False,
+                    max_mb: int | None = None) -> dict:
     out = {}
     for name in names:
-        mount = Path(resolver(name))
+        try:
+            mount = Path(resolver(name))
+        except VolumeAbsent:
+            if not optional:
+                raise
+            out[name] = "absent"
+            continue
+        _check_size(name, mount, max_mb)
         target = dest / f"vol-{name}"
-        if target.exists():
-            shutil.rmtree(target)
+        _fresh(target)
         target.mkdir(parents=True)
         os.chmod(target, 0o700)
         out[name] = copy_tree_consistent(mount, target)
+    return out
+
+
+def capture_paths(dest: Path, pairs: dict[str, Path], max_mb: int | None = None) -> dict:
+    """A host folder, or one file, copied into dest/<name> the way a volume is. A missing path is 'absent'."""
+    out = {}
+    for name, src in pairs.items():
+        if not name or "/" in name or name.startswith("."):
+            raise SealError(f"bad item name {name!r}")
+        if src.is_symlink() or not src.exists():
+            out[name] = "absent"
+            continue
+        _check_size(name, src, max_mb)
+        target = dest / name
+        _fresh(target)
+        if src.is_file():
+            shutil.copy2(src, target)
+            os.chmod(target, 0o600)
+            out[name] = {"files": 1, "sqlite": 0}
+            continue
+        target.mkdir(parents=True)
+        os.chmod(target, 0o700)
+        out[name] = copy_tree_consistent(src, target)
     return out
 
 
@@ -243,6 +303,12 @@ def main(argv=None) -> int:
     v = sub.add_parser("capture-volumes")
     v.add_argument("--dest", required=True)
     v.add_argument("--volume", action="append", required=True)
+    v.add_argument("--optional", action="store_true")
+    v.add_argument("--max-mb", type=int)
+    c = sub.add_parser("capture-paths")
+    c.add_argument("--dest", required=True)
+    c.add_argument("--path", action="append", required=True, help="name=host path")
+    c.add_argument("--max-mb", type=int)
     s = sub.add_parser("seal")
     s.add_argument("--dir", required=True)
     s.add_argument("--recipients", required=True)
@@ -256,7 +322,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "capture-volumes":
-            res = capture_volumes(Path(a.dest), a.volume)
+            res = capture_volumes(Path(a.dest), a.volume, optional=a.optional, max_mb=a.max_mb)
+        elif a.cmd == "capture-paths":
+            res = capture_paths(Path(a.dest), dict((k, Path(v)) for k, v in (x.split("=", 1) for x in a.path)),
+                                max_mb=a.max_mb)
         elif a.cmd == "seal":
             res = seal(Path(a.dir), Path(a.recipients), a.item, a.age)
         else:

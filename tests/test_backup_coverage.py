@@ -74,7 +74,11 @@ def test_guild_receipts_and_research_dives_are_in_the_daily_backup():
 
 
 def test_local_prune_only_touches_dated_folders_never_preservation_snapshots():
-    prunes = [l for l in LOCAL.splitlines() if "rm -rf" in l]
+    removes = [l for l in LOCAL.splitlines() if "rm -rf" in l and not l.lstrip().startswith("#")]
+    # The only other removals are of the day's capture scratch (.capture-<date>), which never holds a kept copy.
+    scratch = [l for l in removes if ".capture-" in l or l.strip() == 'rm -rf "$CAPTURE"']
+    assert len(scratch) == 2 and all("20*" not in l and "curator-preserve" not in l for l in scratch)
+    prunes = [l for l in removes if l not in scratch]
     assert len(prunes) == 1
     assert "-maxdepth 1" in prunes[0] and "-name '20*-*-*'" in prunes[0]
     assert "curator-preserve" not in prunes[0]

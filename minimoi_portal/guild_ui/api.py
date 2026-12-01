@@ -3019,7 +3019,8 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # Job health on every host that reports (FF-19, #537): the owner's turn only, never able to fail it.
     try:
         from . import jobs_health
-        job_health = jobs_health.block(principal, environ=feature_environ(), daily_note=not trim or asks_status)
+        job_health = jobs_health.block(principal, environ=feature_environ(), daily_note=not trim or asks_status,
+                                       owner_text=owner_text)
         if job_health:
             extra.append(job_health)
     except Exception:

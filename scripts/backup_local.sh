@@ -130,6 +130,33 @@ python3 -I -B "$SEAL" seal --dir "$LOCAL_BACKUP" --recipients /opt/minimoi/backu
     --item auth --item cos_memory.md --item cos_reminders --item cos_voice --item cos-store --item cos-conversations \
     --item cos-inbox --item cos-outbox --item vol-cos-agent-a-state --item vol-cos-agent-a-auth | tee -a "$LOG_FILE"
 
+# Records and Master Craftsman, daily. Until now they were only in the manual minimoi_1_2_backup.sh, so a loss between
+# two manual runs could not be recovered. Captured and sealed in a folder OUTSIDE the dated one, so a failure here can
+# never leave their plaintext where S3 (03:00) would copy it: only ciphertext is moved in. Copies are taken live (SQLite
+# online backup), so nothing is stopped. MC's repository copy (mc/repo) is a clone and its apprenticeship folder is
+# mounted read-only; both are left out. An item this host has not got is named as absent. An item over the cap fails
+# the backup (ERR alert) before any of it is copied, so 14 kept copies cannot fill the disk unnoticed.
+CAPTURE="${BACKUP_ROOT}/.capture-${DATE}"
+ITEM_MAX_MB="${BACKUP_ITEM_MAX_MB:-2048}"
+find "$BACKUP_ROOT" -maxdepth 1 -type d -name '.capture-*' -exec rm -rf {} +
+install -d -m 0700 "$CAPTURE"
+log "Capturing Records and Master Craftsman"
+python3 -I -B "$SEAL" capture-volumes --dest "$CAPTURE" --optional --max-mb "$ITEM_MAX_MB" \
+    --volume minimoi-mc-state --volume minimoi-mc-auth --volume minimoi-mc-claude-home \
+    --volume minimoi-mc-relay-state | tee -a "$LOG_FILE"
+python3 -I -B "$SEAL" capture-paths --dest "$CAPTURE" --max-mb "$ITEM_MAX_MB" \
+    --path records-production=/opt/minimoi/state/records-production \
+    --path mc-work=/opt/minimoi/mc/work --path mc-inbox=/opt/minimoi/mc/inbox \
+    --path mc-workshops=/opt/minimoi/mc/workshops --path mc-artifacts=/opt/minimoi/mc/artifacts \
+    --path mc-portal=/opt/minimoi/mc/portal --path mc.env=/opt/minimoi/mc/mc.env | tee -a "$LOG_FILE"
+log "Sealing Records and Master Craftsman"
+python3 -I -B "$SEAL" seal --dir "$CAPTURE" --recipients /opt/minimoi/backup.recipients \
+    --item vol-minimoi-mc-state --item vol-minimoi-mc-auth --item vol-minimoi-mc-claude-home \
+    --item vol-minimoi-mc-relay-state --item records-production --item mc-work --item mc-inbox --item mc-workshops \
+    --item mc-artifacts --item mc-portal --item mc.env | tee -a "$LOG_FILE"
+find "$CAPTURE" -maxdepth 1 -type f -name '*.tar.gz.age' -exec mv {} "$LOCAL_BACKUP"/ \;
+rm -rf "$CAPTURE"
+
 log "=== Local backup complete: ${LOCAL_BACKUP} ==="
 
 # 14-day retention — remove dated backup dirs older than RETENTION_DAYS
