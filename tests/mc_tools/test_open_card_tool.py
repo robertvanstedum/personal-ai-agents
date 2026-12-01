@@ -88,7 +88,7 @@ class Policy(unittest.TestCase):
         prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
         # #584 (web fetch), #594 (vault search), #599 (work documents) and #680 (initiative read) built on this one in a
         # single revision; #693 (the delegated job reader) is the next revision, which Robert approves on its own.
-        self.assertEqual(prod["revision"], "mc-prod-20261127-delegate-result")
+        self.assertEqual(prod["revision"], "mc-prod-20261128-team-repositories")
         handlers = [r["handler"] for r in prod["rules"]]
         self.assertIn("github_get_v1", handlers)            # #547's rule, unchanged
         self.assertEqual(handlers.index("open_card_v1"), handlers.index("github_get_v1") + 1)
