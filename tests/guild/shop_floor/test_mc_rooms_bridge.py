@@ -348,3 +348,28 @@ def test_a_catalogue_missing_this_task_refuses_and_nothing_reaches_the_runtime(w
     output = world.bridge.run(IDS)
     assert output['outcome'] == 'refused' and output['detail'] == 'route_unavailable'
     assert world.backend.calls == 0 and 'dispatch' not in world.events and 'not_sent' in world.events
+
+
+def test_recorded_tool_refusal_reason_reaches_room_without_model_retelling(world, monkeypatch):
+    w = world
+    seen = []
+    def reasons(conversation, note, ledger):
+        seen.append((conversation, note, ledger))
+        return ['Platform: tool request refused (tool_arguments_invalid): Those tool arguments do not fit the tool. Nothing was done.']
+    monkeypatch.setattr(w.bridge, 'recorded_refusals', reasons)
+    output = w.bridge.run(IDS)
+    assert 'tool_arguments_invalid' in output['text']
+    assert seen == [('c-abc', 'owner-note', w.ledger)]
+    assert w.bridge.run(IDS) == output  # retained room answer, no repeated tool or lookup
+    assert len(seen) == 1 and w.backend.calls == 1
+
+
+def test_refusal_lookup_failure_does_not_replay_room_turn(world, monkeypatch):
+    w = world
+    def broken(*args):
+        raise RuntimeError('database unavailable')
+    monkeypatch.setattr(w.bridge, 'recorded_refusals', broken)
+    output = w.bridge.run(IDS)
+    assert output['outcome'] == 'done'
+    assert w.bridge.run(IDS) == output
+    assert w.backend.calls == 1

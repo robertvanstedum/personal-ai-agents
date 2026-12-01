@@ -74,6 +74,7 @@ SEARCH_STOP = frozenset({"this", "that", "with", "have", "want", "would", "could
 BUILD_LOG_EXCERPT = 1500                                     # the display excerpt; his whole message is kept on the item
 ASK_AGENTS = ("claude-code", "codex", "grok")                # minimoi_agent_ask: who can be asked; "all" is the three
 REFUSED_WORDS = {
+    "tool_refused": "MiniMoi refused that safely. Nothing was done.",
     "agent_requests_off": "Asking the agents is switched off here, so nothing was recorded or sent.",
     "tool_turn_not_live": "This tool only works inside Robert's own live turn, and that turn is no longer running. Nothing was done.",
     "tool_session_invalid": "This conversation is not one MiniMoi can act in. Nothing was done.",
@@ -409,6 +410,20 @@ class ToolService:
             return binding_mod.register_instance(conn, environment=self.environment, instance_id=instance_id, public_key=public_key)
 
     def call(self, name, arguments, *, session_key, agent_id, run_id=None, tool_call_id=None, instance_id=None,
+             observation=None, offered_tools=None, host_completion=None, artifact_request=None) -> dict:
+        # Clear request-local state even when schema/policy validation returns before _bind.
+        self._admitted.turn = None
+        answer = self._call(name, arguments, session_key=session_key, agent_id=agent_id, run_id=run_id,
+                            tool_call_id=tool_call_id, instance_id=instance_id, observation=observation,
+                            offered_tools=offered_tools, host_completion=host_completion,
+                            artifact_request=artifact_request)
+        if answer.get("status") == "refused":
+            from .refusals import record
+            record(self, name, answer, session_key=session_key, agent_id=agent_id, run_id=run_id,
+                   tool_call_id=tool_call_id, instance_id=instance_id)
+        return answer
+
+    def _call(self, name, arguments, *, session_key, agent_id, run_id=None, tool_call_id=None, instance_id=None,
              observation=None, offered_tools=None, host_completion=None, artifact_request=None) -> dict:
         """One tool call. Session, agent, run, call and instance ids are host context from the plugin's headers (the
         run and call ids sealed by its before_tool_call hook); nothing in ``arguments`` names an identity."""

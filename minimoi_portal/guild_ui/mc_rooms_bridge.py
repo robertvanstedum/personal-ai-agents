@@ -314,6 +314,22 @@ class Bridge:
         return proposals(self.environ, start_research=None, start_build=None, delivery=None,
                          read_shown=proposal_reader(self.services, self.principal))
 
+    def recorded_refusals(self, conversation_id, note_id, ledger):
+        """Read reasons from this exact claim; the model need not retell a refusal."""
+        from .mc_tools_wiring import settings, _connect
+        from core.mc_tools.refusals import for_turn
+        cfg, claim = settings(self.environ), getattr(ledger, 'claim', None)
+        if cfg is None or claim is None or cfg['principal'] != self.principal:
+            return []
+        conn = _connect(cfg['dsn'])()
+        try:
+            with conn:
+                return for_turn(conn, principal=self.principal, environment=cfg['environment'],
+                                ledger_id=claim.ledger_id, generation=claim.generation,
+                                conversation_id=conversation_id, note_id=note_id)
+        finally:
+            conn.close()
+
     def published_proposal(self, conversation_id):
         """The published, pending tool proposal MC left in this turn's conversation, as Records' room_proposal, or
         None. Code, words and digest come from guild.mc_tool_proposals, never from the model's reply."""
@@ -487,6 +503,10 @@ class Bridge:
                         raise ValueError('reply_not_saved')
                     said = scrub(answer.text)
                     lines = refusal_lines(getattr(answer, 'trace', None))
+                    try:
+                        lines.extend(self.recorded_refusals(conv['id'], note_id, ledger))
+                    except Exception:
+                        _log.warning('MC room turn %s: refusal diagnostics unavailable', correlation)
                     if lines:
                         said = said.rstrip() + '\n\n' + '\n'.join(lines)
                     output = result('done', 'done', said)
