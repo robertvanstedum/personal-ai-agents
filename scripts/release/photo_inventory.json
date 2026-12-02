@@ -45,6 +45,106 @@
    "reason": "no_reference",
    "used_by": []
   },
+  "docs/figures/release-1.2/R1-curator-loop.png": {
+   "bytes": 229310,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/figures/release-1.2/R2-language-loop.png": {
+   "bytes": 176679,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/figures/release-1.2/T1-topology.png": {
+   "bytes": 390575,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md",
+    "OPERATIONS.md"
+   ]
+  },
+  "docs/figures/release-1.2/T2-model-independence.png": {
+   "bytes": 289028,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md",
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/T3-vault-sequence.png": {
+   "bytes": 209346,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/T4-delegation.png": {
+   "bytes": 245836,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/T5-collaboration.png": {
+   "bytes": 227468,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/T6-curator-models.png": {
+   "bytes": 171849,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/guild-landing-2026-12-01.png": {
+   "bytes": 585273,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md",
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/key.png": {
+   "bytes": 51958,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/signoff-example.png": {
+   "bytes": 252123,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md",
+    "ARCHITECTURE.md"
+   ]
+  },
+  "docs/figures/release-1.2/voice-choice-example.png": {
+   "bytes": 411762,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "ARCHITECTURE.md"
+   ]
+  },
   "docs/german-domain/screenshots/admin.png": {
    "bytes": 84587,
    "class": "unused",
@@ -108,14 +208,6 @@
     "docs/GERMAN_HTML_SCREENSHOTS.md"
    ]
   },
-  "docs/screenshots/2026-07-21/chief-of-staff-landing.jpg": {
-   "bytes": 194719,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
   "docs/screenshots/2026-07-21/curator-current-account-deeper-dive.jpg": {
    "bytes": 161869,
    "class": "stays",
@@ -166,14 +258,6 @@
   },
   "docs/screenshots/2026-07-21/german-writing-correction.jpg": {
    "bytes": 146718,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/guild-landing.jpg": {
-   "bytes": 53844,
    "class": "stays",
    "reason": "readme",
    "used_by": [
@@ -2309,14 +2393,6 @@
    "used_by": [
     "tests/test_auth.py",
     "tests/test_cos_guild_visual_polish.py"
-   ]
-  },
-  "minimoi_portal/static/tour/guild-landing.jpg": {
-   "bytes": 53844,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
    ]
   },
   "minimoi_portal/static/tour/guild-landing.png": {
