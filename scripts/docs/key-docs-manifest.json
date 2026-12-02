@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T22:01:21.802150+00:00",
+  "generated_at": "2026-12-02T23:20:30.484301+00:00",
   "publisher": "python3 scripts/docs/publish_key_docs.py",
   "documents": [
     {
@@ -39,12 +39,12 @@
     {
       "source": "ROADMAP.md",
       "pdf": "ROADMAP.pdf",
-      "source_sha256": "65d7d6d4400cc2fd40903ce118aec03be001a2fc4a7480ccaf013e4cd814e0a6",
+      "source_sha256": "40690eb616d3042d277708114b28e96ad65ffa01f21f5381091d0c21c2e9e2b1",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "3f63842d198bb2ededada70223aaf5766e4b4a8c76491c155124ae64d9947981",
+      "pdf_sha256": "b9bcef689ab4db2148f48833a9f87453a7d0555d3cdf7fc657a2c88abe3ca383",
       "mermaid_diagrams": 0,
-      "pages": 9,
-      "extractable_text_characters": 18745,
+      "pages": 7,
+      "extractable_text_characters": 16981,
       "title": "mini-moi Roadmap"
     }
   ]
