@@ -141,26 +141,15 @@ def test_tour_supports_distinct_desktop_and_mobile_story_collections():
         "portuguese-learning-archive.webp",
     ]
     guild_desktop_assets = [
-        "guild-main-desktop.jpg",
-        "02-guild-build-queue-desktop.webp",
-        "03-guild-specification-desktop.webp",
-        "04-guild-spec-evaluation-desktop.webp",
-        "05-guild-build-log-desktop.webp",
-        "06-guild-issues-desktop.webp",
-        "07-guild-issue-context-desktop.webp",
-        "08-guild-issue-acceptance-desktop.webp",
-        "09-guild-roadmap-desktop.webp",
-        "10-guild-transition-desktop.webp",
-        "11-guild-operate-desktop.webp",
-        "12-guild-improve-desktop.webp",
+        "r12-guild-01-opening.webp",
+        "r12-guild-02-mc-chat.webp",
+        "r12-guild-03-signoff.webp",
+        "r12-guild-04-guildhall-meeting.webp",
+        "r12-guild-05-meeting-list.webp",
     ]
     cos_desktop_assets = [
-        "01-cos-landing-desktop.webp",
-        "cos-confer.png",
-        "03-cos-confirm-decision-desktop.webp",
-        "04-cos-record-desktop.webp",
-        "05-cos-track-desktop.webp",
-        "06-cos-store-desktop.webp",
+        "r12-cos-01-chat-goal-task.webp",
+        "r12-guild-04-guildhall-meeting.webp",
     ]
     guild_mobile_assets = [
         "guild-main-mobile.jpg",
@@ -188,9 +177,9 @@ def test_tour_supports_distinct_desktop_and_mobile_story_collections():
     for asset in german_desktop_assets + guild_desktop_assets + cos_desktop_assets:
         assert asset in template
         assert (ROOT / "minimoi_portal/static/tour" / asset).is_file()
-    for asset in guild_desktop_assets:
+    for asset in guild_desktop_assets + cos_desktop_assets:
         with Image.open(ROOT / "minimoi_portal/static/tour" / asset) as screenshot:
-            assert screenshot.size == ((1440, 654) if asset == "guild-main-desktop.jpg" else (2880, 1800))
+            assert screenshot.width in (1434, 2880)   # top bar cropped, so heights differ
 
     assert 'class="tour-mobile-gallery"' in template
     assert template.count('class="tour-mobile-shot-link"') == len(mobile_assets)
