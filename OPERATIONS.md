@@ -1,567 +1,723 @@
 # Operations: Mini-moi
 
-> **Being revised for mini-moi 1.2 (beta, November 2026).** This document still describes the earlier baseline
-> (ROADMAP: August 2026; OPERATIONS: September 2026). For the current system, see README and ARCHITECTURE. The 1.2
-> version of this document is in progress.
+This document describes how mini-moi is operated. It answers seven questions, in
+this order:
 
-[Download the formatted PDF](OPERATIONS.pdf)
+1. Where does it run, and what runs there?
+2. How does a change reach production, and how is it rolled back?
+3. What is monitored, and who is told?
+4. What is backed up, and how is it restored?
+5. How are secrets handled?
+6. How is an incident handled, and who decides?
+7. What are the known limits?
 
-*Maintained runbook, reviewed through 2026-08-17. Use this document to identify
-what runs where, deploy or roll back a release, check service health, inspect
-schedules, find persistent data and backups, and handle credentials. Production
-topology and recent job outcomes were verified on 2026-08-16; release code, model
-routing, and German source configuration were rechecked on 2026-08-17. Design
-rationale belongs in [`ARCHITECTURE.md`](ARCHITECTURE.md). Supporting operational
-evidence is in `CURRENT_STATE_OPERATIONS_2026-07-18.md`.*
+Step-by-step commands for one service are in the runbooks under
+`docs/runbooks/`. Design rationale belongs in
+[`ARCHITECTURE.md`](ARCHITECTURE.md); this document is the operational view of
+the same system.
 
----
+Three rules hold throughout:
 
-## Current topology
-
-Mini-moi runs across two nodes with distinct roles (see ARCHITECTURE.md for the design
-rationale; this is the operational view):
-
-| Node | Role | URL | Compose file |
-|---|---|---|---|
-| AWS EC2 (t3a.medium, us-east-1, `i-0d13db821169627e2`) | **Production** — live traffic, all bots, scheduled jobs | minimoi.ai | `docker-compose.prod.yml` |
-| Mac (local, Colima) | **Dev / standby** — development, private-repo sync, DNS-switchable fallback | dev.minimoi.ai | `docker-compose.yml` |
-
-### Production runtime
-
-The primary web application is five Docker containers: the portal, three domain
-services, and PostgreSQL. COS Agent A adds three supporting runtime containers.
-Two lightweight Telegram adapters provide optional messaging channels. Three
-infrastructure services run directly on the EC2 host rather than in Docker.
-
-```mermaid
-flowchart TD
-    INTERNET["Internet"]
-    ROBERT["Robert"]
-
-    subgraph HOST["Host infrastructure - 3 services"]
-        TUNNEL["cloudflared<br/>Cloudflare Tunnel"]
-        NGINX["nginx<br/>reverse proxy"]
-        CRON["cron<br/>backups and scheduled jobs"]
-    end
-
-    subgraph APP["Primary application and data layer - 5 Docker containers"]
-        PORTAL["minimoi-portal :5001<br/>authentication and routing"]
-        CURATOR["minimoi-curator :8766"]
-        GERMAN["minimoi-german :8767"]
-        PORTUGUESE["minimoi-portuguese :8770"]
-        DB["postgres-ai-agents :5432"]
-
-        PORTAL --> CURATOR
-        PORTAL --> GERMAN
-        PORTAL --> PORTUGUESE
-        PORTAL --> DB
-        CURATOR --> DB
-        GERMAN --> DB
-        PORTUGUESE --> DB
-    end
-
-    subgraph AGENT["CoS agent runtime - 3 supporting Docker containers"]
-        SCHEDULER["minimoi-cos-scheduler :8769"]
-        RUNTIME["minimoi-cos-agent-a<br/>bounded OpenClaw runtime"]
-        GATEWAY["minimoi-model-gateway<br/>LiteLLM routing and receipts"]
-        SCHEDULER --> RUNTIME --> GATEWAY
-    end
-
-    subgraph MESSAGING["Messaging adapters - 2 supporting Docker containers"]
-        SYSTEMBOT["minimoi-system-bot"]
-        COSBOT["minimoi-cos-bot"]
-    end
-
-    INTERNET --> TUNNEL --> NGINX --> PORTAL
-    PORTAL --> SCHEDULER
-    SYSTEMBOT -.Telegram.-> ROBERT
-    COSBOT -.Telegram.-> ROBERT
-```
-
-**Primary application and data layer (5 containers)**
-
-| Container | Port (localhost) | Purpose |
-|---|---|---|
-| `minimoi-portal` | 5001 | Session authentication and routing; forwards trusted identity to the domains |
-| `minimoi-curator` | 8766 | Curator Flask service |
-| `minimoi-german` | 8767 | Mein Deutsch Flask service |
-| `minimoi-portuguese` | 8770 | Meu Português Flask service |
-| `postgres-ai-agents` | 5432 | Shared PostgreSQL data layer (`personal_agents`) |
-
-**CoS agent runtime (3 supporting containers)**
-
-| Container | Port (localhost) | Purpose |
-|---|---|---|
-| `minimoi-cos-scheduler` | 8769 | CoS scheduled-loop agent |
-| `minimoi-cos-agent-a` | internal only | Isolated COS Agent A runtime; OpenClaw is the current swappable shell |
-| `minimoi-model-gateway` | internal only | LiteLLM provider routing, fallback policy, health, receipts, and cost records |
-
-**Messaging adapters (2 supporting containers)**
-
-| Container | Port (localhost) | Purpose |
-|---|---|---|
-| `minimoi-system-bot` | none | Optional Telegram adapter for inbound system and German commands |
-| `minimoi-cos-bot` | none | Optional Telegram chat adapter for CoS |
-
-**Three things run on the host, outside Docker:**
-
-1. **nginx** — native systemd service (active since 2026-06-20), reverse proxy in front
-   of the portal container. `systemctl status nginx` to check; config under
-   `/etc/nginx/`.
-2. **cloudflared** — the Cloudflare Tunnel process that carries public traffic to
-   host nginx. `systemctl status cloudflared` to check it. A stopped tunnel produces
-   Cloudflare 1033 even when the containers themselves are healthy.
-3. **cron** — backup and pipeline jobs split across root and `ec2-user`. Inspect both
-   crontabs; a container-only mental model misses this entire host layer.
-
-All container ports bind to `127.0.0.1`. Public traffic follows Cloudflare Tunnel →
-host nginx → portal; no application container is directly internet-exposed.
+1. **Detect and escalate; the owner decides.** Monitoring and the partners
+   report problems and may propose a fix. They do not decide on one. A restart,
+   rollback or restore is the owner's decision, with two mechanical exceptions
+   described under Who decides. A coding agent may carry out what the owner has
+   decided.
+2. **Production changes only on the owner's word,** as change control lead, for an exact reviewed
+   commit. Agents prepare, test and review, and a coding agent may carry out a
+   release the owner has approved. No agent approves its own change.
+3. **Verified means outcomes, not schedules.** A job counts as working when its
+   last result is good and fresh, not because a timer exists.
 
 ---
 
-## Deploy and rollback
+## Environments and what runs where
 
-### Deploy
+### Three places
 
-**Current production path:** a push to `main` runs the full test/build/deploy
-workflow and promotes immutable commit-tagged application images. Shared and
-domain-specific changes currently use that same full application path.
+Mini-moi runs in three places, each with one role.
 
-**Prepared for review, not yet live:** a scoped release change exists in the
-isolated review worktree. After its diff is reviewed, approved, committed, and
-deployed, it will add three classified paths:
+| Location | Role | Reached at |
+|---|---|---|
+| Production host (AWS EC2, us-east-1; 100 GiB root volume) | Live traffic, all domains, both partners, the Vault's served copy, scheduled jobs | `minimoi.ai` |
+| Dev host (a second, smaller EC2 instance) | Where a change is verified before release; runs the production stack with test settings | `dev.minimoi.ai` |
+| Owner workstation (Mac) | Captures build conversations into the Vault and holds its source shelf; runs signed-off build work; can run connectors for external agents | not public |
 
-- **Domain-scoped release:** map changed paths to their owning services, build
-  only those immutable images, synchronize served documents, recreate only the
-  selected services with `--no-deps`, verify their identity and health, then
-  prune unused images. Known coupling is explicit—for example, German also
-  selects the system bot, while a COS change does not restart German.
-- **Full application release:** shared core/topology changes and unknown paths
-  use every application service. Ambiguity fails safely toward the full stack.
-- **Document-only release:** synchronize `docs/design/`, `docs/specs/`, and the
-  build queue through SSM. No image build, Docker Compose command, prune, or
-  container restart occurs. The maintained root documents and generated PDFs
-  publish in GitHub.
+![Runtime topology](docs/figures/release-1.2/T1-topology.png)
 
-### Release behavior and safeguards
+*Runtime topology: mini-moi across cloud and devices. The same figure appears in the Architecture.*
 
-- **Classification is fail-safe toward application deployment.** Mixed known
-  domains use the union of their service mappings; any unrecognized runtime path
-  uses the full path. A manual workflow dispatch is also always a full deployment.
-  The PostgreSQL container remains host-stateful and outside the image build matrix.
-- **Deployment order validates before cleanup.** The scoped script pulls the
-  selected images, recreates only those services, verifies their immutable image
-  tags and health, and prunes unused images only after validation succeeds. The
-  prior container is replaced, but its image remains local during validation. If
-  the new service fails, the script exits before pruning. This temporarily needs
-  disk space for both releases, so check `df -h /` and `docker system df` before a
-  large deployment. The post-success
-  `docker image prune -af` removes unused local images; prior immutable tags remain
-  in ECR and may need to be pulled again for rollback. The longer workflow poll and
-  terminal-error handling remain pending until the reviewed release is shipped.
-- **There is no staging gate in the deploy pipeline.** A push to `main` goes
-  straight to production. `dev.minimoi.ai` routes via Cloudflare Tunnel to the Mac
-  dev environment (verified in the tunnel config) — a genuinely separate origin,
-  useful for development, but not a gate the pipeline passes through on the way to
-  prod. A real AWS staging environment is committed work (see ROADMAP). Until then:
-  the standing rule is that nothing is pushed without explicit approval of the
-  reviewed diff.
+Public traffic reaches production through Cloudflare to nginx on the host, and
+from nginx to the portal. Every container port binds to `127.0.0.1`; no
+application container is exposed to the internet. The portal authenticates the
+session and forwards a trusted identity to the service behind it.
 
-### Recovery options
+The Dev host runs the same compose files under `/opt/minimoi-staging` with
+`MINIMOI_ROLE=standby`, which turns off bots, production schedules and alerts.
+The setting's name is historical; the Dev host is not a standby either.
+Production scripts refuse to run on a host that has that folder. The workstation
+is not a standby for production: if the production host is lost, recovery is a
+rebuild from backups (see Restore).
 
-**Normal access channels:** SSH (security-group allowlisted), AWS SSM Session
-Manager, and EC2 Instance Connect. They are independent paths for many network or
-credential failures, but they are not guaranteed during host exhaustion. On
-2026-08-16 the instance status check failed and neither SSH nor an EC2 command-line
-session was usable; the AWS console reboot was the working break-glass path.
+### Production services
 
-**Rollback actions**, typical order:
+Production is five Docker Compose projects on one host. The main project is
+layered: a base file that is always on, and optional layers that are switched on
+by placing their file on the host. A release refreshes only the layers already
+present, so switching a layer on is a deliberate operator act.
 
-1. **`git revert` + push** — rides the same CI/CD pipeline; previous state live in
-   ~4–5 minutes. The default for any bad deploy.
-2. **Manual container recreate on the host** — can be faster than a revert when only
-   one service is affected:
+| Project | What it holds | Released by |
+|---|---|---|
+| `minimoi` | Portal, learning domains, database, CoS, model gateway, Vault services, Release 1.2 layer | Push to `main` |
+| `minimoi-mc` | The Master Craftsman runtime and its four guard services | Tag `mc-agent-v*` |
+| `minimoi-guildhall-production` | The two meeting workers | Switched on once by the operator, on the owner's word; then refreshed on each release |
+| `minimoi-records-production` | The Records backend for Guildhall | Switched on with the workers; then refreshed on each release |
+| `iotconnect` | IoT Connect, the first reference demo from the Prototype Lab, which belongs to MC: a proof of concept of a platform for Internet of Things (IoT) connectivity services. It has its own containers and database, so the prototype stays isolated and portable | Tag `iotconnect-v*` |
 
-```bash
-cd /opt/minimoi
-# Verify which Compose form this host actually has before an incident, not during:
-#   which docker-compose   |   docker compose version
-sudo docker-compose -f docker-compose.prod.yml up -d --force-recreate <service-name>
-# Use the Compose SERVICE name (e.g. curator), not the container name.
-```
+#### Main project, always on
 
-Production containers currently run immutable commit tags. Pulling and recreating
-an exact prior tag from ECR is therefore possible, but the tested command sequence
-still needs to be written as a formal rollback runbook.
+| Container | Port (localhost) | Purpose |
+|---|---|---|
+| `minimoi-portal` | 5001 | Sign-in, routing, the Guild and CoS pages |
+| `minimoi-curator` | 8766 | Curator |
+| `minimoi-german` | 8767 | Mein Deutsch |
+| `minimoi-portuguese` | 8770 | Meu Português |
+| `postgres-ai-agents` | 5432 | PostgreSQL: `personal_agents` and the gateway's key database |
+| `minimoi-cos-scheduler` | 8769 | CoS backend and its in-process scheduler |
+| `minimoi-cos-agent-a` | internal | The CoS agent runtime (OpenClaw), memory-capped |
+| `minimoi-model-gateway` | internal | LiteLLM: metering, capped keys, receipts |
+| `minimoi-cos-bot` | none | Telegram adapter for CoS |
+| `minimoi-system-bot` | none | Telegram adapter for system and German commands |
 
-### First response and health checks (EC2)
+#### Main project, optional layers
 
-When the site is unavailable, check the host before changing application state:
-EC2 status checks, memory and disk, host nginx and cloudflared, container state,
-then the individual health endpoints and relevant logs.
+| Container | Switched on with | Purpose |
+|---|---|---|
+| `minimoi-vault-ask` | Vault profile | Vault search for CoS (full index) |
+| `minimoi-vault-ask-mc` | Vault profile | Vault search for MC (career records and CoS conversations left out) |
+| `minimoi-vault-embedder` | Vault profile | Local embedding model, pinned by digest |
+| `minimoi-supervisor` | Supervisor profile | Carries build decisions to the owner and answers back |
+| `minimoi-runtime-witness` | Runtime layer | Independent record of delegated-work runs |
+| `minimoi-cos-board` | Release 1.2 layer | The CoS Board service |
+| `minimoi-partnership-tasks`, `minimoi-partnership-worker` | Release 1.2 layer | Tasks passed between the partners |
+| `minimoi-helper-apprentice`, `minimoi-helper-ea` | Helpers flag | The two helper seats |
+| `minimoi-planning-egress` | Planning-writer layer | GitHub-only proxy for filing initiatives |
 
-```bash
-sudo docker ps --format "table {{.Names}}\t{{.Status}}"
-df -h /                                   # 50 GiB volume; alert threshold 80%
-sudo docker system df                     # image/cache headroom before deployment
-free -m
-curl -s http://localhost:8766/health      # curator
-curl -s http://localhost:8767/health      # german
-curl -s http://localhost:8770/health      # portuguese
-curl -s http://localhost:5001/health      # portal
-sudo docker inspect --format '{{.State.Health.Status}}' minimoi-model-gateway
-sudo docker inspect --format '{{.State.Health.Status}}' minimoi-cos-agent-a
-systemctl status nginx                    # host nginx — not in docker ps
-systemctl status cloudflared              # public tunnel — not in docker ps
-sudo docker logs minimoi-portal --tail 30 # when something looks wrong
-```
+#### Master Craftsman, Guildhall and Records
 
-Automated version: CoS's Loop H runs every 30 minutes — checks seven legacy
-expected containers, disk < 80%, memory < 85%, and four `/health` endpoints —
-alerting via the **CoS bot token**. Its expected set does not yet include
-`minimoi-cos-agent-a` or `minimoi-model-gateway`, and it checks neither nginx nor
-cloudflared. It also did not prevent the 2026-08-16 OOM incident. CoS detects and
-escalates within those current limits; **Robert decides the action.**
+| Container | Purpose |
+|---|---|
+| `minimoi-mc-agent` | The MC agent runtime (OpenClaw), memory-capped |
+| `minimoi-mc-relay` | The portal's only door to MC |
+| `minimoi-mc-egress` | Outbound proxy limited to model providers |
+| `minimoi-mc-tools-door` | Forwards MC's tool calls to the portal's policy check and the gateway |
+| `minimoi-mc-fetch` | Bounded web fetch |
+| `minimoi-guildhall-cos`, `minimoi-guildhall-mc` | The partners' meeting workers |
+| `minimoi-records` | Records backend; does not restart on its own |
 
----
+None of these publish a port. The agent runtimes hold no provider keys and
+cannot reach the instance's metadata service: a host firewall rule blocks it and
+is reinstalled on every release.
 
-## Scheduled Jobs
+#### On the host, outside Docker
 
-Host cron is split across two users and works alongside the COS scheduler container.
-Both crontabs and recent job logs were rechecked on 2026-08-16. Checking only one
-user—or only host cron—misses part of the production schedule.
+- **nginx:** reverse proxy in front of the portal. `systemctl status nginx`.
+- **cloudflared:** the tunnel that carries public traffic. A stopped tunnel
+  shows as Cloudflare error 1033 even when every container is healthy.
+- **cron:** the root crontab, the `ec2-user` crontab and files under
+  `/etc/cron.d`. A container-only view misses this layer (see Scheduled jobs).
+- **Settings outside the repository:** `/etc/minimoi/` holds the activation
+  flags and the Records binding; root-only files on the host hold
+  the rendered runtime settings.
 
-| User | Time (UTC) | Job | What it does |
-|---|---|---|---|
-| root | 02:00 daily | `backup_local.sh` | Tier 1 — selected persistent paths to `/opt/minimoi/backups/YYYY-MM-DD/` |
-| root | 03:00 daily | `backup_s3.sh` | Tier 2 — S3 sync |
-| root | 04:00 Sunday | `backup_dropbox.sh` | Tier 3 — weekly Dropbox sync — **BROKEN: rclone not installed; fails silently every run** |
-| root | 5 minutes past each hour | `lesen_refresh_cli.py` in `minimoi-german` | Checks for the day's German reading refresh during the 06:00–22:00 Chicago window; retries until one run succeeds |
-| ec2-user | hourly | `run_curator_cron_ec2.sh` | Curator pipeline — fires at most once/day, gated below |
-| ec2-user | 15 minutes past each hour | `run_intelligence_cron_ec2.sh` | AI Observations — waits for the daily briefing, runs at most once/day, and adds the weekly synthesis on Sunday; automatic daily and weekly outputs verified 2026-08-16 |
+### Scheduled jobs
 
-German's Lesen cron entry is hourly, but it is not an hourly content refresh. The
-command runs only from 06:00 through 21:59 Chicago time and exits after the first
-successful refresh of the local day. The repeated schedule supplies automatic
-retry when a source or network request fails. ORF Kultur and Heute are already
-disabled after confirmed HTTP 404 responses, so current runs do not request them.
-Replace or re-enable those sources only after confirming working feed URLs.
+The full schedule is the registry in `config/scheduled_jobs.json`. Jobs run in
+four places; checking one of them misses the rest.
 
-The pipeline wrapper runs hourly but only actually fires once a day, gated in order:
-**role guard** (exits silently unless `MINIMOI_ROLE=production` inside the container —
-safe on a standby node), **time gate** (12:00–20:00 UTC only), **idempotency check**
-(reads `briefing_date` from `curator_latest.json`; skips if today already ran). When it
-fires: pulls new X bookmarks (non-fatal on failure), runs the scoring pipeline, sends
-the Telegram briefing, stamps the date. One known wart, documented in ARCHITECTURE.md
-The reviewed model update makes `--model=grok-4.3` an explicit supported value;
-unknown values fail instead of silently selecting a default. This behavior is not
-live until that reviewed release is shipped.
+#### Production host
 
-### In-container scheduling (APScheduler)
+| Where | When | Job |
+|---|---|---|
+| root crontab | 02:00 UTC daily | Local backup |
+| root crontab | 03:00 UTC daily | Backup to S3 |
+| root crontab | 04:00 UTC Sunday | Backup copy to Dropbox |
+| root crontab | 05:20 UTC daily | Host-script parity check |
+| root crontab | Hourly | German reading refresh; runs once a day inside its window, retries until it succeeds |
+| root crontab | Every 5 minutes | MC's read of GitHub activity |
+| root crontab | Every 15 minutes | Vault apply: installs batches from the workstation |
+| root crontab | Every 15 minutes, overnight | Vault meaning-index seed |
+| root crontab | Every 15 minutes | MC's filtered Vault index |
+| root crontab | Every 2 hours | Export of MC and CoS conversations to the workstation |
+| `/etc/cron.d` | Hourly | Watchdog: pull reports, probe, judge, alert |
+| `/etc/cron.d` | Daily, morning | Health report and the helper's daily note |
+| `/etc/cron.d` | Every 5 minutes | Read-only mirror of the planning repository |
+| `/etc/cron.d` | Daily, early morning | MC's repository refresh and judgment collection |
+| `ec2-user` crontab | Hourly | Curator briefing; runs once a day |
+| `ec2-user` crontab | Hourly | Curator observations; waits for the briefing, once a day |
 
-Host cron is not the whole story. `minimoi-cos-scheduler` runs its own in-process
-scheduler with **seven jobs** (confirmed in `domains/cos/chief_of_staff.py`):
+The Curator wrapper is gated three ways: it exits unless the host's role is
+production, it runs only inside its daily window, and a delivery ledger records
+whether the day's briefing was generated, held or delivered. A failed scoring
+run stops before anything is sent.
+
+Most of these are reinstalled on every release. The Vault lines are installed by
+hand from their runbooks.
+
+#### In the CoS backend
+
+`minimoi-cos-scheduler` runs its own in-process scheduler:
 
 | Job | Schedule |
 |---|---|
-| Loop A — career focus scout | 06:00 and 18:00 daily |
-| Loop B — German watch | Sunday 09:00 |
-| Loop C — Curator watch | Sunday 10:00 |
-| Loop D — novelty watch | 1st and 15th, 08:00 |
-| Loop F — build-discipline check | daily 07:30 |
-| Loop G — guest-access staleness nudge | hourly |
-| Loop H — EC2 health check | every 30 min |
+| Reminders due | Every minute |
+| Host health check | Every 30 minutes |
+| Guest-access reminder | Hourly |
+| Build-discipline check | Daily |
+| Gateway cost checkpoint | Daily |
+| German watch, Curator watch | Weekly |
+| Novelty watch | Twice a month |
 
-The scheduler's timezone has not been explicitly confirmed — verify before relying
-on these clock times. Checking only `crontab -l` misses this entire layer; the full
-scheduling inventory is host cron (both users) **plus** this container scheduler.
+Jobs run by the host's own timers are listed separately above.
 
----
+#### Dev host
 
-## Data persistence and backups
+systemd timers: the watchdog (alerts off), a daily health report, a daily
+backup to S3 at 04:40 America/Chicago, the planning mirror, a Vault feed, and
+an automatic acceptance run.
 
-### Persistence
+#### Workstation
 
-All three domain containers mount their data directories to the host — confirmed in
-`docker-compose.prod.yml`. Container restarts and redeploys do not touch domain data.
-This closed the ephemeral-storage defect that cost the June 22–July 13 curator
-briefings (lost before the mounts existed — a mounts problem, historical and
-unrecoverable, not an ongoing risk).
-
-Also host-mounted: `guests.json`, `build_queue.json`, `cos_memory.md`,
-`cos_context.json`, `docs/design/`, `docs/specs/`, and `/opt/minimoi/agent_logs/`.
-COS Agent A also uses named Docker volumes for runtime state and authentication;
-the model gateway writes receipts to `/opt/minimoi/data/model_gateway_receipts.jsonl`.
-
-### Backups: Tiers 1-2 live, Tier 3 broken
-
-- **Tier 1 (local, 02:00 daily):** confirmed working — dated folders in
-  `/opt/minimoi/backups/` through today. The live script captures selected Curator,
-  interests, research-intelligence, German, Portuguese, and auth paths, then applies
-  14-day retention. It is not a full `/opt/minimoi/data` copy.
-- **Tier 2 (S3, 03:00 daily):** confirmed working — real objects in
-  `s3://minimoi-backups/`, logs show clean completion on consecutive recent days.
-- **Tier 3 (Dropbox, 04:00 Sunday): broken, never ran successfully.** `rclone` was
-  never installed on EC2 — the job's single log entry (its first scheduled Sunday)
-  is `rclone: command not found`, and it has failed silently every week since. It
-  remains scheduled and will keep failing until fixed. Tier 2 has an error trap;
-  Tier 3 has no working failure alert.
-
-**Status corrections, both on the record:** defect #136's framing of Tier 1 as
-"never built" was wrong — `scripts/backup_local.sh` exists and its cron runs; that
-half of #136 should be formally closed with a correcting comment. And the first
-version of *this* document claimed all three tiers verified — that verification
-checked cron entries and folder structure but not log output, which is exactly how
-a silently failing Tier 3 passed it. Verified means logs and outcomes, not
-schedules and folders.
-
-**Known gaps that remain true:** the live backup set does not include
-`/opt/minimoi/cos_memory.md`, `model_gateway_receipts.jsonl`, or the
-`minimoi_cos-agent-a-state` and `minimoi_cos-agent-a-auth` Docker volumes. Their
-first production data now exists, so this is a concrete recovery gap. Tier 3 also
-needs `rclone` and working failure alerting. No restore test has been run; the
-restore test remains the planned acceptance test for staging.
-
----
-
-## Monitoring
-
-| Layer | Status | Detail |
-|---|---|---|
-| Sentry | **Live** | Wired into curator, german, portuguese servers and the portal (shipped 2026-06-23) |
-| CoS health loop | **Live, incomplete** | Every 30 min: seven legacy containers, disk, memory, four endpoints → Telegram; excludes Agent A, model gateway, nginx, and cloudflared |
-| CloudWatch | **Live (basic)** | EBS disk cross-check used by the health loop |
-| Prometheus / Grafana | **Proposed, never built** | Exists only in spec documents. Do not treat any historical monitoring-stack spec as describing production. |
-
-**Capacity incident, 2026-08-16.** The former 2 GB `t3.small` host, with no swap, failed
-its EC2 instance status check after an out-of-memory event. LiteLLM was killed at
-roughly 631 MB and OpenClaw was using roughly 291 MB around the incident. Public
-traffic returned Cloudflare 1033 and SSH/EC2 command-line access failed until an
-AWS console reboot. Three hours after recovery, only about 146 MB remained
-available; the gateway used about 605 MiB and Agent A about 267 MiB. The 30 GB gp3
-volume remained healthy with roughly 19 GB free. Immediate hardening is to resize
-memory, add a bounded swap file, set/observe container resource budgets, and add
-host reachability and memory alarms. The same day, production was resized to
-`t3a.medium` (4 GiB), its gp3 root volume was expanded from 30 to 50 GiB, and a
-2 GiB swap file with swappiness 10 was added. Both EC2 checks, all ten containers,
-host services, and public routing passed afterward. Resource budgets and alarms
-remain open hardening work.
-
-Other tracked monitoring gaps: silent Postgres failure during login `auth_id`
-lookup (#84), no break-glass admin account (#87), and no alert on cloudflared or
-Tier 3 backup failure.
-
----
-
-## Credentials and third parties
-
-Production credentials are authoritative in AWS SSM Parameter Store under
-`/minimoi/production/*` and never enter git. Deployment renders the required
-values into the host runtime environment file for Docker Compose; that file is
-operational material on EC2, not a source artifact. Mac/dev uses local `.env` or
-Keychain-backed values and keeps them gitignored. The live parameter set is the
-authoritative third-party inventory:
-
-| Category | Parameters |
+| Job | When |
 |---|---|
-| LLM APIs | `xai_api_key`, `anthropic_api_key`, `openai_api_key` |
-| COS agent/model gateway | `cos_agent_a_gateway_token`, `model_gateway_key`, `model_gateway_receipt_key` |
-| Search / retrieval | `brave_api_key`, `tavily_api_key` |
-| Translation | `deepl_api_key` |
-| Messaging (Telegram) | `telegram_bot_token`, `telegram_cos_bot_token`, `telegram_system_bot_token`, `telegram_polling_bot_token`, `telegram_agent_bot_token` |
-| Email | `zoho_smtp_password` (live — portal email), `gmail_app_password` (**orphaned — zero code references; resolve: delete or wire up**) |
-| App / DB | `flask_secret_key`, `postgres_password`, `minimoi_password`, `minimoi_agent_password`, `robert_sql_password` |
+| Vault capture | Nightly |
+| Vault index | Nightly |
+| Vault backup to S3 | Nightly |
+| Vault sync to production; pull of partner conversations | Every 2 hours |
+| Watchdog | Daily |
+| Delegation runner | Always on; takes one signed-off job at a time |
+| Supervision sync | Every 30 seconds |
 
-**Telegram token → bot mapping** (traced to consuming code, 2026-07-18):
+After a restart, check that these launchd jobs are loaded. The Docker runtime
+on the workstation does not start on its own.
 
-| SSM parameter | Consumed by | Runs where |
+---
+
+## How a change reaches production, and how it is rolled back
+
+### How work is tracked
+
+Work is held at three levels.
+
+| Level | What it is | Where it lives |
 |---|---|---|
-| `telegram_bot_token` | `telegram_bot.py` — outbound briefing sender | `minimoi-curator` (invoked by hourly cron) |
-| `telegram_polling_bot_token` | `telegram_bot.py` — inline-button/callback handling | `minimoi-curator` |
-| `telegram_system_bot_token` | `telegram_system_bot.py` — own polling loop | `minimoi-system-bot` |
-| `telegram_cos_bot_token` | `telegram_cos_bot.py` | `minimoi-cos-bot` |
-| `telegram_agent_bot_token` | `utils/telegram.py` — OpenClaw gateway | **Mac only** — per its own code comment |
+| Initiative | A direction and the outcome wanted | Planning Studio; listed in the roadmap |
+| Build log item | One feature under an initiative, with its spec, built and released | Build log |
+| Issue | A task or a defect | Issue tracker |
 
-One placement note: `telegram_agent_bot_token` is scoped in code to the Mac-only
-OpenClaw gateway, yet it sits in the `/minimoi/production/` SSM namespace alongside
-the four that actually run in production. Not broken — misfiled. Cleanup candidate.
-One residual thread: whether `telegram_polling_bot_token` is actively exercised in
-production today (vs. a webhook-testing leftover) was not verified in this pass.
+The relation is that of epic, story and task. Initiatives and Build log items
+use the same statuses: idea, backlog, design, spec ready, in build, done,
+deferred, cancelled and superseded. Each Build log item names its initiative.
+An item at either level is done when its outcome is confirmed in production.
 
-**Curator xAI credential path:** defect #152 removes Curator's dependency on an
-OpenClaw-managed authentication file. The scorer now uses the shared credential
-helper with `XAI_API_KEY`, matching German, Portuguese, CoS, the model gateway, and
-the deployment secret-sync step. The authoritative production parameter is
-`/minimoi/production/xai_api_key`; dev may use its environment or the `xai/api_key`
-Keychain entry. The correction reached `main` through PR #190 at `92280ea`; the
-successful full deployment at `72382ac` rebuilt and deployed Curator with it.
-The older PR #172 was closed as superseded on 2026-09-06 and must not be merged.
+### The path to production
 
-DB roles are separated (`robert_sql`, `minimoi_agent`) and rotated off the old weak
-password — confirmed as distinct SSM parameters.
+1. A change is developed on a branch, reviewed, and verified on the Dev host.
+2. The owner approves the exact commit and merges it to `main`.
+3. The push runs the pipeline: classify, then test and build in parallel, then
+   deploy. One production deploy runs at a time; later pushes queue.
+4. Commands reach the host through AWS Systems Manager. The pipeline uses no SSH.
+
+The Dev host is where a change is checked, but it is not an automated gate: the
+pipeline does not pass through it. The gate is the owner's approval of the
+reviewed commit.
+
+### Emergency changes
+
+An urgent fix can go to the hosts ahead of the pipeline, on the owner's explicit
+word for that one change.
+
+- The change is still reviewed, and its commit is merged to `main` with a marker
+  that keeps the pipeline from running.
+- It is applied to the Dev host and then to production as an overlay on the
+  running images, for the affected services only.
+- Targeted tests and checks on each host take the place of the full pipeline
+  run.
+- Whoever applies it confirms on each host that the installed source matches the
+  approved commit, that the services not being changed kept running, and that
+  the previous images are kept as the way back.
+- The record of the change says why the urgent path was used, what was checked
+  and what was not. The next normal release from `main` carries the same source.
+
+Each use needs its own approval; one emergency change does not authorize the
+next.
+
+### Release classes
+
+The pipeline classifies each push by the paths it touches, compared with the
+last push that deployed successfully.
+
+| Class | When | Effect |
+|---|---|---|
+| Documents | Only documentation, tests and other release-neutral paths | Design documents and specs are synced; nothing is built or restarted |
+| Host | Only host scripts or the job tools | Host scripts are installed; no image, no restart |
+| Guildhall | Only Guildhall files | The meeting workers are refreshed; nothing else restarts |
+| Domain | Paths that map to known services | Only those services are built and recreated |
+| Full | Shared code, an unknown path, or a manual run | All nine application services |
+
+Classification fails safe: anything ambiguous is a full release. A change to
+the base compose file restarts only the services whose definition changed.
+
+### What a release does
+
+- **Before any change:** preflight checks on the portal's auth files, the
+  activation flags, the Records binding and the layered configuration. The CoS
+  runtime's volumes and Curator's state are snapshotted.
+- **Change:** pull the images for the selected services and recreate only
+  those. Images are tagged with the commit and stored in ECR.
+- **After:** each service must be running its exact image tag; health is
+  checked for the gateway, the CoS runtime, the portal, the domains and the CoS
+  backend; Curator's mounts and the Vault services are checked. Unused images
+  are pruned only after all of that passes.
+- **Record:** the release writes a production delivery record with its history,
+  and a notice is sent by Telegram.
+
+Each release also syncs secrets from the parameter store, reinstalls the host
+scripts and their cron files, and checks that the scripts on the host match the
+commit. A daily parity check repeats that comparison and reports drift.
+
+Tests that gate a release are a focused set chosen from the changed paths, plus
+a fixed set of guard tests. The whole suite runs nightly and files an issue on
+failure; it deploys nothing.
+
+### Separate release paths
+
+- **Master Craftsman** is released only by a version tag, never by a push to
+  `main`. The pipeline builds the image, proves it refuses a provider key, and
+  deploys it. Database migration, policy sign-off and the switch are separate
+  operator steps. A new policy revision blocks every MC tool until the owner
+  signs it off; the sign-off records the owner's exact words against the
+  policy's digest. Every main release warns if the MC image is behind.
+- **The Vault embedder and the meeting-worker image** are built on demand and
+  consumed by digest.
+- **Guildhall and Records** are started and stopped by hand with an explicit
+  approval flag. A release refreshes them only where they are already on, and
+  reports whether the refresh applied, was skipped, or was rolled back.
+
+### Operating the partners
+
+Some changes are made by command on the host and need no release.
+
+#### Model routes and cost
+
+There are two layers.
+
+- **The gateway's model map** says which model a role uses. It is part of the
+  gateway's image, so changing it is a reviewed change that redeploys only the
+  gateway.
+- **The route catalogue** says which route a task takes. Its default is a file
+  in the repository and changes by a reviewed release. A host can be given its
+  own copy; the operator replaces that file by command, on the owner's word.
+  The catalogue is read at the start of each turn, so the change needs no
+  restart.
+
+Where a route is set to use a model plan first, a turn that hits the plan's
+limit switches once to the metered route under the agent's capped key, and
+the answer says so. It switches only on a rate-limit, quota or sign-in error, and never after a tool
+may have started. This is set per host and per agent.
+
+To check a turn: the route it took is recorded with the conversation
+(`routes.<agent>.last_turn`), including whether it switched. To check cost: each
+capped key reports its spend, and the gateway's receipts are summarized by the
+cost report and by CoS's daily checkpoint.
+
+#### Chief of Staff
+
+- **Restart:** use `cos_prod.sh`, which recreates only the runtime at its
+  running tag and waits for health. Turns fail for about a minute. Run one
+  warm-up turn afterwards.
+- **Key:** `cos_prod.sh key <dollars>` sets the capped key. Running it
+  again issues a new key and deletes the old one. `key off` is the exception
+  to the capped-key rule: it puts the runtime back on the gateway's master key,
+  which has no spend cap, and the retired key stays valid in the gateway. It is
+  for getting CoS working again; set a new capped key afterwards.
+- **Vault:** `cos_prod.sh vault on|off`.
+- **After a career-source update,** restart only the CoS backend.
+
+#### Master Craftsman
+
+- **Release:** by tag; see Separate release paths.
+- **Policy:** `approve-policy` with the owner's words; MC's tools stay blocked
+  until it is done.
+- **Switches:** issue filing, notices, supervision and the delegation runner's
+  door are each turned on or off by command.
+- **Sign-in to a model plan** is the owner's step alone, through Session Manager.
+- **Allow ten minutes** for an MC restart.
+
+#### Delegated build work
+
+A signed-off build job runs on the workstation, not in production. The runner
+makes outbound connections only, takes one job at a time under a cost and time
+limit. It builds the change and tests it, and returns one branch and a draft
+pull request. The job itself merges and deploys nothing; its result goes to
+Dev, or to production, only on the owner's approval. Production accepts a runner only after the operator registers
+the fingerprint of its token.
+
+#### Voice
+
+The browser receives a short-lived credential from the provider the user chose
+and connects directly; the server mints the credential and never carries the
+audio. Sessions are time-limited, and a daily cap applies to paid speech.
+
+### Rollback
+
+Choose the smallest action that restores service, in this order.
+
+1. **Redeploy the previous tag** for the affected services with the scoped
+   release script. The previous image is pulled again from ECR. This is the
+   default for a bad release: it changes no code.
+2. **Revert the commit and push** when the code itself must come out. The
+   revert rides the normal pipeline, so it takes a full pipeline run.
+3. **Restore state** only when the release changed or damaged it. A revert restores code,
+   not state: an agent runtime's volume or a database schema comes back from the
+   snapshot taken before the release, or from a backup.
+
+Some cases have their own answer.
+
+| Situation | Action |
+|---|---|
+| The release fails partway | The script stops before pruning and restarts the service it had stopped |
+| CoS runtime after a version change | Turn its capped key off first, then redeploy the previous tag for the runtime, the backend and the portal. If the runtime migrated its state, restore the volume snapshot taken before the release. CoS has no spend cap until a new capped key is set |
+| MC misbehaving | Switch the Guild's chat partner back to the CoS runtime at any time; or redeploy an earlier approved MC tag. The switch is the arrangement used before MC had its own runtime: a stopgap that keeps Guild's chat answering, not a change of roles |
+| Guildhall refresh failed | The refresh puts back what it changed and reports if it could not |
+
+Do not recreate a service with a bare compose command against the base file. It
+drops the optional layers and their settings. Use the scoped release script, or
+the manual full-release script on the host, both of which apply the same
+layering.
 
 ---
 
-## COS Agent A Beta Operations
+## What is monitored and who is told
 
-The production beta was accepted on 2026-08-16 at commit `b5bdda0`:
+### What is monitored
 
-- both `minimoi-cos-agent-a` and `minimoi-model-gateway` reported healthy;
-- an authenticated typed turn returned from COS Agent A through LiteLLM, served
-  by the then-configured xAI `grok-4` route at fallback position 0;
-- the platform-owned note path persisted a receipt-backed milestone note; and
-- Robert completed a production microphone conversation and note save using the
-  selectable OpenAI realtime voice path.
+| Layer | What it does |
+|---|---|
+| Job and service watchdog | Judges every registered job and service green, yellow, red or unknown. The first place to look for health; its two known blind spots are under Known limits |
+| Outside alarm | Each watchdog run sends a ping out to an outside service. If the pings stop, because the watchdog or the whole host has gone quiet, that service raises the alarm. It shows the host is alive; it does not show that the public site can be reached |
+| Telegram | Delivers alerts. Delivery only; it never decides what is a problem |
+| Sentry | Application errors with context, for the portal and the three learning domains |
+| CoS health loop | An older in-process check of core containers, disk, memory and CPU every 30 minutes |
+| Cost checkpoint | A daily read of the gateway's receipts against the cost policy |
 
-The browser never receives the long-lived Agent A or model-gateway tokens. Voice
-gets short-lived provider credentials and may call only the allow-listed Agent A
-consult and note-save tools. Production intentionally has no Ollama fallback on
-the current CPU host. Local Ollama remains a development/testing option.
-The reviewed next release replaces retired xAI aliases with explicit `grok-4.3`
-routing; production remains on its accepted configuration until that release ships.
+**How the watchdog judges.** Every scheduled job on every host is listed in one
+registry, with how often it should succeed. Services are listed beside it with
+a liveness probe each.
 
-Useful checks:
+| Light | Meaning |
+|---|---|
+| Red | Last run failed, is stuck, never ran, or has had no success within its window; a service is down or unhealthy |
+| Yellow | Late, or reporting a warning |
+| Green | Last result good and fresh |
+| Unknown | Not yet due, or no evidence is collected for it |
 
-```bash
-sudo docker ps --filter name=minimoi-cos-agent-a --filter name=minimoi-model-gateway
-sudo docker logs minimoi-cos-agent-a --tail 50
-sudo docker logs minimoi-model-gateway --tail 50
-```
+A problem needs action when it is red, when a yellow has lasted a day, or when
+the Dev host or the workstation has sent no report for three days. On production the watchdog runs hourly:
+it pulls the Dev host's and the workstation's reports, probes the services,
+judges, and alerts. A red item is sent once, then once more when it recovers. A
+daily report repeats what is still open. Alerts carry a job name, a fixed code
+and an age, never content.
 
-Do not print SecureString values while diagnosing. Confirm parameter names and
-versions in SSM, then run the repository's COS secret-sync script. Root console
-access was used for the August recovery; replacing that routine path with a
-least-privilege operator role remains a security follow-up.
+**Weekly functional run.** Once a week the watchdog also exercises the real
+routes with synthetic prompts: Vault search for both partners, the embedder, the
+Curator briefing, both language domains, one CoS turn, one MC turn, Guildhall
+and Records. A failure is red; a skipped check is yellow.
 
-## Docs Sync
+**Asking MC.** The owner can ask MC about a named job or a backup. MC answers
+from the watchdog's reports: the last result, the last success and when the
+report was checked, for a job that succeeded as well as one that failed. Stale
+or missing evidence is reported as such.
 
-The existing `scripts/sync_docs.sh` can copy committed `docs/design/*`,
-`docs/specs/*`, and `data/guild/build_queue.json` to the host through SSM; root
-documents remain GitHub-only unless separately published. The proposed
-document-only CI path automates this without rebuilding or restarting containers,
-but that classifier/workflow is still an uncommitted review-worktree change. Do
-not rely on document-only deployment until its diff is approved and shipped.
+**Build supervision** is separate from service monitoring. A small job on the
+workstation carries an agent's stop or question up to production and the
+owner's answer back down; the supervisor container tells the owner about failed
+releases, stalled sessions and reviewed changes waiting to be merged.
+
+### Who is told
+
+| Event | Who is told, and how |
+|---|---|
+| A job or service turns red; a yellow lasts a day; the Dev host or the workstation sends no report for three days | The owner, by Telegram: once when it happens and once when it recovers. A daily report repeats what is still open |
+| The watchdog or the whole host goes quiet | The outside service raises the alarm |
+| A local or S3 backup fails | The owner, by Telegram |
+| A release completes | A notice by Telegram, and a production delivery record |
+| A release fails, a build session stalls, or a reviewed change waits to be merged | The owner, through the supervisor |
+| An application error in the portal or a learning domain | Recorded in Sentry with its context |
+| The nightly full test run fails | An issue is filed |
+| Host scripts differ from the released commit | Reported by the daily parity check |
+| Spend against the cost policy | Read daily by CoS's cost checkpoint |
+
+Alerts say that something needs attention. They carry a job name, a code and an
+age, never content.
 
 ---
 
-## Dev / Standby Environment (Mac)
+## Backup and restore
 
-The Mac runs substantially more than a mirror of the prod compose stack — this section
-is the fully verified picture (live `launchctl`/`docker`/`crontab`/`lsof` inspection,
-2026-07-18), and most of it was previously documented nowhere.
+### Where data lives
 
-### Application layer actually running on the Mac
+| Data | Location on the production host |
+|---|---|
+| Relational data, including rooms and the Board | PostgreSQL volume: `personal_agents` |
+| Gateway keys and budgets | PostgreSQL: `litellm_keys` |
+| Domain data: Curator, German, Portuguese, interests | `/opt/minimoi/data/` |
+| Accounts and guests | `/opt/minimoi/auth/` |
+| CoS: store, conversations, inbox, outbox, reminders, voice | `/opt/minimoi/cos/` and named volumes for the runtime's state and sign-in |
+| MC: work, workshops, artifacts, repository copy | `/opt/minimoi/mc/` and four named volumes |
+| Release 1.2 state and Guildhall journals | `/opt/minimoi/state/1-2/` |
+| Records | `/opt/minimoi/state/records-production/` |
+| The Vault's served copy and its indexes | `/opt/minimoi/vault/`, `/opt/minimoi/vault-mc/` |
+| Gateway receipts | `/opt/minimoi/data/model_gateway_receipts.jsonl` |
 
-| Service | Port | Runs as | Notes |
+All of it is on host paths or named volumes, so a release or a container
+restart does not touch it.
+
+### Backups
+
+| Tier | What | Where | Kept |
 |---|---|---|---|
-| Guild Operations agent | 8768 | launchd `com.user.operations` | **Guild's agents appear only here** — absent from the prod container list entirely |
-| Guild Dev agent | 8771 | launchd `com.user.devagent` | Same |
-| CoS (bare) | 8769 | launchd `com.user.cos` | Runs **simultaneously** with the containerized dev CoS below — dual-instance |
-| CoS (containerized dev) | 18769 | Docker `minimoi-cos-dev` | |
-| Portuguese | 8770 | launchd `com.user.portuguese` | Plus scheduled `com.user.portuguese-leitura` |
-| German | 8767 | launchd `com.vanstedum.german-html-server` | Plus hourly time-gated `com.vanstedum.lesen-refresh` |
-| System bot (Mac-local standby) | — | launchd `com.vanstedum.system-bot` | **Distinct from the EC2 system-bot container** — code implements a deliberate standby/production token switch so the two never collide on the same Telegram token |
-| cloudflared, Colima | — | launchd | Tunnel + Docker runtime |
-| Usage report | cron 08:00 + 10:00 | `scripts/track_usage_wrapper.sh` | No matching crontab entry was present on the Mac when checked 2026-07-26; restore deliberately if this report is still wanted |
+| 1. Local, daily | Domain data, accounts, CoS stores and memory, gateway receipts, Release 1.2 state, the CoS runtime's two volumes, Records, and MC's stores and volumes. Accounts, CoS items, Records, MC's stores and all the volumes are sealed with encryption | `/opt/minimoi/backups/<date>/` | 14 days |
+| 2. S3, daily | The day's local backup, Curator's preserved state, and encrypted dumps of both databases. The local backup is copied as it is: what is sealed locally stays sealed, and the backup does not encrypt the rest. The database dumps are encrypted before they leave the host | `s3://minimoi-backups/` | Never deleted; the bucket is versioned |
+| 3. Dropbox, weekly | A copy of the day's local backup | Dropbox | Latest and weekly |
+| Vault, nightly | The whole Vault source shelf, encrypted | S3, daily and monthly | Kept |
+| Dev host, daily | The Dev stack, its volumes and databases | S3 | Kept |
 
-Dev-only by current design: Ollama (local models, `gemma3:1b`) and the nightly
-private-repo sync (`scripts/sync_private_repo.sh`, 02:00 local). The original
-personal OpenClaw remains Mac-local, while COS Agent A is a separate production
-container. Keychain-based credentials are the dev flow; production uses SSM.
+Tiers 1 and 2 alert by Telegram when they fail, and so does the Vault backup.
+The watchdog judges all of them, but see Known limits for the limits of that
+check. The Vault's source shelf is on the workstation; production's copy is not
+backed up because it is rebuilt from the shelf. MC's repository copy is not
+backed up either: it is a clone.
 
-**Legacy automation still loaded:** five launchd jobs from the pre-AWS era remain
-loaded but idle (`com.vanstedum.curator`, `curator-intelligence`,
-`curator-priority-feed`, `portal-boot-restart`, `minimoi-portal`). Not flagged for
-removal here — flagged so nobody is surprised that the Mac has more loaded automation
-than the active-service list suggests.
+### The Vault in operation
 
-**Port 8766 — resolved 2026-09-08.** The earlier ambiguity is settled: the
-**Docker `minimoi-curator` container owns 8766**. The `ssh` process seen holding the
-port in `lsof` is Colima's port-forwarder acting on the container's behalf, not a
-native listener. Both native curator launchd jobs (`com.user.curator-server`,
-`com.vanstedum.minimoi-curator`) were pre-Docker leftovers that could never bind, and
-are disabled as `*.plist.disabled-2026-09-08`.
+1. The workstation captures conversations and build sessions into the source shelf.
+2. Every two hours it sends encrypted batches to S3. Heavy batches go overnight.
+3. Production applies each batch to a new release of its copy, switches to it,
+   and acknowledges.
+4. The embedder builds the meaning index overnight. Meaning search serves from
+   the last index that was completed and promoted.
+5. Two indexes are served: the full one for CoS, and one for MC with career
+   records and CoS conversations left out by a private rules file.
+6. Partner conversations flow back: production exports them every two hours and
+   the workstation pulls them into the source shelf.
 
-## Mac restart protocol
+Career sources follow a similar path: the workstation is canonical, publishes
+an encrypted copy, and production applies it.
 
-Dev being down never affects production. Nothing here is urgent — but nothing here
-comes back on its own either, and several pieces are easy to assume are running.
+### Restore
 
-**1. Docker runtime, then the containers that do not self-start.**
+| Loss | Recovery |
+|---|---|
+| A service's state after a bad release | The snapshot taken before that release |
+| A database | The encrypted dump in S3; the restore command is in the S3 backup script |
+| Sealed items or volumes | The seal tool restores them; it has a drill mode |
+| Production's Vault copy | Reseed from the workstation's source shelf |
+| The Vault source shelf | The encrypted S3 backup; the Vault backup tool has a drill mode |
+| The whole host | Rebuild the instance, restore tiers 1 and 2, redeploy the current tag, reseed the Vault |
 
-```bash
-colima status || colima start
-docker ps
-```
+### Targets
 
-`minimoi-cos-agent-a`, `minimoi-model-gateway`, `minimoi-curator`, `minimoi-german`
-and `postgres-ai-agents` carry `restart: unless-stopped` and return by themselves.
+The targets fit a platform with one host and one operator. Each table keeps
+three things apart: the target, what is scheduled, and what has been shown to
+work. A schedule is not proof that a backup can be restored.
 
-**`minimoi-cos-dev` does not.** Its restart policy is `no`, so it stays down after
-every reboot until started by hand, and a passing `docker ps` glance will not show
-it missing unless you know to look:
+**How much data can be lost**
 
-```bash
-docker start minimoi-cos-dev
-curl -s localhost:18769/health          # {"ok":true}
-```
+| Data | Target | Scheduled | Shown to work |
+|---|---|---|---|
+| Domain data, accounts, CoS stores, Release 1.2 state | 24 hours | Daily, local and then S3 | A failed run is alerted by the backup script itself; no restore drill |
+| Both databases | 24 hours | Daily encrypted dump to S3 | No restore from the S3 dump has been drilled |
+| Records and MC's stores and volumes | 24 hours | Daily, local and then S3 | Added at the close of Release 1.2. Capture and encryption were checked by hand; a full scheduled run, the S3 copy and a restore have not yet been observed |
+| The Vault source shelf | 24 hours | Nightly, encrypted, to S3 | Runs are alerted and judged; the drill is run by hand, not on a schedule |
+| Production's Vault copy | None needed | Not backed up | It is rebuilt from the source shelf |
 
-**2. Verify the dev path before trusting it.** Three launchd jobs carry it, and a
-live PID is the check that matters — a nonzero *last* exit status on a running job
-is normal:
+**How long a restore takes**
 
-```bash
-launchctl list | grep -E 'cloudflared|minimoi-portal|com.user.cos'
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:5001/        # 200
-curl -s -o /dev/null -w '%{http_code}\n' https://dev.minimoi.ai/app/cos # 302 = auth redirect, healthy
-```
+| Loss | Target | Shown to work |
+|---|---|---|
+| A bad release of one service | 30 minutes from the decision to roll back | Not timed |
+| One database, or one service's state | 4 hours | Not timed |
+| Production's Vault copy | The next morning: the meaning index rebuilds overnight | Not timed |
+| The whole host | 2 days | A rebuild from a live copy was done once, untimed. A rebuild from the backups has not been done |
 
-**3. Demo stacks are deliberately left stopped.** The IoT Connect and Connect HQ
-prototypes both live in one compose file and are not needed for ordinary work. They
-hold roughly 275 MiB between them, which matters on an 8 GB machine.
+**Detection and drills**
 
-```bash
-cd _working/claude-connect-hq-standalone-build-2026-09-02/build/project-connect-hq
-docker compose -p iotdemo start                # or: stop
-docker compose -p connecthq-codex-local start  # or: stop
-```
+| | Target | Shown to work |
+|---|---|---|
+| A failed job or service is alerted | Within 1 hour | The watchdog runs hourly. For the backups, rely on their own alert (see Known limits) |
+| Production going silent is alerted | Within 2 hours | Depends on the outside alarm; not observed |
+| One database restored from its backup as a drill | Every quarter | Not yet on a schedule; the tools have a drill mode |
+| The whole stack stood up from a copy | Once a year | Done once |
 
-Use `stop`/`start`, never `down` — `down` removes the containers and their data.
-The project names are not derived from the directory, so `-p` is required.
+No availability figure is set, and uptime is not measured.
 
-**4. `/private/tmp` is purged at boot.** Disposable test virtualenvs, prepared
-patches and extracted evidence under `/private/tmp` do not survive a restart. This
-cost real time on 2026-09-19, when a reviewed test environment vanished mid-batch and
-looked like a tooling failure. Put anything that must outlive a reboot in the repo
-working tree or under `~`.
-
-**5. Low-memory triage.** On the 8 GB Mac the Colima VM holds 3 GiB. If the machine
-is swapping hard (`vm_stat` free pages near zero, large `Swapouts`), `colima stop`
-returns the most memory in one move — at the cost of dev CoS, curator and German.
-Native Python test runs do not need it.
+The whole-stack exercise was the building of the Dev host: production was copied
+to it and the stack stood up there. That proved the stack can be rebuilt on a new
+host from a copy of production. It was not timed. A restore from the encrypted
+backups is what the quarterly drill is for.
 
 ---
 
-## Known gaps and open items
+## How secrets are handled
 
-| Item | Tracked | Status |
-|---|---|---|
-| Curator cron wrapper masks failed scoring runs — `STATUS=$?` captures Telegram's exit code, not curator's; a failed run + successful stale send stamps `briefing_date` as success | — | **High — idempotency guarantee weaker than documented; found by Codex review 2026-07-18** |
-| Tier 3 Dropbox backup broken — rclone never installed; fails silently weekly | — | **High — fix before the restore test; found by review 2026-07-18** |
-| Curator xAI key depended on an OpenClaw state file | #152 | Fixed and tested in review branch; production release pending |
-| OOM recovery follow-up after resize to 4 GiB + 2 GiB swap | — | Resize complete 2026-08-16; resource budgets and memory/reachability alarms remain open |
-| COS memory, model-gateway receipts, and Agent A state/auth volumes absent from backup set | — | **High — add to Tier 1 and verify restore before relying on them as durable memory** |
-| Health loop omits Agent A, model gateway, nginx, and cloudflared | — | Open — extend expected services and external reachability checks |
-| ORF Kultur and Heute Lesen feeds disabled after repeated HTTP 404 | #96 follow-up | Not an active failure; replace only when working feed URLs are found |
-| APScheduler timezone unconfirmed for the 7 in-container jobs | — | Open — verify before relying on clock times |
-| Tier 3 backup failure does not alert | — | Open — same silent-failure family as #84 |
-| No break-glass admin account | #87 | Open |
-| Silent Postgres failure on login lookup (no logging) | #84 | Open — next after current work per standing decision |
-| No isolated AWS staging gate (Mac dev is separate but not part of promotion) | — | Acknowledged; future AWS staging |
-| Backup restore test never run | — | Open — instrumented follow-up |
-| `telegram_agent_bot_token` in production SSM namespace but Mac-only in code | — | Misfiled, not broken — naming/placement cleanup |
-| `telegram_polling_bot_token` — confirm actively used in prod vs. leftover | — | Open — one residual from token mapping |
-| Mac port 8766: native `curator_server.py` vs. Docker container both claim it | — | Open — resolve which one traffic actually reaches |
-| Root/manual AWS access used for incident recovery | — | Replace routine production work with a least-privilege operator role; retain separately governed break-glass access |
-| Orphaned `gmail_app_password` SSM parameter | — | Delete or wire up |
-| #136 formally close with correcting comment | #136 | Robert/OpenClaw action |
+Production secrets are held in a managed parameter store in the cloud account
+and never enter git. Each release renders the values a service needs into
+root-only files on the host. The workstation keeps its credentials in the
+operating system's keychain; jobs read them at run time, so keys are not written
+to files or job definitions.
+
+The central store holds these kinds of secret:
+
+- Model provider keys.
+- The model gateway's own keys, its database password, and the CoS runtime's token.
+- Keys for search and translation.
+- Tokens for the Telegram bots. Alerts, sign-offs and notices each have their own.
+- The email password, which the portal uses to send account mail. Sign-in links are sent separately, under the instance's role, with no stored key.
+- The database connection.
+- Repository tokens, each limited to one use: one files issues, one reads the planning repository.
+- Monitoring addresses.
+
+Three kinds of secret are generated on the host instead of stored centrally:
+
+- **Capped gateway keys.** Each agent gets its own key from the gateway, with a
+  monthly cap and a rate limit. The agent runtimes hold only these, never a
+  provider key. CoS, MC's model use, MC's search, Guildhall discussion and the
+  voice summary each have one.
+- **MC's internal tokens,** which let its five containers talk to each other
+  and to the portal.
+- **Release 1.2 service keys,** written once by a setup script that requires an
+  explicit approval flag.
+
+Three rules follow from this:
+
+- **An agent never holds a provider key.** It holds a capped key from the
+  gateway, so a leak or a runaway loop is bounded by the cap. The exception is
+  CoS after `key off`, which runs on the gateway's master key until a capped key
+  is set again (see Operating the partners).
+- **Tokens are scoped to one use.** The token that files issues cannot push code.
+- **Do not print a secret value while diagnosing.** Confirm the parameter's name
+  and version, then let the release's sync step render it.
+
+---
+
+## How an incident is handled and who decides
+
+### Who decides
+
+The owner decides every action on production. Monitoring and the partners
+detect a problem, report it and can propose a fix. Neither acts on one. The
+owner, or a coding agent on the owner's word, carries out the fix.
+
+Two things happen without a decision, and both are mechanical. Docker restarts
+a container that has exited; Records is the exception and stays down until it is
+started by hand. A release that fails puts back what it had stopped or changed
+(see Rollback). Releasing is the owner's decision; the pipeline and the release
+scripts then carry it out.
+
+### Order of response
+
+1. **Read the watchdog first.** Its latest report says what is red and since
+   when. One symptom in a browser does not.
+2. **Check the host before the application:** instance status, memory and disk.
+3. **Check the way in:** nginx and the tunnel.
+4. **Then the containers,** then individual health endpoints and logs.
+5. **Decide the smallest action:** a restart, a rollback or a restore, in that
+   order. See Rollback and Restore.
+6. **Confirm that the thing that failed works again,** from the public address
+   when that was the symptom. Then check the watchdog, which sends one message
+   when a red item recovers; it covers only the checks it runs.
+
+```bash
+sudo docker ps --format "table {{.Names}}\t{{.Status}}"
+df -h / ; free -m ; sudo docker system df
+systemctl status nginx cloudflared
+curl -s http://localhost:5001/health      # portal
+curl -s http://localhost:8766/health      # curator
+curl -s http://localhost:8767/health      # german
+curl -s http://localhost:8770/health      # portuguese
+curl -s http://localhost:8769/health      # CoS backend
+sudo docker inspect --format '{{.State.Health.Status}}' minimoi-model-gateway
+sudo docker inspect --format '{{.State.Health.Status}}' minimoi-cos-agent-a
+tail -20 /opt/minimoi/logs/jobs-watchdog.log  # the watchdog's latest judgment
+```
+
+For one partner, use its runbook: `cos_prod.sh status` and `audit` for CoS;
+`deploy_mc_container_ec2.sh status` for MC; `guildhall_prod.sh status` for the
+meeting workers.
+
+### Rules that hold in an incident
+
+- **A stopped tunnel looks like an outage.** It shows as Cloudflare error 1033
+  even when every container is healthy. Check the tunnel before the containers.
+- **When the host is exhausted, routine access can fail too.** A reboot from the
+  cloud console may be the only path that works.
+- **Start PostgreSQL before the model gateway.** The gateway will not start
+  while its key database is down.
+- **Never recreate a service with a bare compose command.** It drops the
+  optional layers.
+- **A revert restores code, not state.**
+- **If MC misbehaves, switch the Guild's chat partner back to the CoS runtime
+  first,** then investigate.
+- **Allow for restart time.** CoS turns fail for about a minute after a restart;
+  an MC restart takes up to ten minutes.
+- **Do not print a secret value.**
+
+### Access
+
+- **Routine:** AWS Systems Manager, from the pipeline and from the operator's
+  machine. Interactive steps that are the owner's alone, such as signing the
+  agent runtimes in to a model plan, use Session Manager.
+- **Break-glass:** the AWS console. When the host itself is exhausted, a console
+  reboot may be the only path that works.
+
+### Runbooks
+
+| Runbook (`docs/runbooks/`) | Covers |
+|---|---|
+| `cos_prod.md` | Chief of Staff in production: status, restart, key, Vault switch |
+| `mc_container_prod.md` | Master Craftsman's container: release, policy sign-off, switches |
+| `model_routes_plan.md`, `model_tiers.md` | Model routes, plan and metered billing, switching tiers |
+| `vault_meaning_search.md`, `mc_vault_search.md` | The Vault's meaning index and MC's filtered search |
+| `private_data_and_career_sync.md` | Where private data lives and how it moves between hosts |
+| `supervision.md` | Build supervision: check-ins and the owner's sign-offs |
+| `dev_fast_update.md` | A small change to the Dev host |
+
+The runbooks are per service. There is none per symptom yet (see Known limits).
+
+---
+
+## Known limits
+
+Most of these gaps are to be closed under the roadmap's operations center
+initiative: an always-on agent under Master Craftsman that watches production
+and responds from runbooks, with one dashboard. That initiative will change
+rule 1 on purpose; what stays the owner's decision will be set out when it does.
+
+| Gap | Effect |
+|---|---|
+| Guildhall journals are backed up unsealed | They sit in plain form in the local tier |
+| The Dropbox tier is not dependable and does not alert | Treat S3 as the only offsite copy |
+| No outside check of the public address | A tunnel or nginx failure is not detected by monitoring. Services are probed on localhost, and the watchdog's outbound ping still gets through. The failure is noticed when the site is used |
+| No memory or reachability alarm at the cloud level | Host exhaustion is detected from inside the host |
+| The CoS backend's scheduler has no explicit timezone | Its clock times should not be relied on to the hour |
+| The Vault's cron lines have no installer | A rebuilt host needs them added by hand |
+| The watchdog can read a failed backup as healthy | It looks in the backup logs for a word the backup scripts do not write. The scripts' own Telegram alert is the signal to rely on |
+| `key off` leaves CoS on the gateway's master key | No spend cap applies until a capped key is set again, and the retired key is not revoked |
+| No single restore runbook; restore drills are not scheduled and no restore has been timed | The restore targets are not yet proven |
+| The Dev host is not an automated gate | The gate is the owner's approval |
+| Plan-first switching has not been exercised against a real plan limit | Its behavior at the limit is tested, not observed |
+| The pipeline uses long-lived cloud keys | Replace with short-lived credentials |
+| No break-glass administrator account | Sign-in recovery depends on the owner's own account |
+| Runbooks are per service, none per symptom | First response relies on the order above and on the operator's knowledge |
+| No single dashboard for the whole platform | Part of the operations center initiative; health is read from the watchdog's reports and from MC |

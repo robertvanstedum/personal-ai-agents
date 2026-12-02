@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="76" viewBox="0 0 920 76"><rect width="920" height="76" fill="#ffffff"/>
+<path d="M150.49999964237213,49 L150.49999964237213,57 A15.0,9 0 0 0 180.49999964237213,57 L180.49999964237213,49" fill="#f7fafc" stroke="#a7b8c6" stroke-width="1.2"/><ellipse cx="165.49999964237213" cy="49" rx="15.0" ry="9" fill="#eef3f7" stroke="#a7b8c6" stroke-width="1.2"/>
+<rect x="242.28749951720238" y="43" width="36" height="20" rx="4" fill="#ffffff" stroke="#8697a6" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="416.51249876618385" y="43" width="30" height="20" rx="4" fill="#edf3fa" stroke="#9db7d4" stroke-width="1.2"/>
+<rect x="510.3874985873699" y="43" width="30" height="20" rx="4" fill="#ebf5ef" stroke="#97c3a9" stroke-width="1.2"/>
+<rect x="637.5999983549118" y="43" width="30" height="20" rx="4" fill="#f4f2ec" stroke="#c0b9a7" stroke-width="1.2"/>
+<rect x="789.1249980330467" y="43" width="30" height="20" rx="4" fill="#f1f1f6" stroke="#b4b4cc" stroke-width="1.2"/>
+<path d="M14.0,22.0 L50.0,22.0" fill="none" stroke="#1d4b70" stroke-width="1.8" stroke-linejoin="round"/>
+<path d="M50.0,22.0 L39.0,16.5 L39.0,27.5 Z" fill="#1d4b70"/>
+<text x="58.0" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">data moves this way</text>
+<path d="M197.2,22.0 L233.2,22.0" fill="none" stroke="#1d4b70" stroke-width="1.8" stroke-linejoin="round"/>
+<path d="M233.2,22.0 L222.2,16.5 L222.2,27.5 Z" fill="#1d4b70"/>
+<circle cx="200.2" cy="22.0" r="4.6" fill="#1d4b70" stroke="#ffffff" stroke-width="1.4"/>
+<text x="241.2" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">dot: side that opens the connection</text>
+<path d="M461.1,22.0 L497.1,22.0" fill="none" stroke="#6a8598" stroke-width="1.8" stroke-dasharray="7 5" stroke-linejoin="round"/>
+<path d="M497.1,22.0 L486.1,16.5 L486.1,27.5 Z" fill="#6a8598"/>
+<text x="505.1" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">reply</text>
+<path d="M558.2,22.0 L594.2,22.0" fill="none" stroke="#8697a6" stroke-width="1.8" stroke-linejoin="round"/>
+<path d="M594.2,22.0 L583.2,16.5 L583.2,27.5 Z" fill="#8697a6"/>
+<text x="602.2" y="26.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">secondary route</text>
+<path d="M26,43 L37,54 L26,65 L15,54 Z" fill="#fcefd6" stroke="#b7791f" stroke-width="1.6"/>
+<text x="46.0" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">owner sign-off</text>
+<text x="188.5" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">store</text>
+<text x="286.3" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">not yet established</text>
+<text x="454.5" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">cloud</text>
+<text x="548.4" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">workstation</text>
+<text x="675.6" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">external service</text>
+<text x="827.1" y="58.0" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="normal" fill="#13293d">people</text>
+</svg>
