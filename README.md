@@ -2,32 +2,46 @@
 
 <div><a name="overview"></a></div>
 
-I built mini-moi to be able to evolve as the AI era develops, and to preserve
-optionality and independence. From the start, the design was to keep the models
-swappable and to include a local open-source one. The cloud models have the
-world's knowledge. What they do not have is my context: what I have read, what
-I am practicing, what I decided and why, and what I got wrong. Mini-moi keeps
+Mini-moi is a personal AI agent platform, in daily use since February 2026 and
+on AWS since June. Release 1.2, in production since November, gives its two
+agent partners improved tools, skills and memory.
+
+It has five domains. Three are learning domains: **Curator**, for daily reading
+and sustained research in geopolitics and finance, and **Mein Deutsch** and
+**Meu Português**, for language immersion in unscripted conversation with
+personas. Two are partner domains, where the owner and an agent work together:
+**Guild**, where Master Craftsman leads the design, build and operation of the platform itself,
+and **Chief of Staff**, the owner's strategic thinking partner, which keeps
+goals and decisions across all of it.
+
+The aim is that the owner and the agents get better together over time. The
+agents improve through retained context and feedback, while the owner builds
+knowledge, judgment and skills. That loop works today in parts of the solution,
+and it will extend through more of it over time.
+
+It is built to evolve as the AI era develops, and to preserve optionality and
+independence. From the start, the design was to keep the models swappable and
+to include a local open-source one. The cloud models have the world's
+knowledge. What they do not have is the user's context: what was read, what is
+being practiced, what was decided and why, and what went wrong. Mini-moi keeps
 that record itself, so a model can be replaced and the history stays.
 
-I built it myself, with coding agents, because I wanted to understand it.
+The solution is in daily use, both for learning in its subject areas and, with
+the agent partners, for building the platform and exploring new directions.
 
-I built it on subjects I care about: geopolitics and finance, languages, and
-then the work of building the platform itself. That kept me interested. It
-meant I was learning in those subjects as well as in AI. And it meant that
-whatever else the project proved, I would end up with something I use.
+It is built through specification-driven development, CI/CD and review by
+multiple agents: coding agents detail the specifications with the owner and
+produce the code, and both are cross-reviewed by other agents. The use today is
+personal, but it is built with engineering discipline and is transferable to
+other contexts.
 
-From the start I patterned it on how this would be done in an enterprise: where
-context is kept, what an agent is allowed to change, who signs off, and how a
-release is made and recovered. The implementation is personal. It has run for
-one owner and a few family users, and the scale of a business has not been
-tested. The concepts are meant to transfer.
+**Built with:** Python, Flask and FastAPI, PostgreSQL and Docker Compose on AWS
+(EC2, S3, Parameter Store); GitHub Actions for CI/CD; an LLM gateway on LiteLLM;
+human-in-the-loop sign-off for agent actions; retrieval (RAG) with semantic
+search over a local embedding model.
 
-The name is a play on "mini-me". The "moi" is a nod to language learning.
-
-Mini-moi has been in daily use since February 2026 and on AWS since June 2026.
-Release 1.2 has been in production since 9 November 2026. This repository
-documents the system as it works today, keeping what is built and verified
-separate from what is planned.
+This repository documents the system as it works today, keeping what is built
+and verified separate from what is planned.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the design and the reasons for it
 - [OPERATIONS.md](OPERATIONS.md): how the production system runs
@@ -35,10 +49,26 @@ separate from what is planned.
 
 ---
 
+## Solution approach
+
+| | As of Release 1.2 | Where it goes next |
+|---|---|---|
+| **1. The platform keeps the memory** | The Vault stores work done on the platform and outside it. The partners search it by meaning (semantic search, RAG) and cite what they find. | A shared notebook for ideas and follow-ups. |
+| **2. Two partners that mature in their roles** | Master Craftsman and Chief of Staff, each with tools, skills and memory, by chat, voice and meetings. | Helpers that shadow them. Bounded agents for change control, operations and project management. |
+| **3. Agents act within limits** | Partners read, search, draft and propose. A change to an outside system needs the owner's sign-off (human-in-the-loop). Approved work is delegated to coding agents. | Partners work in the domains with the user's permissions. |
+| **4. New agents and tools join by a standard path** | Coding agents (Claude Code, Codex, Grok) write the designs and the code. A different coding agent reviews each. | One path for every agent: set up, shadow, supervised work, hand-off. |
+| **5. New tools adopted as needed, and the platform stays in control** | Open-source LLM gateway (LiteLLM) and agent runtime, with the platform's own model routing, policy and memory. | An open model as one more route. |
+| **6. Operated the way a business would** | Two always-on AWS environments, a CI/CD pipeline with rollback, monitoring and alerting, encrypted backups, change control. | Project management and a shared model of meaning, applied to mini-moi itself and then extended. |
+| **7. A mini-moi for someone else** | Other users can be created in the learning domains; none is active today. | Simpler, automated set-up of a new user in the learning domains. Longer term, the whole platform can be replicated for another person or setting. |
+
+---
+
 ## How it maps to a business
 
-Each part of mini-moi answers a problem a business meets when it puts AI to
-work. The last column is what the field calls it.
+The platform is personal, but the pattern transfers to commercial work: helping
+teams retain institutional knowledge, strengthen decisions and execution, and
+evolve their tools without starting over. Each part of mini-moi answers a
+problem a business meets when it puts AI to work. The last column is what the field calls it.
 
 | In mini-moi | The business problem | Field term |
 |---|---|---|
@@ -54,20 +84,20 @@ work. The last column is what the field calls it.
 ## The five domains
 
 Three are learning domains, the ones the platform grew from. Two are partner
-domains. Release 1.2 put an AI agent in each, to work with me on the platform
-and on my own priorities.
+domains, where the owner and an agent work together. Release 1.2 gave those
+agents improved tools, skills and memory.
 
 | Domain | What it does today |
 |---|---|
-| **Curator** | Daily reading and sustained research in geopolitics and finance. Each morning it takes in more than 1,000 candidates from international RSS feeds, X bookmarks and theme-driven web search, and delivers 20. A selected article can become a scan, a research thread or a deeper dive with a second model challenging the first. My reactions and comments shape later selections, and a serendipity pool guards against a closed loop. |
-| **Mein Deutsch** | German immersion that began with a trip to Vienna and no chance to speak beforehand. AI personas in everyday scenes hold unscripted voice conversations adapted to what I can manage. It was road-tested on the trip itself, where an unexpected exchange could become a new scene to relive later. Reading and corrected writing feed the same loop, and each session shapes the next. |
-| **Meu Português** | The same design for Brazilian Portuguese, to fill a family need: keeping up a second language used at home across different levels. Nobody is sorted into a level. Each person keeps a separate learning record. |
+| **Curator** | Daily reading and sustained research in geopolitics and finance. Each morning it takes in more than 1,000 candidates from international RSS feeds, X bookmarks and theme-driven web search, and delivers 20. A selected article can become a scan, a research thread or a deeper dive with a second model challenging the first. The reader's reactions and comments shape later selections, and a serendipity pool guards against a closed loop. |
+| **Mein Deutsch** | German immersion. AI personas in everyday scenes hold unscripted voice conversations adapted to the learner's level, and a real exchange can become a new scene to practise later. Reading and corrected writing feed the same loop, and each session shapes the next. |
+| **Meu Português** | The same design for Brazilian Portuguese, for several learners at different levels. Nobody is sorted into a level, and each learner keeps a separate record. |
 | **Guild** | The platform's workshop, in four areas: Build, Operate, Improve and the Prototype Lab. Build is the most complete; the other three are live and under construction, each with substantial work behind it. Its agent, **Master Craftsman (MC)**, sets and enforces the standards for how mini-moi is built and operated. It reads the code and the specifications, drafts and proposes changes, hands signed-off work to coding agents and judges what comes back. |
-| **Chief of Staff** | My thinking partner across all of mini-moi. **Chief of Staff (CoS)** keeps my goals, decisions, reminders and a Board of work in progress, carries professional initiatives, and is expected to disagree when the evidence points away from the easy answer. |
+| **Chief of Staff** | The owner's thinking partner across all of mini-moi. **Chief of Staff (CoS)** keeps goals, decisions, reminders and a Board of work in progress, carries professional initiatives, and is expected to disagree when the evidence points away from the easy answer. |
 
 ![Guild's opening page: Build, Operate, Improve and the Prototype Lab](docs/figures/release-1.2/guild-landing-2026-12-01.png)
 
-The Prototype Lab is where I try an idea, prove it and keep it as a reference
+The Prototype Lab is where an idea is tried, proved and kept as a reference
 demo. Its first is IoT Connect, an enterprise connectivity management demo: a proof of concept of a full-stack BSS/OSS platform for connectivity services, with a real database, internal APIs, synthetic external APIs, and condensed order-management and billing workflows. It runs in its own containers, so the prototype stays isolated and
 portable. Its application skeleton is written to be reused for the next
 prototype. It is built as a business system would be: versioned APIs with
@@ -78,8 +108,8 @@ The source, tests and runbook are in
 and [ARCHITECTURE.md](ARCHITECTURE.md#the-two-partners-guild-and-chief-of-staff)
 has the detail. It is an example of the extra work the platform makes possible.
 
-Three foundations sit under the domains. **Guildhall** is the room where I meet
-both partners at once, and **Records** keeps those meetings. **The Vault** is
+Three foundations sit under the domains. **Guildhall** is the room where the owner
+meets both partners at once, and **Records** keeps those meetings. **The Vault** is
 the memory behind the work: the conversations and build sessions where things
 were decided.
 
@@ -87,34 +117,48 @@ were decided.
 
 ## What Release 1.2 added
 
-Release 1.2 is mostly a Guild and Chief of Staff release.
+Release 1.2 is a major upgrade to Guild and Chief of Staff. Their agent partners,
+Master Craftsman and Chief of Staff, now have tools, skills and memory of their
+own, and ways to work together, with other agents and with the owner. With this release
+they begin to mature into their roles.
 
 **Two partners in production.** Master Craftsman and Chief of Staff each have
-their own container and their own tools. I reach either one by chat or by
-voice. Neither reads the other's history, and neither supervises the other. MC's
+their own container and their own tools. Either one is reached by chat or by
+voice. Realtime voice with the model chosen by the user was already in the
+language domains; 1.2 extends it to both partners. Neither reads the other's history, and neither supervises the other. MC's
 voice session is narrower than its chat: it reads and answers, and changes are
 made in typed chat.
 
-**Three ways to work together.** I talk to either partner directly. I can ask
-CoS to take a question to MC. Or the three of us meet in Guildhall. Coding
-agents can join a meeting from my workstation as participants; that path is new
-and has had little use.
+**Three ways to work together.** The owner talks to either partner directly,
+asks CoS to take a question to MC, or meets both in Guildhall, which is
+new in 1.2: a standing meeting room, the kind a business team keeps in its chat
+tool. The owner and both partners are always in it and can step in to talk at any
+time.
+Other people and other agents can be invited, files can be shared, and work can
+be handed out from the conversation. Coding agents join a meeting from the
+owner's workstation as participants; that path has had little use so far.
 
-**Memory every participant builds.** The Vault takes in my Claude Code and
-Codex build sessions as they happen, my conversations with the partners, and
-chat exports I choose to add. A source captures nothing until I approve it. The
-partners search it by keyword and by meaning and get back cited passages. MC
-has its own index, with my career records and CoS conversations left out.
+**Memory: the Vault.** New in 1.2, and the platform's long-term memory. All the
+work done on the platform is stored in it: conversations with the partners, and Claude Code and Codex build
+sessions as they happen. Work done outside the
+platform is synced in afterwards: conversations in chat applications such as
+Claude, Grok and ChatGPT, added as exports. A source captures nothing until the
+owner approves it. So a wide range of the owner's work ends up in one record
+the owner controls. The
+partners search it by meaning as well as by exact words, get back cited
+passages, and draw on it when they reason. MC searches its own copy, which
+leaves out career records and CoS conversations.
 
-**Sign-off.** A partner reads, keeps its own notes, and at my request saves to
-my private repository or files an initiative in the Planning Studio, where
-initiatives are kept, all under standing rules I set. Certain actions need my
-sign-off each time: posting to the issue tracker, starting delegated work, a
+**Sign-off.** A partner reads, keeps its own notes, and on request saves to
+the private repository or files an initiative in the Planning Studio, where
+initiatives are kept, all under standing rules the owner sets. Certain actions
+need a sign-off each time: posting to the issue tracker, starting delegated work, a
 change to access. For those the platform shows the exact text with a one-time
-code, and the action goes through only when I reply with that code. A receipt
-is kept. Nothing is deployed without my approval; I act as change control lead.
+code, and the action goes through only when the owner replies with that code. A receipt
+is kept. Nothing is deployed without the owner's approval, as change control
+lead.
 
-**Delegated work.** When I sign off a job, a job runner on my workstation takes
+**Delegated work.** When a job is signed off, a job runner on the workstation takes
 it, works in a fresh copy of the repository and reports back; a draft pull
 request can follow for build work. Claude Code takes research and build jobs; Codex takes research.
 
@@ -125,27 +169,13 @@ has the figures and the detail behind each of these.
 
 ![A sign-off in Master Craftsman's chat page](docs/figures/release-1.2/signoff-example.png)
 
-```mermaid
-flowchart LR
-    O([I type]) --> M{{Master Craftsman<br/>drafts 'post X'}}
-    M --> P[platform shows card<br/>exact text + code]
-    P --> O2([I reply<br/>'yes CODE'])
-    O2 -.-> Q[platform checks<br/>the code exactly]
-    Q --> G[outside system]
-    G --> R[(receipt)]
-    class M ai
-    class R store
-    classDef ai fill:#eef3ff,stroke:#4a6fd1
-    classDef store fill:#f4f4f4,stroke:#777
-```
-
 - **MC (AI)** understands, answers and drafts. It cannot post to an outside
   system itself.
 - **The platform (mini-moi's code, no AI)** turns the draft into a card with the
-  exact text and a one-time code. It checks my own reply exactly, then acts and
+  exact text and a one-time code. It checks the owner's reply exactly, then acts and
   keeps a receipt.
 - **The rule:** an action that needs a sign-off goes through only when the
-  platform sees my own message with the right code. The receipt, not MC's
+  platform sees the owner's own message with the right code. The receipt, not MC's
   words, is the confirmation.
 
 ---
@@ -162,187 +192,56 @@ meetings.
 Built and not yet accepted: Master Craftsman reading a meeting file, a sign-off
 made inside a meeting, and voice with the partners on a phone.
 
-Known limits: restores from the backups have not been drilled, apart from the
-Vault's drill, which is run by hand; everything runs on one host with one
-operator; and the two language domains are still separate implementations.
+Known limits: it has one active user, the owner, and has not been used at the
+scale of a business; restores from the backups have not been drilled, apart
+from the Vault's drill, which is run by hand; production runs on one host with
+one operator; and the two language domains are still separate implementations.
 [OPERATIONS.md](OPERATIONS.md) keeps the full list.
 
 Saved context is a design choice, not a result. Parts of the loop work today:
 Curator's article selection, German's reviewed conversation memory, saved
 vocabulary and corrected writing, and the partners retrieving earlier decisions
 from the Vault. Whether the partners use that record well over months is
-something I still have to judge, and neither has finished its evaluation.
+still to be judged, and neither has finished its evaluation.
 
-Next is a **shared notebook**: one informal place where the two partners and I
-keep ideas before any of them becomes official. After that the roadmap gives the
-partners more capability, hardens operations and releases, and then returns to
-Curator and the language domains.
+What is in flight and what comes next are in the solution approach above, and
+in full in [ROADMAP.md](ROADMAP.md).
 
 ---
 
-## Design approach
+## Models are replaceable
 
-These are the choices I would make the same way in a business, and the reason
-the platform is built the way it is.
-[ARCHITECTURE.md](ARCHITECTURE.md#design-principles) has the full statement of
-each.
+![Model-independent partners: the partner stays the same, the model is a route](docs/figures/release-1.2/T2-model-independence.png)
 
-**Operate it, not only build it.** Production is one AWS host behind a tunnel,
-with a second, smaller host for Dev and my workstation for Vault capture and
-delegated work. Releases go through a pipeline that deploys only what changed
-and can roll back. A watchdog judges jobs and services by their last result and
-reports to me; it repairs nothing itself. Backups are daily, with a copy off the host;
-accounts, the partners' stores and the databases are encrypted.
-
-**Keep memory outside the model.** Context lives in files and stores the
-platform owns. Files come first; a database is added when volume or behavior
-requires it.
-
-**Use different models for different work.** A caller asks for a task, and a
-route catalogue says which model serves it, so a change of model is one reviewed
-line. The partners' metered calls go through one gateway, each caller on its
-own capped key, with a receipt per call. By design, subscription plans are used
-first where they fit, and a switch to a metered route is said in the answer. Voice
-connects directly to the provider I choose. Curator and the language domains
-still call their providers directly; moving them onto the gateway is follow-up
-work. The first version ran entirely on a local model. Production uses cloud
-models today, and running on a self-hosted model again is on the roadmap.
-
-**Agents act within limits, and I own the result.** Each partner works through
-the tools the platform gives it, under rules I set, with my sign-off for the
-actions that matter most. Neither partner can grant authority to the other.
-
-**Specification, build, independent review, my go.** Claude Code, Codex and
-Grok contribute planning, design alternatives, implementation, testing and
-review. A reviewer other than the author looks at every substantial change. I
-define the intent, decide what goes to production, and remain responsible for
-it.
+A partner's role, history, permissions and tools belong to mini-moi, not to a
+model. A caller asks for a task and a route catalogue says which model serves
+it, so a change of model is one reviewed line. The partners' metered calls go
+through one gateway, each caller on its own capped key, with a receipt per
+call. New tools are adopted as needed, and the platform's routing, policy and
+memory stay its own. Curator and the language domains still call their
+providers directly; moving them onto the gateway is follow-up work.
+[ARCHITECTURE.md](ARCHITECTURE.md#design-principles) has the design principles
+in full.
 
 ---
 
 ## Two product loops
 
-Curator and the language domains show the idea most clearly. One
-turns daily reading into a continuing research practice. The other turns an
-unscripted conversation into material for the next session.
+Curator and the language domains show the aim most clearly: use feeds a record,
+and the record shapes the next round.
 
-```mermaid
-flowchart LR
-    A[sources] --> B{{analysis}} --> D[output] --> E([my responses])
-    C[(learned profile)] --> B
-    E --> C
-    S[serendipity +<br/>counterpoint] --> D
-    class B ai
-    class C store
-    class S wide
-    classDef ai fill:#eef3ff,stroke:#4a6fd1
-    classDef store fill:#f4f4f4,stroke:#777
-    classDef wide fill:#fff4e5,stroke:#c98a2b
-```
+![Curator: the daily loop and going deeper](docs/figures/release-1.2/R1-curator-loop.png)
 
-Every figure uses one key: hexagons are model calls, cylinders are stored data,
-and orange marks deliberate variety, the rule that keeps a learned profile from
-becoming a closed loop.
+Curator turns daily reading into a continuing research practice. Reactions
+shape the next selection, and a reserve of deliberate variety keeps the learned
+profile from becoming a closed loop. The research loop is less mature than
+article selection.
 
-### Curator: from reading to research
+![Language practice: conversation, reading and writing, and review feed one memory](docs/figures/release-1.2/R2-language-loop.png)
 
-A selected article can remain a quick read, contribute feedback to later
-selection, or become the starting point for a longer investigation.
-
-**The daily loop**
-
-```mermaid
-flowchart LR
-    A[RSS · web · X<br/>more than 1,000 a day] --> B[trust + quality<br/>filters] --> C{{AI ranking vs<br/>learned profile}}
-    C --> S[selection<br/>serendipity reserve<br/>source diversity] --> D[daily briefing<br/>20 articles]
-    D --> E([my responses<br/>react · save · comment])
-    E --> F{{AI extracts<br/>preferences}} --> G[(preference memory)] --> C
-    class C,F ai
-    class G store
-    class S wide
-    classDef ai fill:#eef3ff,stroke:#4a6fd1
-    classDef store fill:#f4f4f4,stroke:#777
-    classDef wide fill:#fff4e5,stroke:#c98a2b
-```
-
-**Going deeper**
-
-```mermaid
-flowchart LR
-    D[briefing article] --> I{{investigate<br/>summary + counterpoint}}
-    I --> DD{{deeper dive<br/>synthesis + challenger<br/>+ bibliography}}
-    DD --> R[(thinking record<br/>and evidence)]
-    R --> E([my responses<br/>notes · leaning · next question])
-    E --> I
-    O{{AI observations, off cycle<br/>blind spots · lateral links}} --> E
-    class I,DD,O ai
-    class R store
-    class O wide
-    classDef ai fill:#eef3ff,stroke:#4a6fd1
-    classDef store fill:#f4f4f4,stroke:#777
-    classDef wide fill:#fff4e5,stroke:#c98a2b
-```
-
-Feedback works at two timescales. Likes, dislikes, saves and comments shape
-later article scoring. Research threads, deeper dives and recorded leanings
-keep how an issue develops across sources and sessions. The second loop is less
-mature than article selection, and the Architecture says where its limits are.
-
-### Language practice: conversation and return
-
-German began with an upcoming trip to Vienna and no chance to speak before
-going. The domain answers three practical gaps. First, I need the experience of
-getting stuck and recovering in a real exchange. Second, I want to read
-engaging, current material without the effort becoming a burden; hints,
-translation, audio and shorter excerpts keep me moving. Third, I want reasons to
-write about something I find interesting, with correction and an explanation of
-my mistakes. Conversation, reading and writing are three answers to those needs,
-not three separate exercises.
-
-The persona opens the exchange. The conversation is free-form, and getting
-stuck becomes material for later practice, not a reason to fall back on a
-scripted lesson.
-
-```mermaid
-flowchart TB
-    subgraph C3 [3 · Review and drilling]
-        direction TB
-        L[word library] --> X[drills + review] --> K[Anki cards]
-    end
-    subgraph C2 [2 · Reading and writing]
-        direction TB
-        R[real local sources<br/>Brazil · Rio de Janeiro]
-        C[four fixed categories<br/>day-to-day · culture and arts<br/>news · local Rio]
-        F[content rotates<br/>to stay fresh]
-        V[brief view<br/>write · paint to translate<br/>add to library]
-        T{{AI feedback<br/>correction · translation}}
-        R --> C --> F --> V --> T
-    end
-    subgraph C1 [1 · Conversation]
-        direction TB
-        P[personas I write<br/>service · Maria<br/>social · Lucas<br/>travel · Carlos<br/>+ more…]
-        S[assemble today's scene<br/>persona + scenario<br/>+ memory of past sessions<br/>+ tutor's next focus]
-        B{{live voice<br/>conversation}}
-        D{{AI tutor review}}
-        P --> S --> B --> D
-    end
-    D --> E[(progress + persona memory)]
-    T --> E
-    K --> E
-    class B,D,T ai
-    class E store
-    class F wide
-    classDef ai fill:#eef3ff,stroke:#4a6fd1
-    classDef store fill:#f4f4f4,stroke:#777
-    classDef wide fill:#fff4e5,stroke:#c98a2b
-```
-
-The figure uses Portuguese as the example. German works the same way, with
-Vienna as its local scene.
-
-German came first and is further along behind the interface. The two domains
-are to merge by way of a third language, new to the whole family: the language
-and content should change, and the solution should not.
+The language domains turn an unscripted conversation into material for the next
+session. The figure holds for both languages. The next step is for the partners
+to work in the language domains on the user's behalf.
 
 ---
 
@@ -355,7 +254,7 @@ opens at full size.
 | Curator | Mein Deutsch | Meu Português |
 |---|---|---|
 | [![Curator landing page with Daily, Scans and Dives, Leanings, and Archive](docs/screenshots/2026-07-21/curator-landing.jpg)](docs/screenshots/2026-07-21/curator-landing.jpg) | [![Mein Deutsch landing page with a Vienna photograph and language-practice entry points](docs/screenshots/2026-07-21/german-landing.jpg)](docs/screenshots/2026-07-21/german-landing.jpg) | [![Meu Português landing page with a Rio photograph and language-practice entry points](docs/screenshots/2026-07-21/portuguese-landing.jpg)](docs/screenshots/2026-07-21/portuguese-landing.jpg) |
-| Daily reading, research, working views and the long-term archive. | German conversation, reading, writing and vocabulary, set in Vienna. | Family Portuguese practice with separate learning records and voice throughout. |
+| Daily reading, research, working views and the long-term archive. | German conversation, reading, writing and vocabulary, set in Vienna. | Portuguese practice for several learners, with separate learning records and voice throughout. |
 
 ### Curator: daily reading becomes research
 
@@ -385,8 +284,8 @@ opens at full size.
   questions.
 - [OPERATIONS.md](OPERATIONS.md): hosts and services, releases and rollback,
   monitoring, backups and recovery, and the known limits.
-- [ROADMAP.md](ROADMAP.md): the twelve initiatives in priority order, the paths
-  not taken, and the 2026 release record.
+- [ROADMAP.md](ROADMAP.md): where mini-moi is going, what is in flight, what is
+  next and what is planned, the paths not taken, and the 2026 release record.
 - [prototype-lab/projects/project-iot-connect/](prototype-lab/projects/project-iot-connect/):
   the IoT Connect prototype, a layered API application on PostgreSQL with its
   own tests, container and release.
@@ -395,6 +294,8 @@ opens at full size.
 
 Personal records, conversations and credentials are kept outside this
 repository.
+
+The name is a play on "mini-me". The "moi" is a nod to language learning.
 
 ---
 

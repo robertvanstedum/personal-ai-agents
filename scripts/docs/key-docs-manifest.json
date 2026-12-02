@@ -1,28 +1,28 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T03:33:18.252428+00:00",
+  "generated_at": "2026-12-02T22:01:21.802150+00:00",
   "publisher": "python3 scripts/docs/publish_key_docs.py",
   "documents": [
     {
       "source": "README.md",
       "pdf": "README.pdf",
-      "source_sha256": "e4b7cb52199bc3cd4228e0183719b8c69f7fd6f1e98fb9b2ac62df6f253ba506",
+      "source_sha256": "157b71b6724c5ca5297b032a8ab56bfbc3d3c84ed4f0d095f108d783233bfb74",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "a3317bb01722659f947fa42c7c9a04e6e29e248203511a1aedd311e55981e3c4",
-      "mermaid_diagrams": 5,
+      "pdf_sha256": "af2c9463e7252e12ff87f4b9ea46309cd68ff4b712687a2e361baba8902b08ea",
+      "mermaid_diagrams": 0,
       "pages": 10,
-      "extractable_text_characters": 17432,
+      "extractable_text_characters": 16947,
       "title": "mini-moi"
     },
     {
       "source": "ARCHITECTURE.md",
       "pdf": "ARCHITECTURE.pdf",
-      "source_sha256": "4caee62b967dd4bcfd7959a779693afd3d2dfbe91003d1cf4782e6f8c63ea460",
+      "source_sha256": "1a89ba491859bb651fc7cb4517027ab1314f4351027167ee71f6b179923bd6cb",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "fa1b8d4e2c636686b0e1e99c642e8858e92deea1e53a5c15f0d82f48861b88f6",
+      "pdf_sha256": "c7e2555cd8733eeb2db1d4afd8e40faed678d694c100a4cbff5d39ef8ab0f567",
       "mermaid_diagrams": 0,
       "pages": 21,
-      "extractable_text_characters": 53669,
+      "extractable_text_characters": 54402,
       "title": "mini-moi Architecture"
     },
     {
@@ -39,12 +39,12 @@
     {
       "source": "ROADMAP.md",
       "pdf": "ROADMAP.pdf",
-      "source_sha256": "d99a347fc2eb8838167de434befdc8d3a2755b4dd9e380cfb66f6c5d5794bcb7",
+      "source_sha256": "65d7d6d4400cc2fd40903ce118aec03be001a2fc4a7480ccaf013e4cd814e0a6",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "4d71120df217cb2cd6129b0c6e1ff282d29e900e22af0ac969ccaaafdef6aa92",
+      "pdf_sha256": "3f63842d198bb2ededada70223aaf5766e4b4a8c76491c155124ae64d9947981",
       "mermaid_diagrams": 0,
-      "pages": 6,
-      "extractable_text_characters": 11812,
+      "pages": 9,
+      "extractable_text_characters": 18745,
       "title": "mini-moi Roadmap"
     }
   ]

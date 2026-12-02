@@ -57,8 +57,9 @@ system to improve at a job needs the same parts: input, analysis, a profile
 that is updated, output fitted to the user, feedback, and a saved record that
 later work can use. It also has to settle the same questions: where context is
 kept, what an agent may change, who signs off, and how a release is made and
-recovered. The implementation here is personal, and it has been run for one
-owner and a few family users, not at the scale of a business. The concepts are
+recovered. The implementation here is personal, and it has one active user,
+the owner, with other users supported in the learning domains; it has not been
+run at the scale of a business. The concepts are
 meant to transfer; the scale has not been tested.
 
 The platform began in 2025 as a proof of concept: a small Python and LLM system,
@@ -233,8 +234,10 @@ runs. On a sequence, time runs downward.
   the other's. A request between them carries only what is put in the request.
 - **Scoped memory.** Memory access is scoped as well: MC's Vault index leaves out career records and CoS conversations.
 
-Guildhall is the meeting room inside Guild; Records keeps its meetings. The owner,
-CoS and MC are its core team and are always there. Others can be added: people,
+Guildhall is the meeting room inside Guild; Records keeps its meetings. It is new
+in Release 1.2: a standing room, the kind a business team keeps in its chat tool.
+The owner, CoS and MC are its core team and are always there, so any of the
+three can step in to talk at any time. Others can be added: people,
 and external agent partners such as Claude Code and Codex, which join from a
 workstation through a connector, each approved by the owner and posting under its
 own identity. A meeting message can be handed to an external agent as a work
@@ -437,7 +440,10 @@ learned from.
 - **The model gateway has two layers.** The first is the platform's own
   routing: a catalogue of routes, from which one is chosen per turn, by model
   and by billing. The second is metering, which runs on LiteLLM: it holds the
-  provider keys, enforces capped keys and writes receipts.
+  provider keys, enforces capped keys and writes receipts. The split is
+  deliberate: an open-source component does the metering, and the decision of
+  which route to use stays in the platform's own code. New tools are adopted
+  as needed, and the platform's routing, policy and memory stay its own. The agent runtime follows the same rule.
 - **Plan first, then metered.** A plan route uses a signed-in subscription and
   goes from the routing layer to the provider. If the plan reaches its limit,
   the turn switches once to the matching metered route, through LiteLLM under a
@@ -462,6 +468,10 @@ conversations with coding agents, and it would otherwise be lost when a session
 ends. The Vault reads Claude Code and Codex sessions as they happen, takes
 exports from Grok and from chat applications through an inbox, and adds the
 partners' own conversations. It keeps all of it searchable.
+Put plainly: all the work done on the platform is stored in the Vault, and work the
+owner does outside the platform is synced in afterwards. A wide range of the
+owner's work ends up in one record that the platform keeps, whichever model or
+tool it was done with.
 The finished code shows what was built. The Vault keeps the rest: the directions
 considered and not pursued, the ideas deferred for later, the mistakes and how
 they were corrected, and the cases where an agent went past its bounds and was
