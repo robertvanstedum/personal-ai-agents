@@ -198,7 +198,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
     assert "Chief of Staff" in html
     assert "cos-confer-private.png" not in html
     assert "cos-confer-mobile.webp" in html
-    assert "01-cos-landing-desktop.webp" in html
+    assert "r12-cos-01-chat-goal-task.webp" in html
     assert "/app/cos" not in html
     assert "<form" not in html
     soup = BeautifulSoup(html, "html.parser")
@@ -229,7 +229,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         img.get("src")
         for img in soup.select('.tour-shot img[src^="/static/tour/"]')
     ]
-    assert len(images) == 61
+    assert len(images) == 50
     assert "/static/tour/curator-research-tools.jpg" not in images
     assert all(
         (static_root / src.split("?", 1)[0].removeprefix("/static/")).is_file()
@@ -243,8 +243,8 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         "curator": "/static/tour/01-curator-landing-desktop.webp?v=20260802-curatordesktop1",
         "german": "/static/tour/01-german-landing-desktop.webp?v=20260804-germandesktop1",
         "portuguese": "/static/tour/01-portuguese-landing-desktop.webp?v=20260804-portuguesedesktop1",
-        "guild": "/static/tour/guild-main-desktop.jpg?v=20261014-g8-review1",
-        "cos": "/static/tour/01-cos-landing-desktop.webp?v=20260804-cosdesktop1",
+        "guild": "/static/tour/r12-guild-01-opening.webp?v=20261202-r12",
+        "cos": "/static/tour/r12-cos-01-chat-goal-task.webp?v=20261202-r12",
     }
     for section_id, expected_src in expected_first_images.items():
         section = soup.select_one(f"section#{section_id}")
@@ -370,23 +370,16 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
     assert [
         img.get("src") for img in soup.select("section#guild .tour-shot img")
     ] == [
-        f"/static/tour/{name}?v={'20261014-g8-review1' if name == 'guild-main-desktop.jpg' else '20260805-guildrefresh1'}"
+        f"/static/tour/{name}?v=20261202-r12"
         for name in (
-            "guild-main-desktop.jpg",
-            "02-guild-build-queue-desktop.webp",
-            "03-guild-specification-desktop.webp",
-            "04-guild-spec-evaluation-desktop.webp",
-            "05-guild-build-log-desktop.webp",
-            "06-guild-issues-desktop.webp",
-            "07-guild-issue-context-desktop.webp",
-            "08-guild-issue-acceptance-desktop.webp",
-            "09-guild-roadmap-desktop.webp",
-            "10-guild-transition-desktop.webp",
-            "11-guild-operate-desktop.webp",
-            "12-guild-improve-desktop.webp",
+            "r12-guild-01-opening.webp",
+            "r12-guild-02-mc-chat.webp",
+            "r12-guild-03-signoff.webp",
+            "r12-guild-04-guildhall-meeting.webp",
+            "r12-guild-05-meeting-list.webp",
         )
     ]
-    assert len(soup.select("section#cos .tour-shot")) == 6
+    assert len(soup.select("section#cos .tour-shot")) == 2
     expected_mobile_hrefs = {
         "portuguese": [
             "/static/tour/portuguese-mobile-landing.webp?v=20260730-trim2",
@@ -447,12 +440,8 @@ def test_owner_tour_uses_same_privacy_safe_cos_slides(client):
         img.get("src") for img in section.select(".tour-shot img")
     ]
     assert desktop_images == [
-        "/static/tour/01-cos-landing-desktop.webp?v=20260804-cosdesktop1",
-        "/static/tour/cos-confer.png?v=20260805-cosrestore1",
-        "/static/tour/03-cos-confirm-decision-desktop.webp?v=20260804-cosdesktop1",
-        "/static/tour/04-cos-record-desktop.webp?v=20260804-cosdesktop1",
-        "/static/tour/05-cos-track-desktop.webp?v=20260804-cosdesktop1",
-        "/static/tour/06-cos-store-desktop.webp?v=20260804-cosdesktop1",
+        "/static/tour/r12-cos-01-chat-goal-task.webp?v=20261202-r12",
+        "/static/tour/r12-guild-04-guildhall-meeting.webp?v=20261202-r12",
     ]
     mobile_images = [
         link.get("href")
@@ -710,7 +699,7 @@ def test_anonymous_guild_refresh_stays_static_and_private_routes_stay_locked(cli
     guild = tour.select_one("section#guild")
     assert len(guild.select(".tour-mobile-shot-link")) == 6
     assert "two partners" not in guild.get_text(" ", strip=True)
-    for filename in ("guild-main-desktop.jpg", "guild-catalog-desktop.jpg", "guild-main-mobile.jpg"):
+    for filename in ("guild-catalog-desktop.jpg", "guild-main-mobile.jpg"):
         response = client.get("/static/tour/" + filename)
         assert response.status_code == 200
         assert response.mimetype == "image/jpeg"

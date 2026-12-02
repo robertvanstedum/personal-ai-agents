@@ -1314,7 +1314,6 @@
    "class": "stays",
    "reason": "site_page",
    "used_by": [
-    "minimoi_portal/templates/tour.html",
     "minimoi_portal/workspaces.py"
    ]
   },
@@ -1411,14 +1410,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/02-guild-build-queue-desktop.webp": {
-   "bytes": 118214,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/02-guild-landing-partners-mobile.webp": {
    "bytes": 158642,
    "class": "unused",
@@ -1427,14 +1418,6 @@
   },
   "minimoi_portal/static/tour/02-portuguese-reading-list-desktop.webp": {
    "bytes": 407756,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/03-cos-confirm-decision-desktop.webp": {
-   "bytes": 119670,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1473,24 +1456,8 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/03-guild-specification-desktop.webp": {
-   "bytes": 269012,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/03-portuguese-title-translation-desktop.webp": {
    "bytes": 483352,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/04-cos-record-desktop.webp": {
-   "bytes": 604090,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1521,14 +1488,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/04-guild-spec-evaluation-desktop.webp": {
-   "bytes": 212574,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/04-guild-spec-mobile.webp": {
    "bytes": 216624,
    "class": "stays",
@@ -1539,14 +1498,6 @@
   },
   "minimoi_portal/static/tour/04-portuguese-original-source-desktop.webp": {
    "bytes": 308864,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/05-cos-track-desktop.webp": {
-   "bytes": 703004,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1577,14 +1528,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/05-guild-build-log-desktop.webp": {
-   "bytes": 193502,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/05-guild-roadmap-mobile.webp": {
    "bytes": 260476,
    "class": "stays",
@@ -1595,14 +1538,6 @@
   },
   "minimoi_portal/static/tour/05-portuguese-article-translation-desktop.webp": {
    "bytes": 167208,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/06-cos-store-desktop.webp": {
-   "bytes": 218226,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1635,14 +1570,6 @@
   },
   "minimoi_portal/static/tour/06-guild-github-issues-mobile.webp": {
    "bytes": 175294,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/06-guild-issues-desktop.webp": {
-   "bytes": 263772,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1701,14 +1628,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/07-guild-issue-context-desktop.webp": {
-   "bytes": 304950,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/07-portuguese-vocabulary-desktop.webp": {
    "bytes": 232826,
    "class": "stays",
@@ -1735,14 +1654,6 @@
   },
   "minimoi_portal/static/tour/08-german-vocabulary-desktop.webp": {
    "bytes": 506226,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/08-guild-issue-acceptance-desktop.webp": {
-   "bytes": 216848,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1793,14 +1704,6 @@
    "reason": "no_reference",
    "used_by": []
   },
-  "minimoi_portal/static/tour/09-guild-roadmap-desktop.webp": {
-   "bytes": 327074,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/09-portuguese-conversation-transcript-desktop.webp": {
    "bytes": 434476,
    "class": "stays",
@@ -1827,14 +1730,6 @@
   },
   "minimoi_portal/static/tour/10-german-conversation-prepare-desktop.webp": {
    "bytes": 296740,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/10-guild-transition-desktop.webp": {
-   "bytes": 127544,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -1873,14 +1768,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/11-guild-operate-desktop.webp": {
-   "bytes": 66912,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/11-portuguese-writing-desktop.webp": {
    "bytes": 251626,
    "class": "stays",
@@ -1907,14 +1794,6 @@
   },
   "minimoi_portal/static/tour/12-german-speaking-feedback-desktop.webp": {
    "bytes": 292694,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/12-guild-improve-desktop.webp": {
-   "bytes": 41744,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
@@ -2022,14 +1901,6 @@
    "class": "unused",
    "reason": "no_reference",
    "used_by": []
-  },
-  "minimoi_portal/static/tour/cos-confer.png": {
-   "bytes": 1999022,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
   },
   "minimoi_portal/static/tour/cos-landing.jpg": {
    "bytes": 194719,
@@ -2401,14 +2272,6 @@
    "reason": "no_reference",
    "used_by": []
   },
-  "minimoi_portal/static/tour/guild-main-desktop.jpg": {
-   "bytes": 85286,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
   "minimoi_portal/static/tour/guild-main-mobile.jpg": {
    "bytes": 108979,
    "class": "stays",
@@ -2565,6 +2428,54 @@
   },
   "minimoi_portal/static/tour/portuguese-voice-transcript.webp": {
    "bytes": 137324,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-cos-01-chat-goal-task.webp": {
+   "bytes": 140374,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-guild-01-opening.webp": {
+   "bytes": 145410,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-guild-02-mc-chat.webp": {
+   "bytes": 171024,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-guild-03-signoff.webp": {
+   "bytes": 34204,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-guild-04-guildhall-meeting.webp": {
+   "bytes": 130022,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/templates/tour.html"
+   ]
+  },
+  "minimoi_portal/static/tour/r12-guild-05-meeting-list.webp": {
+   "bytes": 160902,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
