@@ -77,6 +77,42 @@ def test_both_create_and_update_authoritative_repo(setup,seat):
     assert not (Path(svc.root)/'professional-initiatives').exists() if hasattr(svc,'root') else True
 
 
+@pytest.mark.parametrize('seat', ['cos','mc'])
+def test_create_records_owner_requested_metadata_and_seat_steward(setup, seat):
+    """Issue 762: the tool schema offers metadata on create; the service refused it."""
+    _,_,call,remote,_=setup
+    r=call(seat,'create',{'title':'Operations','content':'# Ops','source_event_id':'SE-owner-'+seat})
+    assert r.status_code==200,r.json
+    plain=json.loads(git(remote,'show','main:initiatives/'+r.json['initiative_id']+'-operations/initiative.json'))
+    assert plain['steward']==seat and plain['status']=='captured' and plain['release_target'] is None
+    r=call(seat,'create',{'title':'Operations two','content':'# Ops','steward':'Master Craftsman','status':'registered',
+                          'release_target':'Post-1.2','next_gate':'owner reviews the spec',
+                          'source_event_id':'SE-owner-'+seat})
+    assert r.status_code==200,r.json
+    assert r.json['metadata_fields_changed']==['next_gate','release_target','status','steward']
+    meta=json.loads(git(remote,'show','main:initiatives/'+r.json['initiative_id']+'-operations-two/initiative.json'))
+    assert (meta['steward'],meta['status'],meta['release_target'],meta['next_gate'])==(
+        'Master Craftsman','registered','Post-1.2','owner reviews the spec')
+    assert meta['title']=='Operations two' and meta['origin']['filed_by']==seat and meta['decision_owner']=='Robert'
+    assert meta['implementation_authority']=='none' and meta['roadmap_authority']=='none'
+
+
+@pytest.mark.parametrize('args,code', [
+    ({'title':'No content'}, 'planning_arguments_missing'),
+    ({'content':'No title'}, 'planning_arguments_missing'),
+    ({'title':'T','content':'C','initiative_id':'INIT-2026-0001'}, 'planning_arguments_unexpected'),
+    ({'title':'T','content':'C','document':'NOW.md'}, 'planning_arguments_unexpected'),
+    ({'title':'T','content':'C','origin':{'filed_by':'robert'}}, 'planning_arguments_unexpected'),
+    ({'title':'T','content':'C','runtime_grants':['execute']}, 'planning_arguments_unexpected'),
+    ({'title':'T','content':'C','status':{'invalid':True}}, 'planning_text_invalid'),
+])
+def test_create_refusals_name_what_was_wrong_and_write_nothing(setup, args, code):
+    _,_,call,remote,_=setup
+    r=call('mc','create',{**args,'source_event_id':'SE-owner-mc'})
+    assert r.status_code==422 and r.json['error']==code, r.json
+    assert git(remote,'rev-list','--count','main')=='1'
+
+
 def test_retry_single_effect_and_stale_conflict(setup):
     repo,svc,call,remote,_=setup
     args={'title':'New','content':'body','source_event_id':'SE-owner-cos'}

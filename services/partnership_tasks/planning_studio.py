@@ -278,12 +278,19 @@ class Repository:
     def _write(self, action, args, *, operation_id, source, seat, validate):
         if action not in ('create', 'update') or not isinstance(args, dict):
             raise Refused('planning_arguments_invalid')
-        required = {'title', 'content'} if action == 'create' else {'initiative_id', 'expected_revision'}
-        allowed = required if action == 'create' else required | {'document', 'content'} | set(METADATA_FIELDS)
-        if not required <= set(args) or set(args) - allowed or not re.fullmatch(r'[0-9a-f]{64}', operation_id):
+        create = action == 'create'
+        required = {'title', 'content'} if create else {'initiative_id', 'expected_revision'}
+        # A new initiative may be filed with the same owner-requested metadata an update may set (issue 762):
+        # the tool's one schema offers these fields for both actions.
+        allowed = required | set(METADATA_FIELDS) | (set() if create else {'document', 'content'})
+        if not re.fullmatch(r'[0-9a-f]{64}', operation_id):
             raise Refused('planning_arguments_invalid')
+        if not required <= set(args):
+            raise Refused('planning_arguments_missing')       # create: title and content; update: id and revision
+        if set(args) - allowed:
+            raise Refused('planning_arguments_unexpected')    # e.g. initiative_id or document on a create
         changes = {k: _text(args[k], limit).strip() for k, limit in METADATA_FIELDS.items()
-                   if k in args} if action == 'update' else {}
+                   if k in args and not (create and k == 'title')}
         if action == 'update' and 'content' not in args and not changes:
             raise Refused('planning_nothing_to_update')
         content = _text(args['content'], MAX_CONTENT) if 'content' in args else None
@@ -313,9 +320,9 @@ class Repository:
                     meta = {'schema_version': '0.1', 'initiative_id': iid, 'slug': slug, 'title': title,
                             'created_at': stamp, 'updated_at': stamp, 'status': 'captured',
                             'origin': {'type': 'conversation', 'source': source, 'filed_by': seat},
-                            'steward': 'cos', 'decision_owner': 'Robert', 'domains': ['planning_studio'],
+                            'steward': seat, 'decision_owner': 'Robert', 'domains': ['planning_studio'],
                             'roadmap_authority': 'none', 'implementation_authority': 'none',
-                            'release_target': None, 'next_gate': 'owner_review'}
+                            'release_target': None, 'next_gate': 'owner_review', **changes}
                 else:
                     iid = args['initiative_id']
                     if not isinstance(iid, str) or not ID.fullmatch(iid) or iid not in catalog:
