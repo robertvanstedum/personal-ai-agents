@@ -174,6 +174,30 @@ class Store:
 
         return self._update(conversation, action_id, change)
 
+    def release(self, conversation: str, action_id: str) -> dict | None:
+        """An approval that did not send. Pending again, so it can be approved later."""
+
+        def change(row):
+            if row.get("state") == "approved" and not row.get("receipt"):
+                row["state"] = "pending"
+
+        return self._update(conversation, action_id, change)
+
+    def mark_owner_line(self, conversation: str) -> None:
+        """The owner posted an ordinary line in this chat. A bare yes after this is not the action."""
+        with self._lock():
+            doc = self._load(conversation)
+            doc["owner_at"] = _now()
+            self._write(conversation, doc)
+
+    def is_latest(self, conversation: str, action: dict) -> bool:
+        """True when no ordinary owner line was posted at or after this action was saved."""
+        with self._lock():
+            owner_at = self._load(conversation).get("owner_at")
+        if not owner_at:
+            return True
+        return (action.get("created") or "") > owner_at
+
     def drop(self, conversation: str, action_id: str) -> dict | None:
         def change(row):
             if row.get("state") == "pending":

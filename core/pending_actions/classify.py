@@ -1,8 +1,9 @@
-"""Whether an utterance is changing work, judged on the parsed subject.
+"""Whether an utterance is a message to an agent, judged on the parsed subject.
 
-A message to Claude Code, Codex, or Grok is his sentence: empty subjects are refused,
-and a sentence with a verb is saved as that message. A ticket, a specification, or a
-document is a draft. Ordinary talk is neither.
+The verb and the agent may sit anywhere after "could you", "can you", "please",
+or "I want you to". A short subject is empty. A longer one is saved and shown.
+A ticket, a specification, or any other change is not decided here: that line
+keeps the spoken yes the direct path already uses.
 """
 from __future__ import annotations
 
@@ -13,17 +14,16 @@ VERBS = (
     "tell", "ask", "message", "contact", "notify", "ping",
 )
 _AGENT = r"(?:claude\s+code|claude|codex|grok)"
+_POLITE = re.compile(r"^(?:(?:please|could you|can you|i want you to)\s+)+", re.I)
 _ADDRESS = re.compile(
-    rf"^(?:please\s+)?(?P<verb>{'|'.join(VERBS)})\s+(?P<who>{_AGENT})\b[,:]?\s*(?P<body>.*)$",
-    re.I,
-)
-_DRAFT = re.compile(
-    r"\b(?:open|make|write|draft|create|file)\b(?:\s+\S+){0,8}\s+(?:a|an|the\s+)?(?:ticket|spec|specification|document)\b",
+    rf"\b(?P<verb>{'|'.join(VERBS)})\s+(?P<who>{_AGENT})\b[,:]?\s*(?P<body>.*)$",
     re.I,
 )
 _LEAD = re.compile(r"^(?:of|about|to|for)\b[,:]?\s*", re.I)
-_ARTICLE = re.compile(r"^(?:a|an|the)\b", re.I)
+_ARTICLES = frozenset({"a", "an", "the"})
 _PRONOUNS = frozenset({"it", "that", "this", "them", "him", "her", "those", "these"})
+# After a leading article, this many words or fewer, and no verb, is empty.
+EMPTY_WORDS = 3
 # A claim of what to say. "stop" and "offers" are in here so the six test lines agree
 # with the rule: an article and a noun phrase, with no verb, is empty.
 _VERB_TOKENS = frozenset({
@@ -79,7 +79,11 @@ def _tokens(text: str) -> list[str]:
 
 
 def subject_empty(body: str) -> bool:
-    """No words, a lone pronoun, or an article and a noun phrase with no verb."""
+    """No words, a lone pronoun, or a short subject with no verb.
+
+    A verb, including a short imperative such as "stop", is saved. Otherwise the
+    words after one leading article are counted, and three or fewer is empty.
+    """
     subject = _LEAD.sub("", " ".join((body or "").split())).strip(" .!?")
     subject = _LEAD.sub("", subject).strip(" .!?")
     words = _tokens(subject)
@@ -87,23 +91,27 @@ def subject_empty(body: str) -> bool:
         return True
     if len(words) == 1 and words[0] in _PRONOUNS:
         return True
-    if _ARTICLE.match(subject) and not any(word in _VERB_TOKENS for word in words):
-        return True
-    return False
+    if any(word in _VERB_TOKENS for word in words):
+        return False
+    counted = words[1:] if words[0] in _ARTICLES else words
+    return len(counted) <= EMPTY_WORDS
 
 
 def classify(text: str) -> Reading | None:
-    """Changing work, or None when the line is ordinary talk."""
+    """A message to an agent, or None when this line is not one.
+
+    None includes ordinary talk, a ticket, a specification, and any other change.
+    Those keep the path they already have.
+    """
     line = " ".join((text or "").split())
     if not line:
         return None
-    addressed = _ADDRESS.match(line)
-    if addressed:
-        who = _NAMES[addressed.group("who").casefold()]
-        body = addressed.group("body").strip()
-        if subject_empty(body):
-            return Reading("empty", who, line)
-        return Reading("send", who, line)
-    if _DRAFT.search(line):
-        return Reading("draft", None, line)
-    return None
+    stripped = _POLITE.sub("", line).strip()
+    addressed = _ADDRESS.search(stripped)
+    if addressed is None:
+        return None
+    who = _NAMES[addressed.group("who").casefold()]
+    body = addressed.group("body").strip()
+    if subject_empty(body):
+        return Reading("empty", who, line)
+    return Reading("send", who, line)

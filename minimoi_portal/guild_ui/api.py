@@ -551,6 +551,15 @@ def notes_add():
         return _store_down(exc, NOTE_WORDS)
     if done.outcome == "idempotency_mismatch":
         return _mismatch()
+    if done.outcome == "kept" and not done.repeated and text != ATTACHMENT_ONLY:
+        # A later bare yes is not an approval of an older action. The page's flag is not consulted.
+        try:
+            from .pending_api import _store
+            pending = _store()
+            if pending is not None:
+                pending.mark_owner_line(conv["id"])
+        except Exception:
+            pass
     with_html([done.value] if done.value else None)
     from .conversations import public
     conv = _touch(conv, first_text=None if text == ATTACHMENT_ONLY else text) if not done.repeated else conv
@@ -839,10 +848,15 @@ def _owner_send_card_command(found):
     page = note.get("page") or (note.get("context") or {}).get("page")
     # #689: a voice call's line is not the owner's typed ask. An empty subject is refused. Anything else becomes a
     # send card he confirms, the same bar Chief of Staff's voice already keeps (nothing is sent on a paraphrase).
-    if page == "voice" and agent_ask.voice_ask_needs_words(text):
-        result = {"reply": agent_ask.VOICE_ASK_NEEDS_WORDS,
-                  "operation": {"type": "send_card", "state": "refused"}}
-        return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
+    if page == "voice":
+        # A voice-page ask does not also ask for a card id. A message the pending-action
+        # path recognised never reaches this turn. An empty subject is still refused.
+        # Anything else is an ordinary turn, under the spoken yes it already had.
+        if agent_ask.voice_ask_needs_words(text):
+            result = {"reply": agent_ask.VOICE_ASK_NEEDS_WORDS,
+                      "operation": {"type": "send_card", "state": "refused"}}
+            return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
+        return None
     store = Store(svc.root)
     parsed = parse_reply(text)
     if parsed:

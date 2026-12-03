@@ -1348,8 +1348,11 @@ function watchPending() {
 function pendingReply(text, input) {
   const cid = page?.conversation?.id;
   if (!cid || !PENDING_WORDS.test(text)) return false;
-  apiPost(`/conversations/${encodeURIComponent(cid)}/pending/reply`, { text, latest_is_action: pendingIsLast() }).then((res) => {
-    if (!res.ok || !res.body || res.body.handled === false) {
+  apiPost(`/conversations/${encodeURIComponent(cid)}/pending/reply`, { text }).then((res) => {
+    const body = res.body || {};
+    const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
+      && !(body.outcome === 'gone' && !body.action);
+    if (!taken) {
       sendNote(input, $('[data-mc-send]'));
       return;
     }

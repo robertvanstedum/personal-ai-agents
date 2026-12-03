@@ -503,10 +503,13 @@ function pendingReply(text) {
   const cid = window.cosHistory?.conversationId;
   if (!cid || attached.length || !PENDING_WORDS.test(text)) return false;
   fetch('/ui/pending/reply', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() },
-    body: JSON.stringify({ conversation_id: cid, text, latest_is_action: pendingIsLast() }) })
+    body: JSON.stringify({ conversation_id: cid, text }) })
     .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
     .then((res) => {
-      if (!res.ok || !res.data || res.data.handled === false) { deliverPendingFallback(text); return; }
+      const body = res.data || {};
+      const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
+        && !(body.outcome === 'gone' && !body.action);
+      if (!taken) { deliverPendingFallback(text); return; }
       sendInput.value = '';
       window.cosHistory.persistDraft();
       paintPending();

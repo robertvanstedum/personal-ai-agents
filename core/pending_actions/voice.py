@@ -16,7 +16,7 @@ def park(work, *, item, now, answer_s):
     if not work:
         return None, None, False
     outcome = work.get("outcome")
-    if outcome in ("empty", "private"):
+    if outcome in ("empty", "private", "not_here"):
         return {"decision": "chat", "line": work.get("spoken") or ""}, None, False
     action = work.get("action") or {}
     text = action.get("text") or ""

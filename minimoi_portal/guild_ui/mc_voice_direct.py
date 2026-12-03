@@ -467,7 +467,7 @@ class _MasterCraftsman(DirectVoiceAdapter):
         from core.pending_actions.host import keep_reply
         keep_reply(self._pending_store(), slot, answer, conversation=conversation)
 
-    def typed_turn(self, conv, principal, session_id, n, name, text, *, item, read_only=False):
+    def typed_turn(self, conv, principal, session_id, n, name, text, *, item, read_only=False, draft=False):
         from . import api
         from .mc.ledger_gate import Refusal
         # The owner's words kept as his note, as POST /notes keeps a typed one. Its id is MC's typed-turn request id, and
@@ -479,8 +479,8 @@ class _MasterCraftsman(DirectVoiceAdapter):
             # anything is sent (core.mc_tools.read_only); server-held, never from the request.
             from core.mc_tools import read_only as lookup
             lookup.mark(note_id)
-        from core.pending_actions.draft import drafting_now, mark_note
-        if drafting_now():
+        from core.pending_actions.draft import mark_note
+        if draft:
             mark_note(note_id)                         # a draft may propose; acting tools are refused at admission
         floor = api._conv_floor(conv)
         kept = floor.add_note(note_id, text, api._author(), page="voice")

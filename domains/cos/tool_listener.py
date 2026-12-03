@@ -217,11 +217,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if set(body) - {"tool", "target"} or type(body.get("tool")) is not str:
             return jsonify(error="tool_request_invalid"), 400
         ids = sealed()
-        from core.pending_actions.draft import REFUSAL as draft_refusal
-        from core.pending_actions.draft import refused as draft_refused
-        if draft_refused(body["tool"], None, run_id=ids["run_id"]):
-            _log.info("cos native %s refused: draft", body["tool"][:24])
-            return _answer("refused", "draft", draft_refusal)
+        # A draft mark does not stop this call. The plugin reports it and lets it run (Q1).
         try:
             bound = bindings.log_native(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
                                         tool=body["tool"] if body["tool"] in NATIVE_TOOLS else "other:" + body["tool"][:48],

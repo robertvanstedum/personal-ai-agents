@@ -442,7 +442,7 @@ class ChiefOfStaff(DirectVoiceAdapter):
         from core.pending_actions.host import keep_reply
         keep_reply(self._pending_store(), slot, answer, conversation=conversation)
 
-    def typed_turn(self, handle, principal, sid, n, name, text, *, item, read_only=False):
+    def typed_turn(self, handle, principal, sid, n, name, text, *, item, read_only=False, draft=False):
         """Her canonical Confer turn on his words (§6.4), bounded by turn_deadline() (typed Confer's own bound), its
         outcome by the dispatch boundary: an exception before anything was dispatched is not_done; after it, unknown,
         never by its class."""
@@ -455,13 +455,13 @@ class ChiefOfStaff(DirectVoiceAdapter):
             before = None
         gate, box, finished, limit = _Boundary(), {}, threading.Event(), turn_deadline()
         binding = self._request_binding() if self._request_binding is not None else None
-        from core.pending_actions.draft import drafting_now
-        if binding is not None and (read_only or drafting_now()):
-            # A spoken lookup may only read. A draft may propose and may not act. Both marks are server-held.
+        if binding is not None and (read_only or draft):
+            # A spoken lookup may only read. A draft may propose and may not act. The flag rides on the
+            # binding dict into her turn thread. A context variable set on the request does not.
             binding = dict(binding)
             if read_only:
                 binding["read_only"] = True
-            if drafting_now():
+            if draft:
                 binding["draft"] = True
 
         def work():

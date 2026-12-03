@@ -138,8 +138,10 @@ def cos_blocked(name: str, op) -> bool:
     ``cos_actions`` writes are everything outside its reads. ``cos_tasks`` writes
     are everything outside its reads except ``propose``.
     """
+    # Native write, edit, exec, apply_patch, and process are not stopped here. The runtime
+    # reports them and does not wait for a refusal. See the draft guard note in the spec.
     if name in NATIVE:
-        return True
+        return False
     if name == "cos_send_to_mc":
         return True
     if name == "cos_board":
@@ -153,7 +155,7 @@ def cos_blocked(name: str, op) -> bool:
 
 def cos_acting():
     """Every (tool, operation) that acts on its own today. The draft test blocks each one."""
-    rows = [(tool, None) for tool in sorted(NATIVE)]
+    rows = []
     rows.append(("cos_send_to_mc", "send"))
     rows.extend(("cos_board", op) for op in sorted(BOARD_MUTATIONS))
     rows.extend(("cos_actions", op) for op in sorted(ACTION_WRITES))

@@ -75,7 +75,7 @@ def reply_pending(cid):
     text = body.get("text") if isinstance(body.get("text"), str) else ""
     if store is None:
         return _json({"handled": False, "available": False})
-    result = flow.take_reply(store, conversation=cid, text=text, latest_is_action=body.get("latest_is_action") is True,
+    result = flow.take_reply(store, conversation=cid, text=text, is_latest=flow.owner_latest(store, cid),
                              owner="owner", sender=platform_sender(), source="chat")
     return _json(result)
 

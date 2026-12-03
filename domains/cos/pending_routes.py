@@ -48,7 +48,7 @@ def register(app) -> None:
         if store is None or not cid:
             return _json({"handled": False, "available": False})
         result = flow.take_reply(store, conversation=cid, text=text,
-                                 latest_is_action=body.get("latest_is_action") is True,
+                                 is_latest=flow.owner_latest(store, cid),
                                  owner="owner", sender=None, source="chat")
         return _json(result)
 

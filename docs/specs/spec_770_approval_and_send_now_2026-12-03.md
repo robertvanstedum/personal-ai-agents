@@ -1,7 +1,7 @@
 # Spec 770 — Approval on voice, and Send now
 
 **Version:** 0.2 · **Date:** 3 December 2026 · **Author:** Grok · **Decision owner:** the owner
-**Status:** Signed off on pull request 771. That sign-off covers this specification, all three slices. It does not approve a Dev update, a merge, or a release. Slice 1 is the build of the direct path. The review notes amended two wordings in this file as that slice was written: the empty rule now says a noun phrase with no verb, and a specification is written straight away and is not saved until it is approved. Slice 2 and slice 3 are not built.
+**Status:** The specification was signed off. Slice 1 was not passed at commit 226cbcda. This revision matches the corrected build (review B1 to B6). It does not approve a Dev update, a merge, or a release. Slice 2 and slice 3 are not built.
 
 Version 0.1 was the draft at `d46124cb`. This version applies the review's changes C1 to C7, the owner's decision that Send now stops a typed reply without forgetting it, and the three-slice build order. Where 0.1 differs, this version wins.
 
@@ -82,39 +82,40 @@ The two folders are not one merged list. Each conversation has its own list, rea
    |  speaks                         |  types
    v                                 v
  Voice call                      Chat composer
- (direct path, then the walk)    Send | queue | Send now
+ (direct path; the walk is slice 2)  Send | queue | Send now
    |                                 |
    v                                 v
  Is this changing work?
-   |                |                |
-   | no             | yes            | approval, or Send now
-   |                v                v
-   |         Draft, if the text      Immediate admit
-   |         does not exist yet      (slice 3 for Send now)
-   |         (a ticket, a spec)
-   |                |
-   |                v
-   |         Pending-action store
+   |                |                |                         |
+   | no             | a message      | not recognised          | approval, or Send now
+   | talk, lookup   | Master          | a ticket, a document,   | (Send now is slice 3)
+   |                | Craftsman       | or any other change     |
+   |                v                v                         v
+   |         Pending-action     Earlier spoken yes       Immediate admit
+   |         store              then the turn that       is slice 3
+   |                |           already works
    |                |
    +---- approve ---+---->  Platform send, at once
-   |                |
-   |                +---->  Partner work runtime, when it is free
-   |                                |
-   +<-------------- receipt --------+
+   |
+   |   No arrow to the partner work runtime in this slice.
+   |   A ticket or a document is not parked here, so approving
+   |   a row in this store does not file one.
+   |
+   +<--- receipt, only after a platform send ----+
    |
    +------->  Chat thread
    |
    +------->  Voice, one line, only after the receipt
 ```
 
-- **Is this changing work?** The deciding step. A lookup, a status question, and ordinary talk are not pending actions. The partner answers them. A message to an agent, with words beyond an empty subject, is an action whose text is his sentence. A ticket, a specification, or a file is a draft request: the runtime may propose and may not execute. On the direct path the server's existing understanding of the utterance makes this choice. On the walk, slice 2, the server's utterance route runs the same parser. The model's own "Task:" line does not make the choice, and it is not the text that is saved.
+- **Is this changing work?** The deciding step has three ways out. A lookup, a status question, and ordinary talk are not pending actions. The partner answers them. A message to Claude Code, Codex, or Grok, with words beyond an empty subject, is an action whose text is his sentence, and only Master Craftsman saves it. He sends it. Chief of Staff does not: she has no sender, and she says "Master Craftsman sends messages to those agents. Nothing was saved here." A ticket, a specification, a document, or any other change is not recognised as one of these messages. It keeps the earlier spoken yes, then the turn that already works, including that partner's own proposal. Slice 1 does not park it and does not wrap that proposal. On the direct path the server's existing understanding of the utterance makes this choice, and a line already heard as a note or a post-it is not judged again. On the walk, slice 2, the server's utterance route runs the same parser. The model's own "Task:" line does not make the choice, and it is not the text that is saved.
 - **Voice call.** Master Craftsman's direct path is `mc_voice_direct.py`. Chief of Staff's is `domains/cos/direct_voice.py` on `core/realtime_voice/direct_host.py`. The walk is `mc_voice.py` and `mc/voice_walk.py`, built in slice 2. The model talks. It does not act.
 - **Chat composer.** Master Craftsman: `mc_queue.js` and `conversation.js`, including the popup. Chief of Staff: the queue in `domains/cos/templates/cos_ui.html`. Slice 1 adds the action row and the button. Slice 3 adds Send now. Both, desktop and phone.
-- **Draft.** One turn of the partner's runtime. It writes the proposal through the mechanism he already has. For a specification, that draft text is written straight away. It does not save the file, or create the ticket, until that proposal is approved. A long document is shown as its title and an outline, with the full text behind a link.
+- **Draft.** Not started by this slice. A ticket or a specification keeps today's spoken yes and the partner's existing proposal. The proposal is not wrapped into this list yet, so approving a row here does not file it. When that wrap exists, a specification is written straight away and is not saved until he approves, and a long document is shown as its title and an outline, with the full text behind a link. A draft flag, when a turn is run as a draft, is an argument on that turn, the same way a lookup's read-only flag is. It is not a context variable: the turn's thread would not see one. Bound tools that act are refused on that turn. The draft guard does not cover native write, edit, or exec. The runtime reports those calls and lets them run.
 - **Pending-action store.** `core/pending_actions/`. Fields: id, conversation, partner, owner, kind, addressee, exact text, text hash, state, source, created time, and the id of the wrapped proposal or card when there is one. States: pending, approved, running, done, dropped, gone.
 - **Immediate admit.** Slice 3. One admission for Send now and for a typed approval during a live turn. It writes the line at once and does not take the queue lock. Master Craftsman's queue is `guild.mc_turn_ledger` through `api._queue_turn`. Chief of Staff's is `History.queue`, at most five, served by `/ui/queue`. Slice 1's typed approval is accepted while a call is up because the voice model is not the work runtime. It does not yet bypass a typed reply's lock. That bypass is slice 3.
 - **Platform send.** A message to an agent. The portal sends it. It does not take the partner's runtime.
-- **Partner work runtime.** Master Craftsman's turn (`api._answer_turn` and his tools). Chief of Staff's Confer turn (`chief_of_staff._process_confer_turn`). One changing action at a time.
+- **Partner work runtime.** Master Craftsman's turn (`api._answer_turn` and his tools). Chief of Staff's Confer turn (`chief_of_staff._process_confer_turn`). This slice does not call it from the store. One changing action at a time remains the rule for when that arrow exists.
 - **Chat thread.** The open page reads the store on its existing refresh, often enough that a saved action is visible within two seconds. The call ending is not what makes it appear.
 - **Voice, after the receipt.** The app passes one short outcome into the live call. No receipt, no claim that the work was done.
 
@@ -131,7 +132,7 @@ Production runs Master Craftsman's calls on the walk. Slice 1 does not change th
 
 ## Empty, and correcting a bad line
 
-Nothing is sent before he has seen the text and approved it. The empty rule only refuses a subject with no words, a lone pronoun, or an article and a noun phrase, with no verb: "it," "the defect," "a serious defect." "Tell Codex to stop." is saved and shown. He drops it if it is wrong.
+Nothing is sent before he has seen the text and approved it. The empty rule refuses no words, a lone pronoun, or a short subject with no verb. After one leading article, three words or fewer, with no verb, is empty: "it," "the defect," "a serious defect." A verb is saved even when it is short, so "Tell Codex to stop." is saved and shown. Anything longer is saved and shown, including "Tell Codex the tests fail on main." He drops it if it is wrong. The verb and the name may sit after "could you," "can you," "please," or "I want you to."
 
 He corrects a mistranscribed action by typing "change it: " and the new words, or by the Edit button beside it. That drops the old action and creates a new one with the new text. The old id cannot be approved. Drop is its own button and does not approve.
 
@@ -145,6 +146,10 @@ Test lines, all of them:
 | Tell Claude Code about it. | Refused. |
 | Tell Codex to stop. | Saved, shown, and waiting. |
 | Tell Claude Code that the Voice menu offers Grok while the call is on OpenAI. | Saved, shown, and waiting. |
+| Tell Codex the tests fail on main. | Saved. Four words after "the", so it is not a short subject. |
+| Tell Claude Code the Voice menu shows Grok. | Saved, for the same reason. |
+| Could you tell Claude Code that the build is broken? | Saved. The verb is found after "could you". |
+| Do this ticket. / Close issue 755. | Not recognised. The earlier spoken yes stands. Nothing is parked. |
 
 The verbs are one set: tell, ask, message, contact, notify, and ping.
 
@@ -172,8 +177,8 @@ Each case is one sequence the build must pass, for Master Craftsman and, in the 
 3. **Spoken yes, in the window.** One action was just saved. He says "yes" next. That action runs. He says "yes, and also tell Codex" and that does not approve it.
 4. **A bare yes too late.** The partner asks a later question. He says "yes." The saved action does not run. The same for a typed "yes" when the action is no longer the last thing in the chat.
 5. **Two waiting.** "yes" and "approved" alone run nothing. "Approve the one to Claude Code" approves that one. "Approve both" approves both. The one that needs the runtime is marked to run when it is free. The button approves only its own action.
-6. **A ticket.** He says "Open a ticket for the dropped calls, title and what we know." A draft turn proposes a title and a body. The chat shows that proposal. The ticket does not exist. He approves that text once. The ticket is created with that title and body, and no second question is asked.
-7. **A specification.** He says "Make a spec of the approval flow." The draft is written straight away, in the same shape as the ticket. What waits for his approval is saving it. The document is not saved until he approves. One approval. A short draft is shown in full. A long one is shown as its title and an outline, with the full text behind a link.
+6. **A ticket.** Not this slice. He says "Open a ticket for the dropped calls, title and what we know." The line is not parked. It keeps the spoken yes, then the partner's existing proposal. Approving a row in this store does not create the ticket. The document is not saved until he approves that proposal, through the approval that proposal already has.
+7. **A specification.** Not this slice, and the same shape as the ticket. "Make a spec of the approval flow" is not parked. When a proposal is wrapped, the draft text is written straight away and is not saved until he approves, a short draft is shown in full, and a long one is shown as its title and an outline, with the full text behind a link.
 8. **Dropped call.** The action was saved. The browser dies before End. The action is still in the chat. He approves it later.
 9. **Gone.** He drops the action, or it was already approved. A later approval runs nothing and says it is no longer waiting.
 10. **Send now during a typed reply.** Slice 3. A reply is streaming. He Send now "Make those three items one Board post-it." The partial stays, marked stopped. The new message is answered next, with the partial still in what the partner reads.
@@ -203,7 +208,7 @@ The README and ARCHITECTURE sentences on the branch describe Dev. They are not t
 
 | Item | Why it waits |
 | --- | --- |
-| Slice 1 | Signed off. Posted for review of the diff. Dev waits on the owner's word after that review. |
+| Slice 1 | Corrected against review B1 to B6. Waiting on that review. No Dev update from this commit. |
 | Slice 2 | Slice 1's diff reviewed |
 | Slice 3 | Slice 2's diff reviewed |
 | Dev, for a spoken try of slice 1 | The owner's word, after slice 1 is reviewed |

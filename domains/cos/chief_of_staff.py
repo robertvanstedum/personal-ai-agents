@@ -2048,6 +2048,15 @@ def ui_send():
         body["_user_id"] = resolve_user_id(request)
     if _history is not None and body.get("request_id") and (_request_binding() or {}).get("origin") == "owner":
         _history.queue_remove(body["_owner"], str(body["request_id"]))     # a waiting message is now being sent
+    cid = str(body.get("conversation_id") or "")
+    if cid and (_request_binding() or {}).get("origin") == "owner":
+        try:
+            from core.pending_actions.roots import cos_store
+            pending = cos_store()
+            if pending is not None:
+                pending.mark_owner_line(cid)
+        except Exception:
+            pass
     if body.get("background") is True and (body.get("channel") or "html_text") == "html_text":
         return jsonify({"turn": _start_ui_turn(body, _request_binding()), "state": "running"}), 202
     payload, code = _ui_turn(body, _request_binding())
@@ -2067,7 +2076,15 @@ def ui_queue():
         return jsonify({"error": "owner_required"}), 403
     body = request.get_json(silent=True) or {}
     try:
-        outcome, items = _history.queue_add(owner, conversation_id=str(body.get("conversation_id") or ""),
+        cid = str(body.get("conversation_id") or "")
+        try:
+            from core.pending_actions.roots import cos_store
+            pending = cos_store()
+            if pending is not None and cid:
+                pending.mark_owner_line(cid)
+        except Exception:
+            pass
+        outcome, items = _history.queue_add(owner, conversation_id=cid,
                                             request_id=str(body.get("request_id") or ""), text=body.get("text") or "",
                                             attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else [])
     except cos_history.HistoryRefused as e:
