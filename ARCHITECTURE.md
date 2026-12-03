@@ -1,5 +1,7 @@
 # Architecture: Mini-moi
 
+[Download the formatted PDF](ARCHITECTURE.pdf)
+
 *Release 1.2. This document describes the design that has held since inception and the
 current implementation, and it ties known gaps to follow-up work. Statements about Release 1.2
 were checked against the source and release records; they are not an audit of what is running

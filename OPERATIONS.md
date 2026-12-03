@@ -1,5 +1,7 @@
 # Operations: Mini-moi
 
+[Download the formatted PDF](OPERATIONS.pdf)
+
 This document describes how mini-moi is operated. It answers seven questions, in
 this order:
 

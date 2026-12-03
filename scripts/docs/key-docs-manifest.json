@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-02T23:20:30.484301+00:00",
+  "generated_at": "2026-12-03T05:15:14.444300+00:00",
   "publisher": "python3 scripts/docs/publish_key_docs.py",
   "documents": [
     {
@@ -17,23 +17,23 @@
     {
       "source": "ARCHITECTURE.md",
       "pdf": "ARCHITECTURE.pdf",
-      "source_sha256": "1a89ba491859bb651fc7cb4517027ab1314f4351027167ee71f6b179923bd6cb",
+      "source_sha256": "e3b13e28de70d204cfd323744c14db2652c1b4680d9739c79ae9404749704df1",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "c7e2555cd8733eeb2db1d4afd8e40faed678d694c100a4cbff5d39ef8ab0f567",
+      "pdf_sha256": "ac9507e5c126a69856087c4d38c71fc0a13401a5a8259aa86c84719177a76f68",
       "mermaid_diagrams": 0,
-      "pages": 21,
-      "extractable_text_characters": 54402,
+      "pages": 22,
+      "extractable_text_characters": 54493,
       "title": "mini-moi Architecture"
     },
     {
       "source": "OPERATIONS.md",
       "pdf": "OPERATIONS.pdf",
-      "source_sha256": "f60fb05f7e98fb5a1de8b2a829dca5408336f0741b81afd3e5d345e11df6fa85",
+      "source_sha256": "7e1f9a7479b885fa2fad2635498d910e33a38ae1af1d12aedeeb6ddf95cef450",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "cfb4c99b154001735425c99b6fff1c36ccb3eaa325e317dd69aeecd1d21118dd",
+      "pdf_sha256": "4af949ed62d87ddc646c3594b2479969069665b513f5a1f676edad13b883388e",
       "mermaid_diagrams": 0,
       "pages": 18,
-      "extractable_text_characters": 36455,
+      "extractable_text_characters": 36482,
       "title": "mini-moi Operations"
     },
     {
