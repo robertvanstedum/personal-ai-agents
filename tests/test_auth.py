@@ -197,8 +197,8 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
     assert "Guild" in html
     assert "Chief of Staff" in html
     assert "cos-confer-private.png" not in html
-    assert "cos-confer-mobile.webp" in html
-    assert "r12-cos-01-chat-goal-task.webp" in html
+    assert "r12-cos-02-confer-mobile.webp" in html
+    assert "r12-cos-02-confer.webp" in html
     assert "/app/cos" not in html
     assert "<form" not in html
     soup = BeautifulSoup(html, "html.parser")
@@ -229,7 +229,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         img.get("src")
         for img in soup.select('.tour-shot img[src^="/static/tour/"]')
     ]
-    assert len(images) == 50
+    assert len(images) == 54
     assert "/static/tour/curator-research-tools.jpg" not in images
     assert all(
         (static_root / src.split("?", 1)[0].removeprefix("/static/")).is_file()
@@ -243,8 +243,8 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         "curator": "/static/tour/01-curator-landing-desktop.webp?v=20260802-curatordesktop1",
         "german": "/static/tour/01-german-landing-desktop.webp?v=20260804-germandesktop1",
         "portuguese": "/static/tour/01-portuguese-landing-desktop.webp?v=20260804-portuguesedesktop1",
-        "guild": "/static/tour/r12-guild-01-opening.webp?v=20261202-r12",
-        "cos": "/static/tour/r12-cos-01-chat-goal-task.webp?v=20261202-r12",
+        "guild": "/static/tour/r12-guild-01-landing.webp?v=20261203-demo1",
+        "cos": "/static/tour/r12-cos-01-landing.webp?v=20261203-demo1",
     }
     for section_id, expected_src in expected_first_images.items():
         section = soup.select_one(f"section#{section_id}")
@@ -370,16 +370,18 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
     assert [
         img.get("src") for img in soup.select("section#guild .tour-shot img")
     ] == [
-        f"/static/tour/{name}?v=20261202-r12"
+        f"/static/tour/{name}?v=20261203-demo1"
         for name in (
-            "r12-guild-01-opening.webp",
-            "r12-guild-02-mc-chat.webp",
-            "r12-guild-03-signoff.webp",
-            "r12-guild-04-guildhall-meeting.webp",
-            "r12-guild-05-meeting-list.webp",
+            "r12-guild-01-landing.webp",
+            "r12-guild-02-craft-signoff.webp",
+            "r12-guild-03-board.webp",
+            "r12-guild-04-build-log.webp",
+            "r12-guild-05-guildhall.webp",
+            "r12-guild-06-meeting.webp",
+            "r12-guild-07-meeting-panel.webp",
         )
     ]
-    assert len(soup.select("section#cos .tour-shot")) == 2
+    assert len(soup.select("section#cos .tour-shot")) == 4
     expected_mobile_hrefs = {
         "portuguese": [
             "/static/tour/portuguese-mobile-landing.webp?v=20260730-trim2",
@@ -393,16 +395,17 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
             "/static/tour/portuguese-learning-archive.webp?v=20260730-trim2",
         ],
         "guild": [
-            "/static/tour/guild-main-mobile.jpg?v=20261014-g8-review1",
-            "/static/tour/03-guild-build-log-mobile.webp?v=20260801-guildflow2",
-            "/static/tour/04-guild-spec-mobile.webp?v=20260801-guildflow2",
-            "/static/tour/05-guild-roadmap-mobile.webp?v=20260801-guildflow2",
-            "/static/tour/06-guild-github-issues-mobile.webp?v=20260801-guildflow2",
-            "/static/tour/07-guild-improve-mobile.webp?v=20260805-guildprivacy1",
+            "/static/tour/r12-guild-01-landing-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-02-craft-signoff-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-03-board-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-04-build-log-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-05-guildhall-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-06-meeting-mobile.webp?v=20261203-demo1",
         ],
         "cos": [
-            "/static/tour/01-cos-landing-mobile.webp?v=20260731-baseline1",
-            "/static/tour/02-cos-confer-mobile.webp?v=20260731-baseline1",
+            "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo1",
         ],
     }
     for section_id, expected_hrefs in expected_mobile_hrefs.items():
@@ -440,16 +443,19 @@ def test_owner_tour_uses_same_privacy_safe_cos_slides(client):
         img.get("src") for img in section.select(".tour-shot img")
     ]
     assert desktop_images == [
-        "/static/tour/r12-cos-01-chat-goal-task.webp?v=20261202-r12",
-        "/static/tour/r12-guild-04-guildhall-meeting.webp?v=20261202-r12",
+        "/static/tour/r12-cos-01-landing.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-02-confer.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-03-board.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-04-actions.webp?v=20261203-demo1",
     ]
     mobile_images = [
         link.get("href")
         for link in section.select(".tour-mobile-shot-link")
     ]
     assert mobile_images == [
-        "/static/tour/01-cos-landing-mobile.webp?v=20260731-baseline1",
-        "/static/tour/02-cos-confer-mobile.webp?v=20260731-baseline1",
+        "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo1",
     ]
 
 

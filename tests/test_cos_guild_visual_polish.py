@@ -51,7 +51,7 @@ def test_guild_and_cos_cards_use_full_landscape_captures():
     workspaces = {workspace["key"]: workspace for workspace in WORKSPACES}
     expected = {
         "guild": "/static/guild/guild-build.webp",     # individual tile artwork, 79b30639
-        "cos": "/static/tour/01-cos-landing-desktop.webp",
+        "cos": "/static/tour/r12-cos-01-landing.webp",
     }
 
     for key, public_path in expected.items():
@@ -118,6 +118,5 @@ def test_guild_capture_source_keeps_four_areas():
         "Build", "Operate", "Improve", "Prototype Lab"
     ]
     template = (ROOT / "minimoi_portal/templates/tour.html").read_text()
-    assert "Guild overview with Build, Operate, Improve and Prototype Lab" in template
+    assert "four cards: Build, Operate, Improve and Prototype Lab" in template
     assert "Build has two partners" not in template
-    assert "artwork illustrates the Guild areas" in template
