@@ -3405,6 +3405,10 @@ RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view
 from .agent_ask import RULES as _ASK_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _ASK_RULES)
 
+# One pending-action list for this conversation (spec 770 slice 1). Owner-only, same guards as the other API rules.
+from .pending_api import RULES as _PENDING_RULES
+RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _PENDING_RULES)
+
 # The topic workshop (Workshop W1): file-first topics, items, comments and the collaboration journal.
 from .rooms_access_api import RULES as _ROOMS_ACCESS_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _ROOMS_ACCESS_RULES)

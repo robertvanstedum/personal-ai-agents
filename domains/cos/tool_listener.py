@@ -217,6 +217,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if set(body) - {"tool", "target"} or type(body.get("tool")) is not str:
             return jsonify(error="tool_request_invalid"), 400
         ids = sealed()
+        from core.pending_actions.draft import REFUSAL as draft_refusal
+        from core.pending_actions.draft import refused as draft_refused
+        if draft_refused(body["tool"], None, run_id=ids["run_id"]):
+            _log.info("cos native %s refused: draft", body["tool"][:24])
+            return _answer("refused", "draft", draft_refusal)
         try:
             bound = bindings.log_native(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
                                         tool=body["tool"] if body["tool"] in NATIVE_TOOLS else "other:" + body["tool"][:48],
@@ -255,6 +260,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             if binding.read_only and op not in READ_OPERATIONS.get(name, ()):
                 _log.info("cos tool %s refused: read_only (%s)", name, op[:24])
                 return _answer("refused", "read_only", READ_ONLY_REFUSAL)
+            from core.pending_actions.draft import REFUSAL as draft_refusal
+            from core.pending_actions.draft import refused as draft_refused
+            if draft_refused(name, op, turn_id=binding.turn_id, run_id=ids["run_id"]):
+                _log.info("cos tool %s refused: draft (%s)", name, op[:24])
+                return _answer("refused", "draft", draft_refusal)
             bound_call = bindings.admit(binding, tool=name, tool_call_id=ids["tool_call_id"],
                                         instance_id=ids["instance_id"], session_user=user, limit=LIMITS[name])
         except NotBound as exc:

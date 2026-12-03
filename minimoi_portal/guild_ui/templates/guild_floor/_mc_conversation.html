@@ -161,6 +161,7 @@
   {# What blocks chat, one short line right above the composer: MC down, the cost level at act or stop, or a failed answer. #}
   {# Waiting messages (issue #346): how many wait, a pause and its Continue. Shown only while the turn ledger is on (mc_queue.js). #}
   <div class="mc-queue-bar" data-mc-queue-bar role="status" hidden><span data-mc-queue-text></span> <button type="button" class="btn-mini" data-mc-queue-continue hidden>Continue</button></div>
+  <div class="mc-pending" data-mc-pending role="region" aria-label="Waiting for your approval" hidden></div>
   <p class="mc-blocker" data-mc-blocker role="status"{% if not state.blockers %} hidden{% endif %}>{% for b in state.blockers %}<span data-blocker="{{ b.kind }}">{{ b.text }}</span>{% endfor %}</p>
   {% if mc_voice_direct_on %}{# MC voice on the direct path (mc_voice_direct.js): while a session is live only its state shows, never what is said. #}
   <div class="mc-voice-live" data-mc-voice-live role="group" aria-label="Voice conversation" hidden>

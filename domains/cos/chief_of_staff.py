@@ -2075,6 +2075,10 @@ def ui_queue():
     return jsonify({"outcome": outcome, "items": items})
 
 
+from domains.cos.pending_routes import register as _register_pending
+_register_pending(app)
+
+
 @app.route("/ui/queue/cancel", methods=["POST"])
 def ui_queue_cancel():
     if _history is None:

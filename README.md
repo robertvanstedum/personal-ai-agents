@@ -125,9 +125,8 @@ they begin to mature into their roles.
 **Two partners in production.** Master Craftsman and Chief of Staff each have
 their own container and their own tools. Either one is reached by chat or by
 voice. Realtime voice was already in the language domains; 1.2 extends it to
-both partners. Chief of Staff speaks on the voice model the owner chooses. On Dev,
-Master Craftsman uses that same path and the same choice. Production still runs
-Master Craftsman's calls on OpenAI until the owner releases that path. Neither reads the other's history, and neither supervises the other. MC's
+both partners. Chief of Staff speaks on the voice model the owner chooses; MC's
+voice calls run on one provider for now. Neither reads the other's history, and neither supervises the other. MC's
 voice session is narrower than its chat: it reads and answers, and can keep a
 note or a task when the owner says yes. Other changes are made in typed chat.
 
