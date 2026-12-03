@@ -1,17 +1,17 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-03T08:33:45.654186+00:00",
+  "generated_at": "2026-12-03T16:51:10.285911+00:00",
   "publisher": "python3 scripts/docs/publish_key_docs.py",
   "documents": [
     {
       "source": "README.md",
       "pdf": "README.pdf",
-      "source_sha256": "0c7a2733542a72a31b06e726ab78578a9fc2ea78522cc8f47e7b89c52a790737",
+      "source_sha256": "6fa8f40120ec1a00d11d7450b7003ab9f69ca65b519190336f4b8494ed369432",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "d55a61d9b32e684e513bebeb4628a82a077a7f8451e038afd0a517690e3bac6b",
+      "pdf_sha256": "4bd98aa69f5404385458ca55c2dcefd82adf165998df90c92ed5013ab43645ee",
       "mermaid_diagrams": 0,
-      "pages": 11,
-      "extractable_text_characters": 17714,
+      "pages": 12,
+      "extractable_text_characters": 18000,
       "title": "mini-moi"
     },
     {
