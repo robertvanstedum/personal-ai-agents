@@ -37,7 +37,8 @@ W = _load("digest_release_writer", ROOT / "scripts/operations/release_status.py"
 
 
 def registry(*hosts):
-    return lambda: SimpleNamespace(hosts=lambda: tuple(hosts))
+    # jobs: MC's block looks up jobs named in the owner's message (2c3714cb); none are named here.
+    return lambda: SimpleNamespace(hosts=lambda: tuple(hosts), jobs=())
 
 
 def report(folder, host, items, checked=NOW - timedelta(minutes=20)):

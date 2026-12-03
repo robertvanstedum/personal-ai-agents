@@ -271,6 +271,9 @@ def test_cli_runs_by_path_without_pythonpath_from_any_directory(tmp_path, args, 
 
 @pytest.fixture
 def cli(cache, tmp_path, monkeypatch):
+    # The command must work on the same core module the `cache` fixture patched. In the full suite an earlier
+    # test can leave a different copy in sys.modules; the command would then import that one and refuse tmp_path.
+    monkeypatch.setitem(sys.modules, 'core.github_awareness', C)
     spec = importlib.util.spec_from_file_location('github_awareness_cli', CLI_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
