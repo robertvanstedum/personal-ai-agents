@@ -9,7 +9,14 @@ def test_guild_roadmap_redirects_unauthenticated(portal_client):
 
 
 def test_owner_roadmap_hides_recursive_pdf_link_and_renders_mermaid():
+    from pathlib import Path
+
     from minimoi_portal.app import app
+
+    # The page shows ROADMAP.md as it is, so the number of diagrams comes from the file, not from this test. The
+    # 2 December 2026 Roadmap has none; the page must still carry the local renderer for the day one is added.
+    roadmap_source = (Path(__file__).resolve().parent.parent / "ROADMAP.md").read_text()
+    diagrams_in_source = roadmap_source.count("```mermaid")
 
     app.config["TESTING"] = True
     app.config["SESSION_COOKIE_SECURE"] = False
@@ -26,7 +33,7 @@ def test_owner_roadmap_hides_recursive_pdf_link_and_renders_mermaid():
 
         assert response.status_code == 200
         assert "Download the formatted PDF" not in html
-        assert html.count('class="language-mermaid"') == 3
+        assert html.count('class="language-mermaid"') == diagrams_in_source
         assert '/static/vendor/mermaid-11.16.0.min.js' in html
         assert "cdn.jsdelivr.net" not in html
         assert 'mermaid.run({ nodes: diagrams }).catch' in html
