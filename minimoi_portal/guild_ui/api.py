@@ -836,6 +836,13 @@ def _owner_send_card_command(found):
     if svc is None or not isinstance(conv, dict) or not conv.get("id"):
         return None
     text = note.get("text") or ""
+    page = note.get("page") or (note.get("context") or {}).get("page")
+    # #689: a voice call's line is not the owner's typed ask. An empty subject is refused. Anything else becomes a
+    # send card he confirms, the same bar Chief of Staff's voice already keeps (nothing is sent on a paraphrase).
+    if page == "voice" and agent_ask.voice_ask_needs_words(text):
+        result = {"reply": agent_ask.VOICE_ASK_NEEDS_WORDS,
+                  "operation": {"type": "send_card", "state": "refused"}}
+        return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
     store = Store(svc.root)
     parsed = parse_reply(text)
     if parsed:
@@ -880,7 +887,8 @@ def _owner_send_card_command(found):
     # #618: a line the direct ask path already accepts is the owner's own ask. The card is for
     # the phrasings that path refuses ("tell it", "per Robert", different words for two agents).
     recipients = sorted({d["to"] for d in drafts})
-    if len(drafts) == len(recipients) and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None:
+    if (page != "voice" and len(drafts) == len(recipients)
+            and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
     result = {"reply": render(store.issue(conv["id"], drafts)),
               "operation": {"type": "send_card", "state": "proposed"}}

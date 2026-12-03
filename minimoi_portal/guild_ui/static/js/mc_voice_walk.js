@@ -38,6 +38,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     onUserTurn(text) {
       if (!active || !sessionId || !text) return;
       turns.push({ role: 'user', text });
+      checkpoint();
       try { paint?.('user', text); } catch (_) { /* the line is also in the call file at End */ }
       post('utterance', { session: sessionId, text, hold: holdId }).then((body) => {
         if (body?.say && body.receipt) controller.speak('Say only: Noted.');
@@ -46,6 +47,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     onAssistantTurn(text) {
       if (!active || !sessionId || !text) return;
       turns.push({ role: 'mc', text });
+      checkpoint();
       try { paint?.('mc', stripSpokenLabel(text)); } catch (_) { /* the line is also in the call file at End */ }
       post('hold', { session: sessionId, sentence: text }).then((body) => { holdId = body?.hold || null; });
     },
@@ -73,6 +75,11 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     controller._wakeLock = lock;
   } catch (_) { /* a locked phone may still drop the mic; test 13 is the evidence */ }
 
+  function checkpoint() {
+    if (!sessionId) return;
+    post('checkpoint', { session: sessionId, turns: turns.slice(), conversation: chatId }).catch(() => {});
+  }
+
   function stop(reason) {
     if (!active) return;
     active = false;
@@ -86,7 +93,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     }).catch(() => { /* the call ended; nothing more to offer */ });
   }
 
-  const starting = controller.startSession({ provider: 'openai' });
+  const starting = controller.startSession({ provider: 'openai', conversation_id: chatId || undefined });
   await Promise.race([
     started,
     starting.then(() => { if (!sessionId) throw new Error('could not start'); }),

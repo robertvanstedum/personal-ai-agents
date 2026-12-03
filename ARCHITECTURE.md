@@ -453,8 +453,10 @@ learned from.
 - **Partner voice does not go through the gateway.** The browser connects to
   the voice model with a short-lived token, and deep work goes back to the
   partner's normal turn. The summary written after a voice session does go
-  through the gateway. The user chooses the voice model, for the partners as
-  for the language domains. Curator and the language domains also call their
+  through the gateway. The user chooses the voice model for Chief of Staff and
+  the language domains. On Dev, Master Craftsman uses that same choice. Production
+  still holds Master Craftsman's calls on OpenAI until the owner releases that path.
+  Curator and the language domains also call their
   providers directly (see the appendix).
 - **Models are added or swapped as routes.** Local models run on the
   development workstation, not in production. A self-hosted open-source model
@@ -656,7 +658,10 @@ from one provider can vary even within a single day. Voice quality is also
 partly personal: which voice is comfortable to speak with differs from one
 person to the next. The realtime voice model is therefore the user's choice,
 with one default and others one click away. The same choice is offered for
-voice with CoS and MC. This is also a standing side-by-side test: the same
+voice with Chief of Staff and, on Dev, with Master Craftsman. Production still
+holds Master Craftsman's calls on OpenAI until the owner releases that path.
+The persona and voice register is `docs/registers/`: one page per domain, and an overall view gathered from those pages.
+This is also a standing side-by-side test: the same
 conversation can be tried on realtime models from different providers, OpenAI
 and xAI today, and judged by how each one feels in use. Realtime voice is
 changing quickly, and which model is preferred has changed over time and

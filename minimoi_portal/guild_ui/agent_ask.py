@@ -253,6 +253,21 @@ def refused_words(owner_text, refusal):
     return refusal
 
 
+# A voice line that names an agent and nothing to say ("Notify Claude Code of a defect."). #689: that went out with no subject.
+_VOICE_ASK_EMPTY = re.compile(
+    r"(?i)^\s*(?:please\s+)?(?:notify|tell|ask|message|ping)\s+"
+    r"(?:claude(?:\s+code)?|codex|grok|master\s+craftsman|chief\s+of\s+staff)\b"
+    r"(?:\s+of\s+(?:a|an|the)\s+\w+)?"
+    r"\s*[.!?]*\s*$"
+)
+VOICE_ASK_NEEDS_WORDS = "Nothing was sent. Say what the message should contain, in one sentence."
+
+
+def voice_ask_needs_words(text) -> bool:
+    """True when a voice line names who to tell and does not say what to tell them."""
+    return isinstance(text, str) and _VOICE_ASK_EMPTY.match(text) is not None
+
+
 def owner_ask_proposal(owner_text, proposal, current_doc_ids):
     """Validate model routing against ONLY this authenticated kept owner note.
 

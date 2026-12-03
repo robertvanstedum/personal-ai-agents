@@ -208,9 +208,10 @@ def _bootstrap_walk(principal, guard, device):
     from core.realtime_voice.standards import conversation_turn_detection
     from .mc.voice_calls import voice_calls_of
     from .mc.voice_calls import call_record_folder
-    from .mc.voice_walk import instructions, open_call, open_session, read_tools, talking_reservation
+    from .mc.voice_walk import instructions, open_call, open_session, read_tools, recent_talk, talking_reservation
     from core.realtime_voice.direct_host import clock_line
-    asked = (request.get_json(silent=True) or {}).get("provider") or "openai"
+    body = request.get_json(silent=True) or {}
+    asked = body.get("provider") or "openai"
     if asked != "openai":
         return jsonify({"ok": False, "error": WALK_OPENAI_ONLY}), 409
     try:
@@ -218,8 +219,10 @@ def _bootstrap_walk(principal, guard, device):
     except (OSError, ValueError):
         return jsonify({"ok": False, "error": "MC voice is not configured."}), 503
     session = uuid.uuid4().hex
+    conversation = _walk_conversation(body.get("conversation_id"))
+    folder = call_record_folder(cfg().get("services"))
     open_session(session, principal)
-    open_call(session, principal, folder=call_record_folder(cfg().get("services")))
+    open_call(session, principal, folder=folder, conversation=conversation)
     kind, amount = talking_reservation(guard.max_minutes)
     _settle_stale_walks()
     try:
@@ -228,7 +231,9 @@ def _bootstrap_walk(principal, guard, device):
                           entry_id=budget.direct_entry_id(session)):
             credential = openai_realtime.mint_ephemeral_credential(
                 # A5 (staging, 26 Nov): the walk knew no time; it carries the owner's clock as its briefing, like the direct path.
-                instructions=instructions(briefing=clock_line()),
+                # A new call in the same conversation is told what the last call saved, including a drop that checkpointed.
+                instructions=instructions(briefing=clock_line(),
+                                          recent=recent_talk(folder, principal, conversation=conversation, session=session)),
                 voice=voice,
                 turn_detection=conversation_turn_detection("openai"),
                 transcription_language="en",
@@ -304,6 +309,32 @@ def _settle_walk(session, principal):
         return None
 
 
+def _walk_conversation(value) -> str | None:
+    """A conversation id the page named, or None. It only labels the call file; it is not a grant."""
+    from .conversations import ID_RE
+    text = str(value or "")
+    return text if ID_RE.fullmatch(text) else None
+
+
+def walk_checkpoint():
+    """Turns so far, kept before End. A drop that never posts End still leaves what was said."""
+    if not enabled():
+        return _off()
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    from .api import _principal
+    from .mc.voice_calls import call_record_folder
+    from .mc.voice_walk import save_call
+    body = request.get_json(force=True, silent=True) or {}
+    session = str(body.get("session") or "")
+    turns = body.get("turns") if isinstance(body.get("turns"), list) else []
+    folder = call_record_folder(cfg().get("services"))
+    out = save_call(session, turns, principal=_principal(), folder=folder,
+                    conversation=_walk_conversation(body.get("conversation")))
+    return jsonify(out)
+
+
 def walk_end():
     if not enabled():
         return _off()
@@ -320,7 +351,8 @@ def walk_end():
     # #578: the whole call as one file (as Mein Deutsch keeps a session), in MC's turns folder; not a 2,000-character note.
     # #607/#578 S5: the call's allowance was settled above, before the save, so a failed save never holds an hour.
     folder = call_record_folder(cfg().get("services"))
-    out = save_call(session, turns, principal=_principal(), folder=folder)
+    out = save_call(session, turns, principal=_principal(), folder=folder,
+                    conversation=_walk_conversation(body.get("conversation")))
     out["settled"] = bool(settled)
     if out.get("written"):
         filed = _file_walk_in_chat(session, _principal(), str(body.get("conversation") or ""), folder)
@@ -508,6 +540,7 @@ RULES = [
     ("/mc/voice/walk/hold", "api_mc_voice_walk_hold", walk_hold, ["POST"]),
     ("/mc/voice/walk/utterance", "api_mc_voice_walk_utterance", walk_utterance, ["POST"]),
     ("/mc/voice/walk/tool", "api_mc_voice_walk_tool", walk_tool, ["POST"]),
+    ("/mc/voice/walk/checkpoint", "api_mc_voice_walk_checkpoint", walk_checkpoint, ["POST"]),
     ("/mc/voice/walk/end", "api_mc_voice_walk_end", walk_end, ["POST"]),
     ("/mc/voice/walk/transcript/<session>", "api_mc_voice_walk_transcript", walk_transcript, ["GET"]),
 ]
