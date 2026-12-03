@@ -55,7 +55,7 @@ and verified separate from what is planned.
 |---|---|---|
 | **1. The platform keeps the memory** | The Vault stores work done on the platform and outside it. The partners search it by meaning (semantic search, RAG) and cite what they find. | A shared notebook for ideas and follow-ups. |
 | **2. Two partners that mature in their roles** | Master Craftsman and Chief of Staff, each with tools, skills and memory, by chat, voice and meetings. | Helpers that shadow them. Bounded agents for change control, operations and project management. |
-| **3. Agents act within limits** | Partners read, search, draft and propose. A change to an outside system needs the owner's sign-off (human-in-the-loop). Approved work is delegated to coding agents. | Partners work in the domains with the user's permissions. |
+| **3. Agents act within limits** | Partners read, search, draft and propose. Some writes run under standing permission. Specified actions, such as posting an issue or starting delegated work, need the owner's sign-off each time (human-in-the-loop). Approved work is delegated to coding agents. | Partners work in the domains with the user's permissions. |
 | **4. New agents and tools join by a standard path** | Coding agents (Claude Code, Codex, Grok) write the designs and the code. A different coding agent reviews each. | One path for every agent: set up, shadow, supervised work, hand-off. |
 | **5. New tools adopted as needed, and the platform stays in control** | Open-source LLM gateway (LiteLLM) and agent runtime, with the platform's own model routing, policy and memory. | An open model as one more route. |
 | **6. Operated the way a business would** | Two always-on AWS environments, a CI/CD pipeline with rollback, monitoring and alerting, encrypted backups, change control. | Project management and a shared model of meaning, applied to mini-moi itself and then extended. |
@@ -124,10 +124,11 @@ they begin to mature into their roles.
 
 **Two partners in production.** Master Craftsman and Chief of Staff each have
 their own container and their own tools. Either one is reached by chat or by
-voice. Realtime voice with the model chosen by the user was already in the
-language domains; 1.2 extends it to both partners. Neither reads the other's history, and neither supervises the other. MC's
-voice session is narrower than its chat: it reads and answers, and changes are
-made in typed chat.
+voice. Realtime voice was already in the language domains; 1.2 extends it to
+both partners. Chief of Staff speaks on the voice model the owner chooses; MC's
+voice calls run on one provider for now. Neither reads the other's history, and neither supervises the other. MC's
+voice session is narrower than its chat: it reads and answers, and can keep a
+note or a task when the owner says yes. Other changes are made in typed chat.
 
 **Three ways to work together.** The owner talks to either partner directly,
 asks CoS to take a question to MC, or meets both in Guildhall, which is
