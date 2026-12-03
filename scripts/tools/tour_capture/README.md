@@ -148,6 +148,24 @@ caption with title, description, device profile, viewport, and capture time.
 
 **Browser.** Add `--browser-channel chrome` (or set `MINIMOI_CAPTURE_BROWSER_CHANNEL=chrome`) to use the installed Google Chrome instead of Playwright's downloaded Chromium. This avoids a browser download when a venv's Playwright expects a different build than the one cached.
 
+## Look Inside: Guild and Chief of Staff with demo content
+
+`look_inside_demo.py` takes the Guild and Chief of Staff pictures for the
+public Look Inside page. It opens the real screens on Dev with the capture
+session and, in the browser only, swaps the page content for demo content
+before each picture: neutral chat titles, board notes, actions and meeting
+names, a demo signed-in name, and cleared artwork in place of the Chief of
+Staff photo. Nothing is written to Dev.
+
+```bash
+python -m scripts.tools.tour_capture.look_inside_demo \
+  --out ~/minimoi-runtime/operators/tour-capture/runs/look-inside-demo --browser-channel chrome
+```
+
+Every picture is one viewport, page only: 2880x1800 on desktop and 1170x2532
+on a phone. Review the pictures before copying any into
+`minimoi_portal/static/tour/`.
+
 ## Safety
 
 - The runner accepts only localhost, `127.0.0.1`, or `dev.minimoi.ai`.

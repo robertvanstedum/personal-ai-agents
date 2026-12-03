@@ -52,7 +52,7 @@ WORKSPACES = (
         "path": "/app/cos",
         "eyebrow": "Cross-domain coordination",
         "summary": "Confer, record, track, and carry context across the system.",
-        "image": "/static/tour/01-cos-landing-desktop.webp",
+        "image": "/static/tour/r12-cos-01-landing.webp",
         "public_visible": False,
     },
 )

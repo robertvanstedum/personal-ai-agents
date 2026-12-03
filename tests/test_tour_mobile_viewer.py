@@ -141,27 +141,32 @@ def test_tour_supports_distinct_desktop_and_mobile_story_collections():
         "portuguese-learning-archive.webp",
     ]
     guild_desktop_assets = [
-        "r12-guild-01-opening.webp",
-        "r12-guild-02-mc-chat.webp",
-        "r12-guild-03-signoff.webp",
-        "r12-guild-04-guildhall-meeting.webp",
-        "r12-guild-05-meeting-list.webp",
+        "r12-guild-01-landing.webp",
+        "r12-guild-02-craft-signoff.webp",
+        "r12-guild-03-board.webp",
+        "r12-guild-04-build-log.webp",
+        "r12-guild-05-guildhall.webp",
+        "r12-guild-06-meeting.webp",
+        "r12-guild-07-meeting-panel.webp",
     ]
     cos_desktop_assets = [
-        "r12-cos-01-chat-goal-task.webp",
-        "r12-guild-04-guildhall-meeting.webp",
+        "r12-cos-01-landing.webp",
+        "r12-cos-02-confer.webp",
+        "r12-cos-03-board.webp",
+        "r12-cos-04-actions.webp",
     ]
     guild_mobile_assets = [
-        "guild-main-mobile.jpg",
-        "03-guild-build-log-mobile.webp",
-        "04-guild-spec-mobile.webp",
-        "05-guild-roadmap-mobile.webp",
-        "06-guild-github-issues-mobile.webp",
-        "07-guild-improve-mobile.webp",
+        "r12-guild-01-landing-mobile.webp",
+        "r12-guild-02-craft-signoff-mobile.webp",
+        "r12-guild-03-board-mobile.webp",
+        "r12-guild-04-build-log-mobile.webp",
+        "r12-guild-05-guildhall-mobile.webp",
+        "r12-guild-06-meeting-mobile.webp",
     ]
     cos_mobile_assets = [
-        "01-cos-landing-mobile.webp",
-        "02-cos-confer-mobile.webp",
+        "r12-cos-01-landing-mobile.webp",
+        "r12-cos-02-confer-mobile.webp",
+        "r12-cos-03-board-mobile.webp",
     ]
     mobile_assets = (
         curator_mobile_assets
@@ -179,7 +184,10 @@ def test_tour_supports_distinct_desktop_and_mobile_story_collections():
         assert (ROOT / "minimoi_portal/static/tour" / asset).is_file()
     for asset in guild_desktop_assets + cos_desktop_assets:
         with Image.open(ROOT / "minimoi_portal/static/tour" / asset) as screenshot:
-            assert screenshot.width in (1434, 2880)   # top bar cropped, so heights differ
+            assert screenshot.size == (2880, 1800)   # one capture size, page only
+    for asset in guild_mobile_assets + cos_mobile_assets:
+        with Image.open(ROOT / "minimoi_portal/static/tour" / asset) as screenshot:
+            assert screenshot.size == (1170, 2532)
 
     assert 'class="tour-mobile-gallery"' in template
     assert template.count('class="tour-mobile-shot-link"') == len(mobile_assets)
