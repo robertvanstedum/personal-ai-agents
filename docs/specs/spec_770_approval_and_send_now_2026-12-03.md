@@ -1,36 +1,79 @@
 # Spec 770 — Approval on voice, and Send now
 
-**Version:** 0.1 · **Date:** 3 December 2026 · **Author:** Grok · **Decision owner:** the owner
-**Status:** Specification for sign-off. Nothing in this document is built. A comment on pull request 771 that says **signed off** is the only go-ahead to build it. That sign-off covers this specification only. It does not approve a Dev update, a merge, or a release.
+**Version:** 0.2 · **Date:** 3 December 2026 · **Author:** Grok · **Decision owner:** the owner
+**Status:** Specification for sign-off. Nothing in this version is built. A comment on pull request 771 that says **signed off** is the only go-ahead to build slice 1. That sign-off covers this specification, all three slices. It does not approve a Dev update, a merge, or a release.
 
-This is the contract for the flow added on 3 December: issue 346 (Send now, both partners) and the voice-approval flow in the review of pull request 771. It sits beside `docs/specs/spec_770_voice_and_persona_bundle_2026-12-03.md`, which describes what is already on the branch. Where the two differ, this document wins, and the build changes the branch to match.
+Version 0.1 was the draft at `d46124cb`. This version applies the review's changes C1 to C7, the owner's decision that Send now stops a typed reply without forgetting it, and the three-slice build order. Where 0.1 differs, this version wins.
+
+The companion document `docs/specs/spec_770_voice_and_persona_bundle_2026-12-03.md` describes what is already on the branch. This document is the contract for the flow that is not built yet.
+
+## Build order
+
+The specification is signed off once, before slice 1. Each slice is its own commit or commits on `grok/770-voice-dev`, with its tests. Claude Code reviews that diff before the next slice starts. Production does not change. Dev may take slice 1 for a spoken try while slices 2 and 3 are built, only on the owner's word.
+
+| Slice | What gets built | Waits on |
+| --- | --- | --- |
+| 1 | Save for approval, the action shown in chat, and approving it by typing, by voice, or by the button. Master Craftsman and Chief of Staff, on the shared direct voice path. Includes C1, C2, C3, C4, C6, and C7. | This specification signed off |
+| 2 | The same flow on the walk, which is what production runs for Master Craftsman. Includes C5, and the walk instruction order (rules, then the card). | Slice 1 reviewed |
+| 3 | Send now, in both chats, including the rule that a stopped reply is not forgotten. | Slice 2 reviewed |
+
+Slice 2's Dev check needs the walk to be runnable there. The staging compose sets `MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}`, so Dev's default stays the direct path and the walk can be started for that check. That line is part of slice 2, not slice 1. Production compose is not edited in any slice.
 
 ## What the owner is signing
 
-Master Craftsman and Chief of Staff stay conversational thinking partners. A call is a low-latency conversation. A lookup is answered. Work that changes something is saved, in the exact words that will be used, and waits for the owner's approval. He can approve by voice on the call, or later by typing in that same chat, including while the call is still going. Send now is how a typed message gets in without waiting for the running reply to finish. An approval uses that same immediate admission. It does not use a second queue.
+Master Craftsman and Chief of Staff stay conversational thinking partners. A call is a low-latency conversation. A lookup is answered. Preparing a draft is not the same as changing something. Work that changes something waits until the owner has approved the text that will actually be used. He can approve on the call, or later in that same chat, including while the call continues.
 
-The rules below are the proposal. A review that says **changes needed** names each rule to change. The build follows the signed text, not this draft.
+Send now is how a typed message gets in without waiting for the running reply to finish. It stops that reply because the new message may change what the reply should be. The earlier work is not forgotten.
 
 ## Rules
 
-1. **Save, then approve.** On a call, work that changes something becomes one pending action: what it is, who it is for, and the exact text that will be used. Nothing runs. The partner says one short line, "Saved for your approval." No card id is spoken, and there is no second spoken question. The action appears in that conversation's chat within two seconds, while the call continues.
-2. **One approval, bound on the server.** Approval is bound to that action's id and the exact text. A typed remark that is not an approval approves nothing. An approval of an action that is gone runs nothing and says so. A pending action does not expire in minutes. It stays until it is approved, changed, or dropped.
-3. **Spoken yes is a convenience.** On the call, a bare yes approves the one action waiting in that conversation. With two or more waiting, a spoken yes approves none of them. The chat lists them. He names which in words, approves all in words that say so, or uses the button beside one.
-4. **Typed approval is the same chat.** "approved" or "yes" approves when exactly one action is waiting in that conversation. Otherwise the chat lists them and nothing is approved until he names which, or approves all. The button beside an action approves that one. This works minutes later, and during the live call.
-5. **Send now does not steer.** A Send now message is not injected into a reply the model is already generating. The owner is not told that the running reply consumed it.
-6. **Send now during a typed reply stops that reply and takes the next turn.** The reply is kept as far as it got and marked stopped, not complete. The Send now message is then dispatched at once. Work that reply had already committed stays recorded and is not run again. Work it had not started is not started. A proposal or pending action waiting for approval is not approved or cancelled by the stop.
-7. **Send now during a voice turn runs beside the call.** The call is not ended, paused, or restarted. The typed line is kept in the thread at once and is known to the voice as the owner's words. Speech already coming out is not cut off. The partner takes up the new line at the next natural point.
-8. **An approval always runs beside**, whether or not a reply or a call is in progress. It does not stop the reply and it does not stop the call. The partner keeps talking. When the app has a receipt, it tells the voice, and the voice may say one line, such as "That's sent." The voice does not say it is done before that receipt.
-9. **One changing action at a time, per partner.** A second approval is accepted and bound, and marked so he can see it will run when the current action finishes. It does not join the running action, and it does not cancel it.
-10. **Queue and Send now together.** A message sent without Send now stays queued, in the order typed, and goes out when the current turn ends. Send now jumps that queue for that one message. Queued messages stay queued, in their original order, behind it. They are not discarded and they are not sent as part of the Send now turn.
-11. **Order on the thread.** Each message is kept when he submits it, so a reload shows the same lines. Display order is: what was already said, the stopped partial if a typed reply was stopped, the Send now message, its reply, then each queued message as it is later sent. States he can tell apart: kept, queued, stopped, sending now, answered. A line is not shown as answered unless a reply was kept for it.
-12. **Idempotency.** Each submission has one request id. A repeat, a reload, a timeout, or a failed delivery does not create a second note, a second reply, or a second action.
+1. **Save the text that will be used.** On a call, work that changes something becomes one pending action. The partner says one short line, "Saved for your approval." No card id is spoken, and there is no second spoken question. The action appears in that conversation's chat within two seconds, while the call continues. It does not expire in minutes. It stays until it is approved, changed, or dropped.
+2. **Preparing is not changing.** "Do this ticket" or "make a spec" does not approve a blank check, and it does not ask for two yeses. The request runs at once as a draft turn. That turn may propose and may not execute. The pending action is the partner's own proposal, with the real title and body: Master Craftsman's tool proposal, or Chief of Staff's task proposal. One approval, of that text. A message to Claude Code, Codex, or Grok is different: his own sentence is already the text, so no draft turn runs, and that sentence is the pending action.
+3. **One approval, bound on the server.** Approval is bound to that action's id and the exact text. A typed remark that is not an approval approves nothing. An approval of an action that is gone runs nothing and says so. An edit drops the old action and creates a new one. The old id cannot be approved.
+4. **A bare yes is only for the moment he was just asked.** A bare spoken yes approves only as his next utterance after "Saved for your approval," inside the answer window already used on the direct path (`ANSWER_S`, 30 seconds from the line starting to play). After that, on the call, it takes approval words: "approve it," "approved," or "send it." A bare typed "yes" approves only when that action is the last thing shown in that chat. Otherwise it takes "approved," naming which, or the button. A "yes" to a later question does not run an older action.
+5. **The same words for every kind of waiting item.** He does not learn a different yes for a send card, a tool proposal, a task proposal, a walk hold, or a voice action. They appear in the one list for that conversation and take the words in rules 3 and 4. The table below says what the store does with each mechanism that already exists.
+6. **Typed approval is the same chat.** "approved" approves when exactly one action is waiting and it is the last thing shown, or when his words name which, or when he approves all in words that say so. The button beside an action approves that one. This works minutes later, and during the live call.
+7. **Send now does not steer.** A Send now message is not injected into a reply the model is already generating. He is not told that the running reply consumed it.
+8. **Send now during a typed reply stops that reply.** The reason is that his new message may change what the reply should be. The stopped request and the partial reply stay in the conversation the partner reads on the next turn, marked stopped, not complete. The partner answers the new message knowing what it was doing and how far it got, and treats the new message as new information for the work in hand. It carries on with the earlier work in that light, unless his message says to drop it. Work the stopped reply had already done stays done and is not repeated. Work it had not finished is neither lost silently nor redone silently: the next reply says in one line what was left. A proposal or pending action waiting for approval is not approved or cancelled by the stop.
+9. **Send now during a voice turn runs beside the call.** The call is not ended, paused, or restarted. The typed line is kept in the thread at once and is known to the voice as the owner's words. Speech already coming out is not cut off. The partner takes up the new line at the next natural point.
+10. **What an approval does while something else is running.** An action the platform runs itself, such as a message to an agent, runs at once, beside a typed reply or a call. An action that needs the partner's work runtime is accepted and bound at once, shown as "approved, runs next," and runs when that runtime is free. It does not join the running turn and it does not cancel it. Beside a call, both kinds are fine: the voice model is not the work runtime, so the call continues either way. The partner says it is done only after the app has a receipt, and then only one line.
+11. **One changing action at a time, per partner.** A second approval that needs the runtime waits as "approved, runs next." A platform send does not take that runtime, so it does not wait behind a draft.
+12. **Queue and Send now together.** A message sent without Send now stays queued, in the order typed, and goes out when the current turn ends. Send now jumps that queue for that one message. Queued messages stay queued, in their original order, behind it.
+13. **Order on the thread.** Each message is kept when he submits it, so a reload shows the same lines. Display order is: what was already said, the stopped request and its partial, the Send now message, the reply that carries on, then each queued message as it is later sent. States he can tell apart: kept, queued, stopped, sending now, answered. A line is not shown as answered unless a reply was kept for it.
+14. **Idempotency.** Each submission has one request id. A repeat, a reload, a timeout, or a failed delivery does not create a second note, a second reply, or a second action.
+
+Rules 7, 8, 9, 12, and 13 are slice 3. They are specified now so the sign-off covers them. Slice 1 does not build Send now.
+
+## What already waits, and what this store does with it
+
+One list per conversation. The same approval words. The existing executor still performs the work. The store is the record he sees and the only door that may call that executor.
+
+| What exists today | This store | In the one list | Approval words |
+| --- | --- | --- | --- |
+| Send cards (`send_cards.py`) | Wraps the card. A voice-page ask does not also ask for a card id. | Yes | The words in rules 4 and 6. "yes" plus the card id still works as an alias, so an old habit is not a refusal. |
+| Master Craftsman's tool proposal (`core/mc_tools/service.py`, `_pending_tool_proposal`) | Wraps it. The proposal is the pending action for a ticket or a file. Approving the list item approves that proposal. There is not a second yes. | Yes | The same words |
+| Chief of Staff's task proposal (`domains/cos/task_tools.py`) | Wraps it, the same way. | Yes | The same words. "yes" plus her existing code still works as an alias. |
+| The walk's Decision and Task hold (`voice_walk.confirm`) | Slice 2. A task that changes something is his transcript, or the proposal the draft turn returns, not the model's "Task:" paraphrase. A decision that only remembers stays a note and is not in this list. | The task, when it is an action | The same words. The hold's bare yes outside the answer window no longer confirms. |
+| The direct path's in-memory waiting action (`direct_host.py`, 30 seconds, lifetime 120 seconds) | Left in place as the spoken answer window only. It points at the durable action. It does not run work by itself, and it is not the record that survives the call. | The durable action, not a second row | A bare spoken yes only inside that window, as rule 4 |
 
 ## Safety rule
 
 Nothing that changes something runs without the owner's approval of that action's id and exact text.
 
-The voice model has no action tools on either path. The only function that may start such work is the approval function on the pending-action store. Send now of an ordinary message does not call it. Stopping a reply does not call it. A spoken yes calls it only when exactly one action is waiting and the yes is a bare yes for that action. The store refuses an approval whose text does not match the text that was saved.
+The voice model has no action tools on either path. The only function that may start such work is the approval function on the pending-action store. A draft turn may propose and may not execute. Send now of an ordinary message does not call the approval function. Stopping a reply does not call it. A spoken yes calls it only inside the answer window, and only for the action just saved. The store refuses an approval whose text does not match the text that was saved.
+
+A Private conversation keeps nothing. No action is written. The partner says that this conversation does not keep an action.
+
+## Where the store lives
+
+One module, `core/pending_actions/`. Files, not a new database table. Each process writes only the partner it serves.
+
+| Partner | Process that writes | Folder |
+| --- | --- | --- |
+| Master Craftsman | The portal, which already serves his chat and his voice | The guild data root that already holds his send cards, in `pending-actions/` beside them |
+| Chief of Staff | cos-scheduler, which already serves her chat and her direct voice | Her scheduler data directory, outside her runtime's mounts, in `pending-actions/` beside her voice store. The same boundary as `COS_VOICE_DIR`: her runtime does not read this folder. |
+
+The two folders are not one merged list. Each conversation has its own list, read by that partner's chat. A reload on another device reads the same files.
 
 ## Architecture
 
@@ -39,117 +82,138 @@ The voice model has no action tools on either path. The only function that may s
    |  speaks                         |  types
    v                                 v
  Voice call                      Chat composer
- (walk or direct)                Send | queue | Send now
+ (direct path, then the walk)    Send | queue | Send now
    |                                 |
-   |  transcript                     |  immediate admit
    v                                 v
- Pending-action store  <--------  Approval, if the line is one
-   |  save only                      |  else ordinary Send now
-   |                                 v
-   |                            Stop a typed reply only
-   |                                 |
-   +---- approve ---->  Partner work runtime (one changing action)
-   |                                 |
-   |                                 v
-   +<----------- receipt ------------+
+ Is this changing work?
+   |                |                |
+   | no             | yes            | approval, or Send now
+   |                v                v
+   |         Draft, if the text      Immediate admit
+   |         does not exist yet      (slice 3 for Send now)
+   |         (a ticket, a spec)
+   |                |
+   |                v
+   |         Pending-action store
+   |                |
+   +---- approve ---+---->  Platform send, at once
+   |                |
+   |                +---->  Partner work runtime, when it is free
+   |                                |
+   +<-------------- receipt --------+
    |
-   +------->  Chat thread (the action, the approval, the receipt)
+   +------->  Chat thread
    |
    +------->  Voice, one line, only after the receipt
 ```
 
-- **Voice call.** The browser session and the voice model. Master Craftsman's walk is `minimoi_portal/guild_ui/mc_voice.py` and `mc/voice_walk.py`. His direct path is `mc_voice_direct.py`. Chief of Staff's direct path is `domains/cos/direct_voice.py` on `core/realtime_voice/direct_host.py`. The model talks. It does not act.
-- **Chat composer.** Master Craftsman: `mc_queue.js` and `conversation.js`. Chief of Staff: the queue in `domains/cos/templates/cos_ui.html`. Today both accept a follow-up only as queued. The build adds Send now on each queued line and on the composer, in both chats, on desktop and phone, including the Guild chat and the Master Craftsman popup.
-- **Immediate admit.** One server admission for Send now and for a typed approval. It writes the line into the conversation at once and does not take the queue lock. Master Craftsman's queue today is `guild.mc_turn_ledger` through `api._queue_turn` (`queue: true` returns 202). Chief of Staff's is `domains/cos/history.py` `History.queue`, at most five, served by `/ui/queue`. A voice consult today waits when a turn is busy (`mc_voice_direct.py` `typed_turn`, `WAIT_CODES`). Immediate admit is the bypass of that wait for an approval and for Send now. It is not a second copy of either queue.
-- **Pending-action store.** A durable record per action, in the conversation, not the direct path's in-memory waiting action (that one expires in about two minutes and is not this store). Fields: id, conversation, partner, owner, kind, addressee, exact text, text hash, state, source, created time. States: pending, approved, running, done, dropped, gone. An edit drops the old action and creates a new one. The old id cannot be approved. This store is the safety boundary.
-- **Stop a typed reply only.** Master Craftsman already has a stop that asks the relay to abort (`mc/streaming.py`, `mc/openclaw.py`). Chief of Staff's queue has no stop today. The build adds one that keeps the partial and marks it stopped. If her runtime cannot abort in time, the late result is kept and marked stopped, and it is not the answer to the Send now message. A voice session is never stopped by this box.
-- **Partner work runtime.** Master Craftsman's turn (`api._answer_turn` and his tools). Chief of Staff's Confer turn (`chief_of_staff._process_confer_turn`). One changing action at a time for that partner. A lookup is not this box. It still runs without approval.
-- **Chat thread.** The open page reads the store on its existing refresh, often enough that a saved action is visible within two seconds. A phone that opens the chat later reads the same record. The call ending is not what makes it appear.
-- **Voice, after the receipt.** The app passes one short outcome into the live call. The partner may say it once. No receipt, no claim that the work was done.
+- **Is this changing work?** The deciding step. A lookup, a status question, and ordinary talk are not pending actions. The partner answers them. A message to an agent, with words beyond an empty subject, is an action whose text is his sentence. A ticket, a specification, or a file is a draft request: the runtime may propose and may not execute. On the direct path the server's existing understanding of the utterance makes this choice. On the walk, slice 2, the server's utterance route runs the same parser. The model's own "Task:" line does not make the choice, and it is not the text that is saved.
+- **Voice call.** Master Craftsman's direct path is `mc_voice_direct.py`. Chief of Staff's is `domains/cos/direct_voice.py` on `core/realtime_voice/direct_host.py`. The walk is `mc_voice.py` and `mc/voice_walk.py`, built in slice 2. The model talks. It does not act.
+- **Chat composer.** Master Craftsman: `mc_queue.js` and `conversation.js`, including the popup. Chief of Staff: the queue in `domains/cos/templates/cos_ui.html`. Slice 1 adds the action row and the button. Slice 3 adds Send now. Both, desktop and phone.
+- **Draft.** One turn of the partner's runtime. It writes the proposal through the mechanism he already has. It does not create the ticket, the file, or the specification until that proposal is approved.
+- **Pending-action store.** `core/pending_actions/`. Fields: id, conversation, partner, owner, kind, addressee, exact text, text hash, state, source, created time, and the id of the wrapped proposal or card when there is one. States: pending, approved, running, done, dropped, gone.
+- **Immediate admit.** Slice 3. One admission for Send now and for a typed approval during a live turn. It writes the line at once and does not take the queue lock. Master Craftsman's queue is `guild.mc_turn_ledger` through `api._queue_turn`. Chief of Staff's is `History.queue`, at most five, served by `/ui/queue`. Slice 1's typed approval is accepted while a call is up because the voice model is not the work runtime. It does not yet bypass a typed reply's lock. That bypass is slice 3.
+- **Platform send.** A message to an agent. The portal sends it. It does not take the partner's runtime.
+- **Partner work runtime.** Master Craftsman's turn (`api._answer_turn` and his tools). Chief of Staff's Confer turn (`chief_of_staff._process_confer_turn`). One changing action at a time.
+- **Chat thread.** The open page reads the store on its existing refresh, often enough that a saved action is visible within two seconds. The call ending is not what makes it appear.
+- **Voice, after the receipt.** The app passes one short outcome into the live call. No receipt, no claim that the work was done.
 
-## How a pending action is captured
+## The walk, slice 2
 
-A line is changing work when it would create, change, close, or send something, including a ticket, a file, a job, a note that is an instruction to act, or a message to Claude Code, Codex, or Grok. A lookup, a status question, and ordinary talk are not pending actions. The partner answers those and does not ask for approval.
+Production runs Master Craftsman's calls on the walk. Slice 1 does not change that path. Slice 2 does, as follows.
 
-On a voice page, the line is parsed once. The action's text is that parse, not a second paraphrase by the model.
+- The server's utterance route, with the same parser as the direct path, decides whether the utterance is changing work. The model is not the decider.
+- The saved words are his transcript. For an agent message, that transcript is the action. For a ticket or a document, the transcript starts the draft turn, and the proposal that comes back is the action. The model's "Task:" or "Decision:" read-back is not the saved text.
+- A decision that only remembers something stays a note, written as today, and is not a pending action.
+- The walk's instructions are composed as Chief of Staff's are: operating rules, then the card. The card is not rewritten. One length rule remains, the card's. The walk's own manner lines that the card already covers are not repeated. One walk rule is added after the card: on this call he looks things up with the read tools, and nothing is checked for him.
+- The conversation composer stays usable while the call is open. The call does not take its lock. If the page hides it today, slice 2 shows it.
+- A typed line during the call, and a receipt, reach the live session as data. The server sends one note into the open walk session ("He typed: …" or "The app says: sent.") without ending the session and without turning that note into an instruction to act. The checkpoint and recent-talk behavior already on the branch stays. A checkpoint with fewer turns than the file already holds is refused, so an older post cannot shorten the record.
 
-- Empty is judged on the parsed text: no substantive words, only a pronoun, or only one noun and no claim. "Notify Claude Code of a defect" is empty. "Notify Claude Code of a serious defect" and "Notify Claude Code about the defect" are empty. "Tell Claude Code about it" is empty. A sentence that states what to say is an action. The five lines Claude Code ran against the branch are test cases. An empty line is not saved. The partner asks for the sentence. Nothing is sent.
-- The verbs are one set for both the parse and the emptiness check. `notify` and `ping` are in that set with tell, ask, message, and contact. A line the direct-ask check would accept becomes an action, not a model-turn send.
-- Master Craftsman's send card (`send_cards.py`) is not a second confirmation. For a voice-page ask, the card is the pending action. One yes, spoken or typed, approves it. The branch's current behavior, which asks for a spoken yes and then a card id, is removed.
-- Chief of Staff has no send-card door. Her changing work uses this same store and the same approval words.
-- On the walk, a spoken task is this pending action, not only a register note (`voice_walk.confirm`, topic `voice-task`). A decision that only remembers something stays a note. On the direct path, changing work is parked here instead of running on the first spoken yes. The in-memory waiting action remains for the spoken yes that approves the parked action. It is not the durable record.
-- The walk's instructions are composed as Chief of Staff's are: operating rules, then the card. The card is not rewritten. The card's sentence that the rules above decide what acts then points at the rules.
+## Empty, and correcting a bad line
+
+Nothing is sent before he has seen the text and approved it. The empty rule only refuses a subject with no words, a lone pronoun, or an article and one noun: "it," "the defect." "Tell Codex to stop." is saved and shown. He drops it if it is wrong.
+
+He corrects a mistranscribed action by typing "change it: " and the new words, or by the Edit button beside it. That drops the old action and creates a new one with the new text. The old id cannot be approved. Drop is its own button and does not approve.
+
+Test lines, all of them:
+
+| Line | Result |
+| --- | --- |
+| Notify Claude Code of a defect. | Refused. He is asked for the sentence. Nothing is saved. |
+| Notify Claude Code of a serious defect. | Refused. "a serious defect" is an article and a noun phrase with no claim of what to say. |
+| Notify Claude Code about the defect. | Refused. |
+| Tell Claude Code about it. | Refused. |
+| Tell Codex to stop. | Saved, shown, and waiting. |
+| Tell Claude Code that the Voice menu offers Grok while the call is on OpenAI. | Saved, shown, and waiting. |
+
+The verbs are one set: tell, ask, message, contact, notify, and ping.
 
 ## What he sees
 
 | Moment | Chat | Voice |
 | --- | --- | --- |
-| He asks for changing work | The action, with its exact text and a button | "Saved for your approval." |
-| One action waiting, he says yes | That action approved, then its receipt | He can keep talking. One line after the receipt. |
-| Two waiting, he says yes | Both still pending. The list stays. | A short line that they are in the chat. Nothing runs. |
-| He types approved, one waiting | That action runs | The call keeps going |
-| He types approved, several waiting | The list. Nothing runs. | The call keeps going |
-| He types an ordinary line and chooses Send now during a typed reply | The partial is marked stopped. His line is next. | No call in this case |
-| He does that during a call | His line is in the thread at once | The call keeps going. The voice knows the line. |
-| He types an ordinary line without Send now | Queued, in order, with a way to remove it or Send now | Unchanged |
-| The action he names is gone | "That is no longer waiting. Nothing was done." | The same, if he is on the call |
+| He asks for a message with real words | That sentence, and a button | "Saved for your approval." |
+| He asks for a ticket or a specification | "Preparing the draft." Then the proposal's title and body, and a button. Nothing is created yet. | One line that it is saved, once the proposal exists |
+| He says yes as his next utterance | That action approved, then its receipt | The call continues. One line after the receipt. |
+| He says yes later, or to another question | Nothing runs | The call continues |
+| Two are waiting, he says yes | Both still pending | Nothing runs |
+| The action is the last thing in the chat and he types yes | That action runs | The call keeps going, if one is up |
+| He types yes and the last thing is not the action | Nothing runs | |
+| He types approved, or uses the button | That action, as rules 4 and 6 | The call keeps going |
+| He types change it, and the new words | The old action is gone. The new text is waiting. | |
+| He drops it | Gone. A later approval says nothing was done. | |
 
 ## Cases
 
-Each case is one sequence the build must pass. The partner is Master Craftsman and, in the same shape, Chief of Staff, except where the case says otherwise.
+Each case is one sequence the build must pass, for Master Craftsman and, in the same shape, Chief of Staff, except where the case names the walk.
 
-1. **Phone, then typed approval.** On a call he says "Tell Claude Code the voice menu still offers Grok while the call is on OpenAI." The partner says it is saved. He ends the call. Five minutes later, on the phone, the chat shows that exact text. He types `approved`. One message is sent. The receipt is in the chat. A second `approved` does not send it again.
-2. **Desktop, approve while talking.** The call stays up. He asks for the same kind of message. The action is on the screen within two seconds. He types `approved` and keeps speaking. One send, one receipt. The call does not stop. When the receipt is back, the partner may say one line that it was sent.
-3. **Spoken yes.** One action is waiting. He says "yes". That action runs. He says "yes, and also tell Codex" and that does not approve the waiting one. It is a new line.
-4. **Two waiting.** Two actions are in the chat. "yes" and "approved" alone run nothing. "Approve the one to Claude Code" approves that one. "Approve both" approves both, and the second is marked to run when the first finishes. The button approves only its own action.
-5. **Dropped call.** The action was saved. The browser dies before End. The action is still in the chat. He approves it later. The checkpoint rules in the companion spec still apply to the transcript. The action does not depend on End.
-6. **Gone.** He drops the action, or it was already approved. A later `approved`, a button press repeated, or a spoken yes runs nothing and says it is no longer waiting.
-7. **Send now during a typed reply.** A reply is streaming. He sends "Make those three items one Board post-it" with Send now. The partial reply remains, marked stopped. The new message is answered next. Anything the stopped reply had already saved stays. A pending action on the screen is unchanged.
-8. **Send now during a voice turn.** He is talking. He types a correction and chooses Send now. The call continues. The correction is in the thread. The partner's next spoken turn can use it. The correction is not described as having been consumed by the sentence that was already playing.
-9. **Queued and Send now together.** He queues "Add a note of this" while a reply runs, then Send now "Ignore that note and answer the first question." The Send now message is dispatched next. The note message stays queued and is sent only after that turn, unless he removes it or chooses Send now on it too.
-10. **Send now while an approved action is running.** An approved message to Claude Code is in progress. He Send now "Also ask what version is deployed." The send to Claude Code is not cancelled and not repeated. The new message is kept and goes next, ahead of anything still queued, when the runtime is free. He can see that the action is still running and that the new message is next.
+1. **Phone, then typed approval.** On a direct-path call he says "Tell Claude Code the voice menu still offers Grok while the call is on OpenAI." The partner says it is saved. He ends the call. Five minutes later the chat shows that exact text. He types `approved`. One message is sent. The receipt is in the chat. A second `approved` does not send it again.
+2. **Desktop, approve while talking.** The call stays up. The action is on the screen within two seconds. He types `approved` and keeps speaking. One send, one receipt. The call does not stop. After the receipt the partner may say one line that it was sent.
+3. **Spoken yes, in the window.** One action was just saved. He says "yes" next. That action runs. He says "yes, and also tell Codex" and that does not approve it.
+4. **A bare yes too late.** The partner asks a later question. He says "yes." The saved action does not run. The same for a typed "yes" when the action is no longer the last thing in the chat.
+5. **Two waiting.** "yes" and "approved" alone run nothing. "Approve the one to Claude Code" approves that one. "Approve both" approves both. The one that needs the runtime is marked to run when it is free. The button approves only its own action.
+6. **A ticket.** He says "Open a ticket for the dropped calls, title and what we know." A draft turn proposes a title and a body. The chat shows that proposal. The ticket does not exist. He approves that text once. The ticket is created with that title and body, and no second question is asked.
+7. **A specification.** He says "Make a spec of the approval flow." The same shape as the ticket. The document is not written until he approves the proposal's text. One approval.
+8. **Dropped call.** The action was saved. The browser dies before End. The action is still in the chat. He approves it later.
+9. **Gone.** He drops the action, or it was already approved. A later approval runs nothing and says it is no longer waiting.
+10. **Send now during a typed reply.** Slice 3. A reply is streaming. He Send now "Make those three items one Board post-it." The partial stays, marked stopped. The new message is answered next, with the partial still in what the partner reads.
+11. **A correction in the middle of long work.** Slice 3. A reply is writing a specification. He Send now "The window is 30 seconds, not two minutes." The partial stays, marked stopped. The next reply uses 30 seconds and carries on with the specification. It says in one line what was left. It does not start a new document and does not silently redo what was already written.
+12. **Send now during a voice turn.** Slice 3. He types a correction and chooses Send now. The call continues. The correction is in the thread. The sentence already playing is not described as having consumed it.
+13. **Queued and Send now together.** Slice 3. He queues "Add a note of this," then Send now "Ignore that note and answer the first question." The Send now message is next. The note stays queued unless he removes it or chooses Send now on it too.
+14. **Send now while an approved action is running.** Slice 3. A platform send is in progress. He Send now "Also ask what version is deployed." The send is not cancelled and not repeated. The new message is kept and goes next, ahead of the queue, when a turn is free.
+15. **Walk.** Slice 2. The same as cases 1, 2, 6, and 8 on the walk. The saved text is his transcript or the draft proposal, not a "Task:" line. He can type `approved` in the composer while the call is open.
 
-## Differences between the partners and the paths
+## Tests
 
-| | Master Craftsman | Chief of Staff |
-| --- | --- | --- |
-| Production voice today | Walk, OpenAI only (`MINIMOI_MC_VOICE_PATH=realtime`) | Direct path, the provider he chooses |
-| Dev voice in the companion spec | Direct path, not yet applied to the host | Direct path |
-| Where a typed follow-up waits today | `guild.mc_turn_ledger` | `History.queue`, five messages, `/ui/queue` |
-| Stop a running typed reply | Relay abort exists | Must be added |
-| Agent-message parse | Send-card parse becomes the pending action | Same store. She has no send-card door. |
-| Voice consult while a turn is busy | Waits on the consult line | Her typed voice turn is her Confer turn |
+No live provider call.
 
-Both paths, walk and direct, use this store and these approval words. The walk does not grow a second provider. Provider choice remains the companion spec's Dev switch, and production stays the walk until the owner releases it.
+Slice 1: cases 1 to 9 through the API, both partners, including the six lines in the empty table, a second approval of the same id, a bare yes inside the window, a bare yes after it, a typed yes when the action is last, a typed yes when it is not, a Private conversation that writes nothing, and a draft proposal that cannot execute before approval.
 
-## What is already on the branch, and what this build changes
+Slice 2: case 15, the walk instruction order, a checkpoint that refuses a shorter transcript, and a typed line delivered into an open walk session without ending it.
 
-Already on `grok/770-voice-dev` and kept: the walk speaks from the pinned card, checkpoints, recent talk, the register, the Telegram poller guard, and the README and ARCHITECTURE split. Production compose stays unchanged.
+Slice 3: cases 10 to 14, in both chats, including that Send now does not approve a pending action and that the stopped partial is still in the context of the next turn.
 
-This build, after sign-off, changes these parts of that branch:
+## What is already on the branch
 
-- Walk instruction order becomes rules, then the card.
-- A voice-page agent ask becomes one pending action, judged empty on the parsed text. The extra spoken card-id confirmation is removed.
-- The durable pending-action store, the chat row, and typed and spoken approval are added for both partners.
-- Send now and immediate admit are added for both chats.
+Kept: the walk speaks from the pinned card, checkpoints, recent talk, the register, and the Telegram poller guard. Slice 2 amends the walk as this document says. Production compose stays unchanged.
+
+The README and ARCHITECTURE sentences on the branch describe Dev. They are not true until Dev is recreated, and they are not part of these slices. They belong to the release that changes production, if the owner still wants them.
 
 ## What waits
 
 | Item | Why it waits |
 | --- | --- |
-| Applying the branch to dev.minimoi.ai | The owner gives the word after the build is reviewed |
-| Production `MINIMOI_MC_VOICE_PATH` | A separate release. This spec does not switch it. |
-| README and ARCHITECTURE PDFs | `scripts/docs/publish_key_docs.py`, on the owner's word |
+| Slice 1 | A signed-off comment on this version |
+| Slice 2 | Slice 1's diff reviewed |
+| Slice 3 | Slice 2's diff reviewed |
+| Dev, for a spoken try of slice 1 | The owner's word, after slice 1 is reviewed |
+| Production `MINIMOI_MC_VOICE_PATH` | A separate release |
+| README and ARCHITECTURE, and their PDFs | The production release, on the owner's word |
 | Why the 3 December calls dropped | The production portal log, about 11:05–11:20 Chicago, paths containing `/mc/voice/walk/` |
-| A Guild Operate link to the register | Not part of this flow |
-| Proof that the 26 November filler and confirmation loops are gone | A spoken check on Dev, after the build. This spec does not claim they are gone. |
+| Proof that the 26 November filler and confirmation loops are gone | The spoken try on Dev. This specification does not claim they are gone. |
 
-The waiting-notices panel reads this store, so a saved action is on the list he already has. Dismissing a notice does not approve it and does not drop it. Dropping is its own action.
-
-## Tests the build adds
-
-No live provider call. The API cases above, including both partners for the approval sequences and both composers for Send now. Also the five spoken lines from the review: two empty "notify" lines, "notify … about the defect", "tell … about it", and one line that states the message and therefore becomes one action. A test that a second approval of the same id does not send twice. A test that Send now does not approve a pending action. A test that a voice session is still the same session after a typed approval.
+The waiting-notices panel reads this store. Dismissing a notice does not approve the action and does not drop it.
 
 ## Sign-off
 
-Claude Code reviews this document and answers on pull request 771 with **signed off** or **changes needed**, naming each change. The owner is told here when the commit is posted. Grok builds only after the signed-off comment. The build is reviewed before Dev. Dev is updated only on the owner's word.
+Claude Code reviews this version and answers on pull request 771 with **signed off** or **changes needed**, naming each change. The owner is told when the commit is posted. Grok builds slice 1 only after the signed-off comment.

@@ -1,7 +1,7 @@
 # Spec 770 — Dev voice and persona bundle, as built for review
 
 **Version:** 0.1 · **Date:** 3 December 2026 · **Author:** Grok · **Decision owner:** the owner
-**Status:** As-built description of commit `2e4e5289`. The approval flow and Send now are specified in `docs/specs/spec_770_approval_and_send_now_2026-12-03.md`. That document is the contract for the next build. Nothing in either document authorizes a Dev update, a merge, or a production release. Build of the new flow waits for a signed-off comment on pull request 771.
+**Status:** As-built description of commit `2e4e5289`. The approval flow and Send now are specified in `docs/specs/spec_770_approval_and_send_now_2026-12-03.md` version 0.2. That document is the contract for the next build. Nothing in either document authorizes a Dev update, a merge, or a production release. Build of slice 1 waits for a signed-off comment on pull request 771.
 
 Reviewers are Claude Code and Codex. The owner reads it and decides which review findings are built before anything is applied to dev.minimoi.ai.
 
