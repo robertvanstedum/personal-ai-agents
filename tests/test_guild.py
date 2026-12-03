@@ -1,3 +1,7 @@
+import re
+from pathlib import Path
+
+
 def test_guild_queue_redirects_unauthenticated(portal_client):
     r = portal_client.get("/guild/build")
     assert r.status_code in [200, 302]
@@ -26,7 +30,13 @@ def test_owner_roadmap_hides_recursive_pdf_link_and_renders_mermaid():
 
         assert response.status_code == 200
         assert "Download the formatted PDF" not in html
-        assert html.count('class="language-mermaid"') == 3
+        # The page renders whatever diagrams ROADMAP.md holds; the document
+        # decides how many, so the count is read from it, not pinned here.
+        roadmap = (Path(__file__).resolve().parents[1] / "ROADMAP.md").read_text(
+            encoding="utf-8"
+        )
+        diagrams = len(re.findall(r"^```mermaid\s*$", roadmap, re.M))
+        assert html.count('class="language-mermaid"') == diagrams
         assert '/static/vendor/mermaid-11.16.0.min.js' in html
         assert "cdn.jsdelivr.net" not in html
         assert 'mermaid.run({ nodes: diagrams }).catch' in html
