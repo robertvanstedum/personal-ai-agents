@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Read the introduction and current state of mini-moi, a personal AI agent platform.">
+  <meta name="description" content="Mini-moi is a personal AI agent platform, built so that the owner and the agents get better together over time. Release 1.2 has been in production since 9 November 2026.">
   <title>About — mini-moi</title>
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Source+Sans+3:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/portal.css?v=20260805-public5">
+  <link rel="stylesheet" href="/static/portal.css?v=20261202-about1">
 </head>
 <body class="about-page">
 
@@ -35,40 +35,67 @@
       <h1>mini-moi</h1>
       <div class="about-document-rule" aria-hidden="true"></div>
       <a class="about-pdf-link" href="/about/readme.pdf" download>
-        Download full README <span>(PDF · 12 pages)</span>
+        Download full README <span>(PDF · 10 pages)</span>
       </a>
     </header>
 
     <section class="about-introduction" aria-label="Project introduction">
-      <p class="about-release-line"><em>1.2 beta, November 2026.</em></p>
+      <p class="about-release-line"><em>Release 1.2, in production since 9 November 2026.</em></p>
       <p>
-        mini-moi is a personal AI agent platform. It carries context across
-        reading and research, language learning, and the work of building and
-        running the system itself. It remembers my interests, what I have
-        already investigated, how my thinking develops, what I decide to
-        follow up on, and what I got wrong.
+        Mini-moi is a personal AI agent platform, in daily use since February
+        2026 and on AWS since June 2026. Release 1.2, in production since
+        November, gives its two agent partners improved tools, skills and
+        memory.
       </p>
       <p>
-        The same pattern applies beyond one person. Persistent context and
-        feedback can help teams, organizations, and their systems learn and
-        improve over time. This repository is the personal version.
+        It has five domains. Three are learning domains:
+        <strong>Curator</strong>, for daily reading and sustained research in
+        geopolitics and finance, and <strong>Mein Deutsch</strong> and
+        <strong>Meu Português</strong>, for language immersion in unscripted
+        conversation with personas. Two are partner domains, where the owner
+        and an agent work together: <strong>Guild</strong>, where Master
+        Craftsman leads the design, build and operation of the platform
+        itself, and <strong>Chief of Staff</strong>, the owner's strategic
+        thinking partner, which keeps goals and decisions across all of it.
       </p>
       <p>
-        mini-moi has been in daily use since February 2026 and on AWS since
-        June 2026. Release 1.2 went to production as a beta on 9 November
-        2026. This repository documents the system as it works today, with
-        current capability kept distinct from planned work. Where the 1.2 end
-        state is ahead of production, I say <strong>1.2 (beta)</strong> and
-        name the open issue.
+        The aim is that the owner and the agents get better together over
+        time. The agents improve through retained context and feedback, while
+        the owner builds knowledge, judgment and skills. That loop works today
+        in parts of the solution, and it will extend through more of it over
+        time.
+      </p>
+      <p>
+        It is built to evolve as the AI era develops, and to preserve
+        optionality and independence. From the start, the design was to keep
+        the models swappable and to include a local open-source one. The cloud
+        models have the world's knowledge. What they do not have is the user's
+        context: what was read, what is being practiced, what was decided and
+        why, and what went wrong. Mini-moi keeps that record itself, so a
+        model can be replaced and the history stays.
+      </p>
+      <p>
+        It is built through specification-driven development, CI/CD and review
+        by multiple agents: coding agents detail the specifications with the
+        owner and produce the code, and both are cross-reviewed by other
+        agents. The use today is personal, but it is built with engineering
+        discipline and is transferable to other contexts.
+      </p>
+      <p>
+        <strong>Built with:</strong> Python, Flask and FastAPI, PostgreSQL and
+        Docker Compose on AWS (EC2, S3, Parameter Store); GitHub Actions for
+        CI/CD; an LLM gateway on LiteLLM; human-in-the-loop sign-off for agent
+        actions; retrieval (RAG) with semantic search over a local embedding
+        model.
       </p>
     </section>
 
-    <section class="about-current" aria-labelledby="about-current-heading">
-      <h2 id="about-current-heading">Current state (1.2 beta, November 2026)</h2>
+    <section class="about-current" aria-labelledby="about-domains-heading">
+      <h2 id="about-domains-heading">The five domains</h2>
       <p>
-        Five user-facing domains. Two are partner domains, formalized in 1.2,
-        where agents and I work on the platform and on my own priorities.
-        Three are the learning domains the platform grew from.
+        Three are learning domains, the ones the platform grew from. Two are
+        partner domains, where the owner and an agent work together. Release
+        1.2 gave those agents improved tools, skills and memory.
       </p>
       <table>
         <thead>
@@ -79,103 +106,146 @@
         </thead>
         <tbody>
           <tr>
-            <th scope="row">Guild</th>
-            <td>
-              Design and build. Master Craftsman (MC), the main agent of my
-              Workshop, works here and is live in production by chat, and by
-              voice as a lighter walk until voice parity in 1.2 (beta) (#659).
-              It coordinates the coding agents that build mini-moi, judges
-              what comes back, and acts only through mini-moi's tools under a
-              policy I approved.
-            </td>
-          </tr>
-          <tr>
-            <th scope="row">Chief of Staff</th>
-            <td>
-              My thinking partner across all of mini-moi, live in production by
-              chat and voice. It keeps my goals, plans, decisions, reminders
-              and a Board, watches on a schedule, and pushes back.
-            </td>
-          </tr>
-          <tr>
             <th scope="row">Curator</th>
             <td>
-              Daily reading and sustained research. Each morning it ranks about
-              700 candidates from international RSS feeds, X bookmarks, and
-              theme-driven web search down to 20, with a serendipity reserve
-              against a closed loop. Selected articles become investigations,
-              deeper dives with a separate challenger pass, and a thinking
-              record. Research intelligence lives here.
+              Daily reading and sustained research in geopolitics and finance.
+              Each morning it takes in more than 1,000 candidates from
+              international RSS feeds, X bookmarks and theme-driven web
+              search, and delivers 20. A selected article can become a scan, a
+              research thread or a deeper dive with a second model challenging
+              the first. The reader's reactions and comments shape later
+              selections, and a serendipity pool guards against a closed loop.
             </td>
           </tr>
           <tr>
             <th scope="row">Mein Deutsch</th>
             <td>
-              German immersion that began with a trip to Vienna and no chance
-              to speak beforehand. AI personas I write, in everyday scenes,
-              hold unscripted voice conversations adapted to what I can manage.
-              Reading (Lesen) and writing with correction feed the same loop,
-              and each session shapes the next.
+              German immersion. AI personas in everyday scenes hold unscripted
+              voice conversations adapted to the learner's level, and a real
+              exchange can become a new scene to practise later. Reading and
+              corrected writing feed the same loop, and each session shapes
+              the next.
             </td>
           </tr>
           <tr>
             <th scope="row">Meu Português</th>
             <td>
-              The same design for Brazilian Portuguese, for a family with
-              different levels. Each person keeps a separate learning record;
-              nobody is sorted into a level.
+              The same design for Brazilian Portuguese, for several learners
+              at different levels. Nobody is sorted into a level, and each
+              learner keeps a separate record.
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">Guild</th>
+            <td>
+              The platform's workshop, in four areas: Build, Operate, Improve
+              and the Prototype Lab. Its agent, Master Craftsman, sets and
+              enforces the standards for how mini-moi is built and operated.
+              It reads the code and the specifications, drafts and proposes
+              changes, hands signed-off work to coding agents and judges what
+              comes back.
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">Chief of Staff</th>
+            <td>
+              The owner's thinking partner across all of mini-moi. Chief of
+              Staff keeps goals, decisions, reminders and a Board of work in
+              progress, carries professional initiatives, and is expected to
+              disagree when the evidence points away from the easy answer.
             </td>
           </tr>
         </tbody>
       </table>
       <p>
-        Records and Guildhall are foundations, not domains: Guildhall is the
-        room where I meet both partners, and Records keeps those meetings.
+        Three foundations sit under the domains. <strong>Guildhall</strong> is
+        the room where the owner meets both partners at once, and
+        <strong>Records</strong> keeps those meetings. <strong>The
+        Vault</strong> is the memory behind the work: the conversations and
+        build sessions where things were decided.
       </p>
     </section>
 
-    <section class="about-new" aria-labelledby="about-new-heading">
-      <h2 id="about-new-heading">What is new in 1.2</h2>
-      <ul>
-        <li><strong>Two AI partners, live in production.</strong> Master
-          Craftsman and Chief of Staff, each on its own runtime, reachable by
-          chat and voice, each acting only through its own tools bound to my
-          turn.</li>
-        <li><strong>Agent coordination.</strong> Guildhall, where MC, CoS and I
-          meet in one room; a helper for each partner under a charter I
-          approved; delegation to the coding agents only on my exact approval;
-          and one approval model, a card with the exact text and a one-time
-          code, with a receipt kept.</li>
-        <li><strong>Memory that every participant builds.</strong> Builder
-          sessions, partner conversations and chat exports land on one
-          file-first shelf, the Vault. A source captures nothing until I
-          approve it, and sync never deletes.</li>
-      </ul>
+    <section class="about-current about-new" aria-labelledby="about-new-heading">
+      <h2 id="about-new-heading">What Release 1.2 added</h2>
       <p>
-        Governance you can check, model choice without lock-in, and voice with
-        the same power as text round out the release. The README has each in
-        full.
+        Release 1.2 is a major upgrade to Guild and Chief of Staff. Their
+        agent partners, Master Craftsman and Chief of Staff, now have tools,
+        skills and memory of their own, and ways to work together, with other
+        agents and with the owner.
+      </p>
+      <ul>
+        <li><strong>Two partners in production.</strong> Master Craftsman and
+          Chief of Staff each have their own container and their own tools.
+          Either one is reached by chat or by voice.</li>
+        <li><strong>Three ways to work together.</strong> The owner talks to
+          either partner directly, asks Chief of Staff to take a question to
+          Master Craftsman, or meets both in Guildhall, a standing meeting
+          room that is new in 1.2.</li>
+        <li><strong>Memory: the Vault.</strong> The platform's long-term
+          memory. Conversations with the partners and build sessions are
+          stored as they happen, and work done outside the platform is synced
+          in afterwards. A source captures nothing until the owner approves
+          it. The partners search it by meaning as well as by exact words and
+          get back cited passages.</li>
+        <li><strong>Sign-off.</strong> Certain actions need a sign-off each
+          time. The platform shows the exact text with a one-time code, and
+          the action goes through only when the owner replies with that code.
+          A receipt is kept.</li>
+        <li><strong>Delegated work.</strong> When a job is signed off, a job
+          runner takes it, works in a fresh copy of the repository and reports
+          back.</li>
+      </ul>
+    </section>
+
+    <section class="about-current about-state" aria-labelledby="about-current-heading">
+      <h2 id="about-current-heading">Where Release 1.2 leaves things</h2>
+      <p>
+        <strong>In production and in use:</strong> both partners by chat and
+        voice, Vault search by keyword and meaning, Guildhall meetings, and
+        sign-off. Chief of Staff reading a file shared in a meeting is
+        verified.
+      </p>
+      <p>
+        <strong>In production with little use so far:</strong> delegated work,
+        and coding agents in meetings.
+      </p>
+      <p>
+        <strong>Built and not yet accepted:</strong> Master Craftsman reading
+        a meeting file, a sign-off made inside a meeting, and voice with the
+        partners on a phone.
+      </p>
+      <p>
+        <strong>Known limits:</strong> it has one active user, the owner, and
+        has not been used at the scale of a business; restores from the
+        backups have not been drilled, apart from the Vault's drill, which is
+        run by hand; production runs on one host with one operator; and the
+        two language domains are still separate implementations.
+      </p>
+      <p>
+        Saved context is a design choice, not a result. Parts of the loop work
+        today: Curator's article selection, German's reviewed conversation
+        memory, saved vocabulary and corrected writing, and the partners
+        retrieving earlier decisions from the Vault. Whether the partners use
+        that record well over months is still to be judged, and neither has
+        finished its evaluation.
       </p>
     </section>
 
-    <section class="about-operations" aria-label="Operations and references">
+    <section class="about-operations" aria-label="References">
       <p>
-        Production is one modest AWS EC2 instance, with Cloudflare in front
-        through a tunnel to the host. MC is its own container stack, deployed
-        on a release tag. Dev and staging run on a second, smaller instance.
-        Backups run daily, local and encrypted off-site, with a weekly second
-        copy.
+        The repository documents the system as it works today, keeping what is
+        built and verified separate from what is planned. The maintained
+        reference documents are:
       </p>
-      <p>The maintained reference documents are:</p>
       <ul>
-        <li><strong>ARCHITECTURE.md</strong> - system design and the implementation as it stands (1.2 beta)</li>
-        <li><strong>OPERATIONS.md</strong> - how the production system runs (being revised for 1.2)</li>
-        <li><strong>ROADMAP.md</strong> - current plans and the record of what shipped (being revised for 1.2)</li>
+        <li><strong>ARCHITECTURE.md</strong> - the design and the reasons for it</li>
+        <li><strong>OPERATIONS.md</strong> - how the production system runs</li>
+        <li><strong>ROADMAP.md</strong> - what comes next and the record of what shipped</li>
       </ul>
       <p>
-        The <a href="/tour">product tour</a> shows the production interface
-        across the domains and follows one Curator topic from the daily
-        briefing into long-form research. Its screenshots predate 1.2.
+        <a href="/tour">A look inside</a> shows the production interface
+        across the five domains.
       </p>
     </section>
 

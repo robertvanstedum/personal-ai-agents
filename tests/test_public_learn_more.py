@@ -55,12 +55,17 @@ def test_about_page_uses_readme_introduction(client):
         soup.select_one(".about-document").get_text(" ", strip=True).split()
     )
 
-    assert "mini-moi is a personal AI agent platform" in story
-    assert "The same pattern applies beyond one person" in story
-    assert "This repository is the personal version" in story
+    assert "Mini-moi is a personal AI agent platform" in story
+    assert "Release 1.2, in production since 9 November 2026" in story
     assert "in daily use since February 2026" in story
     assert "on AWS since June 2026" in story
-    assert "Current state (1.2 beta, November 2026)" in story
+    assert "the owner and the agents get better together over time" in story
+    assert "preserve optionality and independence" in story
+    assert "Where Release 1.2 leaves things" in story
+    assert "Master Craftsman" in story
+    assert "beta" not in story.lower()
+    for first_person in (" I ", " my ", " My ", " me "):
+        assert first_person not in story
     assert "Curator" in story
     assert "Mein Deutsch" in story
     assert "Meu Português" in story
@@ -69,11 +74,34 @@ def test_about_page_uses_readme_introduction(client):
 
     pdf_link = soup.select_one('.about-pdf-link[href="/about/readme.pdf"]')
     assert pdf_link is not None
-    assert "PDF · 12 pages" in pdf_link.get_text(" ", strip=True)
+    assert "PDF · 10 pages" in pdf_link.get_text(" ", strip=True)
 
     header_links = _links(soup.select(".front-door-account a"))
     assert "GitHub" not in header_links
     assert "LinkedIn" not in header_links
+
+
+def test_about_pdf_link_states_the_real_page_count(client):
+    soup = BeautifulSoup(client.get("/about").get_data(as_text=True), "html.parser")
+    pages = len(PdfReader(REPO_ROOT / "README.pdf").pages)
+
+    assert f"PDF · {pages} pages" in soup.select_one(".about-pdf-link").get_text(
+        " ", strip=True
+    )
+
+
+def test_landing_blurb_is_in_the_system_voice(client):
+    soup = BeautifulSoup(client.get("/").get_data(as_text=True), "html.parser")
+    blurb = " ".join(soup.select_one(".front-about").get_text(" ", strip=True).split())
+    description = soup.select_one('meta[name="description"]')["content"]
+
+    assert "the owner and the agents get better together over time" in blurb
+    assert "it stays when a model is replaced" in blurb
+    assert "Chief of Staff" in blurb
+    for text in (blurb, description):
+        assert "built for my own daily use" not in text
+        for first_person in (" I ", " my ", " me "):
+            assert first_person not in text
 
 
 def test_about_pdf_downloads_maintained_readme(client):
