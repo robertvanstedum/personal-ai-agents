@@ -364,7 +364,13 @@ class ToolService:
         from . import read_only
         if not read_only.allowed(b.note_request_id, caller.tool):
             _log.info("mc tool %s refused: tool_read_only", caller.tool)
-            raise NotBound("tool_read_only")      # a spoken lookup: refused before it is recorded or counted
+            raise NotBound("tool_read_only")
+        from core.pending_actions.draft import DraftRefused, admit_mc
+        try:
+            admit_mc(b.note_request_id, caller.tool)   # a draft may propose; it may not act
+        except DraftRefused:
+            _log.info("mc tool %s refused: tool_draft", caller.tool)
+            raise NotBound("tool_draft")      # a spoken lookup: refused before it is recorded or counted
         binding_mod.admit(conn, b, tool=caller.tool, tool_call_id=caller.tool_call_id,
                           policy_version=caller.policy_version, limit=caller.rule.max_operations_per_turn)
         self._admitted.turn = (b.ledger_id, b.generation, caller.tool_call_id)

@@ -406,7 +406,43 @@ class ChiefOfStaff(DirectVoiceAdapter):
             lines.pop(0)
         return "\n".join(lines)
 
-    def typed_turn(self, handle, principal, sid, n, name, text, *, item, read_only=False):
+    def _pending_store(self):
+        if getattr(self, "_pending_store_override", None) is not None:
+            return self._pending_store_override
+        from core.pending_actions.roots import cos_store
+        return cos_store()
+
+    def _voice_private(self, conversation):
+        if self._history is None or not isinstance(conversation, str):
+            return False
+        try:
+            doc = self._history.conversation(conversation)
+        except Exception:
+            return False
+        return bool(doc and (doc.get("private") or doc.get("read_only")))
+
+    def consider_work(self, text, request_id=None, conversation=None):
+        from core.pending_actions.host import consider
+        return consider(self._pending_store(), conversation=conversation, partner="cos", owner="owner",
+                        text=text, private=self._voice_private(conversation), request_id=request_id)
+
+    def take_spoken(self, text, conversation=None):
+        from core.pending_actions.host import take_spoken
+        return take_spoken(self._pending_store(), conversation=conversation, owner="owner", text=text)
+
+    def pending_count(self, conversation=None):
+        from core.pending_actions.host import pending_count
+        return pending_count(self._pending_store(), conversation)
+
+    def finish_pending(self, slot, conversation=None):
+        from core.pending_actions.host import finish
+        return finish(self._pending_store(), slot, conversation=conversation, sender=getattr(self, "_pending_sender", None))
+
+    def keep_draft_reply(self, slot, answer, conversation=None):
+        from core.pending_actions.host import keep_reply
+        keep_reply(self._pending_store(), slot, answer, conversation=conversation)
+
+    def typed_turn(self, handle, principal, sid, n, name, text, *, item, read_only=False, draft=False):
         """Her canonical Confer turn on his words (§6.4), bounded by turn_deadline() (typed Confer's own bound), its
         outcome by the dispatch boundary: an exception before anything was dispatched is not_done; after it, unknown,
         never by its class."""
@@ -419,10 +455,14 @@ class ChiefOfStaff(DirectVoiceAdapter):
             before = None
         gate, box, finished, limit = _Boundary(), {}, threading.Event(), turn_deadline()
         binding = self._request_binding() if self._request_binding is not None else None
-        if read_only and binding is not None:
-            # A spoken lookup, run without his yes (Robert, 8 Nov): her bound tools may only read on this turn
-            # (tool_listener.READ_OPERATIONS). Server-held, never from the request.
-            binding = dict(binding, read_only=True)
+        if binding is not None and (read_only or draft):
+            # A spoken lookup may only read. A draft may propose and may not act. The flag rides on the
+            # binding dict into her turn thread. A context variable set on the request does not.
+            binding = dict(binding)
+            if read_only:
+                binding["read_only"] = True
+            if draft:
+                binding["draft"] = True
 
         def work():
             try:

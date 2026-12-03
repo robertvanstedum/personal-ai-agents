@@ -2,6 +2,9 @@ import os
 import sys
 from pathlib import Path
 
+# Before any test module imports Chief of Staff. A full run otherwise starts the live Telegram poller (#767).
+os.environ["DISABLE_TELEGRAM_POLL"] = "1"
+
 import pytest
 
 ROOT = Path(__file__).parent.parent
@@ -41,6 +44,15 @@ def pytest_sessionfinish(session, exitstatus):
 # safe to interleave. No existing test relies on post-request context
 # inspection -- every usage only reads the response object or `.application`
 # -- so this changes no test's observable behavior.
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_live_telegram_poller():
+    """Issue 767: the session must not finish with the live tg-poll thread running."""
+    yield
+    import threading
+    alive = [t.name for t in threading.enumerate() if t.name == "tg-poll" and t.is_alive()]
+    assert not alive, "a test run left the live Chief of Staff Telegram poller running"
 
 
 @pytest.fixture(scope="session")

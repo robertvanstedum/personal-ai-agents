@@ -431,7 +431,43 @@ class _MasterCraftsman(DirectVoiceAdapter):
             return "note"
         return "postit" if board_commands.parse(text) else None
 
-    def typed_turn(self, conv, principal, session_id, n, name, text, *, item, read_only=False):
+    def _pending_store(self):
+        if getattr(self, "_pending_store_override", None) is not None:
+            return self._pending_store_override
+        from core.pending_actions.roots import mc_store
+        try:
+            from . import agent_ask
+            svc = agent_ask.service()
+        except Exception:
+            svc = None
+        return mc_store(getattr(svc, "root", None) if svc is not None else None)
+
+    def consider_work(self, text, request_id=None, conversation=None):
+        from core.pending_actions.host import consider
+        return consider(self._pending_store(), conversation=conversation, partner="mc", owner="owner",
+                        text=text, private=not self.may_keep(), request_id=request_id)
+
+    def take_spoken(self, text, conversation=None):
+        from core.pending_actions.host import take_spoken
+        return take_spoken(self._pending_store(), conversation=conversation, owner="owner", text=text)
+
+    def pending_count(self, conversation=None):
+        from core.pending_actions.host import pending_count
+        return pending_count(self._pending_store(), conversation)
+
+    def finish_pending(self, slot, conversation=None):
+        from core.pending_actions.host import finish
+        sender = getattr(self, "_pending_sender", None)
+        if sender is None:
+            from .pending_api import platform_sender
+            sender = platform_sender()
+        return finish(self._pending_store(), slot, conversation=conversation, sender=sender)
+
+    def keep_draft_reply(self, slot, answer, conversation=None):
+        from core.pending_actions.host import keep_reply
+        keep_reply(self._pending_store(), slot, answer, conversation=conversation)
+
+    def typed_turn(self, conv, principal, session_id, n, name, text, *, item, read_only=False, draft=False):
         from . import api
         from .mc.ledger_gate import Refusal
         # The owner's words kept as his note, as POST /notes keeps a typed one. Its id is MC's typed-turn request id, and
@@ -443,6 +479,9 @@ class _MasterCraftsman(DirectVoiceAdapter):
             # anything is sent (core.mc_tools.read_only); server-held, never from the request.
             from core.mc_tools import read_only as lookup
             lookup.mark(note_id)
+        from core.pending_actions.draft import mark_note
+        if draft:
+            mark_note(note_id)                         # a draft may propose; acting tools are refused at admission
         floor = api._conv_floor(conv)
         kept = floor.add_note(note_id, text, api._author(), page="voice")
         if kept.outcome != "kept" or not kept.value:

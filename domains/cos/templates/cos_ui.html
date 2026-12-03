@@ -95,6 +95,7 @@
         <button id="history-earlier" type="button" hidden>Earlier messages</button>
         {# Messages sent while CoS works wait here, above the box, until they are sent in order (Robert, 11 Nov: as MC, shown like Claude's queued messages). #}
         <div id="cos-queue" class="cos-queue" aria-live="polite" hidden></div>
+        <div id="cos-pending" class="cos-queue" role="region" aria-label="Waiting for your approval" hidden></div>
         {# A state, not a setting, so it stays in view above the box, on a phone too (#510). #}
         <p class="cos-private-chip" data-private-chip role="status" hidden title="Kept in your CoS history. Nothing from it goes to MC, to memory or to proactive notes. Voice and dictation are off."><span aria-hidden="true">🔒</span> Private · stays out of MC and memory <button type="button" class="cos-private-exit" data-private-exit title="Exit Private: go back on the record (starts a new chat)">Exit</button></p>
         <div id="attach-tray" aria-live="polite"></div>
@@ -433,13 +434,108 @@ async function runTurn(payload, thinking) {
   } finally { stop?.remove(); }
 }
 
+const PENDING_WORDS = /^(?:yes|yep|yeah|approved|approve it|send it|approve both|approve them both|approve all|drop|drop it|approve the one to\s+\S.*|change it:\s*\S.*|yes[, ]+[A-Za-z]-[A-Za-z0-9]{4})[.! ]*$/i;
+let pendingSeenAt = 0;
+
+function pendingIsLast() {
+  const box = document.getElementById('cos-pending');
+  if (!box || box.hidden) return false;
+  const items = box.querySelectorAll('[data-pending-id]');
+  if (items.length !== 1) return false;
+  const created = Date.parse(items[0].dataset.created || '') || 0;
+  return !pendingSeenAt || created >= pendingSeenAt;
+}
+
+async function paintPending() {
+  const box = document.getElementById('cos-pending');
+  const cid = window.cosHistory?.conversationId;
+  if (!box || !cid) return;
+  let data = {};
+  try {
+    const res = await fetch('/ui/pending?conversation_id=' + encodeURIComponent(cid), { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    data = await res.json();
+  } catch (err) { return; }
+  const items = Array.isArray(data.items) ? data.items : [];
+  box.replaceChildren();
+  if (!items.length) { box.hidden = true; return; }
+  box.hidden = false;
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.dataset.pendingId = item.id;
+    row.dataset.created = item.created || '';
+    const title = document.createElement('p');
+    title.textContent = item.addressee ? (item.title || 'Waiting for your approval') + ' — ' + item.addressee : (item.title || 'Waiting for your approval');
+    row.append(title);
+    if (item.outline || item.text) {
+      const body = document.createElement('pre');
+      body.textContent = item.outline || item.text;
+      row.append(body);
+    }
+    if (item.long) {
+      const link = document.createElement('a');
+      link.href = '/ui/pending/' + encodeURIComponent(item.id) + '?conversation_id=' + encodeURIComponent(cid);
+      link.textContent = 'Full text';
+      row.append(link);
+    }
+    const post = (path, payload) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() }, body: JSON.stringify(payload) }).then(() => paintPending());
+    for (const [label, path, payload] of [
+      ['Approve', '/ui/pending/' + encodeURIComponent(item.id) + '/approve', { conversation_id: cid, text_hash: item.text_hash }],
+      ['Drop', '/ui/pending/' + encodeURIComponent(item.id) + '/drop', { conversation_id: cid }],
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn-mini';
+      button.textContent = label;
+      button.addEventListener('click', () => post(path, payload));
+      row.append(button);
+    }
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn-mini';
+    edit.textContent = 'Edit';
+    edit.addEventListener('click', () => { sendInput.value = 'change it: '; sendInput.focus(); });
+    row.append(edit);
+    box.append(row);
+  }
+}
+
+function pendingReply(text) {
+  const cid = window.cosHistory?.conversationId;
+  if (!cid || attached.length || !PENDING_WORDS.test(text)) return false;
+  fetch('/ui/pending/reply', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() },
+    body: JSON.stringify({ conversation_id: cid, text }) })
+    .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+    .then((res) => {
+      const body = res.data || {};
+      const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
+        && !(body.outcome === 'gone' && !body.action);
+      if (!taken) { deliverPendingFallback(text); return; }
+      sendInput.value = '';
+      window.cosHistory.persistDraft();
+      paintPending();
+    })
+    .catch(() => deliverPendingFallback(text));
+  return true;
+}
+
+function deliverPendingFallback(text) {
+  pendingSeenAt = Date.now();
+  const requestId = window.cosHistory.requestId(text, []);
+  if (!requestId) return;
+  sendInput.value = '';
+  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queued.length) return queueMessage(text, []);
+  deliver(text, [], requestId).then(drainQueue);
+}
+
 async function sendMessage() {
   if(sendInput.disabled||sendInput.readOnly)return;
   if (uploading) return;
   const text = sendInput.value.trim();
   if (!text && !attached.length) return;
+  if (text && pendingReply(text)) return;
   const files = attached;
   if (!window.cosHistory?.ready) return;
+  pendingSeenAt = Date.now();
   // While CoS works, or while others already wait, a new message joins the line: it never jumps it.
   if (window.cosTurnRunning || window.cosHistory.pendingTurn || queued.length) return queueMessage(text, files);
   const requestId = window.cosHistory.requestId(text, files);
@@ -947,6 +1043,8 @@ async function readDirect(){
 }
 document.addEventListener('cos:conversation-selected',()=>{updateVoiceAvailability();void voiceRecords?.refresh();});
 document.addEventListener('cos:chat-rendered',()=>{void voiceRecords?.restore?.();});
+paintPending();
+setInterval(paintPending, 1500);
 void readDirect();
 </script>
 <script src="/static/cos-history-ui.js?v={{ founders_ui_version }}"></script>

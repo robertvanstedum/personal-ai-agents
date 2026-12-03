@@ -65,10 +65,27 @@ def test_read_tools_are_only_the_three_reads():
 
 def test_instructions_come_from_the_master_persona():
     text = instructions(release="0.1.34")
+    assert "Two old colleagues at the same bench" in text          # the voice card, not a cut of SOUL.md
     assert "Master Craftsman" in text or "MC" in text
     assert "Decision:" in text and "Task:" in text
     assert "Never open a sentence with a heading word and a colon" in text   # #654
     assert "Do not say that you noted it" in text
+
+
+def test_a_new_call_is_told_what_this_conversation_just_said_and_nothing_from_another(tmp_path):
+    from datetime import datetime, timezone
+    from minimoi_portal.guild_ui.mc.voice_walk import recent_talk
+    sid = "ab" * 16
+    when = datetime(2026, 12, 3, 17, 10, tzinfo=timezone.utc)
+    later = datetime(2026, 12, 3, 17, 11, tzinfo=timezone.utc)
+    open_session(sid, "robert")
+    assert open_call(sid, "robert", folder=str(tmp_path), now=when, conversation="c-aabbccddeeff")
+    save_call(sid, [{"role": "user", "text": "The call dropped."}, {"role": "mc", "text": "I heard you."}],
+              principal="robert", folder=str(tmp_path), now=when, conversation="c-aabbccddeeff")
+    said = recent_talk(str(tmp_path), "robert", conversation="c-aabbccddeeff", now=later)
+    assert "Robert: The call dropped." in said and "MC: I heard you." in said
+    assert recent_talk(str(tmp_path), "robert", conversation="c-001122334455", now=later) == ""
+    assert "The call dropped." in instructions(release="0.1.36", recent=said)
 
 
 def _yes(session, sentence, utterance, add, principal="robert", hold_id=None):

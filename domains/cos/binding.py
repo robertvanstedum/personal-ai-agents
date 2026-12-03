@@ -270,6 +270,9 @@ class BindingStore:
             if db.execute("SELECT 1 FROM bindings WHERE run_id=?", (run_id,)).fetchone():
                 return False
             db.execute("UPDATE bindings SET run_id=? WHERE turn_id=?", (run_id, turn_id))
+            from core.pending_actions.draft import mark_run, turn_marked
+            if turn_marked(turn_id):
+                mark_run(run_id)
             return True
 
     @staticmethod
@@ -649,6 +652,9 @@ class TurnBinder:
                                      read_only=binding.get("read_only") is True and meeting_scope is None, **args)
         except NotBound:
             return None
+        if live and binding.get("draft") is True:
+            from core.pending_actions.draft import mark_turn
+            mark_turn(turn_id)                         # a draft may propose; acting tools are refused
         return turn_id if live else None
 
     def attach(self, turn_id: str, run_id: str) -> bool:

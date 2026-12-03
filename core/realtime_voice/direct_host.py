@@ -1118,6 +1118,27 @@ class DirectVoiceAdapter:
         """Optional: the host's own error handlers and request config for one of the core's blueprints, before it is
         registered."""
 
+    def consider_work(self, text, request_id=None, conversation=None):
+        """Optional. A message, a ticket, or a specification is saved for approval here. None means these words are
+        ordinary talk and the path already in the ledger stands. The default does nothing."""
+        return None
+
+    def take_spoken(self, text, conversation=None):
+        """Optional. Spoken approval words other than a bare yes. None means the words are not an approval."""
+        return None
+
+    def pending_count(self, conversation=None):
+        """How many actions are waiting in this conversation. The default is none."""
+        return 0
+
+    def finish_pending(self, slot, conversation=None):
+        """Approve the durable action this slot points at. The default does not run anything."""
+        return {"ok": False, "outcome": "gone", "spoken": "That is no longer waiting. Nothing was done."}
+
+    def keep_draft_reply(self, slot, answer, conversation=None):
+        """Keep the draft turn's text on the action. Saving the document still waits for approval."""
+        return None
+
     def is_production(self):
         return os.environ.get("MINIMOI_ROLE") != "development"
 
@@ -1563,6 +1584,32 @@ class DirectSessions(ConsultLedger):
                     **({"action_id": slot["action_id"], "kind": slot["kind"]} if slot is not None else {})}
         if label in ("note", "postit", "consult", "lookup") and bare_confirmation(text):
             label = "chat"                                  # a bare yes or stop is never a request (D16)
+        if label != "yes" and hasattr(self._adapter, "take_spoken"):
+            try:
+                spoken = self._adapter.take_spoken(text, conversation=meta.get("conversation"))
+            except Exception:
+                log.exception("%s direct voice: an approval was not taken; left as talk", self._adapter.person["domain"])
+                spoken = None
+            if spoken is not None:
+                if spoken.get("ran") and slot is not None and slot.get("tool") == "pending":
+                    self._let_go(meta, slot, "approved", now)
+                return {"decision": "chat", "line": spoken.get("spoken") or ""}
+        # A line already heard as a note or a post-it is that note. It is not judged again as a message or a draft.
+        if label == "consult" and hasattr(self._adapter, "consider_work"):
+            try:
+                work = self._adapter.consider_work(text, request_id=item, conversation=meta.get("conversation"))
+            except Exception:
+                # A failure must not fall through to a free turn that can act. Ordinary talk still does.
+                log.exception("%s direct voice: changing work was not judged", self._adapter.person["domain"])
+                from core.pending_actions.classify import classify as _classify_work
+                reading = _classify_work(text)
+                work = None if reading is None else {
+                    "outcome": "empty",
+                    "spoken": "I could not save that for approval. Nothing was done.",
+                    "handled": True,
+                }
+            if work is not None:
+                return self._park_work(meta, item, work, now, slot)
         if label == "lookup":
             # Robert, 8 Nov 2026: "I don't need you to ask me for permission to read things, maybe just to write things."
             # A lookup runs at once, confirmed by its own words, as a request whose host turn may only read (the host
@@ -1595,6 +1642,15 @@ class DirectSessions(ConsultLedger):
                     **({"replaced_kind": old["kind"]} if old is not None else {}),
                     **({"prompt": SUMMARY_PROMPT, "goodbye": True} if label == "end" else {})}
         if label == "yes":
+            if slot is not None and slot.get("tool") == "pending" and hasattr(self._adapter, "pending_count"):
+                # One waiting action, inside this window, is the only bare yes. Two waiting: nothing runs.
+                try:
+                    count = self._adapter.pending_count(meta.get("conversation"))
+                except Exception:
+                    log.exception("%s direct voice: pending actions were not counted", self._adapter.person["domain"])
+                    count = 0
+                if count != 1:
+                    return {"decision": "chat"}
             if slot is None:
                 last = meta.get("last_confirmed")
                 if last is not None and now < last["at"] + CONSUME_S:   # a second yes to one just confirmed: the same
@@ -1643,6 +1699,24 @@ class DirectSessions(ConsultLedger):
             self._let_go(meta, slot, "other", now)
             return {"decision": "chat", "dropped": slot["action_id"], "dropped_kind": slot["kind"]}
         return {"decision": "chat"}
+
+    def _park_work(self, meta, item, work, now, slot):
+        """Changing work becomes one durable action. The slot only points at it. It does not run the work."""
+        from core.pending_actions.voice import park
+        decision, parked, confirmed = park(work, item=item, now=now, answer_s=ANSWER_S)
+        if decision is None:
+            return {"decision": "chat"}
+        if parked is None:
+            return decision
+        for gone in (slot,):
+            if gone is not None and gone.get("kind") != "offer":
+                self._let_go(meta, gone, "replaced", now)
+        if confirmed:
+            meta["slot"] = None
+            meta["confirmed"][parked["action_id"]] = parked
+        else:
+            meta["slot"] = parked
+        return decision
 
     def _take_offer(self, meta, slot, item, text, now):
         """#652: his yes to an answer's offer, after the voice said it. What runs is HIS yes item, its own words, through
@@ -1948,7 +2022,8 @@ def compact(result, limit=RECORD_MAX - 400):
     return keep
 
 
-def consult(adapter, sessions, principal, sid, call_id, name, owner_text, item, *, read_only=False, offer=False):
+def consult(adapter, sessions, principal, sid, call_id, name, owner_text, item, *, read_only=False, offer=False,
+            draft=False):
     """One owner action, admitted durably before it is dispatched (Spec 165 §5.1). The key is (session, owner_item_id):
     one effect per owner turn, whichever tool asks (the tool is recorded, not keyed: a consult on "make a note that …"
     saves the note, so Check and the model's save_note are one action). Before dispatch a consult_request record is put
@@ -2028,7 +2103,7 @@ def consult(adapter, sessions, principal, sid, call_id, name, owner_text, item, 
                 log.exception("%s direct voice: consult request not kept", adapter.person["domain"])
                 return unrun(adapter, sessions, handle, sid, call_id, name, item, not_done("not_kept", FAILED)), 200
             return run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began,
-                       read_only=read_only), 200
+                       read_only=read_only, draft=draft), 200
         sessions.release(sid, item, call_id)
         if kept.outcome == "refused":
             return not_done("not_recorded", NOT_RECORDED), 200
@@ -2127,7 +2202,8 @@ def consult_wait(adapter, read_only):
     return CONSULT_WAIT_S
 
 
-def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began, *, read_only=False):
+def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began, *, read_only=False,
+        draft=False):
     """The admitted owner turn runs in a worker (Spec 165 §5.1). This request waits CONSULT_WAIT_S for it: the result if
     it finishes, else pending ("the answer will be in the conversation"). The worker keeps the outcome record and the
     receipt when the turn completes, whenever that is, and, when this request already answered pending, queues the
@@ -2144,7 +2220,7 @@ def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n,
     def work():
         try:
             result = dispatch(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began,
-                              read_only=read_only)
+                              read_only=read_only, draft=draft)
         except Exception:                                # never left running: the turn is settled unknown
             log.exception("%s direct voice: consult worker failed", adapter.person["domain"])
             result = settled_result({"ok": False, "call_id": call_id, "error": "exception", "outcome": "unknown"})
@@ -2174,15 +2250,21 @@ def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n,
     return {"ok": False, "call_id": call_id, "outcome": "pending", "spoken": PENDING}
 
 
-def dispatch(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began, *, read_only=False):
+def dispatch(adapter, sessions, principal, handle, sid, call_id, name, text, item, n, began, *, read_only=False,
+             draft=False):
     """The admitted owner turn through the host's typed turn, then its outcome record and receipt. A consult that
     finishes after End still keeps both."""
     voice_item = "k" + item
     started = time.monotonic()
     try:
-        # A spoken lookup (run without his yes) asks the host for a turn whose tools may only read.
-        result = adapter.typed_turn(handle, principal, sid, n, name, text, item=item,
-                                    **({"read_only": True} if read_only else {}))
+        # A spoken lookup may only read. A draft may propose and may not act. The flag is an argument,
+        # because the worker thread does not keep a context variable set on the request.
+        extra = {}
+        if read_only:
+            extra["read_only"] = True
+        if draft:
+            extra["draft"] = True
+        result = adapter.typed_turn(handle, principal, sid, n, name, text, item=item, **extra)
     except Exception:                                    # after dispatch: it may have acted (review R1 P1-1)
         log.exception("%s direct voice: consult failed", adapter.person["domain"])
         result = {"ok": False, "error": "exception", "outcome": "unknown"}
@@ -2756,7 +2838,36 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
 
     def run_action(who, sid, call_id, slot):
         """A consumed waiting action through the one dispatcher, on the action's own owner item and text, never the yes
-        item's: the (session, owner_item_id) key, receipts, one effect per owner item, reconcile and retry unchanged."""
+        item's: the (session, owner_item_id) key, receipts, one effect per owner item, reconcile and retry unchanged.
+
+        A pending action is finished by the store's approval, not by a free typed turn. A draft turn runs now so the
+        proposal can be written, with acting tools refused, and the voice says it is saved only after that."""
+        if slot.get("tool") == "pending" and hasattr(adapter, "finish_pending"):
+            try:
+                answer = adapter.finish_pending(slot, conversation=sessions.conversation_of(sid))
+            except Exception:
+                log.exception("%s direct voice: a pending action was not finished", person["domain"])
+                answer = {"ok": False, "outcome": "not_done", "spoken": FAILED}
+            if not isinstance(answer, dict):
+                answer = {"ok": False, "outcome": "not_done", "spoken": FAILED}
+            return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
+                            "owner_item_id": slot["owner_item_id"]}), 200
+        if slot.get("draft"):
+            answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"],
+                                     slot["owner_item_id"], read_only=False, offer=False, draft=True)
+            if isinstance(answer, dict):
+                answer = dict(answer)
+                reply = answer.get("spoken") if answer.get("outcome") == "done" and isinstance(answer.get("spoken"), str) else ""
+                answer["draft_text"] = reply
+                answer["spoken"] = "Saved for your approval."
+                answer.pop("saved", None)
+                if hasattr(adapter, "keep_draft_reply"):
+                    try:
+                        adapter.keep_draft_reply(slot, answer, conversation=sessions.conversation_of(sid))
+                    except Exception:
+                        log.exception("%s direct voice: the draft text was not kept", person["domain"])
+            return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
+                            "owner_item_id": slot["owner_item_id"]}), status
         answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"], slot["owner_item_id"],
                                  read_only=slot.get("read_only") is True, offer=slot.get("offer") is True)
         return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],

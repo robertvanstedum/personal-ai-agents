@@ -802,7 +802,7 @@ export function directVoice(d) {
   function wordFor(x) {
     if (lifecycle !== 'live') return { skip: true };
     switch (x.decision) {
-      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : ASK_LINE };
+      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : x.saved ? (SAY + 'Saved for your approval.') : ASK_LINE };
       // No reply follows his yes: the outcome is said when it answers. A lookup (no yes) says once that it is checking (#561).
       case 'confirm': return x.lookup ? { instruction: SAY + CHECKING } : { skip: true, quiet: true };
       case 'read_back': return { instruction: readBackLine(x.text) };
@@ -810,7 +810,7 @@ export function directVoice(d) {
       case 'summary_later': return { instruction: SAY + SUMMARY_LATER };
       case 'summary_now': return { instruction: SAY + ALL_RIGHT };     // his own ask: the summary follows (follow)
       case 'dropped': return { instruction: x.reason === 'no' ? SAY + ALL_RIGHT : chatLine() };
-      default: return { instruction: chatLine() };         // chat: answered as conversation, never asked (fault 2)
+      default: return x.line ? { instruction: SAY + x.line } : { instruction: chatLine() };         // chat: answered as conversation, never asked (fault 2)
     }
   }
   function answerCommit(i, x) {
@@ -843,7 +843,7 @@ export function directVoice(d) {
           // A lookup's checking line is the response's own (follow() says nothing for a confirm), so it is still said.
           const followed = x.followed === true && x.decision !== 'ask' && !(x.decision === 'confirm' && x.lookup);
           x.via = 'response';
-          waits(followed ? (x.decision === 'chat' ? { instruction: chatLine() } : { skip: true }) : wordFor(x));
+          waits(followed ? (x.decision === 'chat' ? (x.line ? { instruction: SAY + x.line } : { instruction: chatLine() }) : { skip: true }) : wordFor(x));
         });
       }
     });

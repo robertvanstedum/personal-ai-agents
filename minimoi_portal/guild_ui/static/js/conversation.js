@@ -1163,6 +1163,7 @@ async function sendNote(input, send) {
     refuse(`${mcName()} does not read attached documents or topic items. Remove them, then send. Your draft is kept.`);
     return;
   }
+  if (page?.conversation?.id) sessionStorage.setItem(`pending-after:${page.conversation.id}`, String(Date.now()));
   if (!noteKey) noteKey = newKey();
   closeHistory();
   sendingNote = true;
@@ -1292,6 +1293,75 @@ function wireOptionsMenu(options, doc) {
   });
 }
 
+const PENDING_WORDS = /^(?:yes|yep|yeah|approved|approve it|send it|approve both|approve them both|approve all|drop|drop it|approve the one to\s+\S.*|change it:\s*\S.*|yes[, ]+[A-Za-z]-[A-Za-z0-9]{4})[.! ]*$/i;
+
+function pendingIsLast() {
+  const box = $('[data-mc-pending]');
+  if (!box || box.hidden) return false;
+  const items = box.querySelectorAll('[data-pending-id]');
+  if (items.length !== 1) return false;
+  const cid = page?.conversation?.id;
+  const stamp = Number(sessionStorage.getItem(cid ? `pending-after:${cid}` : '') || 0);
+  const created = Date.parse(items[0].dataset.created || '') || 0;
+  return !stamp || created >= stamp;
+}
+
+async function paintPending() {
+  const box = $('[data-mc-pending]');
+  const cid = page?.conversation?.id;
+  if (!box || !cid) return;
+  const res = await apiGet(`/conversations/${encodeURIComponent(cid)}/pending`);
+  const items = res.body && Array.isArray(res.body.items) ? res.body.items : [];
+  box.replaceChildren();
+  if (!items.length) { box.hidden = true; return; }
+  box.hidden = false;
+  for (const item of items) {
+    const row = el('div', { 'data-pending-id': item.id, 'data-created': item.created || '' });
+    const title = item.addressee ? `${item.title || 'Waiting for your approval'} — ${item.addressee}` : (item.title || 'Waiting for your approval');
+    row.append(el('p', {}, title));
+    if (item.runs_next) row.append(el('p', {}, 'Approved. It runs next.'));
+    if (item.outline) row.append(el('pre', {}, item.outline));
+    else if (item.text) row.append(el('pre', {}, item.text));
+    if (item.long) {
+      row.append(el('a', { href: `${page.urls.api}/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}` }, 'Full text'));
+    }
+    const approve = el('button', { type: 'button', class: 'btn-mini' }, 'Approve');
+    const edit = el('button', { type: 'button', class: 'btn-mini' }, 'Edit');
+    const drop = el('button', { type: 'button', class: 'btn-mini' }, 'Drop');
+    approve.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/approve`, { text_hash: item.text_hash }).then(paintPending));
+    edit.addEventListener('click', () => {
+      const input = $('[data-mc-input]');
+      if (input) { input.value = 'change it: '; input.focus(); }
+    });
+    drop.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/drop`, {}).then(paintPending));
+    row.append(approve, edit, drop);
+    box.append(row);
+  }
+}
+
+function watchPending() {
+  if (!page?.conversation?.id || !$('[data-mc-pending]')) return;
+  paintPending();
+  setInterval(paintPending, 1500);
+}
+
+function pendingReply(text, input) {
+  const cid = page?.conversation?.id;
+  if (!cid || !PENDING_WORDS.test(text)) return false;
+  apiPost(`/conversations/${encodeURIComponent(cid)}/pending/reply`, { text }).then((res) => {
+    const body = res.body || {};
+    const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
+      && !(body.outcome === 'gone' && !body.action);
+    if (!taken) {
+      sendNote(input, $('[data-mc-send]'));
+      return;
+    }
+    input.value = '';
+    paintPending();
+  });
+  return true;
+}
+
 export function initConversation(p) {
   page = p;
   panel = $('[data-mc-panel]'); thread = $('[data-mc-thread]'); pill = $('[data-mc-pill]');
@@ -1322,8 +1392,11 @@ export function initConversation(p) {
   const send = $('[data-mc-send]');
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    const text = input.value.trim();
+    if (text && pendingReply(text, input)) return;
     sendNote(input, send);
   });
+  watchPending();
   input.addEventListener('input', () => { noteKey = null; checkLength(input); keepDraft(input); });
   restoreDraft(input);
   const confirm = $('[data-mc-record-confirm]');

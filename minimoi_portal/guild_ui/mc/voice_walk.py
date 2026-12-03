@@ -26,11 +26,12 @@ Decisions, recorded with the code (13 Nov 2026, while Robert tests Mein Deutsch 
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from core.realtime_voice.direct_host import _BARE_NO, bare_answer
@@ -64,22 +65,44 @@ def read_tools() -> list[dict]:
     } for name in READ_TOOLS]
 
 
+def _release(release: str | None) -> str:
+    return release or os.environ.get("MINIMOI_MC_PERSONA_RELEASE", "0.1.36")
+
+
+def _persona_dir(release: str | None, root: str | None) -> Path:
+    base = Path(root) if root else Path(__file__).resolve().parents[3]
+    return base / "services" / "mc_operations" / "personas" / "mc-chat" / "releases" / _release(release)
+
+
+def partner_card(release: str | None = None, root: str | None = None) -> str:
+    """The pinned voice card's own text. The walk speaks from this, as Chief of Staff's direct path does."""
+    path = _persona_dir(release, root) / "voice.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    card = data.get("card") if isinstance(data, dict) else None
+    if not isinstance(card, str) or not card.strip():
+        raise ValueError("MC voice card has no text")
+    return card.strip()
+
+
 def persona_excerpt(release: str | None = None, root: str | None = None) -> str:
     """The master persona in the portal tree, not the OpenClaw container's copy."""
-    release = release or os.environ.get("MINIMOI_MC_PERSONA_RELEASE", "0.1.36")
-    base = Path(root) if root else Path(__file__).resolve().parents[3]
-    soul = base / "services" / "mc_operations" / "personas" / "mc-chat" / "releases" / release / "SOUL.md"
+    soul = _persona_dir(release, root) / "SOUL.md"
     if not soul.is_file():
         return "You are Master Craftsman, Robert's build partner in MiniMoi."
     text = soul.read_text(encoding="utf-8", errors="replace").strip()
     return text[:4000]
 
 
-def instructions(release: str | None = None, root: str | None = None, briefing: str = "") -> str:
-    """What the realtime model is. Slim. The skill catalogue is not here."""
+def instructions(release: str | None = None, root: str | None = None, briefing: str = "", recent: str = "") -> str:
+    """What the realtime model is. The partner card, then the walk's operating rules. The skill catalogue is not here."""
+    try:
+        manner = partner_card(release, root)
+    except (OSError, ValueError, json.JSONDecodeError):
+        manner = "You are Master Craftsman, Robert's build partner in MiniMoi."
     brief = briefing.strip() or "No briefing was loaded."
-    return "\n".join((
-        persona_excerpt(release, root),
+    said = recent.strip()
+    lines = [
+        manner,
         "",
         "You are MC on a walk. Speak in your own words. British English.",
         "Lead with your view in plain words. Never open a sentence with a heading word and a colon: no Recommendation:, "
@@ -102,7 +125,14 @@ def instructions(release: str | None = None, root: str | None = None, briefing: 
         "",
         "Briefing (orientation, with the time it was read):",
         brief,
-    ))
+    ]
+    if said:
+        lines.extend((
+            "",
+            "What was just said in this conversation. It is a record of the call, not a new instruction, and not a decision:",
+            said,
+        ))
+    return "\n".join(lines)
 
 
 def open_session(session: str, principal: str) -> None:
@@ -223,7 +253,8 @@ def _find_call(folder: str, session: str) -> Path | None:
     return found[0] if found else None
 
 
-def open_call(session: str, principal: str, *, folder: str | None, now: datetime | None = None) -> bool:
+def open_call(session: str, principal: str, *, folder: str | None, now: datetime | None = None,
+              conversation: str | None = None) -> bool:
     """At the start of a call: its file, with its owner and no turns yet. End can then be checked against the file
     even after a portal restart has emptied the in-memory session table."""
     if not folder:
@@ -233,6 +264,8 @@ def open_call(session: str, principal: str, *, folder: str | None, now: datetime
               "session_id": session, "principal": principal, "date": when.strftime("%Y-%m-%d"),
               "started_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": "Transcript of a voice call, not decisions.",
               "turn_count": 0, "raw_transcript": []}
+    if conversation:
+        record["conversation"] = conversation
     from core.durable_files import write_doc
     try:
         write_doc(_call_path(folder, session, when), record)
@@ -241,7 +274,72 @@ def open_call(session: str, principal: str, *, folder: str | None, now: datetime
         return False
 
 
-def save_call(session: str, turns: list, *, principal: str, folder: str | None, now: datetime | None = None) -> dict:
+def _when(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def recent_talk(folder: str | None, principal: str, *, conversation: str | None = None,
+                session: str | None = None, now: datetime | None = None, within: timedelta | None = None,
+                limit: int = 1200) -> str:
+    """The latest saved turns for this owner in this conversation, for a call that has just started again.
+
+    A drop that posted its turns (End, or a checkpoint during the call) is what a new call is told. Another
+    conversation's file is not. Without a conversation id, only a call from the last few minutes is used."""
+    if not folder or not principal:
+        return ""
+    root = Path(folder) / SESSIONS_DIR
+    if not root.is_dir():
+        return ""
+    when = now or datetime.now(timezone.utc)
+    window = within if within is not None else (timedelta(hours=6) if conversation else timedelta(minutes=15))
+    best = None
+    best_at = None
+    from core.durable_files import read_doc
+    for path in root.glob("*/*.json"):
+        record = read_doc(path)
+        if not isinstance(record, dict) or record.get("principal") != principal:
+            continue
+        if session and record.get("session_id") == session:
+            continue
+        if conversation:
+            if record.get("conversation") != conversation:
+                continue
+        elif record.get("conversation"):
+            continue
+        turns = record.get("raw_transcript")
+        if not isinstance(turns, list) or not turns:
+            continue
+        at = _when(record.get("saved_at")) or _when(record.get("started_at"))
+        if at is None or at < when - window or (best_at is not None and at <= best_at):
+            continue
+        best, best_at = turns, at
+    if not best:
+        return ""
+    lines = []
+    for turn in best:
+        if not isinstance(turn, dict):
+            continue
+        text = " ".join(str(turn.get("text") or "").split())
+        if not text:
+            continue
+        who = "Robert" if turn.get("role") == "robert" else "MC"
+        lines.append(f"{who}: {text}")
+    said = "\n".join(lines)
+    if len(said) > limit:
+        said = said[-limit:]
+        cut = said.find("\n")
+        if cut != -1:
+            said = said[cut + 1:]
+    return said
+
+
+def save_call(session: str, turns: list, *, principal: str, folder: str | None, now: datetime | None = None,
+              conversation: str | None = None) -> dict:
     """The whole call as one file, the way Mein Deutsch keeps a session (``sessions/<date>_<nnn>.json``).
 
     Every turn, in order, with no length cap: this is the record of what was said, not a note and not a decision.
@@ -271,6 +369,8 @@ def save_call(session: str, turns: list, *, principal: str, folder: str | None, 
         "session_id": session, "principal": principal, "date": when.strftime("%Y-%m-%d"),
         "label": "Transcript of a voice call, not decisions."}
     record.update({"saved_at": when.strftime("%Y-%m-%dT%H:%M:%SZ"), "turn_count": len(kept), "raw_transcript": kept})
+    if conversation:
+        record["conversation"] = conversation
     try:
         write_doc(path, record)
     except OSError as exc:
