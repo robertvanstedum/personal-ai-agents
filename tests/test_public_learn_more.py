@@ -74,7 +74,7 @@ def test_about_page_uses_readme_introduction(client):
 
     pdf_link = soup.select_one('.about-pdf-link[href="/about/readme.pdf"]')
     assert pdf_link is not None
-    assert "PDF · 10 pages" in pdf_link.get_text(" ", strip=True)
+    assert "PDF · 11 pages" in pdf_link.get_text(" ", strip=True)
 
     header_links = _links(soup.select(".front-door-account a"))
     assert "GitHub" not in header_links

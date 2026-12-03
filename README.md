@@ -247,33 +247,54 @@ to work in the language domains on the user's behalf.
 
 ## Product tour
 
-These production captures are from 21 July 2026. They show the three learning
-domains and predate the partners; a Release 1.2 set is still to come. Each image
-opens at full size.
+These captures are from Release 1.2. The Guild and Chief of Staff views show
+demo content. Each image opens at full size, and the full set is on the
+[Look Inside](https://minimoi.ai/tour) page.
+
+### The Guild: building and running the platform
+
+| Guild | Master Craftsman sign-off |
+|---|---|
+| [![Guild opening page with four cards: Build, Operate, Improve and Prototype Lab](docs/screenshots/release-1.2/guild-landing.jpg)](docs/screenshots/release-1.2/guild-landing.jpg) | [![Master Craftsman chat: a prepared change, a one-time code, the reply with the code, and the confirmation](docs/screenshots/release-1.2/guild-craft-signoff.jpg)](docs/screenshots/release-1.2/guild-craft-signoff.jpg) |
+| The Guild opens on four areas of work: Build, Operate, Improve and Prototype Lab. | The Master Craftsman prepares a change and waits. Nothing changes until the reply carries the one-time code. |
+
+| Build Log | Guildhall meeting |
+|---|---|
+| [![Build Log table of work in progress with status, priority and next step](docs/screenshots/release-1.2/guild-build-log.jpg)](docs/screenshots/release-1.2/guild-build-log.jpg) | [![A Guildhall meeting where the Master Craftsman and the Chief of Staff each answer one question](docs/screenshots/release-1.2/guild-meeting.jpg)](docs/screenshots/release-1.2/guild-meeting.jpg) |
+| The Build Log lists tracked work with its status, priority and next step. | In the Guildhall one question goes to both partners, and each answers from its own role. The meeting is kept. |
+
+### The Chief of Staff: goals and follow-through
+
+| Confer | Actions |
+|---|---|
+| [![A Confer chat that sets a goal with checkpoints and saves the first one as a task](docs/screenshots/release-1.2/cos-confer.jpg)](docs/screenshots/release-1.2/cos-confer.jpg) | [![Actions table listing tasks with priority, holder, status and latest comment](docs/screenshots/release-1.2/cos-actions.jpg)](docs/screenshots/release-1.2/cos-actions.jpg) |
+| A conversation with the Chief of Staff turns a goal into checkpoints and saves the first one as a task. | Actions lists each task with its priority, who holds it, its status and the latest comment. |
+
+### The learning domains
 
 | Curator | Mein Deutsch | Meu Português |
 |---|---|---|
-| [![Curator landing page with Daily, Scans and Dives, Leanings, and Archive](docs/screenshots/2026-07-21/curator-landing.jpg)](docs/screenshots/2026-07-21/curator-landing.jpg) | [![Mein Deutsch landing page with a Vienna photograph and language-practice entry points](docs/screenshots/2026-07-21/german-landing.jpg)](docs/screenshots/2026-07-21/german-landing.jpg) | [![Meu Português landing page with a Rio photograph and language-practice entry points](docs/screenshots/2026-07-21/portuguese-landing.jpg)](docs/screenshots/2026-07-21/portuguese-landing.jpg) |
+| [![Curator landing page](docs/screenshots/release-1.2/curator-landing.jpg)](docs/screenshots/release-1.2/curator-landing.jpg) | [![Mein Deutsch landing page](docs/screenshots/release-1.2/german-landing.jpg)](docs/screenshots/release-1.2/german-landing.jpg) | [![Meu Português landing page](docs/screenshots/release-1.2/portuguese-landing.jpg)](docs/screenshots/release-1.2/portuguese-landing.jpg) |
 | Daily reading, research, working views and the long-term archive. | German conversation, reading, writing and vocabulary, set in Vienna. | Portuguese practice for several learners, with separate learning records and voice throughout. |
 
 ### Curator: daily reading becomes research
 
 | Daily briefing | Article scan |
 |---|---|
-| [![Curator daily briefing with ranked articles and feedback actions](docs/screenshots/2026-07-21/curator-daily-briefing.jpg)](docs/screenshots/2026-07-21/curator-daily-briefing.jpg) | [![Curator scan of an article about current-account imbalances](docs/screenshots/2026-07-21/curator-current-account-scan.jpg)](docs/screenshots/2026-07-21/curator-current-account-scan.jpg) |
+| [![Curator daily briefing](docs/screenshots/release-1.2/curator-daily-briefing.jpg)](docs/screenshots/release-1.2/curator-daily-briefing.jpg) | [![Opening of a completed Curator scan](docs/screenshots/release-1.2/curator-scan-opening.jpg)](docs/screenshots/release-1.2/curator-scan-opening.jpg) |
 | The morning selection ranks articles and keeps Like, Pass and Save close to the reading decision. | The scan ties one article to the question that made it interesting, then pulls out its argument, counterpoint, evidence and next questions. |
 
-| Research controls | Deeper-dive result |
+| Deeper-dive result | Challenge pass |
 |---|---|
-| [![Curator controls for generating a deeper dive or starting a research thread](docs/screenshots/2026-07-21/curator-current-account-research-tools.jpg)](docs/screenshots/2026-07-21/curator-current-account-research-tools.jpg) | [![Curator deeper-dive synthesis about current-account imbalances](docs/screenshots/2026-07-21/curator-current-account-deeper-dive.jpg)](docs/screenshots/2026-07-21/curator-current-account-deeper-dive.jpg) |
-| An article can become an immediate deeper dive or a research thread across sessions. | The synthesis says what the research did and did not establish, and includes a separate challenge pass. |
+| [![Curator deeper-dive research synthesis](docs/screenshots/release-1.2/curator-deeper-synthesis.jpg)](docs/screenshots/release-1.2/curator-deeper-synthesis.jpg) | [![Curator deeper-dive devil's advocate challenge](docs/screenshots/release-1.2/curator-deeper-challenge.jpg)](docs/screenshots/release-1.2/curator-deeper-challenge.jpg) |
+| An article can become a deeper dive. The synthesis says what the research did and did not establish. | A separate challenge pass argues against the synthesis. |
 
 ### Language practice
 
 | German writing and correction | Portuguese conversation setup |
 |---|---|
-| [![A German writing example with an AI correction and explanation beside a photograph of a Vienna café](docs/screenshots/2026-07-21/german-writing-correction.jpg)](docs/screenshots/2026-07-21/german-writing-correction.jpg) | [![Portuguese conversation persona and scene selection beside a photograph from Rio de Janeiro](docs/screenshots/2026-07-21/portuguese-conversation.jpg)](docs/screenshots/2026-07-21/portuguese-conversation.jpg) |
-| A demonstration sentence is corrected and explained. | A persona, a scene, a model and a voice prepare an unscripted conversation. |
+| [![German writing with an AI correction and explanation](docs/screenshots/release-1.2/german-writing-feedback.jpg)](docs/screenshots/release-1.2/german-writing-feedback.jpg) | [![Portuguese conversation persona choices](docs/screenshots/release-1.2/portuguese-conversation-choice.jpg)](docs/screenshots/release-1.2/portuguese-conversation-choice.jpg) |
+| A written text is corrected and explained. | A persona and a voice provider prepare an unscripted conversation in real time. |
 
 ---
 

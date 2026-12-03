@@ -208,78 +208,6 @@
     "docs/GERMAN_HTML_SCREENSHOTS.md"
    ]
   },
-  "docs/screenshots/2026-07-21/curator-current-account-deeper-dive.jpg": {
-   "bytes": 161869,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/curator-current-account-research-tools.jpg": {
-   "bytes": 75451,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/curator-current-account-scan.jpg": {
-   "bytes": 105575,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/curator-daily-briefing.jpg": {
-   "bytes": 119448,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/curator-landing.jpg": {
-   "bytes": 112276,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/german-landing.jpg": {
-   "bytes": 347512,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/german-writing-correction.jpg": {
-   "bytes": 146718,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/portuguese-conversation.jpg": {
-   "bytes": 168541,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
-  "docs/screenshots/2026-07-21/portuguese-landing.jpg": {
-   "bytes": 235070,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
   "docs/screenshots/_compressed/German_Scene_Prompt.png": {
    "bytes": 357183,
    "class": "unused",
@@ -632,6 +560,126 @@
    "reason": "docs_only",
    "used_by": [
     "docs/GERMAN_HTML_SCREENSHOTS.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/cos-actions.jpg": {
+   "bytes": 92353,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/cos-confer.jpg": {
+   "bytes": 152465,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/curator-daily-briefing.jpg": {
+   "bytes": 99470,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/curator-deeper-challenge.jpg": {
+   "bytes": 136473,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/curator-deeper-synthesis.jpg": {
+   "bytes": 142289,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/curator-landing.jpg": {
+   "bytes": 98414,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/curator-scan-opening.jpg": {
+   "bytes": 100327,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/german-landing.jpg": {
+   "bytes": 306622,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/german-writing-feedback.jpg": {
+   "bytes": 125937,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/guild-build-log.jpg": {
+   "bytes": 156105,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/guild-craft-signoff.jpg": {
+   "bytes": 123518,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/guild-landing.jpg": {
+   "bytes": 95854,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/guild-meeting.jpg": {
+   "bytes": 115240,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/portuguese-conversation-choice.jpg": {
+   "bytes": 150963,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
+   ]
+  },
+  "docs/screenshots/release-1.2/portuguese-landing.jpg": {
+   "bytes": 286110,
+   "class": "stays",
+   "reason": "readme",
+   "used_by": [
+    "README.md"
    ]
   },
   "domains/cos/static/photos/cos-mark-256.webp": {
@@ -2156,14 +2204,6 @@
    "reason": "no_reference",
    "used_by": []
   },
-  "minimoi_portal/static/tour/german-writing-correction.jpg": {
-   "bytes": 146718,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
-   ]
-  },
   "minimoi_portal/static/tour/guild-build-queue-landscape.webp": {
    "bytes": 74442,
    "class": "unused",
@@ -2255,14 +2295,6 @@
    "reason": "site_page",
    "used_by": [
     "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/portuguese-conversation.jpg": {
-   "bytes": 168541,
-   "class": "stays",
-   "reason": "readme",
-   "used_by": [
-    "README.md"
    ]
   },
   "minimoi_portal/static/tour/portuguese-escrita.png": {
