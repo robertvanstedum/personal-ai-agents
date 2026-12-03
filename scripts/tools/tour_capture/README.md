@@ -154,8 +154,8 @@ caption with title, description, device profile, viewport, and capture time.
 public Look Inside page. It opens the real screens on Dev with the capture
 session and, in the browser only, swaps the page content for demo content
 before each picture: neutral chat titles, board notes, actions and meeting
-names, a demo signed-in name, and cleared artwork in place of the Chief of
-Staff photo. Nothing is written to Dev.
+names. The signed-in first name and the page artwork stay as they are.
+Nothing is written to Dev.
 
 ```bash
 python -m scripts.tools.tour_capture.look_inside_demo \

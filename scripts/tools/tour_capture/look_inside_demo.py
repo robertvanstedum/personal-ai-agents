@@ -2,9 +2,8 @@
 
 The screens are the real ones, opened on Dev with the capture session. Before
 each picture is taken the page's own content is swapped, in the browser only,
-for demo content: neutral chat titles, board notes, actions and meeting names,
-a demo signed-in name, and cleared artwork in place of the Chief of Staff
-photo. Nothing is written to Dev and nothing here reaches production.
+for demo content: neutral chat titles, board notes, actions and meeting names.
+The signed-in first name and the page artwork stay as they are. Nothing is written to Dev and nothing here reaches production.
 
     python -m scripts.tools.tour_capture.look_inside_demo --out <private dir>
 
@@ -23,12 +22,11 @@ from .auth import ensure_authenticated, storage_state_path
 from .imaging import optimize_png
 from .runner import CAPTURE_STYLE, validate_base_url
 
-DEMO_NAME = "Alex"
+DEMO_NAME = ""  # empty keeps the signed-in first name
 PROFILES = {
     "desktop": {"width": 1440, "height": 900, "scale": 2, "mobile": False},
     "mobile": {"width": 390, "height": 844, "scale": 3, "mobile": True},
 }
-COS_ART = "/app/cos/static/photos/cos_landing.jpg"
 
 GUILD_CHATS = [
     "Update issue 723 to cover MC Files as well",
@@ -205,7 +203,7 @@ OVERLAY_JS = r"""
     if (i >= demo.meetings.length) { li.remove(); return; }
     if (demo.meetings[i]) setText(li.querySelector(".rm-row-t"), demo.meetings[i]);
   });
-  all(".rm-face-initials, .rm-av[data-kind='human']").forEach(
+  if (demo.name) all(".rm-face-initials, .rm-av[data-kind='human']").forEach(
     (el) => setText(el, demo.name.slice(0, 2).toUpperCase()));
 
   // Chief of Staff actions
@@ -225,7 +223,7 @@ OVERLAY_JS = r"""
   });
 
   // The signed-in name, wherever the page prints it
-  if (real && real !== demo.name) {
+  if (demo.name && real && real !== demo.name) {
     const word = new RegExp("\\b" + esc(real) + "\\b", "g");
     const lower = new RegExp("\\b" + esc(real.toLowerCase()) + "\\b", "g");
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -291,7 +289,7 @@ class Capture:
 
 
 def _cos_routes(context) -> None:
-    """Serve demo titles and cleared art to the Chief of Staff pages."""
+    """Serve demo titles to the Chief of Staff pages."""
 
     def conversations(route):
         response = route.fetch()
@@ -303,11 +301,7 @@ def _cos_routes(context) -> None:
         data["items"], data["next"] = items, None
         route.fulfill(response=response, body=json.dumps(data))
 
-    def art(route):
-        route.continue_(url=route.request.url.split("/app/cos/")[0] + COS_ART)
-
     context.route("**/app/cos/ui/history/conversations?*", conversations)
-    context.route("**/cos_discuss_private.png*", art)
     context.route(
         "**/app/cos/work-cards",
         lambda route: route.fulfill(

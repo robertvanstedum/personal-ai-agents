@@ -243,8 +243,8 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         "curator": "/static/tour/01-curator-landing-desktop.webp?v=20260802-curatordesktop1",
         "german": "/static/tour/01-german-landing-desktop.webp?v=20260804-germandesktop1",
         "portuguese": "/static/tour/01-portuguese-landing-desktop.webp?v=20260804-portuguesedesktop1",
-        "guild": "/static/tour/r12-guild-01-landing.webp?v=20261203-demo1",
-        "cos": "/static/tour/r12-cos-01-landing.webp?v=20261203-demo1",
+        "guild": "/static/tour/r12-guild-01-landing.webp?v=20261203-demo2",
+        "cos": "/static/tour/r12-cos-01-landing.webp?v=20261203-demo2",
     }
     for section_id, expected_src in expected_first_images.items():
         section = soup.select_one(f"section#{section_id}")
@@ -370,7 +370,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
     assert [
         img.get("src") for img in soup.select("section#guild .tour-shot img")
     ] == [
-        f"/static/tour/{name}?v=20261203-demo1"
+        f"/static/tour/{name}?v=20261203-demo2"
         for name in (
             "r12-guild-01-landing.webp",
             "r12-guild-02-craft-signoff.webp",
@@ -395,17 +395,17 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
             "/static/tour/portuguese-learning-archive.webp?v=20260730-trim2",
         ],
         "guild": [
-            "/static/tour/r12-guild-01-landing-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-guild-02-craft-signoff-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-guild-03-board-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-guild-04-build-log-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-guild-05-guildhall-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-guild-06-meeting-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-guild-01-landing-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-guild-02-craft-signoff-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-guild-03-board-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-guild-04-build-log-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-guild-05-guildhall-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-guild-06-meeting-mobile.webp?v=20261203-demo2",
         ],
         "cos": [
-            "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo1",
-            "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo1",
+            "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo2",
+            "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo2",
         ],
     }
     for section_id, expected_hrefs in expected_mobile_hrefs.items():
@@ -443,19 +443,19 @@ def test_owner_tour_uses_same_privacy_safe_cos_slides(client):
         img.get("src") for img in section.select(".tour-shot img")
     ]
     assert desktop_images == [
-        "/static/tour/r12-cos-01-landing.webp?v=20261203-demo1",
-        "/static/tour/r12-cos-02-confer.webp?v=20261203-demo1",
-        "/static/tour/r12-cos-03-board.webp?v=20261203-demo1",
-        "/static/tour/r12-cos-04-actions.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-01-landing.webp?v=20261203-demo2",
+        "/static/tour/r12-cos-02-confer.webp?v=20261203-demo2",
+        "/static/tour/r12-cos-03-board.webp?v=20261203-demo2",
+        "/static/tour/r12-cos-04-actions.webp?v=20261203-demo2",
     ]
     mobile_images = [
         link.get("href")
         for link in section.select(".tour-mobile-shot-link")
     ]
     assert mobile_images == [
-        "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo1",
-        "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo1",
-        "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo1",
+        "/static/tour/r12-cos-01-landing-mobile.webp?v=20261203-demo2",
+        "/static/tour/r12-cos-02-confer-mobile.webp?v=20261203-demo2",
+        "/static/tour/r12-cos-03-board-mobile.webp?v=20261203-demo2",
     ]
 
 
