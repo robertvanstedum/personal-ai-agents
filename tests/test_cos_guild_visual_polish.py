@@ -51,7 +51,7 @@ def test_guild_and_cos_cards_use_full_landscape_captures():
     workspaces = {workspace["key"]: workspace for workspace in WORKSPACES}
     expected = {
         "guild": "/static/guild/guild-build.webp",     # individual tile artwork, 79b30639
-        "cos": "/static/tour/r12-cos-01-landing.webp",
+        "cos": "/static/tour/r12-cos-01-landing.webp?v=20261203-demo2",
     }
 
     for key, public_path in expected.items():
