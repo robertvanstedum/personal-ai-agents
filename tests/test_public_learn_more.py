@@ -96,8 +96,8 @@ def test_landing_blurb_is_in_the_system_voice(client):
     description = soup.select_one('meta[name="description"]')["content"]
 
     assert "the owner and the agents get better together over time" in blurb
-    assert "it stays when a model is replaced" in blurb
-    assert "Chief of Staff" in blurb
+    assert "It keeps its own memory" in blurb
+    assert "that record stays when a model is replaced" in blurb
     for text in (blurb, description):
         assert "built for my own daily use" not in text
         for first_person in (" I ", " my ", " me "):
