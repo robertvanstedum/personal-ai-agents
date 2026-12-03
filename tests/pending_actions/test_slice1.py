@@ -1,4 +1,8 @@
-"""Slice 1 of spec 770: save, show, and approve. No live provider."""
+"""Slice 1 of spec 770: save, show, and approve. No live provider.
+
+The double-check command, the same one Claude Code runs, is
+``python3 tests/pending_actions/run_double_check.py`` from the repository root.
+"""
 from __future__ import annotations
 
 from pathlib import Path
