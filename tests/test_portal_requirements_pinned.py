@@ -34,6 +34,8 @@ DOMAIN_API_ADDED = {
 }
 # Vault meaning search (#660): the Ask services and index steps open keyword-and-meaning indexes.
 VAULT_ADDED = {"sqlite-vec": "0.1.9"}
+# Signed completion evidence (366a399e): core/model_routes/runtime_proof.py verifies Ed25519 signatures.
+EVIDENCE_ADDED = {"cryptography": "46.0.4"}
 
 
 def _pins():
@@ -56,8 +58,9 @@ def test_production_baseline_unchanged_and_only_reviewed_ui_and_realtime_package
     pins = _pins()
     assert {name: pins.get(name) for name in BASELINE} == BASELINE
     assert set(pins) - set(BASELINE) == (UI_ADDED | set(MANAGED_REALTIME_ADDED) | set(REGISTER_ADDED) | set(DOMAIN_API_ADDED)
-                                         | set(VAULT_ADDED))
+                                         | set(VAULT_ADDED) | set(EVIDENCE_ADDED))
     assert {name: pins.get(name) for name in MANAGED_REALTIME_ADDED} == MANAGED_REALTIME_ADDED
+    assert {name: pins.get(name) for name in EVIDENCE_ADDED} == EVIDENCE_ADDED
     assert {name: pins.get(name) for name in DOMAIN_API_ADDED} == DOMAIN_API_ADDED
     assert {name: pins.get(name) for name in REGISTER_ADDED} == REGISTER_ADDED
     assert {name: pins.get(name) for name in VAULT_ADDED} == VAULT_ADDED

@@ -389,6 +389,9 @@ def test_plain_heartbeat_renews_lease_only(env):
 # ── proof gate (M1) ─────────────────────────────────────────────────────────
 
 def test_unproven_teammate_cannot_accept_claim_or_be_routed(env):
+    # FF-05 (4954f932): no route on this host, no invite. A worker checking in is a route, proven or not.
+    assert env.call("POST", env.owner, f"/rooms/{env.room}/invite", {"actor": "mc"}).status_code == 409
+    env.call("POST", env.worker, "/hosted-teammates/mc/reachable", {"readyz_at": datetime.now(timezone.utc).isoformat()})
     r = env.call("POST", env.owner, f"/rooms/{env.room}/invite", {"actor": "mc"})
     assert r.json["result"]["rsvp"]["rsvp_reason"] == "not_proven"
     assert env.call("POST", env.mc, f"/rooms/{env.room}/rsvp", {"state": "accepted"}).status_code == 409
@@ -429,7 +432,9 @@ def test_failed_proof_leaves_teammate_unproven(env):
 
 
 def test_pending_invitation_is_accepted_after_proof_and_the_waiting_turn_runs(env):
-    env.call("POST", env.owner, f"/rooms/{env.room}/invite", {"actor": "mc"})
+    # FF-05 (4954f932): the invite needs a route here, so the worker checks in first.
+    env.call("POST", env.worker, "/hosted-teammates/mc/reachable", {"readyz_at": datetime.now(timezone.utc).isoformat()})
+    assert env.call("POST", env.owner, f"/rooms/{env.room}/invite", {"actor": "mc"}).status_code < 300
     room = env.call("POST", env.owner, "/teammates/mc/prove", {"confirm": True}).json["result"]["proof_room"]
     env.call("POST", env.mc, f"/rooms/{room}/rsvp", {"state": "accepted"})
     t = env.claim(); env.start(t); env.reply(t)

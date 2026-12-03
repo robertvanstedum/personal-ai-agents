@@ -114,7 +114,8 @@ def test_a_dependent_turn_waits_and_sees_the_reply_it_depends_on(env):
 
 
 def test_a_name_list_sets_no_fixed_order(env):
-    env.say("@Claude then @MC please")
+    # "Claude" alone is not a name Records knows, and with nobody named Automatic picks one (FF-09, 4954f932).
+    env.say("@Claude Code and @MC, please look at this")
     assert env.claim(env.mcw, "mc") is not None
     assert env.claim(env.ccw, "claude-code") is not None
 
