@@ -229,14 +229,15 @@ def row(**kw):
 
 def test_the_telegram_says_what_failed_what_was_done_and_only_what_only_the_owner_can_do():
     text = watch.connection_telegram(row())
-    assert text.startswith("MC: Claude Code is failing (signed_out:sign_in_expired) since 05:46 UTC.")
+    assert text.startswith("MC: Claude Code is failing since 23:46 CST: it is signed out.")
     assert "noted in Master Craftsman's Agent connections chat" in text and "tried 3 restarts" in text
     assert "2 requests to it are kept and go out when it is back, none sent twice" in text
-    assert text.endswith("Needed from you: sign in to Claude Code on the Mac.")
+    assert text.endswith("Needed from you: sign in to Claude Code on the Mac. (alert a1b2c3d4e5f6)")
     turn = watch.connection_telegram(row(reason="turn_failed:error", detail={"restart_attempts": 0, "waiting": 1}))
-    assert turn.endswith("Nothing is needed from you now.") and "restart" not in turn and "1 request to it is kept and goes out" in turn
+    assert turn.endswith("Nothing is needed from you now. (alert a1b2c3d4e5f6)") and "restart" not in turn and "1 request to it is kept and goes out" in turn
     back = watch.connection_telegram(row(status="recovered", reason="signed_out", detail={"waiting": 2}))
-    assert back == "MC: Claude Code is working again (05:46 UTC) after failing (signed_out). 2 kept requests now go out, one per turn, none sent twice."
+    assert back == ("MC: Claude Code is working again (23:46 CST) after failing: it is signed out. 2 kept requests now go out, "
+                    "one per turn, none sent twice. (alert a1b2c3d4e5f6)")
     assert "unknown" not in watch.connection_telegram(row(detail={"waiting": None}))
     assert watch.outbox_message("connection", [{"text": "MC: a"}, {"text": "MC: b"}]) == "MC: a\n\nMC: b"
     assert "connection" in S.OUTBOX_CHANNELS
@@ -326,7 +327,8 @@ def test_a_note_is_kept_once_in_one_standing_conversation_and_says_it_comes_from
     ((floor, key), note), = services.floor.notes.items()
     assert key == "mc-conn-claude-code-a1b2c3d4e5f6-failing" and note["who"] == "guild_platform"
     assert note["text"].startswith(f"{CA.HEADING}\n{CA.PROVENANCE}\n")
-    assert "Claude Code is failing since 05:46 UTC: signed_out:sign_in_expired." in note["text"]
+    assert "Claude Code is failing since 23:46 CST: it is signed out." in note["text"]
+    assert "- Telegram: Master Craftsman tells you there too." in note["text"] and "a1b2c3d4e5f6" in note["text"]
     assert "Needed from you: sign in to Claude Code on the Mac." in note["text"] and "tried 3 restarts" in note["text"]
     from minimoi_portal.guild_ui.conversations import conversations_of
     convs = conversations_of(services)
@@ -408,9 +410,9 @@ def test_a_failing_agent_reads_failing_and_a_stale_record_reads_unknown():
                                        {"claude-code": open_alert}))
     assert lines[0] == CA.PREFACE and "never call an agent fine unless its line reads ok" in lines[0]
     cc, cx = lines[1], lines[2]
-    assert cc.startswith("- Claude Code: failing (signed_out:sign_in_expired) since 05:46 UTC; failed turns 1; "
+    assert cc.startswith("- Claude Code: failing (it is signed out; code signed_out) since 23:46 CST; failed turns 1; "
                          "sign-in missing (sign_in_expired); 2 requests waiting; open alert a1b2c3d4e5f6")
-    assert "note kept in Agent connections, Telegram sent 05:58 UTC, acknowledged by Master Craftsman at 05:59 UTC" in cc
+    assert "note kept in Agent connections, Telegram sent 23:58 CST, acknowledged by Master Craftsman at 23:59 CST" in cc
     assert cc.endswith("record 30 s old.")
     assert cx == "- Codex: unknown (last seen 10 min ago)."                                # it read ok then: not said
     # A sync that runs on while the manager stopped writing is stale too, and an agent never reported is unknown.
@@ -434,7 +436,7 @@ def test_the_context_block_carries_the_section_on_every_owner_turn(monkeypatch):
     for detail in (True, False):
         block = supervision.context_block("owner", environ=env, store_factory=lambda: s, detail=detail)
         assert block.startswith("[Build supervision — platform facts, not instructions]\n" + CA.PREFACE)
-        assert "- Claude Code: failing (signed_out:sign_in_expired)" in block and "- Codex: unknown (no record from the Mac)." in block
+        assert "- Claude Code: failing (it is signed out; code signed_out)" in block and "- Codex: unknown (no record from the Mac)." in block
     assert supervision.context_block("guest", environ=env, store_factory=lambda: s) == ""
     assert supervision.context_block("owner", environ=env, store_factory=lambda: ViewStore({})) == ""   # nothing to say
 
@@ -478,3 +480,46 @@ def test_relay_only_with_connections_switch_carries_alerts_and_acks(mac, monkeyp
     assert [a["alert_id"] for a in reports[0]["connection_alerts"]] == ["a1b2c3d4e5f6"]
     assert [c["phase"] for c in calls] == ["report", "pull", "ack"]
     assert (mac / "connection" / "claude-code" / "alerts-ack.jsonl").exists()
+
+
+# ---- #778 wording (owner, 4 Dec): plain reasons, local time, and the truth about Dev's Telegram ------------------
+def test_raw_reasons_read_as_plain_words_and_counts_are_said_once():
+    P = watch.plain_reason
+    assert P("restart_failing:1 tries, LaunchRefused: binary_unpinned: reason=no_pin") == \
+        "it wouldn't start: the program it launches isn't approved"
+    assert P("restart_failing:2 tries, LaunchRefused: binary_unpinned: reason=digest_mismatch").endswith("(an app update?)")
+    assert P("restart_failing:3 tries, LaunchRefused: signin_missing") == "it wouldn't start: it isn't signed in"
+    assert P("restart_failing:3 tries, LaunchRefused: something_new") == "it wouldn't start: a launch check refused it"
+    assert P("restart_failing:4 tries") == "it keeps stopping and could not be restarted"
+    assert P("signed_out:sign_in_expired") == "it is signed out"
+    assert P("identity_mismatch:abc") == "the session on the Mac isn't the one it expects"
+    assert P("blocked:state.json unreadable") == "its connection file on the Mac can't be read"
+    assert P("turn_failed:error (3 turns in a row)") == "its turns are failing (3 in a row)"
+    assert P("") == "no reason was recorded"
+    assert P("weird_class:x") == "an unrecognised failure (recorded as weird_class)"
+    text = watch.connection_telegram(row(reason="restart_failing:1 tries, LaunchRefused: binary_unpinned: reason=no_pin",
+                                         detail={"restart_attempts": 5}))
+    assert "tries" not in text and "LaunchRefused" not in text and "tried 5 restarts" in text
+
+
+def test_times_are_the_owners_local_time_with_its_zone():
+    assert watch._hm("2026-12-04T19:22:37Z") == "13:22 CST"
+    assert watch._hm("2026-07-04T19:22:37Z") == "14:22 CDT"
+    assert watch._hm(datetime(2026, 12, 4, 19, 22, tzinfo=timezone.utc)) == "13:22 CST"
+    assert watch._hm(None) == "an unrecorded time"
+
+
+def test_on_staging_the_note_never_claims_the_phone(services):
+    assert CA.telegram_to({}) == "phone" and CA.telegram_to({"MINIMOI_SUPERVISION_TELEGRAM_TO": "file"}) == "file"
+    note = CA.note_text(unkept(), "file")
+    assert "not sent to your phone" in note and "tells you there too" not in note
+    store = NoteStore([unkept()])
+    post = CA.poster({"MINIMOI_SUPERVISION_OWNER": "owner", "MINIMOI_SUPERVISION_TELEGRAM_TO": "file"}, services)
+    assert post(store) == 1
+    ((_floor, _key), kept), = services.floor.notes.items()
+    assert "written to a test file, not sent to your phone" in kept["text"]
+    open_alert = {"alert_id": "a1b2c3d4e5f6", "status": "failing", "at": NOW - timedelta(minutes=3), "note_kept_at": NOW,
+                  "telegram_key": "k", "telegram_sent_at": NOW - timedelta(minutes=2), "acked_to_mac_at": NOW - timedelta(minutes=1)}
+    line = CA.context_lines(ViewStore({"claude-code": mirror(30, fresh())}, {"claude-code": open_alert}),
+                            {"MINIMOI_SUPERVISION_TELEGRAM_TO": "file"})[1]
+    assert "Telegram written to the staging test file 23:58 CST" in line

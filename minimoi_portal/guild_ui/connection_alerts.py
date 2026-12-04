@@ -36,16 +36,29 @@ def _hm(value) -> str:
     return watch._hm(value)
 
 
-def note_text(row) -> str:
+TELEGRAM_LINE = {
+    "phone": "- Telegram: Master Craftsman tells you there too.",
+    # Dev's supervisor writes its Telegrams to a file (the dev file notifier): never claim the phone there.
+    "file": "- Telegram: on this staging host Master Craftsman's Telegram is written to a test file, not sent to your phone.",
+}
+
+
+def telegram_to(environ) -> str:
+    """Where Master Craftsman's Telegram really goes on this host: "file" when MINIMOI_SUPERVISION_TELEGRAM_TO=file
+    (staging's file notifier), else the owner's phone."""
+    return "file" if (environ or {}).get("MINIMOI_SUPERVISION_TELEGRAM_TO") == "file" else "phone"
+
+
+def note_text(row, telegram="phone") -> str:
     """One alert's note, from its stored row only, so a retry writes the same words under the same key."""
     agent, detail = row["agent"], row.get("detail") or {}
-    who, reason = name(agent), row.get("reason") or "reason not recorded"
+    who, reason = name(agent), watch.plain_reason(row.get("reason"))
+    told = TELEGRAM_LINE.get(telegram, TELEGRAM_LINE["phone"])
     lines = [HEADING, PROVENANCE, ""]
     if row["status"] == "recovered":
         lines.append(f"{who} is working again ({_hm(row['at'])}) after failing: {reason}.")
         lines.append(f"- {watch._sentence(watch._waiting_words(detail.get('waiting'), recovered=True))}.")
-        lines.append("- Telegram: Master Craftsman tells you there too." if row.get("telegram_key") else
-                     "- Telegram: none, the failure was not told there.")
+        lines.append(told if row.get("telegram_key") else "- Telegram: none, the failure was not told there.")
     else:
         lines.append(f"{who} is failing since {_hm(detail.get('since') or row['at'])}: {reason}.")
         facts = []
@@ -61,7 +74,7 @@ def note_text(row) -> str:
             n = detail["restart_attempts"]
             lines.append(f"- The connection manager has tried {n} restart{'' if n == 1 else 's'}.")
         lines.append(f"- {watch._sentence(watch._waiting_words(detail.get('waiting'), recovered=False))}.")
-        lines.append("- Telegram: Master Craftsman tells you there too." if row.get("telegram_key") else
+        lines.append(told if row.get("telegram_key") else
                      "- Telegram: none, the same failure was told within the last 15 minutes.")
         action = watch.connection_owner_action(agent, row.get("reason") or "")
         lines.append(f"- Needed from you: {action}." if action else "- Nothing is needed from you now.")
@@ -84,7 +97,7 @@ def _conversation(services, principal):
     return None if floor is None else (conv["id"], floor)
 
 
-def post_unkept(services, principal, store) -> int:
+def post_unkept(services, principal, store, telegram="phone") -> int:
     """Each alert whose note is not kept yet: written as a platform note under its own key, read back, and only then
     recorded as kept. A failure leaves it for the next worker call. -> notes recorded now."""
     from .stores import GUILD_PLATFORM
@@ -100,7 +113,7 @@ def post_unkept(services, principal, store) -> int:
     for row in rows:
         key = row["note_key"]
         try:
-            floor.add_note(key, note_text(row), GUILD_PLATFORM, area="Guild", page="mc")
+            floor.add_note(key, note_text(row, telegram), GUILD_PLATFORM, area="Guild", page="mc")
             note = floor.get_note(key)                 # read back: only a note that is there counts
             if note is None or note.get("who") != GUILD_PLATFORM.id:
                 continue
@@ -117,9 +130,11 @@ def poster(environ, services):
     if services is None or not principal:
         return None
 
+    told = telegram_to(environ)
+
     def post(store):
         try:
-            return post_unkept(services, principal, store)
+            return post_unkept(services, principal, store, told)
         except Exception:
             _log.exception("supervision: connection notes not posted; tried again next call")
             return 0
@@ -154,7 +169,7 @@ def _age(row) -> float:
     return max(ages)
 
 
-def _agent_line(agent, row, alert) -> str:
+def _agent_line(agent, row, alert, file_notifier=False) -> str:
     who = name(agent)
     if row is None:
         return f"- {who}: unknown (no record from the Mac)."
@@ -164,7 +179,8 @@ def _agent_line(agent, row, alert) -> str:
     doc = row["doc"] or {}
     health = doc.get("health") or {}
     status = health.get("status") or doc.get("state") or "unknown"
-    parts = [status + (f" ({health['reason']})" if health.get("reason") else "")
+    reason = health.get("reason")
+    parts = [status + (f" ({watch.plain_reason(reason)}; code {str(reason).split(':')[0][:40]})" if reason else "")
              + (f" since {_hm(health['since'])}" if health.get("since") and status == "failing" else "")]
     if health.get("failed_turns"):
         parts.append(f"failed turns {health['failed_turns']}")
@@ -178,17 +194,19 @@ def _agent_line(agent, row, alert) -> str:
     if alert is not None and alert["status"] == "failing":
         acked = (f"acknowledged by Master Craftsman at {_hm(alert['acked_to_mac_at'])}" if alert.get("acked_to_mac_at")
                  else "not yet acknowledged by Master Craftsman (the Mac's own Telegram goes at 5 min)")
-        told = (f"Telegram sent {_hm(alert['telegram_sent_at'])}" if alert.get("telegram_sent_at") else
+        told = (f"Telegram {'written to the staging test file' if file_notifier else 'sent'} {_hm(alert['telegram_sent_at'])}"
+                if alert.get("telegram_sent_at") else
                 "Telegram queued" if alert.get("telegram_key") else "no Telegram (a repeat)")
         note = "note kept in Agent connections" if alert.get("note_kept_at") else "note not kept yet"
         parts.append(f"open alert {alert['alert_id']} from {_hm(alert['at'])}: {note}, {told}, {acked}")
     return f"- {who}: " + "; ".join(parts) + f"; record {int(age)} s old."
 
 
-def context_lines(store) -> list[str]:
+def context_lines(store, environ=None) -> list[str]:
     """The "Agent connections" section, or [] before the store has the tables or anything was ever reported."""
+    file_notifier = telegram_to(environ) == "file"
     view = store.connection_view()
     agents, alerts = view.get("agents") or {}, view.get("alerts") or {}
     if not agents and not alerts:
         return []
-    return [PREFACE] + [_agent_line(a, agents.get(a), alerts.get(a)) for a in CONNECTED]
+    return [PREFACE] + [_agent_line(a, agents.get(a), alerts.get(a), file_notifier) for a in CONNECTED]

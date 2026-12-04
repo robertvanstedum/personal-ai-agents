@@ -364,7 +364,7 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         exchanges = []
     try:                       # #778: each agent's connection, from the record only, with its age
         from .connection_alerts import context_lines
-        connections = context_lines(s) if hasattr(s, "connection_view") else []
+        connections = context_lines(s, environ) if hasattr(s, "connection_view") else []
     except Exception:
         connections = []
     if not pending and not last and not exchanges and not connections:
