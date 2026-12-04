@@ -89,7 +89,7 @@ class TaskService:
     def submit(self, command: dict, token: str) -> dict:
         command_id = command.get("command_id") if isinstance(command, dict) else None
         command_id = command_id if isinstance(command_id, str) else "unknown"
-        if isinstance(command, dict) and command.get('kind') in {'task.question_open','task.question_answer','task.question_select','task.question_resume'}:
+        if isinstance(command, dict) and command.get('kind') in {'task.question_open','task.question_answer','task.question_select','task.question_resume','task.question_ack'}:
             return _result(command_id, 'refused', code='trusted_question_service_required')
         if isinstance(command, dict) and command.get('kind') == 'task.record_publication_candidate':
             return _result(command_id, "refused", code="trusted_candidate_writer_required")

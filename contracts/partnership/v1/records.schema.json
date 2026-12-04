@@ -1863,6 +1863,9 @@
               "type": "null"
             }
           ]
+        },
+        "resume_ack": {
+          "$ref": "#/$defs/question_resume_ack"
         }
       },
       "allOf": [
@@ -2332,6 +2335,45 @@
         },
         "prepare_receipt_digest": {
           "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        }
+      }
+    },
+    "question_resume_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "operation_id",
+        "question_id",
+        "task_id",
+        "prepare_receipt_digest",
+        "target_revision",
+        "target_fence"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.question_resume_ack/1"
+        },
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
+        },
+        "question_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/question_id"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "prepare_receipt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "target_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target_fence": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

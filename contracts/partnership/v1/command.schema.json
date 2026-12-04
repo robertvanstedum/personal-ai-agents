@@ -33,7 +33,8 @@
         "task.question_open",
         "task.question_answer",
         "task.question_select",
-        "task.question_resume"
+        "task.question_resume",
+        "task.question_ack"
       ]
     },
     "command": {
@@ -785,6 +786,25 @@
             "properties": {
               "payload": {
                 "$ref": "#/$defs/payload.task.question_resume"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_ack"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_ack"
               }
             }
           }
@@ -2520,6 +2540,23 @@
         "request_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "payload.task.question_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question_id",
+        "operation_id"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/question_id"
+        },
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
         }
       }
     }

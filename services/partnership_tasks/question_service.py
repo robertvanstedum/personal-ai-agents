@@ -20,7 +20,7 @@ from services.partnership_tasks import contracts
 from services.partnership_tasks.journal import Refused
 from services.partnership_tasks.service import TaskService, _Planner, path_of, SCHEMAS, TERMINAL_TASK
 
-KINDS = frozenset('task.question_' + x for x in ('open', 'answer', 'select', 'resume'))
+KINDS = frozenset('task.question_' + x for x in ('open', 'answer', 'select', 'resume', 'ack'))
 MAX_BYTES = 32768
 
 
@@ -92,6 +92,10 @@ def protect(planner, writes):
     Terminal facts remain recordable; unresolved question pointer is retained so
     a fail/cancel + generic reopen sequence cannot bypass owner input.
     """
+    from services.partnership_tasks.question_ack import AckPlanner
+    if type(planner) is AckPlanner:
+        planner.verify_writes(writes)
+        return writes
     out = []; extra = []
     for path, rec in writes:
         if rec.get('schema') == SCHEMAS['task']:
@@ -129,12 +133,13 @@ def protect(planner, writes):
 
 
 class QuestionService:
-    def __init__(self, service, connect, *, pin, principal, owner_seat):
+    def __init__(self, service, connect, *, pin, principal, owner_seat, ack_bridge=None, ack_writer=None):
         need(type(service) is TaskService and type(pin) is EpochPin and callable(connect))
         need(service.environment == pin.environment and type(principal) is str and bool(principal))
         need(type(owner_seat) is str and bool(owner_seat))
         self.service, self.connect, self.pin = service, connect, pin
         self.principal, self.owner_seat = principal, owner_seat
+        self._ack_bridge,self._ack_writer=ack_bridge,ack_writer
 
     def _binding(self, token, scope, owner):
         b = self.service.bindings.resolve(token, self.service._clock())
@@ -201,9 +206,17 @@ class QuestionService:
         need(self.service.journal.read(path_of('outbox',op)) is None,'question_operation_conflict')
         return p.checked('outbox',p.stamp(row,None))
 
+    def ack_writer(self, conn, operation):
+        from services.partnership_tasks.question_ack import writer_context
+        return writer_context(self,conn,operation)
+
+    def validate_ack_writer(self, operation):
+        from services.partnership_tasks.question_ack import validate_writer
+        return validate_writer(self,operation)
+
     def complete_bridge(self, question_id, operation_id):
-        """No body-supplied receipt can complete a park/resume. Root bridge required."""
-        raise Refused('question_bridge_unavailable')
+        from services.partnership_tasks.question_ack import complete
+        return complete(self,question_id,operation_id)
 
     def command(self, action, token, raw):
         need(action in ('open','answer','select','resume'))
@@ -278,9 +291,17 @@ class QuestionService:
                 selected=self.service.journal.read(path_of('question_answer',q['selected_answer_id'])) if q['selected_answer_id'] else None
                 need(body['choice'] is None or body['choice'] in q['choices'],'question_choice_invalid')
                 content=dict(text=body['text'],choice=body['choice'])
-                if q['state'] in ('closed','superseded','resumed'): disposition='closed_question'
-                elif (not current or body['intent_anchor']!=q['intent_anchor'] or body['prompt_digest']!=q['prompt_digest']
-                      or body['task_fence']!=q['waiting_anchor']['fence']): disposition='stale_intent'
+                ack=q.get('resume_ack')
+                acknowledged=bool(ack and task.get('pending_question_resume')==dict(
+                    operation_id=ack['operation_id'],prepare_receipt_digest=ack['prepare_receipt_digest'])
+                    and task['state'] in ('submitted','working') and task['fence_generation']==ack['target_fence']
+                    and anchor(self.service.journal,task)==q['intent_anchor'] and assignment_digest(chain)==q['assignment_digest'])
+                answer_current=current or acknowledged
+                answer_fences={q['waiting_anchor']['fence']}
+                if acknowledged:answer_fences.add(task['fence_generation'])
+                if q['state'] in ('closed','superseded') or (q['state']=='resumed' and not acknowledged): disposition='closed_question' 
+                elif (not answer_current or body['intent_anchor']!=q['intent_anchor'] or body['prompt_digest']!=q['prompt_digest']
+                      or body['task_fence'] not in answer_fences): disposition='stale_intent'
                 elif selected is not None and selected['content']==content: disposition='duplicate_content'
                 elif selected is not None or q['state']=='resume_requested': disposition='conflicting'
                 else: disposition='accepted_current'
