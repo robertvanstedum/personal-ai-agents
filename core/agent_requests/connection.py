@@ -194,7 +194,8 @@ class ConnectionManager:
         self.instance = secrets.token_hex(6)
         self._last_pass, self._last_error, self._anchors, self._restart_info = None, "", {}, {}
         # Health (#784): a failed turn stays reported until a turn succeeds; the sign-in is checked on a schedule; each change to or from failing is
-        # written to alerts.jsonl and, with ``alert`` (a callable taking plain text and answering "sent"/"not_sent", e.g. core.jobs.alert.send), sent to the owner.
+        # written to alerts.jsonl, which Master Craftsman reads first and tells the owner (#778; owner, 4 Dec 2026). ``alert`` is an optional extra
+        # channel for tests and tools (a callable taking plain text, answering "sent"/"not_sent"); the operator CLI wires none.
         self.alert = alert
         self._turn_seen, self._turn_fail = None, None             # the newest turn number seen; {"reason", "since", "count"} while turns fail
         self._signin, self._signin_next = None, 0.0               # {"ok", "reason", "at"} from the last check; when the next check is due
