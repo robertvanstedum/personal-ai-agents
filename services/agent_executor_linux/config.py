@@ -87,6 +87,7 @@ class ResolvedLaunch:
     gate_directory_identity: tuple[int,...] = ()
     gate_ready_identity: tuple[int,...] = ()
     gate_release_identity: tuple[int,...] = ()
+    build: object = None
 
     @property
     def plan(self):
@@ -94,6 +95,13 @@ class ResolvedLaunch:
 
     def checked(self):
         plan=self.plan
+        build=is_build(plan)
+        if build:
+            from services.agent_executor_build.preparation import BuildPaths
+            need(type(self.build) is BuildPaths)
+            try:self.build.checked()
+            except ValueError:need(False)
+        else:need(self.build is None)
         approved_environment(self.image_environment,plan['role'])
         absolute(self.gate_directory)
         gate_identity(self.gate_directory_identity,5,0,0o755)
@@ -109,9 +117,16 @@ class ResolvedLaunch:
             need(len(set(paths))==3)
             need(not any(a.startswith(b+'/') for a in paths for b in paths if a!=b))
         sources=[p for p in (self.checkout,self.auth_home,self.relay_directory,self.brief_file) if p is not None]
+        if build:
+            sources+=[self.build.workspace,self.build.control,self.build.base_tree,self.build.config_directory,
+                      self.build.gate_directory,self.build.base_snapshot]
         need(all(self.gate_directory!=p and not self.gate_directory.startswith(p+'/')
                  and not p.startswith(self.gate_directory+'/') for p in sources))
         return plan
+
+
+def is_build(plan):
+    return plan['command_profile'] in ('build-tools-v1','claude-subscription-build-v1')
 
 
 def gate_identity(value,length,gid,mode):
@@ -140,32 +155,41 @@ def approved_environment(entries,role):
 
 def create_body(resolved):
     need(type(resolved) is ResolvedLaunch)
-    p=resolved.checked();tools=p['role']=='tools'
-    need(p['command_profile'] in ('research-tools-v1','claude-subscription-research-v1'))
+    p=resolved.checked();tools=p['role']=='tools';build=is_build(p)
     mounts=[]
     def mount(source,target,readonly):
         mounts.append({'Type':'bind','Source':source,'Target':target,'ReadOnly':readonly,
                        'BindOptions':{'Propagation':'rprivate'}})
-    if tools:
+    if tools and build:
+        # Build tools see only their own launch workspace, the readiness spool,
+        # the readonly retained base tree and fixed configuration. No checkout.
+        paths=resolved.build
+        mount(paths.workspace,'/workspace',False)
+        mount(paths.control,'/run/build',False)
+        mount(paths.base_tree,'/run/build-base',True)
+        mount(paths.config_directory,'/run/build-config',True)
+    elif tools:
         mount(resolved.checkout,'/checkout',True)
     else:
         mount(resolved.auth_home,'/work',False)
         mount(resolved.relay_directory,'/run/research',True)
         mount(resolved.brief_file,'/run/research/brief.txt',True)
+        if build:mount(resolved.build.gate_directory,'/run/build-start',True)
     mount(resolved.gate_directory,'/run/executor-start',True)
+    entry=('/opt/executor-tools/'+('build-' if build else '')+('tools' if tools else 'cli')+'-gated-entrypoint')
     env=approved_environment(resolved.image_environment,p['role'])
     env.update(dict(TOOLS_PYTHON_ENV) if tools else {'HOME':'/work','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PYTHONSAFEPATH':'1','PYTHONDONTWRITEBYTECODE':'1'})
     return {'Image':p['image'],'Hostname':p['name'],'Domainname':'','User':f"{p['uid']}:{p['uid']}",
         'AttachStdin':tools,'AttachStdout':True,'AttachStderr':True,'Tty':False,
         'OpenStdin':tools,'StdinOnce':tools,'Env':[f'{k}={v}' for k,v in sorted(env.items())],
-        'Entrypoint':['/opt/executor-tools/tools-gated-entrypoint' if tools else '/opt/executor-tools/cli-gated-entrypoint'],
+        'Entrypoint':[entry],
         'Cmd':[],
         'WorkingDir':'/work','Labels':p['labels'],
         'Healthcheck':{'Test':['NONE']},'StopSignal':'SIGKILL','NetworkDisabled':tools,
         'HostConfig':{'ReadonlyRootfs':True,'Privileged':False,'CapDrop':['ALL'],'CapAdd':[],
             'SecurityOpt':['no-new-privileges:true'],'RestartPolicy':{'Name':'no','MaximumRetryCount':0},
             'PidMode':'','IpcMode':'none','CgroupnsMode':'private','CgroupParent':resolved.cgroup_parent,
-            'UsernsMode':'','PidsLimit':32,'Memory':536870912,'MemorySwap':536870912,
+            'UsernsMode':'','PidsLimit':32,'Memory':p['memory_bytes'],'MemorySwap':p['memory_swap_bytes'],
             'NanoCpus':1000000000,'OomKillDisable':False,'Init':False,'AutoRemove':False,
             'NetworkMode':'none' if tools else resolved.network_id,'PublishAllPorts':False,
             'PortBindings':{},'Devices':[],'DeviceRequests':[],'GroupAdd':[],

@@ -26,6 +26,7 @@ from .adapter import Registry
 from .config import CID,DIGEST,NAME,ResolvedLaunch,approved_environment,gate_identity,need,plan_copy
 from .physical import LinuxCgroups,_open_directory,parent_relative
 from .docker_api import EngineUnavailable
+from . import build_workspace as bw
 
 MAX_FILES=8192
 MAX_TOTAL=512*1024*1024
@@ -144,7 +145,7 @@ def _immutable(path,value):_immutable_bytes(path,canonical(value))
 def initialize(root):
     """Explicit installer preparation; root must already be private and trusted."""
     root=_root(root)
-    for name in ('profiles','checkouts','closures','workers','launches'):
+    for name in ('profiles','checkouts','closures','workers','launches','bases'):
         path=root/name
         if path.exists():_directory(path,os.geteuid(),0o700)
         else:_mkdir(path)
@@ -345,7 +346,7 @@ def register_worker(root,auth_ref,*,identity_ref):
 
 
 def register_profile(root,profile,*,checkout,code_manifest,config_manifest,relay_manifest,build_manifest,
-                     image_environments,network_id,cgroup_parents,kernel,deadline):
+                     image_environments,network_id,cgroup_parents,kernel,deadline,build=None):
     """Explicit immutable physical registration, never execution qualification."""
     root=_root(root);initialize(root);need(type(profile) is Profile and type(kernel) is LinuxCgroups)
     need(CID.fullmatch(network_id) and set(image_environments)==set(cgroup_parents)=={'cli','tools'})
@@ -362,10 +363,15 @@ def register_profile(root,profile,*,checkout,code_manifest,config_manifest,relay
     for role in ('cli','tools'):
         approved_environment(tuple(image_environments[role]),role)
         _kernel_parent(kernel,cgroup_parents[role],deadline)
+    if profile.profile_id=='claude-subscription-build-v1':
+        # Exact retained base (fully re-verified here) and fixed test list.
+        build=bw.build_settings(root,profile,build,deadline=deadline)
+    else:need(build is None)
     doc={'schema':'registered-executor-profile/1','profile':asdict(profile),'profile_digest':profile.digest,
          'checkout':checkout,'code_manifest':code_manifest,'config_manifest':config_manifest,
          'relay_manifest':relay_manifest,'build_manifest':build_manifest,'image_environments':image_environments,
          'network_id':network_id,'cgroup_parents':cgroup_parents}
+    if build is not None:doc['build']=build
     _immutable(root/'profiles'/(profile.digest[7:]+'.json'),doc)
     return profile.digest
 
@@ -442,7 +448,7 @@ def _make_gate(path,uid):
     return _gate_snapshot(path,uid)
 
 
-def prepare_launch(root,store,launch_id,*,kernel,deadline):
+def prepare_launch(root,store,launch_id,*,kernel,deadline,images=None):
     """Installer/custodian preparation BEFORE create; never starts a container."""
     root=_root(root);row=_allocation(store,launch_id)
     need(row['terminal'] is None and not row['stop'] and not row['ambiguous']
@@ -464,6 +470,11 @@ def prepare_launch(root,store,launch_id,*,kernel,deadline):
     doc={'schema':'executor-launch-physical/1','launch_id':launch_id,'profile_digest':plan['labels']['profile'],
          'intent_digest':row['digest'],'worker_auth_ref':plan['auth_ref'],'worker_identity':worker['home_identity'],
          'relay_identity':relay_identity,'brief_identity':brief_identity,'cgroup_identities':parents,'gates':gates}
+    if profile['profile']['profile_id']=='claude-subscription-build-v1':
+        need(all(callable(getattr(images,n,None)) for n in ('create','mount','unmount','proof')))
+        doc['build']=bw.prepare(path,images,launch_id=launch_id,intent_digest=row['digest'],
+            profile_digest=plan['labels']['profile'],settings=profile['build'],root=root,
+            make_gate=_make_gate,deadline=deadline)
     _immutable(path/'launch.json',doc)
     return str(path)
 
@@ -577,9 +588,10 @@ def seal_checkout(root,checkout,*,mounts,deadline):
 
 
 class FilesystemRegistry(Registry):
-    def __init__(self,*,root,ownership,kernel,mounts):
+    def __init__(self,*,root,ownership,kernel,mounts,images=None):
         self.root=_root(root);need(type(ownership) is Store and type(kernel) is LinuxCgroups and type(mounts) is ReadOnlyCheckoutMount)
         self.ownership,self.kernel,self.mounts=ownership,kernel,mounts
+        self.images=bw.WorkspaceImages() if images is None else images
 
     def prepare(self,plan,*,deadline):
         check_time(deadline);plan=plan_copy(plan);launch_id=plan['labels']['launch']
@@ -591,7 +603,7 @@ class FilesystemRegistry(Registry):
             self.resolve(plan,deadline=deadline)
             return
         need(all(e['id'] is None and not e['start'] for e in row['roles'].values()))
-        prepare_launch(self.root,self.ownership,launch_id,kernel=self.kernel,deadline=deadline)
+        prepare_launch(self.root,self.ownership,launch_id,kernel=self.kernel,deadline=deadline,images=self.images)
         self.resolve(plan,deadline=deadline)
 
     def resolve(self,plan,*,deadline):
@@ -626,12 +638,20 @@ class FilesystemRegistry(Registry):
         brief=launch/'brief.txt';st=brief.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_size<=32768
              and _identity(st)==physical['brief_identity'])
-        need(set(os.listdir(launch))=={'relay','brief.txt','launch.json','gate-cli','gate-tools'})
+        build=profile.profile_id=='claude-subscription-build-v1'
+        need(('build' in physical)==build)
+        if not build:need(set(os.listdir(launch))=={'relay','brief.txt','launch.json','gate-cli','gate-tools'})
         gates={role:_gate_snapshot(launch/('gate-'+role),row['roles'][role]['spec']['uid']) for role in ('cli','tools')}
         need(gates==physical['gates']);gate=gates[plan['role']]
         parent=doc['cgroup_parents'][plan['role']]
         need(_kernel_parent(self.kernel,parent,deadline)==physical['cgroup_identities'][plan['role']])
-        common={'plan_json':canonical(plan).decode(),'cgroup_parent':parent,
+        paths=None
+        if build:
+            # Identical launch-level paths for both roles; verified every time.
+            need(physical['build']['base']==doc['build']['base'])
+            paths=bw.resolve(launch,self.images,physical['build'],root=self.root,
+                             snapshot_gate=_gate_snapshot,deadline=deadline)
+        common={'build':paths,'plan_json':canonical(plan).decode(),'cgroup_parent':parent,
                 'image_environment':tuple(doc['image_environments'][plan['role']]),
                 'gate_directory':str(launch/('gate-'+plan['role'])),
                 'gate_directory_identity':tuple(gate['directory']),
@@ -639,3 +659,18 @@ class FilesystemRegistry(Registry):
         result=ResolvedLaunch(**common,checkout=str(tree)) if plan['role']=='tools' else ResolvedLaunch(
             **common,auth_home=str(home),relay_directory=str(relay),brief_file=str(brief),network_id=doc['network_id'])
         need(result.checked()==plan);check_time(deadline);return result
+
+    def discard_build_workspace(self,launch_id,*,reason,deadline):
+        """Unmount and delete one launch image. Only after the original
+        allocation is terminal (accepted/terminal), or after a host reboot left
+        it unmounted (interrupted). Never while the original may still write."""
+        check_time(deadline);row=_allocation(self.ownership,launch_id)
+        plan=plan_copy(row['roles']['tools']['spec']);need(plan['command_profile']=='build-tools-v1')
+        launch=self.root/'launches'/launch_id;physical=_json(launch/'launch.json',deadline)
+        need(physical['launch_id']==launch_id and 'build' in physical)
+        if reason=='interrupted':
+            need(row['terminal'] is None and row.get('boot')!=self.kernel._boot())
+            need(self.images.proof(launch/'workspace',deadline=deadline) is None)
+        else:need(row['terminal'] is not None and not row['ambiguous'])
+        bw.discard(launch,self.images,launch_id=launch_id,reason=reason,
+                   mounted_expected=physical['build']['mount'],deadline=deadline)

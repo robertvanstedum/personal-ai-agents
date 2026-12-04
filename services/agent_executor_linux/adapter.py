@@ -10,11 +10,13 @@ from dataclasses import dataclass
 from functools import wraps
 import json
 import math
+import re
+import threading
 import time
 from typing import Protocol
 
 from services.agent_executor_operator.store import Store
-from .config import CID,NAME,ResolvedLaunch,create_body,plan_copy,verify_container,verify_image,need
+from .config import CID,NAME,ResolvedLaunch,create_body,is_build,plan_copy,verify_container,verify_image,need
 from .docker_api import DockerAPI,EngineUnavailable
 from .physical import LinuxCgroups,PhysicalEvidence,digest
 
@@ -82,6 +84,10 @@ class LinuxEngine:
         need(callable(getattr(clock,'now',None)) and callable(getattr(clock,'monotonic_ns',None))
              and type(getattr(clock,'boot_id',None)) is str and bool(clock.boot_id))
         self.evidence,self.kernel,self.clock=evidence,kernel,clock
+        # Host ends of second (build) gates, by original CLI container ID. In
+        # memory only: a controller restart loses them, so a build launch then
+        # can only be stopped, never released.
+        self.build_gates={};self.build_lock=threading.Lock()
 
     @staticmethod
     def _remaining(deadline):
@@ -212,6 +218,30 @@ class LinuxEngine:
         self.custodian.prepare(resolved,container_id,deadline=deadline)
         status=self._status(container_id,plan,deadline)
         need(status.prepared and status.from_start and status.healthy and not status.truncated)
+        build_gate=None
+        if is_build(plan) and plan['role']=='cli':
+            build_gate=self._open_build_gate(row,container_id,resolved,deadline)
+        try:
+            self._start_gated(container_id,plan,resolved,deadline)
+        except BaseException:
+            if build_gate is not None:build_gate.close()
+            raise
+        if build_gate is not None:
+            with self.build_lock:
+                need(container_id not in self.build_gates);self.build_gates[container_id]=build_gate
+
+    def _open_build_gate(self,row,container_id,resolved,deadline):
+        """Anchor the CLI build-start FIFOs BEFORE the CLI container starts."""
+        from services.agent_executor_build.gate import PreparationGate,MAX_PREPARATION_SECONDS
+        phase=row.get('build_preparation')
+        need(type(phase) is dict and phase['state']=='preparing' and phase['receipt'] is None
+             and phase['release_intent'] is False and phase['release_sent'] is False)
+        left=(phase['until_ns']-self.clock.monotonic_ns())/1e9;need(left>0)
+        with self.build_lock:need(container_id not in self.build_gates)
+        return PreparationGate.open(resolved,deadline=deadline,
+                                    phase_deadline=time.monotonic()+min(left,MAX_PREPARATION_SECONDS-.001))
+
+    def _start_gated(self,container_id,plan,resolved,deadline):
         with open_gate(resolved,deadline=deadline) as gate:
             # Docker starts only the fixed blocked helper. Workload release is
             # separately serialized with Stop below, after durable PID evidence.
@@ -262,6 +292,82 @@ class LinuxEngine:
             self._remaining(deadline)
 
     @bounded
+    def build_ready(self,container_id):
+        """Fresh bounded spool read; None while the copier has not finished.
+
+        Checks the ORIGINAL tools container is still running with its retained
+        cgroup witness and healthy streams, and that the CLI helper reported
+        READY at the second gate. Never re-read once a receipt is recorded.
+        """
+        from services.agent_executor_build.preparation import ready
+        deadline=time.monotonic()+2
+        actual,row,entry,plan,resolved=self._actual(container_id,deadline)
+        need(plan['role']=='cli' and is_build(plan) and entry['id']==container_id and entry['started'] is True
+             and entry.get('gate_acknowledged') is True and actual['State'].get('Running') is True)
+        self._live_allocation(row)
+        phase=row.get('build_preparation')
+        need(type(phase) is dict and phase['state']=='preparing' and phase['receipt'] is None
+             and phase['release_intent'] is False and self.clock.monotonic_ns()<phase['until_ns'])
+        with self.build_lock:gate=self.build_gates.get(container_id)
+        need(gate is not None and gate.phase in ('armed','ready'))
+        tool_id=row['roles']['tools']['id']
+        tool,_,tool_entry,tool_plan,tool_resolved=self._actual(tool_id,deadline)
+        need(tool_entry['id']==tool_id and tool_entry['started'] is True and tool_entry.get('gate_acknowledged') is True
+             and tool['State'].get('Running') is True and tool_resolved.build==resolved.build)
+        witness=self.evidence.load(tool_id,deadline=deadline)
+        need(self.kernel.capture(tool_id,tool_plan,tool_resolved,tool['State'].get('Pid'))==witness)
+        status=self._status(tool_id,tool_plan,deadline)
+        need(status.prepared and status.from_start and status.healthy and not status.truncated)
+        receipt=ready(tool_resolved.build)
+        if receipt is None:return None
+        need(re.fullmatch('[0-9a-f]{64}',receipt) is not None)
+        if gate.phase=='armed':gate.wait_ready(deadline=deadline)
+        self._remaining(deadline)
+        return receipt
+
+    @bounded
+    def release_build(self,container_id,receipt):
+        """Record receipt+intent, one GO under the Store Stop lock, then ACK.
+
+        The gate is consumed whatever happens; unknown GO/ACK is irreversible
+        and leaves the original pair to be stopped.
+        """
+        deadline=time.monotonic()+2
+        need(type(receipt) is str and re.fullmatch('[0-9a-f]{64}',receipt) is not None)
+        with self.build_lock:gate=self.build_gates.pop(container_id,None)
+        need(gate is not None)
+        try:
+            actual,_,_,plan,_=self._actual(container_id,deadline)
+            need(plan['role']=='cli' and is_build(plan) and actual['State'].get('Running') is True and gate.phase=='ready')
+            launch=plan['labels']['launch']
+            def eligible(row):
+                self._remaining(deadline);self._live_allocation(row)
+                e=row['roles']['cli'];need(e['spec']==plan and e['id']==container_id and e['started'] is True)
+                phase=row.get('build_preparation')
+                need(type(phase) is dict and phase['state']=='preparing' and self.clock.monotonic_ns()<phase['until_ns'])
+                return phase
+            def intent(row):
+                phase=eligible(row)
+                need(phase['receipt'] is None and phase['release_intent'] is False
+                     and phase['release_sent'] is False and phase['acknowledged'] is False)
+                phase.update(receipt=receipt,release_intent=True)
+            self.ownership.update(launch,intent)
+            def release(row):
+                phase=eligible(row)
+                need(phase['receipt']==receipt and phase['release_intent'] is True and phase['release_sent'] is False)
+                gate.release_once();phase['release_sent']=True
+            self.ownership.update(launch,release)
+            gate.wait_ack(deadline=deadline)
+            def acknowledge(row):
+                phase=eligible(row)
+                need(phase['receipt']==receipt and phase['release_sent'] is True and phase['acknowledged'] is False)
+                phase.update(acknowledged=True,state='released')
+            self.ownership.update(launch,acknowledge)
+        finally:
+            try:gate.close()
+            except Exception:pass
+
+    @bounded
     def close_input(self,container_id):
         deadline=time.monotonic()+.25
         _,_,entry,plan,_=self._actual(container_id,deadline)
@@ -274,6 +380,10 @@ class LinuxEngine:
     @bounded
     def stop(self,container_id):
         deadline=time.monotonic()+2
+        with self.build_lock:gate=self.build_gates.pop(container_id,None)
+        if gate is not None:
+            try:gate.close()
+            except Exception:pass
         actual,_,entry,_,_=self._actual(container_id,deadline)
         need(entry['id'] in (None,container_id))
         if actual['State'].get('Running') is False:

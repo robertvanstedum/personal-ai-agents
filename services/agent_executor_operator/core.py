@@ -190,6 +190,11 @@ class Operator:
         if self.qualification(self._intent(intent),intent) is not True:self._fail()
         self._permit(intent,permit);self._watchdog_ready()
         self.engine.release_build(row['roles']['cli']['id'],receipt)
+        # The engine records receipt, release intent, GO and ACK in this row.
+        # Anything short of an acknowledged release is not model-started.
+        phase=self._record(intent).get('build_preparation')
+        if (phase['state']!='released' or phase['receipt']!=receipt
+                or not (phase['release_intent'] and phase['release_sent'] and phase['acknowledged'])):self._fail()
 
     def preparation_status(self,intent):
         row=self._record(intent);phase=row.get('build_preparation')
