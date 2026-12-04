@@ -765,7 +765,11 @@ export function directVoice(d) {
     const outcome = body && body.outcome;
     const own = typeof body?.spoken === 'string' && body.spoken.trim() ? body.spoken.trim() : null;
     const note = kind === 'note' || kind === 'postit';
-    if (outcome === 'done' && note && body.saved === true) return kind === 'postit' ? POSTED : SAVED;
+    if (outcome === 'done' && note && body.saved === true) {
+      const words = typeof body.saved_words === 'string' ? body.saved_words.trim() : '';
+      if (words) return kind === 'postit' ? `Post-it added: ${words}.` : `Saved: ${words}.`;
+      return kind === 'postit' ? POSTED : SAVED;
+    }
     if (outcome === 'done' && note && body.saved === false) return NOT_SAVED;
     if (outcome === 'done') return own || 'It is done.';
     if (outcome === 'pending') return body.same_turn ? HANDLING : body.queued ? QUEUED : PENDING;
@@ -1115,9 +1119,11 @@ export function directVoice(d) {
     const kind = x.kind;
     if (waiting && waiting.action_id === x.action_id) clearWaiting();
     kinds.set(x.owner_item_id, kind);
+    // A note or a post-it stays quiet until it is saved. No "still checking", and no "still running".
+    const note = kind === 'note' || kind === 'postit';
     const body = await post({ session_id: sessionId(), call_id: `confirm-${x.action_id}`, action_id: x.action_id,
       confirm_item_id: x.confirm_item_id, owner_item_id: x.owner_item_id, text_sha256: x.text_sha256 }, x.owner_item_id,
-      x.lookup ? holding(LOOKUP_HOLDING) : null, x.lookup ? LOOKUP_POST_MS : CONSULT_POST_MS);
+      x.lookup ? holding(LOOKUP_HOLDING) : (note ? (() => {}) : null), x.lookup ? LOOKUP_POST_MS : CONSULT_POST_MS);
     if (finalized) return;
     sayResult(x.owner_item_id, kind, body);
   }
@@ -1137,6 +1143,8 @@ export function directVoice(d) {
       told.add(item);
     }
     const pending = Boolean(body) && body.outcome === 'pending';
+    // A note is not announced while it is still being saved. The saved line comes with the result.
+    if ((kind === 'note' || kind === 'postit') && pending) return null;
     if (typeof item === 'string' && !pending) {
       awaiting.delete(item);
       const waitingLine = pendingLines.get(item);

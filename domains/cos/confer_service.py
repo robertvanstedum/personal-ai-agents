@@ -220,6 +220,33 @@ def parse_explicit_note(text: str) -> str | None:
     return note_text
 
 
+# "Yeah, make a note" names no note. A greeting or a please may sit in front. Anything after
+# the command, other than a bare "that" or "called", is content and is not this case.
+_NOTE_SHELL = re.compile(
+    r"^(?:(?:yeah|yep|yup|yes|ok|okay|alright|hey|hi|hello)(?:\s*,\s*|\s+))?"
+    r"(?:please\s+)?"
+    r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:make|take|save|add|jot\s+down)\s+(?:me\s+)?(?:a\s+)?note"
+    r"(?:\s*,\s*please|\s+please)?"
+    r"(?:\s+(?:that|saying|called))?"
+    r"\s*[.?!]*\s*$",
+    re.IGNORECASE,
+)
+
+
+def note_request_without_words(text: str) -> bool:
+    """A request to make a note that names nothing to keep. Nothing should be saved."""
+    words = " ".join((text or "").split())
+    if not words:
+        return False
+    try:
+        if parse_explicit_note(words):
+            return False
+    except InvalidConferTurn:
+        return True
+    return _NOTE_SHELL.match(words) is not None
+
+
 def parse_explicit_reminder(text: str) -> tuple[datetime, str] | None:
     """Return ``(due, text)`` for a ``/remind`` command, or ``None`` otherwise.
 
