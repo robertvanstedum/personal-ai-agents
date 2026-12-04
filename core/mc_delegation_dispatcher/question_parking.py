@@ -285,14 +285,25 @@ class QuestionParking:
         cur.execute("SELECT clock_timestamp() AS now")
         need(row['deadline'] > cur.fetchone()['now'], 'question_deadline_passed')
 
-    def _roll_day(self,cur,row):
-        s=self.store;res=deepcopy(row['reservation'])
+    @staticmethod
+    def _chicago_day(cur):
         cur.execute("SELECT (clock_timestamp() AT TIME ZONE 'America/Chicago')::date AS day")
-        today=str(cur.fetchone()['day'])
-        if res['day']==today:return
+        return str(cur.fetchone()['day'])
+
+    def _roll_day(self,cur,row):
+        """Move a parked item's remaining minutes to the day it actually runs.
+
+        The day is read again after the route lock: a wait for that lock can
+        cross midnight, and the transfer must land on the day current under the
+        lock. Called at prepare, at activation and at the continuation pickup.
+        """
+        s=self.store;res=deepcopy(row['reservation'])
+        if res['day']==self._chicago_day(cur):return
         need(res['unit']=='minutes','question_paid_day_transfer_unavailable')
         route=s.authority.routes[row['route']];amount=Decimal(str(res['reserved']))
         s._lock_route(cur,row['route'])
+        today=self._chicago_day(cur)
+        if res['day']==today:return
         cur.execute("""INSERT INTO guild.mc_delegation_reservations(environment,route,day,unit)
             VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",(s.environment,row['route'],today,res['unit']))
         cur.execute("""SELECT * FROM guild.mc_delegation_reservations WHERE environment=%s AND route=%s
@@ -371,7 +382,11 @@ class QuestionParking:
             # after its writer guard and refresh. Never acquire Journal from PG.
             token=scope._held.set(True)
             try:
-                with s._tx() as cur:
+                # Lock order: installation gate (inside _tx), then the canonical
+                # writer's directory seat/session/card authority, then the
+                # prepared operation and item rows. The writer context holds the
+                # authenticated snapshot until Journal's durable intent.
+                with s._tx() as cur, question_service.ack_writer(cur.connection,operation):
                     selected_writer=writer()
                     b=self.canonical.load(operation,acknowledged=seen is not None)
                     oid=operation_id(operation,'prepare')

@@ -706,7 +706,7 @@ _WAITING_SQL = """WITH pairs AS (SELECT * FROM jsonb_to_recordset(%(pairs)s::jso
         LEFT JOIN pairs p ON p.route = d.route AND p.actor = d.actor
         LEFT JOIN today t ON t.route = d.route
         WHERE d.state = 'queued' AND d.route IS NOT NULL AND d.principal_id = %(principal)s
-          AND d.environment = %(env)s AND d.runner_id IS NULL AND NOT (d.facts ? 'owner_question'))"""
+          AND d.environment = %(env)s AND d.runner_id IS NULL AND NOT COALESCE(d.facts ? 'owner_question', FALSE))"""
 # Each waiting item's reason, written where it changed (and cleared when it no longer waits); rows another claim is
 # judging right now are skipped, so this never waits on a lock.
 _MARK_SQL = """,
@@ -800,9 +800,13 @@ class DispatcherStore:
         mappings=cur.fetchall()
         if len(mappings)!=1:return False
         task=self._scope_adapter.service.journal.read('tasks/'+mappings[0]['task_id']+'.json')
-        if not task or not self._scope_adapter.question_hold(task):return None
+        if not task or not task.get('active_question_ref'):return None
+        try:
+            if not self._scope_adapter.question_hold(task):return None   # closed history, not a live hold
+        except ValueError:
+            pass   # a missing or damaged question record stays a hold for this item only, never an error to the caller
         q=self._scope_adapter.service.journal.read('questions/'+task['active_question_ref']+'.json')
-        return {'question_id':task['active_question_ref'],'park_operation_id':None if q is None else q['park_operation_id']}
+        return {'question_id':task['active_question_ref'],'park_operation_id':q.get('park_operation_id') if isinstance(q,dict) else None}
 
     def _question_contained(self,cur,row):
         from core.canonical_json import digest
@@ -1769,9 +1773,15 @@ class DispatcherStore:
                 result=attempt()
         except AuthorityRefused as exc:
             cur.execute('ROLLBACK TO SAVEPOINT mc_scoped_candidate')
+            # Item-specific refusals skip this candidate only. The question codes mean this item's own canonical
+            # question moved after activation (for example a conflicting owner answer): its continuation is no longer
+            # valid, so it stays queued and unclaimed until the owner resolves it or Stop ends it, while the runner's
+            # other work goes on.
             allowed=self._scope_adapter is not None and str(exc) in {
                 'executor_runner_mismatch','dispatcher_task_fenced',
-                'dispatcher_task_not_executable','dispatcher_lead_unavailable'}
+                'dispatcher_task_not_executable','dispatcher_lead_unavailable',
+                'question_ack_missing','question_activation_missing','question_resume_changed',
+                'question_assignment_or_intent_changed'}
             if self._scope_adapter is not None and str(exc)=='scoped_control_stopped':
                 pin=self._scope_adapter.pin
                 cur.execute("""SELECT 1 FROM guild.mc_scoped_controls WHERE installation=%s
@@ -1821,6 +1831,14 @@ class DispatcherStore:
                         {"code": code}, children_stopped=True, host_id=host_id)
             return None
         wait = self._pickup_wait(cur, row, res, caps)
+        if wait is None and _question_fact(row):
+            # A resumed owner-question item keeps its one reservation; what remains of it moves to the day it is
+            # actually picked up, read under the route lock _pickup_wait holds (activation may be a day earlier).
+            try:
+                self._questions()._roll_day(cur, row)
+            except AuthorityRefused as exc:
+                wait = str(exc)
+            res = row["reservation"] or {}
         if wait is not None:                  # neither dropped nor granted: it waits for this runner, marked
             self._hold(cur, row, wait, host_id)
             return None

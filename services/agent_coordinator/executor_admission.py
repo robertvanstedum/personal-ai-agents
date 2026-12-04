@@ -58,7 +58,8 @@ class ExecutorSnapshot:
 
 
 class ExecutorAdmissions:
-    def __init__(self,service,*,pin,principal,data_scope,hosts,mappings,policy,qualified,directory=None):
+    def __init__(self,service,*,pin,principal,data_scope,hosts,mappings,policy,qualified,directory=None,
+                 continuation_verifier=None):
         need(type(policy) is CurrentPolicy and type(qualified) is StoredQualifications,'executor_authority_required')
         need(policy.environment==pin.environment,'executor_environment_mismatch')
         need(type(hosts) is dict and bool(hosts) and all(type(k) is str and re.fullmatch(r'[A-Za-z0-9._-]{1,56}',k)
@@ -85,15 +86,24 @@ class ExecutorAdmissions:
         self._mappings={m.task_id:m for m in records}
         self._descriptors={m.task_id:private_json(m.descriptor_path,16384) for m in records}
         self._credentials={}
+        # Owner-question resumes use the same mapping, credential file and
+        # authority checks as ordinary work. Without a trusted continuation
+        # verifier the scope refuses every question continuation.
         self.scope=JournalDispatcherScope(service,pin=pin,principal=principal,data_scope=data_scope,worker_resolver=self.resolve,
-            enrollments=self.enrollments if directory is not None else None)
+            enrollments=self.enrollments if directory is not None else None,
+            question_worker_resolver=self.resolve_question,continuation_verifier=continuation_verifier)
 
-    def _identity(self,task_id):
+    def _identity(self,task_id,question=None):
         need(self.scope._held.get(),'dispatcher_journal_not_held')
         m=self._mappings.get(task_id)
         need(m is not None,'executor_mapping_missing')
         need(self.hosts.get(m.host_id)==self._host_pin[m.host_id],'executor_host_changed')
-        task,ancestors=self.scope.task(task_id)
+        if question is None:task,ancestors=self.scope.task(task_id)
+        else:
+            # Exact canonical question binding: waiting before ACK, or the
+            # pending-resume barrier's own task after it. Rereads the Journal.
+            task,ancestors=self.scope.question_task(question)
+            need(task['task_id']==task_id,'executor_task_changed')
         descriptor=private_json(m.descriptor_path,16384)
         need(descriptor==self._descriptors[task_id],'executor_descriptor_changed')
         fields={'runtime_id','instance_id','session_key','run_id','dispatch_id','generation',
@@ -216,8 +226,8 @@ class ExecutorAdmissions:
                 if conn is not None:conn.close()
                 os.close(directory)
 
-    def _checked(self,conn,task,runner_id):
-        m,current,ancestors,who,binding=self._identity(task['task_id'])
+    def _checked(self,conn,task,runner_id,question=None):
+        m,current,ancestors,who,binding=self._identity(task['task_id'],question)
         need(current==task,'executor_task_changed')
         need(runner_id is None or runner_id==m.host_id+':runner','executor_runner_mismatch')
         data=private_json(m.credential_path,16384)
@@ -242,6 +252,17 @@ class ExecutorAdmissions:
 
     def resolve(self,conn,task,runner_id):
         return self._checked(conn,task,runner_id)[0]
+
+    def resolve_question(self,conn,binding,runner_id):
+        """Pending owner-question resolver (scope's question_worker_resolver).
+
+        Same installed mapping, credential file, enrollment, directory, policy,
+        qualification and scoped-Stop checks as resolve(); only the task is read
+        through the exact canonical question binding. Called at the pending
+        check and again at the final transaction revalidation.
+        """
+        task,_=self.scope.question_task(binding)
+        return self._checked(conn,task,runner_id,binding)[0]
 
     def checked_snapshot(self,conn,task,runner_id,*,work_kind,operation):
         """Current borrowed transaction only; never cache as execution authority."""
