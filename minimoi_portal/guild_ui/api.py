@@ -2867,6 +2867,15 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             DISPATCHED.finish(request_id, refused)
             return refused, 200
         answer["reply_note"] = kept.value
+        if (kept.value or {}).get("author_kind") == "agent":
+            # A later bare "yes" is answering this line, not approving an older action.
+            try:
+                from .pending_api import _store
+                pending = _store()
+                if pending is not None:
+                    pending.mark_partner_line(conv["id"])
+            except Exception:
+                pass
         if board_plan is not None:
             try:
                 receipt = board_outcomes.commit(board_plan, board_proposal, _floor(),

@@ -141,8 +141,8 @@ services:
       # Streaming (streaming spec v0.2 §5): on for staging; the code default
       # is off, and /guild-next never mounts in production.
       - MINIMOI_GUILD_MC_STREAM=${MINIMOI_GUILD_MC_STREAM:-on}
-      # Dev only (issue 770). Production compose keeps MINIMOI_MC_VOICE_PATH=realtime until the owner releases it.
-      # The default here stays the direct path. Set MINIMOI_MC_VOICE_PATH=realtime to start the walk for a check.
+      # Dev (issue 770). The default stays the direct path, as production does.
+      # Set MINIMOI_MC_VOICE_PATH=realtime to start the walk for a check.
       - MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}
       - MINIMOI_MC_VOICE_DIRECT=1
       - MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION=1

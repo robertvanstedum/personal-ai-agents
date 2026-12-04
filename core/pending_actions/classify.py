@@ -63,6 +63,9 @@ _NAMES = {
     "codex": "Codex",
     "grok": "Grok",
 }
+_NAMED = re.compile(r"\b(claude\s+code|claude|codex|grok)\b", re.I)
+# A line that is a ticket, a specification, or a note stays on the path it already has.
+_NOT_A_MESSAGE = re.compile(r"\b(?:note|post-?it|ticket|issue|spec|specification)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -95,6 +98,31 @@ def subject_empty(body: str) -> bool:
         return False
     counted = words[1:] if words[0] in _ARTICLES else words
     return len(counted) <= EMPTY_WORDS
+
+
+def named_agent(text: str) -> str | None:
+    """The agent named in the line, or None."""
+    found = _NAMED.search(" ".join((text or "").split()))
+    if found is None:
+        return None
+    return _NAMES[found.group(1).casefold()]
+
+
+def unrecognised_send(text: str) -> Reading | None:
+    """A line the send grammar missed that still names an agent.
+
+    His words are saved and shown. One spoken yes must not send them unseen.
+    A question, a note, a ticket, or a specification is not taken here.
+    """
+    line = " ".join((text or "").split())
+    if not line or line.endswith("?") or _NOT_A_MESSAGE.search(line):
+        return None
+    who = named_agent(line)
+    if who is None:
+        return None
+    if subject_empty(line):
+        return Reading("empty", who, line)
+    return Reading("send", who, line)
 
 
 def classify(text: str) -> Reading | None:

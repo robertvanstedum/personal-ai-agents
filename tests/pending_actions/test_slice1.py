@@ -414,8 +414,7 @@ def test_voice_parks_a_save_and_does_not_arm_yes_for_two():
     draft, draft_slot, draft_confirmed = park(
         {"outcome": "draft", "pending_count": 1, "action": {"id": "pa-2", "text": "Make a spec", "text_hash": "def"}},
         item="t4", now=10, answer_s=30)
-    assert draft["decision"] == "confirm" and draft["draft"] is True and draft_confirmed is True
-    assert draft_slot["draft"] is True
+    assert draft is None and draft_slot is None and draft_confirmed is False
     _second, waiting, _no = park(
         {"outcome": "saved", "pending_count": 2, "action": {"id": "pa-3", "text": TELL, "text_hash": "abc"}},
         item="t5", now=10, answer_s=30)
@@ -465,6 +464,38 @@ def test_the_server_decides_that_the_action_is_last(stores):
     assert missed["handled"] is False and store.pending_count("last") == 1
     route = (ROOT / "minimoi_portal/guild_ui/pending_api.py").read_text()
     assert "owner_latest" in route and "latest_is_action" not in route.split("def reply_pending")[1].split("def approve")[0]
+
+
+def test_a_partner_line_after_the_save_means_a_typed_yes_is_not_the_approval(stores):
+    store = stores["mc"]
+    store.save(conversation="asked", owner="owner", kind="send", text=TELL, addressee="Claude Code")
+    assert flow.owner_latest(store, "asked") is True
+    store.mark_partner_line("asked")
+    assert flow.owner_latest(store, "asked") is False
+    missed = flow.take_reply(store, conversation="asked", text="yes", is_latest=False,
+                             owner="owner", sender=Send())
+    assert missed["handled"] is False and store.pending_count("asked") == 1
+    sent = flow.take_reply(store, conversation="asked", text="approved", is_latest=False,
+                           owner="owner", sender=Send())
+    assert sent["sent"] is True and store.pending_count("asked") == 0
+
+
+def test_an_unrecognised_agent_line_is_saved_and_a_ticket_is_not(stores):
+    from core.pending_actions.classify import classify, unrecognised_send
+    line = "Loop in Codex on the release plan for Friday."
+    assert classify(line) is None
+    reading = unrecognised_send(line)
+    assert reading is not None and reading.kind == "send" and reading.addressee == "Codex" and reading.text == line
+    made = flow.consider(stores["mc"], conversation="loop", partner="mc", owner="owner", text=line)
+    assert made["outcome"] == "saved" and made["action"]["text"] == line and made["action"]["addressee"] == "Codex"
+    refused = flow.consider(stores["cos"], conversation="loop", partner="cos", owner="owner", text=line)
+    assert refused["outcome"] == "not_here" and stores["cos"].pending_count("loop") == 0
+    assert unrecognised_send("What did Codex say about Friday?") is None
+    assert flow.consider(stores["mc"], conversation="loop", partner="mc", owner="owner",
+                         text="What did Codex say about Friday?") is None
+    assert unrecognised_send("Do this ticket.") is None
+    assert classify("Do this ticket.") is None
+    assert flow.consider(stores["mc"], conversation="loop", partner="mc", owner="owner", text="Do this ticket.") is None
 
 
 def test_a_failed_send_is_still_waiting(stores):
@@ -625,7 +656,8 @@ def test_spec_keeps_the_review_notes():
     assert "not saved until he approves" in text
     assert "title and an outline" in text
     assert "4,000 characters" in text
-    assert "Slice 2 and slice 3 are not built." in text
+    assert "Slice 3 is not built." in text
+    assert "MINIMOI_MC_VOICE_PATH=direct" in text
     assert "not recognised" in text
     assert "does not cover native write, edit, or exec" in text
     assert "Master Craftsman sends messages to those agents" in text

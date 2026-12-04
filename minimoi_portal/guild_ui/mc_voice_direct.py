@@ -284,6 +284,33 @@ def _is_note_command(text):
     return (action is not None and action.kind == "note") or board_commands.parse(text) is not None
 
 
+def _call_just_started(floor) -> bool:
+    """A voice session was opened in the last few seconds and its turns are not kept yet."""
+    from datetime import datetime, timezone
+    try:
+        result = floor.list_notes(limit=40)
+    except Exception:
+        return False
+    if not getattr(result, "ok", False):
+        return False
+    now = datetime.now(timezone.utc)
+    for row in (getattr(result, "data", None) or {}).get("notes") or []:
+        if not isinstance(row, dict):
+            continue
+        who = row.get("who") or ""
+        if not isinstance(who, str) or not who.startswith("voice_session:"):
+            continue
+        try:
+            when = datetime.fromisoformat(str(row.get("created_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if 0 <= (now - when).total_seconds() < 20:
+            return True
+    return False
+
+
 class _MasterCraftsman(DirectVoiceAdapter):
     person = PERSON
     note_max = NOTE_MAX
@@ -368,16 +395,26 @@ class _MasterCraftsman(DirectVoiceAdapter):
     def card(self):
         return load_pinned(CARD_ROOT)
 
-    def instructions(self, card, conv, actions=False, page_asks=False):
+    def instructions(self, card, conv, actions=False, page_asks=False, provider=None, voice=None):
         """Composed here on the server in Spec 164 §7's order: (1) this path's operating rules (DIRECT_INSTRUCTIONS, then
         the core's v3 direct_rules: no tools, never repeating him; where the page asks (OpenAI, ``page_asks``) the page's
         line is the question, else the voice asks to confirm, review v3 S6), (2) MC's card, (3) bounded continuity from this
         conversation (mc_voice_transcripts.block). Never the language-practice text German and Portuguese use (no
         "learner", no corrections). ``actions`` is ignored (no model action under v3)."""
+        from core.realtime_voice.direct_host import call_identity
         from . import api
         from .mc_voice_transcripts import block
-        continuity = block("", api._conv_floor(conv), scrub=api.scrub, include_recent=True) if conv is not None else ""
-        rules = DIRECT_INSTRUCTIONS + "\n\n" + direct_rules(PERSON, self.owner_name, page_asks=page_asks)
+        continuity = ""
+        if conv is not None:
+            floor = api._conv_floor(conv)
+            continuity = block("", floor, scrub=api.scrub, include_recent=True)
+            # A call started within seconds may still be writing the previous call's turns.
+            if not continuity and _call_just_started(floor):
+                import time
+                time.sleep(1.2)
+                continuity = block("", floor, scrub=api.scrub, include_recent=True)
+        who = call_identity(PERSON["name"], PERSON["short"], provider, voice)
+        rules = who + "\n\n" + DIRECT_INSTRUCTIONS + "\n\n" + direct_rules(PERSON, self.owner_name, page_asks=page_asks)
         # The platform status digest (#542): only for a saved conversation on the record, never Private (may_keep is the
         # Guild write guard, which refuses off the record), as the typed path's context blocks.
         status = self._status() if conv is not None and self.may_keep() else ""
@@ -462,10 +499,6 @@ class _MasterCraftsman(DirectVoiceAdapter):
             from .pending_api import platform_sender
             sender = platform_sender()
         return finish(self._pending_store(), slot, conversation=conversation, sender=sender)
-
-    def keep_draft_reply(self, slot, answer, conversation=None):
-        from core.pending_actions.host import keep_reply
-        keep_reply(self._pending_store(), slot, answer, conversation=conversation)
 
     def typed_turn(self, conv, principal, session_id, n, name, text, *, item, read_only=False, draft=False):
         from . import api
@@ -647,7 +680,7 @@ def voice_path(environ) -> str:
     "chained" is the default (speech to text, a full MC turn, the reply read aloud).
     "direct" is the realtime path with consults and actions (#659): built, off in production.
     "realtime" is the walk (spec v1.1): the model is MC, OpenAI only, three read tools.
-    Production compose sets "realtime" (owner, 26 Nov: "B but keep the walk"). Anything else stays "chained".
+    Production compose sets "direct". "realtime" remains the walk fallback. Anything else stays "chained".
     """
     value = str(environ.get(PATH_ENV, "") or "").strip().lower()
     return value if value in PATHS else "chained"

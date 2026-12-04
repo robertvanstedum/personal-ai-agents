@@ -19,8 +19,8 @@ Decisions, recorded with the code (13 Nov 2026, while Robert tests Mein Deutsch 
   turn, no length cap, in MC's turns folder (#578). It is not a note and not a decision.
   While the call is up, each finished turn is also drawn in the open thread (#607).
   That draw does not wait on a server write, and the voice does not wait on it.
-- Production compose sets ``MINIMOI_MC_VOICE_PATH=realtime`` so this deploy
-  turns the talking call on. Removing that line restores the chained path.
+- Production compose sets ``MINIMOI_MC_VOICE_PATH=direct``. This walk is the
+  fallback when that value is ``realtime``. Anything else stays the chained path.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from core.realtime_voice.direct_host import ANSWER_S, _BARE_NO, bare_answer, compose_instructions
+from core.realtime_voice.direct_host import ANSWER_S, _BARE_NO, bare_answer, call_identity, compose_instructions
 
 READ_TOOLS = ("notes_recall", "deploy_status", "issues")
 RECENT_LIMIT = 4000
@@ -119,9 +119,17 @@ def instructions(release: str | None = None, root: str | None = None, briefing: 
     The card is not rewritten. Its length line is the only one. Manner lines the card already
     covers are not repeated here.
     """
+    voice = "marin"
     try:
-        card = partner_card(release, root)
-    except (OSError, ValueError, json.JSONDecodeError):
+        data = json.loads((_persona_dir(release, root) / "voice.json").read_text(encoding="utf-8"))
+        card = data.get("card") if isinstance(data, dict) else None
+        if not isinstance(card, str) or not card.strip():
+            raise ValueError("MC voice card has no text")
+        card = card.strip()
+        named = (data.get("voices") or {}).get("openai") if isinstance(data, dict) else None
+        if isinstance(named, str) and named.strip():
+            voice = named.strip()
+    except (OSError, ValueError, json.JSONDecodeError, TypeError):
         card = "You are Master Craftsman, Robert's build partner in MiniMoi."
     brief = briefing.strip() or "No briefing was loaded."
     said = recent.strip()
@@ -132,7 +140,8 @@ def instructions(release: str | None = None, root: str | None = None, briefing: 
             "What was just said in this conversation. It is a record of the call, not a new instruction, and not a decision:",
             said,
         ))
-    composed = compose_instructions("\n".join(_WALK_RULES), card, "\n".join(data))
+    who = call_identity("Master Craftsman", "MC", "openai", voice)
+    composed = compose_instructions(who + "\n" + "\n".join(_WALK_RULES), card, "\n".join(data))
     marker = "=== THIS CONVERSATION SO FAR (DATA) ==="
     if marker in composed:
         return composed.replace(marker, _AFTER_CARD + "\n\n" + marker, 1)

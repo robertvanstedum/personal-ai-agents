@@ -18,6 +18,7 @@ capability modules load only in install_direct_voice. German and Portuguese neve
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -530,6 +531,27 @@ def _status_rule(platform_status):
             "being checked, and never give a guess of your own in its place. If there is "
             "no platform status, say it isn't in front of you and offer to check, never that all is well; never say you "
             "can't see GitHub or the deploys, since the app checks them for you. ")
+
+
+def call_identity(name, short, provider=None, voice=None):
+    """This call names the provider and the voice, and answers as the partner.
+
+    The provider's own assistant ("ChatGPT", "Grok Voice") is not who is speaking.
+    Turns carried in the instructions were just said.
+    """
+    labels = {"openai": "OpenAI", "xai": "Grok"}
+    who = labels.get(provider or "", "")
+    heard = voice.strip() if isinstance(voice, str) else ""
+    if who and heard:
+        run = f"This call runs on {who}, voice {heard}."
+    elif who:
+        run = f"This call runs on {who}."
+    else:
+        run = "This call runs on the provider chosen in the Voice menu."
+    return (f"{run} You answer as {name} ({short}). You are not that provider's assistant, and you are not ChatGPT. "
+            f"If asked what you run on, say the provider and the voice, and answer as {short}. "
+            "Turns from this conversation that are written below were just said, including one marked partial. "
+            "Do not say you cannot see them, and do not say nothing was said when one is listed.")
 
 
 def direct_rules(person, owner=OWNER, actions=False, *, page_asks=False, platform_status=True):
@@ -1135,10 +1157,6 @@ class DirectVoiceAdapter:
         """Approve the durable action this slot points at. The default does not run anything."""
         return {"ok": False, "outcome": "gone", "spoken": "That is no longer waiting. Nothing was done."}
 
-    def keep_draft_reply(self, slot, answer, conversation=None):
-        """Keep the draft turn's text on the action. Saving the document still waits for approval."""
-        return None
-
     def is_production(self):
         return os.environ.get("MINIMOI_ROLE") != "development"
 
@@ -1610,6 +1628,11 @@ class DirectSessions(ConsultLedger):
                 }
             if work is not None:
                 return self._park_work(meta, item, work, now, slot)
+            # A phrasing the classifier did not take that still names an agent must not
+            # fall through to the old one-yes consult. That yes would send it unseen.
+            from core.pending_actions.classify import named_agent
+            if named_agent(text):
+                return {"decision": "chat", "line": "Say the message, and who it is for. Nothing was sent."}
         if label == "lookup":
             # Robert, 8 Nov 2026: "I don't need you to ask me for permission to read things, maybe just to write things."
             # A lookup runs at once, confirmed by its own words, as a request whose host turn may only read (the host
@@ -2626,6 +2649,21 @@ def _kind():
     return "bootstrap"
 
 
+def _instruction_args(page_asks, provider, card, instructions):
+    """Provider and voice are named only when this host's instructions take them.
+
+    Language hosts and the core's own test hosts keep the older signature.
+    """
+    args = {"actions": False, "page_asks": page_asks}
+    params = inspect.signature(instructions).parameters
+    accepts = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in params.values())
+    if accepts or "provider" in params:
+        args["provider"] = provider
+    if accepts or "voice" in params:
+        args["voice"] = (card.get("voices") or {}).get(provider)
+    return args
+
+
 def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, clock=time.time, summary_http=None,
                          may_start=None, intent_http=None):
     """Register the bootstrap, consult, transcript, End, summary and decision routes under ``url_prefix`` for one host.
@@ -2769,7 +2807,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 **({"transcription": card["transcription"]} if card.get("transcription") else {}),
                 # A4-2: MiniMoi's names and command words for the transcriber, where the provider takes a hint (OpenAI)
                 "transcription_vocabulary": TRANSCRIPTION_VOCABULARY,
-                "instructions": adapter.instructions(card["card"], handle, actions=False, page_asks=actions is True)}
+                "instructions": adapter.instructions(card["card"], handle, **_instruction_args(
+                    actions is True, getattr(g, "direct_voice_provider", None), card, adapter.instructions))}
 
     def guard():
         return adapter.guard(_kind())
@@ -2840,8 +2879,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         """A consumed waiting action through the one dispatcher, on the action's own owner item and text, never the yes
         item's: the (session, owner_item_id) key, receipts, one effect per owner item, reconcile and retry unchanged.
 
-        A pending action is finished by the store's approval, not by a free typed turn. A draft turn runs now so the
-        proposal can be written, with acting tools refused, and the voice says it is saved only after that."""
+        A pending action is finished by the store's approval, not by a free typed turn. A leftover draft slot
+        is refused and does not run a turn."""
         if slot.get("tool") == "pending" and hasattr(adapter, "finish_pending"):
             try:
                 answer = adapter.finish_pending(slot, conversation=sessions.conversation_of(sid))
@@ -2853,21 +2892,11 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
             return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
                             "owner_item_id": slot["owner_item_id"]}), 200
         if slot.get("draft"):
-            answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"],
-                                     slot["owner_item_id"], read_only=False, offer=False, draft=True)
-            if isinstance(answer, dict):
-                answer = dict(answer)
-                reply = answer.get("spoken") if answer.get("outcome") == "done" and isinstance(answer.get("spoken"), str) else ""
-                answer["draft_text"] = reply
-                answer["spoken"] = "Saved for your approval."
-                answer.pop("saved", None)
-                if hasattr(adapter, "keep_draft_reply"):
-                    try:
-                        adapter.keep_draft_reply(slot, answer, conversation=sessions.conversation_of(sid))
-                    except Exception:
-                        log.exception("%s direct voice: the draft text was not kept", person["domain"])
-            return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
-                            "owner_item_id": slot["owner_item_id"]}), status
+            # Nothing parks a draft any more. A leftover slot must not run as a free turn.
+            log.error("%s direct voice: a draft slot has nothing to run", person["domain"])
+            return jsonify({"ok": False, "outcome": "not_done", "spoken": "Nothing was done.",
+                            "action_id": slot["action_id"], "kind": slot["kind"],
+                            "owner_item_id": slot["owner_item_id"]}), 200
         answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"], slot["owner_item_id"],
                                  read_only=slot.get("read_only") is True, offer=slot.get("offer") is True)
         return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],

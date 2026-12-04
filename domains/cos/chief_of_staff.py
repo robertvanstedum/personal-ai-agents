@@ -2030,6 +2030,13 @@ def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, at
             return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
                     "status": turn["status"] if turn else "pending", "saved": True, "reply_saved": False}
         # A confirmed saved answer still needs its recall projection below.
+    try:
+        from core.pending_actions.roots import cos_store
+        pending = cos_store()
+        if pending is not None and turn.get("conversation_id"):
+            pending.mark_partner_line(turn["conversation_id"])
+    except Exception:
+        pass
     conversation_log.append(_conversations_dir, conversation_id=turn["conversation_id"], turn_id=turn["turn_id"],
                             channel=channel, owner_text=owner_text, attachments=attachment_names,
                             reply=payload["reply"], files=payload.get("files"), projection=True)

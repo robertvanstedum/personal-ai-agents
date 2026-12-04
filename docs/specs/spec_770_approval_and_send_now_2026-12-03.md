@@ -1,7 +1,7 @@
 # Spec 770 — Approval on voice, and Send now
 
 **Version:** 0.2 · **Date:** 3 December 2026 · **Author:** Grok · **Decision owner:** the owner
-**Status:** The specification was signed off. Slice 1 was not passed at commit 226cbcda. This revision matches the corrected build (review B1 to B6). It does not approve a Dev update, a merge, or a release. Slice 2 and slice 3 are not built.
+**Status:** The specification was signed off. Slice 1 was corrected (review B1 to B6), merged, and released with production still on the walk. This revision records slice 2 as posted for review. It does not approve a Dev update of this revision, a merge, or a release. Merging this slice releases production. Slice 3 is not built.
 
 Version 0.1 was the draft at `d46124cb`. This version applies the review's changes C1 to C7, the owner's decision that Send now stops a typed reply without forgetting it, and the three-slice build order. Where 0.1 differs, this version wins.
 
@@ -14,10 +14,10 @@ The specification is signed off once, before slice 1. Each slice is its own comm
 | Slice | What gets built | Waits on |
 | --- | --- | --- |
 | 1 | Save for approval, the action shown in chat, and approving it by typing, by voice, or by the button. Master Craftsman and Chief of Staff, on the shared direct voice path. Includes C1, C2, C3, C4, C6, and C7. | This specification signed off |
-| 2 | The same flow on the walk, which is what production runs for Master Craftsman. Includes C5, and the walk instruction order (rules, then the card). | Slice 1 reviewed |
+| 2 | Production Master Craftsman moves to `MINIMOI_MC_VOICE_PATH=direct`, so the Voice menu chooses the provider. The walk stays the fallback when that value is `realtime`. The walk keeps the same save and approval, C5, and the instruction order (rules, then the card). | Slice 1 reviewed |
 | 3 | Send now, in both chats, including the rule that a stopped reply is not forgotten. | Slice 2 reviewed |
 
-Slice 2's Dev check needs the walk to be runnable there. The staging compose sets `MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}`, so Dev's default stays the direct path and the walk can be started for that check. That line is part of slice 2, not slice 1. Production compose is not edited in any slice.
+Slice 2's Dev check can still start the walk. The staging compose sets `MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}`, so Dev's default stays the direct path and `MINIMOI_MC_VOICE_PATH=realtime` starts the walk for that check. Slice 2 also sets production `MINIMOI_MC_VOICE_PATH=direct`. That file change is not live until this branch is merged, and merging releases production.
 
 ## What the owner is signing
 
@@ -82,18 +82,19 @@ The two folders are not one merged list. Each conversation has its own list, rea
    |  speaks                         |  types
    v                                 v
  Voice call                      Chat composer
- (direct path; the walk is slice 2)  Send | queue | Send now
+ (direct path; the walk is the       Send | queue | Send now
+  fallback when PATH is realtime)
    |                                 |
    v                                 v
  Is this changing work?
-   |                |                |                         |
-   | no             | a message      | not recognised          | approval, or Send now
-   | talk, lookup   | Master          | a ticket, a document,   | (Send now is slice 3)
-   |                | Craftsman       | or any other change     |
-   |                v                v                         v
-   |         Pending-action     Earlier spoken yes       Immediate admit
-   |         store              then the turn that       is slice 3
-   |                |           already works
+   |                |                |                         |                      |
+   | no             | a message      | names an agent,         | a ticket or          | approval, or Send now
+   | talk, lookup   | Master          | not a ticket or         | a document,          | (Send now is slice 3)
+   |                | Craftsman       | a document              | no agent named       |
+   |                v                v                         v                      v
+   |         Pending-action     Saved (MC) or            Earlier spoken yes     Immediate admit
+   |         store              not saved (CoS).         then the turn that     is slice 3
+   |                |           Not one unseen yes.    already works
    |                |
    +---- approve ---+---->  Platform send, at once
    |
@@ -108,7 +109,7 @@ The two folders are not one merged list. Each conversation has its own list, rea
    +------->  Voice, one line, only after the receipt
 ```
 
-- **Is this changing work?** The deciding step has three ways out. A lookup, a status question, and ordinary talk are not pending actions. The partner answers them. A message to Claude Code, Codex, or Grok, with words beyond an empty subject, is an action whose text is his sentence, and only Master Craftsman saves it. He sends it. Chief of Staff does not: she has no sender, and she says "Master Craftsman sends messages to those agents. Nothing was saved here." A ticket, a specification, a document, or any other change is not recognised as one of these messages. It keeps the earlier spoken yes, then the turn that already works, including that partner's own proposal. Slice 1 does not park it and does not wrap that proposal. On the direct path the server's existing understanding of the utterance makes this choice, and a line already heard as a note or a post-it is not judged again. On the walk, slice 2, the server's utterance route runs the same parser. The model's own "Task:" line does not make the choice, and it is not the text that is saved.
+- **Is this changing work?** The deciding step has four ways out. A lookup, a status question, and ordinary talk are not pending actions. The partner answers them. A message to Claude Code, Codex, or Grok, with words beyond an empty subject, is an action whose text is his sentence, and only Master Craftsman saves it. He sends it. Chief of Staff does not: she has no sender, and she says "Master Craftsman sends messages to those agents. Nothing was saved here." A line the send grammar misses that still names one of those agents, such as "Loop in Codex on the release plan for Friday.", is the same save. It is not sent on one spoken yes he has not seen. A question that names an agent is talk, and it does not arm that yes. A ticket, a specification, or a document that does not name an agent is not recognised as one of these messages. It keeps the earlier spoken yes, then the turn that already works, including that partner's own proposal. Slice 1 does not park it and does not wrap that proposal. On the direct path the server's existing understanding of the utterance makes this choice, and a line already heard as a note or a post-it is not judged again. On the walk, the server's utterance route runs the same parser. The model's own "Task:" line does not make the choice, and it is not the text that is saved.
 - **Voice call.** Master Craftsman's direct path is `mc_voice_direct.py`. Chief of Staff's is `domains/cos/direct_voice.py` on `core/realtime_voice/direct_host.py`. The walk is `mc_voice.py` and `mc/voice_walk.py`, built in slice 2. The model talks. It does not act.
 - **Chat composer.** Master Craftsman: `mc_queue.js` and `conversation.js`, including the popup. Chief of Staff: the queue in `domains/cos/templates/cos_ui.html`. Slice 1 adds the action row and the button. Slice 3 adds Send now. Both, desktop and phone.
 - **Draft.** Not started by this slice. A ticket or a specification keeps today's spoken yes and the partner's existing proposal. The proposal is not wrapped into this list yet, so approving a row here does not file it. When that wrap exists, a specification is written straight away and is not saved until he approves, and a long document is shown as its title and an outline, with the full text behind a link. A draft flag, when a turn is run as a draft, is an argument on that turn, the same way a lookup's read-only flag is. It is not a context variable: the turn's thread would not see one. Bound tools that act are refused on that turn. The draft guard does not cover native write, edit, or exec. The runtime reports those calls and lets them run.
@@ -121,7 +122,9 @@ The two folders are not one merged list. Each conversation has its own list, rea
 
 ## The walk, slice 2
 
-Production runs Master Craftsman's calls on the walk. Slice 1 does not change that path. Slice 2 does, as follows.
+Production Master Craftsman uses the direct path (`MINIMOI_MC_VOICE_PATH=direct`), so the Voice menu chooses the provider. The host already admits that path (`MINIMOI_MC_VOICE_DIRECT` and `MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION` are on in the running portal) and `MINIMOI_GUILD_AGENT_REQUESTS` is on in the host file. Slice 2 changes only the path line. It is not live until this branch is merged.
+
+The walk remains the fallback when that value is `realtime` (a rollback, or a Dev check). That fallback still needs the work below. The menu itself does not use the walk.
 
 - The server's utterance route, with the same parser as the direct path, decides whether the utterance is changing work. The model is not the decider.
 - The saved words are his transcript. For an agent message, that transcript is the action. For a ticket or a document, the transcript starts the draft turn, and the proposal that comes back is the action. The model's "Task:" or "Decision:" read-back is not the saved text.
@@ -200,7 +203,7 @@ Slice 3: cases 10 to 14, in both chats, including that Send now does not approve
 
 ## What is already on the branch
 
-Kept: the walk speaks from the pinned card, checkpoints, recent talk, the register, and the Telegram poller guard. Slice 2 amends the walk as this document says. Production compose stays unchanged.
+Kept: the walk speaks from the pinned card, checkpoints, recent talk, the register, and the Telegram poller guard. Slice 2 amends the walk as the fallback this document describes, and sets production `MINIMOI_MC_VOICE_PATH=direct`. That compose change is on the branch and is not released.
 
 The README and ARCHITECTURE sentences on the branch describe Dev. They are not true until Dev is recreated, and they are not part of these slices. They belong to the release that changes production, if the owner still wants them.
 
@@ -212,7 +215,7 @@ The README and ARCHITECTURE sentences on the branch describe Dev. They are not t
 | Slice 2 | Slice 1's diff reviewed |
 | Slice 3 | Slice 2's diff reviewed |
 | Dev, for a spoken try of slice 1 | The owner's word, after slice 1 is reviewed |
-| Production `MINIMOI_MC_VOICE_PATH` | A separate release |
+| Production `MINIMOI_MC_VOICE_PATH=direct` | In this slice's compose file. Live only when the branch is merged, which releases production |
 | README and ARCHITECTURE, and their PDFs | The production release, on the owner's word |
 | Why the 3 December calls dropped | The production portal log, about 11:05–11:20 Chicago, paths containing `/mc/voice/walk/` |
 | Proof that the 26 November filler and confirmation loops are gone | The spoken try on Dev. This specification does not claim they are gone. |

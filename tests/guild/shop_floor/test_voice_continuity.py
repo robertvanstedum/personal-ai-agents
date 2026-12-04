@@ -34,10 +34,11 @@ def test_ordinary_german_followup_gets_recent_evidence_without_magic_words():
     floor=Floor();retained(floor)
     assert not voice.WANTED.search('did we do german practice')
     block=voice.block('did we do german practice',floor,include_recent=True)
-    assert 'Für heute ist alles erledigt.' in block and 'DATA' in block
-    assert 'not complete native' in block and SID not in block
+    assert 'Für heute ist alles erledigt.' in block and 'just said' in block
+    assert 'not complete native' not in block and 'DATA' not in block and SID not in block
     assert voice.block('hello',Floor(),include_recent=True)==''
-    assert 'No retained' in voice.block('transcript',Floor(),include_recent=True)
+    exported = voice.block('transcript',Floor(),include_recent=True)
+    assert 'No retained' in exported and 'not complete native' in exported and 'DATA' in exported
 
 @pytest.mark.parametrize('text',[ASK,'Please copy what you just said to the chat.'])
 def test_exact_retained_copy_has_real_saved_id_and_stable_replay(text):

@@ -133,6 +133,8 @@ def test_walk_instructions_are_rules_then_the_card_then_one_rule():
     rules, who, data = (text.index(part) for part in (
         "=== OPERATING RULES ===", "=== WHO YOU ARE ===", "=== THIS CONVERSATION SO FAR (DATA) ==="))
     assert rules < who < text.index(_AFTER_CARD) < data
+    assert "This call runs on OpenAI, voice marin" in text and text.index("This call runs on OpenAI, voice marin") < who
+    assert "You answer as Master Craftsman (MC)" in text
     assert card in text and text.count(card) == 1
     assert "Keep spoken answers short" not in text and "two or three sentences" not in text
     assert "Speak in your own words. British English." not in text
@@ -190,7 +192,7 @@ def test_a_typed_line_is_delivered_into_the_open_session(tmp_path):
     staging = (ROOT / "docker-compose.staging.yml").read_text()
     production = (ROOT / "docker-compose.prod.yml").read_text()
     assert "MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}" in staging
-    assert "MINIMOI_MC_VOICE_PATH=realtime" in production and "${MINIMOI_MC_VOICE_PATH" not in production
+    assert "MINIMOI_MC_VOICE_PATH=direct" in production and "MINIMOI_MC_VOICE_PATH=realtime" not in production
 
 
 def _window_closed(session, now):

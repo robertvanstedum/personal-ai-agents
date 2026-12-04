@@ -32,6 +32,9 @@ def consider(store, *, conversation: str, partner: str, owner: str, text: str,
         return {"outcome": "private", "spoken": PRIVATE_LINE, "handled": True}
     reading = classify(text)
     if reading is None:
+        from .classify import unrecognised_send
+        reading = unrecognised_send(text)
+    if reading is None:
         return None
     if reading.kind == "empty":
         return {"outcome": "empty", "spoken": EMPTY_LINE, "handled": True}
@@ -55,14 +58,6 @@ def _private_conversation(conversation: str) -> bool:
     if conversation.startswith("private:"):
         return True
     return False
-
-
-def keep_draft(store, conversation: str, action_id: str, text: str):
-    """The draft was written. Saving it still waits. The shown text becomes this text."""
-    row = store.replace_text(conversation, action_id, text, preparing=False)
-    if row is None:
-        return {"outcome": "gone", "spoken": GONE_LINE, "handled": True}
-    return {"outcome": "saved", "action": present(row, full=True), "spoken": SAVED_LINE, "handled": True}
 
 
 def listing(store, conversation: str) -> dict:

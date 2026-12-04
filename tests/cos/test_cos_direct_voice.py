@@ -374,6 +374,8 @@ def test_her_session_text_is_rules_then_card_then_her_briefing_and_continuity_as
                                                   "=== THIS CONVERSATION SO FAR (DATA) ==="))
     assert rules < card < data
     assert "You are Robert's Chief of Staff (CoS), speaking with him by voice" in text
+    assert "This call runs on OpenAI, voice ballad" in text and text.index("This call runs on OpenAI, voice ballad") < card
+    assert "You answer as Chief of Staff (CoS)" in text
     assert text.index("realtime speech model has no tools") < card
     assert "must never execute work directly" in text and "only after Robert confirms" in text
     assert text.index(direct_voice.BRIEFING_HEAD.strip()) < text.index(direct_voice.CONTINUITY_HEAD.strip())
@@ -451,14 +453,15 @@ def test_the_briefing_is_built_once_per_session(monkeypatch, tmp_path):
     assert len(built) == 1
 
 
-def test_continuity_is_her_last_settled_sessions_never_a_live_one(r):
+def test_a_new_call_includes_the_previous_call_even_when_it_has_not_ended(r):
     first = rig.start(r)
     rig.post(r, first, [rig.event(r, "user", "t0", "The kiln is hot."), rig.event(r, "assistant", "a0", "Noted, careful.")])
     r.client.post(BASE + f"/session/{first}/end", headers=OWNER, json={"last_item_id": "a0", "unacknowledged": []})
     live = rig.start(r)
-    rig.post(r, live, [rig.event(r, "user", "t0", "Live words, never continuity.")])
+    rig.post(r, live, [rig.event(r, "user", "t0", "Live words from the call that just ended.")])
     text = instructions_of(r)
-    assert "Robert: The kiln is hot." in text and "CoS: Noted, careful." in text and "Live words" not in text
+    assert "Robert: The kiln is hot." in text and "CoS: Noted, careful." in text
+    assert "Live words from the call that just ended." in text
 
 
 # ── her switches (§6.8); no store, no voice; not admitted ────────────────────────────────────────────────────────────
