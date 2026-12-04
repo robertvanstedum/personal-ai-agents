@@ -62,6 +62,7 @@ class PushService:
         self._lock = threading.RLock()          # caps decisions
         self._send_lock = threading.Lock()      # one fan-out at a time
         self._seen = {}                         # (partner, conversation id) → when the owner last reported it visible
+        self._inflight = set()                  # partners with a push being sent now: a message meanwhile joins the next
         self.last_error = None
         self.last_sent_at = None
 
@@ -136,17 +137,27 @@ class PushService:
                         self._save(data)
                         return "visible"
                     last = data["last_push"].get(partner)
-                    if pending or (last is not None and now - last < JOIN_S):
+                    if pending or partner in self._inflight or (last is not None and now - last < JOIN_S):
                         joined = pending or {"keys": [], "since": now}
                         joined["keys"] = (joined.get("keys", []) + [key])[-50:]
                         joined["conversation_id"] = conversation_id
                         data["pending"][partner] = joined
                         self._save(data)
                         return "joined"
+                    # Claimed under the same lock as the checks: a second call for this message is a duplicate, and a
+                    # message for this partner while this push is being sent joins the next one (Chief of Staff's door
+                    # is threaded, so two raises can arrive together).
+                    data["handled"][key] = now
+                    self._save(data)
+                    self._inflight.add(partner)
             except FilesUnavailable as exc:
                 self._error(str(exc))
                 return "unavailable"
-        return self._send(partner, conversation_id, [key])
+        try:
+            return self._send(partner, conversation_id, [key])
+        finally:
+            with self._lock:
+                self._inflight.discard(partner)
 
     def flush(self) -> dict:
         """Send each partner's joined push whose window has passed (the push thread calls this every tick)."""
@@ -159,7 +170,7 @@ class PushService:
                         data = self._state()
                         pending = data["pending"].get(partner)
                         last = data["last_push"].get(partner)
-                        if not pending or (last is not None and now - last < JOIN_S):
+                        if not pending or partner in self._inflight or (last is not None and now - last < JOIN_S):
                             continue
                         del data["pending"][partner]
                         cid, keys = pending.get("conversation_id"), list(pending.get("keys", []))
@@ -170,11 +181,16 @@ class PushService:
                             out[partner] = "visible"
                             continue
                         self._save(data)
+                        self._inflight.add(partner)
                 except FilesUnavailable as exc:
                     self._error(str(exc))
                     out[partner] = "unavailable"
                     continue
-            out[partner] = self._send(partner, cid, keys)
+            try:
+                out[partner] = self._send(partner, cid, keys)
+            finally:
+                with self._lock:
+                    self._inflight.discard(partner)
         return out
 
     # ---- the fan-out ---------------------------------------------------------------------------------------------

@@ -279,3 +279,32 @@ def test_test_notification_goes_to_every_device(service, fake):
     assert len(fake.posted) == 2
     assert fake.payloads[0]["notification"]["title"] == "mini-moi"
     assert fake.sealed[0][2]["Topic"] == "mini-moi-test"
+
+
+def test_two_raises_at_once_never_push_twice(tmp_path, keyed, fake, clock):
+    """Chief of Staff's door is threaded: a raise that arrives while another push for the same partner is being sent
+    (here, from inside the first send's key load) joins the next push, and the same message again is a duplicate."""
+    nested = []
+
+    def key_loader(settings):
+        if not nested:
+            nested.append(svc.raise_message("chief_of_staff", "cosc-0123456789abcdef", "t-1"))   # the same message
+            nested.append(svc.raise_message("chief_of_staff", "cosc-0123456789abcdef", "t-2"))   # another one
+        return load_key(settings)
+
+    svc = PushService(settings_for(tmp_path, keyed), clock=clock, seal=fake.seal, post=fake.post, key_loader=key_loader)
+    svc.store.upsert("robert", subscription(1), 1.0)
+    assert svc.raise_message("chief_of_staff", "cosc-0123456789abcdef", "t-1") == "sent"
+    assert nested == ["duplicate", "joined"]
+    assert len(fake.posted) == 1
+    assert svc.flush() == {}                                   # the joined one waits out the 20 s window
+    clock.advance(21)
+    assert svc.flush() == {"chief_of_staff": "sent"}
+    assert len(fake.posted) == 2
+
+
+def test_a_push_without_devices_opens_no_window(tmp_path, keyed, fake, clock):
+    svc = PushService(settings_for(tmp_path, keyed), clock=clock, seal=fake.seal, post=fake.post)
+    assert svc.raise_message("master_craftsman", "shop-floor-thread", "floor-1") == "no_devices"
+    svc.store.upsert("robert", subscription(1), 1.0)
+    assert svc.raise_message("master_craftsman", "shop-floor-thread", "floor-2") == "sent"
