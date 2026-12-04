@@ -488,6 +488,16 @@ notices() {
   echo "service: $(docker exec minimoi-portal python3 -m minimoi_portal.action_waiting status 2>/dev/null || echo unavailable)"
 }
 
+collect() {
+  test -f "$MC_DB_DIR/openclaw-agent.sqlite" || { log "no MC records yet; nothing to collect"; return 0; }
+  local copy; copy=$(mktemp -d /root/mc-judgment-copy.XXXXXX)
+  trap 'rm -rf "$copy"' RETURN
+  # The database and its write-ahead log together, so the copy holds every committed turn.
+  cp -p "$MC_DB_DIR/openclaw-agent.sqlite" "$copy/"
+  [[ -f "$MC_DB_DIR/openclaw-agent.sqlite-wal" ]] && cp -p "$MC_DB_DIR/openclaw-agent.sqlite-wal" "$copy/"
+  python3 "$JUDGMENT_TOOL" --store "$JUDGMENT" --db "$copy/openclaw-agent.sqlite" collect --apply
+}
+
 push() {
   # `on`: project the VAPID private key from Parameter Store (root 0600, read-only in the portal, never printed), derive
   # its public key, make Chief of Staff's raise token once (root 0600, read-only in cos-scheduler), set the switch, the
@@ -543,16 +553,6 @@ push() {
   echo "key file: $([[ -f "$PUSH_DIR/vapid-private.pem" ]] && echo present || echo absent)"
   echo "raise token: $([[ -s "$PUSH_RAISE_DIR/token" ]] && echo present || echo absent)"
   echo "raise URL (cos-scheduler): $(docker exec minimoi-cos-scheduler printenv MINIMOI_PUSH_RAISE_URL 2>/dev/null || echo unknown)"
-}
-
-collect() {
-  test -f "$MC_DB_DIR/openclaw-agent.sqlite" || { log "no MC records yet; nothing to collect"; return 0; }
-  local copy; copy=$(mktemp -d /root/mc-judgment-copy.XXXXXX)
-  trap 'rm -rf "$copy"' RETURN
-  # The database and its write-ahead log together, so the copy holds every committed turn.
-  cp -p "$MC_DB_DIR/openclaw-agent.sqlite" "$copy/"
-  [[ -f "$MC_DB_DIR/openclaw-agent.sqlite-wal" ]] && cp -p "$MC_DB_DIR/openclaw-agent.sqlite-wal" "$copy/"
-  python3 "$JUDGMENT_TOOL" --store "$JUDGMENT" --db "$copy/openclaw-agent.sqlite" collect --apply
 }
 
 case "${1:-}" in
