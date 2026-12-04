@@ -151,7 +151,8 @@ def _portal(monkeypatch, **readers):
     from minimoi_portal.guild_ui import owner_waiting as P
     defaults = {"read_mc_saved": lambda prefix, root=None: [], "read_cos_saved": lambda environ, session=None, owner="": [],
                 "read_mc_proposals": lambda environ, prefix: [], "read_task_approvals": lambda user=None: [],
-                "read_notices": lambda: [], "read_agent_requests": lambda prefix, root=None: []}
+                "read_notices": lambda: [], "read_agent_requests": lambda prefix, root=None: [],
+                "read_send_cards": lambda prefix, root=None: []}
     defaults.update(readers)
     for name, fn in defaults.items():
         monkeypatch.setattr(P, name, fn)
@@ -323,3 +324,29 @@ def test_cos_block_names_every_portal_source_when_the_portal_cannot_be_asked(tmp
     assert C.block({}, session=S()) == ""
     bad = dict(env, COS_ROOM_APPROVE_URL="http://evil.example:5011")
     assert "not configured for her here" in C.block(bad, session=S())
+
+
+# ---- staging E2E, 4 Dec: a send card waiting for his yes is in the view, and leaves it when answered -------------------
+def test_a_pending_send_card_is_listed_until_it_is_answered(tmp_path):
+    from minimoi_portal.guild_ui import owner_waiting as P
+    from minimoi_portal.guild_ui.send_cards import Store, propose
+    assert P.read_send_cards("/guild-next", tmp_path) == []                 # no card folder yet: empty, not unreadable
+    store = Store(str(tmp_path))
+    [card] = store.issue("c-1de24f3aad6d", propose("Tell Claude Code: check the gate. Reply 'ok'."))
+    [got] = P.read_send_cards("/guild-next", tmp_path)
+    assert got["source"] == "send_cards" and got["ref"] == card["id"]
+    assert got["kind"] == f"Send card {card['id']} to Claude Code" and got["words"] == "check the gate. Reply 'ok'"
+    assert f"reply yes {card['id']} to send it" in got["where"] and "c-1de24f3aad6d" in got["where"]
+    assert got["since"] is not None
+    store.mark("c-1de24f3aad6d", card["id"], "cancelled")
+    assert P.read_send_cards("/guild-next", tmp_path) == []
+
+
+def test_an_unreadable_send_card_file_names_the_source(tmp_path):
+    from minimoi_portal.guild_ui import owner_waiting as P
+    folder = tmp_path / "send-cards"
+    folder.mkdir()
+    (folder / "c-x.json").write_text("{not json")
+    with pytest.raises(ow.Unreadable):
+        P.read_send_cards("", tmp_path)
+    assert "send_cards" in ow.SOURCES

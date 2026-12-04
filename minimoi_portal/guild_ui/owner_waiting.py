@@ -203,6 +203,30 @@ def read_agent_requests(prefix, root=None):
     return agent_needs_you(root, where=_mc_where(prefix))
 
 
+_AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
+
+
+def read_send_cards(prefix, root=None):
+    """Send cards (#618) waiting for the owner's yes, in every Master Craftsman chat (staging E2E, 4 Dec: a proposed
+    send to Claude Code was not in the list). Read from the card files beside the request ledger."""
+    root = root if root is not None else _ledger_root()
+    if root is None:
+        raise ow.Unreadable("not configured on this host")
+    from .send_cards import Store
+    try:
+        pending = Store(str(root)).all_pending()
+    except (OSError, ValueError) as exc:
+        raise ow.Unreadable("a send-card file could not be read") from exc
+    where = _mc_where(prefix)
+    out = []
+    for conversation, card in pending:
+        code = card.get("id") if isinstance(card.get("id"), str) else "?"
+        who = _AGENT_NAMES.get(card.get("to"), "an agent")
+        out.append(ow.item("send_cards", f"Send card {code} to {who}", card.get("text"), card.get("issued_at"),
+                           f"{where(conversation)}: reply yes {code} to send it, or no {code} to cancel it", code))
+    return out
+
+
 def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_root=None):
     """The whole view as the portal can read it. ``without``: sources the caller reads itself. ``ledger_root``: the
     agent-request folder, given where no Guild request is bound (the internal listener); else read from the mount."""
@@ -215,7 +239,8 @@ def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_
                ("mc_proposals", lambda: read_mc_proposals(environ, prefix)),
                ("task_proposals", lambda: read_task_approvals(user)),
                ("notices", read_notices),
-               ("agent_requests", lambda: read_agent_requests(prefix, ledger_root))]
+               ("agent_requests", lambda: read_agent_requests(prefix, ledger_root)),
+               ("send_cards", lambda: read_send_cards(prefix, ledger_root))]
     readers = [(n, r) for n, r in readers if n not in without]
     partial = []
 

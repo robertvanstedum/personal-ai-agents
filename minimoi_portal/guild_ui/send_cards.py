@@ -7,6 +7,8 @@ import json
 import os
 import re
 import secrets
+import time
+from datetime import datetime, timezone
 
 from . import agent_ask as ask
 
@@ -14,8 +16,12 @@ _AGENT = r"(?:grok|claude code|claude|codex)"
 _TWO = re.compile(
     r"\bto\s+(?P<a>" + _AGENT + r")\b(?P<ta>.*?)\band\s+to\s+(?P<b>" + _AGENT + r")\b(?P<tb>.*?)\s*$",
     re.I | re.S)
+# After the name: a colon or comma ("Tell Claude Code: …", staging E2E 4 Dec: with only a space allowed, "Claude Code:" fell
+# back to "Claude" and the card read "Code: …"), "to", or a space.
+_AFTER = r"(?:\s*[:,]\s*|\s+to\s+|\s+)"
+_HEAD = re.compile(r"\b(?:tell|ask|message|contact)\s+(?P<agent>" + _AGENT + r")\b" + _AFTER, re.I)
 _ONE = re.compile(
-    r"\b(?:tell|ask|message|contact)\s+(?P<agent>" + _AGENT + r")\b(?:\s+to)?\s+(?P<body>.+?)\s*$",
+    r"\b(?:tell|ask|message|contact)\s+(?P<agent>" + _AGENT + r")\b" + _AFTER + r"(?P<body>.+?)\s*$",
     re.I | re.S)
 _IT = re.compile(r"^(?:please\s+)?(?:tell|send|message)\s+(?:it|that|them)\b(?:\s+now)?(?:\s+to)?\s*(?P<body>.+?)\s*$", re.I | re.S)
 _PER = re.compile(r"^per robert[.!]?\s*$", re.I)
@@ -47,11 +53,22 @@ def _visible(text: str) -> str | None:
 
 
 def _body(part: str) -> str:
-    part = re.sub(r"^[,\s]+", "", part or "")
+    part = re.sub(r"^[,:\s]+", "", part or "")
     part = re.sub(r"^(?:on|to|about)\s+", "", part, flags=re.I)
     part = re.split(r"\?", part, maxsplit=1)[0]
     part = re.sub(r"\s*(?:does that sound right)\s*$", "", part, flags=re.I)
     return part.strip(" .")
+
+
+def _as_typed(text: str, to: str) -> str | None:
+    """The card's words as the owner typed them: punctuation and quoted words kept (staging E2E 4 Dec: "Do nothing else;
+    reply with just 'E2E ok 7Q4'." became "Do nothing else reply with just"). Who it goes to is still decided on the
+    visible words only. Used only when his message names one agent once, so the words cannot come from another clause."""
+    heads = list(_HEAD.finditer(text))
+    if len(heads) != 1 or agent_id(heads[0]["agent"]) != to:
+        return None
+    body = " ".join(_body(text[heads[0].end():]).split())
+    return body or None
 
 
 def _one_named(earlier) -> str | None:
@@ -81,9 +98,10 @@ def propose(text, earlier=()) -> list[dict] | None:
             return [{"to": agent_id(two["a"]), "text": left}, {"to": agent_id(two["b"]), "text": right}]
     one = _ONE.search(visible)
     if one:
-        body = _body(one["body"])
+        to = agent_id(one["agent"])
+        body = _as_typed(text, to) or _body(one["body"])
         if body:
-            return [{"to": agent_id(one["agent"]), "text": body}]
+            return [{"to": to, "text": body}]
     it = _IT.match(visible.strip())
     if it:
         who = _one_named(earlier)
@@ -164,7 +182,8 @@ class Store:
             code = "S-" + "".join(secrets.choice(_CODE) for _ in range(4))
             while code in cards:
                 code = "S-" + "".join(secrets.choice(_CODE) for _ in range(4))
-            card = {"id": code, "to": draft["to"], "text": draft["text"], "state": "pending"}
+            card = {"id": code, "to": draft["to"], "text": draft["text"], "state": "pending",
+                    "issued_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
             cards[code] = card
             issued.append(card)
         self._save(conversation_id, doc)
@@ -185,6 +204,42 @@ class Store:
         doc["cards"][code] = old
         self._save(conversation_id, doc)
         return issued[0]
+
+    def newest_pending(self, conversation_id: str, *, within_s: float = 3600, now: float | None = None) -> dict | None:
+        """The newest pending card issued in this conversation within ``within_s`` seconds, for a bare "Cancel" or
+        "Confirm". Older cards, and cards with no issue time, are answered only by their id."""
+        now = time.time() if now is None else now
+        best, best_at = None, None
+        for card in self._load(conversation_id).get("cards", {}).values():
+            if not isinstance(card, dict) or card.get("state") != "pending":
+                continue
+            try:
+                at = datetime.fromisoformat(str(card.get("issued_at"))).timestamp()
+            except ValueError:
+                continue
+            if now - at <= within_s and (best_at is None or at >= best_at):     # a tie: the later-issued card
+                best, best_at = card, at
+        return best
+
+    def all_pending(self) -> list[tuple[str, dict]]:
+        """(conversation id, card) for every pending card, for the owner's waiting view (#788). A file that cannot be
+        read raises OSError or ValueError: the view names the source as unreadable, never as empty."""
+        out = []
+        if not os.path.isdir(self.root):
+            if os.path.isdir(os.path.dirname(self.root)):
+                return out
+            raise OSError("send-card folder not found")
+        for name in sorted(os.listdir(self.root)):
+            if not name.endswith(".json"):
+                continue
+            with open(os.path.join(self.root, name), "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if not isinstance(doc, dict):
+                raise ValueError("send-card file is not an object")
+            for card in (doc.get("cards") or {}).values():
+                if isinstance(card, dict) and card.get("state") == "pending":
+                    out.append((name[:-5], card))
+        return out
 
     def mark(self, conversation_id: str, code: str, state: str) -> None:
         doc = self._load(conversation_id)
