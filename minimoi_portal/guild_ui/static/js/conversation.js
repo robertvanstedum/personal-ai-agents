@@ -1454,6 +1454,20 @@ export function initConversation(p) {
       }
     }).catch(() => {});
   }
+  // Phone notifications (#787), Chief of Staff's twin: the same shared module, the ⋯ menu's control, a re-sync of this
+  // device on every open, and the 30 s report while this chat is open and visible (no push for a chat being read).
+  if (document.querySelector('meta[name="minimoi-push"]')) {
+    const revision = document.body.dataset.foundersUi;
+    import(`/founders-ui/phone-push.js${revision ? `?v=${encodeURIComponent(revision)}` : ''}`).then(({ initPhonePush }) => {
+      initPhonePush({ partner: 'mc', root: $('[data-push-control]'), csrfToken: () => page.csrf_token,
+        conversationId: () => {
+          const asked = new URLSearchParams(location.search).get('c');
+          return /^(shop-floor-thread|c-[0-9a-f]{12})$/.test(asked || '') ? asked : page?.conversation?.id;
+        },
+        chatOpen: () => Boolean(panel) && panel.dataset.mode !== 'pill',
+        frame: window.top !== window });
+    }).catch(() => {});
+  }
   const typeBtn = $('[data-mc-type]');
   if (typeBtn) typeBtn.addEventListener('click', () => {
     document.body.dataset.typing = 'true';

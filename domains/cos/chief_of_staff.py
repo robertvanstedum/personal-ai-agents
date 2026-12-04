@@ -16,6 +16,7 @@ import json
 import hmac
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1726,9 +1727,15 @@ def _get_agent_log_listing() -> list:
 # ── Web UI (v3: landing + four-tab SPA with sidebar photos) ───────────────────
 
 _VALID_TABS = {"home", "confer", "records", "flight", "record", "track", "store"}   # records: the CoS Board; flight: In flight
+_UI_LINKED_ID = re.compile(r"^cosc-[0-9a-f]{12,32}$|^cos-before-1-2$")   # domains.cos.history's conversation ids
 
 @app.route("/ui")
 def ui():
+    # A link to one conversation (/app/cos/?c=<id>, a phone notification's tap, #787) keeps its id through this redirect;
+    # Confer's page opens it (cos-history-ui.js). Only that one parameter is carried.
+    wanted = request.args.get("c")
+    if wanted and _UI_LINKED_ID.match(wanted):
+        return redirect("/ui/confer?c=" + wanted)
     return redirect("/ui/confer")
 
 

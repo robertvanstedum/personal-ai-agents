@@ -47,6 +47,7 @@ from typing import Callable, Mapping
 from uuid import UUID
 
 from core import durable_files as fsio
+from domains.cos import push_raise
 from domains.cos.store import contracts
 from core.canonical_json import digest
 
@@ -240,7 +241,10 @@ class History:
                         commitment_receipts=list(commitment_receipts) or current["commitment_receipts"])
             if status == "answered":
                 turn["failure_code"] = None
-            return self._append_turn_locked(turn)
+            kept = self._append_turn_locked(turn)
+        # Phone push (#787): her reply is now saved for the owner. Non-blocking; nothing without its env; never fails here.
+        push_raise.reply_saved(conversation_id, turn_id)
+        return kept
 
     def stop(self, conversation_id: str, turn_id: str, fence) -> dict:
         """Fence tools and suppress a late reply under the same lock as answer.

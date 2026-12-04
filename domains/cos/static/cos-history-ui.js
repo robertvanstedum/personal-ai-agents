@@ -277,7 +277,8 @@
   // ••• beside ＋: settings for this chat. A choice of Dictate closes it; clicking outside or Escape closes it too.
   const options = document.querySelector('[data-cos-options]');
   if (options) {
-    options.querySelector('.cos-options-body').addEventListener('click', e => { if (e.target.closest('button')) options.open = false; });
+    // The notifications row stays open after its buttons, as on Master Craftsman's menu: it says what happened (#787).
+    options.querySelector('.cos-options-body').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('[data-push-control]')) options.open = false; });
     document.addEventListener('click', e => { if (options.open && !options.contains(e.target)) options.open = false; });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && options.open) { options.open = false; options.querySelector('summary').focus(); } });
   }
@@ -300,7 +301,17 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshList(); });
   document.addEventListener('cos:voice-ended', () => refreshList());
   refreshList();
-  (async()=>{try{const d=await api('history/selection?device='+encodeURIComponent(device)); voiceConversation=d.voice_conversation_id; await select(d.conversation_id,d.conversation,true);window.cosHistory.ready=true;document.dispatchEvent(new CustomEvent('cos:history-ready'));}catch(_){state.textContent='History is unavailable. Nothing will be sent until it returns.';}})();
+  // A link to one conversation (/app/cos/?c=<id>: a phone notification's tap, #787) opens it: it becomes this device's
+  // selection first, then the page opens as always. The ?c= leaves the address bar, so a reload keeps the owner's later
+  // choice. An unknown or malformed id changes nothing.
+  async function openLinked(){
+    let url; try { url = new URL(location.href); } catch (_) { return; }
+    const wanted = url.searchParams.get('c'); if (wanted === null) return;
+    url.searchParams.delete('c'); try { history.replaceState(history.state, '', url.pathname + url.search + url.hash); } catch (_) {}
+    if (!/^cosc-[0-9a-f]{12,32}$|^cos-before-1-2$/.test(wanted)) return;
+    try { await api('history/selection', {device, conversation_id:wanted}); } catch (_) { state.textContent = 'That conversation could not be opened.'; }
+  }
+  (async()=>{try{await openLinked();const d=await api('history/selection?device='+encodeURIComponent(device)); voiceConversation=d.voice_conversation_id; await select(d.conversation_id,d.conversation,true);window.cosHistory.ready=true;document.dispatchEvent(new CustomEvent('cos:history-ready'));}catch(_){state.textContent='History is unavailable. Nothing will be sent until it returns.';}})();
   document.addEventListener('cos:turn-completed', () => { reload().catch(() => {}); });
   setInterval(()=>{if(!document.hidden)reload().catch(()=>{state.textContent='History could not be refreshed.';});},5000);
 })();
