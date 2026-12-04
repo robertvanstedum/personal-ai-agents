@@ -230,7 +230,9 @@ def test_a_refused_first_start_through_main_is_named_in_status_and_retried_on_th
     assert proc.returncode == 0, err
     want = {"no_pin": "binary_unpinned: reason=no_pin", "wrong_pin": "binary_unpinned: reason=digest_mismatch",
             "signed_out": "signin_missing: login=claude /login, tool=claude-code"}[case]
-    assert status["last_restart_error"] == f"LaunchRefused: {want}" and status["state"] == "offline"
+    assert status["last_restart_error"] == f"LaunchRefused: {want}" and status["state"] == "failing" and status["probe_state"] == "offline"
+    assert status["health"]["status"] == "failing" and status["health"]["reason"].startswith(
+        "signed_out:" if case == "signed_out" else "restart_failing:")                      # #784: a refused start is failing, never idle; a lost sign-in is named as such
     assert 2 <= status["restart_attempts"] <= 4                                         # 1, then the backoff's 1 s, 2 s, 5 s ...
     assert status["next_restart_in_s"] >= 1
     assert not marker.exists()                                                          # nothing was spawned, ever
