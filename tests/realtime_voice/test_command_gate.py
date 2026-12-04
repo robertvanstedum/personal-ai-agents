@@ -137,6 +137,31 @@ def test_a_gated_decision_logs_the_score_and_not_the_words(host, caplog):
     assert NOTE[h.kind] not in "\n".join(lines) and "Singh" not in "\n".join(lines)
 
 
+def test_an_empty_note_asks_what_to_say_and_saves_nothing(host):
+    h = host
+    sid = h.start()
+    heard = utter(h, sid, "t1", "Yeah, make a note").get_json()
+    assert heard["decision"] == "chat" and heard["reason"] == "empty_note", heard
+    assert heard["line"] == "What should the note say? Nothing was saved."
+    assert "action_id" not in heard and h.effects() == 0
+    kept = utter(h, sid, "t3", NOTE[h.kind]).get_json()
+    assert kept["decision"] == "ask" and "action_id" in kept, kept
+
+
+def test_a_saved_note_is_spoken_with_its_words_and_a_stall_is_not():
+    from core.realtime_voice.direct_host import _saved_line
+    saved = _saved_line({"kind": "note", "text": "Make a note to check voice on dev"},
+                        {"ok": True, "outcome": "done", "saved": True, "spoken": "It's still running."})
+    assert saved["saved_words"] == "check voice on dev"
+    assert saved["spoken"] == "Saved: check voice on dev."
+    stall = _saved_line({"kind": "note", "text": "Yeah, make a note to check voice on dev"},
+                        {"ok": True, "outcome": "done", "spoken": "It's still running."})
+    assert stall["outcome"] == "pending" and stall["spoken"] == ""
+    send = _saved_line({"kind": "consult", "text": "Tell Claude Code to check the voice"},
+                       {"ok": True, "outcome": "done", "spoken": "It's still running."})
+    assert send["spoken"] == "It's still running." and send["outcome"] == "done"
+
+
 def test_a_score_that_is_not_a_probability_is_refused(host):
     h = host
     sid = h.start()
