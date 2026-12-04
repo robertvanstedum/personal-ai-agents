@@ -141,6 +141,13 @@ def test_the_table_is_heard_by_the_grammar_or_the_call_and_decided_as_its_word(r
     if called:
         sent = r.cos.intents[-1]
         assert case["text"] in sent["messages"][1]["content"] and "tools" not in sent and "user" not in sent
+    # Commands are English (#776, 4 Dec). A German or Portuguese note, send, or yes or no
+    # stays conversation. A read-back, a summary, and ordinary chat are not commands.
+    if case["lang"] != "en" and case["label"] in ("note", "postit", "consult", "yes", "no"):
+        assert got["decision"] == "chat" and got["reason"] == "not_a_command", (case, got)
+        assert got["heard"] == "chat" and "action_id" not in got, (case, got)
+        assert "line" not in got, (case, got)
+        return
     assert got["heard"] == case["label"], (case, got)
     assert got["decision"] == EXPECTED[case["label"]], (case, got)
     if case["label"] in ("note", "postit", "consult"):

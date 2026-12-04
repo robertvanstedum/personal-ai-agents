@@ -76,6 +76,20 @@ const BENIGN_PROVIDER_ERRORS = new Set([
   "input_audio_buffer_commit_empty",
 ]);
 
+/** Mean token probability, 0 to 1. Matches core/realtime_voice/command_gate.py score_from_logprobs. */
+export function scoreFromLogprobs(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  const values = [];
+  for (const row of rows) {
+    const n = row && typeof row === "object" ? row.logprob : undefined;
+    if (typeof n === "number" && Number.isFinite(n)) values.push(n);
+  }
+  if (!values.length) return undefined;
+  const score = Math.exp(values.reduce((sum, n) => sum + n, 0) / values.length);
+  if (!Number.isFinite(score)) return undefined;
+  return Math.min(1, Math.max(0, score));
+}
+
 export class RealtimeVoiceController {
   constructor({
     bootstrapUrl, onStateChange, onInputState, onWarning, onStop,
@@ -411,19 +425,24 @@ export class RealtimeVoiceController {
       if (this._seenEventIds.has(evt.provider_event_id)) return;
       this._seenEventIds.add(evt.provider_event_id);
     }
+    const score = scoreFromLogprobs(evt.logprobs);
     const existing = this._items.get(evt.item_id);
     if (!existing) {
       this._items.set(evt.item_id, {
         speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+        ...(score !== undefined ? { confidence: score } : {}),
       });
     } else {
       existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
       existing.completed = existing.completed || evt.completed;
+      if (score !== undefined) existing.confidence = score;
     }
     // Optional host-owned display only. Never authorizes or persists an action.
+    // confidence is present only when the transcriber sent logprobs (#776).
     this._onTranscriptUpdate([...this._items.values()]
       .sort((a,b) => a.firstSeq-b.firstSeq)
-      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed})));
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed,
+        ...(typeof t.confidence === "number" ? {confidence: t.confidence} : {})})));
   }
 
   _startDurationWatch() {

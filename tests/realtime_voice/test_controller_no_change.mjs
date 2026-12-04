@@ -753,6 +753,56 @@ const LATE_DONE = "That earlier check has finished; its answer is in the convers
   [`      if(this._pageResponses)++this._generation;   // a direct-path end also stops a start still in flight (Gate 2 Q S3)
 `,
    ``],
+  // #776: the transcriber's logprobs become a confidence on the turn. German sends none, so the turn is unchanged.
+  [`/** Mean token probability, 0 to 1. Matches core/realtime_voice/command_gate.py score_from_logprobs. */
+export function scoreFromLogprobs(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  const values = [];
+  for (const row of rows) {
+    const n = row && typeof row === "object" ? row.logprob : undefined;
+    if (typeof n === "number" && Number.isFinite(n)) values.push(n);
+  }
+  if (!values.length) return undefined;
+  const score = Math.exp(values.reduce((sum, n) => sum + n, 0) / values.length);
+  if (!Number.isFinite(score)) return undefined;
+  return Math.min(1, Math.max(0, score));
+}
+
+`,
+   ``],
+  [`    const score = scoreFromLogprobs(evt.logprobs);
+    const existing = this._items.get(evt.item_id);
+    if (!existing) {
+      this._items.set(evt.item_id, {
+        speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+        ...(score !== undefined ? { confidence: score } : {}),
+      });
+    } else {
+      existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
+      existing.completed = existing.completed || evt.completed;
+      if (score !== undefined) existing.confidence = score;
+    }
+    // Optional host-owned display only. Never authorizes or persists an action.
+    // confidence is present only when the transcriber sent logprobs (#776).
+    this._onTranscriptUpdate([...this._items.values()]
+      .sort((a,b) => a.firstSeq-b.firstSeq)
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed,
+        ...(typeof t.confidence === "number" ? {confidence: t.confidence} : {})})));
+`,
+   `    const existing = this._items.get(evt.item_id);
+    if (!existing) {
+      this._items.set(evt.item_id, {
+        speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+      });
+    } else {
+      existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
+      existing.completed = existing.completed || evt.completed;
+    }
+    // Optional host-owned display only. Never authorizes or persists an action.
+    this._onTranscriptUpdate([...this._items.values()]
+      .sort((a,b) => a.firstSeq-b.firstSeq)
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed})));
+`],
 ];
 let n = 0;
 
@@ -899,6 +949,7 @@ const ADAPTERS = {
         this._emit("input_transcript", {
           item_id: event.item_id, text: event.transcript, is_delta: false,
           completed: true, provider_event_id: event.event_id, status: event.status || null,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
         });
 `,
    `      case "conversation.item.input_audio_transcription.completed":
@@ -909,6 +960,19 @@ const ADAPTERS = {
 `],
   ]],
   'adapters/openai-webrtc-adapter.js': ['dae118fd252add9a80755a363d64ce6b4ef377b004d177e8dc10bba5a3c274a7', [
+  [`      case "conversation.item.input_audio_transcription.completed":
+        this._emit("input_transcript", {
+          item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
+          provider_event_id: event.event_id,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
+        });
+`,
+   `      case "conversation.item.input_audio_transcription.completed":
+        this._emit("input_transcript", {
+          item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
+          provider_event_id: event.event_id,
+        });
+`],
     [`  // A line for the model to see, with no response asked for. Only the direct page's typed-during-a-call note uses it.
   addContextItem(text) {
     this._dc?.send(JSON.stringify({

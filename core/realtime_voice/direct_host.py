@@ -1177,6 +1177,13 @@ def allowance(environ):
 
 # ── the session ledger ────────────────────────────────────────────────────────────────────────────────────────────
 
+def _score(confidence):
+    """The transcriber's score on a decision log line: a number, or "-" when none was sent. Never the words."""
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        return "-"
+    return f"{float(confidence):.2f}"
+
+
 class DirectSessions(ConsultLedger):
     """A voice session is a UUID bound at bootstrap to its owner and to the conversation it was started in, with a
     durable start marker in the host's store. Past its maximum duration it is closed. End keeps the end marker (the
@@ -1521,13 +1528,15 @@ class DirectSessions(ConsultLedger):
         with self._meta_lock:
             return self._deciding.get(sid)
 
-    def decide(self, sid, item, text, hear, tool_of):
+    def decide(self, sid, item, text, hear, tool_of, confidence=None):
         """His finished owner item ``item`` (its words ``text``), decided once (a retried post gets the first answer): the
         decision dict (DECISIONS), "cap" when the session's decisions are used up, or None (no such session here).
         ``hear(text, waiting kind, pending words)`` is the grammar fast path, then the understanding call: it runs outside the ledger's
         lock, under this session's own utterance lock, so one item is decided at a time and a Check tap is never held up.
         ``tool_of(kind, text)`` names the dispatch a new waiting action will use. An item older than one already decided
-        changes nothing (chat)."""
+        changes nothing (chat). ``confidence`` is the transcriber's score, 0 to 1, or None when the page did not send one
+        (#776). A note, a send, or a yes or no that is not an English command heard with confidence is conversation.
+        A lookup, a read-back, and a summary are not gated."""
         lock = self.deciding(sid)
         if lock is None:
             return None
@@ -1561,6 +1570,19 @@ class DirectSessions(ConsultLedger):
                 # A slow contextual yes belongs only to the exact request it classified. A concurrent
                 # screen action/replacement must not let it confirm a different request.
                 current = _heard_slot(self._live(meta, self.clock()))
+                from core.realtime_voice.command_gate import blocks, refusal_line
+                # A lookup, a read-back and a summary act on nothing, in any language. A note, a send,
+                # or a yes or no must be an English command heard with confidence (#776).
+                if label in ("note", "postit", "consult", "yes", "no") and blocks(text, confidence):
+                    decision = {"decision": "chat", "heard": "chat", "reason": "not_a_command"}
+                    line = refusal_line(text)
+                    if line:
+                        decision["line"] = line
+                    meta["decided"][item] = decision
+                    meta["last_place"] = item_place(item)
+                    log.info("%s direct voice decision: chat heard=chat waiting=%s reason=not_a_command kind=- score=%s",
+                             self._adapter.person["domain"], waiting or "-", _score(confidence))
+                    return dict(decision)
                 if label == "yes" and pending_id is not None and (current is None or current["action_id"] != pending_id):
                     decision = {"decision": "chat", "heard": "yes", "stale": True}
                     meta["decided"][item] = decision
@@ -1572,9 +1594,9 @@ class DirectSessions(ConsultLedger):
                 meta["last_place"] = item_place(item)
                 # One line per decision, never his words, so a voice fault can be proved from the log (Robert, 7 Nov:
                 # "Nothing's waiting" after each confirm, with no record of why).
-                log.info("%s direct voice decision: %s heard=%s waiting=%s reason=%s kind=%s",
+                log.info("%s direct voice decision: %s heard=%s waiting=%s reason=%s kind=%s score=%s",
                          self._adapter.person["domain"], decision.get("decision"), decision.get("heard"), waiting or "-",
-                         decision.get("reason", "-"), decision.get("kind", "-"))
+                         decision.get("reason", "-"), decision.get("kind", "-"), _score(confidence))
                 return dict(decision)
 
     def _apply(self, meta, item, text, label, tool_of):
@@ -3111,9 +3133,13 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         body = request.get_json(silent=True)
         item = body.get("owner_item_id") if isinstance(body, dict) else None
         text = body.get("text") if isinstance(body, dict) else None
-        if (not isinstance(body, dict) or set(body) - {"conversation_id", "owner_item_id", "text"}
+        confidence = body.get("confidence") if isinstance(body, dict) and "confidence" in body else None
+        confidence_ok = confidence is None or (
+            not isinstance(confidence, bool) and type(confidence) in (int, float) and 0 <= confidence <= 1)
+        if (not isinstance(body, dict) or set(body) - {"conversation_id", "owner_item_id", "text", "confidence"}
                 or body.get("conversation_id") != sessions.conversation_of(sid) or not owner_item(item)
-                or not isinstance(text, str) or not text.strip() or len(text.encode()) > TURN_MAX_BYTES):
+                or not isinstance(text, str) or not text.strip() or len(text.encode()) > TURN_MAX_BYTES
+                or not confidence_ok):
             return refusal("invalid", "That utterance is not valid. Nothing was done.", 422)
         sessions.seen(sid)
 
@@ -3124,7 +3150,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 # Anything else it says (or no key, or a failure: chat) keeps it a request, which asks for his yes.
                 return "lookup" if understand(words, waiting, pending) == "lookup" else "consult"
             return label if label is not None else understand(words, waiting, pending)
-        decision = sessions.decide(sid, item, text.strip(), hear, tool_of)
+        decision = sessions.decide(sid, item, text.strip(), hear, tool_of,
+                                  None if confidence is None else float(confidence))
         if decision is None:
             return refusal("session_ended", "That voice session has ended. Nothing was done.", 409)
         if decision == "cap":
