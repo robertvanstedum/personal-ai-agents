@@ -642,6 +642,18 @@ export function directVoice(d) {
   // Finished results the server reports (Spec 165 §5.1: a turn answered pending): said once each, at a pause. The server
   // repeats each until a post acknowledges it in `told`, so an answer lost on the way is not a result never said (FR N7).
   const told = new Set();
+  // A chat note that arrived while this call is open (a receipt, a question, a report). Said once, at a pause,
+  // and the call stays open. The same key is not said again.
+  const announced = new Set();
+  function news(key, instruction) {
+    if (lifecycle !== 'live' || finalized || summary) return false;
+    if (typeof key !== 'string' || !key || announced.has(key)) return false;
+    const line = String(instruction || '').trim();
+    if (!line) return false;
+    announced.add(key);
+    sayAtPause(line);
+    return true;
+  }
   function tell(completed) {
     for (const done of Array.isArray(completed) ? completed : []) {
       const key = done && typeof done.owner_item_id === 'string' ? done.owner_item_id : null;
@@ -1451,6 +1463,8 @@ export function directVoice(d) {
     sumUp,
     keepTalking,
     proposing: () => proposing,
+    // The same words as a chat note that just arrived. One say per key. Refused once the call is no longer live.
+    news,
     // A line the call can see and need not answer: the page's own data, no response asked for.
     context(line) {
       if (lifecycle !== 'live' || !connected || finalized) return false;

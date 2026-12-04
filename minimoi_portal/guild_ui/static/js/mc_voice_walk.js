@@ -81,6 +81,17 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     if (input) { input.disabled = false; input.readOnly = false; }
   }
 
+  const saidNews = new Set();
+  function onCallNews(event) {
+    if (!active || !sessionId) return;
+    const key = event.detail?.key;
+    const instruction = event.detail?.instruction;
+    if (!key || !instruction || saidNews.has(key)) return;
+    saidNews.add(key);
+    controller.speak(instruction);
+  }
+  document.addEventListener('guild:call-news', onCallNews);
+
   function onWalkNote(event) {
     if (!active || !sessionId) return;
     const kind = event.detail?.kind;
@@ -106,6 +117,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     if (!active) return;
     active = false;
     document.removeEventListener('guild:walk-note', onWalkNote);
+    document.removeEventListener('guild:call-news', onCallNews);
     try { controller._wakeLock?.release?.(); } catch (_) { /* already released */ }
     controller.endSession?.(reason);
     if (!sessionId) return;

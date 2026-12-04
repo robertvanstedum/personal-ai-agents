@@ -586,6 +586,13 @@ export function conferVoice(d) {
     return Promise.race([released, mine.end(reason)]);
   }
 
+  // The same chat note, if this page is told about it while her call is open. Said once; the call stays open.
+  (d.doc || document).addEventListener('guild:call-news', (event) => {
+    const key = event.detail?.key;
+    const instruction = event.detail?.instruction;
+    if (key && instruction) s?.news?.(key, instruction);
+  });
+
   check.addEventListener('click', () => s?.check());
   end.addEventListener('click', () => { if (s?.proposing()) s.sumUp(); else stop('user_ended'); });
   sumUp.addEventListener('click', () => s?.sumUp());
