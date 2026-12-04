@@ -35,12 +35,47 @@
           continue;
         }
       }
+      if (text[i] === '[') {
+        const link = markdownLink(text, i);
+        if (link) {
+          out.push(link.node);
+          i = link.end;
+          continue;
+        }
+      }
       let j = i + 1;
-      while (j < text.length && text[j] !== '`' && !text.startsWith('**', j)) j += 1;
+      while (j < text.length && text[j] !== '`' && text[j] !== '[' && !text.startsWith('**', j)) j += 1;
       out.push(...linked(text.slice(i, j)));
       i = j;
     }
     return out;
+  }
+
+  // [words](address) on one line. An http(s) address or a path on this site (one leading slash, e.g. a chat link
+  // /guild-next/guild/build?c=…) becomes a new-tab link; any other address (javascript:, data:, //host, …) shows the
+  // words alone, never the raw Markdown. The words are text only, so no markup and no link inside a link.
+  const SAFE_HREF = /^(?:https?:\/\/[^\s\/\\][^\s]*|\/(?![\/\\])[^\s]*)$/i;
+  function markdownLink(text, i) {
+    const lineEnd = text.indexOf('\n', i) === -1 ? text.length : text.indexOf('\n', i);
+    const close = text.indexOf('](', i + 1);
+    if (close <= i + 1 || close >= lineEnd) return null;
+    const words = text.slice(i + 1, close);
+    if (words.includes('[') || words.includes(']')) return null;
+    let end = close + 2, depth = 0;                    // the address may hold balanced (…), as Markdown allows
+    for (; end < lineEnd; end += 1) {
+      if (text[end] === '(') depth += 1;
+      else if (text[end] === ')') { if (!depth) break; depth -= 1; }
+    }
+    if (end >= lineEnd) return null;
+    const href = text.slice(close + 2, end).trim();
+    if (!href || /\s/.test(href)) return null;
+    if (!SAFE_HREF.test(href)) return { node: document.createTextNode(words), end: end + 1 };
+    const a = document.createElement('a');
+    a.setAttribute('href', href);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.textContent = words;
+    return { node: a, end: end + 1 };
   }
 
   // A bare http(s) address is a link that opens in a new tab (Robert, 11 Nov: the job links CoS sent could not be
