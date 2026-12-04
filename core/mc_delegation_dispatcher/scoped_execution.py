@@ -167,6 +167,22 @@ class JournalDispatcherScope:
         need(fresh==binding,'dispatcher_question_changed')
         return self._task(binding.task['task_id'],binding)
 
+    def question_hold(self,task):
+        """A retained, valid closed question is provenance, not a live hold.
+        Does not make a task executable or clear a pending-resume barrier.
+        """
+        from services.partnership_tasks import contracts
+        need(self._held.get(),'dispatcher_journal_not_held')
+        qid=task.get('active_question_ref')
+        if qid is None:return False
+        need(type(qid) is str and re.fullmatch(r'[A-Za-z0-9_-]+',qid),'dispatcher_question_invalid')
+        question=self.service.journal.read('questions/'+qid+'.json')
+        need(type(question) is dict and not contracts.errors('records','question',question)
+             and question['question_id']==qid and question['task_id']==task['task_id']
+             and (question['principal_id'],question['environment'],question['data_scope'])
+                 ==(self.principal,self.pin.environment,self.data_scope),'dispatcher_question_invalid')
+        return question['state']!='closed'
+
     def _task(self,task_id,binding=None):
         need(self._held.get(),'dispatcher_journal_not_held')
         chain=[];task=None;current=task_id
@@ -179,7 +195,7 @@ class JournalDispatcherScope:
                 need(row==binding.task,'dispatcher_question_changed')
             else:
                 need(row['state'] in ('submitted','working'),'dispatcher_task_not_executable')
-                need(not row.get('active_question_ref') and not row.get('pending_question_resume'),'dispatcher_question_pending')
+                need(row.get('pending_question_resume') is None and not self.question_hold(row),'dispatcher_question_pending')
             chain.append(current)
             if task is None:task=row
             current=row.get('parent_ref')

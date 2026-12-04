@@ -800,7 +800,7 @@ class DispatcherStore:
         mappings=cur.fetchall()
         if len(mappings)!=1:return False
         task=self._scope_adapter.service.journal.read('tasks/'+mappings[0]['task_id']+'.json')
-        if not task or not task.get('active_question_ref'):return None
+        if not task or not self._scope_adapter.question_hold(task):return None
         q=self._scope_adapter.service.journal.read('questions/'+task['active_question_ref']+'.json')
         return {'question_id':task['active_question_ref'],'park_operation_id':None if q is None else q['park_operation_id']}
 

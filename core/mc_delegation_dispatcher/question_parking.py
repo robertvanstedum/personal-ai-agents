@@ -347,11 +347,24 @@ class QuestionParking:
         """
         from contextlib import contextmanager
         from services.partnership_tasks.question_service import QuestionService
+        from services.partnership_tasks.auth import Binding
         scope=self.canonical.scope;s=self.store;receipt=[None]
         need(type(question_service) is QuestionService and question_service.service is scope.service
              and question_service.pin==scope.pin and question_service.principal==s.principal,
              'question_ack_composition_mismatch')
         need(callable(planner),'question_ack_planner_missing')
+        need(callable(getattr(question_service,'validate_ack_writer',None)),'question_ack_writer_unavailable')
+        def writer(expected=None):
+            # Named concrete service validator only, not a caller callback. It
+            # consumes the configured binding/current held authority snapshots;
+            # it must perform no new PG locks, Journal acquisition or external IO.
+            current=question_service.validate_ack_writer(operation)
+            need(type(current) is Binding and current.origin=='platform'
+                 and (current.principal,current.environment)==(s.principal,s.environment)
+                 and scope.data_scope in current.scopes and scope.data_scope in current.read_scopes
+                 and 'task.question_ack' in current.operations,'question_ack_writer_invalid')
+            need(expected is None or current==expected,'question_ack_writer_changed')
+            return current
         @contextmanager
         def admission(seen):
             # This context is invoked exclusively by this actual Journal.run,
@@ -359,6 +372,7 @@ class QuestionParking:
             token=scope._held.set(True)
             try:
                 with s._tx() as cur:
+                    selected_writer=writer()
                     b=self.canonical.load(operation,acknowledged=seen is not None)
                     oid=operation_id(operation,'prepare')
                     cur.execute("""SELECT * FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
@@ -382,6 +396,10 @@ class QuestionParking:
                     def final(plan):
                         # Journal calls this immediately before its durable intent.
                         scope.flush_transaction_checks(cur.connection)
+                        writer(selected_writer)
+                    if seen is not None:
+                        scope.flush_transaction_checks(cur.connection)
+                        writer(selected_writer)
                     yield final
             except ValueError as exc:
                 from services.partnership_tasks.journal import Refused
