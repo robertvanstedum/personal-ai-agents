@@ -827,7 +827,9 @@ def operate_view(view):
                                wiki_html=render_document(item["body"]) if item else "",
                                **_context("operate_runbooks", "Operate", "Runbooks", page_open=True))
     if view in ("agents", "tending"):
+        from .room_connectors import dev_connector_status
         return render_template("guild_floor/operate_agents.html",
+                               room_connectors=dev_connector_status(),
                                **_context("operate_agents", "Operate", "Agents", page_open=True))
     if view == "build-host":
         return _build_host(request.args.get("item", type=int))

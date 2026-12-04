@@ -20,7 +20,7 @@ if __package__ in (None, ""):
 from services.rooms_connector.claude_runner import ClaudeRunner
 from services.rooms_worker.clients import Records, Unavailable, read_secret
 from services.rooms_worker.journal import TurnJournal
-from services.rooms_worker.worker import Worker, log
+from services.rooms_worker.worker import Worker, log, note_unavailable
 
 
 def build(env=os.environ):
@@ -86,15 +86,18 @@ def main():
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)            # one connector per Mac
     log(event="started", teammate=worker.teammate, runtime=worker.runtime)
     worker.start_housekeeping()
+    last_down = None
     while True:
         try:
             busy = worker.run_once()
         except Unavailable as error:
-            log(event="records_unavailable", detail=str(error))
+            last_down = note_unavailable(last_down, error, time.time())
             busy = False
         except Exception as error:
             log(event="loop_error", kind=type(error).__name__)
             busy = False
+        else:
+            last_down = None
         if not busy:
             time.sleep(1)
 
