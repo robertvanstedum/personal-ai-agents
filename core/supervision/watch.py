@@ -293,7 +293,65 @@ def outbox_message(channel, rows) -> str:
     if channel == "runtime_link":
         return (f"MC: the runtime link failed ({', '.join(r['text'] for r in rows)}). Today's approvals and check-ins "
                 "go on; the runtime's decisions and notices wait until it works again.")
+    if channel == "connection":
+        return "\n\n".join(r["text"] for r in rows)        # each already starts "MC:" (connection_telegram)
     return notices_message(rows, WATCH_TITLE)
+
+
+# ---- #778: an agent connection's failure and recovery, in Master Craftsman's words, from the records only ----------
+def _hm(value) -> str:
+    """A record's time as HH:MM UTC: a datetime, or the managers' ISO stamp (2026-12-04T14:02:00Z)."""
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).strftime("%H:%M UTC")
+    if isinstance(value, str) and len(value) >= 16 and value[10] == "T":
+        return value[11:16] + " UTC"
+    return "an unrecorded time"
+
+
+def connection_owner_action(agent: str, reason: str) -> str:
+    """What only the owner can do about this failure, from its recorded reason; "" when there is nothing only he can
+    do (the manager restarts the process and keeps the requests by itself)."""
+    who, cls = name(agent), (reason or "").split(":")[0]
+    if cls == "signed_out":
+        return f"sign in to {who} on the Mac"
+    if cls == "identity_mismatch":
+        return f"confirm on the Mac which {who} session is the right one (the manager never adopts another by itself)"
+    if cls == "blocked" and (".json" in reason):
+        return f"repair or archive the {who} connection file the reason names, on the Mac"
+    return ""
+
+
+def _waiting_words(n, *, recovered: bool) -> str:
+    if n is None:
+        return ("requests kept while it failed now go out, one per turn, none sent twice" if recovered else
+                "requests to it are kept and go out when it is back, none sent twice")
+    if n == 0:
+        return "no request was waiting" if recovered else "no request is waiting for it"
+    s = "" if n == 1 else "s"
+    return (f"{n} kept request{s} now go{'es' if n == 1 else ''} out, one per turn, none sent twice" if recovered else
+            f"{n} request{s} to it {'is' if n == 1 else 'are'} kept and go{'es' if n == 1 else ''} out when it is back, "
+            "none sent twice")
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def connection_telegram(row) -> str:
+    """Master Craftsman's Telegram for one alert row (agent, status, reason, at, detail): what failed, what was done
+    (the note in its chat, the manager's restarts, the kept requests) and what the owner must do, only if only he can."""
+    who, detail = name(row["agent"]), row.get("detail") or {}
+    if row["status"] == "recovered":
+        return (f"MC: {who} is working again ({_hm(row['at'])}) after failing ({row['reason'] or 'reason not recorded'}). "
+                f"{_sentence(_waiting_words(detail.get('waiting'), recovered=True))}.")
+    done = ["noted in Master Craftsman's Agent connections chat"]
+    if detail.get("restart_attempts"):
+        n = detail["restart_attempts"]
+        done.append(f"the connection manager has tried {n} restart{'' if n == 1 else 's'}")
+    done.append(_waiting_words(detail.get("waiting"), recovered=False))
+    action = connection_owner_action(row["agent"], row["reason"])
+    return (f"MC: {who} is failing ({row['reason'] or 'reason not recorded'}) since {_hm(detail.get('since') or row['at'])}. "
+            f"Done: {'; '.join(done)}. " + (f"Needed from you: {action}." if action else "Nothing is needed from you now."))
 
 
 LABEL = {"waiting_on_robert": "Waiting on you", "error": "Error", "blocked": "Blocked", "stalled": "Stalled"}

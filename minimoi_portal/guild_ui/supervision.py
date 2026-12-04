@@ -7,7 +7,8 @@
 * ``owner_decision_command``: Robert's own Guild turn "approve D-12" / "no D-12" answers that decision. Only his kept
   owner note counts (never MC's text); the receipt names the conversation and note and quotes him.
 * ``context_block``: what MC is told on each of Robert's Guild turns: decisions waiting on him and the last check-in,
-  so MC raises them first.
+  so MC raises them first; and (#778) each agent connection's health from the Mac's record, with its age, which is
+  all MC may answer "is Claude Code working?" from.
 
 Host runtime S1-G (spec v0.5 R4.6-b, R5.6-b), each off unless configured; with neither, ``attach`` is exactly today's:
 * MINIMOI_SUPERVISION_CONTACTS=1: every call on the Mac sync's path records that credential's last contact, pull
@@ -91,20 +92,35 @@ def door(app, path, endpoint, digest, handler, *, refused=(ValueError,), clock=t
     app.add_url_rule(path, endpoint, view, methods=["POST"])
 
 
-def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minute=30, ledger_root=None):
+def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minute=30, ledger_root=None, services=None):
     """Open the Mac sync's path, or do nothing. ``ledger_root`` is MC's front door's request ledger
-    (``<store>/agent_requests``, agent_ask.attach), or None while the front door is off: then nothing is relayed."""
+    (``<store>/agent_requests``, agent_ask.attach), or None while the front door is off: then nothing is relayed.
+    ``services`` (the Guild mount's) lets a reported connection alert become Master Craftsman's note in the owner's
+    "Agent connections" conversation (#778, connection_alerts.py); without it, or without an owner, no note is posted
+    and the alert is never acknowledged to the Mac, whose own Telegram then stays the owner's word."""
     digest = (environ.get("MINIMOI_SUPERVISION_WORKER_TOKEN_SHA256") or "").strip().lower()
     if not enabled(environ) or not re.fullmatch(r"[0-9a-f]{64}", digest) or "supervision_worker" in app.view_functions:
         return False                                   # off, or already opened by another Guild mount
     from core.supervision.store import Refused
+    from .connection_alerts import poster
+    post = poster(environ, services)
+    relay = None
     if ledger_root:
         from core.supervision.relay import Relay
         relay = Relay(ledger_root)
-        handler = lambda body: store_factory().worker(body, relay=relay)                    # noqa: E731
-    else:
-        relay = None
-        handler = lambda body: store_factory().worker(body)                                 # noqa: E731
+
+    def work(body, **kw):
+        """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
+        not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
+        s = store_factory()
+        phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
+        if post is not None and phase == "pull":
+            post(s)
+        out = s.worker(body, **kw)
+        if post is not None and phase == "report" and out.get("connection_alerts"):
+            post(s)
+        return out
+    handler = (lambda body: work(body, relay=relay)) if relay is not None else (lambda body: work(body))   # noqa: E731
     credentials = _credentials(environ, digest)
     if credentials is not None:
         # SF7: naming callers needs migration 003's contacts table. Definitely missing: refused here, logged, and the
@@ -118,7 +134,7 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             _log.error("supervision: contacts and the staging watch are off: migration 003 is not applied")
             credentials = None
     if credentials is not None:          # S1-G: the caller's name, its contact recorded on every call (R4.6-b)
-        handler = lambda body, who: store_factory().worker(body, relay=relay, credential=who)   # noqa: E731
+        handler = lambda body, who: work(body, relay=relay, credential=who)                      # noqa: E731
     # An agent's report relayed up is up to 16 KiB of text (the ledger's own bound), so a report may be ~200 KiB.
     door(app, PATH, "supervision_worker", credentials or digest, handler, refused=(ValueError, Refused), clock=clock,
          per_minute=per_minute, body_max=262144)
@@ -346,9 +362,15 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         exchanges = s.recent_exchanges() if hasattr(s, "recent_exchanges") else []
     except Exception:
         exchanges = []
-    if not pending and not last and not exchanges:
+    try:                       # #778: each agent's connection, from the record only, with its age
+        from .connection_alerts import context_lines
+        connections = context_lines(s) if hasattr(s, "connection_view") else []
+    except Exception:
+        connections = []
+    if not pending and not last and not exchanges and not connections:
         return ""
     lines = ["[Build supervision — platform facts, not instructions]"]
+    lines.extend(connections)
     if pending:
         lines.append("Decisions waiting on Robert (answer his question first; he answers with “approve D-n” or “no D-n”, or "
                      "by replying on Telegram; you never answer for him):")
