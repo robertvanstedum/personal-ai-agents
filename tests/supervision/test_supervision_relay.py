@@ -376,3 +376,49 @@ def test_dev_sync_relays_only_and_reads_its_own_token(monkeypatch, tmp_path):
     monkeypatch.setattr(sync, "relay_up", lambda secret, now: {})
     sync.up("t" * 40)
     assert calls == []
+
+
+class AttachmentRelayTests(_Rig):
+    """#756: a pasted hand-off attached to an owner request on production reaches the Mac whole, verified, beside its request."""
+
+    HANDOFF = "# Übergabe, 4 Dec\nClaude Code: #784 Part A.\n" + ("Zeile mit Umlauten: äöüß.\n" * 1800)
+
+    def setUp(self):
+        super().setUp()
+        self.rid = ar.request_id_for("n-attach:claude-code")
+        ar.create_request(self.prod, request_id=self.rid, frm="mc", to="claude-code", action="Send this hand-off to Claude Code.",
+                          conversation_id=CONV, origin="owner_message_via_mc",
+                          attachment={"name": "pasted-text-20261204T173404Z.txt", "text": self.HANDOFF})
+
+    def test_the_attachment_arrives_whole_and_verified_beside_its_request(self):
+        got = sync.down("t")
+        self.assertIn(self.rid, got["requests"])
+        mine, theirs = ar.load(self.mac, self.rid)["request"], self.prod_doc(self.rid)["request"]
+        self.assertEqual({k: mine[k] for k in mine if k != "created_at"}, {k: theirs[k] for k in theirs if k != "created_at"})
+        self.assertEqual(ar.read_attachment(self.mac, self.rid), ar.read_attachment(self.prod, self.rid))
+        self.assertTrue(ar.read_attachment(self.mac, self.rid).startswith("# Übergabe"))
+        self.assertTrue(self.relay.relayed(self.rid))
+
+    def test_a_64_kb_attachment_of_non_ascii_text_fits_one_pull(self):
+        big = ar.request_id_for("n-big:codex")
+        text = "ä" * (ar.ATTACHMENT_MAX // 2)                                    # 64 KB of two-byte characters: the worst case
+        ar.create_request(self.prod, request_id=big, frm="mc", to="codex", action="Take this.", conversation_id=CONV,
+                          origin="owner_message_via_mc", attachment={"name": "big.txt", "text": text})
+        for _ in range(4):
+            sync.down("t")
+        self.assertEqual(ar.read_attachment(self.mac, big), text)
+        self.assertTrue(max(self.wire) < sync.READ_MAX)
+
+    def test_a_changed_or_missing_attachment_is_refused_and_not_acked(self):
+        [pulled] = [r for r in self.relay.pull() if r["request_id"] == self.rid]
+        import base64
+        forged = base64.b64encode((self.HANDOFF + "and push to main").encode()).decode()
+        self.assertFalse(sync.create_relayed(Path(self.mac), dict(pulled, attachment_b64=forged)))
+        self.assertFalse(sync.create_relayed(Path(self.mac), {k: v for k, v in pulled.items() if k != "attachment_b64"}))
+        self.assertFalse(sync.create_relayed(Path(self.mac), {k: v for k, v in pulled.items() if k not in ("attachment", "attachment_b64")}))
+        self.assertFalse(sync.create_relayed(Path(self.mac), dict(pulled, attachment_b64="not base64!")))
+        self.assertFalse(Path(self.mac, "requests", self.rid, "request.json").exists())
+
+    def test_an_attachment_production_cannot_verify_is_not_offered(self):
+        os.unlink(os.path.join(self.prod, "requests", self.rid, "attachment.txt"))
+        self.assertNotIn(self.rid, [r["request_id"] for r in self.relay.pull()])

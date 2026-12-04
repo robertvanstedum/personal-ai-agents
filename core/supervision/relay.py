@@ -11,6 +11,7 @@ supervision sync's worker token over outbound HTTPS from the Mac; nothing new is
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import json
 import os
@@ -106,10 +107,23 @@ class Relay:
             if doc and self._eligible(doc) and doc["closed"] is None and not self.relayed(rid):
                 out.append(doc)
         out.sort(key=lambda d: L._order(self.root, d))
-        return [{"request_id": d["request"]["request_id"], "to": d["request"]["to"], "action": d["request"]["action"],
-                 "conversation_id": d["request"]["conversation_id"], "created_at": d["request"]["created_at"],
-                 "content_sha256": d["request"]["content_sha256"],
-                 **({"envelope": d["request"]["envelope"]} if d["request"].get("envelope") else {})} for d in out[:MAX_PULL]]
+        pulled = []
+        for d in out:
+            r = d["request"]
+            item = {"request_id": r["request_id"], "to": r["to"], "action": r["action"], "conversation_id": r["conversation_id"],
+                    "created_at": r["created_at"], "content_sha256": r["content_sha256"], **({"envelope": r["envelope"]} if r.get("envelope") else {})}
+            if isinstance(r.get("attachment"), dict):
+                # #756: the attached text travels with its request, base64 so its size on the wire is fixed (at most ~87 KB: one always fits a pull).
+                # One that cannot be verified here is not sent at all: the Mac would refuse it, and an agent must never get a request without what it names.
+                text = L.read_attachment(self.root, r["request_id"])
+                if text is None:
+                    continue
+                item["attachment"] = r["attachment"]
+                item["attachment_b64"] = base64.b64encode(text.encode("utf-8")).decode("ascii")
+            pulled.append(item)
+            if len(pulled) >= MAX_PULL:
+                break
+        return pulled
 
     def ack(self, ids) -> list[str]:
         """Mark each eligible request relayed, once (temp file, then link: never half written, never replaced)."""

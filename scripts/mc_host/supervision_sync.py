@@ -16,6 +16,8 @@ own create is mirrored here, byte for byte); never prints the token.
 """
 from datetime import datetime, timezone
 import fcntl
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -47,6 +49,9 @@ RELAY_ACTORS = ("mc", "claude-code", "codex", "grok")
 TEXT_KINDS = ("progress", "result", "needs_you")
 TEXT_MAX = 16 * 1024
 ACTION_MAX = 4000
+ATTACHMENT_MAX = 64 * 1024    # #756: one attached text, as core/agent_requests/ledger.ATTACHMENT_MAX; kept in attachment.txt beside request.json
+ATTACHMENT_FILE = "attachment.txt"
+_ATTACH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()\-]{0,119}$")
 MAX_RELAY_EVENTS, MAX_PULL = 20, 20
 READ_MAX = 262144             # one answer read from production; its pull stays under core/supervision/relay.PULL_BYTES
 LISTENING_S = 120
@@ -239,6 +244,25 @@ def create_relayed(root, r):
                 or not isinstance(envelope.get("authorization"), dict) or envelope["authorization"].get("kind") != "standing_review"):
             return False
         body["envelope"] = envelope
+    data = None
+    meta = r.get("attachment")
+    if meta is not None:                                      # #756: the attached text, checked against its size and SHA-256 before anything is written
+        if (type(meta) is not dict or set(meta) != {"name", "bytes", "sha256"} or type(meta["name"]) is not str
+                or not _ATTACH_NAME.match(meta["name"]) or ".." in meta["name"] or type(meta["bytes"]) is not int
+                or not 0 < meta["bytes"] <= ATTACHMENT_MAX or type(meta["sha256"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", meta["sha256"])
+                or type(r.get("attachment_b64")) is not str):
+            return False
+        try:
+            data = base64.b64decode(r["attachment_b64"], validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        if len(data) != meta["bytes"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+            return False
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        body["attachment"] = meta
     if hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest() != digest:
         return False
     try:
@@ -249,6 +273,14 @@ def create_relayed(root, r):
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)
+    if data is not None:                                      # the text first: a request never names an attachment that is not there
+        apath = folder / ATTACHMENT_FILE
+        if not _write_new(apath, data):
+            try:
+                if apath.is_symlink() or apath.read_bytes() != data:
+                    return False
+            except OSError:
+                return False
     path = folder / "request.json"
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         try:
