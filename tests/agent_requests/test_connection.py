@@ -86,7 +86,7 @@ def deliveries(root, rid):
 def test_an_empty_queue_makes_no_delivery_and_no_model_call_but_marks_a_live_listener(root):
     p, m = Fake(), None
     m = mgr(root, p)
-    assert m.step() == {"state": "idle", "delivered": None, "held": {}, "attention": "", "gap_s": 0, "error": ""}
+    assert m.step() == {"state": "idle", "delivered": None, "held": {}, "attention": "", "gap_s": 0, "error": "", "health": "ok"}
     assert p.delivered == [] and p.probes == 1                                                        # one cheap probe, nothing else
     assert ar.armed_age(root, "claude-code") is not None                                              # a live session is "listening"
     m.close()

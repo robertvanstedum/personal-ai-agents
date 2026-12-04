@@ -27,6 +27,8 @@ APPROVAL_POLICIES = ("on-request", "untrusted")           # the installed protoc
 SANDBOXES = ("read-only", "workspace-write")           # "danger-full-access" is not offered
 _POLICY_TYPE = {"read-only": "readOnly", "workspace-write": "workspaceWrite"}
 _THREAD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{7,99}$")
+_SIGNED_OUT = re.compile(r"unauthori[sz]ed|\b401\b|not logged in|log ?in again|token (?:has )?expired|refresh token|auth(?:entication)? (?:failed|required)", re.I)
+SIGNIN_CHECK_TIMEOUT_S = 20
 
 
 class CodexAppServerProvider(Provider):
@@ -34,7 +36,8 @@ class CodexAppServerProvider(Provider):
     dedupes_by_correlation = False
 
     def __init__(self, *, codex_bin: str, cwd: str, ledger_root: str, thread_id: str | None = None, approval_policy: str = "on-request", sandbox: str = "workspace-write",
-                 writable_roots: list[str] | None = None, request_timeout: float = 30.0, popen=subprocess.Popen, binary_sha256: str | None = None):
+                 writable_roots: list[str] | None = None, request_timeout: float = 30.0, popen=subprocess.Popen, binary_sha256: str | None = None,
+                 run=subprocess.run):
         if not os.path.isabs(codex_bin) or not os.access(codex_bin, os.X_OK):
             raise ValueError("codex_bin must be an absolute path to an executable")
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
@@ -62,6 +65,7 @@ class CodexAppServerProvider(Provider):
         self._ready = False
         self._busy = False
         self._attention = ""
+        self._turns, self._last_turn, self._run = 0, None, run                 # every finished turn (never reset), the newest one's outcome, the sign-in check's runner
         self._next_id = 10
         self._waiting: dict[int, queue.Queue] = {}
         self._lock = threading.Lock()
@@ -228,8 +232,40 @@ class CodexAppServerProvider(Provider):
                     self._attention = "malformed_event:turn/completed"                   # the turn ended but the answer is unreadable: the owner is told
                     return
                 status = turn.get("status")
-                if turn.get("error") or (status and status != "completed"):
-                    self._attention = f"turn_failed:{str(status or 'error')[:40]}"
+                failed = bool(turn.get("error") or (status and status != "completed"))
+                if failed:
+                    err = turn.get("error")
+                    words = json.dumps(err) if err is not None else ""
+                    self._attention = ("signed_out:sign_in_refused" if _SIGNED_OUT.search(words)        # named with a fixed code; the error text is never copied
+                                       else f"turn_failed:{str(status or 'error')[:40]}")
+                self._turns += 1
+                self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
+
+    # ── health (#784) ──
+    def last_turn(self) -> dict | None:
+        with self._lock:
+            return None if self._last_turn is None else dict(self._last_turn)
+
+    def sign_in_check(self) -> tuple[bool, str] | None:
+        """``codex login status`` with the app-server's own environment. No model is called. None when it could not be run or its answer is not understood."""
+        env = self.child_env()
+        try:
+            self.launch_record(env)                                                     # the same launch contract as a start: a binary off its pin is never run, not even to check
+        except launch.LaunchRefused as exc:
+            return (False, "not_signed_in") if getattr(exc, "code", "") == "signin_missing" else None
+        except Exception:
+            return None
+        try:
+            out = self._run([self.codex_bin, "login", "status"], capture_output=True, text=True, timeout=SIGNIN_CHECK_TIMEOUT_S, env=env,
+                            cwd=self.cwd, stdin=subprocess.DEVNULL)
+        except Exception:
+            return None
+        words = f"{out.stdout or ''} {out.stderr or ''}"
+        if out.returncode == 0 and re.search(r"\blogged in\b", words, re.I) and not re.search(r"not logged in", words, re.I):
+            return True, ""
+        if re.search(r"not logged in", words, re.I):
+            return False, "not_signed_in"
+        return None                                                                     # any other failure is "could not check", never a guess that the sign-in is gone
 
     # ── Provider ──
     def probe(self) -> Probe:
