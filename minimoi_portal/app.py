@@ -852,7 +852,8 @@ def cos_task_proposal_decision(decision):
 @_require_owner
 def cos_root():
     user = _current_user()
-    return _proxy.proxy_to(_cfg.COS_BACKEND, "ui", "/app/cos", user=user, head_meta=_cos_page_meta())
+    return _proxy.proxy_to(_cfg.COS_BACKEND, "ui", "/app/cos", user=user, head_meta=_cos_page_meta(),
+                           head_tags=_push.head_tags())
 
 
 @app.route("/app/cos/<path:path>", methods=["GET", "POST"])
@@ -872,7 +873,8 @@ def cos_proxy(path):
         # Proxy forwarding strips every browser-supplied X-Minimoi-* and X-Portal-* value first.
         answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, verified_cos_voice_write=True)
         return _private(answer) if direct_voice else answer
-    answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, head_meta=_cos_page_meta())
+    answer = _proxy.proxy_to(_cfg.COS_BACKEND, path, "/app/cos", user=user, head_meta=_cos_page_meta(),
+                             head_tags=_push.head_tags())
     return _private(answer) if direct_voice else answer
 
 

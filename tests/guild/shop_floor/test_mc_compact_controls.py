@@ -56,7 +56,8 @@ def test_the_menu_is_the_shared_one_in_the_shared_order(turned, provider, monkey
 def test_menu_labels_are_short(turned, provider, monkeypatch):
     _on(monkeypatch)
     body = _composer(turned.owner()).select_one(".mc-options-body")
-    for state in body.select(".partner-menu-lock[hidden], .mc-walk-note[hidden]"):   # state lines, shown only when true
+    # State lines, shown only when true; the phone notifications row (#787) likewise, only while push is on.
+    for state in body.select(".partner-menu-lock[hidden], .mc-walk-note[hidden], .partner-menu-push[hidden]"):
         state.decompose()
     words = body.get_text(" ", strip=True)
     for long in ("Show live transcript", "Download saved voice transcript", "Voice provider "):

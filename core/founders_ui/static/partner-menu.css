@@ -12,3 +12,9 @@
   .partner-menu :is(button, select, label) { min-height: var(--gu-target-phone, 44px); }
 }
 .mc-walk-note[hidden] { display: none !important; }
+/* Phone notifications (#787): one quiet row, the device's state and at most two small buttons. */
+.partner-menu-push { flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--gu-line, rgba(0, 0, 0, 0.08)); }
+.partner-menu .partner-menu-push-state, .partner-menu .partner-menu-push-note { display: block; color: var(--gu-muted, #6b6b6b); }
+.partner-menu-push-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.partner-menu-push-actions button { font: inherit; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--gu-line, rgba(0, 0, 0, 0.18)); background: transparent; color: inherit; cursor: pointer; }
+.partner-menu-push-actions button:disabled { opacity: 0.6; cursor: default; }

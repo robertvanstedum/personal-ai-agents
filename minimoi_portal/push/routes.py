@@ -3,7 +3,8 @@
 Public, no sign-in (a redirect makes the browser refuse a service worker; neither file holds anything secret):
 
 * ``GET /sw.js``                 the service worker, push only, scope ``/``;
-* ``GET /manifest.webmanifest``  the web app manifest (``display: standalone``).
+* ``GET /manifest.webmanifest``  the web app manifest (``display: standalone``);
+* ``GET /push/icons/<name>.png``  the Home Screen icons the manifest and the pages' head tags name (four fixed files).
 
 The owner only (JSON 401/403 otherwise, as the Shop floor API answers); every POST carries the portal's CSRF token
 (``X-CSRF-Token``, the Shop floor's or Confer's, whichever page sends it), JSON, same origin:
@@ -29,8 +30,13 @@ STATIC = Path(__file__).resolve().parent / "static"
 BODY_MAX = 4096
 
 
+ICONS = ("icon-192.png", "icon-512.png", "apple-touch-icon.png", "badge-96.png")
+
+
 def _files():
-    return {"sw": (STATIC / "sw.js").read_bytes(), "manifest": (STATIC / "manifest.webmanifest").read_bytes()}
+    files = {"sw": (STATIC / "sw.js").read_bytes(), "manifest": (STATIC / "manifest.webmanifest").read_bytes()}
+    files.update({name: (STATIC / "icons" / name).read_bytes() for name in ICONS})
+    return files
 
 
 def attach(app, service, *, require_owner, current_user, base_url, csrf_keys):
@@ -58,6 +64,14 @@ def attach(app, service, *, require_owner, current_user, base_url, csrf_keys):
 
     def manifest():
         return public_file(files["manifest"], "application/manifest+json")
+
+    def icon(name):
+        if name not in ICONS:
+            from flask import abort
+            abort(404)
+        response = public_file(files[name], "image/png")
+        response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
 
     def answer(payload, status=200):
         response = jsonify(payload)
@@ -142,6 +156,7 @@ def attach(app, service, *, require_owner, current_user, base_url, csrf_keys):
 
     app.add_url_rule("/sw.js", "push_service_worker", service_worker, methods=["GET"])
     app.add_url_rule("/manifest.webmanifest", "push_manifest", manifest, methods=["GET"])
+    app.add_url_rule("/push/icons/<name>", "push_icon", icon, methods=["GET"])
     for rule, endpoint, view, methods in (
             ("/push/v1/key", "push_key", key, ["GET"]),
             ("/push/v1/subscribe", "push_subscribe", subscribe, ["POST"]),

@@ -1069,6 +1069,23 @@ if (menu) {
   menu.load();
 }
 </script>
+<script type="module">
+// Phone notifications (#787), Master Craftsman's twin: the same shared module, the ⋯ menu's control, a re-sync of this
+// device on every open, and the 30 s report while Confer shows this chat (no push for a chat being read). The portal
+// adds <meta name="minimoi-push"> only while push is on; without it nothing loads.
+if (document.querySelector('meta[name="minimoi-push"]')) {
+  const { initPhonePush } = await import('/founders-ui/phone-push.js?v={{ founders_ui_version }}');
+  const push = initPhonePush({partner: 'cos', root: document.querySelector('[data-push-control]'),
+    csrfToken: () => document.querySelector('meta[name="minimoi-csrf-token"]')?.content || '',
+    conversationId: () => window.cosHistory?.conversationId || null,
+    chatOpen: () => Boolean(document.getElementById('tab-confer')?.classList.contains('active')),
+    frame: window.top !== window});
+  if (push) {
+    for (const e of ['cos:conversation-selected', 'cos:history-ready']) document.addEventListener(e, () => push.seen.tick());
+    for (const tab of document.querySelectorAll('.tab-btn')) tab.addEventListener('click', () => setTimeout(push.seen.tick, 0));
+  }
+}
+</script>
 <script src="/static/calm-confer.js?v={{ founders_ui_version }}"></script>
 <script type="module" src="/static/cos-in-flight.js?v={{ founders_ui_version }}"></script>
 <script type="module" src="/static/cos-work-cards.js?v={{ founders_ui_version }}"></script>

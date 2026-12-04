@@ -22,6 +22,21 @@ _THREAD = None
 _STOP = threading.Event()
 GUILD_FLOOR_PAGE = "/guild-next/guild/build"
 COS_PAGE = "/app/cos/"
+THEME_COLOR = "#0b2c24"
+# The head tags that make a page installable as the Home Screen app (Safari: Share, Add to Home Screen) and tell the
+# shared page script (core/founders_ui/static/phone-push.js) that push is on. The Guild pages render them through the
+# ``push_head`` template global; Chief of Staff's page gets them from the portal's proxy, after its URL rewrite, so
+# they stay at the site root. None while push is off.
+HEAD_TAGS = (
+    ("link", {"rel": "manifest", "href": "/manifest.webmanifest"}),
+    ("meta", {"name": "apple-mobile-web-app-capable", "content": "yes"}),
+    ("meta", {"name": "mobile-web-app-capable", "content": "yes"}),
+    ("meta", {"name": "apple-mobile-web-app-title", "content": "mini-moi"}),
+    ("meta", {"name": "apple-mobile-web-app-status-bar-style", "content": "default"}),
+    ("meta", {"name": "theme-color", "content": THEME_COLOR}),
+    ("link", {"rel": "apple-touch-icon", "href": "/push/icons/apple-touch-icon.png"}),
+    ("meta", {"name": "minimoi-push", "content": "on"}),
+)
 
 
 def navigate_for(base_url: str):
@@ -41,6 +56,7 @@ def navigate_for(base_url: str):
 def install(app, environ, *, base_url, require_owner, current_user, csrf_keys, floor_getter=None):
     """Build the service and register its routes; None when off."""
     global _SERVICE, _WATCHER
+    app.jinja_env.globals["push_head"] = head_html
     settings = Settings.from_environ(environ, base_url=base_url)
     if not settings.enabled:
         _SERVICE = _WATCHER = None
@@ -67,6 +83,17 @@ def _guild_floor(app):
 
 def current():
     return _SERVICE
+
+
+def head_tags():
+    """[(tag, attributes)] for a page's <head> while push is on; [] while it is off."""
+    return [(tag, dict(attrs)) for tag, attrs in HEAD_TAGS] if _SERVICE is not None else []
+
+
+def head_html():
+    from markupsafe import Markup, escape
+    return Markup("\n  ".join(
+        f"<{tag} " + " ".join(f'{k}="{escape(v)}"' for k, v in attrs.items()) + ">" for tag, attrs in head_tags()))
 
 
 def tick():
