@@ -92,14 +92,21 @@ def propose(text, earlier=()) -> list[dict] | None:
     if not cards:
         return cards
     from .agent_ask import handed_on
-    out, seen = [], set()
+    out, by_agent = [], {}
     for card in cards:
         routed = handed_on(card["text"], card["to"])
         if routed:
-            card = {"to": routed[0], "text": routed[1].rstrip(".!?") or routed[1], "routed_from": card["to"]}
-        if card["to"] not in seen:
-            seen.add(card["to"])
+            card = {"to": routed[0], "text": routed[1].rstrip(".!?,;: ") or routed[1], "routed_from": card["to"]}
+        first = by_agent.get(card["to"])
+        if first is None:
+            by_agent[card["to"]] = card
             out.append(card)
+        elif card["text"] != first["text"]:               # two cards now for one agent: one card, both requests in it,
+            more = card["text"][:1].upper() + card["text"][1:]                 # so nothing is dropped unseen
+            first["text"] = f'{first["text"].rstrip(".!?,;: ")}. {more}'
+            first.setdefault("routed_from", card.get("routed_from"))
+            if first["routed_from"] is None:
+                first.pop("routed_from")
     return out
 
 

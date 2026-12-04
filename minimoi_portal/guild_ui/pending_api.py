@@ -74,23 +74,15 @@ def list_pending(cid):
     store = _store()
     if store is None:
         return _json({"items": [], "count": 0, "available": False})
-    from core.pending_actions.hands import DESKTOP, MANAGED, present_pending, show_held
+    from core.pending_actions.hands import present_pending
+    from core.supervision.managed import name_the_helper
+    from .agent_ask import managed_claude_code
     svc = _asks()
     root = getattr(svc, "root", None) if svc is not None else None
     rows = store.pending(cid)
-    items = present_pending(rows, root)
     # #780: in the portal the Mac's lease is not visible, so present_pending names the desktop session; #778's mirror
-    # says when the managed helper holds Claude Code, and the row then says what it cannot do.
-    if any(item.get("receiver") == DESKTOP for item in items):
-        from .agent_ask import managed_claude_code
-        if managed_claude_code(root):
-            texts = {row.get("id"): row.get("text") or "" for row in rows}
-            for item in items:
-                if item.get("receiver") == DESKTOP:
-                    item["receiver"] = MANAGED
-                    held = show_held(texts.get(item.get("id"), ""), MANAGED)
-                    if held:
-                        item["held"] = held
+    # says when the managed helper holds Claude Code, and the row then says what it cannot do. Chief of Staff's twin.
+    items = name_the_helper(present_pending(rows, root), rows, lambda: managed_claude_code(root))
     return _json({"items": items, "count": len(items), "available": True})
 
 

@@ -80,24 +80,32 @@ def _files_mode(line: str):
 # Owner decision, 4 Dec (Master Craftsman note n-20261204T161430Z-8d4f6c): "Master Craftsman routes requests between agents.
 # Agents do not pass requests to each other."
 _AGENT_WORDS = (("claude-code", r"claude[\s-]+code"), ("codex", r"codex"), ("grok", r"grok"))
+# An agent named in the possessive ("Get Codex's notes", "Ask Codex's opinion") is only mentioned, never handed on to.
+_NOT_POSSESSIVE = r"(?![\'\u2019]s\b)"
 _HAND_ON = re.compile(
     r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
     r"(?P<verb>call|ask|tell|message|ping|contact|reach(?:\s+out\s+to)?|loop\s+in|get|have|check\s+with)\s+"
-    r"(?P<agent>claude[\s-]+code|codex|grok)\b[\s,:;\u2013\u2014-]*"
-    r"(?:(?:and|then)\s+)?(?:(?:ask|tell)\s+(?:him|her|them|it)\s+|ask\s+|tell\s+)?(?:to\s+)?",
+    r"(?P<agent>claude[\s-]+code|codex|grok)\b" + _NOT_POSSESSIVE +
+    r"(?P<gap>[\s,:;\u2013\u2014-]*(?:(?:and|then)\s+)?(?:(?:ask|tell)\s+(?:him|her|them|it)\s+|ask\s+|tell\s+)?"
+    r"(?:to\s+)?)",
     re.IGNORECASE)
 # The owner's own address to the recipient, alone: "Ask Claude Code to …", "Tell Claude Code: …".
 _ADDRESS = re.compile(
     r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:ask|tell|message|have|get|call|ping)\s+"
-    r"(?P<agent>claude[\s-]+code|codex|grok)\b[\s,:;\u2013\u2014-]*(?:to\s+)?",
+    r"(?P<agent>claude[\s-]+code|codex|grok)\b" + _NOT_POSSESSIVE + r"[\s,:;\u2013\u2014-]*(?:to\s+)?",
     re.IGNORECASE)
 _QUESTION = re.compile(r"^(?:about|whether|if|what|why|how|when|where|who|which)\b", re.IGNORECASE)
+# A later step for the recipient itself ("Ask Grok, then fix the test", "Get Codex to agree, then merge"): the request
+# is the recipient's own work in order, so it stays with the recipient whole.
+_LATER = re.compile(r"\bthen\b|\bafter\s+(?:that|this)\b|\bafterwards\b", re.IGNORECASE)
+_HE = re.compile(r"^(?:it|he|she)\b\s*", re.IGNORECASE)
 
 
 def handed_on(action: str, to: str):
     """(agent, words) when a request to ``to`` only asks it to reach another agent ("Call Codex and ask about the
     voicemail."): Master Craftsman sends those words to that agent himself. None when the request is for ``to`` itself,
-    or only mentions another agent ("Check what Codex wrote")."""
+    only mentions another agent ("Check what Codex wrote", "Get Codex's notes"), or goes on to a later step of its own
+    ("Ask Grok, then fix the test")."""
     words = action or ""
     own = _ADDRESS.match(words)
     if own and _agent_of(own["agent"]) == to:              # the owner's own note: "Ask Claude Code to call Codex …"
@@ -109,10 +117,17 @@ def handed_on(action: str, to: str):
     if agent == to:
         return None
     rest = words[found.end():].strip()
-    if not rest:
+    gap = found["gap"].lower()
+    if not rest or _LATER.search(rest):
         return None
+    if re.search(r"\b(?:and|then)\b", gap) and not re.search(r"\b(?:ask|tell)\b", gap):
+        return None                                        # "Ping Grok and fix the test": two steps, not a hand-on
     if _QUESTION.match(rest):
         return agent, "The owner asks " + rest
+    says = ("tell" in gap or found["verb"].lower() in ("tell", "message")) and not re.search(r"(?::|\bto)\s*$", gap)
+    if says:                                               # "Tell Grok it was wrong about the gate": the owner's words
+        he = _HE.match(rest)                               # about the agent, named, so they can't be misread
+        return agent, "The owner says " + (f"{NAMES[agent]} {rest[he.end():]}" if he else rest)
     return agent, rest[0].upper() + rest[1:]
 
 
@@ -121,20 +136,11 @@ def _agent_of(named: str) -> str:
 
 
 def managed_claude_code(root) -> bool:
-    """True when the managed helper holds Claude Code: its lease seen here (the Mac), or #778's connection mirror in the
-    portal (the lease lives on the Mac, so the portal never sees it: #780's cause). A mirror that can't be read counts as
-    not managed, as before."""
-    from core.pending_actions.hands import managed_helper
-    if managed_helper(root):
-        return True
-    try:
-        from . import supervision
-        if not supervision.enabled(os.environ):
-            return False
-        return "claude-code" in (supervision.store().connection_view().get("agents") or {})
-    except Exception:
-        logging.getLogger("guild_ui.agent_ask").warning("the connection mirror could not be read for #780", exc_info=True)
-        return False
+    """True when the managed helper holds Claude Code: its lease seen here (the Mac), or #778's connection mirror (the
+    lease lives on the Mac, so the portal never sees it: #780's cause). One check for both partners:
+    core/supervision/managed.py, which says how long a row counts and how to clear a retired manager."""
+    from core.supervision.managed import managed_claude_code as managed
+    return managed(root)
 
 
 def held_for_hands(action: str, to: str, managed) -> str | None:

@@ -27,7 +27,9 @@ HOST = "The managed Claude Code can only read files, and this needs a host."
     ("Call Codex and ask about the voicemail.", "claude-code", ("codex", "The owner asks about the voicemail.")),
     ("Ask Claude Code to call Codex and ask about the voicemail.", "claude-code", ("codex", "The owner asks about the voicemail.")),
     ("Tell Claude Code: ask Grok to check the gate.", "claude-code", ("grok", "Check the gate.")),
-    ("Tell Claude Code to tell Codex the build is ready.", "claude-code", ("codex", "The build is ready.")),
+    ("Tell Claude Code to tell Codex the build is ready.", "claude-code", ("codex", "The owner says the build is ready.")),
+    ("Tell Grok it was wrong about the gate", "claude-code", ("grok", "The owner says Grok was wrong about the gate")),
+    ("Call Codex, then ask him about the voicemail", "claude-code", ("codex", "The owner asks about the voicemail")),
     ("Please loop in Claude Code: check the reader", "codex", ("claude-code", "Check the reader")),
     ("Have Claude Code look at the logs", "codex", ("claude-code", "Look at the logs")),
 ])
@@ -42,26 +44,27 @@ def test_a_hand_on_is_master_craftsmans_own_request_to_that_agent(action, to, wa
     ("Ask Codex to review the reader", "codex"),                # addressed to the recipient itself
     ("call codex", "claude-code"),                             # nothing to pass on
     ("Check the voice menu on Dev.", "claude-code"),
+    ("Get Codex's notes and summarize them", "claude-code"),  # possessives only mention the agent (review of 7af24bc8)
+    ("Have Grok's review checked against the spec", "claude-code"),
+    ("Ask Codex\u2019s opinion on the gate", "claude-code"),
+    ("Please ask Grok, then fix the test", "claude-code"),     # a later step of the recipient's own stays with it
+    ("Get Codex to agree, then merge", "claude-code"),
+    ("Ping Grok and fix the test", "claude-code"),
 ])
 def test_a_request_for_the_recipient_itself_stays_with_it(action, to):
     assert handed_on(action, to) is None
 
 
 # ---- knowing that the managed helper holds Claude Code, from the portal ---------------------------------------------------
-class _Mirror:
-    def __init__(self, agents=None, fail=False):
-        self.agents, self.fail = agents or {}, fail
-
-    def connection_view(self):
-        if self.fail:
-            raise RuntimeError("database away")
-        return {"agents": self.agents, "alerts": {}}
-
-
 def _mirror(monkeypatch, agents=None, *, enabled=True, fail=False):
-    from minimoi_portal.guild_ui import supervision
-    monkeypatch.setattr(supervision, "enabled", lambda environ: enabled)
-    monkeypatch.setattr(supervision, "store", lambda: _Mirror(agents, fail))
+    """The connection mirror as core/supervision/managed.py reads it, for both partners. ``enabled`` False: no database."""
+    from core.supervision import managed
+
+    def view(environ):
+        if fail:
+            raise RuntimeError("database away")
+        return {"agents": agents or {}, "alerts": {}} if enabled else None
+    monkeypatch.setattr(managed, "_view", view)
 
 
 def test_the_connection_mirror_says_the_managed_helper_holds_claude_code(tmp_path, monkeypatch):
@@ -73,6 +76,16 @@ def test_the_connection_mirror_says_the_managed_helper_holds_claude_code(tmp_pat
                                                     (None, True, True)])
 def test_no_claude_code_row_no_mirror_or_an_unreadable_one_is_not_managed(tmp_path, monkeypatch, agents, enabled, fail):
     _mirror(monkeypatch, agents, enabled=enabled, fail=fail)
+    assert managed_claude_code(str(tmp_path)) is False
+
+
+def test_a_row_older_than_a_week_no_longer_holds_host_tasks(tmp_path, monkeypatch):
+    """Review of 7af24bc8: rows are only upserted, so a retired manager's row would hold host tasks for ever."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc)
+    _mirror(monkeypatch, {"claude-code": {"received_at": now - timedelta(days=6), "now": now}})
+    assert managed_claude_code(str(tmp_path)) is True                  # the Mac asleep or travelling: still managed
+    _mirror(monkeypatch, {"claude-code": {"received_at": now - timedelta(days=8), "now": now}})
     assert managed_claude_code(str(tmp_path)) is False
 
 
@@ -190,6 +203,12 @@ def test_a_rerouted_card_names_both_agents_and_yes_sends_it_to_codex(say):
 
 
 # ---- the saved-for-approval path uses the same knowledge ---------------------------------------------------------------------
+def test_two_cards_rerouted_to_one_agent_are_one_card_with_both_requests():
+    """Review of 7af24bc8: the second card was dropped without a word."""
+    assert propose("Say to Claude Code ask Grok to check the gate and to Codex ask Grok to look at the logs") == [
+        {"to": "grok", "text": "Check the gate. Look at the logs", "routed_from": "claude-code"}]
+
+
 def test_saved_rows_name_the_managed_helper_and_its_limit_from_the_mirror(tmp_path, monkeypatch):
     _mirror(monkeypatch, {"claude-code": {}})
     from core.pending_actions.hands import DESKTOP, MANAGED, hands_line
@@ -219,3 +238,42 @@ def test_the_approval_door_refuses_a_host_task_when_only_the_mirror_knows(tmp_pa
     refused = platform_sender()({"id": "a1", "kind": "send", "addressee": "Claude Code", "text": "Check the voice on Dev.",
                                  "conversation": "c"})
     assert refused == {"refused": True, "spoken": hands_line("a host")} and asked == []
+
+
+# ---- Chief of Staff, the twin: her saved rows and her door use the same check -------------------------------------------------
+def _cos(monkeypatch, tmp_path):
+    from domains.cos import pending_routes
+
+    class _Store:
+        def pending(self, cid):
+            return [{"id": "a1", "kind": "send", "addressee": "Claude Code", "text": "Check the voice on Dev.",
+                     "conversation": cid, "state": "pending", "created": "2026-12-04T20:00:00Z"}]
+    monkeypatch.setattr(pending_routes, "cos_store", lambda: _Store())
+    app = Flask(__name__)
+    pending_routes.register(app)
+    return app.test_client(), pending_routes
+
+
+def test_chief_of_staffs_saved_rows_name_the_managed_helper_from_the_mirror(tmp_path, monkeypatch):
+    from core.pending_actions.hands import MANAGED, hands_line
+    _mirror(monkeypatch, {"claude-code": {}})
+    client, _ = _cos(monkeypatch, tmp_path)
+    [item] = client.get("/ui/pending?conversation_id=c-1").get_json()["items"]
+    assert item["receiver"] == MANAGED and item["held"] == hands_line("a host")
+
+
+def test_chief_of_staffs_rows_name_no_receiver_without_the_managed_helper(tmp_path, monkeypatch):
+    """She has no ledger, so without the mirror her row names neither Claude Code, as before."""
+    _mirror(monkeypatch, {"codex": {}})
+    client, _ = _cos(monkeypatch, tmp_path)
+    [item] = client.get("/ui/pending?conversation_id=c-1").get_json()["items"]
+    assert "receiver" not in item and "held" not in item
+
+
+def test_chief_of_staffs_door_refuses_a_host_task_when_only_the_mirror_knows(tmp_path, monkeypatch):
+    from core.pending_actions.hands import hands_line
+    _mirror(monkeypatch, {"claude-code": {}})
+    _, pending_routes = _cos(monkeypatch, tmp_path)
+    refused = pending_routes.platform_hold()({"id": "a1", "kind": "send", "addressee": "Claude Code",
+                                              "text": "Check the voice on Dev.", "conversation": "c"})
+    assert refused == {"refused": True, "spoken": hands_line("a host")}

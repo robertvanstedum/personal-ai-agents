@@ -28,11 +28,12 @@ def platform_hold():
     """She does not deliver a platform message.
 
     The same guard as Master Craftsman's door refuses a task the managed helper
-    cannot do, when this process can see that lease. It cannot, so nothing is
-    marked sent.
+    cannot do. The lease is on the Mac, so she knows it from #778's connection
+    mirror, as he does (#780, twins). Nothing is marked sent either way.
     """
-    from core.pending_actions.hands import guarded, managed_helper
-    return lambda row: guarded(row, ask=None, managed=managed_helper(ledger_root()))
+    from core.pending_actions.hands import guarded
+    from core.supervision.managed import managed_claude_code
+    return lambda row: guarded(row, ask=None, managed=managed_claude_code(ledger_root()))
 
 
 def all_pending_view(store):
@@ -67,7 +68,10 @@ def register(app) -> None:
         if store is None or not cid:
             return _json({"items": [], "count": 0, "available": False})
         from core.pending_actions.hands import present_pending
-        items = present_pending(store.pending(cid), ledger_root())
+        from core.supervision.managed import managed_claude_code, name_the_helper
+        rows = store.pending(cid)
+        # #780: the same naming as Master Craftsman's saved rows, from the connection mirror (twins).
+        items = name_the_helper(present_pending(rows, ledger_root()), rows, lambda: managed_claude_code(ledger_root()))
         return _json({"items": items, "count": len(items), "available": True})
 
     @app.route("/ui/pending/<action_id>", methods=["GET"])
