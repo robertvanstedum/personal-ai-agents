@@ -37,6 +37,9 @@ ACCOUNT = os.environ.get("MINIMOI_SUPERVISION_KEYCHAIN_ACCOUNT", "sync_token")  
 # Dev's sync (install_supervision_sync_dev.sh) relays only Robert's requests and their replies: stop lines, decision asks
 # and the agents' other exchanges stay with production.
 RELAY_ONLY = os.environ.get("MINIMOI_SUPERVISION_RELAY_ONLY") == "1"
+# #778 on staging: a relay-only sync may still carry the connection managers' alerts and health up and Master
+# Craftsman's acknowledgements down, so the first-line path can be tried before production (the owner, 4 Dec).
+CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
@@ -468,8 +471,8 @@ def connection_alerts(agent, sent, now):
 def connection_up(secret, now):
     """Each connected agent's new alerts and its current health, up to production: its own call, its own sent keys
     (connection-sent.json, marked only for the alerts the answer took), packed under RELAY_BYTES. Production's sync
-    only: dev's relays requests alone (RELAY_ONLY), and has no supervisor to tell the owner."""
-    if RELAY_ONLY:
+    only, unless a relay-only (staging) sync is given MINIMOI_SUPERVISION_CONNECTIONS=1."""
+    if not CONNECTIONS:
         return {}
     sent = _keys("connection-sent.json")
     alerts, status = [], {}
@@ -585,7 +588,7 @@ def down(secret):
     _remember("relay-pending.json", _keys("relay-pending.json"), set(made), keep=2000)
     to_ack = (made + sorted(pending - set(made)))[:MAX_PULL]
     # #778: Master Craftsman's acknowledgements, into alerts-ack.jsonl before production hears they arrived.
-    conn = [] if RELAY_ONLY else connection_acks(got.get("connection_acks"))
+    conn = connection_acks(got.get("connection_acks")) if CONNECTIONS else []
     if acked["decisions"] or acked["nudges"] or to_ack or conn:
         answer = call({"phase": "ack", **acked, **({"requests": to_ack} if to_ack else {}),
                        **({"connection_acks": [dict(zip(("agent", "alert_id"), k.split(":"))) for k in conn]} if conn else {})},

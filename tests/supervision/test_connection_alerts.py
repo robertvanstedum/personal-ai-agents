@@ -161,6 +161,7 @@ def test_nothing_to_say_makes_no_call_and_a_failing_leg_never_stops_the_others(m
 
 def test_relay_only_sends_no_alerts_and_applies_no_acks(mac, monkeypatch):
     monkeypatch.setattr(sync, "RELAY_ONLY", True)
+    monkeypatch.setattr(sync, "CONNECTIONS", False)
     write_alerts(mac, "claude-code", alert())
     (mac / "connection" / "claude-code" / "status.json").write_text(json.dumps(health()))
     calls = []
@@ -450,3 +451,30 @@ def test_migration_004_only_adds_and_bounds_its_lock_wait():
     assert re.findall(r"\bDROP\s+\w+", body) == ["DROP CONSTRAINT"]                     # only the narrower channel check
     assert body.count("CREATE TABLE IF NOT EXISTS") == body.count("CREATE TABLE") == 2
     assert body.count("CREATE INDEX IF NOT EXISTS") == body.count("CREATE INDEX") == 3
+
+
+def test_relay_only_with_connections_switch_carries_alerts_and_acks(mac, monkeypatch):
+    """Staging (#778, 4 Dec): relay-only, but MINIMOI_SUPERVISION_CONNECTIONS=1 carries alerts up and acks down, while
+    stops, asks and exchanges still stay with production."""
+    monkeypatch.setattr(sync, "RELAY_ONLY", True)
+    monkeypatch.setattr(sync, "CONNECTIONS", True)
+    write_alerts(mac, "claude-code", alert())
+    (mac / "connection" / "claude-code" / "status.json").write_text(json.dumps(health()))
+    calls = []
+
+    def call(body, secret):
+        calls.append(body)
+        if body["phase"] == "report":
+            return {"connection_alerts": ["claude-code:a1b2c3d4e5f6:failing"]}
+        if body["phase"] == "pull":
+            return {"decisions": [], "nudges": [], "connection_acks": [{"agent": "claude-code", "alert_id": "a1b2c3d4e5f6"}]}
+        return {}
+    monkeypatch.setattr(sync, "call", call)
+    monkeypatch.setattr(sync, "relay_up", lambda secret, now: {})
+    sync.up("t", AT)
+    sync.down("t")
+    reports = [c for c in calls if c["phase"] == "report"]
+    assert len(reports) == 1 and set(reports[0]) == {"phase", "connection_alerts", "connection_status"}
+    assert [a["alert_id"] for a in reports[0]["connection_alerts"]] == ["a1b2c3d4e5f6"]
+    assert [c["phase"] for c in calls] == ["report", "pull", "ack"]
+    assert (mac / "connection" / "claude-code" / "alerts-ack.jsonl").exists()
