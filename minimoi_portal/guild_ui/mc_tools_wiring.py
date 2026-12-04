@@ -906,6 +906,10 @@ def attach(app, blueprint_name, services):
     attach_cos_delivery(listener, app, app.extensions[blueprint_name], services, environ, cfg)   # off unless MINIMOI_COS_TO_MC is on
     from .cos_room_approvals import attach as attach_cos_room_approvals
     attach_cos_room_approvals(listener, environ)          # off unless MINIMOI_COS_ROOM_APPROVALS is on
+    from .owner_waiting import attach as attach_owner_waiting      # #788: CoS reads the same waiting view; off unless MINIMOI_OWNER_WAITING
+    attach_owner_waiting(listener, environ, prefix=app.extensions[blueprint_name].get("url_prefix", ""),
+                         ledger_root=(os.path.join(services.store.folder, "agent_requests")
+                                      if getattr(services.store, "folder", None) else None))
     thread = serve(listener, host=host, port=cfg["port"])
     app.extensions["mc_tools_listener"] = thread
     _log.info("mc tools: listener on %s:%s (agents %s)", host, cfg["port"], ",".join(cfg["agents"]))

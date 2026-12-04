@@ -669,7 +669,7 @@ def _build_system_prompt(memory: str | None = None) -> str:
     build_state = _read_build_state()
     date_str = datetime.now().strftime("%A, %B %d, %Y %H:%M")
 
-    return _SYSTEM_PROMPT.format(
+    prompt = _SYSTEM_PROMPT.format(
         cos_soul=cos_soul,
         cos_context=cos_context,
         cos_memory=cos_memory,
@@ -677,6 +677,10 @@ def _build_system_prompt(memory: str | None = None) -> str:
         build_state=build_state,
         date_str=date_str,
     )
+    # #788: the one view of everything waiting on Robert, the same one Master Craftsman answers from. Off: "".
+    from domains.cos.owner_waiting_client import block as _waiting_block
+    waiting = _waiting_block()
+    return prompt + ("\n\n" + waiting if waiting else "")
 
 
 def _build_cos_voice_instructions(_user_id: str) -> str:

@@ -35,7 +35,31 @@ def platform_hold():
     return lambda row: guarded(row, ask=None, managed=managed_helper(ledger_root()))
 
 
+def all_pending_view(store):
+    """Every action of hers waiting for the owner, across all her conversations (#788): what the one waiting view
+    needs, read-only. Raises core.owner_waiting.Unreadable when a file cannot be read: never a silent "nothing"."""
+    from core import owner_waiting as ow
+    rows = ow.saved_for_approval(store.root, source="cos_saved", partner="Chief of Staff", where=lambda c: c)
+    return [{"id": r["ref"], "conversation": r["where"], "title": r["words"][:120], "created": r["since"],
+             "label": r["kind"].split(": ", 1)[-1]} for r in rows]
+
+
 def register(app) -> None:
+    @app.route("/ui/pending-all", methods=["GET"])
+    def ui_pending_all():
+        """Read-only, for the portal's waiting view. The owner's forwarded tier, as every other read here."""
+        if request.headers.get("X-Minimoi-User-Tier") != "owner":
+            return _json({"error": "not_allowed"}, 403)
+        store = cos_store()
+        if store is None:
+            return _json({"items": [], "available": False})
+        from core import owner_waiting as ow
+        try:
+            items = all_pending_view(store)
+        except ow.Unreadable as exc:
+            return _json({"error": "unreadable", "reason": str(exc)}, 503)
+        return _json({"items": items, "available": True})
+
     @app.route("/ui/pending", methods=["GET"])
     def ui_pending_list():
         store = cos_store()

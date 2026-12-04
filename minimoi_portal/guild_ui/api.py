@@ -3076,6 +3076,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(block)
     except Exception:
         pass
+    # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
+    try:
+        from . import owner_waiting
+        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""))
+        if waiting_view:
+            extra.append(waiting_view)
+    except Exception:
+        pass
     if notice_plan is not None and notice_plan.offers:
         extra.append(notice_plan.instruction())
     from . import feature_environ as _fe

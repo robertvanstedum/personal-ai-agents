@@ -430,7 +430,8 @@ class _MasterCraftsman(DirectVoiceAdapter):
         return status_digest.safe(lambda: status_digest.compose([
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
             ("Deploys", release_context.summary),
-            ("Waiting on Robert", lambda: action_waiting.voice_summary(who))]))
+            # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
+            ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who))]))
 
     def forget(self, sids):
         """Sessions that ended long ago (the core prunes them): their tags and first consult words go too."""
@@ -711,3 +712,9 @@ def install(app, mount, *, environ, budget=None, clock=time.time, summary_http=N
     config["mc_direct_voice_known"] = sessions.known    # server-side only: sessions this process issued
     config["mc_direct_voice_running"] = sessions.running   # server-side only: owner turns whose consult runs here
     return True
+
+
+def _owner_waiting_summary(who, env):
+    """#788: the one waiting view in a line; "" when off or for anyone but the owner."""
+    from . import cfg, owner_waiting
+    return owner_waiting.voice_summary(who, env, prefix=cfg().get("url_prefix", ""))
