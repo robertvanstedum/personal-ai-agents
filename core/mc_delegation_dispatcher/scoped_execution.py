@@ -214,16 +214,20 @@ class JournalDispatcherScope:
             WHERE principal=%s AND environment=%s AND card_id=%s AND kind='admit_bundle' AND applied""",
             (store.principal,store.environment,card))
         rows=cur.fetchall();need(len(rows)==1,'dispatcher_task_unmapped')
-        from .question_parking import fact
-        q=fact(item)
+        from .question_parking import live,effective_card_fence
+        # The card's fence, raised by each owner-question round consumed on it.
+        fence=effective_card_fence(cur,store.principal,store.environment,card,rows[0]['fence'])
+        q=live(item)
         binding=None
         if q is not None:
             binding=self.check_question_continuation(cur,store,item,runner_id)
             task,ancestors=self.question_task(binding)
-            need(rows[0]['fence']==q['source_task_fence'],'dispatcher_task_fenced')
+            need(fence==q['source_task_fence'],'dispatcher_task_fenced')
         else:
+            # No question, or a consumed one: the resume barrier is cleared and
+            # the item is ordinary work under the card's current fence.
             task,ancestors=self.task(rows[0]['task_id'])
-            need(task['fence_generation']==rows[0]['fence'],'dispatcher_task_fenced')
+            need(task['fence_generation']==fence,'dispatcher_task_fenced')
         # Actual exact current task/card evidence, not a parsed job ID.
         card_fact=(item.get('facts') or {}).get('card') or {}
         if card_fact.get('digest') is not None:

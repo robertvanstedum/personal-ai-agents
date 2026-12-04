@@ -731,7 +731,7 @@ ORDER BY d.queue_seq LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
 
 
 from .scoped_execution import mode as _scope_mode
-from .question_parking import held as _question_held, fact as _question_fact
+from .question_parking import held as _question_held, fact as _question_fact, live as _question_live
 
 class DispatcherStore:
     def __init__(self, connect, *, principal: str, environment: str, authority: Authority | None = None, grants=None,
@@ -792,6 +792,21 @@ class DispatcherStore:
 
     def activate_question_resume(self,operation_id):
         return self._questions().activate(operation_id)
+
+    @_scope_mode("observe")
+    def question_resumes_to_consume(self) -> list:
+        """Read-only: resumed items whose exact continuation was handed out (claimed at the activated generation) and
+        whose canonical resume barrier still waits for consumption. [{question_id, operation_id, request_id}] for the
+        question bridge, which calls QuestionService.complete_consumption for each. Writes nothing."""
+        with self._tx() as cur:
+            cur.execute("""SELECT d.request_id, d.facts->'owner_question' AS q FROM guild.mc_delegations d
+                WHERE d.principal_id=%s AND d.environment=%s AND d.facts->'owner_question'->>'phase'='resume_ready'
+                  AND EXISTS (SELECT 1 FROM guild.mc_delegation_events e WHERE e.principal_id=d.principal_id
+                      AND e.environment=d.environment AND e.kind='item.claimed' AND e.item_id=d.request_id
+                      AND e.generation=d.generation)
+                ORDER BY d.queue_seq LIMIT 200""", (self.principal, self.environment))
+            return [{"question_id": r["q"]["question_id"], "operation_id": r["q"]["resume_operation_id"],
+                     "request_id": str(r["request_id"])} for r in cur.fetchall()]
 
     def _canonical_question_hold(self,cur,row):
         if self._scope_adapter is None or not row.get('card_id'):return False
@@ -896,7 +911,7 @@ class DispatcherStore:
         No new Journal or out-of-order installation acquisition is allowed here.
         """
         _need(not _question_held(item),"question_execution_held")
-        if _question_fact(item):
+        if _question_live(item):
             check=getattr(self._scope_adapter,'check_question_continuation',None)
             _need(callable(check),"question_continuation_authority_unavailable")
             check(cur,self,item,runner_id)
@@ -1831,7 +1846,7 @@ class DispatcherStore:
                         {"code": code}, children_stopped=True, host_id=host_id)
             return None
         wait = self._pickup_wait(cur, row, res, caps)
-        if wait is None and _question_fact(row):
+        if wait is None and _question_live(row):
             # A resumed owner-question item keeps its one reservation; what remains of it moves to the day it is
             # actually picked up, read under the route lock _pickup_wait holds (activation may be a day earlier).
             try:
@@ -1854,9 +1869,9 @@ class DispatcherStore:
                     body={"runner_id": runner_id, "lease_until": _iso(lease_until), "route": row["route"],
                           "handover": True, **({"retry": retry} if retry else {}), **res})
         continuation=None
-        if _question_fact(row):
+        if _question_live(row):
             binding=self._scope_adapter.check_question_continuation(cur,self,row,runner_id)
-            q=_question_fact(row)
+            q=_question_live(row)
             continuation={"schema":"dispatcher.question_execution/1","input":binding.continuation,
                           "prepare_receipt_digest":q['prepare_receipt_digest'],"activation_digest":q['activation_digest']}
         return {"envelope": self._envelope(row, row["generation"], list(row["input_artifacts"] or [])),
@@ -2519,11 +2534,16 @@ class DispatcherStore:
         work Robert approved."""
         open_states = ("proposed", "queued", "claimed", "running", "lapsed", "paused", "unknown")
         with self._tx() as cur:
-            cur.execute("""SELECT o.operation_id, o.card_id, o.task_id, o.fence, f.fence AS current_fence FROM guild.mc_task_operations o
+            # A card's fence is its effective fence: its admission fence raised by each owner-question round
+            # consumed on that card (question_parking.EFFECTIVE_FENCE_SQL). Any other fence rise still stales it.
+            from .question_parking import EFFECTIVE_FENCE_SQL
+            eff = EFFECTIVE_FENCE_SQL.format(o="o")
+            cur.execute(f"""SELECT o.operation_id, o.card_id, o.task_id, {eff} AS fence, f.fence AS current_fence
+                FROM guild.mc_task_operations o
                 JOIN guild.mc_task_fences f ON f.principal=o.principal AND f.environment=o.environment
                     AND f.task_id=o.task_id
                 WHERE o.principal=%s AND o.environment=%s AND o.kind='admit_bundle' AND o.applied
-                  AND o.card_id IS NOT NULL AND o.fence < f.fence
+                  AND o.card_id IS NOT NULL AND {eff} < f.fence
                   AND EXISTS (SELECT 1 FROM guild.mc_delegations d WHERE d.card_id=o.card_id AND d.principal_id=%s
                               AND d.environment=%s AND d.state = ANY(%s))
                 ORDER BY o.recorded_at""",
@@ -2949,7 +2969,7 @@ class DispatcherStore:
     def _resume(self, cur, row, runner_id) -> dict:
         """reconcile's ``resume``: generation + 1, a fresh lease, the same owner, from the last checkpoint the
         authority holds. The once-key makes a second rise for the same decision impossible."""
-        _need(not _question_fact(row),"question_resume_handshake_required")
+        _need(not _question_live(row),"question_resume_handshake_required")
         self._execution(cur,row,runner_id)
         g, cp = row["generation"], row["checkpoint"]
         checkpoint = None if cp is None else {"name": cp["name"], "digest": cp["digest"]}
@@ -3710,7 +3730,7 @@ class DispatcherStore:
             return self._reassign_in(cur, row, runner_id, by, note)
 
     def _reassign_in(self, cur, row, runner_id, by, note) -> dict:
-        _need(not _question_fact(row),"question_resume_handshake_required")
+        _need(not _question_live(row),"question_resume_handshake_required")
         self._execution(cur,row,runner_id)
         """reassign's transaction body, for the owner path's own transactions too (resolve)."""
         rid = str(row["request_id"])
@@ -4213,7 +4233,7 @@ class DispatcherStore:
             return self._accept_in(cur, row, by, note)
 
     def _accept_in(self, cur, row, by, note) -> dict:
-        _need(not _question_fact(row),"question_resume_handshake_required")
+        _need(not _question_live(row),"question_resume_handshake_required")
         rid = str(row["request_id"])
         detail = row["result_detail"] or {}
         reported = detail.get("reported")
@@ -4394,7 +4414,7 @@ class DispatcherStore:
         The effects the failed step committed are carried into the redo under the operation ids they were committed
         with (sweep A13: facts.card.carried, named in the decision's words), so the redo never sends one again. True
         once written; False when this authority refuses to write it now (the card then ends with the reason)."""
-        _need(not _question_fact(row),"question_resume_handshake_required")
+        _need(not _question_live(row),"question_resume_handshake_required")
         from core.minimoi_actions.context import ActionContractError
         rid, card_id = str(row["request_id"]), row["card_id"]
         cur.execute("""SELECT count(*) AS n FROM guild.mc_delegations WHERE principal_id=%s AND environment=%s
@@ -4424,7 +4444,7 @@ class DispatcherStore:
         a decision whose yes ends it. Once the last of those effects is decided (its finish, or its readback), the
         question changes: that decision is withdrawn (superseded), and one new solo decision asks Robert to accept
         the reported result (his yes: accept, and the card goes on) or end it. Once per item and generation."""
-        _need(not _question_fact(row),"question_resume_handshake_required")
+        _need(not _question_live(row),"question_resume_handshake_required")
         detail = row["result_detail"] or {}
         if row["state"] != "unknown" or not detail.get("reported") or detail.get("reason") == "result_reported":
             return
@@ -4641,7 +4661,7 @@ class DispatcherStore:
 
     def _resolve_decision(self, cur, row, answer, by):
         """An owner act that settles an unknown item's queued decision records that it did."""
-        _need(answer=="end" or not _question_fact(row),"question_resume_handshake_required")
+        _need(answer=="end" or not _question_live(row),"question_resume_handshake_required")
         decision = (row["result_detail"] or {}).get("decision_id") if row["state"] == "unknown" else None
         if decision is not None:
             self._event(cur, "decision.resolved", item=row["request_id"], generation=row["generation"], source="owner",

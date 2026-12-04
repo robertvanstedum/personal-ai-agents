@@ -20,7 +20,7 @@ from services.partnership_tasks import contracts
 from services.partnership_tasks.journal import Refused
 from services.partnership_tasks.service import TaskService, _Planner, path_of, SCHEMAS, TERMINAL_TASK
 
-KINDS = frozenset('task.question_' + x for x in ('open', 'answer', 'select', 'resume', 'ack'))
+KINDS = frozenset('task.question_' + x for x in ('open', 'answer', 'select', 'resume', 'ack', 'consume'))
 MAX_BYTES = 32768
 
 
@@ -92,8 +92,8 @@ def protect(planner, writes):
     Terminal facts remain recordable; unresolved question pointer is retained so
     a fail/cancel + generic reopen sequence cannot bypass owner input.
     """
-    from services.partnership_tasks.question_ack import AckPlanner
-    if type(planner) is AckPlanner:
+    from services.partnership_tasks.question_ack import AckPlanner, ConsumePlanner
+    if type(planner) in (AckPlanner, ConsumePlanner):
         planner.verify_writes(writes)
         return writes
     out = []; extra = []
@@ -217,6 +217,11 @@ class QuestionService:
     def complete_bridge(self, question_id, operation_id):
         from services.partnership_tasks.question_ack import complete
         return complete(self,question_id,operation_id)
+
+    def complete_consumption(self, question_id, operation_id):
+        """After the activated continuation was handed out: clear its resume barrier."""
+        from services.partnership_tasks.question_ack import consume
+        return consume(self,question_id,operation_id)
 
     def command(self, action, token, raw):
         need(action in ('open','answer','select','resume'))

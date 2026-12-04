@@ -12,7 +12,10 @@ import re
 
 from core.canonical_json import digest
 
-PHASES = frozenset(('parking', 'parked', 'resume_pending', 'resume_ready', 'closed'))
+# 'consumed': the resumed step was handed out and the canonical resume barrier
+# was cleared by its consumption receipt (SQL 007). The item is ordinary work
+# again; the fact stays as provenance until a later round archives it.
+PHASES = frozenset(('parking', 'parked', 'resume_pending', 'resume_ready', 'consumed', 'closed'))
 HELD = frozenset(('parking', 'parked', 'resume_pending'))
 
 
@@ -35,9 +38,32 @@ def held(row):
     return bool(q and q['phase'] in HELD)
 
 
+def live(row):
+    """The item's question still governs its execution: any phase but consumed."""
+    q = fact(row)
+    return q if q is not None and q['phase'] != 'consumed' else None
+
+
 def operation_id(source, phase):
-    need(phase in ('prepare', 'activate'), 'question_phase_invalid')
+    need(phase in ('prepare', 'activate', 'consume'), 'question_phase_invalid')
     return 'Q-' + phase + '-' + digest([source, phase])[7:47]
+
+
+# The task fence a card currently runs under: its admission fence, raised by each
+# consumed owner-question round on that card (the round's task fence after the
+# canonical ACK). Only this card's own consumption receipts count; a correction
+# or a fence from any other cause still makes the card stale.
+EFFECTIVE_FENCE_SQL = """GREATEST({o}.fence, COALESCE((SELECT max(c.fence) FROM guild.mc_task_operations c
+    WHERE c.principal={o}.principal AND c.environment={o}.environment AND c.card_id={o}.card_id
+      AND c.kind='question_resume_consume' AND c.applied), {o}.fence))"""
+
+
+def effective_card_fence(cur, principal, environment, card_id, admission_fence):
+    cur.execute("""SELECT max(fence) AS fence FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
+        AND card_id=%s AND kind='question_resume_consume' AND applied""", (principal, environment, card_id))
+    row = cur.fetchone()
+    consumed = row['fence'] if isinstance(row, dict) else row[0]
+    return admission_fence if consumed is None else max(admission_fence, consumed)
 
 
 def reservation_identity(res):
@@ -153,7 +179,12 @@ class QuestionParking:
         cur.execute("""SELECT * FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
             AND task_id=%s AND kind='admit_bundle' AND applied ORDER BY recorded_at""",
             (s.principal, s.environment, binding.task['task_id']))
-        mappings = [r for r in cur.fetchall() if r['fence'] == binding.question['issued_anchor']['fence']]
+        mappings = []
+        for r in cur.fetchall():
+            r = dict(r)
+            r['effective_fence'] = effective_card_fence(cur, s.principal, s.environment, r['card_id'], r['fence'])
+            if r['effective_fence'] == binding.question['issued_anchor']['fence']:
+                mappings.append(r)
         need(len(mappings) == 1, 'question_item_unmapped')
         mapping = mappings[0]
         cur.execute("""SELECT *,clock_timestamp() AS now FROM guild.mc_delegations
@@ -180,7 +211,18 @@ class QuestionParking:
             epoch=self.canonical.scope.pin.epoch, source_operation_id=binding.operation_id, source_digest=binding.source_digest,
             question_id=binding.question['question_id'], task_id=binding.task['task_id'], card_id=row['card_id'],
             request_id=str(row['request_id']), admission_operation=mapping['operation_id'], admission_digest=mapping['digest'],
-            source_task_fence=mapping['fence'], waiting_anchor=binding.question['waiting_anchor'])
+            source_task_fence=mapping['effective_fence'], waiting_anchor=binding.question['waiting_anchor'])
+
+    @staticmethod
+    def _hold_facts(row, q):
+        """SQL fragment and args that set this item's question hold. A consumed
+        earlier round moves, unchanged, to the append-only round history."""
+        prior = fact(row)
+        if prior is not None and prior['phase'] == 'consumed' and prior['question_id'] != q['question_id']:
+            rounds = list((row.get('facts') or {}).get('owner_question_rounds') or []) + [prior]
+            return ("COALESCE(facts,'{}'::jsonb)||jsonb_build_object('owner_question',%s::jsonb,"
+                    "'owner_question_rounds',%s::jsonb)", (json.dumps(q), json.dumps(rounds)))
+        return "COALESCE(facts,'{}'::jsonb)||jsonb_build_object('owner_question',%s::jsonb)", (json.dumps(q),)
 
     @staticmethod
     def _receipt(row):
@@ -195,16 +237,16 @@ class QuestionParking:
             op=self._operation(cur,operation,'question_park',b)
             if op['applied']:return self._receipt(op)
             row,mapping=self._item(cur,b);q=fact(row)
-            if q is not None:
+            if q is not None and q['phase']!='consumed':
                 need(q['park_operation_id']==operation,'question_hold_conflict')
                 return dict(state=q['phase'],operation_id=operation)
             q=dict(schema='dispatcher.owner_question/1',phase='parking',question_id=b.question['question_id'],
-                task_id=b.task['task_id'],park_operation_id=operation,source_task_fence=mapping['fence'],
+                task_id=b.task['task_id'],park_operation_id=operation,source_task_fence=mapping['effective_fence'],
                 waiting_task_fence=b.task['fence_generation'],item_generation=row['generation'],
                 observation_ref=None,blockers=['question_containment_pending'])
+            sql,args=self._hold_facts(row,q)
             cur.execute("""UPDATE guild.mc_delegations SET state='paused',lease_until=NULL,lapsed_since=NULL,
-                grace_deadline=NULL,lapse_cause=NULL,facts=COALESCE(facts,'{}'::jsonb)
-                ||jsonb_build_object('owner_question',%s::jsonb) WHERE request_id=%s""",(json.dumps(q),row['request_id']))
+                grace_deadline=NULL,lapse_cause=NULL,facts="""+sql+" WHERE request_id=%s",(*args,row['request_id']))
             return dict(state='parking',operation_id=operation)
 
     def park(self, operation, observation):
@@ -223,7 +265,8 @@ class QuestionParking:
             need(str(row['request_id']) == proof.request_id and row['generation'] == proof.generation,
                  'question_observation_item_mismatch')
             prior=fact(row)
-            need((prior is None or (prior['phase']=='parking' and prior['park_operation_id']==operation))
+            need((prior is None or prior['phase']=='consumed'
+                  or (prior['phase']=='parking' and prior['park_operation_id']==operation))
                  and row['result_event_id'] is None, 'question_hold_conflict')
             context = self._context(b, row, mapping)
             context.update(schema='dispatcher.question_park/1', generation=row['generation'],
@@ -250,7 +293,7 @@ class QuestionParking:
                     cur.execute("""UPDATE guild.mc_delegation_reservations SET usage_hold='owner_question_usage_unknown'
                         WHERE environment=%s AND route=%s AND day=%s""", (s.environment, row['route'], res['day']))
             q = dict(schema='dispatcher.owner_question/1', phase='parked', question_id=b.question['question_id'],
-                task_id=b.task['task_id'], park_operation_id=operation, source_task_fence=mapping['fence'],
+                task_id=b.task['task_id'], park_operation_id=operation, source_task_fence=mapping['effective_fence'],
                 waiting_task_fence=b.question['waiting_anchor']['fence'], item_generation=row['generation'],
                 observation_ref=proof.reference, blockers=blockers)
             context['blockers'] = blockers
@@ -259,10 +302,10 @@ class QuestionParking:
             if terminal:
                 res=s._release(cur,dict(row,reservation=res),True)
             context['terminal_readback']=terminal
+            sql, args = self._hold_facts(row, q)
             cur.execute("""UPDATE guild.mc_delegations SET state=%s,lease_until=NULL,lapsed_since=NULL,
-                grace_deadline=NULL,lapse_cause=NULL,reservation=%s::jsonb,
-                facts=COALESCE(facts,'{}'::jsonb)||jsonb_build_object('owner_question',%s::jsonb) WHERE request_id=%s""",
-                (row['state'] if terminal else 'paused',json.dumps(res), json.dumps(q), row['request_id']))
+                grace_deadline=NULL,lapse_cause=NULL,reservation=%s::jsonb,facts=""" + sql + " WHERE request_id=%s",
+                (row['state'] if terminal else 'paused', json.dumps(res), *args, row['request_id']))
             receipt = self._write_operation(cur, operation, 'question_park', b, row, context)
             s._event(cur, 'item.question_parked', item=row['request_id'], generation=row['generation'],
                      once=operation, body=receipt)
@@ -423,6 +466,140 @@ class QuestionParking:
         return scope.service.journal.run(command_id,payload_digest,lambda:planner(deepcopy(receipt[0])),
                                          admission_context=admission)
 
+    def _consume_context(self, cur, activation, row):
+        """The consumption receipt context, derived only from immutable records:
+        the applied activation receipt and the claim event of the target
+        generation. A replay recomputes exactly the same digest."""
+        s = self.store; ctx = activation['context']; q = fact(row)
+        need(digest(ctx) == activation['digest'] and ctx['request_id'] == str(row['request_id'])
+             and q is not None and q.get('activation_digest') == activation['digest']
+             and q.get('resume_operation_id') == ctx['source_operation_id']
+             and row['generation'] == ctx['target_generation'] == q.get('target_generation'),
+             'question_consumption_changed')
+        cur.execute("""SELECT event_id FROM guild.mc_delegation_events WHERE principal_id=%s AND environment=%s
+            AND kind='item.claimed' AND item_id=%s AND generation=%s ORDER BY seq LIMIT 1""",
+            (s.principal, s.environment, str(row['request_id']), row['generation']))
+        claimed = cur.fetchone()
+        need(claimed is not None, 'question_continuation_not_claimed')
+        return dict(schema='dispatcher.question_consume/1', principal=s.principal, environment=s.environment,
+            installation=ctx['installation'], epoch=ctx['epoch'], source_operation_id=ctx['source_operation_id'],
+            source_digest=ctx['source_digest'], question_id=ctx['question_id'], task_id=ctx['task_id'],
+            card_id=ctx['card_id'], request_id=ctx['request_id'], generation=ctx['target_generation'],
+            target_fence=ctx['target_fence'], activation_operation=activation['operation_id'],
+            activation_digest=activation['digest'], prepare_receipt_digest=ctx['prepare_receipt_digest'],
+            ack_digest=ctx['ack_digest'], claim_event_id=str(claimed['event_id']))
+
+    def run_consume(self, question_service, operation, command_id, payload_digest, planner):
+        """Clear one canonical resume barrier after its exact continuation was handed out.
+
+        Same composition and lock order as run_ack. The dispatcher half (the
+        question_resume_consume receipt and the item's 'consumed' phase) is
+        written in this PG transaction, which commits only after Journal's
+        durable write; a crash between the two is completed by the replay of
+        the same command, which recomputes the identical receipt from immutable
+        records and checks it against the canonical proof. Never grants a lease.
+        """
+        from contextlib import contextmanager
+        from services.partnership_tasks.question_service import QuestionService
+        from services.partnership_tasks.auth import Binding
+        scope=self.canonical.scope;s=self.store;receipt=[None]
+        need(type(question_service) is QuestionService and question_service.service is scope.service
+             and question_service.pin==scope.pin and question_service.principal==s.principal,
+             'question_ack_composition_mismatch')
+        need(callable(planner),'question_consume_planner_missing')
+        need(callable(getattr(question_service,'validate_ack_writer',None)),'question_ack_writer_unavailable')
+        def writer(expected=None):
+            current=question_service.validate_ack_writer(operation)
+            need(type(current) is Binding and current.origin=='platform'
+                 and (current.principal,current.environment)==(s.principal,s.environment)
+                 and scope.data_scope in current.scopes and scope.data_scope in current.read_scopes
+                 and 'task.question_ack' in current.operations,'question_ack_writer_invalid')
+            need(expected is None or current==expected,'question_ack_writer_changed')
+            return current
+        def locked_activation(cur):
+            cur.execute("""SELECT * FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
+                AND operation_id=%s AND kind='question_resume_activate' AND applied FOR UPDATE""",
+                (s.principal,s.environment,operation_id(operation,'activate')))
+            act=cur.fetchone()
+            need(act is not None and digest(act['context'])==act['digest'],'question_activation_missing')
+            cur.execute("""SELECT *,clock_timestamp() AS now FROM guild.mc_delegations WHERE principal_id=%s
+                AND environment=%s AND request_id=%s::uuid FOR UPDATE""",
+                (s.principal,s.environment,act['context']['request_id']))
+            row=cur.fetchone()
+            need(row is not None and row['card_id']==act['context']['card_id'],'question_item_unmapped')
+            return act,row
+        def settle(cur,act,row,context):
+            oid=operation_id(operation,'consume')
+            op,_=s._claim_operation(cur,oid,'question_resume_consume')
+            need(op['kind']=='question_resume_consume','question_operation_conflict')
+            if op['applied']:
+                need(op['digest']==digest(context) and fact(row)['phase']=='consumed'
+                     and fact(row).get('consume_digest')==op['digest'],'question_consumption_conflict')
+                return self._receipt(op)
+            need(fact(row)['phase']=='resume_ready','question_consumption_changed')
+            dg=digest(context)
+            cur.execute("""UPDATE guild.mc_task_operations SET task_id=%s,digest=%s,fence=%s,card_id=%s,
+                context=%s::jsonb,applied=true WHERE principal=%s AND environment=%s AND operation_id=%s
+                AND kind='question_resume_consume' AND NOT applied""",(context['task_id'],dg,context['target_fence'],
+                context['card_id'],json.dumps(context),s.principal,s.environment,oid))
+            need(cur.rowcount==1,'question_operation_changed')
+            q=dict(fact(row),phase='consumed',consume_digest=dg)
+            cur.execute("UPDATE guild.mc_delegations SET facts=jsonb_set(facts,'{owner_question}',%s::jsonb) WHERE request_id=%s",
+                        (json.dumps(q),row['request_id']))
+            out=dict(operation_id=oid,kind='question_resume_consume',digest=dg,context=context)
+            s._event(cur,'item.question_consumed',item=row['request_id'],generation=row['generation'],
+                     once=oid,body=out)
+            return out
+        @contextmanager
+        def admission(seen):
+            token=scope._held.set(True)
+            try:
+                # Lock order as run_ack: installation gate, the canonical writer's
+                # directory authority, then the activation operation and the item.
+                with s._tx() as cur, question_service.ack_writer(cur.connection,operation):
+                    selected_writer=writer()
+                    if seen is None:
+                        b=self.canonical.load(operation,acknowledged=True)
+                        act,row=locked_activation(cur)
+                        need(act['context']['source_digest']==b.source_digest
+                             and act['context']['ack_digest']==digest(b.ack)
+                             and act['context']['target_fence']==b.task['fence_generation'],
+                             'question_activation_missing')
+                        receipt[0]=settle(cur,act,row,self._consume_context(cur,act,row))
+                    else:
+                        # Replay: Journal already holds the canonical consumption.
+                        # Finish (or confirm) the dispatcher half; never re-plan.
+                        packet=(scope.service.journal.read('outbox/'+operation+'.json') or {}).get('packet') or {}
+                        canonical=scope.service.journal.read('questions/'+str(packet.get('question_id'))+'.json') or {}
+                        proof=canonical.get('resume_consumed') or {}
+                        act,row=locked_activation(cur)
+                        need(proof.get('operation_id')==operation and proof.get('activation_digest')==act['digest'],
+                             'question_consumption_missing')
+                        q=fact(row)
+                        if q is not None and q['question_id']==proof.get('question_id') and q['phase']=='resume_ready':
+                            context=self._consume_context(cur,act,row)
+                            need(digest(context)==proof.get('consume_receipt_digest'),'question_consumption_conflict')
+                            settle(cur,act,row,context)
+                        else:
+                            # Already settled (this round may since be archived by a later one).
+                            cur.execute("""SELECT digest FROM guild.mc_task_operations WHERE principal=%s
+                                AND environment=%s AND operation_id=%s AND kind='question_resume_consume' AND applied""",
+                                (s.principal,s.environment,operation_id(operation,'consume')))
+                            op=cur.fetchone()
+                            need(op is not None and op['digest']==proof.get('consume_receipt_digest'),
+                                 'question_consumption_missing')
+                    def final(plan):
+                        writer(selected_writer)
+                    if seen is not None:
+                        writer(selected_writer)
+                    yield final
+            except ValueError as exc:
+                from services.partnership_tasks.journal import Refused
+                raise Refused(str(exc)) from None
+            finally:scope._held.reset(token)
+        return scope.service.journal.run(command_id,payload_digest,lambda:planner(deepcopy(receipt[0])),
+                                         admission_context=admission)
+
     def activate(self, operation):
         s = self.store
         with s._tx() as cur:
@@ -471,8 +648,9 @@ def suppress_stale_card(store,cur,mapping):
     if acknowledged:allowed_fences.add(b.question['waiting_anchor']['fence'])
     if (mapping['fence']!=b.question['issued_anchor']['fence']
             or mapping['current_fence'] not in allowed_fences):return False
-    cur.execute("""SELECT operation_id FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
-        AND task_id=%s AND kind='admit_bundle' AND applied AND fence=%s""",
+    # mapping['fence'] is the card's effective fence (stale_task_cards).
+    cur.execute("""SELECT o.operation_id FROM guild.mc_task_operations o WHERE o.principal=%s AND o.environment=%s
+        AND o.task_id=%s AND o.kind='admit_bundle' AND o.applied AND """+EFFECTIVE_FENCE_SQL.format(o='o')+"=%s",
         (store.principal,store.environment,mapping['task_id'],mapping['fence']))
     originals=cur.fetchall()
     return len(originals)==1 and originals[0]['operation_id']==mapping['operation_id']

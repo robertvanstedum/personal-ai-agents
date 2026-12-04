@@ -48,6 +48,7 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
     # The scoped fixture re-runs migrations[-1] (dispatcher cutover) in setUp: keep it last.
     migrations = (*executor_fixture.ExecutorAdmissionTests.migrations[:-1],
                   'core/mc_delegation_dispatcher/sql/006_owner_question_hold.sql',
+                  'core/mc_delegation_dispatcher/sql/007_owner_question_rounds.sql',
                   'core/minimoi_actions/sql/011_agent_directory.sql',
                   executor_fixture.ExecutorAdmissionTests.migrations[-1])
 
@@ -113,7 +114,8 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
         self.store = DispatcherStore.enrolled(self.connect, scope_adapter=scope, principal='principal', environment='dev',
                                               authority=scoped_fixture.AUTH, grants=scoped_fixture.GRANTS)
         self.port.store = self.store;self.scope = scope
-        scope.activate(self.connect);self.request();self.assertEqual(self.send(), 'acknowledged')
+        scope.activate(self.connect);self.request(doc=getattr(self, 'card_doc', None))
+        self.assertEqual(self.send(), 'acknowledged')
         self.store.heartbeat(RUNNER, 'online', CAPS, protocol=2, facts=facts(RUNNER))
         claim = self.store.claim(RUNNER, CAPS, protocol=2, claim_id=str(uuid4()), held=[])
         self.assertEqual(claim['state'], 'claimed', claim)
@@ -145,12 +147,67 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
                           clock.now().isoformat())
         op.launch(intent, permit)
         observer = ParkingObserver(op);self.store.configure_question_parking(observer)
+        self.physical = (op, c, clock, profile, observer)
         self.open()
         park = self.question()['park_operation_id']
         self.assertEqual(self.store.begin_question_park(park)['state'], 'parking')
         op.terminate(intent, 'authority')
         self.store.park_question(park, observer.read(intent))
         return rid
+
+    def park_again(self, rid, *, begin=True):
+        """The same item, running its resumed generation, asks the owner a further question."""
+        op, c, clock, profile, observer = self.physical
+        row = self.item(rid)
+        intent = c.LaunchIntent(str(uuid4()), str(row['request_id']), row['generation'], 'principal', 'dev',
+                                profile.profile_id, profile.digest, profile.repository_id, profile.commit, 'Synthetic brief',
+                                (clock.now() + timedelta(seconds=20)).isoformat(), 10000, 1024)
+        permit = c.Permit(intent.request_id, intent.generation, (clock.now() + timedelta(seconds=8)).isoformat(),
+                          clock.now().isoformat())
+        op.launch(intent, permit)
+        self.qid = 'Q-' + str(uuid4())
+        self.open()
+        park = self.question()['park_operation_id']
+        if begin:
+            self.assertEqual(self.store.begin_question_park(park)['state'], 'parking')
+        op.terminate(intent, 'authority')
+        receipt = self.store.park_question(park, observer.read(intent))
+        self.assertEqual(receipt['kind'], 'question_park')
+        return park
+
+    def round_resumed(self, text):
+        """Owner answers the current question; prepare, ACK and activation follow. -> resume operation."""
+        self.answer(text)
+        r = self.post('resume', self.body('resume'));self.assertEqual(r.status_code, 200, r.json)
+        op = r.json['operation_id']
+        self.store.prepare_question_resume(op)
+        ack = self.questions.complete_bridge(self.qid, op);self.assertEqual(ack['outcome'], 'accepted', ack)
+        self.store.activate_question_resume(op)
+        return op
+
+    def consumed(self, op):
+        claim = self.fresh_claim();self.assertEqual(claim['state'], 'claimed', claim)
+        result = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual(result['outcome'], 'accepted', result)
+        return claim
+
+    def door(self):
+        from services.partnership_tasks.runner_door import RunnerDoor
+        svc = self.svc
+        class Seat:
+            def __init__(self, token):self.token = token
+            def submit(self, command):return svc.submit(command, self.token)
+            def get(self, kind, ident):return svc.get(kind, ident, self.token)
+        return RunnerDoor(self.connect, principal='principal', environment='dev', reader=Seat('tok-principal'),
+                          seats={self.task()['holder']: Seat('tok-mc')}, task_environment=svc.environment)
+
+    def effective_fence(self, rid):
+        from core.mc_delegation_dispatcher.question_parking import effective_card_fence
+        row = self.item(rid)
+        admitted = self.sql("""SELECT fence FROM guild.mc_task_operations WHERE card_id=%s AND kind='admit_bundle'
+            AND applied""", (row['card_id'],))[0]['fence']
+        with self.store._tx() as cur:
+            return effective_card_fence(cur, 'principal', 'dev', row['card_id'], admitted)
 
     def ack_writer(self):
         """Actual directory seat/session/card for the dedicated platform writer binding."""
@@ -387,3 +444,160 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
             with patch.object(type(self.executor.scope), 'question_hold', side_effect=ValueError('dispatcher_question_invalid')):
                 hold = self.store._canonical_question_hold(cur, item)
         self.assertEqual(hold['question_id'], self.qid)
+
+    # -- consumption and further rounds (finding 4) ---------------------------
+
+    def test_consumption_after_handover_clears_barrier_and_runner_door_picks_up(self):
+        rid, op, activation = self.activated()
+        ack = self.question()['resume_ack']
+        self.assertEqual(self.store.question_resumes_to_consume(), [])          # not handed out yet
+        before_task, before_q = self.task(), self.question()
+        refused = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual((refused['outcome'], refused.get('code')), ('refused', 'question_continuation_not_claimed'))
+        self.assertEqual((self.task(), self.question()), (before_task, before_q))
+        claim = self.fresh_claim();self.assertEqual(claim['state'], 'claimed', claim)
+        self.assertEqual(self.store.question_resumes_to_consume(),
+                         [dict(question_id=self.qid, operation_id=op, request_id=rid)])
+        # Before consumption the card is still at its admission fence: the door leaves the task alone.
+        self.assertEqual(self.door().pass_once(), [])
+        self.assertEqual(self.task()['state'], 'submitted')
+        result = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual(result['outcome'], 'accepted', result)
+        task, q, item = self.task(), self.question(), self.item(rid)
+        self.assertNotIn('pending_question_resume', task)
+        self.assertEqual((task['state'], task['fence_generation']), ('submitted', ack['target_fence']))
+        self.assertEqual(q['state'], 'closed')
+        proof = q['resume_consumed']
+        consume = self.sql("SELECT * FROM guild.mc_task_operations WHERE kind='question_resume_consume'")
+        self.assertEqual(len(consume), 1)
+        self.assertEqual((proof['consume_receipt_digest'], proof['activation_digest'], proof['generation']),
+                         (consume[0]['digest'], activation['digest'], item['generation']))
+        self.assertEqual(consume[0]['fence'], task['fence_generation'])
+        self.assertEqual(item['facts']['owner_question']['phase'], 'consumed')
+        self.assertEqual(item['facts']['owner_question']['consume_digest'], consume[0]['digest'])
+        self.assertEqual(len(self.events('item.question_consumed', rid)), 1)
+        self.assertEqual(self.effective_fence(rid), task['fence_generation'])
+        again = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual(again['outcome'], 'accepted');self.assertTrue(again.get('replayed'))
+        self.assertEqual(self.store.question_resumes_to_consume(), [])
+        # The runner door now moves the task to working; the running item renews and reports under ordinary rules.
+        sent = self.door().pass_once()
+        self.assertIn(('task.transition:working', self.tid, 'accepted'), sent)
+        self.assertEqual(self.task()['state'], 'working')
+        self.assertTrue(self.store.renew(rid, claim['envelope']['generation'], protocol=2, runner_id=RUNNER))
+        out = self.result(claim['envelope'], runner=RUNNER, unit='minutes', amount=0.01)
+        self.assertNotEqual(out.get('state'), 'refused', out)
+        self.assertEqual(self.item(rid)['state'], 'completed')
+
+    def test_consumption_replay_completes_the_dispatcher_half_after_a_crash(self):
+        rid, op, activation = self.activated()
+        self.fresh_claim()
+        # Crash between Journal's durable write and the PG commit: the PG half rolls back.
+        def crash_after_journal(*args):
+            from services.partnership_tasks.journal import Journal
+            real = Journal._apply
+            def apply_then_fail(journal, *a, **k):
+                out = real(journal, *a, **k)
+                raise RuntimeError('synthetic crash after durable intent')
+            return patch.object(Journal, '_apply', apply_then_fail)
+        with crash_after_journal(), self.assertRaisesRegex(RuntimeError, 'synthetic crash'):
+            self.questions.complete_consumption(self.qid, op)
+        self.assertIn('resume_consumed', self.question())
+        self.assertEqual(self.item(rid)['facts']['owner_question']['phase'], 'resume_ready')
+        self.assertEqual(self.sql("SELECT * FROM guild.mc_task_operations WHERE kind='question_resume_consume'"), [])
+        replay = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual(replay['outcome'], 'accepted', replay);self.assertTrue(replay.get('replayed'))
+        consume = self.sql("SELECT * FROM guild.mc_task_operations WHERE kind='question_resume_consume' AND applied")
+        self.assertEqual(consume[0]['digest'], self.question()['resume_consumed']['consume_receipt_digest'])
+        self.assertEqual(self.item(rid)['facts']['owner_question']['phase'], 'consumed')
+
+    def test_conflicting_answer_after_handover_blocks_consumption(self):
+        rid, op, activation = self.activated()
+        self.fresh_claim()
+        r = self.post('answer', self.body(text='A different owner choice'))
+        self.assertEqual(r.json['disposition'], 'conflicting', r.json)
+        refused = self.questions.complete_consumption(self.qid, op)
+        self.assertEqual(refused['outcome'], 'refused', refused)
+        self.assertIn('pending_question_resume', self.task())
+        self.assertEqual(self.item(rid)['facts']['owner_question']['phase'], 'resume_ready')
+
+    def test_second_question_round_on_the_same_item_runs_to_completion(self):
+        rid, op1, activation1 = self.activated()
+        first_qid = self.qid
+        self.consumed(op1)
+        self.assertEqual(self.door().pass_once()[0][2], 'accepted')            # working
+        round1 = self.item(rid)['facts']['owner_question']
+        generation1 = self.item(rid)['generation']
+        park2 = self.park_again(rid)
+        held = self.item(rid)
+        self.assertEqual(held['facts']['owner_question']['question_id'], self.qid)
+        self.assertEqual(held['facts']['owner_question']['phase'], 'parked')
+        self.assertEqual(held['facts']['owner_question']['source_task_fence'], self.question()['issued_anchor']['fence'])
+        self.assertEqual(held['facts']['owner_question_rounds'], [round1])
+        self.assertEqual((held['state'], held['lease_until'], held['generation']), ('paused', None, generation1))
+        self.assertEqual(self.task()['active_question_ref'], self.qid)
+        # The original card is shielded while the owner decides: not listed as stale.
+        self.assertEqual(self.store.stale_task_cards(), [])
+        op2 = self.round_resumed('Owner chooses B the second time')
+        self.assertEqual(self.item(rid)['generation'], generation1 + 1)
+        claim = self.consumed(op2)
+        self.assertEqual(claim['continuation']['input']['content']['text'], 'Owner chooses B the second time')
+        self.assertEqual(claim['continuation']['input']['question_id'], self.qid)
+        task = self.task()
+        self.assertNotIn('pending_question_resume', task)
+        self.assertEqual(self.effective_fence(rid), task['fence_generation'])
+        self.assertEqual(self.store.stale_task_cards(), [])
+        self.assertEqual(self.svc.get('question', first_qid, 'tok-principal')['state'], 'closed')
+        self.assertEqual(len(self.sql("SELECT 1 FROM guild.mc_task_operations WHERE kind='question_resume_consume'")), 2)
+        out = self.result(claim['envelope'], runner=RUNNER, unit='minutes', amount=0.01)
+        self.assertNotEqual(out.get('state'), 'refused', out)
+        self.assertEqual(self.item(rid)['state'], 'completed')
+        # Each ACK resubmits the task; the door moves it back to working for the resumed generation.
+        self.assertEqual(self.task()['state'], 'submitted')
+        self.assertIn(('task.transition:working', self.tid, 'accepted'), self.door().pass_once())
+        self.assertEqual(self.task()['state'], 'working')
+
+    def test_round_history_is_append_only(self):
+        rid, op1, activation1 = self.activated()
+        self.consumed(op1)
+        round1 = self.item(rid)['facts']['owner_question']
+        self.park_again(rid, begin=False)              # a park without a separate begin archives the round too
+        held = self.item(rid)['facts']
+        self.assertEqual((held['owner_question']['phase'], held['owner_question_rounds']), ('parked', [round1]))
+        with self.assertRaisesRegex(Exception, 'question_rounds_immutable'):
+            self.sql("""UPDATE guild.mc_delegations SET facts=jsonb_set(facts,'{owner_question_rounds}','[]'::jsonb)
+                WHERE request_id=%s""", (rid,))
+        with self.assertRaisesRegex(Exception, 'question_hold_downgrade|question_round_archive_invalid'):
+            self.sql("""UPDATE guild.mc_delegations SET facts=jsonb_set(facts,'{owner_question,question_id}','"Q-other"')
+                WHERE request_id=%s""", (rid,))
+
+    def test_unconsumed_round_cannot_be_replaced_by_a_new_question(self):
+        rid, op1, activation1 = self.activated()
+        self.fresh_claim()                                                      # handed out, not yet consumed
+        with self.assertRaisesRegex(Exception, 'question_hold_downgrade'):
+            self.sql("""UPDATE guild.mc_delegations SET facts=facts||jsonb_build_object('owner_question',
+                jsonb_set(facts->'owner_question','{question_id}','"Q-other"')) WHERE request_id=%s""", (rid,))
+        # And the canonical side still holds the barrier: no second question opens.
+        self.qid = 'Q-' + str(uuid4())
+        t = self.task()
+        body = dict(request_id=str(uuid4()), question_id=self.qid, task_id=self.tid, data_scope='personal',
+                    task_revision=t['revision'], task_fence=t['fence_generation'], text='Again?', choices=['A', 'B'])
+        answer = self.questions.command('open', 'tok-mc', json.dumps(body).encode())
+        self.assertNotEqual(answer.get('answer'), 'recorded', answer)
+
+    def test_next_card_step_is_admitted_and_claimed_after_a_consumed_round(self):
+        from test_cards_postgres import card as build_card, art, CAPS, facts
+        self.card_doc = build_card('C-chain-steps', fix=0)
+        rid, op, activation = self.activated()
+        claim = self.consumed(op)
+        self.door().pass_once()
+        out = self.result(claim['envelope'], runner=RUNNER, unit='minutes', amount=0.01,
+                          artifacts=[art('patch', 'chain')])
+        self.assertNotEqual(out.get('state'), 'refused', out)
+        steps = self.sql("SELECT request_id,step,state FROM guild.mc_delegations WHERE card_id='C-chain-steps' ORDER BY queue_seq")
+        self.assertEqual([r['step'] for r in steps], ['build', 'review'], steps)
+        self.store.heartbeat(RUNNER, 'online', CAPS, protocol=2, facts=facts(RUNNER))
+        review = self.store.claim(RUNNER, CAPS, protocol=2, claim_id=str(uuid4()), held=[])
+        self.assertEqual(review['state'], 'claimed', review)
+        self.assertEqual(review['step'], 'review')
+        self.assertNotIn('continuation', review)

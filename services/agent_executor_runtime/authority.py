@@ -110,7 +110,9 @@ class LaunchAuthority:
                     (self.store.principal,self.store.environment,row['card_id']))
         mappings=cur.fetchall();need(len(mappings)==1,'runtime_task_mapping_ambiguous')
         mapping=mappings[0];task,_=self.admissions.scope.task(mapping['task_id'])
-        need(task['fence_generation']==mapping['fence'])
+        from core.mc_delegation_dispatcher.question_parking import effective_card_fence
+        need(task['fence_generation']==effective_card_fence(cur,self.store.principal,self.store.environment,
+                                                             row['card_id'],mapping['fence']))
         return row,task,mapping,grant.expires_at
 
     def check(self,intent,*,renew):

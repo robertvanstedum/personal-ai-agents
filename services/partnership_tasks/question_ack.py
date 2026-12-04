@@ -152,3 +152,83 @@ def complete(questions,question_id,operation):
         p.authorize_writes(writes)
         return p.finish(writes,changed['revision'])
     return bridge.run_ack(questions,operation,cid,cdigest,plan)
+
+
+CONSUME_KIND='task.question_consume'
+
+
+class ConsumePlanner(_Planner):
+    """Clears exactly one resume barrier and records its readable proof.
+
+    Authorized by the same platform resume writer as the ACK (task.question_ack):
+    consumption is the second half of that resume acknowledgment.
+    """
+    def authorize_writes(self,writes):self._exact=digest(writes)
+    def verify_writes(self,writes):
+        need(self.cmd['kind']==CONSUME_KIND and len(writes)==2 and digest(writes)==self._exact)
+        need({r['schema'] for _,r in writes}=={'minimoi.partnership.task/1','minimoi.partnership.question/1'})
+
+
+def consume(questions,question_id,operation):
+    """Canonical consumption of an activated, handed-out continuation.
+
+    The task loses pending_question_resume (state and fence unchanged); the
+    question closes with resume_consumed, which names the dispatcher's
+    consumption receipt. From here the task is ordinary work again: the runner
+    door can move it to working, its result can complete it, and the same item
+    may ask the owner another question.
+    """
+    need(questions._ack_bridge is not None and questions._ack_writer is not None,'question_bridge_unavailable')
+    from core.mc_delegation_dispatcher.question_parking import QuestionParking, operation_id
+    bridge=questions._ack_bridge
+    need(type(bridge) is QuestionParking and type(questions._ack_writer) is AckWriter,'question_bridge_unavailable')
+    need(bridge.canonical.scope.service is questions.service and bridge.canonical.scope.pin==questions.pin
+         and bridge.store.principal==questions.principal,'question_ack_composition_mismatch')
+    need(type(question_id) is str and re.fullmatch(r'Q-[0-9a-f-]{36}',question_id)
+         and type(operation) is str and re.fullmatch(r'OB-qresume-[0-9a-f]{40}',operation))
+    cid='cmd-qconsume-'+digest([operation])[7:47]
+    payload=dict(question_id=question_id,operation_id=operation)
+    cdigest=digest(dict(kind=CONSUME_KIND,payload=payload,binding_id=questions._ack_writer.binding_id))
+    def plan(receipt):
+        b=validate_writer(questions,operation)
+        need(type(receipt) is dict and set(receipt)=={'operation_id','kind','digest','context'})
+        context=receipt['context']
+        need(receipt['operation_id']==operation_id(operation,'consume') and receipt['kind']=='question_resume_consume'
+             and type(context) is dict and digest(context)==receipt['digest'])
+        q=questions.service.journal.read(path_of('question',question_id))
+        need(q is not None and q['resume_operation_id']==operation and q['state']=='resumed'
+             and type(q.get('resume_ack')) is dict and q.get('resume_consumed') is None,'question_consumption_changed')
+        ack=q['resume_ack']
+        chain=questions._task(q['task_id'],q['data_scope']);task=chain[0]
+        need(task.get('pending_question_resume')==dict(operation_id=operation,
+             prepare_receipt_digest=ack['prepare_receipt_digest'])
+             and task['state'] in ('submitted','working') and task['fence_generation']==ack['target_fence']
+             and not task.get('active_question_ref'),'question_consumption_changed')
+        expected=dict(schema='dispatcher.question_consume/1',principal=questions.principal,
+            environment=questions.pin.environment,installation=questions.pin.installation,epoch=questions.pin.epoch,
+            source_operation_id=operation,question_id=question_id,task_id=task['task_id'],
+            target_fence=ack['target_fence'],prepare_receipt_digest=ack['prepare_receipt_digest'],ack_digest=digest(ack))
+        need(all(context.get(k)==v for k,v in expected.items()))
+        extra={'source_digest','card_id','request_id','generation','activation_operation','activation_digest','claim_event_id'}
+        need(set(context)==set(expected)|extra)
+        need(type(context['generation']) is int and context['generation']>=2)
+        for key in ('card_id','request_id','activation_operation','claim_event_id'):
+            need(type(context[key]) is str and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',context[key]))
+        for key in ('source_digest','activation_digest'):
+            need(type(context[key]) is str and re.fullmatch(r'(?:sha256:)?[0-9a-f]{64}',context[key]))
+        consumed=dict(schema='minimoi.question_resume_consumed/1',operation_id=operation,question_id=question_id,
+            task_id=task['task_id'],consume_receipt_digest=receipt['digest'],activation_digest=context['activation_digest'],
+            request_id=context['request_id'],generation=context['generation'],task_fence=context['target_fence'])
+        cmd=dict(schema='minimoi.partnership.command/1',command_id=cid,kind=CONSUME_KIND,target=dict(type='task',id=task['task_id']),
+            expected_revision=task['revision'],payload=payload,payload_digest=digest(payload),environment=questions.pin.environment,
+            data_scope=q['data_scope'],basis_ref=None,causal_parent=None,session_id=None,event_at=None,
+            runtime=dict(kind='deterministic',build='question_ack/1'))
+        need(not contracts.errors('command','command',cmd))
+        p=ConsumePlanner(questions.service,cmd,b)
+        p.links.update(task_id=task['task_id'],request_id=task['request_ref'],interpretation_id=task['interpretation_ref'])
+        changed=p.checked('task',p.stamp({k:v for k,v in task.items() if k!='pending_question_resume'},task))
+        question=p.checked('question',p.stamp(dict(q,state='closed',resume_consumed=consumed),q))
+        writes=[(path_of('task',task['task_id']),changed),(path_of('question',question_id),question)]
+        p.authorize_writes(writes)
+        return p.finish(writes,changed['revision'])
+    return bridge.run_consume(questions,operation,cid,cdigest,plan)

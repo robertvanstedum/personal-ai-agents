@@ -1866,6 +1866,9 @@
         },
         "resume_ack": {
           "$ref": "#/$defs/question_resume_ack"
+        },
+        "resume_consumed": {
+          "$ref": "#/$defs/question_resume_consumed"
         }
       },
       "allOf": [
@@ -2372,6 +2375,54 @@
           "minimum": 1
         },
         "target_fence": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "question_resume_consumed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "operation_id",
+        "question_id",
+        "task_id",
+        "consume_receipt_digest",
+        "activation_digest",
+        "request_id",
+        "generation",
+        "task_fence"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.question_resume_consumed/1"
+        },
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
+        },
+        "question_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/question_id"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "consume_receipt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "activation_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "task_fence": {
           "type": "integer",
           "minimum": 1
         }
