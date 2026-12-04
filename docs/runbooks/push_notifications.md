@@ -31,33 +31,25 @@ The VAPID contact is `mailto:no-reply@minimoi.ai` (the default; only a no-reply 
 One P-256 pair per environment. A subscription is bound to the public key it was made with: a new key means every
 device subscribes again, so treat the key as long-lived.
 
-### Dev (the Mac: Keychain)
+### Dev (dev.minimoi.ai: the EC2 staging host)
+
+Dev is the AWS staging host, reached only through `~/minimoi-runtime/operators/dev-to-aws-staging-20261030/ssm_run.sh`.
+The host's role cannot read Parameter Store, and none is added for this. The Dev key pair and Chief of Staff's raise
+token are made **on the host** by one script, so the private key never travels and is never printed:
 
 ```bash
-umask 077
-d=$(mktemp -d)
-openssl ecparam -name prime256v1 -genkey -noout -out "$d/vapid.pem"
-security add-generic-password -U -s minimoi_push_vapid -a private_key -w "$(base64 < "$d/vapid.pem" | tr -d '\n')"
-openssl ec -in "$d/vapid.pem" -pubout -outform DER 2>/dev/null | tail -c 65 | base64 | tr '+/' '-_' | tr -d '=\n'; echo
-rm -P "$d/vapid.pem"; rmdir "$d"
+~/minimoi-runtime/operators/dev-to-aws-staging-20261030/ssm_run.sh <checkout>/scripts/staging/push_dev_keys.sh 120
 ```
 
-The last `openssl` line prints the **public** key (87 characters). It is not secret: put it in the dev `.env` as
-`MINIMOI_PUSH_VAPID_PUBLIC=<public key>`.
+It writes `/opt/minimoi-staging/push/vapid-private.pem` and `/opt/minimoi-staging/push-raise/token` (root 0600, in
+root 0700 folders). It prints only the public key (87 characters, not secret) and the token's hash, and keeps both in
+`/opt/minimoi-staging/push/public.env`. It refuses to run a second time, so an existing key is never replaced.
 
-Project the key into the dev root for the portal container (same shape as production):
-
-```bash
-STAGING_ROOT=${STAGING_ROOT:-$HOME/minimoi-staging}
-install -d -m 0700 "$STAGING_ROOT/push" "$STAGING_ROOT/push-raise" "$STAGING_ROOT/data/guild/push"
-( umask 077; security find-generic-password -s minimoi_push_vapid -a private_key -w | base64 -d > "$STAGING_ROOT/push/vapid-private.pem" )
-( umask 077; openssl rand -hex 32 > "$STAGING_ROOT/push-raise/token" )
-printf 'chief-of-staff:%s\n' "$(tr -d '\n' < "$STAGING_ROOT/push-raise/token" | shasum -a 256 | cut -d' ' -f1)"
-```
-
-The last line prints the raise token's **hash** for the dev `.env`: `MINIMOI_PUSH_RAISE_TOKENS=<that line>`. Also set
-`MINIMOI_PUSH=on` and `MINIMOI_PUSH_RAISE_URL=http://portal:5001`, then restart the portal and cos-scheduler. If
-`scripts/staging/env.sh` rewrites the dev `.env`, add the four keys again after it.
+Dev's compose files come from a pinned release folder, so push is switched on as a Dev slice, as every Dev change is.
+The slice adds the pinned push packages in their own build step (the file overlay builds with `--network none`). It
+mounts the two folders read-only, sets `MINIMOI_PUSH=on`, `MINIMOI_PUSH_DIR`, `MINIMOI_PUSH_VAPID_KEY_FILE`,
+`MINIMOI_PUSH_VAPID_PUBLIC`, `MINIMOI_PUSH_RAISE_TOKENS` on the portal and `MINIMOI_PUSH_RAISE_URL`,
+`MINIMOI_PUSH_RAISE_TOKEN_FILE` on cos-scheduler from `public.env`, and recreates only those two.
 
 ### Production (Parameter Store SecureString)
 
@@ -86,7 +78,7 @@ the tag it already runs.
 
 ```bash
 sudo /opt/minimoi/scripts/deploy_mc_container_ec2.sh push status      # production
-stat -f '%Lp %Su' "$STAGING_ROOT/push/vapid-private.pem"                  # dev: must say 600
+stat -c '%a %U' /opt/minimoi-staging/push/vapid-private.pem             # dev, through ssm_run.sh: must say 600 root
 ```
 
 Signed in as the owner, `GET /push/v1/status` answers `"key": "ok"`, the number of devices, the last send and the last
@@ -113,6 +105,6 @@ push service (429, 5xx), the portal's own network or a missing library never for
 sudo /opt/minimoi/scripts/deploy_mc_container_ec2.sh push off           # production
 ```
 
-Dev: set `MINIMOI_PUSH=off` and empty `MINIMOI_PUSH_RAISE_URL`, then restart the portal and cos-scheduler. Off, the
+Dev: restore the two images the push slice's `applied.json` names (an overlay `up` of the portal and cos-scheduler). Off, the
 portal registers no push route and starts no push thread, and Chief of Staff sends nothing. The devices are kept, so
 turning it on again with the same key needs no new subscription.
