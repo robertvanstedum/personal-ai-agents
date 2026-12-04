@@ -22,6 +22,8 @@ from minimoi_portal.guild_ui.mc.voice_walk import (
 
 ROOT = Path(__file__).resolve().parents[3]
 TELL = "Tell Claude Code the voice menu still offers Grok while the call is on OpenAI."
+COMMAND = "The voice menu still offers Grok while the call is on OpenAI."
+SPOKEN = "Saved for your approval: to Claude Code, the voice menu still offers Grok while the call is on OpenAI."
 CONV = "c-walkslice2"
 WHEN = datetime(2026, 12, 3, 18, 0, tzinfo=timezone.utc)
 
@@ -51,12 +53,12 @@ def test_case_15_saves_his_transcript_and_a_later_approval_sends_once(tmp_path):
     hold(session, "Task: tell him the menu is wrong.", "robert")
     saved = _hear(store, session, TELL, sender)
     assert saved["saved"] is True and saved["ended"] is False and saved["speak"] is True
-    assert saved["say"] == "Saved for your approval."
-    assert saved["action"]["text"] == TELL and not saved["action"]["text"].startswith("Task:")
+    assert saved["say"] == SPOKEN
+    assert saved["action"]["text"] == COMMAND and not saved["action"]["text"].startswith("Task:")
     later = WHEN + timedelta(minutes=5)
     assert _window_closed(session, later)
     approved = flow.take_reply(store, conversation=CONV, text="approved", is_latest=True, owner="owner", sender=sender)
-    assert approved["sent"] is True and len(sender.rows) == 1 and sender.rows[0]["text"] == TELL
+    assert approved["sent"] is True and len(sender.rows) == 1 and sender.rows[0]["text"] == COMMAND
     again = flow.take_reply(store, conversation=CONV, text="approved", is_latest=True, owner="owner", sender=sender)
     assert again.get("sent") is not True and len(sender.rows) == 1
     assert voice_walk._owned(session, "robert") is not None
@@ -83,11 +85,11 @@ def test_a_ticket_is_not_parked_and_a_dropped_call_leaves_the_action(tmp_path):
         assert out.get("saved") is not True and out["ended"] is False
         assert store.pending_count(CONV) == 0
     saved = _hear(store, session, "Tell Codex to stop.", sender)
-    assert saved["action"]["text"] == "Tell Codex to stop."
+    assert saved["action"]["text"] == "Stop."
     voice_walk._SESSIONS.pop(session, None)
     assert store.pending_count(CONV) == 1
     approved = flow.take_reply(store, conversation=CONV, text="approved", is_latest=True, owner="owner", sender=sender)
-    assert approved["sent"] is True and sender.rows[0]["text"] == "Tell Codex to stop."
+    assert approved["sent"] is True and sender.rows[0]["text"] == "Stop."
 
 
 def test_a_bare_yes_inside_the_window_approves_and_outside_it_does_not(tmp_path):

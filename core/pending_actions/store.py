@@ -28,6 +28,11 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _bound(addressee, text: str) -> str:
+    from .classify import bound_text
+    return bound_text(addressee, text)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -100,7 +105,7 @@ class Store:
                 "kind": kind,
                 "addressee": addressee,
                 "text": exact,
-                "text_hash": text_hash(exact),
+                "text_hash": text_hash(_bound(addressee, exact)),
                 "state": "pending",
                 "source": source,
                 "created": _now(),
@@ -222,7 +227,7 @@ class Store:
             if row.get("state") != "pending":
                 return
             row["text"] = exact
-            row["text_hash"] = text_hash(exact)
+            row["text_hash"] = text_hash(_bound(row.get("addressee"), exact))
             row["preparing"] = preparing is True
 
         return self._update(conversation, action_id, change)

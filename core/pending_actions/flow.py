@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from .classify import classify
+from .classify import classify, saved_line
 from .store import present
 from .words import parse
 
@@ -47,8 +47,9 @@ def consider(store, *, conversation: str, partner: str, owner: str, text: str,
     row = store.save(conversation=conversation, owner=owner, kind=reading.kind, text=reading.text,
                      addressee=reading.addressee, source=source, request_id=request_id,
                      preparing=reading.kind == "draft")
+    spoken = saved_line(reading.addressee, reading.text) if reading.addressee else SAVED_LINE
     return {"outcome": "draft" if reading.kind == "draft" else "saved", "action": present(row, full=True),
-            "pending_count": store.pending_count(conversation), "spoken": SAVED_LINE, "handled": True}
+            "pending_count": store.pending_count(conversation), "spoken": spoken, "handled": True}
 
 
 def _private_conversation(conversation: str) -> bool:
@@ -137,10 +138,14 @@ def change(store, conversation: str, text: str, *, owner: str, source: str = "ch
     store.drop(conversation, old["id"])
     # not_here is Chief of Staff refusing a new message. This row already exists, so the correction is saved.
     if made is None or made.get("outcome") in ("private", "not_here"):
-        row = store.save(conversation=conversation, owner=owner, kind=old.get("kind") or "send", text=text,
-                         addressee=old.get("addressee"), source=source, preparing=old.get("kind") == "draft")
+        reading = classify(text)
+        exact = reading.text if reading is not None and reading.kind == "send" else text
+        who = reading.addressee if reading is not None and reading.kind == "send" else old.get("addressee")
+        row = store.save(conversation=conversation, owner=owner, kind=old.get("kind") or "send", text=exact,
+                         addressee=who, source=source, preparing=old.get("kind") == "draft")
+        spoken = saved_line(who, exact) if who else SAVED_LINE
         return {"handled": True, "outcome": "saved", "replaced": old["id"], "action": present(row, full=True),
-                "spoken": SAVED_LINE}
+                "spoken": spoken}
     made["replaced"] = old["id"]
     return made
 

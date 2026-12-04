@@ -41,5 +41,6 @@ def park(work, *, item, now, answer_s):
                 asked_at=now if armed else None, expires=(now + answer_s) if armed else None,
                 screen=not armed)
     decision = {"decision": "ask", "saved": True, "action_id": slot["action_id"], "kind": "consult",
-                "owner_item_id": item, "text_sha256": digest}
+                "owner_item_id": item, "text_sha256": digest,
+                "line": work.get("spoken") or "Saved for your approval."}
     return decision, slot, False

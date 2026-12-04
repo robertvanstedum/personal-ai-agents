@@ -802,7 +802,7 @@ export function directVoice(d) {
   function wordFor(x) {
     if (lifecycle !== 'live') return { skip: true };
     switch (x.decision) {
-      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : x.saved ? (SAY + 'Saved for your approval.') : ASK_LINE };
+      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : x.saved ? (SAY + (x.line || 'Saved for your approval.')) : ASK_LINE };
       // No reply follows his yes: the outcome is said when it answers. A lookup (no yes) says once that it is checking (#561).
       case 'confirm': return x.lookup ? { instruction: SAY + CHECKING } : { skip: true, quiet: true };
       case 'read_back': return { instruction: readBackLine(x.text) };

@@ -13,7 +13,7 @@ Decisions, recorded with the code (13 Nov 2026, while Robert tests Mein Deutsch 
 - The stored note is MC's sentence, marked "confirmed by Robert, by voice", written
   by ``mc``. He may be told to say "Noted" only after the register returns an id.
   That note is a decision that only remembers. A ``Task:`` read-back is not saved:
-  the pending action, when there is one, is his own transcript.
+  the pending action, when there is one, is the command, spoken before he approves.
 - A typed line and a receipt reach the open session as data. Neither ends it.
 - The whole call is saved at the end as one file, like a Mein Deutsch session: every
   turn, no length cap, in MC's turns folder (#578). It is not a note and not a decision.

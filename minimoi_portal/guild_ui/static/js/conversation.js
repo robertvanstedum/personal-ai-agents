@@ -1318,7 +1318,8 @@ async function paintPending() {
   box.hidden = false;
   for (const item of items) {
     const row = el('div', { 'data-pending-id': item.id, 'data-created': item.created || '' });
-    const title = item.addressee ? `${item.title || 'Waiting for your approval'} — ${item.addressee}` : (item.title || 'Waiting for your approval');
+    const who = item.receiver || item.addressee;
+    const title = who ? `${item.title || 'Waiting for your approval'} — ${who}` : (item.title || 'Waiting for your approval');
     row.append(el('p', {}, title));
     if (item.runs_next) row.append(el('p', {}, 'Approved. It runs next.'));
     if (item.outline) row.append(el('pre', {}, item.outline));

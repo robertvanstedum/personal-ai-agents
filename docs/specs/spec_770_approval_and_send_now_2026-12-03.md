@@ -27,7 +27,7 @@ Send now is how a typed message gets in without waiting for the running reply to
 
 ## Rules
 
-1. **Save the text that will be used.** On a call, work that changes something becomes one pending action. The partner says one short line, "Saved for your approval." No card id is spoken, and there is no second spoken question. The action appears in that conversation's chat within two seconds, while the call continues. It does not expire in minutes. It stays until it is approved, changed, or dropped.
+1. **Save the text that will be used.** On a call, work that changes something becomes one pending action. The partner says the command he would approve, "Saved for your approval: to Claude Code, check the voice on Dev." The saved words are that command, not his sentence to the partner. Approval is bound to that recipient and that command. The row names which Claude Code receives it. No card id is spoken, and there is no second spoken question. The action appears in that conversation's chat within two seconds, while the call continues. It does not expire in minutes. It stays until it is approved, changed, or dropped.
 2. **Preparing is not changing.** "Do this ticket" or "make a spec" does not approve a blank check, and it does not ask for two yeses. The request runs at once as a draft turn. That turn may propose and may not execute. The pending action is the partner's own proposal, with the real title and body: Master Craftsman's tool proposal, or Chief of Staff's task proposal. One approval, of that text. A message to Claude Code, Codex, or Grok is different: his own sentence is already the text, so no draft turn runs, and that sentence is the pending action.
 3. **One approval, bound on the server.** Approval is bound to that action's id and the exact text. A typed remark that is not an approval approves nothing. An approval of an action that is gone runs nothing and says so. An edit drops the old action and creates a new one. The old id cannot be approved.
 4. **A bare yes is only for the moment he was just asked.** A bare spoken yes approves only as his next utterance after "Saved for your approval," inside the answer window already used on the direct path (`ANSWER_S`, 30 seconds from the line starting to play). After that, on the call, it takes approval words: "approve it," "approved," or "send it." A bare typed "yes" approves only when that action is the last thing shown in that chat. Otherwise it takes "approved," naming which, or the button. A "yes" to a later question does not run an older action.
@@ -160,7 +160,7 @@ The verbs are one set: tell, ask, message, contact, notify, and ping.
 
 | Moment | Chat | Voice |
 | --- | --- | --- |
-| He asks for a message with real words | That sentence, and a button | "Saved for your approval." |
+| He asks for a message with real words | The command, who receives it, and a button | "Saved for your approval: to Claude Code, check the voice on Dev." |
 | He asks for a ticket or a specification | "Preparing the draft." Then the proposal. A short one shows its title and body. A long one, past about 800 characters, shows its title and an outline, and the full text is behind a link. Nothing is saved yet. | One line that it is saved, once the proposal exists |
 | He says yes as his next utterance | That action approved, then its receipt | The call continues. One line after the receipt. |
 | He says yes later, or to another question | Nothing runs | The call continues |

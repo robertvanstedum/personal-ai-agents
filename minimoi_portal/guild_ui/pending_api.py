@@ -52,11 +52,42 @@ def _json(body, status=200):
     return response
 
 
+def claude_code_receiver(root):
+    """Which Claude Code will get a saved send. A held lease is the managed helper. No lease is the desktop session."""
+    if not root:
+        return None
+    try:
+        from core.agent_requests.ledger import connection_owner
+        owner = connection_owner(root, "claude-code")
+    except Exception:
+        return None
+    if owner:
+        return "Claude Code, the managed helper"
+    return "Claude Code, the desktop session"
+
+
+def _with_receiver(shown, root):
+    if shown.get("addressee") != "Claude Code":
+        return shown
+    receiver = claude_code_receiver(root)
+    if receiver:
+        shown["receiver"] = receiver
+    return shown
+
+
 def list_pending(cid):
     store = _store()
     if store is None:
         return _json({"items": [], "count": 0, "available": False})
-    return _json({**flow.listing(store, cid), "available": True})
+    shown = flow.listing(store, cid)
+    try:
+        from . import agent_ask
+        svc = agent_ask.service()
+        root = getattr(svc, "root", None) if svc is not None else None
+    except Exception:
+        root = None
+    shown["items"] = [_with_receiver(item, root) for item in shown["items"]]
+    return _json({**shown, "available": True})
 
 
 def get_pending(cid, action_id):
@@ -118,8 +149,10 @@ def edit_pending(cid, action_id):
             saved = store.save(conversation=cid, owner="owner", kind=row.get("kind") or "send", text=text,
                                addressee=row.get("addressee"), source="chat")
             from core.pending_actions.store import present
+            from core.pending_actions.classify import saved_line
+            spoken = saved_line(row.get("addressee"), text) if row.get("addressee") else flow.SAVED_LINE
             return _json({"handled": True, "outcome": "saved", "replaced": action_id,
-                          "action": present(saved, full=True), "spoken": flow.SAVED_LINE})
+                          "action": present(saved, full=True), "spoken": spoken})
         made["replaced"] = action_id
         return _json(made)
     result = flow.change(store, cid, text, owner="owner", source="chat")
