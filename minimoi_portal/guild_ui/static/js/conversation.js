@@ -1464,7 +1464,9 @@ export function initConversation(p) {
           const asked = new URLSearchParams(location.search).get('c');
           return /^(shop-floor-thread|c-[0-9a-f]{12})$/.test(asked || '') ? asked : page?.conversation?.id;
         },
-        chatOpen: () => Boolean(panel) && panel.dataset.mode !== 'pill',
+        // Inside Chief of Staff's side-by-side frame, a closed companion is only hidden: it is not on screen.
+        chatOpen: () => Boolean(panel) && panel.dataset.mode !== 'pill'
+          && !(window.frameElement && !window.frameElement.getClientRects().length),
         frame: window.top !== window });
     }).catch(() => {});
   }
