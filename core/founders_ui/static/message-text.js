@@ -75,9 +75,92 @@
     return out;
   }
 
+  // A simple Markdown table (GitHub's form: a header row, a dashes row with the same number of cells, then rows with
+  // a pipe) becomes a real table, drawn like Master Craftsman's. Every cell goes through pieces(), so a cell holds only
+  // text, bold, code and links: never HTML. Lines inside a ``` fence are never read as a table.
+  const DASHES = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  function cells(line) {
+    let row = line.trim();
+    if (row.startsWith('|')) row = row.slice(1);
+    if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
+    const out = [];
+    let word = '';
+    for (let i = 0; i < row.length; i += 1) {
+      if (row[i] === '\\' && row[i + 1] === '|') { word += '|'; i += 1; continue; }
+      if (row[i] === '|') { out.push(word.trim()); word = ''; continue; }
+      word += row[i];
+    }
+    out.push(word.trim());
+    return out;
+  }
+  function aligned(spec) {
+    const s = spec.trim();
+    if (s.startsWith(':') && s.endsWith(':')) return 'center';
+    if (s.endsWith(':')) return 'right';
+    return '';
+  }
+  function cell(tag, words, align) {
+    const node = document.createElement(tag);
+    if (align) node.setAttribute('data-align', align);
+    node.append(...pieces(words));
+    return node;
+  }
+  function table(lines) {
+    const head = cells(lines[0]);
+    const aligns = cells(lines[1]).map(aligned);
+    const node = document.createElement('table');
+    node.className = 'mm-md-table';
+    const thead = document.createElement('thead');
+    const top = document.createElement('tr');
+    top.append(...head.map((words, i) => cell('th', words, aligns[i])));
+    thead.append(top);
+    node.append(thead);
+    if (lines.length > 2) {
+      const tbody = document.createElement('tbody');
+      for (const line of lines.slice(2)) {
+        const row = cells(line);
+        const tr = document.createElement('tr');
+        tr.append(...head.map((_, i) => cell('td', row[i] || '', aligns[i])));
+        tbody.append(tr);
+      }
+      node.append(tbody);
+    }
+    return node;
+  }
+  function blocks(text) {
+    const lines = text.split('\n');
+    const out = [];
+    let prose = [];
+    let fenced = false;
+    const flush = () => {
+      if (prose.length) out.push(...pieces(prose.join('\n')));
+      prose = [];
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) fenced = !fenced;
+      const next = lines[i + 1];
+      if (!fenced && line.includes('|') && next !== undefined && DASHES.test(next) && next.includes('-')
+          && cells(line).length === cells(next).length && (line.trim().startsWith('|') || next.includes('|'))) {
+        let end = i + 2;
+        while (end < lines.length && lines[end].trim() && lines[end].includes('|')) end += 1;
+        // The message keeps its line breaks (pre-wrap): blank lines at the table's edges are its margin's job.
+        while (prose.length && !prose[prose.length - 1].trim()) prose.pop();
+        flush();
+        out.push(table(lines.slice(i, end)));
+        i = end - 1;
+        while (i + 1 < lines.length && !lines[i + 1].trim()) i += 1;
+        continue;
+      }
+      prose.push(line);
+    }
+    flush();
+    return out;
+  }
+
   function render(node, text) {
     node.textContent = '';
-    node.append(...pieces(String(text || '')));
+    node.append(...blocks(String(text || '')));
   }
 
   window.MiniMoiMessageText = { render };

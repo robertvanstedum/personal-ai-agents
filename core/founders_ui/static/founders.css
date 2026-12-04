@@ -659,3 +659,9 @@ body.gu[data-page=floor] .floor-strip{margin:0;padding:4px 16px;border:0;border-
 .minimoi-notice strong{font-weight:600}.minimoi-notice p{margin:5px 0 0}
 .minimoi-notice button{position:absolute;right:4px;top:4px;width:36px;height:36px;border:0;background:transparent;color:inherit;font:24px 'Source Sans 3',sans-serif;cursor:pointer}
 .minimoi-notice button:focus-visible{outline:2px solid #153e33;outline-offset:-3px}
+/* A Markdown table in a partner's reply (message-text.js): drawn like Master Craftsman's (.msg-md table), wide tables
+   scroll sideways, and the message's pre-wrap stays out of the cells. */
+.mm-md-table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;margin:6px 0 10px;font-size:.88em;line-height:1.45;white-space:normal;overflow-wrap:normal;word-break:normal}
+.mm-md-table th,.mm-md-table td{border:1px solid var(--line-strong,var(--line));padding:3px 8px;text-align:left;vertical-align:top}
+.mm-md-table th{background:var(--paper-deep,#ebe2d2);font-weight:700}
+.mm-md-table [data-align=center]{text-align:center}.mm-md-table [data-align=right]{text-align:right}
