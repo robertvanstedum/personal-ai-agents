@@ -349,6 +349,16 @@ class ChiefOfStaff(DirectVoiceAdapter):
         except InvalidConferTurn:                         # explicit but empty or too long: refuse() says so at dispatch
             return None
 
+    def note_words(self, text):
+        """#776: the note's words by the one note grammar (confer_service), for the saved line."""
+        from domains.cos.confer_service import note_words
+        return note_words(text)
+
+    def empty_note(self, text):
+        """#776: "Yeah, make a note" names nothing to keep: nothing is saved, and he is asked what it should say."""
+        from domains.cos.confer_service import note_request_without_words
+        return note_request_without_words(text)
+
     def in_writing(self, name, text):
         """Text the turn service treats as a command (/new resets her runtime session; /remind sets a reminder; any other
         slash command), read by the service's own parser (confer_service.slash_command): done in writing only (§6.4)."""

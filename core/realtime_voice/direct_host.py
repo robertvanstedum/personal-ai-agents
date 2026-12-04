@@ -1098,6 +1098,16 @@ class DirectVoiceAdapter:
         It only proposes a waiting action, which acts on nothing until his yes; the dispatch still passes refuse()."""
         return None
 
+    def note_words(self, text):
+        """Optional (#776): the note's own words when the owner's words are an explicit note by the host's grammar, else
+        None. The saved line says them back ("Saved: …"). Default: the core's plain reading of "note to/that …"."""
+        return None
+
+    def empty_note(self, text):
+        """Optional (#776): True when the owner asks for a note and names nothing to keep ("Yeah, make a note"). The core
+        then saves nothing and asks what the note should say. Default: never."""
+        return False
+
     def typed_turn(self, handle, principal, sid, n, name, text, *, item):
         """The owner's words through the person's typed turn, as if typed: the result the provider is given (ok,
         spoken, receipt, receipt_kind, saved, answered, …). ``n``: this consult's place in the session (1–12). ``item``:
@@ -1188,20 +1198,22 @@ _KEPT = re.compile(r"\bnote\s+(?:to|that|saying|:)\s+(.+)$", re.I)
 _STALL = re.compile(r"still running|not finished yet", re.I)
 
 
-def _kept_words(text):
-    """The note itself, when the sentence names one. Otherwise the sentence."""
-    from domains.cos.confer_service import InvalidConferTurn, parse_explicit_note
-    try:
-        body = parse_explicit_note(text or "")
-    except InvalidConferTurn:
-        body = None
+def _kept_words(text, adapter=None):
+    """The note itself, when the sentence names one (by the host's grammar, adapter.note_words). Otherwise the
+    sentence."""
+    body = None
+    if adapter is not None:
+        try:
+            body = adapter.note_words(text or "")
+        except Exception:
+            log.exception("direct voice: note_words failed; the plain reading is used")
     if isinstance(body, str) and body.strip():
         return body.strip()
     found = _KEPT.search(" ".join((text or "").split()))
     return found.group(1).strip(" .") if found else " ".join((text or "").split())
 
 
-def _saved_line(slot, answer):
+def _saved_line(slot, answer, adapter=None):
     """A note or a post-it is spoken only once it is saved, and the line says what was saved.
 
     A progress line ("It's still running") is not the confirmation. The page stays quiet until the save.
@@ -1209,7 +1221,7 @@ def _saved_line(slot, answer):
     if not isinstance(answer, dict) or slot.get("kind") not in ("note", "postit"):
         return answer if isinstance(answer, dict) else {}
     if answer.get("saved") is True:
-        words = _kept_words(slot.get("text") or "")
+        words = _kept_words(slot.get("text") or "", adapter)
         head = "Post-it added" if slot.get("kind") == "postit" else "Saved"
         return {**answer, "saved_words": words, "spoken": f"{head}: {words}."}
     spoken = answer.get("spoken") if isinstance(answer.get("spoken"), str) else ""
@@ -1664,8 +1676,12 @@ class DirectSessions(ConsultLedger):
             label = "chat"                                  # a bare yes or stop is never a request (D16)
         # Phone test, 4 Dec: "Yeah, make a note" with nothing to keep was offered for a yes.
         # Ask what it should say. Save nothing, and do not send it anywhere.
-        from domains.cos.confer_service import note_request_without_words
-        if note_request_without_words(text):
+        try:
+            empty = self._adapter.empty_note(text) is True
+        except Exception:
+            log.exception("%s direct voice: empty_note failed; read as not empty", self._adapter.person["domain"])
+            empty = False
+        if empty:
             return {"decision": "chat", "heard": "note", "reason": "empty_note",
                     "line": "What should the note say? Nothing was saved."}
         if label != "yes" and hasattr(self._adapter, "take_spoken"):
@@ -2322,9 +2338,9 @@ def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n,
             # saved goes with it (review v3 M1): the page says "Saved." for a late result only when the host saved it
             saved = result.get("saved") is True
             sessions.announce(sid, {"owner_item_id": item, "tool": name, "outcome": result["outcome"],
-                                    "spoken": (f"Saved: {_kept_words(text)}." if saved else result.get("spoken") or ""),
+                                    "spoken": (f"Saved: {_kept_words(text, adapter)}." if saved else result.get("spoken") or ""),
                                     **({"saved": result["saved"]} if isinstance(result.get("saved"), bool) else {}),
-                                    **({"saved_words": _kept_words(text)} if saved else {})})
+                                    **({"saved_words": _kept_words(text, adapter)} if saved else {})})
     worker = copy_current_request_context(work) if has_request_context() else work
     threading.Thread(target=worker, name=f"voice-consult-{item}", daemon=True).start()
     finished.wait(consult_wait(adapter, read_only))
@@ -2967,7 +2983,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                             "owner_item_id": slot["owner_item_id"]}), 200
         answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"], slot["owner_item_id"],
                                  read_only=slot.get("read_only") is True, offer=slot.get("offer") is True)
-        answer = _saved_line(slot, answer)
+        answer = _saved_line(slot, answer, adapter)
         return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
                         "owner_item_id": slot["owner_item_id"]}), status
 

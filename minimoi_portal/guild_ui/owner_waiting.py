@@ -161,9 +161,46 @@ class _Partial(ow.Unreadable):
         self.items = items
 
 
+_WORKER_EVENTS = ("receipt", "progress", "result")
+
+
+def agent_needs_you(root, *, where) -> list:
+    """Open agent requests whose latest word from the worker is a question for the owner (needs-you). A later
+    progress, receipt or result means the agent went on, so it no longer waits on him.
+
+    Here, not in core/owner_waiting: the request ledger is a Guild backend module, and only the portal reads it."""
+    if root is None:
+        raise ow.Unreadable("not configured on this host")
+    from core.agent_requests import ledger
+    if not os.path.isdir(os.path.join(str(root), "requests")):
+        if os.path.isdir(str(root)):
+            return []
+        raise ow.Unreadable("ledger folder not found")
+    out = []
+    for rid in ledger._all_ids(str(root)):
+        doc = ledger.load(str(root), rid)
+        if not doc or doc["closed"] is not None or doc["needs_you"] is None:
+            continue
+        asked = doc["needs_you"]
+        after = False
+        for ev in doc["events"]:
+            if ev is asked:
+                after = True
+                continue
+            if after and ev.get("kind") in _WORKER_EVENTS:
+                break
+        else:
+            req = doc["request"]
+            who = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}.get(req.get("to"), "An agent")
+            conversation = req.get("conversation_id")
+            out.append(ow.item("agent_requests", f"{who} asks you", asked.get("text"), asked.get("at"),
+                            where(conversation, rid), rid))
+    return out
+
+
 def read_agent_requests(prefix, root=None):
     root = root if root is not None else _ledger_root()
-    return ow.agent_needs_you(root, where=_mc_where(prefix))
+    return agent_needs_you(root, where=_mc_where(prefix))
 
 
 def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_root=None):

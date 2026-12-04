@@ -234,6 +234,15 @@ _NOTE_SHELL = re.compile(
 )
 
 
+def note_words(text: str) -> str | None:
+    """The note's own words when ``text`` is an explicit note by this grammar, else None (an empty or too-long note too)."""
+    try:
+        body = parse_explicit_note(text or "")
+    except InvalidConferTurn:
+        return None
+    return body.strip() if isinstance(body, str) and body.strip() else None
+
+
 def note_request_without_words(text: str) -> bool:
     """A request to make a note that names nothing to keep. Nothing should be saved."""
     words = " ".join((text or "").split())

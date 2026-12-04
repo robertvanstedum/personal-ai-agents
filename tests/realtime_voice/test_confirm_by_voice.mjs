@@ -653,7 +653,8 @@ for (const provider of ['openai', 'xai']) {
       await t.advance(10000);
       played.done();
       assert.equal(t.consults().length, 1);
-      const line = done.saved === true ? 'Saved.' : done.spoken;                      // M1: what ran, never the label
+      // M1: what ran, never the label. A saved note says its own words (#776: "Saved: …").
+      const line = done.saved === true ? (done.saved_words ? `Saved: ${done.saved_words}.` : 'Saved.') : done.spoken;
       assert.ok(t.lines().includes(done.saved === true ? `Say this briefly, adding nothing: ${line}` : D.answerLine(line)), JSON.stringify(t.lines()));
       if (done.saved !== true) {
         assert.ok(!t.lines().some((l) => /Saved\.|Post-it added\./.test(l)), JSON.stringify(t.lines()));

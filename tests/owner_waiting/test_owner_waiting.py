@@ -126,19 +126,20 @@ def _request(root, rid="r-" + "a" * 24):
 
 def test_an_open_needs_you_is_listed_until_the_agent_goes_on(tmp_path):
     from core.agent_requests import ledger
+    from minimoi_portal.guild_ui.owner_waiting import agent_needs_you
     rid = _request(tmp_path)
     where = lambda c, r=None: f"chat {c}"
-    assert ow.agent_needs_you(tmp_path, where=where) == []
+    assert agent_needs_you(tmp_path, where=where) == []
     ledger.needs_you(str(tmp_path), rid, "claude-code", "Which branch should I use?")
-    got = ow.agent_needs_you(tmp_path, where=where)
+    got = agent_needs_you(tmp_path, where=where)
     assert [(i["kind"], i["words"], i["where"], i["ref"]) for i in got] == [
         ("Claude Code asks you", "Which branch should I use?", "chat c-0123abcd", rid)]
     ledger.progress(str(tmp_path), rid, "claude-code", "Using main, carrying on")
-    assert ow.agent_needs_you(tmp_path, where=where) == []
+    assert agent_needs_you(tmp_path, where=where) == []
     ledger.needs_you(str(tmp_path), rid, "claude-code", "One more question")
-    assert len(ow.agent_needs_you(tmp_path, where=where)) == 1
+    assert len(agent_needs_you(tmp_path, where=where)) == 1
     ledger.result(str(tmp_path), rid, "claude-code", "Done")
-    assert ow.agent_needs_you(tmp_path, where=where) == []
+    assert agent_needs_you(tmp_path, where=where) == []
 
 
 # ── Master Craftsman (portal) ───────────────────────────────────────────────────────────────────────────────

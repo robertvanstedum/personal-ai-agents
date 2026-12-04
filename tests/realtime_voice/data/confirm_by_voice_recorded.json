@@ -183,7 +183,8 @@
       "owner_item_id": "t0",
       "receipt": "id-1",
       "saved": true,
-      "spoken": "Saved."
+      "saved_words": "the kiln is hot",
+      "spoken": "Saved: the kiln is hot."
      }
     }
    ]
@@ -369,7 +370,8 @@
       "receipt": "id-1",
       "receipt_kind": "operation",
       "saved": true,
-      "spoken": "Saved."
+      "saved_words": "the kiln is hot",
+      "spoken": "Saved: the kiln is hot."
      }
     }
    ]

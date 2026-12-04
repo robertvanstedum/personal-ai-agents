@@ -469,6 +469,16 @@ class _MasterCraftsman(DirectVoiceAdapter):
             return "note"
         return "postit" if board_commands.parse(text) else None
 
+    def note_words(self, text):
+        """#776: the note's words by the one note grammar (confer_service), for the saved line."""
+        from domains.cos.confer_service import note_words
+        return note_words(text)
+
+    def empty_note(self, text):
+        """#776: "Yeah, make a note" names nothing to keep: nothing is saved, and he is asked what it should say."""
+        from domains.cos.confer_service import note_request_without_words
+        return note_request_without_words(text)
+
     def _pending_store(self):
         if getattr(self, "_pending_store_override", None) is not None:
             return self._pending_store_override
