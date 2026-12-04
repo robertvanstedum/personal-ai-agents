@@ -89,17 +89,19 @@ test('pipes that are not a table stay text, and a fenced table stays code text',
   assert.equal(walk(el,'table').length,0,text);assert.equal(el.textContent,text.replace(/```/g,'```'));
  }
 });
-test('a [words](address) link is a new-tab link for http(s) and this site, and words alone for anything else',()=>{
+test('a [words](address) link is a new-tab link for http(s) and the platform\'s own pages, and words alone for anything else',()=>{
  const {document,window}=page('message-text.js'),el=document.createElement('p');
  window.MiniMoiMessageText.render(el,'| Where | Link |\n|---|---|\n| chat | [MC chat](/guild-next/guild/build?c=c-1de24f3aad6d) |');
  const [a]=walk(el,'a');
  assert.equal(a.attrs.href,'/guild-next/guild/build?c=c-1de24f3aad6d');assert.equal(a.attrs.target,'_blank');
  assert.equal(a.attrs.rel,'noopener noreferrer');assert.equal(a.textContent,'MC chat');
  assert.equal(walk(el,'td')[1].textContent,'MC chat');
- window.MiniMoiMessageText.render(el,'See [the docs](https://dev.minimoi.ai/health), then **[bold](/x)**.');
- assert.deepEqual(walk(el,'a').map(n=>n.attrs.href),['https://dev.minimoi.ai/health','/x']);
- assert.equal(el.textContent,'See the docs, then bold.');
- for (const bad of ['javascript:alert(1)','data:text/html,x','//evil.example/x','/\\\\evil','vbscript:x']) {
+ window.MiniMoiMessageText.render(el,'See [the docs](https://dev.minimoi.ai/health), then **[bold](/app/cos)**, [MC](/guild-next/guild/build) and [note](/guild-next/guild/board?note=12).');
+ assert.deepEqual(walk(el,'a').map(n=>n.attrs.href),['https://dev.minimoi.ai/health','/app/cos','/guild-next/guild/build','/guild-next/guild/board?note=12']);
+ assert.equal(el.textContent,'See the docs, then bold, MC and note.');
+ for (const bad of ['javascript:alert(1)','data:text/html,x','//evil.example/x','/\\\\evil','vbscript:x','/logout','/x',
+   '/guild-next/api/v1/notes','/guild-next/guild/build?c=x&delete=1','/guild-next/guild/build/queue','/guild-next/guild/build?paused=1',
+   '/app/cos/api','/app/cos#x','/APP/COS','//app/cos','/guild-next/guild/board?note=0']) {
   window.MiniMoiMessageText.render(el,`Go [here](${bad}) now`);
   assert.equal(walk(el,'a').length,0,bad);assert.equal(el.textContent,'Go here now',bad);
  }
@@ -107,6 +109,6 @@ test('a [words](address) link is a new-tab link for http(s) and this site, and w
   window.MiniMoiMessageText.render(el,plain);
   assert.equal(walk(el,'a').length,0,plain);assert.equal(el.textContent,plain.replace(/`/g,''),plain);
  }
- window.MiniMoiMessageText.render(el,'[<img src=x onerror=alert(1)>](/ok)');
+ window.MiniMoiMessageText.render(el,'[<img src=x onerror=alert(1)>](/app/cos)');
  assert.equal(walk(el,'img').length,0);assert.equal(walk(el,'a')[0].textContent,'<img src=x onerror=alert(1)>');
 });
