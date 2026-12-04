@@ -1,5 +1,5 @@
-// A note that just appeared in the chat, said on the open call in the same words.
-// The chat keeps the note either way. No call is open: nothing is said.
+// A note that just appeared in the chat. He can see it: the note is enough.
+// The open call says the same words only while the page is hidden. No call is open: nothing is said.
 
 export const SPOKEN_MAX = 1500;
 
@@ -23,4 +23,10 @@ export function spokenNews(note) {
   const say = plainNews(note.text);
   if (!key || !say) return null;
   return { key, say, instruction: newsInstruction(say) };
+}
+
+// He can see the chat: the note is enough. The call says it only while the page is hidden.
+export function sayOnCall(note, page) {
+  if (!page || page.hidden !== true) return null;
+  return spokenNews(note);
 }

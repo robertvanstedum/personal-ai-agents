@@ -1,6 +1,6 @@
 // The chat note and the open call use the same words. No provider, microphone, or network.
 import assert from 'node:assert/strict';
-import { plainNews, spokenNews, newsInstruction, SPOKEN_MAX } from '../minimoi_portal/guild_ui/static/js/call_news.js';
+import { plainNews, spokenNews, sayOnCall, newsInstruction, SPOKEN_MAX } from '../minimoi_portal/guild_ui/static/js/call_news.js';
 import { rig, flush } from './js_helpers/direct_voice_rig.mjs';
 
 const report = "**Claude Code's report** (agent-authored; not a verification and not an approval)\n\nThe voice on Dev is on.";
@@ -9,6 +9,8 @@ assert.equal(news.key, 'reqres-r1');
 assert.equal(news.say, "Claude Code's report (agent-authored; not a verification and not an approval) The voice on Dev is on.");
 assert.equal(news.instruction, newsInstruction(news.say));
 assert.equal(spokenNews({ id: 3, text: '   ' }), null);
+assert.equal(sayOnCall({ id: 9, request_id: 'reqres-r1', text: report }, { hidden: false }), null);
+assert.equal(sayOnCall({ id: 9, request_id: 'reqres-r1', text: report }, { hidden: true }).key, 'reqres-r1');
 assert.ok(plainNews('x'.repeat(SPOKEN_MAX + 40)).endsWith(' The rest is in the chat.'));
 assert.equal(plainNews('x'.repeat(SPOKEN_MAX + 40)).length, SPOKEN_MAX + ' The rest is in the chat.'.length);
 

@@ -7,7 +7,7 @@
 
 import { announce, el } from './dom.js';
 import { apiPost } from './api.js';
-import { spokenNews } from './call_news.js';
+import { sayOnCall } from './call_news.js';
 import { live, onChange } from './state.js';
 
 const POLL_MS = 5000;
@@ -64,7 +64,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
           if (thread.querySelector(`[data-note="${note.id}"]`)) continue;
           place(noteLine(note), note.created_at);
           announce(`${note.author_label}: ${String(note.text).split('\n')[0].slice(0, 120)}`);
-          const news = spokenNews(note);
+          const news = sayOnCall(note, document);
           if (news) document.dispatchEvent(new CustomEvent('guild:call-news', { detail: news }));
           added = true;
         }
