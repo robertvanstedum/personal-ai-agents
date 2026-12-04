@@ -29,7 +29,7 @@ grep -q '^age1' "$2" || exit 1
 out="$4"; in="$5"
 { printf 'age-encryption.org/v1\\n%016x\\n' "$(od -An -N8 -tu8 /dev/urandom | tr -d ' ')"; cat "$in"; } > "$out"
 """
-SEALED = ["auth", "cos_memory.md", "cos_reminders", "cos_voice", "cos-store", "cos-conversations", "cos-inbox",
+SEALED = ["auth", "cos_memory.md", "cos_reminders", "cos_voice", "cos_pending_actions", "cos-store", "cos-conversations", "cos-inbox",
           "cos-outbox", "vol-cos-agent-a-state", "vol-cos-agent-a-auth"]
 
 
