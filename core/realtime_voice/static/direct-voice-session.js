@@ -332,11 +332,13 @@ export function createCapture({ send, clock = Date.now, onAnswer = () => {}, war
       const it = items[i] || (items[i] = { speaker: t.speaker, text: '', completed: false, started: now, ended: null, posted: false });
       it.speaker = t.speaker === 'user' ? 'user' : 'assistant';
       if (!it.completed) it.text = typeof t.text === 'string' ? t.text : '';   // frozen at its first completion (L N6)
+      if (!it.completed && typeof t.confidence === 'number' && t.confidence >= 0 && t.confidence <= 1) it.confidence = t.confidence;
       if (t.completed && !it.completed) {
         it.completed = true; it.ended = now;
         if (it.speaker === 'user' && it.text.trim()) {
           ownerAt = i;                                                     // the owner turn that just completed
-          if (onOwner) { try { onOwner(i, it.text.trim()); } catch (e) { warn('voice owner item not heard', e); } }   // v3
+          const score = typeof it.confidence === 'number' ? it.confidence : undefined;
+          if (onOwner) { try { onOwner(i, it.text.trim(), score); } catch (e) { warn('voice owner item not heard', e); } }   // v3
         }
       }
     });
@@ -795,15 +797,17 @@ export function directVoice(d) {
   const DECIDED = ['ask', 'confirm', 'dropped', 'read_back', 'nothing_waiting', 'summary_later', 'summary_now', 'chat'];
   const askedUrl = (aid) => at(direct.asked_url || '').split('{action_id}').join(encodeURIComponent(aid));
 
-  function hear(i, text) {
+  function hear(i, text, confidence) {
     if (!direct.utterance_url || lifecycle !== 'live' || finalized) return;
     speechAt.set(i, speeches);
-    const decided = hearing.then(() => decide(i, text));
+    const decided = hearing.then(() => decide(i, text, confidence));
     decisions.set(i, decided);
     hearing = decided.then((x) => follow(x, i)).catch((e) => (d.warn || (() => {}))('voice utterance not followed', e));
   }
-  async function decide(i, text) {
+  async function decide(i, text, confidence) {
     const body = { conversation_id: cid, owner_item_id: `t${i}`, text };
+    // Omit the score when the transcriber sent none. A missing score is not 1.
+    if (typeof confidence === 'number' && confidence >= 0 && confidence <= 1) body.confidence = confidence;
     let r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     if (r.status === 0 || r.status >= 500) r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     const x = r.status === 200 && DECIDED.includes(r.body.decision) ? { ...r.body } : { decision: 'chat', lost: true };
