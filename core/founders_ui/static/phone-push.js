@@ -24,6 +24,7 @@ export const WORDS = {
   off: 'Notifications are off on this device.',
   blocked: 'Notifications are blocked for mini-moi. To allow them, open Settings, then Notifications, then mini-moi.',
   install: 'On iPhone, notifications work only in the mini-moi app on your Home Screen. In Safari, tap Share, then Add to Home Screen, and open mini-moi from there.',
+  readd: 'This Home Screen icon cannot show notifications. Delete it, then in Safari tap Share, then Add to Home Screen, keep Open as Web App on, and open mini-moi from the new icon.',
   unsupported: 'This browser cannot show notifications from mini-moi.',
   unconfirmed: 'This device asked for notifications, but the server has not confirmed it yet. Try again.',
   not_set_up: 'Notifications are not set up on this server yet.',
@@ -118,9 +119,13 @@ export function requester(env, csrfToken) {
 }
 
 // The device's state without asking anything: unsupported, install, blocked, off, or granted (re-sync decides on/off).
+// An iPhone Home Screen icon that opens full screen but offers no push (an old icon, or an iOS before 16.4) is 'readd':
+// the owner deletes it and adds mini-moi again. An icon that does offer push needs no re-add: the service worker
+// registers here at run time and permission is asked from the tap.
 export function localState(env) {
-  if (isIOS(env.navigator) && !standalone(env)) return 'install';
-  if (!supported(env)) return 'unsupported';
+  const ios = isIOS(env.navigator);
+  if (ios && !standalone(env)) return 'install';
+  if (!supported(env)) return ios ? 'readd' : 'unsupported';
   const permission = env.Notification.permission;
   if (permission === 'denied') return 'blocked';
   if (permission !== 'granted') return 'off';

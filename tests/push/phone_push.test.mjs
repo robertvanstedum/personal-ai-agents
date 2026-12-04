@@ -87,6 +87,11 @@ await check('the device state without asking', () => {
   assert.equal(push.localState(bare.env), 'unsupported');
   const ipad = browser({ installed: false }); ipad.env.navigator.userAgent = 'Mozilla/5.0 (Macintosh) Safari'; ipad.env.navigator.maxTouchPoints = 5;
   assert.equal(push.localState(ipad.env), 'install');                                 // iPadOS reports a Mac with touch
+  const oldIcon = browser({ ios: true, installed: true }); delete oldIcon.env.PushManager;
+  assert.equal(push.localState(oldIcon.env), 'readd');                                // full screen, but no push: add it again
+  assert.match(push.WORDS.readd, /Delete it/);
+  const icon = browser({ ios: true, installed: true, permission: 'default' });
+  assert.equal(push.localState(icon.env), 'off');                                     // an existing icon with push: no re-add
 });
 
 await check('the device id is made once and kept', () => {
