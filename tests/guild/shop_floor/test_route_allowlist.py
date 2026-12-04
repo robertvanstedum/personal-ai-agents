@@ -144,6 +144,13 @@ EXPECTED = {
     # MC front door, slice 1 (11 Oct): asking Claude Code / Codex through MC; owner-only, off unless MINIMOI_GUILD_AGENT_REQUESTS is on.
     "/guild-next/api/v1/conversations/<cid>/agent-requests",
     "/guild-next/api/v1/conversations/<cid>/agent-requests/sync",
+    # Saved for approval (spec 770, slice 1): actions waiting for the owner's typed approval; owner-only, tested below.
+    "/guild-next/api/v1/conversations/<cid>/pending",
+    "/guild-next/api/v1/conversations/<cid>/pending/reply",
+    "/guild-next/api/v1/conversations/<cid>/pending/<action_id>",
+    "/guild-next/api/v1/conversations/<cid>/pending/<action_id>/approve",
+    "/guild-next/api/v1/conversations/<cid>/pending/<action_id>/drop",
+    "/guild-next/api/v1/conversations/<cid>/pending/<action_id>/edit",
     # MC voice, v1 (12 Oct): owner-only; every one answers "not switched on" (404) unless MINIMOI_MC_VOICE=1; the bootstrap is a CSRF-checked on-the-record write.
     "/guild-next/api/v1/mc/voice/capabilities",
     "/guild-next/api/v1/mc/voice/bootstrap",
@@ -153,6 +160,8 @@ EXPECTED = {
     "/guild-next/api/v1/mc/voice/walk/utterance",
     "/guild-next/api/v1/mc/voice/walk/tool",
     "/guild-next/api/v1/mc/voice/walk/end",
+    # Voice bundle (spec 770): the walk keeps the talk so far after each turn, so a dropped call loses nothing.
+    "/guild-next/api/v1/mc/voice/walk/checkpoint",
     "/guild-next/api/v1/mc/voice/walk/transcript/<session>",
     # Dictation (12 Oct): owner-only; every one answers "not switched on" (404) unless MINIMOI_DICTATION=1; the bootstrap is a CSRF-checked on-the-record write.
     "/guild-next/api/v1/dictation/capabilities",
@@ -226,6 +235,18 @@ def test_task_and_cos_board_routes_refuse_everyone_but_the_owner(staging):
         for rule in rules:
             path = re.sub(r"<int:[^>]+>", "1", rule.rule)
             path = re.sub(r"<[^>]+>", "x", path)
+            for method in rule.methods - {"HEAD", "OPTIONS"}:
+                status = client.open(path, method=method).status_code
+                assert status in (302, 401, 403), (rule.rule, method, status)
+
+
+def test_saved_for_approval_routes_refuse_everyone_but_the_owner(staging):
+    import re
+    rules = [r for r in staging.app.url_map.iter_rules() if "/pending" in r.rule and "/conversations/" in r.rule]
+    assert len(rules) == 6
+    for client in (staging.guest(), staging.client()):
+        for rule in rules:
+            path = re.sub(r"<[^>]+>", "x", rule.rule)
             for method in rule.methods - {"HEAD", "OPTIONS"}:
                 status = client.open(path, method=method).status_code
                 assert status in (302, 401, 403), (rule.rule, method, status)
