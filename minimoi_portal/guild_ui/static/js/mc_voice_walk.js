@@ -34,14 +34,17 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
       failed(new Error(detail));
       if (current()) say(detail);
     },
-    onStateChange(state) { if (current() && state === 'active') { setPhase('listening'); say('Listening…'); } },
+    onStateChange(state) {
+      if (current() && state === 'active') { unlockComposer(); setPhase('listening'); say('Listening…'); }
+    },
     onUserTurn(text) {
       if (!active || !sessionId || !text) return;
       turns.push({ role: 'user', text });
       checkpoint();
       try { paint?.('user', text); } catch (_) { /* the line is also in the call file at End */ }
-      post('utterance', { session: sessionId, text, hold: holdId }).then((body) => {
-        if (body?.say && body.receipt) controller.speak('Say only: Noted.');
+      post('utterance', { session: sessionId, text, hold: holdId, conversation: chatId }).then((body) => {
+        if (!active || !body?.speak || !body?.say) return;
+        controller.speak(`Say only: ${body.say}`);
       });
     },
     onAssistantTurn(text) {
@@ -70,6 +73,25 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   };
   const controller = new RealtimeVoiceController(hooks);
 
+  function unlockComposer() {
+    // The call does not take the composer's lock. If a page hid it, it is shown.
+    const form = document.querySelector('[data-mc-composer]');
+    const input = document.querySelector('[data-mc-input]');
+    if (form) form.hidden = false;
+    if (input) { input.disabled = false; input.readOnly = false; }
+  }
+
+  function onWalkNote(event) {
+    if (!active || !sessionId) return;
+    const kind = event.detail?.kind;
+    const text = event.detail?.text || '';
+    post('note', { session: sessionId, kind, text }).then((body) => {
+      if (!active || body?.ended || !body?.note) return;
+      try { controller.addContext(body.note); } catch (_) { /* the session is still open */ }
+    });
+  }
+  document.addEventListener('guild:walk-note', onWalkNote);
+
   try {
     const lock = navigator.wakeLock?.request ? await navigator.wakeLock.request('screen') : null;
     controller._wakeLock = lock;
@@ -83,6 +105,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   function stop(reason) {
     if (!active) return;
     active = false;
+    document.removeEventListener('guild:walk-note', onWalkNote);
     try { controller._wakeLock?.release?.(); } catch (_) { /* already released */ }
     controller.endSession?.(reason);
     if (!sessionId) return;

@@ -266,6 +266,16 @@ def walk_hold():
     return jsonify(hold(str(body.get("session") or ""), str(body.get("sentence") or ""), _principal()))
 
 
+def _walk_store():
+    from .pending_api import _store
+    return _store()
+
+
+def _walk_sender():
+    from .pending_api import platform_sender
+    return platform_sender()
+
+
 def walk_utterance():
     if not enabled():
         return _off()
@@ -273,11 +283,29 @@ def walk_utterance():
     if refusal is not None:
         return refusal
     from .api import _principal
-    from .mc.voice_walk import confirm
+    from .mc.voice_walk import hear
     body = request.get_json(force=True, silent=True) or {}
-    return jsonify(confirm(
+    return jsonify(hear(
         str(body.get("session") or ""), str(body.get("text") or ""),
         hold_id=str(body.get("hold") or ""), principal=_principal(), notes_add=_notes_add,
+        store=_walk_store(), conversation=_walk_conversation(body.get("conversation")),
+        sender=_walk_sender(),
+    ))
+
+
+def walk_note():
+    """A typed line or a receipt, as data for the open walk. The session is not ended."""
+    if not enabled():
+        return _off()
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    from .api import _principal
+    from .mc.voice_walk import deliver_note
+    body = request.get_json(force=True, silent=True) or {}
+    return jsonify(deliver_note(
+        str(body.get("session") or ""), _principal(), str(body.get("kind") or ""),
+        str(body.get("text") or ""),
     ))
 
 
@@ -539,6 +567,7 @@ RULES = [
     ("/mc/voice/static/<path:name>", "api_mc_voice_static", static_file, ["GET"]),
     ("/mc/voice/walk/hold", "api_mc_voice_walk_hold", walk_hold, ["POST"]),
     ("/mc/voice/walk/utterance", "api_mc_voice_walk_utterance", walk_utterance, ["POST"]),
+    ("/mc/voice/walk/note", "api_mc_voice_walk_note", walk_note, ["POST"]),
     ("/mc/voice/walk/tool", "api_mc_voice_walk_tool", walk_tool, ["POST"]),
     ("/mc/voice/walk/checkpoint", "api_mc_voice_walk_checkpoint", walk_checkpoint, ["POST"]),
     ("/mc/voice/walk/end", "api_mc_voice_walk_end", walk_end, ["POST"]),

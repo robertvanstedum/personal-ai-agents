@@ -1193,6 +1193,7 @@ async function sendNote(input, send) {
     const r2 = $('[data-mc-refusal]');
     if (!live.off) { r2.hidden = true; r2.textContent = ''; }
     announce(body.message);
+    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text } }));
     if (body.repeated) { restoreTray(files); restoreTopicContext(ctx); }
     else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target);
     else await askMasterCraftsman(body.note, files, undefined, ctx, target);
@@ -1328,7 +1329,10 @@ async function paintPending() {
     const approve = el('button', { type: 'button', class: 'btn-mini' }, 'Approve');
     const edit = el('button', { type: 'button', class: 'btn-mini' }, 'Edit');
     const drop = el('button', { type: 'button', class: 'btn-mini' }, 'Drop');
-    approve.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/approve`, { text_hash: item.text_hash }).then(paintPending));
+    approve.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/approve`, { text_hash: item.text_hash }).then((res) => {
+      if (res.body?.sent) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'receipt' } }));
+      return paintPending();
+    }));
     edit.addEventListener('click', () => {
       const input = $('[data-mc-input]');
       if (input) { input.value = 'change it: '; input.focus(); }
@@ -1357,6 +1361,7 @@ function pendingReply(text, input) {
       return;
     }
     input.value = '';
+    if (body.sent) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'receipt' } }));
     paintPending();
   });
   return true;
