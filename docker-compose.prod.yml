@@ -106,6 +106,9 @@ services:
       # scripts/operations/cos_prod.sh prepare (every main release). No credential is reachable: never /opt/minimoi
       # itself, .env, mc.env, mc/portal, auth, private, backups, ~/.ssh or the Docker socket.
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos/inbox:/minimoi/cos/inbox:ro
+      # #757: the same inbox inside her workspace, read-only. Her image tool (OpenClaw 2026.9.6) opens local files only
+      # under the agent's workspace, so a picture at /minimoi/cos/inbox was blocked. COS_AGENT_INBOX names this path.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/cos/inbox:/home/node/.openclaw/workspace-cos-agent-a/cos-inbox:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos/outbox:/minimoi/cos/outbox
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos/conversations:/minimoi/cos/conversations:ro
       # The same live planning mirror MC reads (#666). Read-only. The 26 Oct copy under cos/planning-studio
@@ -508,7 +511,7 @@ services:
       - COS_FILES_INBOX=/app/data/cos-files/inbox
       - COS_FILES_OUTBOX=/app/data/cos-files/outbox
       - COS_CONVERSATIONS_DIR=/app/data/cos-conversations
-      - COS_AGENT_INBOX=/minimoi/cos/inbox
+      - COS_AGENT_INBOX=/home/node/.openclaw/workspace-cos-agent-a/cos-inbox
       - COS_AGENT_OUTBOX=/minimoi/cos/outbox
       - COS_AGENT_CONVERSATIONS=/minimoi/cos/conversations
       # CoS Work's read-only source roots (domains/cos/work/roots.py): written by career-sync at the REAL release path.
