@@ -35,7 +35,7 @@ const str = {type: 'string'};
 
 export const ACTIONS_SPEC = {
   name: 'cos_actions', label: 'CoS Actions',
-  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS), comment for details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
+  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['list', 'get', 'open', 'update', 'comment', 'close']},
     item_id: str, revision: {type: 'integer', minimum: 1}, offset: {type: 'integer', minimum: 0},
@@ -43,7 +43,9 @@ export const ACTIONS_SPEC = {
     kind: {type: 'string', enum: ['action', 'briefing', 'follow-up', 'research', 'decision', 'risk']},
     priority: {type: 'integer', minimum: 1, maximum: 3}, status: {type: 'string', enum: ['open', 'doing', 'waiting']},
     with: {type: 'string', enum: ['cos', 'robert', 'mc']}, text: {type: 'string', maxLength: 4000},
-    note: {type: 'string', maxLength: 2000}, outcome: {type: 'string', enum: ['done', 'dropped']}}},
+    note: {type: 'string', maxLength: 2000}, outcome: {type: 'string', enum: ['done', 'dropped']},
+    detail: {type: 'string', minLength: 1, maxLength: 4000},
+    due: {anyOf: [{type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}, {type: 'null'}]}, guildhall: {type: 'boolean'}}},
 };
 
 export const TASKS_SPEC = {

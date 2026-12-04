@@ -94,13 +94,34 @@ def session_user(session_key, agent_id, allowed_agents) -> str:
     return m.group("user")
 
 
+def _actions_done(body: dict) -> str:
+    """The answer line for an accepted Actions write: what was kept, in words she can repeat (#664)."""
+    line = "Done."
+    detail = body.get("detail") or {}
+    if detail.get("state") == "kept":
+        line += " The detail is kept as the item's first comment."
+    elif detail.get("state") == "not_kept":
+        line += " The item is saved; the detail is not. Add it with comment."
+    reminder = body.get("reminder") or {}
+    if reminder.get("state") == "set":
+        line += f" A reminder is set for the morning of {reminder['on']}."
+    elif reminder.get("state") == "due_today":
+        line += " It is due today, so no reminder was set."
+    elif reminder.get("state") == "withdrawn":
+        line += " Its reminder is withdrawn."
+    elif reminder.get("state") == "not_set":
+        line += " No reminder could be set; tell Robert."
+    return line
+
+
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
-               telegram_send=None) -> Flask:
+               telegram_send=None, due_reminders=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
-    (#789); None: that tool is refused."""
+    (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
+    item's one reminder (#664); None: no reminders are kept."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -336,7 +357,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             code = body.get("code") or ("verified" if outcome == "done" and op in board_mutations else "ok")
             return _answer(outcome, str(code), "Board answer. Report saved only when state is verified.", body)
         try:
-            out = actions_v2.serve(writer, bound_call, op, args)
+            out = actions_v2.serve(writer, bound_call, op, args, remind=due_reminders)
             result = out["body"].get("result") if isinstance(out.get("body"), dict) else None
             if result and result.get("receipt_id"):
                 bindings.record_receipt(binding, ids["tool_call_id"], command_id=result["command_id"],
@@ -346,7 +367,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("unknown", "tool_outcome_unconfirmed",
                            "CoS could not confirm what happened. Do not repeat it; tell Robert.")
         if out["status"] == 200:
-            return _answer("done", "ok", "Done.", out["body"])
+            return _answer("done", "ok", _actions_done(out["body"]), out["body"])
         return _answer("refused", str(out["body"].get("error", "refused")), "Nothing was saved.", out["body"])
 
     return app

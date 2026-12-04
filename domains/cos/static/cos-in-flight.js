@@ -119,6 +119,14 @@ function shown() {
 }
 
 // ── controls ───────────────────────────────────────────────────────────────
+// #664: a dated item shows its day, so a follow-up "next week" is visibly next week.
+function dueLabel(row) {
+  if (!row.due || row.closed_at != null) return null;
+  const day = new Date(`${row.due}T12:00:00`);
+  return h('span', { class: 'fl-due', 'data-fl-due': row.due },
+    ` · due ${day.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}${row.guildhall ? ' · Guildhall' : ''}`);
+}
+
 function priorityChip(row, closed = row.closed_at != null) {
   return h('button', { type: 'button', class: `fl-pri p${row.priority}`, 'data-fl-priority': row.item_id, disabled: closed,
     title: closed ? `Priority ${row.priority}` : `Priority ${row.priority}: click to change`, 'aria-label': `Priority ${row.priority}${closed ? '' : ', click to change'}`,
@@ -173,7 +181,7 @@ function table(rows) {
       label, state.sort === key ? (state.dir > 0 ? ' ▾' : ' ▴') : ''))));
   const body = rows.map((r) => h('tr', { 'data-fl-row': r.item_id, class: state.open === r.item_id ? 'sel' : '', tabindex: '0',
       onclick: () => openRow(r.item_id), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openRow(r.item_id); } },
-    h('td', {}, priorityChip(r)), h('td', { class: 'ti' }, r.title), h('td', { class: 'mu' }, KIND[r.kind]), h('td', { class: 'mu' }, WITH[r.with]),
+    h('td', {}, priorityChip(r)), h('td', { class: 'ti' }, r.title, dueLabel(r)), h('td', { class: 'mu' }, KIND[r.kind]), h('td', { class: 'mu' }, WITH[r.with]),
     h('td', {}, statusSelect(r)), h('td', { class: 'mu' }, moved(r.last_moved_at)),
     h('td', { class: 'cm' }, latest(r) || h('span', { class: 'add' }, '＋ comment'))));
   const add = h('tr', { class: 'fl-newrow' }, h('td'), h('td', { colspan: '6' }, newRowInput()));
@@ -185,7 +193,7 @@ function cards(rows) {
     ...rows.map((r) => h('div', { class: `fl-card${state.open === r.item_id ? ' sel' : ''}`, 'data-fl-row': r.item_id, tabindex: '0', role: 'button',
         onclick: () => openRow(r.item_id), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openRow(r.item_id); } },
       h('div', { class: 'fl-card-top' }, priorityChip(r), statusSelect(r), h('span', { class: 'fl-card-kind' }, `${KIND[r.kind]} · ${WITH[r.with]}`)),
-      h('div', { class: 'fl-card-ti' }, r.title),
+      h('div', { class: 'fl-card-ti' }, r.title, dueLabel(r)),
       h('div', { class: `fl-card-cm${r.latest_comment ? '' : ' add'}` }, '💬 ', latest(r) || 'Add a comment'))),
     ...(!rows.length ? [h('p', {class:'fl-empty'}, 'No records match this view.')] : []),
     ...(['completed','cancelled'].includes(state.view) ? [] : [h('div', { class: 'fl-card-new' }, newRowInput())]));
@@ -225,7 +233,7 @@ function sidePanel() {
   aside.replaceChildren(
     h('div', { class: 'fl-ph' },
       h('button', { type: 'button', class: 'fl-back', 'data-fl-close': '', onclick: closeRow }, '← Actions'),
-      h('span', { class: 'fl-ph-t' }, `P${r.priority} · ${KIND[r.kind]} · with ${WITH[r.with]}`),
+      h('span', { class: 'fl-ph-t' }, `P${r.priority} · ${KIND[r.kind]} · with ${WITH[r.with]}`, dueLabel(r)),
       h('button', { type: 'button', class: 'fl-x', 'data-fl-close': '', 'aria-label': 'Close', onclick: closeRow }, '✕')),
     h('div', { class: 'fl-doc' },
       h('h3', { class: 'fl-doc-ti' }, r.title),

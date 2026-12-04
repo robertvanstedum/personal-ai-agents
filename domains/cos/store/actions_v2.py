@@ -36,15 +36,17 @@ SCHEMA = "minimoi.cos.actions_tool/2"
 ARGS = {
     "list": {"offset"},
     "get": {"item_id"},
-    "open": {"title", "kind", "priority", "status", "with"},
-    "update": {"item_id", "revision", "title", "kind", "priority", "status", "with"},
+    "open": {"title", "kind", "priority", "status", "with", "due", "guildhall", "detail"},
+    "update": {"item_id", "revision", "title", "kind", "priority", "status", "with", "due", "guildhall"},
     "comment": {"item_id", "revision", "text"},
     "close": {"item_id", "revision", "outcome", "note"},
 }
 READS = frozenset({"list", "get"})
 WRITES = frozenset(ARGS) - READS
 SCOPES = {"owner": READS | WRITES, "meeting": READS}
-_ROW_FIELDS = ("item_id", "revision", "title", "kind", "status", "priority", "with", "closed_at", "outcome")
+_ROW_FIELDS = ("item_id", "revision", "title", "kind", "status", "priority", "with", "due", "guildhall", "closed_at",
+               "outcome")
+DETAIL_MAX = 4000
 _PAGE = 50
 
 
@@ -65,8 +67,12 @@ def _refuse(status: int, error: str, **extra) -> dict:
     return {"status": status, "body": dict(error=error, **extra)}
 
 
-def serve(writer, call: BoundCall, op: str, args: dict) -> dict:
-    """Serve one bound call. `args` is the tool's argument object exactly as the agent sent it."""
+def serve(writer, call: BoundCall, op: str, args: dict, *, remind=None) -> dict:
+    """Serve one bound call. `args` is the tool's argument object exactly as the agent sent it.
+
+    ``remind`` (``domains.cos.follow_up_due.sync`` in cos-scheduler; None in tests that don't need it) keeps a dated
+    item's one reminder in line after every accepted open, update or close (#664). Its outcome is added to the answer
+    as ``reminder``; the row is saved either way."""
     if not isinstance(call, BoundCall) or not call.call_id:
         return _refuse(403, "unbound")
     if not isinstance(call.at, datetime) or call.at.tzinfo is None:
@@ -86,7 +92,34 @@ def serve(writer, call: BoundCall, op: str, args: dict) -> dict:
         return _list(writer, args)
     if op == "get":
         return _get(writer, args)
-    return _write(writer, call, op, args)
+    detail = args.get("detail") if op == "open" else None
+    if op == "open" and "detail" in args:
+        if not isinstance(detail, str) or not detail.strip() or len(detail) > DETAIL_MAX:
+            return _refuse(422, "invalid", message=f"Detail must be text of at most {DETAIL_MAX} characters.")
+        args = {k: v for k, v in args.items() if k != "detail"}
+    out = _write(writer, call, op, args)
+    if out["status"] != 200:
+        return out
+    if detail:
+        # #664: the item's title is a short summary and the detail its first comment, in the same call, so a long
+        # detail never fails the save. Keyed from the same bound call, so a replay replays both.
+        row = out["body"]["row"]
+        more = _write(writer, BoundCall(call.environment, call.scope, call.call_id + ":detail", call.at), "comment",
+                      {"item_id": row["item_id"], "revision": row["revision"], "text": detail})
+        if more["status"] == 200:
+            out["body"]["row"] = more["body"]["row"]
+            out["body"]["detail"] = {"state": "kept", "receipt_id": more["body"]["result"].get("receipt_id")}
+        elif more["body"].get("error") == "revision_conflict" or more["status"] == 409:
+            out["body"]["detail"] = {"state": "not_kept", "why": "the item changed first; add it as a comment"}
+        else:
+            out["body"]["detail"] = {"state": "not_kept", "why": more["body"].get("error", "refused")}
+    if remind is not None and op in ("open", "update", "close"):
+        row = out["body"].get("row")
+        if isinstance(row, dict) and (row.get("due") or op != "open"):
+            reminder = remind(row)
+            if reminder.get("state") != "none":
+                out["body"]["reminder"] = reminder
+    return out
 
 
 def _list(writer, args: dict) -> dict:
