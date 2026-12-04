@@ -1322,6 +1322,7 @@ async function paintPending() {
     const title = who ? `${item.title || 'Waiting for your approval'} — ${who}` : (item.title || 'Waiting for your approval');
     row.append(el('p', {}, title));
     if (item.runs_next) row.append(el('p', {}, 'Approved. It runs next.'));
+    if (item.held) row.append(el('p', {}, item.held));
     if (item.outline) row.append(el('pre', {}, item.outline));
     else if (item.text) row.append(el('pre', {}, item.text));
     if (item.long) {

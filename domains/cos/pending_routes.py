@@ -19,6 +19,22 @@ def _json(body, status=200):
     return response
 
 
+def ledger_root():
+    """She does not read the guild ledger. None names neither Claude Code."""
+    return None
+
+
+def platform_hold():
+    """She does not deliver a platform message.
+
+    The same guard as Master Craftsman's door refuses a task the managed helper
+    cannot do, when this process can see that lease. It cannot, so nothing is
+    marked sent.
+    """
+    from core.pending_actions.hands import guarded, managed_helper
+    return lambda row: guarded(row, ask=None, managed=managed_helper(ledger_root()))
+
+
 def register(app) -> None:
     @app.route("/ui/pending", methods=["GET"])
     def ui_pending_list():
@@ -26,7 +42,9 @@ def register(app) -> None:
         cid = request.args.get("conversation_id") or ""
         if store is None or not cid:
             return _json({"items": [], "count": 0, "available": False})
-        return _json({**flow.listing(store, cid), "available": True})
+        from core.pending_actions.hands import present_pending
+        items = present_pending(store.pending(cid), ledger_root())
+        return _json({"items": items, "count": len(items), "available": True})
 
     @app.route("/ui/pending/<action_id>", methods=["GET"])
     def ui_pending_get(action_id):
@@ -49,7 +67,7 @@ def register(app) -> None:
             return _json({"handled": False, "available": False})
         result = flow.take_reply(store, conversation=cid, text=text,
                                  is_latest=flow.owner_latest(store, cid),
-                                 owner="owner", sender=None, source="chat")
+                                 owner="owner", sender=platform_hold(), source="chat")
         return _json(result)
 
     @app.post("/ui/pending/<action_id>/approve")
@@ -60,7 +78,7 @@ def register(app) -> None:
         if store is None or not cid:
             return _json({"handled": False, "available": False}, 503)
         expected = body.get("text_hash") if isinstance(body.get("text_hash"), str) else None
-        return _json(flow.approve(store, cid, action_id, sender=None, expected_hash=expected))
+        return _json(flow.approve(store, cid, action_id, sender=platform_hold(), expected_hash=expected))
 
     @app.post("/ui/pending/<action_id>/drop")
     def ui_pending_drop(action_id):

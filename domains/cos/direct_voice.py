@@ -443,7 +443,11 @@ class ChiefOfStaff(DirectVoiceAdapter):
 
     def finish_pending(self, slot, conversation=None):
         from core.pending_actions.host import finish
-        return finish(self._pending_store(), slot, conversation=conversation, sender=getattr(self, "_pending_sender", None))
+        sender = getattr(self, "_pending_sender", None)
+        if sender is None:
+            from domains.cos.pending_routes import platform_hold
+            sender = platform_hold()
+        return finish(self._pending_store(), slot, conversation=conversation, sender=sender)
 
     def typed_turn(self, handle, principal, sid, n, name, text, *, item, read_only=False, draft=False):
         """Her canonical Confer turn on his words (§6.4), bounded by turn_deadline() (typed Confer's own bound), its

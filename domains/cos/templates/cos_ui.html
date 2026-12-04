@@ -464,8 +464,14 @@ async function paintPending() {
     row.dataset.pendingId = item.id;
     row.dataset.created = item.created || '';
     const title = document.createElement('p');
-    title.textContent = item.addressee ? (item.title || 'Waiting for your approval') + ' — ' + item.addressee : (item.title || 'Waiting for your approval');
+    const who = item.receiver || item.addressee;
+    title.textContent = who ? (item.title || 'Waiting for your approval') + ' — ' + who : (item.title || 'Waiting for your approval');
     row.append(title);
+    if (item.held) {
+      const held = document.createElement('p');
+      held.textContent = item.held;
+      row.append(held);
+    }
     if (item.outline || item.text) {
       const body = document.createElement('pre');
       body.textContent = item.outline || item.text;

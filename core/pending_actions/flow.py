@@ -104,12 +104,28 @@ def _unsent(store, conversation, row) -> dict:
             "action": present(kept)}
 
 
+def _refused(receipt) -> str | None:
+    """A sender's refusal. The row is not marked sent, and this line is spoken."""
+    if not isinstance(receipt, dict) or receipt.get("refused") is not True:
+        return None
+    spoken = receipt.get("spoken")
+    if isinstance(spoken, str) and spoken.strip():
+        return spoken
+    return NOT_SENT_LINE
+
+
 def _send(store, conversation, row, sender, *, draft=False) -> dict:
     try:
         receipt = sender(row)
     except Exception:
         log.exception("pending action %s was not sent", row.get("id"))
         receipt = None
+    refused = _refused(receipt)
+    if refused is not None:
+        log.error("pending action %s was not sent to the managed helper; left waiting", row.get("id"))
+        released = _unsent(store, conversation, row)
+        released["spoken"] = refused
+        return released
     if not receipt:
         if not draft:
             log.error("pending action %s was not sent; left waiting", row.get("id"))

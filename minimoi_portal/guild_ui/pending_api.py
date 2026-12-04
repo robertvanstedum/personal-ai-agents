@@ -11,27 +11,38 @@ from core.pending_actions import flow
 from core.pending_actions.roots import mc_store
 
 
+def _asks():
+    try:
+        from . import agent_ask
+        return agent_ask.service()
+    except Exception:
+        return None
+
+
 def platform_sender():
-    """The portal sends a message to an agent. A draft is not sent here."""
+    """The portal sends a message to an agent. A draft is not sent here.
+
+    A task the managed helper cannot do is not written to the ledger. He is told.
+    """
 
     def send(row):
-        if not isinstance(row, dict) or row.get("kind") != "send":
+        from core.pending_actions.hands import guarded, managed_helper
+        svc = _asks()
+        root = getattr(svc, "root", None) if svc is not None else None
+
+        def ask(pending):
+            if svc is None:
+                return None
+            who = {"Claude Code": "claude-code", "Codex": "codex", "Grok": "grok"}.get(pending.get("addressee") or "")
+            if who is None:
+                return None
+            made = svc.ask({"id": pending.get("conversation")}, {"text": pending.get("text") or ""}, pending["id"], [who])
+            first = made[0] if made else {}
+            if first.get("ok") and first.get("request_id"):
+                return first["request_id"]
             return None
-        who = {"Claude Code": "claude-code", "Codex": "codex", "Grok": "grok"}.get(row.get("addressee") or "")
-        if who is None:
-            return None
-        try:
-            from . import agent_ask
-            svc = agent_ask.service()
-        except Exception:
-            return None
-        if svc is None:
-            return None
-        made = svc.ask({"id": row.get("conversation")}, {"text": row.get("text") or ""}, row["id"], [who])
-        first = made[0] if made else {}
-        if first.get("ok") and first.get("request_id"):
-            return first["request_id"]
-        return None
+
+        return guarded(row, ask=ask, managed=managed_helper(root))
 
     return send
 
@@ -54,40 +65,19 @@ def _json(body, status=200):
 
 def claude_code_receiver(root):
     """Which Claude Code will get a saved send. A held lease is the managed helper. No lease is the desktop session."""
-    if not root:
-        return None
-    try:
-        from core.agent_requests.ledger import connection_owner
-        owner = connection_owner(root, "claude-code")
-    except Exception:
-        return None
-    if owner:
-        return "Claude Code, the managed helper"
-    return "Claude Code, the desktop session"
-
-
-def _with_receiver(shown, root):
-    if shown.get("addressee") != "Claude Code":
-        return shown
-    receiver = claude_code_receiver(root)
-    if receiver:
-        shown["receiver"] = receiver
-    return shown
+    from core.pending_actions.hands import claude_code_name
+    return claude_code_name(root)
 
 
 def list_pending(cid):
     store = _store()
     if store is None:
         return _json({"items": [], "count": 0, "available": False})
-    shown = flow.listing(store, cid)
-    try:
-        from . import agent_ask
-        svc = agent_ask.service()
-        root = getattr(svc, "root", None) if svc is not None else None
-    except Exception:
-        root = None
-    shown["items"] = [_with_receiver(item, root) for item in shown["items"]]
-    return _json({**shown, "available": True})
+    from core.pending_actions.hands import present_pending
+    svc = _asks()
+    root = getattr(svc, "root", None) if svc is not None else None
+    items = present_pending(store.pending(cid), root)
+    return _json({"items": items, "count": len(items), "available": True})
 
 
 def get_pending(cid, action_id):
