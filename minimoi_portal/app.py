@@ -716,6 +716,15 @@ _CURATOR_TOP_LEVEL = {
     "curator_index.html",
 }
 
+# Phone push (#787): off unless MINIMOI_PUSH=on; off, nothing is registered and nothing runs. Registered before the
+# catch-all below, so /sw.js and /manifest.webmanifest are served without a sign-in (a redirect breaks a service worker).
+# Its owner POSTs take the Shop floor's or Confer's CSRF token ("cos_web_csrf" is COS_CSRF_SESSION_KEY, defined below).
+from minimoi_portal import push as _push  # noqa: E402
+from minimoi_portal.guild_ui.security import CSRF_SESSION_KEY as _GUILD_CSRF_SESSION_KEY  # noqa: E402
+_push.install(app, os.environ, base_url=_cfg.BASE_URL, require_owner=_require_owner, current_user=_current_user,
+              csrf_keys=(_GUILD_CSRF_SESSION_KEY, "cos_web_csrf"))
+
+
 @app.route("/<path:filename>")
 @_require_login
 def curator_static_passthrough(filename):
@@ -3175,6 +3184,7 @@ def main():
     port = _cfg.PORT
     debug = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
     _notices.start()                 # the one sweep thread; nothing when the notices service is off
+    _push.start()                    # the phone push thread (#787); nothing when MINIMOI_PUSH is off
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
 
 

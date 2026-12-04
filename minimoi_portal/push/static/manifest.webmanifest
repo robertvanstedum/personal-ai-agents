@@ -1,0 +1,11 @@
+{
+  "name": "mini-moi",
+  "short_name": "mini-moi",
+  "id": "/",
+  "start_url": "/guild-next/guild/build",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": []
+}
