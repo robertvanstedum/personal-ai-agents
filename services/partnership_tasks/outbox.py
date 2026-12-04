@@ -38,9 +38,8 @@ class HarnessPort(Protocol):
     send and lookup carries the attempt number; once a lookup has answered "absent" for attempt n, the authority
     refuses attempt n forever, so "definitely absent" stays true (E03).
 
-    Mapping to the real harness (not joined yet; needs its Postgres): ``admit`` -> DispatcherStore.admit_card with an
-    operation-id -> card-id binding; ``lookup`` -> its card once-record. The harness has no task fence today: a
-    fence row checked in admit_card's transaction is a required harness change (recorded for design disposition)."""
+    HarnessDispatcher joins this port to PostgreSQL: admissions use admit_card_for_task, fences use set_task_fence,
+    and lookup preserves the operation kind in the authority's operation ledger."""
 
     def admit(self, operation_id: str, bundle_digest: str, *, task_id: str, fence_generation: int,
               attempt: int) -> dict: ...
@@ -99,6 +98,12 @@ def drain_once(svc, token: str, harness: HarnessPort, operation_id: str, notices
 
     sends = sum(1 for a in op["attempts"] if a["observation"] == "attempted")
     if op["state"] == "pending":
+        ready = getattr(destination, 'ready_for', None)
+        if callable(ready) and ready(op) is not True:
+            import logging
+            logging.getLogger(__name__).warning(
+                "outbox held before attempt: %s destination_not_configured_for_kind", operation_id)
+            return "pending"
         res = record("attempted")
         if res["outcome"] != "accepted" or res.get("replayed"):
             if res.get("code") == "fenced":
@@ -127,7 +132,22 @@ def drain_once(svc, token: str, harness: HarnessPort, operation_id: str, notices
         return now()
 
     if op["state"] in ("attempted", "unknown"):
-        found = destination.lookup(operation_id, attempt=max(sends, 1))
+        try:
+            found = destination.lookup(operation_id, attempt=max(sends, 1))
+        except HarnessRefused as exc:
+            if exc.code == "operation_id_reused":
+                record("conflict", code=exc.code)
+            else:
+                # Refusing a lookup does not prove that the preceding send failed.
+                import logging
+                logging.getLogger(__name__).warning("outbox lookup refused for %s: %s", operation_id, exc.code)
+                if op["state"] == "attempted":
+                    record("unknown", code=exc.code)
+            return now()
+        except DestinationUnreachable:
+            if op["state"] == "attempted":
+                record("unknown", code="lookup_unavailable")
+            return now()
         state = found.get("state")
         if state == "applied" and found["receipt"].get("digest") == op["bundle_digest"]:
             record("applied", receipt=found["receipt"], code="lookup")

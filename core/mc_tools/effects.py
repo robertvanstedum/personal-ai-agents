@@ -146,15 +146,19 @@ def reconcile_effect(conn, *, principal, environment, operation_id, worker) -> E
 
 
 def issue_exact(conn, *, grant_id, principal, environment, conversation_id, owner_turn_ids, req, proposal_id,
-                operation_id, execution_deadline, policy_version, expected_target_version=None) -> None:
+                operation_id, execution_deadline, policy_version, expected_target_version=None, issuer=None) -> None:
     """Owner-command path only, after the owner's Confirm: the one-time exact approval. Its approval and its lifetime
     both end at the persisted execution deadline (spec §9.2), never at the offer's expiry plus a margin."""
     approval_expires_at = execution_deadline
-    GRANTS.issue(conn, GrantDefinition(grant_id, principal, environment, conversation_id, tuple(owner_turn_ids),
+    definition = GrantDefinition(grant_id, principal, environment, conversation_id, tuple(owner_turn_ids),
                                        ("mc",), policy_version, req.operation, req.operation_version,
                                        (req.arguments_sha256,), 1, execution_deadline, proposal_id=proposal_id,
                                        approved_operation_id=operation_id, approval_expires_at=approval_expires_at,
-                                       expected_target_version=expected_target_version))
+                                       expected_target_version=expected_target_version)
+    if issuer is None:
+        GRANTS.issue(conn, definition)
+    else:
+        issuer(conn, GRANTS, definition)
 
 
 def prepare_exact(conn, context: ActionContext, intent: EffectIntent) -> None:

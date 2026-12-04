@@ -1,0 +1,369 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "minimoi.publisher-installation/1"
+    },
+    "mode": {
+      "const": "local_disposable"
+    },
+    "installation": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "environment": {
+      "const": "dev"
+    },
+    "restore_epoch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "principal": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "data_scope": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "identity_root": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "task_root": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "retained_root": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "disposable_root": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "mc_policy_file": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "mc_authority_file": {
+      "type": "string",
+      "pattern": "^/",
+      "maxLength": 4096
+    },
+    "activation_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "publisher_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required_checks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "different_review_family": {
+          "type": "boolean"
+        },
+        "different_failure_domain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "required_checks",
+        "different_review_family",
+        "different_failure_domain"
+      ]
+    },
+    "role_requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "runtime_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "profile",
+            "runtime_digest"
+          ]
+        },
+        "test": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "runtime_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "profile",
+            "runtime_digest"
+          ]
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "runtime_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "profile",
+            "runtime_digest"
+          ]
+        },
+        "publisher": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "runtime_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "profile",
+            "runtime_digest"
+          ]
+        },
+        "verifier": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "runtime_digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "profile",
+            "runtime_digest"
+          ]
+        }
+      },
+      "required": [
+        "author",
+        "test",
+        "review",
+        "publisher",
+        "verifier"
+      ]
+    },
+    "credentials": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "verifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "broker": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "publisher",
+        "verifier",
+        "broker"
+      ]
+    },
+    "checks": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 32,
+        "prefixItems": [
+          {
+            "type": "string",
+            "pattern": "^/",
+            "maxLength": 4096
+          }
+        ],
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "timeout_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30
+    },
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "local_git"
+              },
+              "version": {
+                "type": "string",
+                "pattern": "^(absent|[0-9a-f]{40})$"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "ref": {
+                "type": "string",
+                "pattern": "^refs/heads/publisher/[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "path",
+              "ref"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "local_draft"
+              },
+              "version": {
+                "const": "absent"
+              },
+              "object_root": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "prerequisite_target_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "object_root",
+              "prerequisite_target_id"
+            ]
+          }
+        ]
+      }
+    },
+    "worker_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "candidate_contract": {
+      "const": "minimoi.publication_candidate/1"
+    },
+    "broker_binding_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    }
+  },
+  "required": [
+    "schema",
+    "mode",
+    "installation",
+    "environment",
+    "restore_epoch",
+    "principal",
+    "task_id",
+    "data_scope",
+    "identity_root",
+    "task_root",
+    "retained_root",
+    "disposable_root",
+    "mc_policy_file",
+    "mc_authority_file",
+    "activation_version",
+    "publisher_policy",
+    "role_requirements",
+    "credentials",
+    "checks",
+    "timeout_s",
+    "targets",
+    "worker_id",
+    "candidate_contract",
+    "broker_binding_id"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

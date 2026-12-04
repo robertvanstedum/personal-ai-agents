@@ -377,3 +377,70 @@ def test_the_wired_reader_asks_the_mounts_manager_for_the_tool_owners_jobs_only(
     app.extensions["guild_ui_next"].pop("jobs")
     with pytest.raises(LookupError):
         read(w.cid)
+
+
+# INIT-2026-0024 A04: exact local job readback, never note-only deduplication.
+def approved_proposal(w, note):
+    import uuid
+    return {**proposal(w, note), 'principal_id': w.principal, 'environment': 'dev',
+            'proposal_id': str(uuid.uuid4()), 'operation_id': str(uuid.uuid4()), '_start_admit': lambda: None}
+
+
+def test_approved_start_has_operation_identity_and_exact_readback(w):
+    from core.mc_tools import job_starts
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    f = found(w, note)
+    assert api._lookup_proposed_job(f, p) == ('absent', None)
+    assert api._start_proposed_research(f, p, scope='build') == ('started', job_starts.job_id(p))
+    assert api._lookup_proposed_job(f, p) == ('started', job_starts.job_id(p))
+    w.docs.current = 4  # already enqueued exact work is reconciled, never reauthorized
+    assert api._lookup_proposed_job(f, p)[0] == 'started'
+    assert api._lookup_proposed_job(f, {**p, 'payload': {**p['payload'], 'title': 'Other work'}})[0] == 'conflict'
+    assert api._lookup_proposed_job(f, {**p, 'principal_id': 'another-owner'})[0] == 'unknown'
+    assert len(w.manager.store.active()) == 1
+
+
+def test_approval_does_not_alias_an_earlier_job_from_the_same_owner_note(w):
+    note = w.note(NOTE)
+    legacy, _ = start(w, note, scope='research')
+    p = approved_proposal(w, note)
+    result = api._start_proposed_research(found(w, note), p, scope='build')
+    assert result[0] == 'started' and result[1] != legacy[1]
+    assert w.manager.store.get(w.cid, result[1])['scope'] == 'build'
+
+
+def test_changed_design_before_recovery_creates_no_job(w):
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    w.docs.content += '\nChanged after approval.'
+    assert api._start_proposed_research(found(w, note), p, scope='build') == ('design_changed', None)
+    assert w.manager.store.active() == []
+
+
+def test_final_admission_occurs_after_design_read_inside_creation_lock(w, monkeypatch):
+    from core.minimoi_actions.context import ActionContractError
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    observed = []
+    original = w.manager.store._read
+    def locked_read(cid, jid):
+        observed.append('read')
+        return original(cid, jid)
+    monkeypatch.setattr(w.manager.store, '_read', locked_read)
+    def reject():
+        assert w.docs.reads == [(ART, 3)]
+        assert observed  # read/lock reached before admission
+        raise ActionContractError('grant_expired')
+    p['_start_admit'] = reject
+    with pytest.raises(ActionContractError, match='grant_expired'):
+        api._start_proposed_research(found(w, note), p, scope='build')
+    assert w.manager.store.active() == []
+
+
+def test_missing_creation_guard_is_refused(w):
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    p.pop('_start_admit')
+    assert api._start_proposed_research(found(w, note), p, scope='build') == ('refused', None)
+    assert w.manager.store.active() == []

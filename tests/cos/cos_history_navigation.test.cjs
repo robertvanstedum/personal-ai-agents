@@ -18,7 +18,7 @@ function harness(ready=true) {
     document:{getElementById:()=>button,querySelectorAll:()=>[button],
       dispatchEvent(){},addEventListener(){},body:{dataset:{}}}, CustomEvent:class {},
     persistDraft(){},releaseVoice:async()=>{},api:async(path,body)=>{calls.push([path,body]);await selection;return {};},
-    storage:()=>null,draftKey:()=>'',pending:()=>null,renderTray(){},state:{},showTitle(){},markCurrent(){},
+    pendingReply:()=>false,storage:()=>null,draftKey:()=>'',pending:()=>null,renderTray(){},state:{},showTitle(){},markCurrent(){},
     reload:async()=>{},log:{scrollTop:0,scrollHeight:0,text:'old transcript',replaceChildren(){this.text='';}}};
   vm.createContext(ctx);vm.runInContext(selectSource+'\n'+createSource+'\n'+sendSource,ctx);
   return {ctx,button,input,calls,release};

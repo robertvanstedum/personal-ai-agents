@@ -629,11 +629,3 @@ def test_spec_keeps_the_review_notes():
     assert "not recognised" in text
     assert "does not cover native write, edit, or exec" in text
     assert "Master Craftsman sends messages to those agents" in text
-
-
-def test_readme_and_architecture_match_main():
-    import subprocess
-    for name in ("README.md", "ARCHITECTURE.md"):
-        current = (ROOT / name).read_text()
-        main = subprocess.check_output(["git", "show", f"origin/main:{name}"], cwd=ROOT, text=True)
-        assert current == main

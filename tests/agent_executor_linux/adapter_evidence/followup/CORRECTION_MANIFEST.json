@@ -1,0 +1,38 @@
+{
+  "files": {
+    "services/agent_executor_linux/config.py": {
+      "before": "3b2e99e46b0824750763fad1dfd87494670e90fc696349eb7dc528617bbf12f6",
+      "after": "9a8e37166bf5f46c97baec46105780451efe97f6386b57dd82707e11d66365d7"
+    },
+    "services/agent_executor_linux/adapter.py": {
+      "before": "b34ec03fe6031e96797d6dbda1de1610bbcba298556c73423e6f211bddaf65ce",
+      "after": "2d0275b02909bc28d380dfc07c97a7016c4b1b19b882db2e1f6d962c80dc7f58"
+    },
+    "services/agent_executor_linux/ADAPTER_CONTRACT.md": {
+      "before": "3e99786ca21a000d80a702dc6c79e32253a6dd0deee62346ea63fc4773347337",
+      "after": "38e764567ec77f4e16994020c55300a6c99781f224d16553260f82907803ea6f"
+    },
+    "tests/agent_executor_linux/test_config.py": {
+      "before": "3d8391d634ba8bc95f032a4692bfeeb31d6619b27d87568b538874512a99f33d",
+      "after": "0c570c33f0401df2bc1e8113dc98cd7bf09aea05401cd02f14c452e331eec849"
+    },
+    "tests/agent_executor_linux/test_adapter.py": {
+      "before": "f33e48db97835e3527c5c03d2f65ea5deccb983a0f5f274ef8508e41a361d54f",
+      "after": "4adaf0c29d94d4adbc8f623a47355592ee6604ac4b65656e15e12c6579e49bc5"
+    }
+  },
+  "patch_sha256": "2dca1046b28c7ef4f298859621d809a1695096717dfc8fa5f4c65fc53388a885",
+  "tests": {
+    "passed": 55,
+    "failed": 0,
+    "skipped": 0,
+    "evidence": "tests/agent_executor_linux/adapter_evidence/followup/pytest.xml"
+  },
+  "changes": [
+    "required trusted operator clock + final current allocation boot/wall/monotonic create/start guard",
+    "actual frozen pair image/helper config alignment, no extraCLIargv, HOME/work, readonlybrief path, UTF8brief32768/NUL bounds"
+  ],
+  "independent_review": "pending root reviewer",
+  "live_qualified": false,
+  "deployed": false
+}

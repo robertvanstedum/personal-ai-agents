@@ -427,3 +427,30 @@ def test_v06_robert_declines_a_pending_admission_and_nothing_is_sent(rig):
     assert svc.submit(dict(decline, command_id="cmd-own-decl"), "tok-principal")["outcome"] == "accepted"
     assert outbox(svc)["state"] == "declined" and outbox_queue(svc, D) == []
     assert drain(svc, D, h, "OB-syn-0001") == "declined" and h.admissions() == []
+
+
+@pytest.mark.parametrize("failure", ["unreachable", "not_authorized"])
+@pytest.mark.parametrize("state", ["attempted", "unknown"])
+def test_init0024_lookup_failure_preserves_uncertainty(rig, monkeypatch, failure, state):
+    from services.partnership_tasks.outbox import DestinationUnreachable, HarnessRefused
+    svc, f, tid, h = rig
+    request_admission(svc, tid)
+    approve_admission(svc, "OB-syn-0001")
+    ob = outbox(svc)
+    result = svc.submit(cmd("outbox.record", "outbox", "OB-syn-0001",
+                            {"observation": "attempted", "destination_receipt": None, "code": None},
+                            expected=ob["revision"]), D)
+    assert result["outcome"] == "accepted"
+    if state == "unknown":
+        ob = outbox(svc)
+        result = svc.submit(cmd("outbox.record", "outbox", "OB-syn-0001",
+                                {"observation": "unknown", "destination_receipt": None, "code": "answer_lost"},
+                                expected=ob["revision"]), D)
+        assert result["outcome"] == "accepted"
+    def unavailable(*args, **kwargs):
+        if failure == "unreachable":
+            raise DestinationUnreachable()
+        raise HarnessRefused("not_authorized")
+    monkeypatch.setattr(h, "lookup", unavailable)
+    assert drain_once(svc, D, h, "OB-syn-0001") == "unknown"
+    assert h.admissions() == []

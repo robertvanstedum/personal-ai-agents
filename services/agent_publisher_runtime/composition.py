@@ -1,0 +1,62 @@
+"""Concrete local components; no startup dispatch, enrollment or qualification."""
+from pathlib import Path
+from core.agent_publisher.enrolled import EnrolledAuthority
+from core.agent_publisher.retained import Retained,JournalRepository
+from core.agent_publisher.local_checks import LocalChecks
+from core.agent_publisher.local_git import LocalGitTarget
+from core.agent_publisher.local_draft import LocalDraftTarget
+from core.minimoi_actions.grants import GrantStore,CapabilityRule
+from .installation import PublisherInstallation,need
+
+
+def compose_authority(installation,service,connect):
+    need(type(installation) is PublisherInstallation,'installation_required')
+    installation.unchanged();d=installation.config
+    need(service.environment==d['environment'] and service.journal.root.resolve()==Path(d['task_root']),'canonical_task_root')
+    need((Path(d['retained_root'])/'objects').is_dir() and (Path(d['retained_root'])/'references').is_dir(),'existing_retained_root')
+    kept=Retained(d['retained_root'])
+    authority=EnrolledAuthority(connect,pin=installation.pin,journal=service.journal,retained=kept,data_scope=d['data_scope'],
+        policy=installation.policy,qualified=installation.qualified,credentials=installation.credential)
+    grants=GrantStore({'artifact.publish':CapabilityRule(version=1,exact_approval_required=True,zero_spend=True)})
+    repository=JournalRepository(kept,service.journal,grants,data_scope=d['data_scope'],authenticate=authority.authenticate)
+    return authority,repository
+
+
+def compose_local_targets(installation,repository,connect):
+    """Only explicit disposable local targets; construction does no publication."""
+    installation.unchanged();d=installation.config
+    git=LocalGitTarget({ident:(v['path'],v['ref']) for ident,v in d['targets'].items() if v['kind']=='local_git'},repository.kept)
+    targets={ident:git for ident,v in d['targets'].items() if v['kind']=='local_git'}
+    for ident,v in d['targets'].items():
+        if v['kind']=='local_draft':
+            prerequisite=v['prerequisite_target_id'];target=d['targets'][prerequisite]
+            scoped_git=LocalGitTarget({prerequisite:(target['path'],target['ref'])},repository.kept)
+            targets[ident]=LocalDraftTarget(ident,Retained(v['object_root']),repository.kept,repository,scoped_git,connect)
+    checks=LocalChecks({k:tuple(v) for k,v in d['checks'].items()},timeout=d['timeout_s'])
+    return checks,targets
+
+
+class BoardPolicyProjection:
+    """Safe callable for PublicationObserver, using fresh read-only transactions.
+
+    The connector must return a fresh dedicated connection. No credential file,
+    TaskService, retained writer or lifecycle constructor is used here.
+    """
+    def __init__(self,installation,connect):
+        from services.partnership_tasks.agent_work_pg import CurrentPin
+        need(type(installation) is PublisherInstallation,'installation_required')
+        self.installation=installation
+        d=installation.config
+        self.pin=CurrentPin(connect,installation=d['installation'],environment=d['environment'],
+                            epoch=d['restore_epoch'],principal=d['principal'])
+
+    def __call__(self,pub,task):
+        from services.partnership_tasks.agent_work_sources import Scope
+        d=self.installation.config
+        scope=Scope(pub.installation_id,pub.environment,pub.restore_epoch,pub.principal_id,(task.data_scope,))
+        with self.pin.transaction(scope) as cur:
+            result=self.installation.read_policy(cur.connection,pub,task)
+            # Detect a config/activation switch while projecting, then CurrentPin
+            # performs the independent final epoch recheck on context exit.
+            self.installation.active(cur.connection,readonly=True)
+            return result

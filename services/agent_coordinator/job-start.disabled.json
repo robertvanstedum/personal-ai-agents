@@ -1,0 +1,18 @@
+{
+  "enabled": false,
+  "old_inline_starts_drained": false,
+  "instance": "coordinator-a",
+  "dsn_file": "/operator-private/coordinator.dsn",
+  "resolver": {
+    "installation": "set-at-installation",
+    "environment": "dev",
+    "principal": "set-at-installation",
+    "guild_dir": "/operator-data/guild",
+    "gate_dir": "/operator-data/coordinator-gates",
+    "policy_path": "/operator-policy/policy.json",
+    "authority_path": "/operator-policy/authority.json",
+    "base_floor": "shop-floor",
+    "agents": [],
+    "build_enabled": false
+  }
+}

@@ -39,6 +39,10 @@ def signed(subject, path, body):
     ("/ui/history/conversations/owner/turns/t-aaaaaaaa000040008000000000000001/stop", {"json": {}}),
     ("/ui/queue", {"json": {"conversation_id": "owner", "request_id": "bbbbbbbb-0000-4000-8000-000000000001", "text": "x"}}),
     ("/ui/queue/cancel", {"json": {"request_id": "bbbbbbbb-0000-4000-8000-000000000001"}}),
+    ("/ui/pending/reply", {"json": {"conversation_id": "owner", "text": "approved"}}),
+    ("/ui/pending/a-1/approve", {"json": {"conversation_id": "owner"}}),
+    ("/ui/pending/a-1/drop", {"json": {"conversation_id": "owner"}}),
+    ("/ui/pending/a-1/edit", {"json": {"conversation_id": "owner", "text": "x"}}),
 ])
 def test_forwarded_owner_headers_alone_never_make_a_cos_write(cos, path, kwargs):
     r = cos.app.test_client().post(path, headers=UNSIGNED, **kwargs)
@@ -87,6 +91,9 @@ KNOWN_WRITES = {
     "/api/realtime-voice/confer/bootstrap": "signed owner",
     "/ui/queue": "signed owner; a message waits for his page to send it, never sent by the server",
     "/ui/queue/cancel": "signed owner",
+    # Saved for approval (spec 770, slice 1): his typed approval, drop or edit of an action that waits.
+    "/ui/pending/reply": "signed owner", "/ui/pending/<action_id>/approve": "signed owner",
+    "/ui/pending/<action_id>/drop": "signed owner", "/ui/pending/<action_id>/edit": "signed owner",
 }
 SELF_GATED = ("/api/realtime-voice/managed/", "/api/realtime-voice/direct/", "/ui/api/in-flight/")
 

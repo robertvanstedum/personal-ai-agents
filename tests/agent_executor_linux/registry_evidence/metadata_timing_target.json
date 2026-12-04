@@ -1,0 +1,29 @@
+{
+  "qualification": false,
+  "mount_evidence": "synthetic timing seam; actual host readonly mount/cgroup qualification still required",
+  "platform": "darwin",
+  "commit": "1369815890a1a1d84f12db082cfa285015d5a4e6",
+  "tracked_entries": 4855,
+  "retained_files": 4853,
+  "retained_bytes": 228270714,
+  "largest_file": 8947211,
+  "directories": 642,
+  "omitted_symlinks": [
+    "prototype-lab/projects/project-records-room-poc/contracts",
+    "prototype-lab/projects/project-records-room-poc/static"
+  ],
+  "install_seconds": 7.526024167000287,
+  "metadata_seconds": [
+    0.10782279199884215,
+    0.10304845800055773,
+    0.10329112500039628,
+    0.10030399999959627,
+    0.09767970899883949,
+    0.08438270800070313,
+    0.0926215420004155
+  ],
+  "median_metadata_seconds": 0.10030399999959627,
+  "max_metadata_seconds": 0.10782279199884215,
+  "full_registry_resolve_measured": false,
+  "total_seconds": 10.737948375000997
+}

@@ -1,35 +1,8 @@
-"""Publishing a finished build (#693): push one branch and open one draft pull request. Runner-side only.
+"""Retired legacy publication compatibility. publish() always refuses before I/O.
 
-Robert's decisions of 27 Nov 2026: the runner may push a branch and open a DRAFT pull request after a job he
-confirmed; nothing merges. The credential is whatever the ``token`` callable returns, and this module does not care
-where it comes from (cli.py: for now the Mac's own ``gh`` login, read with ``gh auth token`` at publish time; or the
-narrower choice, a token limited to this one repository, Contents: write and Pull requests: write, in the login
-Keychain). Whatever the token could do elsewhere, this module uses it for one repository, one branch and one draft.
-
-This module is self-contained on purpose (stdlib only, no import from the rest of the runner): issue #695 replaces it
-with a central GitHub service. Its whole interface is ``Publisher(slug, token, ...)`` and
-``Publisher.publish(task_dir, branch, *, title, body, base_branch="main", commit=None) -> dict``, which returns
-``{"state": "published", "pr_url", "pr_number"}`` or ``{"state": "refused" | "push_failed" | "pr_failed", "code"}``.
-
-What this module does, and what it never does:
-
-* It runs after the agent has exited, in the runner's own process. The agent never has the token: it is not in the
-  envelope, not in the agent's environment, and the agent's checkout has no remote.
-* It never runs a git command that holds the token inside the agent's checkout, because that checkout's hooks and
-  configuration were writable by the agent. The branch is first fetched (no token in that call) into a new bare
-  repository the runner makes, and the push runs from there, with hooks off and none of the Mac user's git
-  configuration.
-* It pushes exactly one ref, ``refs/heads/mc/<8 hex>-g<generation>``, to ``https://github.com/<owner>/<name>.git``.
-  Any other branch name is refused before anything runs. Never a force push, never a tag, never a delete.
-* The token reaches git only through that one subprocess's environment (``GIT_CONFIG_COUNT``/``KEY``/``VALUE``: an
-  ``Authorization`` header for github.com only, and an empty ``credential.helper``). It is never on a command line,
-  never in a remote URL or a config file, and never returned or logged: results carry fixed codes only, and git's
-  own output is read for a code and then dropped.
-* The pull request is a draft. An existing pull request for the branch is found first and returned, so a second run
-  for the same branch (a resumed task) opens nothing new.
-* No merge, no review, no label, no release, no deploy: there is no code here for any of them.
-
-Stdlib only; Python 3.9-compatible (the installed runner runs under /usr/bin/python3).
+Historical private helpers remain for reference only; no runner or CLI route calls
+these. Receipt-backed publication lives in core.agent_publisher. No worker should
+possess publication credentials. Failed-work drafts are prohibited.
 """
 from __future__ import annotations
 
@@ -137,36 +110,9 @@ class Publisher:
         """Push ``branch`` and open (or find) its draft pull request. ``{"state": "published", "pr_url",
         "pr_number"}``, or ``{"state": "refused" | "push_failed" | "pr_failed", "code"}``. ``commit``: the exact
         commit the branch must point at; anything else is not pushed."""
-        if not isinstance(branch, str) or not BRANCH.fullmatch(branch):
-            return {"state": "refused", "code": "branch_not_allowed"}
-        if not isinstance(base_branch, str) or not _BASE.fullmatch(base_branch) or ".." in base_branch \
-                or base_branch == branch:
-            return {"state": "refused", "code": "base_branch_invalid"}
-        if commit is not None and not (isinstance(commit, str) and _SHA.fullmatch(commit)):
-            return {"state": "refused", "code": "commit_invalid"}
-        if not isinstance(title, str) or not title.strip() or not isinstance(body, str):
-            return {"state": "refused", "code": "pull_request_text_invalid"}
-        try:
-            token = self._token()
-        except Exception:
-            token = None
-        if not isinstance(token, str) or not _TOKEN.fullmatch(token):
-            return {"state": "refused", "code": "no_publish_credential"}
-        title = " ".join(title.split())[:TITLE_MAX]
-        stage = Path(tempfile.mkdtemp(prefix="mc-publish-", dir=self.workdir))
-        try:
-            try:
-                pushed = self._push(stage, Path(task_dir), branch, commit, token)
-            except Exception as exc:                      # a fixed code; never the exception's text
-                return {"state": "push_failed", "code": f"error_{type(exc).__name__}"}
-            if pushed is not None:
-                return pushed
-            try:
-                return self._pull_request(branch, base_branch, title, body[:BODY_MAX], token)
-            except Exception as exc:
-                return {"state": "pr_failed", "code": f"error_{type(exc).__name__}"}
-        finally:
-            shutil.rmtree(stage, ignore_errors=True)
+        # Retired worker-side path. No credential lookup or git/HTTP call is
+        # permitted, including a draft after failed work. Use agent_publisher.
+        return {"state": "refused", "code": "trusted_publisher_required"}
 
     def _push(self, stage, task_dir, branch, commit, token):
         """None when the branch is on GitHub at this commit; else the failure."""

@@ -1463,6 +1463,7 @@ def _owner_tool_proposal_command(found):
     kind, code = parsed
     handler = proposals(environ, start_research=lambda p: _start_proposed_research(found, p),
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
+                        lookup_job=lambda p: _lookup_proposed_job(found, p),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:
@@ -1553,6 +1554,30 @@ def _approved_design(proposal):
     return design, None
 
 
+def _lookup_proposed_job(found, proposal):
+    """Trusted local readback only: absence never authorizes another dispatch."""
+    from .jobs_api import manager
+    from core.mc_tools.job_starts import identity, job_id
+    _services, principal, conv, *_rest = found
+    mgr = manager()
+    if (mgr is None or proposal.get("principal_id") != principal
+            or proposal["conversation_id"] != conv["id"]):
+        return "unknown", None
+    job = mgr.store.get(conv["id"], job_id(proposal))
+    if job is None:
+        return "absent", None
+    expected = {"operation_id": str(proposal["operation_id"]), "identity": identity(proposal)}
+    scope = "build" if proposal["kind"] == "delegate_build" else "research"
+    if (job.get("start_intent") != expected or job.get("principal") != principal
+            or job.get("conversation_id") != conv["id"] or job.get("note_id") != proposal["owner_turn_id"]
+            or job.get("scope") != scope or job.get("agent") != proposal["payload"]["agent"]):
+        return "conflict", None
+    if scope == "build" and any(job.get(k) != proposal["payload"].get(k)
+                               for k in ("design_artifact_id", "design_revision", "design_sha256")):
+        return "conflict", None
+    return "started", job["id"]
+
+
 def _start_proposed_research(found, proposal, scope="research"):
     """Start the research (or, scope="build", the build) MC proposed and the owner confirmed. Research: the brief is the
     owner's own kept note from the proposing turn, exactly as for "Ask Claude Code to research: …"; MC's title only
@@ -1570,17 +1595,28 @@ def _start_proposed_research(found, proposal, scope="research"):
     agent, title = proposal["payload"]["agent"], proposal["payload"]["title"]
     who = "Claude Code" if agent == "claude-code" else "Codex"
     extra = {}
+    if "operation_id" in proposal:
+        from core.mc_tools.job_starts import identity
+        outcome, jid = _lookup_proposed_job(found, proposal)
+        if outcome == "started":
+            return outcome, jid
+        if outcome != "absent":
+            return "refused", None
+        extra["start_admit"] = proposal.get("_start_admit")
+        if not callable(extra["start_admit"]):
+            return "refused", None
+        extra["start_intent"] = {"operation_id": str(proposal["operation_id"]), "identity": identity(proposal)}
     if scope == "build":
         from core.mc_tools import build_brief
         from .jobs import job_id_for
         running = mgr.store.get(conv["id"], job_id_for(proposal["owner_turn_id"]))
-        if running is not None:                 # this note's job already exists: never a second one, never re-judged
+        if "operation_id" not in proposal and running is not None:  # legacy note's job already exists: never a second one, never re-judged
             return "started", running["id"]
         design, code = _approved_design(proposal)
         if design is None:
             return code, None
-        extra = {"brief": build_brief.compose(asked.get("text") or "", design),
-                 "design": {k: design[k] for k in ("artifact_id", "revision", "sha256", "title")}}
+        extra.update({"brief": build_brief.compose(asked.get("text") or "", design),
+                 "design": {k: design[k] for k in ("artifact_id", "revision", "sha256", "title")}})
     job, refusal = mgr.start(conv, principal, asked, proposal["owner_turn_id"], None, title=f"{who}: {title}"[:80],
                              agent=agent, scope=scope, **extra)
     if refusal is not None:

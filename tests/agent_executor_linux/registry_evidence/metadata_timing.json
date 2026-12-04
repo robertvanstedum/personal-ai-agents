@@ -1,0 +1,26 @@
+{
+  "qualification": false,
+  "mount_evidence": "synthetic timing seam; actual host readonly mount/cgroup qualification still required",
+  "platform": "darwin",
+  "commit": "4a5eab1d58f4e58771469b392eff66c4ee97b10f",
+  "tracked_entries": 1531,
+  "retained_files": 1531,
+  "retained_bytes": 183815106,
+  "largest_file": 8947211,
+  "directories": 201,
+  "omitted_symlinks": [],
+  "install_seconds": 2.775694124999063,
+  "metadata_seconds": [
+    0.043691416998626664,
+    0.04042620900145266,
+    0.03987112499999057,
+    0.03639225000006263,
+    0.031324916999437846,
+    0.0331909579999774,
+    0.033897707999130944
+  ],
+  "median_metadata_seconds": 0.03639225000006263,
+  "max_metadata_seconds": 0.043691416998626664,
+  "full_registry_resolve_measured": false,
+  "total_seconds": 4.500151749998622
+}

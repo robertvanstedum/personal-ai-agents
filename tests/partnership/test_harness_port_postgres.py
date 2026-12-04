@@ -103,3 +103,68 @@ class HarnessPortEndToEnd(PostgresFixture, unittest.TestCase):
             cur.execute("SELECT fence FROM guild.mc_task_fences WHERE task_id=%s", (self.tid,))
             self.assertGreaterEqual(cur.fetchone()[0], 1)
         self.assertEqual(self.cards(), [])
+
+    def test_init0024_lost_fence_ack_is_reconciled_by_its_own_operation_kind(self):
+        """AT-07 partial: commit in PostgreSQL, lose reply, recover through the real journal/adapter."""
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        real_send = self.port.set_fence
+        def lose_ack(*args, **kwargs):
+            real_send(*args, **kwargs)
+            raise DestinationUnreachable()
+        with patch.object(self.port, "set_fence", side_effect=lose_ack):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "acknowledged")
+        self.assertEqual(self.svc.get("outbox", op, D)["attempts"][-1]["method"], "destination_lookup")
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchall(), [("set_fence", True)])
+        self.assertEqual(self.cards(), [])
+
+    def test_init0024_lost_fence_request_lookup_fences_delayed_attempt_and_allows_retry(self):
+        """AT-09 partial: absent is durable; a delayed first send cannot contradict recovery."""
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable, HarnessRefused
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        with patch.object(self.port, "set_fence", side_effect=DestinationUnreachable):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "pending")
+        ob = self.svc.get("outbox", op, D)
+        with self.assertRaisesRegex(HarnessRefused, "attempt_declared_absent"):
+            self.port.set_fence(op, task_id=self.tid, fence_generation=ob["fence_generation"], attempt=1)
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "acknowledged")
+        ob = self.svc.get("outbox", op, D)
+        self.assertEqual([a["send_attempt"] for a in ob["attempts"] if a["observation"] == "attempted"], [1, 2])
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied, dead_through FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchone(), ("set_fence", True, 1))
+        self.assertEqual(self.cards(), [])
+
+    def test_init0024_lookup_type_conflict_is_recorded_without_overwriting_the_operation(self):
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        with patch.object(self.port, "set_fence", side_effect=DestinationUnreachable):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.store.lookup_task_operation(op, attempt=1)  # legacy corrupt admission tombstone
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "conflict")
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchone(), ("admit_bundle", False))
+        self.assertEqual(self.cards(), [])

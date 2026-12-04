@@ -65,7 +65,7 @@ OWNER_HEADER = "X-Portal-Owner-Assertion"
 
 def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None, owner_subject: str | None = None,
                spend=None, work_artifacts_root=None,
-               initiatives_root=None, planning_repository=None, team_repositories=None) -> Flask:
+               initiatives_root=None, planning_repository=None, team_repositories=None, agent_work_view=None, owner_controls=None, owner_questions=None) -> Flask:
     """``owner_key`` (kid, secret), ``owner_env``, ``owner_subject`` ("owner:<portal id>") and ``spend`` (a nonce
     store) configure the owner rule (B4 design v0.2 §2, v0.3 R-N1/R-N3): a request made with an owner_session
     binding is accepted only with a portal-signed assertion for this exact method, route and body, naming the
@@ -73,6 +73,57 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
     from core import portal_assertion as PA
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_BODY
+
+    @app.post("/v1/owner-questions/<action>")
+    def owner_question(action):
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        from services.partnership_tasks.question_service import QuestionService
+        from services.partnership_tasks.journal import Refused, JournalDamaged
+        import psycopg2
+        if type(owner_questions) is not QuestionService or owner_questions.service is not svc:
+            return jsonify(error="owner_questions_disabled"), 503
+        names = {'answer': 'answer', 'select-answer': 'select', 'resume': 'resume'}
+        if action not in names or request.mimetype != 'application/json':
+            return jsonify(error='question_invalid'), 400
+        try:
+            answer = owner_questions.command(names[action], t, request.get_data(cache=True))
+            if answer.get('answer') == 'recorded':
+                return jsonify(answer)
+            if answer.get('outcome') == 'failed':
+                return jsonify(error='question_outcome_unconfirmed'), 503
+            return jsonify(error=answer.get('code', 'question_changed')), 422
+        except Refused as exc:
+            return jsonify(error=exc.code), 422
+        except (psycopg2.Error, OSError, JournalDamaged):
+            return jsonify(error='question_outcome_unconfirmed'), 503
+
+    @app.post("/v1/owner-controls")
+    @app.post("/v1/owner-controls/preview")
+    def owner_control():
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        from services.partnership_tasks.owner_controls import OwnerControls
+        from core.minimoi_actions.context import ActionContractError
+        import psycopg2
+        from services.partnership_tasks.journal import JournalDamaged
+        if type(owner_controls) is not OwnerControls or owner_controls.service is not svc:
+            return jsonify(error="owner_controls_disabled"), 503
+        try:
+            value = body()
+            if request.path.endswith('/preview'):
+                answer = owner_controls.preview(t, value)
+            else:
+                answer = owner_controls.command(t, value, request.get_data(cache=True))
+            return jsonify(answer)
+        except ActionContractError as exc:
+            return jsonify(error=str(exc)), 422
+        except (ValueError, TypeError):
+            return jsonify(error="owner_control_invalid"), 400
+        except (psycopg2.Error, OSError, JournalDamaged):
+            return jsonify(error="owner_control_outcome_unconfirmed"), 503
 
     @app.errorhandler(RequestEntityTooLarge)
     def too_large(_e):
@@ -244,6 +295,41 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
             return jsonify(error="not_authenticated"), 401
         found = svc.get(target_type, target_id, t)
         return _json(found) if found is not None else (jsonify(error="not_found"), 404)
+
+    def agent_work_read(task_id=None):
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        if agent_work_view is None:
+            return jsonify(error="agent_work_unavailable"), 503
+        from services.partnership_tasks.agent_work_view import Changed
+        from services.partnership_tasks.agent_work_journal import Unavailable
+        if agent_work_view.svc is not svc:
+            return jsonify(error="agent_work_unavailable"), 503
+        if set(request.args) - {"limit", "cursor"} or any(len(request.args.getlist(k)) != 1 for k in request.args):
+            return jsonify(error="bad_request"), 400
+        try:
+            raw = request.args.get("limit", "20")
+            if not raw.isascii() or not raw.isdigit():
+                raise ValueError("invalid limit")
+            answer = agent_work_view.read(t, task_id=task_id, limit=int(raw), cursor=request.args.get("cursor"))
+            return _json(answer) if answer is not None else (jsonify(error="not_found"), 404)
+        except PermissionError:
+            return jsonify(error="not_found"), 404
+        except Changed:
+            return jsonify(error="snapshot_changed", refresh_required=True), 409
+        except ValueError:
+            return jsonify(error="bad_request"), 400
+        except Unavailable:
+            return jsonify(error="agent_work_unavailable"), 503
+
+    @app.get("/v2/agent-work")
+    def agent_work_board():
+        return agent_work_read()
+
+    @app.get("/v2/agent-work/tasks/<task_id>")
+    def agent_work_trace(task_id):
+        return agent_work_read(task_id)
 
     @app.get("/v1/reconstruct/<start_type>/<start_id>")
     def reconstruct(start_type, start_id):

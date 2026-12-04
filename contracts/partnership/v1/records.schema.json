@@ -1192,6 +1192,20 @@
               "maxLength": 60
             }
           }
+        },
+        "active_question_ref": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pending_question_resume": {
+          "$ref": "#/$defs/pending_question_resume"
         }
       }
     },
@@ -1200,6 +1214,96 @@
       "allOf": [
         {
           "$ref": "#/$defs/base"
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "park_question"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "destination": {
+                "const": "question_bridge"
+              },
+              "packet": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/question_bridge_packet"
+                  },
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "park"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "resume_question"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "destination": {
+                "const": "question_bridge"
+              },
+              "packet": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/question_bridge_packet"
+                  },
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "resume"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "deliver_question"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "destination": {
+                "const": "owner_question_delivery"
+              },
+              "packet": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/question_bridge_packet"
+                  },
+                  {
+                    "properties": {
+                      "action": {
+                        "const": "notice"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
         }
       ],
       "type": "object",
@@ -1235,7 +1339,9 @@
             "harness",
             "notices",
             "lead_wake",
-            "lead_publication"
+            "lead_publication",
+            "question_bridge",
+            "owner_question_delivery"
           ]
         },
         "operation": {
@@ -1244,7 +1350,10 @@
             "set_fence",
             "notify",
             "wake_lead",
-            "publish_return"
+            "publish_return",
+            "park_question",
+            "resume_question",
+            "deliver_question"
           ]
         },
         "bundle_digest": {
@@ -1396,6 +1505,833 @@
               }
             }
           ]
+        }
+      }
+    },
+    "question_intent_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "intent_revision",
+        "request_fence",
+        "interpretation_id",
+        "interpretation_digest"
+      ],
+      "properties": {
+        "request_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/request_id"
+        },
+        "intent_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "request_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "interpretation_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/interpretation_id"
+        },
+        "interpretation_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        }
+      }
+    },
+    "question_waiting_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "fence"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "revision",
+        "environment",
+        "data_scope",
+        "created_at",
+        "updated_at",
+        "provenance",
+        "question_id",
+        "task_id",
+        "principal_id",
+        "text",
+        "choices",
+        "prompt_digest",
+        "intent_anchor",
+        "issued_anchor",
+        "waiting_anchor",
+        "assignment_digest",
+        "permitted_responder",
+        "answer_destination",
+        "state",
+        "parking",
+        "selected_answer_id",
+        "latest_answer_id",
+        "answer_count",
+        "park_operation_id",
+        "resume_operation_id",
+        "notice_operation_id"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.partnership.question/1"
+        },
+        "revision": true,
+        "environment": true,
+        "data_scope": true,
+        "created_at": true,
+        "updated_at": true,
+        "provenance": true,
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "principal_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "intent_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_id",
+            "intent_revision",
+            "request_fence",
+            "interpretation_id",
+            "interpretation_digest"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/request_id"
+            },
+            "intent_revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "request_fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "interpretation_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/interpretation_id"
+            },
+            "interpretation_digest": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+            }
+          }
+        },
+        "issued_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "fence"
+          ],
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        },
+        "waiting_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "fence"
+          ],
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        },
+        "assignment_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "permitted_responder": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "principal",
+            "seat",
+            "origin"
+          ],
+          "properties": {
+            "principal": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "seat": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/seat"
+            },
+            "origin": {
+              "const": "owner_session"
+            }
+          }
+        },
+        "answer_destination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "store",
+            "conversation_id",
+            "source_turn_id",
+            "source_event_id",
+            "source_ref"
+          ],
+          "properties": {
+            "store": {
+              "enum": [
+                "mc-floor",
+                "cos-history"
+              ]
+            },
+            "conversation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "source_turn_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "source_event_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/source_event_id"
+            },
+            "source_ref": {
+              "description": "Where the producer's own store keeps it, with that store's durable ordering position (Records room seq, Telegram update id). Ordering is per store.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "store",
+                "id",
+                "position"
+              ],
+              "properties": {
+                "store": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{1,40}$"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "position": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "state": {
+          "enum": [
+            "open",
+            "answered",
+            "conflicted",
+            "resume_requested",
+            "resumed",
+            "superseded",
+            "closed"
+          ]
+        },
+        "parking": {
+          "enum": [
+            "requested",
+            "confirmed",
+            "unknown"
+          ]
+        },
+        "selected_answer_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latest_answer_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "park_operation_id": {
+          "oneOf": [
+            {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/operation_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resume_operation_id": {
+          "oneOf": [
+            {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/operation_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notice_operation_id": {
+          "oneOf": [
+            {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/operation_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ]
+    },
+    "question_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "revision",
+        "environment",
+        "data_scope",
+        "created_at",
+        "updated_at",
+        "provenance",
+        "answer_id",
+        "question_id",
+        "task_id",
+        "principal_id",
+        "content",
+        "disposition",
+        "intent_anchor",
+        "prompt_digest",
+        "observed_task_revision",
+        "observed_task_fence",
+        "observed_question_revision",
+        "request_sha256"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.partnership.question_answer/1"
+        },
+        "revision": true,
+        "environment": true,
+        "data_scope": true,
+        "created_at": true,
+        "updated_at": true,
+        "provenance": true,
+        "answer_id": {
+          "type": "string",
+          "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "principal_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "content": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text",
+            "choice"
+          ],
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 8192
+            },
+            "choice": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "disposition": {
+          "enum": [
+            "accepted_current",
+            "stale_intent",
+            "conflicting",
+            "duplicate_content",
+            "closed_question"
+          ]
+        },
+        "intent_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_id",
+            "intent_revision",
+            "request_fence",
+            "interpretation_id",
+            "interpretation_digest"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/request_id"
+            },
+            "intent_revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "request_fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "interpretation_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/interpretation_id"
+            },
+            "interpretation_digest": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+            }
+          }
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "observed_task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "observed_task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "observed_question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/base"
+        }
+      ]
+    },
+    "question_bridge_packet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "action",
+        "question_id",
+        "task_id",
+        "principal",
+        "environment",
+        "data_scope",
+        "installation",
+        "restore_epoch",
+        "prompt_digest",
+        "intent_anchor",
+        "waiting_anchor",
+        "answer_id",
+        "answer_digest",
+        "question_revision",
+        "resume_request_id"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.question_bridge/1"
+        },
+        "action": {
+          "enum": [
+            "park",
+            "resume",
+            "notice"
+          ]
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "principal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "environment": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/environment"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "installation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "restore_epoch": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "intent_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_id",
+            "intent_revision",
+            "request_fence",
+            "interpretation_id",
+            "interpretation_digest"
+          ],
+          "properties": {
+            "request_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/request_id"
+            },
+            "intent_revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "request_fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            "interpretation_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/interpretation_id"
+            },
+            "interpretation_digest": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+            }
+          }
+        },
+        "waiting_anchor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "revision",
+            "fence"
+          ],
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "fence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          }
+        },
+        "answer_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "answer_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/nullable_digest"
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "resume_request_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "store",
+            "conversation_id",
+            "source_turn_id",
+            "source_event_id",
+            "source_ref"
+          ],
+          "properties": {
+            "store": {
+              "enum": [
+                "mc-floor",
+                "cos-history"
+              ]
+            },
+            "conversation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "source_turn_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "source_event_id": {
+              "$ref": "urn:minimoi:contract:partnership:common#/$defs/source_event_id"
+            },
+            "source_ref": {
+              "description": "Where the producer's own store keeps it, with that store's durable ordering position (Records room seq, Telegram update id). Ordering is per store.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "store",
+                "id",
+                "position"
+              ],
+              "properties": {
+                "store": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{1,40}$"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "position": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "notice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "destination",
+              "text",
+              "choices"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "destination"
+                  ]
+                },
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "choices"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "resume"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "answer_id": {
+                "type": "string",
+                "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "answer_digest": {
+                "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+              },
+              "resume_request_id": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "answer_id": {
+                "type": "null"
+              },
+              "answer_digest": {
+                "type": "null"
+              },
+              "resume_request_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "pending_question_resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "prepare_receipt_digest"
+      ],
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
+        },
+        "prepare_receipt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
         }
       }
     }

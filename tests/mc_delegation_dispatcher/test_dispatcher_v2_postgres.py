@@ -399,11 +399,12 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
         self.assertEqual(self.result(env, unit="usd")["code"], "unit_mismatch")
         self.assertEqual((self.row("job-3")["state"], float(self.day_rows()[0]["reserved"])), ("claimed", 1.5))
         self.assertEqual(self.result(env)["state"], "accepted")
-        # Once the owner records closure as verified, an API-route item may run.
+        # Launch closure alone no longer admits an arbitrary paid USD route.
         verified = self.make_store(Authority.parse({**TEST_VALUES, "launch_closure": "verified"}))
         self.store = verified
         self.item(route="anthropic.api", amount=3.0, actor="claude-code")
-        self.assertEqual(self.claim()["route"], "anthropic.api")
+        self.assertIsNone(self.claim())
+        self.assertEqual(self.row("job-4")["result_detail"]["code"], "paid_route_not_allowed")
 
     # ── reservations: T11m, units ──
     def test_reservation_race_t11m(self):
@@ -456,17 +457,20 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
         self.assertEqual(float(self.day_rows()[0]["reserved"]), 1.5)
 
     def test_units_are_never_summed(self):
+        values={**TEST_VALUES,"routes":{**TEST_VALUES["routes"],"fakework.api":{
+            **TEST_VALUES["routes"]["fakework.api"],"unit":"usd_notional"}}}
+        self.store=self.make_store(Authority.parse(values))
         self.beat()
         self.item(route="fakework", amount=1.5)
         self.item(route="fakework.api", amount=3.0)
         self.assertEqual(self.claim()["unit"], "test_units")
-        self.assertEqual(self.claim()["unit"], "usd")
+        self.assertEqual(self.claim()["unit"], "usd_notional")
         rows = {r["route"]: r for r in self.sql("SELECT * FROM guild.mc_delegation_reservations")}
         self.assertEqual({k: (r["unit"], float(r["reserved"])) for k, r in rows.items()},
-                         {"fakework": ("test_units", 1.5), "fakework.api": ("usd", 3.0)})
+                         {"fakework": ("test_units", 1.5), "fakework.api": ("usd_notional", 3.0)})
         # The route's unit changes mid-day: the day's row keeps its unit, and nothing is added to it.
-        changed = {**TEST_VALUES, "routes": {**TEST_VALUES["routes"],
-                                             "fakework": {"unit": "usd", "actors": ["fakework"], "per_day": 10.0,
+        changed = {**values, "routes": {**values["routes"],
+                                             "fakework": {"unit": "usd_notional", "actors": ["fakework"], "per_day": 10.0,
                                                           "per_item": 3.0, "supervised_only": False}}}
         self.store = self.make_store(Authority.parse(changed))
         self.item(route="fakework", amount=0.1)
@@ -820,7 +824,7 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
         self.assertIsNotNone(self.claim())                                      # today's fakework budget: 1.5 of 2.0
         for _ in range(70):
             self.item(amount=1.0)                                               # 70 that can only wait today
-        self.item(route="fakework.api", amount=1.0)
+        self.item(route="fakework.plan", amount=1.0)
         connects = []
 
         def counted():
@@ -828,7 +832,7 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
             return self.connect()
         store = DispatcherStore(counted, principal="robert", environment="dev", authority=AUTH, grants=GRANTS)
         got = store.claim("mac-b", CAPS, protocol=2)
-        self.assertEqual((got["route"], got["envelope"]["work_id"]), ("fakework.api", "job-72"))
+        self.assertEqual((got["route"], got["envelope"]["work_id"]), ("fakework.plan", "job-72"))
         self.assertEqual(len(connects), 1)                                      # one connection for the poll
         held = self.sql("""SELECT reservation->>'held' AS held, count(*) AS n FROM guild.mc_delegations
             WHERE state='queued' GROUP BY 1""")
@@ -840,7 +844,7 @@ class DispatcherV2(PostgresFixture, unittest.TestCase):
         # A route closed by unknown usage: its items wait, marked, and every other route still moves.
         first = self.row("job-1")
         self.result({"request_id": str(first["request_id"]), "generation": 1}, amount=None)
-        self.item(route="fakework.api", amount=1.0)
+        self.item(route="fakework.plan", amount=1.0)
         self.assertEqual(store.claim("mac-b", CAPS, protocol=2)["envelope"]["work_id"], "job-73")
         self.assertEqual(self.sql("""SELECT DISTINCT reservation->>'held' AS held FROM guild.mc_delegations
             WHERE state='queued' AND route='fakework'"""), [{"held": "usage_unknown"}])

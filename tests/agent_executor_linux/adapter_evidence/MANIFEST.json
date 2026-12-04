@@ -1,0 +1,21 @@
+{
+  "new_files_only": true,
+  "files": {
+    "services/agent_executor_linux/config.py": "3b2e99e46b0824750763fad1dfd87494670e90fc696349eb7dc528617bbf12f6",
+    "services/agent_executor_linux/physical.py": "6f996868e57a2f5b37aaad06cf589563075ae0b9a3c79b7c9fd6800ea48d6350",
+    "services/agent_executor_linux/adapter.py": "b34ec03fe6031e96797d6dbda1de1610bbcba298556c73423e6f211bddaf65ce",
+    "services/agent_executor_linux/ADAPTER_CONTRACT.md": "3e99786ca21a000d80a702dc6c79e32253a6dd0deee62346ea63fc4773347337",
+    "tests/agent_executor_linux/test_config.py": "3d8391d634ba8bc95f032a4692bfeeb31d6619b27d87568b538874512a99f33d",
+    "tests/agent_executor_linux/test_physical.py": "9af56e59d9fee755bab301ed9f7210475998b512c8534f48cd4826929d1cff03",
+    "tests/agent_executor_linux/test_adapter.py": "f33e48db97835e3527c5c03d2f65ea5deccb983a0f5f274ef8508e41a361d54f"
+  },
+  "tests": {
+    "passed": 47,
+    "failed": 0,
+    "skipped": 0,
+    "evidence": "tests/agent_executor_linux/adapter_evidence/pytest.xml"
+  },
+  "independent_review": "pending root assignment",
+  "live_qualified": false,
+  "deployed": false
+}

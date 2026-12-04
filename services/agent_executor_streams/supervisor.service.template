@@ -1,0 +1,18 @@
+# Operator must install pinned host source + fixed installation composition.
+# No activation/install is performed by this source template.
+[Unit]
+Description=Original container stream custodian
+After=docker.service
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/minimoi-host/services/agent_executor_streams/stream-supervisor
+WorkingDirectory=/
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+UMask=0077
+Restart=no
+KillMode=control-group
+TimeoutStopSec=3
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target

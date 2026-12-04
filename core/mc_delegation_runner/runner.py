@@ -29,10 +29,10 @@ the MiniMoi conversation; this runner only executes what it claimed:
 * Artifacts carry author, sha256, size and ``review_status: unreviewed``.
 * A build that completed (#693; version 1 only) is then finished by the runner itself, never by the agent:
   it commits what the agent left on the job's own branch ``mc/<job>`` under a fixed identity, runs a fixed test
-  command and records the real result, and, only when a publisher is configured, pushes that one branch and opens
-  a draft pull request (publish.py). Each step has its own durable stage (``committed``, ``tested``,
-  ``published``), so a reclaim never repeats a finished step. A failing test run or a failed publish is reported
-  in the result and does not change the job's status. Nothing merges.
+  command and records the real result. Legacy direct publication is now closed,
+  even for passing tests; a separate receipt-backed publisher and independently
+  verified evidence are required. Historical "published" stage/receipts are
+  retained, not erased. Failing tests remain visible; nothing merges.
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from . import census as census_mod, commands, envelope as env_mod, workspace
@@ -541,23 +541,15 @@ def _build_steps(dispatcher, cfg, env, task, task_dir, stage, now, sleep):
         elif cfg.publisher is None:
             build["publish"] = {"state": "skipped", "code": "publisher_not_configured"}
         else:
-            try:                          # Stop, and the lease, are asked once more right before anything leaves the Mac
-                if dispatcher.cancel_requested(env.request_id, env.generation):
-                    status = "cancelled"
-                elif not dispatcher.renew(env.request_id, env.generation):
-                    return "lease_lost"
-            except Exception:
-                return "control_lost"
-            if status != "completed":
-                build["publish"] = {"state": "skipped", "code": "cancelled"}
-            else:
-                title, body = pr_text(env, build)
-                try:
-                    out = cfg.publisher.publish(task_dir, build["branch"], base_branch=cfg.publish_base, title=title,
-                                                body=body, commit=build["commit"])
-                except Exception as exc:
-                    out = {"state": "pr_failed", "code": f"error_{type(exc).__name__}"}
-                build["publish"] = _publish_record(out)
+            # Legacy workers have neither exact independent review authority nor
+            # a separated publisher identity. Even passing local tests cannot
+            # authorize direct publication. The receipt-backed publisher owns it.
+            tests = build.get("tests") or {}
+            passed = (type(tests.get("exit_code")) is int and tests["exit_code"] == 0
+                      and bool(tests.get("command")) and not tests.get("timed_out")
+                      and not tests.get("note"))
+            build["publish"] = {"state": "refused", "code":
+                "trusted_publisher_required" if passed else "publication_checks_not_passed"}
         save("published")
     return status, build
 
@@ -1073,8 +1065,22 @@ class HostRuntime:
 
     def __init__(self, dispatcher, cfg: RunnerConfig, host, values, gap_threshold_s, *, bundle_digest, sink=None,
                  now=_now, wall=time.time, mono=time.monotonic, hint=None, stores=None, census=None, witness=None,
-                 authority_clock=None, clock_bound_s=None):
+                 authority_clock=None, clock_bound_s=None, subscription_research=False, container_backend=None,
+                 container_authority=None):
         self.dispatcher, self.cfg, self.host, self.values = dispatcher, cfg, host, values
+        if type(subscription_research) is not bool:
+            raise ValueError("subscription_profile_invalid")
+        self.subscription_research=subscription_research
+        from .container_backend import Backend
+        if container_backend is not None and type(container_backend) is not Backend:
+            raise ValueError("container_backend_invalid")
+        self.container_backend=container_backend
+        if container_authority is not None:
+            from services.agent_executor_runtime.authority import LaunchAuthority
+            if type(container_authority) is not LaunchAuthority or not container_authority.binds(container_backend,host):
+                raise ValueError('enrolled_container_authority_required')
+        self.container_authority=container_authority
+        self._container_active=None
         # The authority's clock against this host's (spec v0.5 §2.5; gate M's T6m finding): ``authority_clock`` reads
         # the authority's own time (its database's clock_timestamp()); ``clock_bound_s`` is how far apart the two may
         # be. None (host.yaml's clock_check off): nothing is measured and nothing below changes.
@@ -1535,10 +1541,13 @@ class HostRuntime:
     # ── spend across resumes (§8.1 record 2): one reservation, a launch gets only what remains ──
     def _launch_usage(self, task):
         notes = self.journal(task).notes("usage")
-        return _decimal(0) if not notes else (None if notes[-1]["fields"]["amount"] is None
-                                              else _decimal(notes[-1]["fields"]["amount"]))
+        if not notes:
+            return _decimal(0) if self._claim(task)["envelope"].get("actor")=="fakework" else None
+        return None if notes[-1]["fields"]["amount"] is None else _decimal(notes[-1]["fields"]["amount"])
 
     def _settled(self, task) -> bool:
+        if self._claim(task)["envelope"].get("actor")!="fakework" and self._launch_usage(task) is None:
+            return False  # acknowledgement cannot turn unknown real usage into zero
         return any(c["kind"] == "result" and c["mark"] == "applied"
                    and (c["answer"] or {}).get("code") in (None, "retry", "effects_open", "grant_revoked")
                    for c in self.journal(task).calls())
@@ -1719,6 +1728,9 @@ class HostRuntime:
         self.cfg.artifact_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.stop_requested.is_set():
             return {"state": "stopping"}
+        recovered=self._recover_containers()
+        if recovered is not None:
+            return recovered
         self.freeze_left_children()
         gap = self.detector.tick()
         if gap:
@@ -2229,7 +2241,15 @@ class HostRuntime:
         item no accepted result has settled (unknown stays unknown), in the reserved route and unit."""
         task, rid, g = claim["task"], claim["request_id"], claim["generation"]
         used = self._unsettled(rid, g)
-        usage = {"amount": None if used is None else float(used), "unit": claim["unit"], "children_stopped": True}
+        stopped=True
+        for previous in self._item_tasks(rid):
+            if self._claim(previous)["envelope"].get("actor")!="fakework":
+                notes=self.journal(previous).notes("usage")
+                if not notes or not (notes[-1]["fields"].get("phase")=="not_started" or
+                        notes[-1]["fields"].get("phase")=="container_terminated" and
+                        notes[-1]["fields"].get("children_stopped") is True):
+                    stopped=False
+        usage = {"amount": None if used is None else float(used), "unit": claim["unit"], "children_stopped": stopped}
         text, _ = _output_of(self.cfg.artifact_root, artifacts)
         text = _verdict_text(self.cfg.artifact_root, artifacts) or text      # a review's answer is its verdict
         args = {"runner_id": self.runner_id, "status": status, "artifacts": artifacts, "detail": detail,
@@ -2276,6 +2296,32 @@ class HostRuntime:
             return self._refuse(claim, "do_not_resume")
         if env.actor not in self.host.actors() or env.scope not in self.host.scopes():
             return self._refuse(claim, "runner_not_capable")
+        if env.actor=="claude-code":
+            from . import subscription
+            notes=self.journal(task).notes("usage")
+            if notes and notes[-1]["fields"].get("phase")!="not_started":
+                return self._refuse(claim,"usage_unknown")
+            if not notes:
+                self.journal(task).note("usage",self.at(),amount=0,phase="not_started")
+            if not self.subscription_research:
+                return self._refuse(claim,"subscription_executor_not_enabled")
+            if self.container_backend is not None:
+                if self.container_authority is None:
+                    return self._refuse(claim,"enrolled_container_authority_required")
+                if env.scope!="research" or claim["route"]!=subscription.ROUTE or claim["unit"]!=subscription.UNIT:
+                    return self._refuse(claim,"subscription_route_or_unit_refused")
+                return self._run_container(claim,env)
+            # Legacy shared-process subscription invocation remains closed.
+            if not subscription.invocation_qualified():
+                return self._refuse(claim,"subscription_isolation_unqualified")
+            try:
+                subscription.environment_ready(workspace.child_env())
+            except ValueError:
+                return self._refuse(claim,"dedicated_linux_executor_required")
+            if env.scope!="research":
+                return self._refuse(claim,"subscription_build_containment_unqualified")
+            if claim["route"]!=subscription.ROUTE or claim["unit"]!=subscription.UNIT:
+                return self._refuse(claim,"subscription_route_or_unit_refused")
         enforcer = cost.UNIT_ENFORCERS.get(env.actor)
         if enforcer is None:
             return self._refuse(claim, "cost_limit_unenforceable")
@@ -2298,6 +2344,12 @@ class HostRuntime:
         cap = _decimal(claim["reserved"]) - earlier
         if cap <= 0:
             return self._refuse(claim, "reservation_exhausted")
+        if env.actor=="claude-code":
+            from dataclasses import replace
+            from .subscription import MAX_MINUTES
+            if cap>MAX_MINUTES:
+                return self._refuse(claim,"subscription_limit_invalid")
+            env=replace(env,deadline=min(env.deadline,self._now()+timedelta(minutes=float(cap))))
         resume = claim.get("resume_from")
         if resume is not None and not _cp_path(cfg, rid, resume["digest"]).exists():
             return self._refuse(claim, "checkpoint_unavailable")
@@ -2311,6 +2363,9 @@ class HostRuntime:
         child = _Child(self, claim, env, task_dir)
         child.channel.open()
         argv = commands.argv(env.actor, env.scope, env.brief, task_dir, binary=plan["binary"])
+        if env.actor=="claude-code":
+            from .subscription import argv as subscription_argv
+            argv=subscription_argv(plan["binary"],commands.PREAMBLE+env.brief)
         if env.actor == "fakework":
             argv += ["--channel", str(child.channel.path)]
             if self.sink is not None:
@@ -2336,6 +2391,191 @@ class HostRuntime:
                 pass
             return self._refuse(claim, exc.code, exc.detail)
         return self._supervise(child, argv, child_env)
+
+    # Controller/container seam. Operator is trusted startup wiring, never job data.
+    def _container_permit(self, claim, intent):
+        from .container_backend import OperatorUnavailable
+        self.check_authority_clock()
+        if self.stop_requested.is_set() or self.reasons-{"restart"} or self.offline():
+            return None
+        if self.container_authority is None or (intent.request_id,intent.generation)!=(claim['request_id'],claim['generation']):
+            return None
+        try:
+            return self.container_authority.permit(intent)
+        except OperatorUnavailable:
+            return None
+
+    def _recover_containers(self):
+        for task in self.owned():
+            if task in self.damaged:
+                continue
+            if self._claim(task)["envelope"].get("actor")!="claude-code":
+                continue
+            from .journal import JournalDamaged
+            try:
+                notes=self.journal(task).notes("usage")
+            except JournalDamaged as exc:
+                self.damaged[task]=str(exc)
+                return {"state":"blocked","code":"container_journal_damaged"}
+            if not any("container_intent" in n["fields"] for n in notes):
+                continue
+            results=[c for c in self.journal(task).calls() if c["kind"]=="result"]
+            if results:
+                applied=next((c for c in results if c["mark"]=="applied"),None)
+                if applied is not None:
+                    # Crash between durable acknowledgment and local close marker.
+                    self._after_answer(task,applied,applied.get("answer") or {},"applied")
+                    self.blocked.pop(task,None);self.blocked_since.pop(task,None)
+                    return {"state":"replayed","request_id":self._claim(task)["request_id"]}
+                if all(c["mark"]=="final" for c in results):
+                    return self._reconcile_final_container_result(task)
+                # Preserve the original event/body even when its response was lost.
+                # An already-applied completion must never become a new interrupted
+                # event merely because its finished item can no longer renew.
+                try:
+                    self.check_authority_clock()
+                    self.replay(task)
+                except _ClockHold:
+                    return {"state":"clock_unsynced"}
+                except (_Offline,_Busy,_AuthorityError):
+                    return {"state":"recovering","code":"container_result_pending"}
+                if _closed_path(self.cfg,task).exists():
+                    self.blocked.pop(task,None);self.blocked_since.pop(task,None)
+                    return {"state":"replayed","request_id":self._claim(task)["request_id"]}
+                if all(c["mark"]=="final" for c in self.journal(task).calls() if c["kind"]=="result"):
+                    return self._reconcile_final_container_result(task)
+                self._block(task,"container_result_pending")
+                return {"state":"blocked","code":"container_result_pending"}
+            if self.container_backend is None:
+                self._block(task,"container_operator_unavailable")
+                return {"state":"blocked","code":"container_operator_unavailable"}
+            return self._run_container(self._claim(task),None,recovery=True)
+        return None
+
+    def _reconcile_final_container_result(self, task):
+        """A final result refusal still needs authority readback, never a new result.
+
+        Observe/terminate the original launch first. Unknown containment is reported
+        as unverified; only confirmed termination permits closing the local task.
+        Authority resume/continue answers are owner-held, not executed here.
+        """
+        claim=self._claim(task)
+        stopped=False
+        if self.container_backend is not None:
+            try:
+                session=self.container_backend.session(self.journal(task),self._now)
+                obs=session.reconcile()
+                if obs.state!="terminated":
+                    obs=session.terminate("restart")
+                stopped=session.outcome(obs,authority_valid=False)["usage"]["children_stopped"]
+            except Exception:
+                pass  # no fabricated stop; independent operator watchdog remains required
+        try:
+            self.check_authority_clock()
+            self.replay(task)  # preserves any original pending effect/outcome records
+            self.blocked.pop(task,None);self.blocked_since.pop(task,None)
+            answer=self._reconcile(task,"stopped" if stopped else "unverified",["container_result_final"])
+        except _ClockHold:
+            return {"state":"clock_unsynced"}
+        except (_Offline,_Busy,_AuthorityError):
+            self._block(task,"container_final_readback_pending")
+            return {"state":"recovering","code":"container_final_readback_pending"}
+        if answer is None:
+            return {"state":"blocked","code":"container_final_readback_pending"}
+        kind=answer.get("answer")
+        if stopped and kind in ("stop","decide"):
+            self._close(task,kind,answer)
+            self.blocked.pop(task,None);self.blocked_since.pop(task,None)
+            return {"state":"reconciled","request_id":claim["request_id"],"answer":answer}
+        code="container_termination_unknown" if not stopped else "container_final_result_owner_hold"
+        self._block(task,code)
+        return {"state":"owner_hold","request_id":claim["request_id"],"code":code,"answer":answer}
+
+    def _run_container(self, claim, env, *, recovery=False):
+        from .container_backend import LaunchIntent, PROFILE, ContractRefused, OperatorUnavailable
+        task=claim["task"]
+        session=self.container_backend.session(self.journal(task),self._now)
+        reason=None
+        try:
+            intent=session.intent()
+            if intent is None:
+                if recovery:
+                    raise ContractRefused("launch_intent_missing")
+                earlier=self._unsettled(claim["request_id"],claim["generation"]-1)
+                if earlier is None or claim.get("reserved") is None:
+                    return self._refuse(claim,"usage_unknown")
+                cap=_decimal(claim["reserved"])-earlier
+                if not 0<cap<=30:
+                    return self._refuse(claim,"subscription_limit_invalid")
+                intent=LaunchIntent(str(uuid.uuid4()),claim["request_id"],claim["generation"],
+                    self.host.principal,self.host.environment,PROFILE,self.container_backend.profile_digest,
+                    env.repository,env.ref,commands.PREAMBLE+env.brief,env.deadline.isoformat(),
+                    int(cap*60000),min(self.cfg.max_output_bytes,2*1024*1024))
+                permit=self._container_permit(claim,intent)
+                if permit is None:
+                    return self._refuse(claim,"container_authority_refused")
+                if self.stop_requested.is_set():
+                    return self._refuse(claim,"container_authority_refused")
+                self._container_active=(task,session)
+                obs=session.start(intent,permit)
+            else:
+                if (intent.request_id,intent.generation,intent.profile_digest)!=(claim["request_id"],claim["generation"],self.container_backend.profile_digest):
+                    raise ContractRefused("launch_intent_conflict")
+                self._container_active=(task,session)
+                obs=session.reconcile()  # startup/retry is observation-only, never launch
+                if obs.state!="terminated":
+                    reason="restart"
+                    obs=session.terminate(reason)
+            while obs.state=="running":
+                if self.stop_requested.is_set():reason="stop"
+                elif self._now()>=_parse_iso(intent.deadline):reason="deadline"
+                elif obs.truncated:reason="output"
+                if reason:
+                    obs=session.terminate(reason)
+                    break
+                try:
+                    permit=self._container_permit(claim,intent)
+                except (_Offline,_AuthorityError,_ClockHold):
+                    permit=None
+                if permit is None:
+                    reason="authority"
+                    obs=session.terminate(reason)
+                    break
+                time.sleep(max(.01,self.cfg.tick_s))
+                obs=session.reconcile(permit)
+            authority_valid=False
+            if reason is None and obs.state=="terminated":
+                try:
+                    permit=self._container_permit(claim,intent)
+                    authority_valid=permit is not None and self._now()<_parse_iso(intent.deadline)
+                except (_Offline,_AuthorityError,_ClockHold):
+                    pass
+            outcome=session.outcome(obs,authority_valid=authority_valid)
+            if not outcome["usage"]["children_stopped"]:
+                self._block(task,"container_termination_unknown")
+                return {"state":"blocked","request_id":claim["request_id"],"code":"container_termination_unknown"}
+            self.blocked.pop(task,None);self.blocked_since.pop(task,None)
+            status=outcome["status"]
+            if reason is not None:
+                status={"deadline":"timed_out","output":"output_limit","stop":"cancelled"}.get(reason,"interrupted")
+            artifacts=[]
+            if outcome["answer"] is not None and status=="completed":
+                artifacts.append(_artifact(self.cfg,task,"output",outcome["answer"].encode(),"claude-code"))
+            return self._result(claim,status,artifacts,{"launch_id":intent.launch_id,
+                "profile_digest":intent.profile_digest,"operator_id":self.container_backend.operator_id,
+                "code":reason or (None if status=="completed" else "container_completion_unqualified")})
+        except (ContractRefused,OperatorUnavailable,OSError,TimeoutError,_Offline,_AuthorityError,_ClockHold):
+            # No synthetic result settles ambiguity; retain the original intent for
+            # startup readback and watchdog cleanup, never allocate a replacement.
+            if session.intent() is not None:
+                try:
+                    session.terminate("protocol")
+                except Exception:
+                    pass  # original identity remains for readback; watchdog is mandatory
+            self._block(task,"container_observation_unknown")
+            return {"state":"blocked","request_id":claim["request_id"],"code":"container_observation_unknown"}
+        finally:
+            self._container_active=None
 
     # ── the launch contract (spec v0.5 R6.7-d to R6.7-f; launch.py, launch_policy.json) ──
     def _contract(self, env, claim) -> dict:
@@ -2385,6 +2625,15 @@ class HostRuntime:
             except OSError:
                 raise launch.LaunchRefused("binary_unpinned", reason="binary_unreadable") from None
         plan["verified"] = (path, digest)
+        if tool=="claude-code":
+            # Auth probing also spawns a real process; failure cannot attest that
+            # all of its descendants stopped or reset the attempt to zero.
+            self.journal(claim["task"]).note("usage",self.at(),amount=None,phase="auth_probe_started",unit="minutes")
+            from .subscription import probe_auth
+            try:
+                checks["subscription_auth"]=probe_auth(path,child_env)
+            except (ValueError,subprocess.SubprocessError,OSError):
+                raise launch.LaunchRefused("subscription_auth_required") from None
         names, key = list(child_env), None
         if plan["key_ref"] is not None:
             key = {"name": route["key_name"], "ref": plan["key_ref"]}
@@ -2410,6 +2659,9 @@ class HostRuntime:
         with self._lock:
             self.child = child
         try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
             child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
                                           cwd=child.task_dir,
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -2460,6 +2712,19 @@ class HostRuntime:
             return self._result(child.claim, "failed", [], {"code": child.capture.error or "capture_incomplete",
                                                             "exit_code": rc, "base_ref": env.ref},
                                 workspace_dir=child.task_dir)
+        protocol_detail={}
+        if env.actor=="claude-code":
+            from .subscription import terminal
+            try:
+                parsed=terminal(log_path.read_bytes(),rc)
+                protocol_detail={"code":parsed["code"] or "subscription_containment_unqualified"}
+                status=status or ("interrupted" if parsed["status"]=="completed" else "failed")
+            except (ValueError,OSError,UnicodeError):
+                protocol_detail={"code":"subscription_result_invalid"}
+                status=status or "failed"
+            # PG kill cannot attest escaped descendants; retain unknown usage and
+            # interrupted completion pending external container containment proof.
+            child.journal.note("usage",self.at(),amount=None,phase="containment_unqualified",unit="minutes")
         if status is None:
             status = "completed" if rc == 0 else "failed"
         _write_json(_stage_path(cfg, task), {"stage": "exited", "status": status, "exit_code": rc})
@@ -2468,7 +2733,7 @@ class HostRuntime:
         if findings.exists():
             artifacts.append(_artifact(cfg, task, "findings", findings.read_bytes(), env.actor))
         artifacts += _verdict_artifacts(cfg, env, task, artifacts)
-        return self._result(child.claim, status, artifacts, {"exit_code": rc, "base_ref": env.ref},
+        return self._result(child.claim, status, artifacts, {"exit_code": rc, "base_ref": env.ref, **protocol_detail},
                             workspace_dir=child.task_dir)
 
     def _still_pinned(self, child) -> bool:
@@ -2598,6 +2863,8 @@ class HostRuntime:
 
     # ── the local channel (fakework's requests) ──
     def _serve(self, child, offline=False):
+        if child.env.actor!="fakework":
+            return
         for seq, doc in child.channel.requests():
             if self.reasons - {"restart"}:
                 return                      # §5.5 first: the rest waits for its answer (or the child is stopped)
@@ -2756,6 +3023,13 @@ class HostRuntime:
         budget = self.host.stop_timeout_s
         self.stop_contact()
         self._announce("stopping")
+        active=self._container_active
+        if active is not None:
+            self.stop_requested.set()
+            try:
+                active[1].terminate("shutdown")
+            except Exception:
+                self._block(active[0],"container_termination_unknown")
         child = self.child
         out = {"state": "stopped"}
         if child is not None:

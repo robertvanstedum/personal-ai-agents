@@ -1,0 +1,19 @@
+{
+  "revision": "startup-gate-tuples-v1",
+  "status": "authoritative confirmed root/Linux-owner schema",
+  "host_import": "services.agent_executor_barrier.host.Gate",
+  "resolved_fields": {
+    "gate_directory": "absolute trusted original per-role directory string",
+    "gate_directory_identity": {"python_type": "tuple", "length": 5, "fields": ["dev", "ino", "uid", "gid", "mode"], "uid": 0, "gid": 0, "mode_decimal": 493},
+    "gate_ready_identity": {"python_type": "tuple", "length": 6, "fields": ["dev", "ino", "uid", "gid", "mode", "nlink"], "uid": 0, "gid": "plan.uid", "mode_decimal": 400, "nlink": 1},
+    "gate_release_identity": {"python_type": "tuple", "length": 6, "fields": ["dev", "ino", "uid", "gid", "mode", "nlink"], "uid": 0, "gid": "plan.uid", "mode_decimal": 416, "nlink": 1}
+  },
+  "validation": "strict integers, no bool; actual directory/FIFO types verified separately; no dictionary or list fallback",
+  "fixed_names": ["ready.fifo", "release.fifo"],
+  "container_mount": "/run/executor-start",
+  "roles": {"cli": 65531, "tools": 65532},
+  "api": ["Gate.open(resolved, *, deadline)", "wait_ready(*, deadline)", "release_once()", "wait_ack(*, deadline)", "close()"],
+  "wire_hex": {"ready": "524541445976310a", "go": "474f76310a", "ack": "41434b76310a"},
+  "deadline_seconds": 2,
+  "authorization": "existing Operator Store durable release intent and fenced mutation callback; Gate alone grants none"
+}

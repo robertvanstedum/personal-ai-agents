@@ -1,0 +1,43 @@
+{
+  "files": {
+    "services/agent_executor_linux/config.py": {
+      "before": "9a8e37166bf5f46c97baec46105780451efe97f6386b57dd82707e11d66365d7",
+      "after": "508acb9260a4be8446eaa630a1df800e0ddf6ee984e7a2f6dfac0d92059e07c3"
+    },
+    "services/agent_executor_linux/registry.py": {
+      "before": "7d7bdc1375b3dc3c6737d7605996f5855ded49f9287b775757c2d19f6853c615",
+      "after": "6252fc88e4d171432cdb0c9424f08b8c49de8886566280539d834d1dd1cb4271"
+    },
+    "services/agent_executor_linux/adapter.py": {
+      "before": "73b06fae814fa9bd3ae7a176225e4b26772e3f89e50059a6cf13c0baf8bd133a",
+      "after": "8a782f9639ceb8d3735f9711440446c656ba6a976be4d29ccfc5616d74e6c7e8"
+    },
+    "services/agent_executor_linux/ADAPTER_CONTRACT.md": {
+      "before": "d8c9ba07a1230815422a75ddc18ac5468e08bead37cbe8b6efafeed880b19e71",
+      "after": "815daa43ec6de43a184a4dde2d8fdeaf74817c3619d28d4a802890e93190fc39"
+    },
+    "tests/agent_executor_linux/test_registry.py": {
+      "before": "4c1fe7278470504aa3f2f9c751e00ec037270de38686cee050446f9ddc7d1236",
+      "after": "fc73b5df0c6212ce07e4746d1879d24f95162367567d32c056ede057e1f01af0"
+    },
+    "tests/agent_executor_linux/test_adapter.py": {
+      "before": "381cf72b70d3ebae573958d6716c51e344caec2c08b55085bd7ba6adae63eea6",
+      "after": "db7ae4c8a2dbc8ae04b84ac74dd030b84deb4025f4405e0e5efc38171b6fbfe6"
+    },
+    "tests/agent_executor_linux/test_config.py": {
+      "before": "0c570c33f0401df2bc1e8113dc98cd7bf09aea05401cd02f14c452e331eec849",
+      "after": "771caae0c6cc3e096303a8527a3d9a7b34567f3457dedae6b7373122dacb8dd4"
+    }
+  },
+  "tests": {
+    "passed": 108,
+    "failed": 0,
+    "skipped": 0,
+    "evidence": "tests/agent_executor_linux/gate_evidence/pytest.xml"
+  },
+  "scope": "tuple gate identity and readonly role FIFO mount; concrete gated entrypoints; original-witness-before-GO with Store Stop serialization",
+  "companion": "services.agent_executor_barrier.host.Gate required; companion source owned by job-start",
+  "live_qualified": false,
+  "deployed": false,
+  "independent_review": "pending root reviewer"
+}

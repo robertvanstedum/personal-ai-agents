@@ -1,0 +1,5 @@
+#!/usr/local/bin/python3 -I
+import sys
+sys.path.insert(0,'/app')
+from services.agent_executor_build.gated import main
+raise SystemExit(main('cli'))

@@ -40,9 +40,9 @@ class TaskServiceRefused(RuntimeError):
 
 
 DEFINITE_REFUSALS = {
-    503: {"work_artifacts_disabled", "professional_initiatives_disabled", "planning_initiatives_disabled", "team_repositories_disabled"},
+    503: {"owner_questions_disabled", "owner_controls_disabled", "work_artifacts_disabled", "professional_initiatives_disabled", "planning_initiatives_disabled", "team_repositories_disabled"},
     403: {"work_scope_unavailable", "initiative_scope_unavailable", "planning_scope_unavailable", "repository_scope_unavailable"},
-    400: {"work_arguments_invalid", "initiative_arguments_invalid"},
+    400: {"question_invalid", "owner_control_invalid", "work_arguments_invalid", "initiative_arguments_invalid"},
     401: {"not_authenticated"},
     413: {"too_large"},
 }
@@ -102,6 +102,70 @@ class TaskClient:
     def _headers(self):
         token = self._token() if callable(self._token) else self._token
         return {"Authorization": "Bearer " + token, "Content-Type": "application/json", "Accept": "application/json"}
+
+    def owner_question(self, action, body):
+        """One signed attempt. Persist the same body/UUID for uncertain replay."""
+        if action not in ('answer', 'select-answer', 'resume'):
+            raise ValueError('invalid question action')
+        try:
+            response = self._call('POST', '/v1/owner-questions/' + action, body)
+        except requests.RequestException as exc:
+            raise TaskServiceUnavailable('question outcome unconfirmed') from exc
+        if response.status_code != 200:
+            refusal = _refusal(response)
+            if refusal:
+                raise TaskServiceRefused(refusal)
+            raise TaskServiceUnavailable('question outcome unconfirmed')
+        try:
+            answer = response.json()
+            receipt = answer.get('receipt', {})
+            if (answer.get('answer') != 'recorded' or answer.get('question_id') != body['question_id']
+                    or receipt.get('outcome') != 'accepted'
+                    or receipt.get('command_id') != 'cmd-question-' + body['request_id']
+                    or not isinstance(receipt.get('receipt_id'), str)):
+                raise ValueError('mismatched question receipt')
+            if action == 'answer' and (answer.get('answer_id') != 'QA-' + body['request_id']
+                    or answer.get('disposition') not in ('accepted_current','stale_intent','conflicting','duplicate_content','closed_question')):
+                raise ValueError('mismatched answer receipt')
+            if action == 'select-answer' and answer.get('selected_answer_id') != body['answer_id']:
+                raise ValueError('mismatched selection receipt')
+            if action == 'resume' and (answer.get('state') != 'resume_requested' or
+                    answer.get('operation_id') != 'OB-qresume-' + digest([body['question_id'],'resume',body['request_id']])[7:47]):
+                raise ValueError('mismatched resume receipt')
+            return answer
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise TaskServiceUnavailable('question outcome unconfirmed') from exc
+
+    def owner_control(self, body, *, preview=False):
+        """One signed attempt. After uncertainty, explicitly replay identical body/UUID.
+
+        Never generate a replacement request ID or imply process termination.
+        """
+        path = '/v1/owner-controls' + ('/preview' if preview else '')
+        try:
+            response = self._call('POST', path, body)
+        except requests.RequestException as exc:
+            raise TaskServiceUnavailable('owner control outcome unconfirmed') from exc
+        if response.status_code != 200:
+            refusal = _refusal(response)
+            if refusal:
+                raise TaskServiceRefused(refusal)
+            raise TaskServiceUnavailable('owner control outcome unconfirmed')
+        try:
+            answer = response.json()
+            if not isinstance(answer, dict) or (not preview and
+                    (answer.get('answer') != 'recorded' or not isinstance(answer.get('receipt'), dict))):
+                raise ValueError('invalid control response')
+            if not preview:
+                receipt = answer['receipt']
+                if (receipt.get('request_id') != body.get('request_id')
+                        or receipt.get('scope') != body.get('target')
+                        or receipt.get('version') != body.get('expected_version', -1) + 1
+                        or receipt.get('desired') != {'stop': 'stopped', 'resume': 'enabled'}.get(body.get('action'))):
+                    raise ValueError('mismatched control receipt')
+            return answer
+        except (ValueError, TypeError) as exc:
+            raise TaskServiceUnavailable('owner control outcome unconfirmed') from exc
 
     def _call(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -289,3 +353,26 @@ class TaskClient:
         if r.status_code != 200:
             raise TaskServiceUnavailable(f"open work failed: HTTP {r.status_code}")
         return r.json()
+
+
+    def agent_work(self, *, task_id=None, limit=20, cursor=None):
+        """Read only v2 projection. Unknown sources are data, not ready seats.
+
+        A changed scoped snapshot requires a fresh first page. No retry or
+        control/dispatch is initiated by this client.
+        """
+        from urllib.parse import urlencode, quote
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("invalid limit")
+        path = "/v2/agent-work" if task_id is None else "/v2/agent-work/tasks/" + quote(task_id, safe="")
+        query = {"limit": limit}
+        if cursor is not None:
+            query["cursor"] = cursor
+        response = self._call("GET", path + "?" + urlencode(query))
+        if response.status_code == 404:
+            return None
+        if response.status_code == 409:
+            raise TaskServiceRefused("snapshot_changed")
+        if response.status_code != 200:
+            raise TaskServiceUnavailable(f"agent work read failed: HTTP {response.status_code}")
+        return response.json()

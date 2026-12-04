@@ -294,13 +294,18 @@ class JobStore:
         finally:
             os.close(dfd)
 
-    def create(self, job: dict) -> tuple[dict, bool]:
+    def create(self, job: dict, *, admit=None, brief=None) -> tuple[dict, bool]:
         """(job, created). A job id that already exists is returned as it is."""
         cid, jid = job["conversation_id"], job["id"]
         with self._lock(cid, jid):
             existing = self._read(cid, jid)
             if existing is not None:
                 return existing, False
+            if admit is not None:
+                admit()  # final authority check after the job lock, immediately before local creation
+            if brief is not None:
+                self.write_brief(cid, jid, brief)
+                admit()  # recheck expiry/Stop after brief fsync and before publishing the job
             self._write(cid, jid, job)
             return job, True
 
@@ -422,7 +427,7 @@ class JobManager:
 
     # ── starting ──
     def start(self, conv: dict, principal: str, note: dict, note_id: str, doc_ids=None, title: str | None = None,
-              agent: str = AGENT, scope: str = "research", brief: str | None = None, design: dict | None = None):
+              agent: str = AGENT, scope: str = "research", brief: str | None = None, design: dict | None = None, start_intent: dict | None = None, start_admit=None, execution_hold: bool = False):
         """(job, refusal). A refusal is (code, plain message) and means nothing was created and nothing was sent.
         ``scope``: research (read-only) by default; build only from Robert's confirmed build proposal. A build's
         ``brief`` is the whole task text (the approved design with his own note, #693) and ``design`` names what it was
@@ -441,9 +446,27 @@ class JobManager:
             return None, ("not_a_conversation", "Open a conversation to run a job; the old Shop floor thread does not run jobs.")
         if not self.relay.connected:
             return None, ("not_connected", "Master Craftsman is not connected, so no job was started.")
-        jid = job_id_for(note_id)
+        if start_intent is not None:
+            from uuid import UUID
+            try:
+                valid = (callable(start_admit) and set(start_intent) == {"operation_id", "identity"}
+                         and str(UUID(start_intent["operation_id"])) == start_intent["operation_id"]
+                         and re.fullmatch(r"[0-9a-f]{64}", start_intent["identity"]))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                valid = False
+            if not valid:
+                return None, ("start_intent_invalid", "The job approval identity is invalid.")
+            from core.mc_tools.job_starts import job_id
+            jid = job_id(start_intent)
+        else:
+            jid = job_id_for(note_id)
+        def matches(job):
+            return (job.get("start_intent") == start_intent and job.get("principal") == principal
+                    and job.get("note_id") == note_id and job.get("scope") == scope and job.get("agent") == agent)
         existing = self.store.get(cid, jid)
         if existing is not None:
+            if start_intent is not None and not matches(existing):
+                return None, ("start_intent_conflict", "That job belongs to a different approval.")
             return existing, None
         if sum(1 for j in self.store.active() if j["state"] == "queued") >= self.limits.queue:
             return None, ("queue_full", "Three jobs are already waiting. Wait for one to finish, then ask again. Nothing was started.")
@@ -464,11 +487,18 @@ class JobManager:
                "created_at": now, "t_queued": now, "updated_at": now, "files": files, "inbox": bool(files), "attempts": 0,
                "deadline_s": BUILD_DEADLINE_S if scope == "build" else self.limits.deadline_s, "stop_requested_at": None, "stop_outcome": None, "tools": [], "tools_truncated": False,
                "writes": [], "error_class": None, "result_note_id": None, "result_truncated": False, "result_chars": 0}
+        if execution_hold:
+            job["execution_hold"] = True
+        if start_intent is not None:
+            job["start_intent"] = dict(start_intent)
         if brief is not None:
             job.update(design_artifact_id=design["artifact_id"], design_revision=design["revision"],
                        design_sha256=design["sha256"], design_title=design["title"][:160], brief_kept=True)
-            self.store.write_brief(cid, jid, brief)          # on disk before the job exists, so a job never lacks it
-        job, created = self.store.create(job)
+            if start_intent is None:
+                self.store.write_brief(cid, jid, brief)          # legacy admission
+        job, created = self.store.create(job, admit=start_admit, brief=brief) if start_intent is not None else self.store.create(job)
+        if start_intent is not None and not matches(job):
+            return None, ("start_intent_conflict", "That job belongs to a different approval.")
         if not created and files:
             job_inbox.remove_inbox(self.folder, jid)       # a racing duplicate staged nothing of its own
         self.wake.set()
@@ -485,7 +515,7 @@ class JobManager:
                     self._guard(self._poll, j)
             jobs = self.store.active()
             running = [j for j in jobs if j["state"] in ("dispatching", "running")]
-            for j in [j for j in jobs if j["state"] == "queued"]:           # oldest first (active() is sorted)
+            for j in [j for j in jobs if j["state"] == "queued" and not j.get("execution_hold")]:           # oldest first (active() is sorted)
                 per_conv = sum(1 for r in running if r["conversation_id"] == j["conversation_id"])
                 if len(running) >= self.limits.overall or per_conv >= self.limits.per_conversation:
                     continue

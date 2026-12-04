@@ -1,0 +1,1576 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="36" skipped="0" tests="130" time="53.378" timestamp="2026-12-04T12:10:54.059101-06:00" hostname="MacBook-Air-4.local"><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_private_file_bounds_permissions_and_exact_digest" time="0.006" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_symlink_hardlink_and_fifo_never_read" time="0.003" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_duplicate_keys_and_nonfinite_numbers_refuse" time="0.000" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_changed_file_digest_refuses" time="0.002" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_full_configuration_pins_existing_canonical_journal_and_each_file" time="0.029" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_writable_ancestor_refused_even_when_final_directory_and_file_are_private[511]" time="0.001" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_writable_ancestor_refused_even_when_final_directory_and_file_are_private[504]" time="0.001" /><testcase classname="tests.agent_executor_runtime.test_configuration" name="test_writable_ancestor_refused_even_when_final_directory_and_file_are_private[1023]" time="0.001" /><testcase classname="tests.agent_executor_runtime.test_closure" name="test_real_retained_configuration_binds_both_images_and_operation" time="0.243" /><testcase classname="tests.agent_executor_runtime.test_composition" name="test_watchdog_uses_same_original_store_profile_and_cannot_authorize" time="0.001" /><testcase classname="tests.agent_executor_runtime.test_composition" name="test_watchdog_unit_is_independent_and_templates_are_inert" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_real_runtime_completes_only_from_operator_evidence" time="0.182" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_stop_never_becomes_completion_after_restart" time="0.143" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_operator_unavailable_retains_identity_and_blocks_new_claim" time="0.119" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_revocation_after_launch_terminates_exact_identity" time="0.114" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_stop_before_launch_does_not_call_operator" time="0.096" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_controller_restart_stops_original_running_pair" time="0.101" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_missing_backend_cannot_fake_recovery" time="0.095" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_lost_result_ack_replays_original_event_and_body[True]" time="0.168" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_lost_result_ack_replays_original_event_and_body[False]" time="0.202" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_recovered_completion_cannot_bypass_clock_hold" time="0.128" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_applied_result_without_close_marker_recovers_locally" time="0.180" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_running_stop_deadline_lease_and_output_are_scoped[stop-cancelled-stop]" time="0.118" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_running_stop_deadline_lease_and_output_are_scoped[deadline-timed_out-deadline]" time="0.113" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_running_stop_deadline_lease_and_output_are_scoped[lease-interrupted-authority]" time="0.103" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_running_stop_deadline_lease_and_output_are_scoped[output-output_limit-output]" time="0.112" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_operator_backend_without_enrolled_authority_cannot_open_live_gate" time="0.098" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_final_result_refusal_reconciles_without_relaunch_or_new_result[answer0-reconciled-True]" time="0.172" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_final_result_refusal_reconciles_without_relaunch_or_new_result[answer1-reconciled-True]" time="0.194" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_final_result_refusal_reconciles_without_relaunch_or_new_result[answer2-owner_hold-False]" time="0.197" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_final_result_refusal_reconciles_without_relaunch_or_new_result[answer3-owner_hold-False]" time="0.192" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_pending_result_becoming_final_during_replay_reconciles_original_launch" time="0.190" /><testcase classname="tests.mc_delegation_runner.test_container_runtime" name="test_final_refusal_unknown_containment_still_reconciles_and_later_recovers" time="0.180" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_write_ahead_before_operator_and_lost_ack_never_relaunch" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_two_controller_threads_launch_once" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change0]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change1]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change2]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change3]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change4]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change5]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change6]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change7]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change8]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change9]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_intent_refuses_scope_and_bounds[change10]" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_stale_permit_never_launches[change0]" time="0.001" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_stale_permit_never_launches[change1]" time="0.001" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_stale_permit_never_launches[change2]" time="0.001" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_stale_permit_never_launches[change3]" time="0.001" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change0]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change1]" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change2]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change3]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change4]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change5]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change6]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change7]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change8]" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change9]" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_worker_forgery_and_malformed_observations_refused[change10]" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_identity_swap_and_sequence_replay_conflict" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_only_confirmed_both_stopped_can_complete" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs0-False-interrupted-True]" time="0.006" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs1-True-interrupted-True]" time="0.006" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs2-True-interrupted-True]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs3-True-failed-True]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs4-True-interrupted-True]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs5-True-interrupted-False]" time="0.006" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_incomplete_untrusted_or_overrun_cannot_complete[kwargs6-True-interrupted-False]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_partial_stop_cannot_claim_termination" time="0.005" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_native_tools_disabled_fixed_external_relay" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_minutes_rounding_does_not_depend_on_decimal_context[1]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_minutes_rounding_does_not_depend_on_decimal_context[6]" time="0.007" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_minutes_rounding_does_not_depend_on_decimal_context[28]" time="0.006" /><testcase classname="tests.mc_delegation_runner.test_container_backend" name="test_operator_nanoseconds_have_a_finite_integer_bound" time="0.004" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_host_yaml_is_strict_json_and_the_two_billed_sessions_are_always_refused" time="0.121" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_one_instance_per_host_and_environment_and_the_pinned_interpreter" time="0.110" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_the_bundle_digest_is_p0s_tree_digest" time="0.002" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_pending_records_are_write_ahead_marked_once_and_damage_fails_closed" time="0.003" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_tick_overrun_is_a_wake_and_detection_off_reports_nothing" time="0.000" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_fakework_item_completes_with_its_usage_and_replay_again_applies_nothing_dup5" time="1.281"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_fakework_item_completes0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_fakework_item_completes0/mirror'), '3b88efcb6f6c432610496a128664ecd727533a0b')
+
+    def test_a_fakework_item_completes_with_its_usage_and_replay_again_applies_nothing_dup5(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "report_usage 0.25", "findings ok", "result ok"))
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:486: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513e00&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_the_5_5_steps_run_in_order_freeze_replay_reconcile_then_thaw" time="1.249"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_the_5_5_steps_run_in_orde0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_the_5_5_steps_run_in_orde0/mirror'), '6d9a19e776fc522746a41c3ba7dbdeab3c6bb009')
+
+    def test_the_5_5_steps_run_in_order_freeze_replay_reconcile_then_thaw(tmp_path, mirror):
+        """A reconnect: the checkpoint's progress failed (authority down), the child froze at that first failed call
+        (offline scope none), the record waited, and on the first successful call the host froze, replayed, reconciled
+        (continue: the lease never lapsed) and thawed. No claim in between (step 6)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "checkpoint s2", "result ok"))
+        state = {"failed": False}
+    
+        def drop(request_id, generation, name):
+            if name == "s1" and not state["failed"]:
+                state["failed"] = fake.down = True
+                threading.Timer(0.4, lambda: setattr(fake, "down", False)).start()
+        fake.hooks["progress"] = drop
+        rt.start_contact()                               # the contact timer notices the authority is back
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:526: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513b60&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_wake_resumes_at_the_checkpoint_rebuilt_and_a_resumed_child_gets_only_the_remainder" time="1.241"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_wake_resumes_at_the_che0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_wake_resumes_at_the_che0/mirror'), '2cb0bffeea07a961230a79a37d2fe55f419b0048')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x11009ac10&gt;
+
+    def test_a_wake_resumes_at_the_checkpoint_rebuilt_and_a_resumed_child_gets_only_the_remainder(tmp_path, mirror,
+                                                                                                  monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "report_usage 0.5", "checkpoint s2", "result ok"), reserved=1.5)
+        caps = []
+        real = cost.UNIT_ENFORCERS["fakework"]
+    
+        class Recording:
+            def apply(self, argv, env, cap, unit):
+                caps.append((cap, unit))
+                return real.apply(argv, env, cap, unit)
+        monkeypatch.setitem(cost.UNIT_ENFORCERS, "fakework", Recording())
+    
+        once = []
+    
+        def sleep_at_s2(request_id, generation, name):
+            if name == "s2" and not once:
+                once.append(1)
+                # Written after s1 and before the wake is acted on: the rebuilt workspace must not keep it.
+                (tmp_path / "work" / f"{rid}-g1" / "stray.txt").write_text("after the checkpoint\n")
+                fake.down = True                         # s2 never reaches the authority: the lease lapses meanwhile
+                fake.items[rid]["lease_until"] = 0.0
+                rt.on_wake({"gap_s": 600.0, "wall_minus_mono_s": 600.0, "hint": None})
+                threading.Timer(0.3, lambda: setattr(fake, "down", False)).start()
+        fake.hooks["progress"] = sleep_at_s2
+        rt.start_contact()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:572: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512660&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_t6c_with_detection_off_a_refused_renew_triggers_reconcile" time="1.258"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t6c_with_detection_off_a_0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t6c_with_detection_off_a_0/mirror'), 'f606e888532b69127bd4ee684c86393a3553b9be')
+
+    def test_t6c_with_detection_off_a_refused_renew_triggers_reconcile(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        rid = fake.add(program("checkpoint s1 hold_s=3", "result ok"))
+    
+        def lapse(request_id, generation, name):
+            if name == "s1" and generation == 1:
+                fake.renew_ok = False                     # the laptop slept and nobody noticed: the authority did
+                fake.items[rid]["lease_until"] = 0.0
+        fake.hooks["progress"] = lapse
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:603: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107511fd0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_x5_the_same_question_after_an_authority_restart_gets_the_same_resume" time="1.252"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_x5_the_same_question_afte0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_x5_the_same_question_afte0/mirror'), 'a0e1cfade55d6045f36d0f431680baca2e236ca3')
+
+    def test_x5_the_same_question_after_an_authority_restart_gets_the_same_resume(tmp_path, mirror):
+        """The authority decides resume, then restarts before the host hears it: the host asks again at the same
+        generation and gets the same answer; the generation rose once, and one next generation is launched."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        rid = fake.add(program("checkpoint s1 hold_s=2", "result ok"))
+        cut = {"done": False}
+    
+        def lapse(request_id, generation, name):
+            if name == "s1" and generation == 1:
+                fake.renew_ok = False
+                fake.items[rid]["lease_until"] = 0.0
+    
+        def lost_answer(request_id, generation):
+            if not cut["done"]:
+                cut["done"] = True
+                fake.resume(fake.items[rid], generation)          # decided and recorded at the authority...
+                fake.down = True                                  # ...and the answer never arrived
+                threading.Timer(0.3, lambda: setattr(fake, "down", False)).start()
+        fake.hooks["progress"], fake.hooks["reconcile"] = lapse, lost_answer
+        rt.start_contact()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:633: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107511e80&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_damaged_pending_file_fails_closed_and_nothing_new_is_claimed" time="1.244"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_damaged_pending_file_fa0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_damaged_pending_file_fa0/mirror'), 'dfc00e9f70bd47d48fb745e8c6696dd12af0f0f2')
+
+    def test_a_damaged_pending_file_fails_closed_and_nothing_new_is_claimed(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1 hold_s=5", "result ok"))
+        fake.hooks["progress"] = lambda r, g, n: n == "s1" and threading.Timer(0.1, rt.request_stop).start()
+&gt;       assert run_pass(rt)["state"] == "stopped"
+               ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:646: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513b60&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_offline_the_child_freezes_stops_at_its_checkpoint_after_the_hold_and_nothing_reaches_a_target" time="1.239"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_offline_the_child_freezes0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_offline_the_child_freezes0/mirror'), 'b81bcbefa0fe62aca53d4093f277d17074b8e91f')
+
+    def test_offline_the_child_freezes_stops_at_its_checkpoint_after_the_hold_and_nothing_reaches_a_target(tmp_path,
+                                                                                                        mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "result ok"))
+    
+        once = []
+    
+        def drop(request_id, generation, name):
+            if name == "s1" and not once:
+                once.append(1)
+                fake.down = True
+        fake.hooks["progress"] = drop
+        t0 = time.monotonic()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:677: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075138c0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_workspace_only_keeps_editing_offline_and_its_result_waits" time="1.233"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_workspace_only_keeps_edit0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_workspace_only_keeps_edit0/mirror'), '2f0ab80c5606dc5ec5cdb2ace7b5161a7ac1c46c')
+
+    def test_workspace_only_keeps_editing_offline_and_its_result_waits(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, offline_scope_default="workspace_only")
+        rid = fake.add(program("checkpoint s1", "checkpoint s2", "result ok"))
+        once = []
+        fake.hooks["progress"] = lambda r, g, n: n == "s1" and not once and (once.append(1) or setattr(fake, "down", True))
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:703: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512270&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_g4_a_graceful_stop_announces_stops_at_a_checkpoint_and_keeps_the_records" time="1.264"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_g4_a_graceful_stop_announ0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_g4_a_graceful_stop_announ0/mirror'), '5fd1c4991114f70d2edb0a3ea97260d9f7187b97')
+
+    def test_g4_a_graceful_stop_announces_stops_at_a_checkpoint_and_keeps_the_records(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1 hold_s=20", "result ok"))
+        fake.hooks["progress"] = lambda r, g, n: n == "s1" and threading.Timer(0.2, rt.request_stop).start()
+        t0 = time.monotonic()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:721: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512120&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_t0m_a_do_not_resume_session_is_refused_before_any_spawn" time="0.167" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_t4b_a_crash_at_a_committed_effect_reads_it_back_and_resumes_after_it[before_its_finish_is_written]" time="1.247"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe0/mirror'), '09caf488aeaa8766c85c92f9713ad5f729876046')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1100ed940&gt;
+when = 'before_its_finish_is_written'
+
+    @pytest.mark.parametrize("when", ["before_its_finish_is_written", "with_its_finish_written_not_sent"])
+    def test_t4b_a_crash_at_a_committed_effect_reads_it_back_and_resumes_after_it(tmp_path, mirror, monkeypatch, when):
+        """The runtime dies the moment e1 is committed at the sink: either before it learned the sink's answer (the
+        restart reads the target back) or with the finish on file and unsent (the restart records it under a reconcile
+        lease, since the execute lease's token died with the process)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "checkpoint s2", "result ok"))
+    
+        def crash(*a, **k):
+            raise Crash()
+        if when == "before_its_finish_is_written":
+            monkeypatch.setattr(rt, "_effect_end", crash)
+        else:
+            fake.hooks["effect"] = lambda r, g, what: what == "finish:e1" and crash()
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:772: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075130e0&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x1075717b0&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...ram', 'fakework/1\ncheckpoint s1\neffect e1 grant=728e64c2-6de0-4fa7-8b4f-bace05e929c9\ncheckpoint s2\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_t4b_a_crash_at_a_committed_effect_reads_it_back_and_resumes_after_it[with_its_finish_written_not_sent]" time="1.247"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe1')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe1/mirror'), 'b0a576196faa02375acdc6821cb07f6ffaec2487')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1100ef230&gt;
+when = 'with_its_finish_written_not_sent'
+
+    @pytest.mark.parametrize("when", ["before_its_finish_is_written", "with_its_finish_written_not_sent"])
+    def test_t4b_a_crash_at_a_committed_effect_reads_it_back_and_resumes_after_it(tmp_path, mirror, monkeypatch, when):
+        """The runtime dies the moment e1 is committed at the sink: either before it learned the sink's answer (the
+        restart reads the target back) or with the finish on file and unsent (the restart records it under a reconcile
+        lease, since the execute lease's token died with the process)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "checkpoint s2", "result ok"))
+    
+        def crash(*a, **k):
+            raise Crash()
+        if when == "before_its_finish_is_written":
+            monkeypatch.setattr(rt, "_effect_end", crash)
+        else:
+            fake.hooks["effect"] = lambda r, g, what: what == "finish:e1" and crash()
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:772: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513e00&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x1075739b0&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...ram', 'fakework/1\ncheckpoint s1\neffect e1 grant=0b172684-42dc-4811-a93f-a77a2abf9a59\ncheckpoint s2\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_t4b_a_crash_at_a_committe1/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_child_that_exited_before_its_result_was_recorded_is_reported_never_rerun" time="1.246"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_child_that_exited_befor0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_child_that_exited_befor0/mirror'), 'c5cb27be5866fbe0c827e6abf7dd46e5006123c6')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1100d06e0&gt;
+
+    def test_a_child_that_exited_before_its_result_was_recorded_is_reported_never_rerun(tmp_path, mirror, monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+    
+        def crash(*a, **k):
+            raise Crash()                         # the runtime dies after the exit is on file, before the result is
+        monkeypatch.setattr(rt, "_result", crash)
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:803: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513230&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x107573f00&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...it0024-foundation-dev/core/mc_delegation_runner/fakework.py', '--program', 'fakework/1\ncheckpoint s1\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_a_child_that_exited_befor0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_t4c_without_readback_an_open_effect_goes_to_the_owner_and_the_workspace_is_kept" time="1.243"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4c_without_readback_an_o0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_t4c_without_readback_an_o0/mirror'), '1848972d206d36d5d1fe290063a330f60e0ee998')
+
+    def test_t4c_without_readback_an_open_effect_goes_to_the_owner_and_the_workspace_is_kept(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off",
+                     effect_sink={"path": str(tmp_path / "sink"), "lookup": False})
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "result ok"))
+    
+        def crash(*a, **k):
+            raise Crash()                         # committed at the sink; the host never learned its answer
+        rt._effect_end = crash
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:822: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513e00&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x107573680&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...rk.py', '--program', 'fakework/1\ncheckpoint s1\neffect e1 grant=d7889607-b975-4f36-ad3b-88853ffc9367\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_t4c_without_readback_an_o0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_stale_effect_after_a_wake_is_refused_and_the_next_effect_happens_once[while_it_waits]" time="1.302"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_stale_effect_after_a_wa0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_stale_effect_after_a_wa0/mirror'), '85d8dfdc9bf1be5af24b2c8e511bc90b7da0cb9b')
+when = 'while_it_waits'
+
+    @pytest.mark.parametrize("when", ["while_it_waits", "before_it_reads_the_hold"])
+    def test_a_stale_effect_after_a_wake_is_refused_and_the_next_effect_happens_once(tmp_path, mirror, when):
+        """T6a/T6m's host half. The sleep lands while the worker holds its receipt lease: either while it waits, or
+        before it has even read the answer that granted the lease (the PostgreSQL run's timing: a freeze before the ack)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"stale_effect_on_wake e2b grant={grant} wait_s=15 gap_s=1",
+                               f"effect e2 grant={grant}", "result ok"))
+        wake = {"gap_s": 600.0, "wall_minus_mono_s": 600.0, "hint": None}
+    
+        def held(request_id, generation, what):
+            if what == "claim:e2b" and when == "while_it_waits":
+                threading.Timer(0.4, lambda: rt.on_wake(wake)).start()
+            elif what == "claim:e2b":
+                rt.on_wake(wake)                      # frozen now; the hold's answer is written after this call
+    
+        def slow_reconcile(request_id, generation):
+            time.sleep(1.5)                                   # the child stays frozen longer than its gap_s
+            for r in fake.receipts.values():
+                r["until"] = min(r["until"], time.time() - 1)  # the receipt lease it held before sleeping has expired
+        fake.hooks["effect"], fake.hooks["reconcile"] = held, slow_reconcile
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:858: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512270&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_stale_effect_after_a_wake_is_refused_and_the_next_effect_happens_once[before_it_reads_the_hold]" time="1.231"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_stale_effect_after_a_wa1')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_stale_effect_after_a_wa1/mirror'), 'd28a1bab87335915d9e374a35065904fe6ded2ce')
+when = 'before_it_reads_the_hold'
+
+    @pytest.mark.parametrize("when", ["while_it_waits", "before_it_reads_the_hold"])
+    def test_a_stale_effect_after_a_wake_is_refused_and_the_next_effect_happens_once(tmp_path, mirror, when):
+        """T6a/T6m's host half. The sleep lands while the worker holds its receipt lease: either while it waits, or
+        before it has even read the answer that granted the lease (the PostgreSQL run's timing: a freeze before the ack)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"stale_effect_on_wake e2b grant={grant} wait_s=15 gap_s=1",
+                               f"effect e2 grant={grant}", "result ok"))
+        wake = {"gap_s": 600.0, "wall_minus_mono_s": 600.0, "hint": None}
+    
+        def held(request_id, generation, what):
+            if what == "claim:e2b" and when == "while_it_waits":
+                threading.Timer(0.4, lambda: rt.on_wake(wake)).start()
+            elif what == "claim:e2b":
+                rt.on_wake(wake)                      # frozen now; the hold's answer is written after this call
+    
+        def slow_reconcile(request_id, generation):
+            time.sleep(1.5)                                   # the child stays frozen longer than its gap_s
+            for r in fake.receipts.values():
+                r["until"] = min(r["until"], time.time() - 1)  # the receipt lease it held before sleeping has expired
+        fake.hooks["effect"], fake.hooks["reconcile"] = held, slow_reconcile
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:858: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075138c0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_fakework_sees_a_wake_that_falls_after_it_read_the_hold_and_before_it_waits" time="0.006" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_production_configuration_is_version_1" time="0.001" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_doctor_state_version_and_journal_commands" time="1.268"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_doctor_state_version_and_0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_doctor_state_version_and_0/mirror'), 'aaec318cf894441e6a9c9f136525cc7cd6807d16')
+capsys = &lt;_pytest.capture.CaptureFixture object at 0x1075165d0&gt;
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1100d3700&gt;
+
+    def test_doctor_state_version_and_journal_commands(tmp_path, mirror, capsys, monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+&gt;       run_pass(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:930: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107511e80&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_the_fakework_program_is_strict" time="0.005" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_b1_a_graceful_stop_while_frozen_pauses_the_item_and_never_records_a_failure" time="1.254"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_b1_a_graceful_stop_while_0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_b1_a_graceful_stop_while_0/mirror'), 'd609c92fe0d581ad3389fba06287056b35c2c223')
+
+    def test_b1_a_graceful_stop_while_frozen_pauses_the_item_and_never_records_a_failure(tmp_path, mirror):
+        """SIGTERM (a logout, a restart) while the child is frozen at the authority's outage: the runtime's own kill is
+        never the child's exit. The stage says stopped, nothing is reported, and the next start resumes it (G4, E14)."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "checkpoint s2", "result ok"))
+        once = []
+    
+        def drop(request_id, generation, name):
+            if name == "s2" and not once:
+                once.append(1)
+                fake.down = True                                   # frozen at this first failed call (scope none)
+                threading.Timer(0.3, rt.request_stop).start()      # then SIGTERM arrives
+        fake.hooks["progress"] = drop
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1016: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513b60&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s1_t8_a_lost_dispatch_answer_read_back_absent_fails_the_step_and_never_reads_as_done" time="1.236"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s1_t8_a_lost_dispatch_ans0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s1_t8_a_lost_dispatch_ans0/mirror'), '56ee81f3b963cc050bfc5617f099cbb885d2cadb')
+
+    def test_s1_t8_a_lost_dispatch_answer_read_back_absent_fails_the_step_and_never_reads_as_done(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "result ok"))
+        once = []
+    
+        def lose(request_id, generation, what):
+            if what == "dispatch:e1" and not once:
+                once.append(1)
+                for r in fake.receipts.values():
+                    r["until"] = 0.0                               # the outage outlasts the receipt lease
+                fake.down = True                                   # committed at the authority; its answer is lost
+                threading.Timer(0.3, lambda: setattr(fake, "down", False)).start()
+                raise Down("dispatch")
+        fake.hooks["effect_after"] = lose
+        rt.start_contact()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1050: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512120&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s2_a_finish_that_outlived_its_receipt_lease_is_recorded_by_readback_and_never_decided" time="1.227"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s2_a_finish_that_outlived0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s2_a_finish_that_outlived0/mirror'), 'daad994e035c3c16b300afe4f28fe5c3b01b84a6')
+
+    def test_s2_a_finish_that_outlived_its_receipt_lease_is_recorded_by_readback_and_never_decided(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "checkpoint s2", "result ok"))
+        once = []
+    
+        def outage(request_id, generation, what):
+            if what == "finish:e1" and not once:
+                once.append(1)
+                for r in fake.receipts.values():
+                    r["until"] = 0.0                               # the finish can't arrive for longer than its lease
+                fake.down = True
+                threading.Timer(0.3, lambda: setattr(fake, "down", False)).start()
+        fake.hooks["effect"] = outage
+        rt.start_contact()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1075: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075130e0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s3_t6a_the_woken_child_sends_its_stale_effect_first_and_the_authority_refuses_it[outlasting_the_item_lease]" time="1.254"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s3_t6a_the_woken_child_se0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s3_t6a_the_woken_child_se0/mirror'), '9af867c46e5271b705f6f7f77ae2022c230bf224')
+sleep = 'outlasting_the_item_lease'
+
+    @pytest.mark.parametrize("sleep", ["outlasting_the_item_lease", "within_the_item_lease"])
+    def test_s3_t6a_the_woken_child_sends_its_stale_effect_first_and_the_authority_refuses_it(tmp_path, mirror, sleep):
+        """T6a/T6m: the child, noticing its own wake gap, sends e2b with the receipt lease it held before sleeping, before
+        the runtime freezes it. The authority refuses it; then the runtime's own wake runs §5.5. A sleep past the item's
+        lease resumes at generation 2, which claims its own lease afresh (never generation 1's); a shorter one continues.
+        Either way e2 is committed once and e2b never reaches the sink."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50})       # no renewal inside the window
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"stale_effect_on_wake e2b grant={grant} wait_s=3 gap_s=1",
+                               "checkpoint s2 hold_s=2", f"effect e2 grant={grant}", "result ok"))
+        chan = tmp_path / "artifacts" / f"{rid}-g1.chan"
+        box = {}
+    
+        def sleeper():
+            try:
+                wait_for(chan / "ack-000002.json")                 # e2b's receipt lease is held
+                time.sleep(0.3)
+                child = rt.child
+                os.killpg(child.pgid, signal.SIGSTOP)              # the Mac sleeps (here, the child alone pauses)
+                for r in fake.receipts.values():
+                    r["until"] = 0.0                               # its receipt lease ran out meanwhile
+                if sleep == "outlasting_the_item_lease":
+                    fake.items[rid]["lease_until"] = 0.0
+                time.sleep(1.5)
+                os.killpg(child.pgid, signal.SIGCONT)              # it wakes first and sends e2b on its old lease
+                wait_for(chan / "ack-000003.json")
+                if sleep == "within_the_item_lease":
+                    wait_for(chan / "ack-000004.json")             # s2 recorded; it holds there
+                rt.on_wake({"gap_s": 600.0, "wall_minus_mono_s": 600.0, "hint": None})   # the runtime notices
+                box["fired"] = True
+            except BaseException as exc:                           # never silent: the test fails on it
+                box["error"] = exc
+        import signal
+        t = threading.Thread(target=sleeper, daemon=True)
+        t.start()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1123: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107511fd0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s3_t6a_the_woken_child_sends_its_stale_effect_first_and_the_authority_refuses_it[within_the_item_lease]" time="1.249"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s3_t6a_the_woken_child_se1')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s3_t6a_the_woken_child_se1/mirror'), 'e4f6524541dc5161e174c3adf9576383a7568e73')
+sleep = 'within_the_item_lease'
+
+    @pytest.mark.parametrize("sleep", ["outlasting_the_item_lease", "within_the_item_lease"])
+    def test_s3_t6a_the_woken_child_sends_its_stale_effect_first_and_the_authority_refuses_it(tmp_path, mirror, sleep):
+        """T6a/T6m: the child, noticing its own wake gap, sends e2b with the receipt lease it held before sleeping, before
+        the runtime freezes it. The authority refuses it; then the runtime's own wake runs §5.5. A sleep past the item's
+        lease resumes at generation 2, which claims its own lease afresh (never generation 1's); a shorter one continues.
+        Either way e2 is committed once and e2b never reaches the sink."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50})       # no renewal inside the window
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"stale_effect_on_wake e2b grant={grant} wait_s=3 gap_s=1",
+                               "checkpoint s2 hold_s=2", f"effect e2 grant={grant}", "result ok"))
+        chan = tmp_path / "artifacts" / f"{rid}-g1.chan"
+        box = {}
+    
+        def sleeper():
+            try:
+                wait_for(chan / "ack-000002.json")                 # e2b's receipt lease is held
+                time.sleep(0.3)
+                child = rt.child
+                os.killpg(child.pgid, signal.SIGSTOP)              # the Mac sleeps (here, the child alone pauses)
+                for r in fake.receipts.values():
+                    r["until"] = 0.0                               # its receipt lease ran out meanwhile
+                if sleep == "outlasting_the_item_lease":
+                    fake.items[rid]["lease_until"] = 0.0
+                time.sleep(1.5)
+                os.killpg(child.pgid, signal.SIGCONT)              # it wakes first and sends e2b on its old lease
+                wait_for(chan / "ack-000003.json")
+                if sleep == "within_the_item_lease":
+                    wait_for(chan / "ack-000004.json")             # s2 recorded; it holds there
+                rt.on_wake({"gap_s": 600.0, "wall_minus_mono_s": 600.0, "hint": None})   # the runtime notices
+                box["fired"] = True
+            except BaseException as exc:                           # never silent: the test fails on it
+                box["error"] = exc
+        import signal
+        t = threading.Thread(target=sleeper, daemon=True)
+        t.start()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1123: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1076646e0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s5_x3_a_restart_while_the_authority_is_unreachable_freezes_the_left_child_first" time="0.235"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s5_x3_a_restart_while_the0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s5_x3_a_restart_while_the0/mirror'), '28ea71207c0049377230348786b362044561e281')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x1100ecb40&gt;
+
+    def test_s5_x3_a_restart_while_the_authority_is_unreachable_freezes_the_left_child_first(tmp_path, mirror,
+                                                                                             monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "checkpoint s2", "result ok"))
+        left = {}
+    
+        def die(request_id, generation, name):
+            if name == "s1":
+                left["child"] = rt.child
+                raise Crash()                                      # the runtime process dies; nothing is cleaned up
+        fake.hooks["progress"] = die
+        with monkeypatch.context() as m:
+            m.setattr(runner._Child, "kill", lambda self, reason: "stopped")
+            with pytest.raises(Crash):
+&gt;               run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:1167: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1076641a0&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x107573020&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...on-dev/core/mc_delegation_runner/fakework.py', '--program', 'fakework/1\ncheckpoint s1\ncheckpoint s2\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_s5_x3_a_restart_while_the0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_s6_workspace_only_offline_still_enforces_the_deadline" time="1.224"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s6_workspace_only_offline0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_s6_workspace_only_offline0/mirror'), '28ea71207c0049377230348786b362044561e281')
+
+    def test_s6_workspace_only_offline_still_enforces_the_deadline(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, offline_scope_default="workspace_only")
+        rid = fake.add(program("checkpoint s1", "hang_s 60", "result ok"), deadline_s=4)
+        once = []
+        fake.hooks["progress"] = lambda r, g, n: n == "s1" and not once and (once.append(1) or setattr(fake, "down", True))
+        t0 = time.monotonic()
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1199: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075130e0&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n1_a_failing_ps_never_leaves_the_runtimes_own_child_unreaped" time="1.280"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_n1_a_failing_ps_never_lea0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_n1_a_failing_ps_never_lea0/mirror'), 'f48afd2cc5da7101ece037f84c860a7453c0d828')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x11009a820&gt;
+
+    def test_n1_a_failing_ps_never_leaves_the_runtimes_own_child_unreaped(tmp_path, mirror, monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+        real, seen = runner._identity, []
+    
+        def flaky(pid):
+            seen.append(pid)
+            return real(pid) if len(seen) == 1 else None            # ps answers at spawn, then fails
+        monkeypatch.setattr(runner, "_identity", flaky)
+        fake.hooks["progress"] = lambda r, g, n: n == "s1" and rt.on_wake({"gap_s": 600.0, "wall_minus_mono_s": 600.0,
+                                                                           "hint": None})
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1218: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513b60&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n2_a_deterministic_authority_error_is_final_and_never_offline" time="1.236"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_n2_a_deterministic_author0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_n2_a_deterministic_author0/mirror'), 'facd8528b8a0898b45e7d1cf0f49826042592a70')
+
+    def test_n2_a_deterministic_authority_error_is_final_and_never_offline(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "checkpoint s2", "result ok"))
+        once = []
+    
+        def audit(request_id, generation, name):
+            if name == "s1" and not once:
+                once.append(1)
+                raise RuntimeError("audit_event_not_written")
+        fake.hooks["progress"] = audit
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1236: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512120&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n9_a_receipt_holding_another_outcome_is_a_conflict_never_already_applied" time="0.104" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n3_n4_n8_one_owner_identity_one_door_list_one_lock_folder" time="0.099" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_ns1_an_authority_error_on_a_known_result_blocks_the_task_and_never_reruns_the_work" time="1.241"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_ns1_an_authority_error_on0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_ns1_an_authority_error_on0/mirror'), 'cb705c5345722da1766d3f54baf20622d06a1392')
+
+    def test_ns1_an_authority_error_on_a_known_result_blocks_the_task_and_never_reruns_the_work(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+        once = []
+    
+        def store_fault(request_id, generation, status):
+            if not once:
+                once.append(1)
+                raise RuntimeError("audit_event_not_written")       # the store raises once on the result
+        fake.hooks["result"] = store_fault
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1291: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107513e00&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n_d1_a_group_is_verified_right_before_every_signal_and_a_child_reaped_elsewhere_is_never_signalled" time="0.371" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_nc1_a_known_effect_outcome_blocked_at_readback_is_never_reconciled_into_a_decision" time="1.258"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_nc1_a_known_effect_outcom0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_nc1_a_known_effect_outcom0/mirror'), '19c0b31cdcc4d3de526da5445aede51982ec2184')
+capsys = &lt;_pytest.capture.CaptureFixture object at 0x107516710&gt;
+
+    def test_nc1_a_known_effect_outcome_blocked_at_readback_is_never_reconciled_into_a_decision(tmp_path, mirror,
+                                                                                                capsys):
+        """The runtime dies at a committed effect; on restart readback finds it committed, and the authority errors on
+        the finish. The finish stays pending, the task is blocked, and reconcile is not asked: no decision for Robert. The
+        block is visible (host-state.json, state --json, doctor), and a restart clears it and finishes the work."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e1 grant={grant}", "checkpoint s2", "result ok"))
+    
+        def crash(*a, **k):
+            raise Crash()
+        rt._effect_end = crash
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:1347: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075138c0&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x1075719d0&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...ram', 'fakework/1\ncheckpoint s1\neffect e1 grant=95901874-f3b2-4084-a448-4bc82a333fb9\ncheckpoint s2\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_nc1_a_known_effect_outcom0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n_e1_end_group_holds_the_childs_lock_so_no_freeze_can_signal_after_the_reap" time="0.614" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_n_e2_on_the_python_3_9_path_a_failing_ps_never_leaves_the_runtimes_own_child_unreaped" time="1.062" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_f2_a_lost_claim_reply_is_withheld_found_and_reconciled_never_idle" time="1.251"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_f2_a_lost_claim_reply_is_0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_f2_a_lost_claim_reply_is_0/mirror'), '53af686b118517931298bd0d16a6240b5147b168')
+
+    def test_f2_a_lost_claim_reply_is_withheld_found_and_reconciled_never_idle(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+        real = fake.claim
+    
+        def lost_reply(*a, **k):
+            got = real(*a, **k)
+            assert got["state"] == "claimed"
+            raise ConnectionError("reply lost after the authority committed")
+        fake.claim = lost_reply
+        assert run_pass(rt) == {"state": "offline"} and rt.owned() == []
+        pending = rt.journal("claims").pending()
+        assert len(pending) == 1                                  # the request id was on file before it was sent
+        fake.claim = real
+        claim_id = pending[0]["event_id"]
+        again = fake.claim(rt.runner_id, CAPS, claim_id=claim_id, held=[])
+        assert (again["state"], again["replayed"], again["envelope"]["request_id"], again["envelope"]["generation"]) == (
+            "claimed", True, rid, 1)                               # the same claim, never a second item
+        fake.items[rid]["lease_until"] = 0.0                       # the lease ran out meanwhile
+        rt2 = make_rt(tmp_path, mirror[0], fake)
+&gt;       answers = [run_pass(rt2) for _ in range(2)]
+                   ^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1459: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107664830&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_f2_a_crash_between_the_authoritys_commit_and_the_local_write_is_recovered" time="1.298"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_f2_a_crash_between_the_au0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_f2_a_crash_between_the_au0/mirror'), '5d1a805de68ff35f8cc1d623c9bd3cb17054f72c')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x107564050&gt;
+
+    def test_f2_a_crash_between_the_authoritys_commit_and_the_local_write_is_recovered(tmp_path, mirror, monkeypatch):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        rid = fake.add(program("checkpoint s1", "result ok"))
+    
+        def die(*a, **k):
+            raise Crash()                                          # the process dies before its claim is on file
+        monkeypatch.setattr(rt, "_record_claim", die)
+        with pytest.raises(Crash):
+            run_pass_raw(rt)
+        assert rt.owned() == [] and len(rt.journal("claims").pending()) == 1
+        rt2 = make_rt(tmp_path, mirror[0], fake)
+&gt;       out = run_pass(rt2)                                        # the same request again: the same claim, adopted
+              ^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1480: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512270&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_h1_a_stop_between_the_next_claim_and_the_close_never_launches_an_older_generation" time="1.261"><failure message="RuntimeError: child_identity_unavailable">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_h1_a_stop_between_the_nex0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_h1_a_stop_between_the_nex0/mirror'), '9816afd139bd6ac551391c2f69a7f0e457a3c276')
+monkeypatch = &lt;_pytest.monkeypatch.MonkeyPatch object at 0x110543d20&gt;
+
+    def test_h1_a_stop_between_the_next_claim_and_the_close_never_launches_an_older_generation(tmp_path, mirror,
+                                                                                               monkeypatch):
+        """The sweep's H1 sequence: a lapse is answered resume (g2); the process stops after g2's claim is written and
+        before g1 is closed, so on restart both claims are open. Reconciling g1 is answered with the same resume (X5);
+        reconciling g2, whose child never ran, moves the item to g3. Only g3 is launched: never a claim the authority has
+        moved past, and the item completes at g3 with nothing left open."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, gap_detection="off")
+        rid = fake.add(program("checkpoint s1 hold_s=2", "result ok"))
+    
+        def lapse(request_id, generation, name):
+            if name == "s1" and generation == 1:
+                fake.renew_ok = False                     # the lease lapses: the next renew is refused, reconcile resumes
+                fake.items[rid]["lease_until"] = 0.0
+        fake.hooks["progress"] = lapse
+        real_close = rt._close
+    
+        def stop_between(task, reason, answer=None):
+            if reason == "resumed":
+                raise Crash()                             # the process stops after g2's claim is written, before g1 closes
+            return real_close(task, reason, answer)
+        monkeypatch.setattr(rt, "_close", stop_between)
+        with pytest.raises(Crash):
+&gt;           run_pass_raw(rt)
+
+tests/mc_delegation_runner/test_host_runtime.py:1512: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/mc_delegation_runner/test_host_runtime.py:791: in run_pass_raw
+    return rt.pass_once()
+           ^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1759: in pass_once
+    return self._run(launch)
+           ^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:1864: in _run
+    out = self._launch(claim)
+          ^^^^^^^^^^^^^^^^^^^
+core/mc_delegation_runner/runner.py:2393: in _launch
+    return self._supervise(child, argv, child_env)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107664ad0&gt;
+child = &lt;core.mc_delegation_runner.runner._Child object at 0x1075738a0&gt;
+argv = ['/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python', '-I', '-B', '/Users/vanstedum/Projects/personal-ai-ag...undation-dev/core/mc_delegation_runner/fakework.py', '--program', 'fakework/1\ncheckpoint s1 hold_s=2\nresult ok', ...]
+child_env = {'PATH': '/Users/vanstedum/.local/bin:/Library/Frameworks/Python.framework/Versions/3.11/bin:/usr/local/bin:/System/Cr...0gn/T/pytest-of-vanstedum/pytest-39/test_h1_a_stop_between_the_nex0/home', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', ...}
+
+    def _supervise(self, child, argv, child_env) -&gt; dict:
+        cfg, env, task = self.cfg, child.env, child.task
+        log_path = cfg.artifact_root / f"{task}.log"
+        if log_path.exists():
+            log_path.unlink()
+        status = None
+        with self._lock:
+            self.child = child
+        try:
+            if env.actor=="claude-code":
+                # fsynced before even the exec barrier; crash/restart cannot infer zero.
+                child.journal.note("usage",self.at(),amount=None,phase="invocation_started",unit="minutes")
+            child.proc = subprocess.Popen([sys.executable, "-I", "-c", _BARRIER_V2, ",".join(sorted(child_env)), *argv],
+                                          cwd=child.task_dir,
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          env=child_env, start_new_session=True)
+            child.capture = _BoundedCapture(child.proc.stdout, log_path, cfg.max_output_bytes)
+            child.pgid, child.identity = child.proc.pid, _identity(child.proc.pid)
+            if child.identity is None:
+&gt;               raise RuntimeError("child_identity_unavailable")
+E               RuntimeError: child_identity_unavailable
+
+core/mc_delegation_runner/runner.py:2672: RuntimeError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_t6m_a_wake_onto_an_authority_672_s_slow_holds_until_the_clocks_agree_then_resumes_and_e2_once" time="1.273"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_t6m_a_wake_onto_an0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_t6m_a_wake_onto_an0/mirror'), 'f66859455604ef11e1f56433b92104646dacc97b')
+
+    def test_gate_m_t6m_a_wake_onto_an_authority_672_s_slow_holds_until_the_clocks_agree_then_resumes_and_e2_once(
+            tmp_path, mirror):
+        """With clock_check on, the host measures the authority's clock before it replays or reconciles anything after the
+        wake, finds it 672.6 s behind, and holds the child frozen. Once the clocks agree, the authority's answer is the
+        true one (the lease lapsed during the sleep): resume at generation 2, whose own e2 is committed once. That night,
+        without the check, the authority answered continue, e2 went out on a receipt lease the sink refused as expired
+        (lost for good) and the item never finished."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50, "offline_hold_s": 60}, clock_check="on")
+        grant = str(uuid.uuid4())
+        rid = fake.add(_t6m_program(grant))
+        box = {}
+        t = threading.Thread(target=_sleep_onto_a_slow_authority,
+                             args=(rt, fake, rid, tmp_path / "artifacts" / f"{rid}-g1.chan", box), daemon=True)
+        t.start()
+&gt;       out = run_pass(rt, timeout=60)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1586: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107664050&gt;
+timeout = 60
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_t6m_with_clock_check_off_the_runtime_is_todays_and_reads_no_clock" time="1.258"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_t6m_with_clock_che0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_t6m_with_clock_che0/mirror'), '9d800293228bfc4a5eb28ced6bc5703146151b6e')
+
+    def test_gate_m_t6m_with_clock_check_off_the_runtime_is_todays_and_reads_no_clock(tmp_path, mirror):
+        """The switch off (production's configuration): nothing is measured and the runtime is today's. On the same night
+        it reproduces what gate M saw: continue on the slow clock's word, e2b refused receipt_lease_stale, e2 sent on a
+        receipt lease the sink refuses as expired, the item failed."""
+        fake = FakeAuthority(mirror[1])
+        read = []
+        fake.clock_read = lambda: read.append(1) or datetime.now(timezone.utc)
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50, "offline_hold_s": 60})
+        assert rt.clock_bound_s is None and rt.authority_clock is None
+        grant = str(uuid.uuid4())
+        rid = fake.add(_t6m_program(grant))
+        box = {}
+        t = threading.Thread(target=_sleep_onto_a_slow_authority,
+                             args=(rt, fake, rid, tmp_path / "artifacts" / f"{rid}-g1.chan", box), daemon=True)
+        t.start()
+&gt;       out = run_pass(rt, timeout=60)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1621: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107664d70&gt;
+timeout = 60
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_a_receipt_lease_over_on_arrival_is_never_sent_and_held_until_the_clocks_agree" time="1.272"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_a_receipt_lease_ov0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_a_receipt_lease_ov0/mirror'), '9b2f5e5dcb8446dc6064b5f1f82f3341aa480118')
+
+    def test_gate_m_a_receipt_lease_over_on_arrival_is_never_sent_and_held_until_the_clocks_agree(tmp_path, mirror):
+        """Detection off (T6c's set-up), so no wake starts §5.5: the authority's clock falls 672.6 s behind while the item
+        runs, and the next effect's receipt lease arrives already over by the host's clock. It is never sent (the sink
+        would refuse it as expired and the effect would be lost); the child is frozen and held until the clocks agree,
+        then §5.5 decides (here: resume, the lease having lapsed) and e2 is committed once."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50, "offline_hold_s": 60},
+                     gap_detection="off", clock_check="on")
+        grant = str(uuid.uuid4())
+        rid = fake.add(program("checkpoint s1", f"effect e2 grant={grant}", "result ok"))
+    
+        def fall_behind(request_id, generation, name):
+            if name == "s1" and generation == 1 and not fake.behind_s:
+                fake.behind_s = BEHIND_S
+                fake.items[rid]["lease_until"] = fake.clock() + 40
+                threading.Timer(2.0, lambda: setattr(fake, "behind_s", 0.0)).start()
+        fake.hooks["progress"] = fall_behind
+&gt;       out = run_pass(rt, timeout=60)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1650: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107511e80&gt;
+timeout = 60
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_a_continue_about_a_lease_already_over_by_the_hosts_clock_is_never_a_thaw" time="1.262"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_a_continue_about_a0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_a_continue_about_a0/mirror'), '67766c265f490c4629c153f34365192d06ee5eac')
+
+    def test_gate_m_a_continue_about_a_lease_already_over_by_the_hosts_clock_is_never_a_thaw(tmp_path, mirror):
+        """The clocks were measured to agree, then the authority answered continue about a lease that ended ten minutes
+        ago by the host's clock (its clock moved between the two): the child stays frozen, and the question is asked again
+        once the clocks agree, which here is a resume."""
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, clock_check="on")
+        rid = fake.add(program("checkpoint s1 hold_s=3", "result ok"))
+    
+        def sleep_at_s1(request_id, generation, name):
+            if name == "s1" and generation == 1 and not fake.answers:
+                fake.items[rid]["lease_until"] = 0.0
+                fake.answers.append({"answer": "continue", "generation": 1, "lease_until": iso(time.time() - 600)})
+                threading.Timer(0.2, lambda: rt.on_wake(dict(WAKE))).start()
+        fake.hooks["progress"] = sleep_at_s1
+&gt;       out = run_pass(rt, timeout=60)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1675: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x1075138c0&gt;
+timeout = 60
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_clock_check_is_off_unless_said_and_only_where_the_authority_is_read_by_dsn" time="0.119" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_fakework_on_a_resumed_run_holds_the_stale_lease_afresh_and_awaits_no_second_sleep" time="0.002" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_gate_m_s1_a_held_lease_is_sent_only_once_the_clocks_agree_so_the_refusal_is_the_authoritys" time="1.231"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_s1_a_held_lease_is0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_gate_m_s1_a_held_lease_is0/mirror'), 'cdd52bbb1ff1c40f0b6d6200efc603b33edabc47')
+
+    def test_gate_m_s1_a_held_lease_is_sent_only_once_the_clocks_agree_so_the_refusal_is_the_authoritys(tmp_path, mirror):
+        """Review S1 (30 Oct), T6c's set-up: detection off, so no wake starts §5.5. The lid closed soon after e2b's lease was
+        held, so on the authority's clock (which stood still) that lease is still current, while on the Mac's it ran out
+        long ago. The woken child sends e2b on it. Sent at once, the authority would accept it, the sink refuse it as
+        expired, and no refusal be recorded (T6c's must-refuse fails). With clock_check on the send waits until the clocks
+        agree, and the authority refuses it on a true clock; e2 is then committed once."""
+        import signal
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake, hosts={**HOSTS, "renew_s": 50, "offline_hold_s": 60},
+                     gap_detection="off", clock_check="on")
+        grant = str(uuid.uuid4())
+        rid = fake.add(_t6m_program(grant))
+        chan = tmp_path / "artifacts" / f"{rid}-g1.chan"
+        box = {}
+    
+        def quick_lid():
+            try:
+                wait_for(chan / "ack-000002.json")
+                time.sleep(0.3)
+                os.killpg(rt.child.pgid, signal.SIGSTOP)              # the lid closes 0.3 s after the hold
+                fake.behind_s = BEHIND_S
+                fake.items[rid]["lease_until"] = fake.clock() + 40
+                for r in fake.receipts.values():
+                    r["until"] = fake.clock() + 20                     # current on its clock, over on the Mac's
+                for lease in rt.held.values():                         # 11 minutes on the Mac's clock: its lease is over
+                    lease["lease_until"] = iso(time.time() - 600)
+                time.sleep(1.5)
+                threading.Timer(3.0, lambda: setattr(fake, "behind_s", 0.0)).start()
+                os.killpg(rt.child.pgid, signal.SIGCONT)              # it wakes; the runtime notices nothing
+                box["woke"] = True
+            except BaseException as exc:
+                box["error"] = exc
+        t = threading.Thread(target=quick_lid, daemon=True)
+        t.start()
+&gt;       out = run_pass(rt, timeout=60)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1767: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512270&gt;
+timeout = 60
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_fakework_verdict_is_recorded_as_the_verdict_artifact_and_is_the_output_text" time="1.248"><failure message="KeyError: 'out'">tmp_path = PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_fakework_verdict_is_rec0')
+mirror = (PosixPath('/private/var/folders/xh/zc6k2gh92db2whsphx_92jfm0000gn/T/pytest-of-vanstedum/pytest-39/test_a_fakework_verdict_is_rec0/mirror'), 'f51ae97b780e130025dd0a4ecd4948609066ed17')
+
+    def test_a_fakework_verdict_is_recorded_as_the_verdict_artifact_and_is_the_output_text(tmp_path, mirror):
+        fake = FakeAuthority(mirror[1])
+        rt = make_rt(tmp_path, mirror[0], fake)
+        s = "sha256:" + "5" * 64
+        rid = fake.add(program("findings none", f"verdict approve set={s}", "result ok"))
+&gt;       out = run_pass(rt)
+              ^^^^^^^^^^^^
+
+tests/mc_delegation_runner/test_host_runtime.py:1786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+rt = &lt;core.mc_delegation_runner.runner.HostRuntime object at 0x107512120&gt;
+timeout = 40
+
+    def run_pass(rt, timeout=40):
+        """One pass on a thread, with a bound: never a hung test."""
+        box = {}
+        t = threading.Thread(target=lambda: box.update(out=rt.pass_once()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert not t.is_alive(), "the pass did not finish"
+&gt;       return box["out"]
+               ^^^^^^^^^^
+E       KeyError: 'out'
+
+tests/mc_delegation_runner/test_host_runtime.py:361: KeyError</failure></testcase><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_a_real_reviewers_final_answer_that_is_a_verdict_is_recorded_as_one" time="0.005" /><testcase classname="tests.mc_delegation_runner.test_host_runtime" name="test_fakework_verdict_steps_parse_strictly" time="0.001" /></testsuite></testsuites>

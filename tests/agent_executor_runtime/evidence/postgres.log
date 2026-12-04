@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/vanstedum/Projects/personal-ai-agents/venv/bin/python
+rootdir: /Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev
+collecting ... collected 11 items
+
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_current_database_lease_replaces_original_claim_timestamp PASSED [  9%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_exact_directory_operation_refused_after_card_replacement PASSED [ 18%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_exact_profile_intent_and_card_step_required PASSED [ 27%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_expired_task_credential_never_permits PASSED [ 36%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_qualification_expiry_bounds_actual_lease PASSED [ 45%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_revoked_parent_and_expired_qualification_never_permit PASSED [ 54%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_same_card_tampered_template_refused PASSED [ 63%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_same_card_wrong_scope_refused PASSED [ 72%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_slow_authority_roundtrip_and_local_clock_jump_never_permit PASSED [ 81%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_unknown_prior_allocation_cannot_authorize_another_generation PASSED [ 90%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_wrong_host_and_cancel_refuse PASSED [100%]
+
+- generated xml file: /Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev/tests/agent_executor_runtime/evidence/postgres.xml -
+============================== 11 passed in 3.23s ==============================

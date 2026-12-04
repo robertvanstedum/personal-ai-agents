@@ -977,7 +977,7 @@ def proposal_status(environ, conversation_id):
         conn.close()
 
 
-def proposals(environ, *, start_research, delivery, lessons=None, read_shown=None, start_build=None):
+def proposals(environ, *, start_research, delivery, lessons=None, read_shown=None, start_build=None, lookup_job=None):
     """The ToolProposals handler for this mount, or None when tools are off."""
     cfg = settings(environ)
     if cfg is None:
@@ -986,6 +986,7 @@ def proposals(environ, *, start_research, delivery, lessons=None, read_shown=Non
     invite = invite_runner(*delivery) if cfg["invites"] and delivery else None
     return ToolProposals(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
                          start_research=start_research if cfg["delegation"] else None, invite=invite,
+                         lookup_job=lookup_job,
                          start_build=start_build if cfg["delegation"] and cfg["build_jobs"] else None,
                          file_issue=issue_filer(cfg), comment_issue=issue_commenter(cfg),
                          update_issue=issue_updater(cfg),

@@ -19,8 +19,10 @@ proposed, and then the platform acts and verifies:
                      the temporary password goes only to the invitee's approval email (and, if that
                      fails, the owner's Telegram notice, as on the Operate grant path), never to a reply
 
-Each effect lies outside one database transaction, so its receipt is dispatched and committed first,
-and any uncertainty ends ``unknown`` with no retry.
+Effects outside the database commit their dispatched receipt first; uncertainty
+never permits blind retry. When exact local job readback is wired, approval and
+a prepared start intent commit together; recover_job_start_once resumes only
+unstarted intents and reconciles already-dispatched starts by exact identity.
 """
 from __future__ import annotations
 
@@ -237,16 +239,18 @@ def _reply(text, state, **extra):
 class ToolProposals:
     def __init__(self, connect, *, principal: str, environment: str, start_research=None, invite=None, start_build=None,
                  file_issue=None, comment_issue=None, update_issue=None, guest_rejects: bool = False, lessons=None,
-                 read_shown=None,
-                 display_tz: str = offers.DISPLAY_TZ, clock=None, policy=None):
+                 read_shown=None, lookup_job=None,
+                 display_tz: str = offers.DISPLAY_TZ, clock=None, policy=None, admission=None):
         """``file_issue(title, body) -> (state, number | None)`` and ``comment_issue(number, body) -> (state, id)``;
         state is created | refused | unknown. ``guest_rejects`` switches on the guest reject (a local effect).
         ``start_research(proposal) -> (state, job_id | None)``; state is started | refused | unknown.
+        With lookup_job configured, job adapters obey job_starts.recover_once's guarded local-enqueue contract.
         ``invite(proposal, ref) -> (state, detail)``; state is done | conflict | unknown, detail content-free."""
         self._connect, self.principal, self.environment = connect, principal, environment
         self.start_research, self.invite, self.file_issue = start_research, invite, file_issue
         # start_build(proposal) -> (state, job_id | None): like start_research, scope build (Robert's confirmed yes).
         self.start_build = start_build
+        self.lookup_job = lookup_job
         self.comment_issue, self.guest_rejects, self.lessons = comment_issue, guest_rejects, lessons
         # update_issue(number, fields) -> (state, number | None): one PATCH of an issue; state as for file_issue.
         self.update_issue = update_issue
@@ -258,15 +262,26 @@ class ToolProposals:
         # policy: the same PolicySource as the tool service. An approval needs the policy the offer was made under to
         # still be the one in force (spec §8.1: replacement prevents old-policy effects).
         self.policy = policy
+        self.admission = admission
+        if admission is not None:
+            from .qualified_admission import QualifiedAdmission
+            if type(admission) is not QualifiedAdmission:
+                raise ActionContractError("qualified_admission_invalid")
+            admission.check_handler(self)
+
+    def _outer_guard(self):
+        from contextlib import nullcontext
+        return self.admission.outer_guard() if self.admission is not None else nullcontext()
 
     @contextmanager
     def _tx(self):
-        conn = self._connect()
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        with self._outer_guard():
+            conn = self._connect()
+            try:
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
 
     def has_pending(self, conversation: str, turn_key: str) -> bool:
         """'yes', 'ok' and 'no' are Robert's commonest words: ours only while a proposal is live, or when this very
@@ -319,20 +334,56 @@ class ToolProposals:
         return (row is not None and row["note_request_id"] == turn_key and p["published_at"] is not None
                 and row["created_at"] > p["published_at"])
 
+    def recover_job_start_once(self, proposal_id, *, fence=None):
+        """Trusted coordinator integration point; no scheduler is installed by this slice."""
+        from .job_starts import recover_once
+        try:
+            return recover_once(self, proposal_id, fence=fence)
+        except ActionContractError as exc:
+            if str(exc) != 'coordinator_recovery_required':
+                raise
+            # Registered scopes are read-only in the portal, including retries
+            # after completion. Never replace a terminal result with a new promise.
+            with self._tx() as conn, _cursor(conn) as cur:
+                cur.execute("""SELECT r.state FROM guild.mc_tool_proposals p
+                    JOIN guild.mc_action_receipts r ON r.operation_id=p.operation_id
+                     AND r.principal_id=p.principal_id AND r.environment=p.environment
+                    WHERE p.proposal_id=%s AND p.principal_id=%s AND p.environment=%s""",
+                    (proposal_id,self.principal,self.environment))
+                row = cur.fetchone()
+            state = row['state'] if row else 'unknown'
+            if state == 'prepared':
+                return _reply('Your approval is saved and awaiting coordinator recovery.', 'saved')
+            return _reply(f'This job start is {state}; no new work was queued.', state, repeated=True)
+
     def _confirm(self, conversation, turn_key, code=None):
         with self._tx() as conn, _cursor(conn) as cur:
+            if self.admission is not None:
+                context = self.admission.check(conn, conversation=conversation)
+                if context.turn_id != turn_key:
+                    raise ActionContractError('qualified_confirm_turn_mismatch')
+            if self.admission is not None and self.lookup_job is None:
+                raise ActionContractError('qualified_recovery_required')
             offers.lock_conversation(cur, self.principal, self.environment, conversation)
             # A retried yes resolves to what THAT yes confirmed, never to a newer proposal (review P2-1).
             cur.execute("""SELECT * FROM guild.mc_tool_proposals WHERE principal_id=%s AND environment=%s
                 AND conversation_id=%s AND state='confirmed' AND confirm_turn_id=%s FOR UPDATE""",
                 (self.principal, self.environment, conversation, turn_key))
             p = cur.fetchone()
+            if p and p.get("qualified_admission") is not None and self.admission is None:
+                raise ActionContractError("qualified_admission_required")
+            if self.admission is not None:
+                self.admission.check_proposal(p)
             if p is None:
                 cur.execute("""SELECT * FROM guild.mc_tool_proposals WHERE principal_id=%s AND environment=%s
                     AND conversation_id=%s AND state='pending' AND (%s::text IS NULL OR code=%s)
                     ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
                     (self.principal, self.environment, conversation, code, code))
                 p = cur.fetchone()
+                if p and p.get("qualified_admission") is not None and self.admission is None:
+                    raise ActionContractError("qualified_admission_required")
+                if self.admission is not None:
+                    self.admission.check_proposal(p)
                 # Only an offer whose exact card is on the page can be approved, by yes or by code (spec §9.1, A04).
                 if p is not None and offers.reconcile(cur, self.read_shown, p) != "published":
                     return _reply(f"Proposal {p['code']} can't be approved: MiniMoi can't confirm its card is on the page "
@@ -378,7 +429,8 @@ class ToolProposals:
                         "data_repair": self.file_issue, "delegate_research": self.start_research,
                         "access_invite": self.invite, "delegate_build": self.start_build}
             if handlers[p["kind"]] is None:
-                cur.execute("UPDATE guild.mc_tool_proposals SET state='stale' WHERE proposal_id=%s", (p["proposal_id"],))
+                if p["state"] == "pending":
+                    cur.execute("UPDATE guild.mc_tool_proposals SET state='stale' WHERE proposal_id=%s", (p["proposal_id"],))
                 return _reply("That is not switched on here, so nothing was done.", "refused", code="kind_off")
             if p["kind"] == "guest_reject_batch":
                 if p["state"] == "confirmed":                # the same yes retried: report, never dispatch again
@@ -389,10 +441,21 @@ class ToolProposals:
                 from core.mc_domain_actions import guest
                 req, target = guest.reject_request(p["payload"]["ref"]), p["payload"]["target_version"]
             else:
-                req = effects.request(KINDS[p["kind"]], p["payload"])
+                if self.lookup_job is not None and p["kind"] in ("delegate_research", "delegate_build"):
+                    from .job_starts import request as start_request
+                    req = start_request(p)
+                else:
+                    req = effects.request(KINDS[p["kind"]], p["payload"])
             grant_id = str(UUID(hashlib.sha256(("mc-tool-grant\0" + str(p["proposal_id"])).encode()).hexdigest()[:32]))
             intent = EffectIntent(str(p["operation_id"]), req, grant_id=grant_id, proposal_id=str(p["proposal_id"]),
                                   expected_target_version=target)
+            if p["state"] == "confirmed" and self.lookup_job is not None and p["kind"] in ("delegate_research", "delegate_build"):
+                if self.admission is not None:
+                    receipt = effects.RECEIPTS.read(conn, self.principal, self.environment, intent.operation_id)
+                    return _reply('That approval was already saved; nothing new was started.',
+                                  receipt['state'], repeated=True)
+                conn.commit()  # release conversation/proposal locks before the scoped recovery transaction
+                return self.recover_job_start_once(str(p["proposal_id"]))
             if p["state"] == "confirmed":                    # the same Confirm retried: report, never act twice
                 try:
                     receipt = effects.RECEIPTS.read(conn, self.principal, self.environment, intent.operation_id)
@@ -408,12 +471,21 @@ class ToolProposals:
                                 owner_turn_ids=tuple(dict.fromkeys((p["owner_turn_id"], turn_key))), req=req,
                                 proposal_id=str(p["proposal_id"]), operation_id=str(p["operation_id"]),
                                 execution_deadline=deadline, policy_version=version,
-                                expected_target_version=target)
+                                expected_target_version=target,
+                                issuer=self.admission.issue if self.admission is not None else None)
             cur.execute("""UPDATE guild.mc_tool_proposals SET state='confirmed', confirm_turn_id=%s, approved_at=%s,
                 execution_deadline=%s WHERE proposal_id=%s""", (turn_key, now, deadline, p["proposal_id"]))
             if p["kind"] == "guest_reject":
                 return self._guest_reject(conn, cur, p, context, intent, turn_key)
             effects.prepare_exact(conn, context, intent)
+            if self.lookup_job is not None and p["kind"] in ("delegate_research", "delegate_build"):
+                # Approval + exact grant + prepared receipt are one durable start intent.
+                if self.admission is not None:
+                    self.admission.check(conn, conversation=conversation)
+                conn.commit()
+                if self.admission is not None:
+                    return _reply('Approval saved for qualified recovery.', 'saved', operation_id=str(p['operation_id']))
+                return self.recover_job_start_once(str(p["proposal_id"]))
             effect = effects.dispatch_exact(conn, context, intent, worker=f"portal-{turn_key[:40]}")
             proposal = dict(p)
         # The approval, the prepared receipt and its dispatch are committed; now act outside this transaction.

@@ -1,6 +1,7 @@
 """Real budget binding for delegate CLIs (the runner refuses any actor without one).
 
-Claude Code: ``--max-budget-usd`` (claude 2.1.x, print mode) is enforced by the CLI itself.
+Claude Code: ``--max-budget-usd`` is a client-estimated limit that can overshoot
+and differ from invoiced cost. Legacy behavior below is NOT strict USD-cap qualification.
 Codex: codex-cli 0.145 has no spend cap flag. It runs on Robert's ChatGPT plan, so he set its limit (26 Oct 2026:
 "that's fine 30 minutes and we adjust if needed to be higher"): research only, read-only sandbox, and the job's own
 deadline (30 min, set by the dispatcher relay and enforced by the runner), one job at a time (the runner is serial).
@@ -11,6 +12,7 @@ import math
 
 
 class ClaudeBudget:
+    """Legacy estimated CLI limit only; never qualifies strict task/day USD caps."""
     def apply(self, argv, env, cap_usd):
         if not argv or argv[0] != "claude" or "-p" not in argv:
             raise ValueError("not_a_claude_print_invocation")
@@ -60,3 +62,24 @@ class FakeworkUnits:
 # exactly ENFORCERS, so it never offers to run fakework. The real CLIs join here only with their activation (R4.5-d): the
 # launch contract (launch.py) is built for them, and their API routes stay unqualified until the key's reach is shown.
 UNIT_ENFORCERS = {"fakework": FakeworkUnits()}
+
+
+class ClaudeSubscriptionUnits:
+    """Research-only exact argv; HostRuntime bounds elapsed minutes/deadline.
+    It does not claim process containment, a subscription quota or an invoice cap.
+    """
+    def apply(self, argv, env, cap, unit):
+        from pathlib import Path
+        from .subscription import FLAGS, UNIT, MAX_MINUTES
+        if (len(argv)<3 or not Path(argv[0]).is_absolute() or argv[1]!='-p'
+                or tuple(argv[3:])!=FLAGS):
+            raise ValueError('subscription_invocation_invalid')
+        if unit!=UNIT or type(cap) not in (int,float) or not math.isfinite(cap) or not 0<cap<=MAX_MINUTES:
+            raise ValueError('subscription_unit_or_limit_invalid')
+        from .launch_env import denied
+        if any(denied(name) for name in env if name not in ("HOME","PATH","TMPDIR")):
+            raise ValueError('subscription_environment_invalid')
+        return list(argv),dict(env)
+
+
+UNIT_ENFORCERS['claude-code']=ClaudeSubscriptionUnits()

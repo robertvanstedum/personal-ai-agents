@@ -1,0 +1,11 @@
+# Inert template. Retained immutable base/binary/source pins required before build.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY --chmod=0555 retained/claude /opt/claude/claude
+COPY --chmod=0444 services /app/services
+COPY --chmod=0555 bin/stdio-relay bin/build-cli-entrypoint bin/build-cli-gated-entrypoint /opt/executor-tools/
+USER 65531:65531
+WORKDIR /work
+ENV HOME=/work LANG=C.UTF-8 LC_ALL=C.UTF-8
+ENTRYPOINT ["/opt/executor-tools/build-cli-gated-entrypoint"]
+CMD []

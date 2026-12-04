@@ -1,0 +1,11 @@
+# Inert template. Retained Python/test-library/source closure required, no installs.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY --chmod=0444 services /app/services
+COPY --chmod=0444 core /app/core
+COPY --chmod=0555 bin/build-tools-gated-entrypoint /opt/executor-tools/build-tools-gated-entrypoint
+USER 65532:65532
+WORKDIR /work
+ENV PYTHONPATH=/app PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT ["/opt/executor-tools/build-tools-gated-entrypoint"]
+CMD []

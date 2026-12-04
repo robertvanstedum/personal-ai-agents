@@ -1,0 +1,5 @@
+#!/usr/local/bin/python3 -I
+import sys
+sys.path.insert(0,'/opt/minimoi-barrier')
+from agent_executor_barrier.helper import main
+raise SystemExit(main('tools'))
