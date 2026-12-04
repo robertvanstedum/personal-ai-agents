@@ -103,7 +103,9 @@ error code. It never shows an endpoint. Other key states are fixed codes: `key_f
 
 Each message is pushed once. Each partner gets at most one push per 20 s; anything sooner joins the next push. At most
 200 a day. No push for a conversation the owner's page reported visible within the last 45 s. A device is forgotten on
-404 or 410 from the push service, or after 5 failed sends in a row.
+404 or 410 from the push service, or after 5 refusals in a row (a 4xx other than 429). A busy or failing
+push service (429, 5xx), the portal's own network or a missing library never forgets a device; it shows as
+`last_error` in status.
 
 ## Roll back
 

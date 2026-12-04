@@ -3,7 +3,8 @@
 One entry per device, keyed by the SHA-256 of its endpoint:
 
 * a subscription that comes again (same endpoint, or the same device id with a new endpoint) replaces its old entry;
-* an entry is deleted on 404 or 410 from the push service, or after ``FAILURES_MAX`` failed sends in a row;
+* an entry is deleted on 404 or 410 from the push service, or after ``FAILURES_MAX`` failed sends in a row (a
+  refusal of this subscription: a 4xx other than 429; see ``counts_against_device``);
 * the file is 0600 and replaced atomically (``files.Folder``).
 
 An endpoint URL is a capability (whoever holds it and the keys can push to the phone): it is never logged and never
@@ -37,6 +38,14 @@ class Refused(ValueError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+def counts_against_device(status) -> bool:
+    """Whether a failed send counts toward forgetting the device: the push service refused this subscription (a 4xx
+    other than 429). A busy or broken push service (429, 5xx), our own network and our own encryption step (fixed
+    codes such as ``http_failed:...`` or ``seal_failed``) say nothing about the device, so they never wipe the owner's
+    devices; they show in status as the last error."""
+    return isinstance(status, int) and 400 <= status < 500 and status != 429
 
 
 def endpoint_hash(endpoint: str) -> str:
@@ -167,8 +176,10 @@ class SubscriptionStore:
                     del entries[digest]
                     deleted += 1
                 else:
-                    entry["failures"] = int(entry.get("failures", 0)) + 1
                     entry["last_code"] = status if isinstance(status, int) else str(status)[:40]
+                    if not counts_against_device(status):
+                        continue
+                    entry["failures"] = int(entry.get("failures", 0)) + 1
                     if entry["failures"] >= FAILURES_MAX:
                         del entries[digest]
                         deleted += 1

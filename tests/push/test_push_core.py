@@ -50,12 +50,16 @@ def test_store_prunes_on_404_410_and_after_five_failures(tmp_path):
     h = {n: endpoint_hash(subscription(n)["endpoint"]) for n in (1, 2, 3, 4)}
     assert store.record({h[1]: 404, h[2]: 410, h[3]: 500, h[4]: 201}, 2.0) == 2
     assert set(store.entries()) == {h[3], h[4]}
-    for _ in range(3):
-        store.record({h[3]: 429}, 3.0)
-    assert store.entries()[h[3]]["failures"] == 4
-    store.record({h[3]: "http_failed:Timeout"}, 4.0)
+    assert store.entries()[h[3]]["failures"] == 0                      # a 500 is the push service's, not the device's
+    for _ in range(4):
+        store.record({h[3]: 400}, 3.0)
+    # Busy, down, our own network or our own encryption step never count against the device.
+    store.record({h[3]: 429, h[4]: "seal_failed"}, 3.5)
+    store.record({h[3]: "http_failed:Timeout", h[4]: 503}, 3.6)
+    assert store.entries()[h[3]]["failures"] == 4 and store.entries()[h[3]]["last_code"] == "http_failed:Timeout"
+    store.record({h[3]: 403}, 4.0)                                      # the fifth refusal in a row
     assert set(store.entries()) == {h[4]}
-    store.record({h[4]: 500}, 5.0)
+    store.record({h[4]: 400}, 5.0)
     store.record({h[4]: 201}, 6.0)                       # a success resets the run of failures
     assert store.entries()[h[4]]["failures"] == 0 and store.entries()[h[4]]["last_ok_at"] == 6.0
 
