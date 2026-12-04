@@ -85,7 +85,25 @@ def _one_named(earlier) -> str | None:
 
 
 def propose(text, earlier=()) -> list[dict] | None:
-    """Cards {to, text} for a clear send, else None. A question still proposes the card. Quoted and negated text does not."""
+    """Cards {to, text} for a clear send, else None. A question still proposes the card. Quoted and negated text does not.
+    #780: a card that only asks one agent to reach another ("Tell Claude Code to call Codex and ask …") is Master
+    Craftsman's own card to that agent, so the owner approves what will really be sent, and to whom."""
+    cards = _propose(text, earlier)
+    if not cards:
+        return cards
+    from .agent_ask import handed_on
+    out, seen = [], set()
+    for card in cards:
+        routed = handed_on(card["text"], card["to"])
+        if routed:
+            card = {"to": routed[0], "text": routed[1].rstrip(".!?") or routed[1], "routed_from": card["to"]}
+        if card["to"] not in seen:
+            seen.add(card["to"])
+            out.append(card)
+    return out
+
+
+def _propose(text, earlier=()) -> list[dict] | None:
     visible = _visible(text)
     if not visible:
         return None

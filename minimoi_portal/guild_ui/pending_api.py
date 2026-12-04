@@ -26,7 +26,8 @@ def platform_sender():
     """
 
     def send(row):
-        from core.pending_actions.hands import guarded, managed_helper
+        from core.pending_actions.hands import guarded
+        from .agent_ask import managed_claude_code
         svc = _asks()
         root = getattr(svc, "root", None) if svc is not None else None
 
@@ -42,7 +43,7 @@ def platform_sender():
                 return first["request_id"]
             return None
 
-        return guarded(row, ask=ask, managed=managed_helper(root))
+        return guarded(row, ask=ask, managed=managed_claude_code(root))         # #780: the Mac's lease or the portal's mirror
 
     return send
 
@@ -73,10 +74,23 @@ def list_pending(cid):
     store = _store()
     if store is None:
         return _json({"items": [], "count": 0, "available": False})
-    from core.pending_actions.hands import present_pending
+    from core.pending_actions.hands import DESKTOP, MANAGED, present_pending, show_held
     svc = _asks()
     root = getattr(svc, "root", None) if svc is not None else None
-    items = present_pending(store.pending(cid), root)
+    rows = store.pending(cid)
+    items = present_pending(rows, root)
+    # #780: in the portal the Mac's lease is not visible, so present_pending names the desktop session; #778's mirror
+    # says when the managed helper holds Claude Code, and the row then says what it cannot do.
+    if any(item.get("receiver") == DESKTOP for item in items):
+        from .agent_ask import managed_claude_code
+        if managed_claude_code(root):
+            texts = {row.get("id"): row.get("text") or "" for row in rows}
+            for item in items:
+                if item.get("receiver") == DESKTOP:
+                    item["receiver"] = MANAGED
+                    held = show_held(texts.get(item.get("id"), ""), MANAGED)
+                    if held:
+                        item["held"] = held
     return _json({"items": items, "count": len(items), "available": True})
 
 

@@ -832,6 +832,26 @@ _BARE_CARD_REPLY = re.compile(r"^(?:(?:ok|okay|no|yes)[,.!]?\s+)?(?P<word>cancel
                               r"(?:,?\s+please)?\s*[.!]?$", re.I)
 
 
+def _send_card_routing(drafts, issued, svc) -> str:
+    """#780: what the owner should know before saying yes: a card Master Craftsman sends to another agent himself, and a
+    card the managed Claude Code could only decline."""
+    from .agent_ask import NAMES, _Once, held_for_hands, managed_claude_code
+    lines = []
+    managed = None
+    for draft, card in zip(drafts, issued):
+        frm = draft.get("routed_from")
+        if frm:
+            lines.append(f"{card['id']} goes to {NAMES.get(card['to'], card['to'])} from Master Craftsman, not through "
+                         f"{NAMES.get(frm, frm)}: agents don't pass requests to each other.")
+        if managed is None:
+            root = getattr(svc, "root", None)
+            managed = _Once(lambda: managed_claude_code(root))
+        held = held_for_hands(card["text"], card["to"], managed)
+        if held:
+            lines.append(f"{card['id']}: {held}")
+    return ("\n" + "\n".join(lines)) if lines else ""
+
+
 def _owner_send_card_command(found):
     """#618: a tell/ask for an agent becomes a send card. yes S-n sends that card's exact text. edit S-n: words
     reissues the card. The model is not asked, so it cannot claim a send that did not happen. CoS has no agent-ask
@@ -901,6 +921,9 @@ def _owner_send_card_command(found):
             if made and made[0].get("ok") is True:
                 store.mark(conv["id"], code, "sent")
                 result = {"reply": svc.words(made), "operation": {"type": "send_card", "state": "sent", "card": code}}
+            elif made and made[0].get("held"):              # #780: the managed helper can't do it; the card keeps waiting
+                result = {"reply": f"{made[0]['error']} Send card {code} stays waiting.",
+                          "operation": {"type": "send_card", "state": "held", "card": code}}
             else:
                 result = {"reply": "The send card was not sent. Nothing was delivered.",
                           "operation": {"type": "send_card", "state": "not_sent", "card": code}}
@@ -924,7 +947,7 @@ def _owner_send_card_command(found):
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
     issued = store.issue(conv["id"], drafts)
-    result = {"reply": render(issued),
+    result = {"reply": render(issued) + _send_card_routing(drafts, issued, svc),
               "operation": {"type": "send_card", "state": "proposed", "cards": [c["id"] for c in issued]}}
     return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
 

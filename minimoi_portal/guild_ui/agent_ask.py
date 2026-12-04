@@ -76,6 +76,80 @@ def _files_mode(line: str):
     return "latest" if m.group(2) else "turn"
 
 
+# ── #780: Master Craftsman routes agent to agent, and holds what the managed helper cannot do ──
+# Owner decision, 4 Dec (Master Craftsman note n-20261204T161430Z-8d4f6c): "Master Craftsman routes requests between agents.
+# Agents do not pass requests to each other."
+_AGENT_WORDS = (("claude-code", r"claude[\s-]+code"), ("codex", r"codex"), ("grok", r"grok"))
+_HAND_ON = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
+    r"(?P<verb>call|ask|tell|message|ping|contact|reach(?:\s+out\s+to)?|loop\s+in|get|have|check\s+with)\s+"
+    r"(?P<agent>claude[\s-]+code|codex|grok)\b[\s,:;\u2013\u2014-]*"
+    r"(?:(?:and|then)\s+)?(?:(?:ask|tell)\s+(?:him|her|them|it)\s+|ask\s+|tell\s+)?(?:to\s+)?",
+    re.IGNORECASE)
+# The owner's own address to the recipient, alone: "Ask Claude Code to …", "Tell Claude Code: …".
+_ADDRESS = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:ask|tell|message|have|get|call|ping)\s+"
+    r"(?P<agent>claude[\s-]+code|codex|grok)\b[\s,:;\u2013\u2014-]*(?:to\s+)?",
+    re.IGNORECASE)
+_QUESTION = re.compile(r"^(?:about|whether|if|what|why|how|when|where|who|which)\b", re.IGNORECASE)
+
+
+def handed_on(action: str, to: str):
+    """(agent, words) when a request to ``to`` only asks it to reach another agent ("Call Codex and ask about the
+    voicemail."): Master Craftsman sends those words to that agent himself. None when the request is for ``to`` itself,
+    or only mentions another agent ("Check what Codex wrote")."""
+    words = action or ""
+    own = _ADDRESS.match(words)
+    if own and _agent_of(own["agent"]) == to:              # the owner's own note: "Ask Claude Code to call Codex …"
+        words = words[own.end():]
+    found = _HAND_ON.match(words)
+    if not found:
+        return None
+    agent = _agent_of(found["agent"])
+    if agent == to:
+        return None
+    rest = words[found.end():].strip()
+    if not rest:
+        return None
+    if _QUESTION.match(rest):
+        return agent, "The owner asks " + rest
+    return agent, rest[0].upper() + rest[1:]
+
+
+def _agent_of(named: str) -> str:
+    return next(key for key, pattern in _AGENT_WORDS if re.fullmatch(pattern, named.lower()))
+
+
+def managed_claude_code(root) -> bool:
+    """True when the managed helper holds Claude Code: its lease seen here (the Mac), or #778's connection mirror in the
+    portal (the lease lives on the Mac, so the portal never sees it: #780's cause). A mirror that can't be read counts as
+    not managed, as before."""
+    from core.pending_actions.hands import managed_helper
+    if managed_helper(root):
+        return True
+    try:
+        from . import supervision
+        if not supervision.enabled(os.environ):
+            return False
+        return "claude-code" in (supervision.store().connection_view().get("agents") or {})
+    except Exception:
+        logging.getLogger("guild_ui.agent_ask").warning("the connection mirror could not be read for #780", exc_info=True)
+        return False
+
+
+def held_for_hands(action: str, to: str, managed) -> str | None:
+    """The owner's words when the managed Claude Code cannot do this request (a browser, a host, a call): it is not sent.
+    ``managed`` is called only for a request that would need hands."""
+    if to != "claude-code":
+        return None
+    from core.pending_actions.hands import needs_hands
+    what = needs_hands(action or "")
+    if not what or not managed():
+        return None
+    return (f"The managed Claude Code can only read files, and this needs {what}. It was not sent; it waits for you or "
+            "the desktop session.")
+
+
 def recipients(who: str) -> list[str]:
     """The agents one routing word names: ``both`` is Claude Code and Codex, ``all`` adds Grok."""
     return list(GROUPS.get(who, [who]))
@@ -529,9 +603,25 @@ class AskService:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
-        for who in to:
-            rid = ar.request_id_for(f"{note_id}:{who}")
+        managed = _Once(lambda: managed_claude_code(self.root))
+        planned = []
+        for who in to:                                      # #780: a hand-on goes to the agent it names, from Master Craftsman
             action = self.scrub(note.get("text", ""))
+            routed = handed_on(action, who)
+            if routed and routed[0] not in to:              # an agent already asked shares the owner's note: not a hand-on
+                planned.append((routed[0], routed[1], who))
+            else:
+                planned.append((who, action, None))
+        seen = set()
+        for who, action, routed_from in planned:
+            if who in seen:
+                continue
+            seen.add(who)
+            held = held_for_hands(action, who, managed)
+            if held:
+                made.append({"request_id": None, "to": who, "ok": False, "held": True, "error": held})
+                continue
+            rid = ar.request_id_for(f"{note_id}:{who}")
             manifest = None
             if files:                                       # #297: the portal copies the owner's files for this agent first; if that fails nothing is asked
                 from .agent_evidence import EvidenceRefused, evidence_lines
@@ -552,6 +642,7 @@ class AskService:
             try:
                 req, created = ar.create_request(self.root, request_id=rid, **{k: v for k, v in expected.items() if k != "action"}, action=action)
                 made.append({"request_id": req["request_id"], "to": who, "created": created, "listening": self.listening(who), "ok": True,
+                             **({"routed_from": routed_from} if routed_from else {}),
                              **({"evidence": [f["name"] for f in manifest["files"]]} if manifest else {}),
                              **({"attached": {"name": req["attachment"]["name"], "bytes": req["attachment"]["bytes"]}} if req.get("attachment") else {})})
                 continue
@@ -649,12 +740,13 @@ class AskService:
                 return f"**Outcome unknown.** {m['error']} Your message is kept and the request may already exist; check this conversation for {NAMES[m['to']]}'s pickup before asking again."
             if not m.get("ok"):
                 return f"**Not sent.** {m['error']} Nothing was delivered."
-            return f"Asked {NAMES[m['to']]}: {state(m)}. Nothing has been delivered yet. I will say here when it picks the request up and when it answers."
+            return (f"{_routed(m)}Asked {NAMES[m['to']]}: {state(m)}. Nothing has been delivered yet. I will say here when it picks the "
+                    "request up and when it answers.")
         if not good and not unsure:
             return "**Not sent.** " + " ".join(f"{NAMES[m['to']]}: {m['error']}" for m in bad) + " Nothing was delivered."
         if not good:
             return "**Outcome unknown for " + _listed([NAMES[m["to"]] for m in unsure]) + ".** " + " ".join(f"{NAMES[m['to']]}: {m['error']}" for m in made) + " Your message is kept; check this conversation before asking again."
-        names = _listed([NAMES[m["to"]] for m in good])
+        names = _routed_all(good) + _listed([NAMES[m["to"]] for m in good])
         lines = "\n".join([f"- {NAMES[m['to']]}: {state(m)}." for m in good] + [f"- {fail(m)}" for m in bad] + [f"- {unknown(m)}" for m in unsure])
         if bad or unsure:                                                         # a mixed outcome: no blanket claim about delivery (a fast listener may already have picked one up)
             tail = "Pickup and the report for " + ("each recorded request" if len(good) > 1 else "the recorded request") + " will appear here."
@@ -839,6 +931,29 @@ _ATTENTION_WORDS = {
     "acknowledged_without_result": "the session acknowledged the request but ended its turn without answering",
     "session_offline_before_result": "the session went offline before it answered",
 }
+
+
+class _Once:
+    """A value worked out at most once, and only if asked for (the connection mirror is a database read)."""
+    def __init__(self, fn):
+        self.fn, self.done, self.value = fn, False, None
+
+    def __call__(self):
+        if not self.done:
+            self.value, self.done = self.fn(), True
+        return self.value
+
+
+def _routed(m) -> str:
+    frm = m.get("routed_from")
+    if not frm:
+        return ""
+    return (f"Master Craftsman sends agent-to-agent requests himself, so this went to {NAMES[m['to']]} directly, not through "
+            f"{NAMES.get(frm, frm)}. ")
+
+
+def _routed_all(good) -> str:
+    return "".join(dict.fromkeys(_routed(m) for m in good if m.get("routed_from")))
 
 
 def attention_words(reason: str) -> str:
