@@ -539,6 +539,10 @@ services:
       # Her voice store (Spec 165 §6.5, D5 (b)): beside cos_reminders, outside data/ and cos/, and never mounted into
       # cos-agent-a, so her runtime cannot read a live session. Operations creates it 0700 before her voice is on.
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos_voice:/app/data/cos-voice
+      # Her items saved for the owner's approval (#770; core/pending_actions/roots.cos_store: COS_VOICE_DIR's parent +
+      # /pending-actions). Without this mount they lived in the container and every recreate lost them (4 Dec 2026).
+      # Beside cos_voice for the same reason: outside data/ and cos/, never mounted into cos-agent-a; in the daily backup.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/cos_pending_actions:/app/data/pending-actions
       # The career mirror for CoS Work, read-only, root-owned 0700 (1.2 data map spec; #502). Never the private/ parent.
       - ${MINIMOI_ROOT:-/opt/minimoi}/private/professional:/minimoi/private/professional:ro
       # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; never mounted into cos-agent-a).

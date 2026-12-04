@@ -77,6 +77,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-scheduler", "/opt/minimoi/data/guild/limits", "/app/runtime/guild/limits"),
     # Chief of Staff's voice records (Spec 165 §6.5): cos-scheduler only, never cos-agent-a; in the daily backup.
     ("cos-scheduler", "/opt/minimoi/cos_voice", "/app/data/cos-voice"),
+    # Her items saved for approval (#770): beside cos_voice, cos-scheduler only; in the daily backup.
+    ("cos-scheduler", "/opt/minimoi/cos_pending_actions", "/app/data/pending-actions"),
     ("cos-scheduler", "/opt/minimoi/private/professional", "/minimoi/private/professional"),
     ("cos-scheduler", "/opt/minimoi/cos_memory.md", "/app/data/cos_memory.md"),
     ("cos-scheduler", "/opt/minimoi/cos_reminders", "/app/data/cos_reminders"),

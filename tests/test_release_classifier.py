@@ -232,6 +232,9 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/rooms/production_connector.py": ("core.jobs.status",),
     # The agents' action-waiting CLI (Mac only) scrubs the words of its fallback Telegram message.
     "scripts/agents/waiting.py": ("utils.credential_scrub", "utils.payment_scrub"),
+    # The Mac's connection manager (#784 Part A, 81f69e16): its 5-minute Telegram backstop sends through core.jobs.alert.
+    # It runs from the Mac's agent-code snapshot under launchd; no release image runs it (GUILD_LOCAL_TOOLS).
+    "scripts/agent_connection.py": ("core.jobs.alert",),
     "core/memory_shelf/render.py": ("utils.credential_scrub", "utils.payment_scrub"),
     "core/memory_shelf/report.py": ("core.jobs",),
     "scripts/jobs/watchdog.py": ("core.jobs",),
@@ -380,7 +383,12 @@ GUILD_ALLOWED_FILES = {"core/limits.py", "scripts/agent_connection.py", "scripts
                        # The supervision sync's relay of MC's front-door requests, served by the portal (27 Oct).
                        "core/supervision/relay.py",
                        # Host bridge (runs from the installed agent-bridge bundle on the Mac host; no production image).
-                       "scripts/mc_host/agent_worker.py", "scripts/mc_host/claude_send_guard.py"}
+                       "scripts/mc_host/agent_worker.py", "scripts/mc_host/claude_send_guard.py",
+                       # Who holds Claude Code's address, for the managed helper's guard (a4309189, in 81f69e16). Both partners
+                       # import the module, but only the portal reaches the ledger: Chief of Staff passes no root
+                       # (domains/cos/pending_routes.ledger_root), so a core/agent_requests change stays portal-only.
+                       # test_chief_of_staff_never_reads_the_guild_ledger pins that.
+                       "core/pending_actions/hands.py"}
 SHARED_LIMIT_CONSUMERS = {"core/realtime_voice/budget.py"}
 LOCAL_GUILD_ALLOWED_PREFIXES = ("tests/", "prototype-lab/projects/project-records-room-poc/tests/",
                                 "services/rooms_connector/", "services/rooms_worker/", "services/agent_installer/")
@@ -436,6 +444,30 @@ def test_guild_guard_detects_new_consumers_even_with_dynamic_or_aliased_imports(
         target.parent.mkdir(parents=True)
         target.write_text(source)
         assert _guild_importers(root) == ["domains/cos/consumer.py"]
+
+
+def test_chief_of_staff_never_reads_the_guild_ledger(monkeypatch):
+    """core/pending_actions/hands.py is a GUILD_ALLOWED_FILES entry only because Chief of Staff passes no ledger root, so her
+    images never run the core.agent_requests import and a ledger change rebuilds the portal alone. If she gains a root,
+    classify_release must rebuild cos-scheduler for core/agent_requests/ too, and this test must change with it."""
+    import sys
+    import types
+    from core.pending_actions import hands
+    from domains.cos import pending_routes
+    assert pending_routes.ledger_root() is None
+    reads = []
+    package, ledger = types.ModuleType("core.agent_requests"), types.ModuleType("core.agent_requests.ledger")
+    ledger.connection_owner = lambda root, agent: reads.append((root, agent))      # hands.py swallows errors, so record instead
+    package.ledger = ledger
+    monkeypatch.setitem(sys.modules, "core.agent_requests", package)
+    monkeypatch.setitem(sys.modules, "core.agent_requests.ledger", ledger)
+    row = {"kind": "send", "addressee": "Claude Code", "text": "check the voice on Dev"}
+    assert pending_routes.platform_hold()(row) is None
+    assert hands.present_pending([], pending_routes.ledger_root()) == []
+    assert reads == []
+    hands.claude_code_name("/a/root")                                               # the portal's path does read it
+    assert reads == [("/a/root", "claude-code")]
+    assert classify(["core/agent_requests/ledger.py"]) == ("domain", ("portal",))
 
 
 def test_guild_runtime_has_no_unclassified_production_consumer():
