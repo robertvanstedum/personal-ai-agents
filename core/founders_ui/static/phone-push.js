@@ -22,7 +22,7 @@ export const WORDS = {
   checking: 'Checking notifications…',
   on: 'Notifications are on for this device.',
   off: 'Notifications are off on this device.',
-  blocked: 'Notifications are blocked for mini-moi. To allow them, open Settings, then Notifications, then mini-moi.',
+  blocked: 'Notifications are blocked for mini-moi in this browser. To allow them, open this site’s settings from the icon beside the address, allow Notifications, then reload the page.',
   install: 'On iPhone, notifications work only in the mini-moi app on your Home Screen. In Safari, tap Share, then Add to Home Screen, and open mini-moi from there.',
   readd: 'This Home Screen icon cannot show notifications. Delete it, then in Safari tap Share, then Add to Home Screen, keep Open as Web App on, and open mini-moi from the new icon.',
   unsupported: 'This browser cannot show notifications from mini-moi.',
@@ -31,6 +31,23 @@ export const WORDS = {
   failed: 'Notifications could not be turned on. Try again.',
   turned_off: 'Notifications are off on this device.',
 };
+// Where the owner turns a block off differs by platform; WORDS.blocked is the desktop browser's.
+export const BLOCKED_WORDS = {
+  ios: 'Notifications are blocked for mini-moi. To allow them, open Settings, then Notifications, then mini-moi.',
+  android: 'Notifications are blocked for mini-moi. To allow them, tap the icon beside the address, then Permissions, and allow Notifications.',
+  mac_app: 'Notifications are blocked for mini-moi. To allow them, open System Settings, then Notifications, then mini-moi.',
+  mac_safari: 'Notifications are blocked for mini-moi. To allow them, open Safari, then Settings, then Websites, then Notifications, and allow this site.',
+  desktop: WORDS.blocked,
+};
+export function blockedWords(env) {
+  const nav = env.navigator || {}, ua = String(nav.userAgent || '');
+  if (isIOS(nav)) return BLOCKED_WORDS.ios;
+  if (/Android/.test(ua)) return BLOCKED_WORDS.android;
+  const safari = /Macintosh/.test(ua) && /Safari\//.test(ua) && !/Chrome|Chromium|CriOS|Edg|Firefox|OPR/.test(ua);
+  if (safari) return standalone(env) ? BLOCKED_WORDS.mac_app : BLOCKED_WORDS.mac_safari;
+  return BLOCKED_WORDS.desktop;
+}
+
 export const TEST_WORDS = {
   sending: 'Sending a test…',
   sent: 'Test sent. It should arrive in a few seconds.',
@@ -190,11 +207,24 @@ export async function turnOff(env, request) {
   }
 }
 
-// The 30 s "this chat is open and visible" report. chatOpen() and conversationId() are the page's own.
-export function startSeenReport({ partner, conversationId, chatOpen, request, env, every = EVERY_MS }) {
-  let last = null;
+// The "this chat is open and visible" report. chatOpen() and conversationId() are the page's own. While the chat stays
+// open and visible, visible:true goes out once every 30 s (the server trusts it for 45 s); when it stops (hidden,
+// closed, another conversation, the page going away), visible:false goes out at once, so a reply that lands then still
+// reaches the phone. tick() may be called as often as the page likes (its own events, a re-render, a page that flips
+// between shown and hidden): the report keeps its own pace. visible:true goes out at most once per 30 s for one
+// conversation and at most once per 5 s across a switch; visible:false only follows a visible:true. A re-show inside
+// those windows waits for the window to end, at most a few seconds in which a notification may still arrive.
+const SWITCH_MS = 5000;
+const REPORTS = new WeakMap();                      // env → partner → the running report: a second start replaces it
+export function startSeenReport({ partner, conversationId, chatOpen, request, env, every = EVERY_MS, clock = () => Date.now() }) {
+  const running = REPORTS.get(env) || {};
+  REPORTS.set(env, running);
+  if (running[partner]) running[partner].stop();
   const doc = env.document;
-  const now = () => {
+  let reported = null;                              // the conversation the server was last told is visible, until told not
+  let lastId = null, lastAt = -Infinity;            // the last visible:true
+  let later = null, stopped = false;
+  const want = () => {
     if (!doc || doc.visibilityState !== 'visible') return null;
     let open = false;
     try { open = Boolean(chatOpen()); } catch (e) { open = false; }
@@ -203,21 +233,35 @@ export function startSeenReport({ partner, conversationId, chatOpen, request, en
     return typeof id === 'string' && SEEN_ID.test(id) ? id : null;
   };
   const send = (id, visible) => request('POST', '/seen', { partner, conversation_id: id, visible }, { keepalive: !visible });
-  function tick() {
-    const id = now();
-    if (last && last !== id) send(last, false);
-    if (id) send(id, true);
-    last = id;
+  const wait = () => { if (later !== null) { env.clearTimeout(later); later = null; } };
+  function settle(beat) {
+    if (stopped) return;
+    wait();
+    const id = want(), t = clock();
+    if (reported && reported !== id) { send(reported, false); reported = null; }
+    if (!id) return;
+    if (reported === id) {
+      if (beat && t - lastAt >= every / 2) { send(id, true); lastAt = t; }
+      return;
+    }
+    const due = lastAt + (id === lastId ? every : SWITCH_MS) - t;
+    if (due > 0) { later = env.setTimeout(() => { later = null; settle(false); }, due); return; }
+    send(id, true);
+    reported = lastId = id; lastAt = t;
   }
   function hide() {
-    if (last) send(last, false);
-    last = null;
+    wait();
+    if (reported) send(reported, false);
+    reported = null;
   }
-  const timer = env.setInterval(tick, every);
-  doc.addEventListener('visibilitychange', () => (doc.visibilityState === 'visible' ? tick() : hide()));
-  if (env.addEventListener) env.addEventListener('pagehide', hide);
+  const tick = () => settle(false);
+  const timer = env.setInterval(() => settle(true), every);
+  doc.addEventListener('visibilitychange', tick);
+  if (env.addEventListener) env.addEventListener('pagehide', () => { if (!stopped) hide(); });
+  const report = { tick, hide, stop() { if (stopped) return; env.clearInterval(timer); hide(); stopped = true; if (running[partner] === report) delete running[partner]; } };
+  running[partner] = report;
   tick();
-  return { tick, hide, stop() { env.clearInterval(timer); hide(); } };
+  return report;
 }
 
 // The ⋯ menu control: [data-push-control] holds [data-push-state], [data-push-on], [data-push-test], [data-push-off].
@@ -233,7 +277,7 @@ export function initControl({ root, env, request }) {
     state = next;
     root.hidden = false;
     root.dataset.push = state;                          // data-push, not data-push-state: that names the words
-    say(text, WORDS[state] || WORDS.failed);
+    say(text, state === 'blocked' ? blockedWords(env) : WORDS[state] || WORDS.failed);
     on.hidden = !['off', 'unconfirmed', 'failed', 'turned_off'].includes(state);
     on.textContent = state === 'unconfirmed' || state === 'failed' ? 'Try again' : 'Turn on notifications';
     test.hidden = state !== 'on';

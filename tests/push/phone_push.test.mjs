@@ -29,7 +29,7 @@ function el() {
 // A browser: permission, a service worker with a push manager, the portal's answers, a clock of intervals.
 function browser({ permission = 'granted', ios = false, installed = false, existing = null, answers = {}, push: on = true,
   ask = 'granted', serverKnows = true, keyBytes = null } = {}) {
-  const calls = [], intervals = [], docListeners = {}, winListeners = {};
+  const calls = [], intervals = [], timeouts = [], docListeners = {}, winListeners = {};
   let sub = existing;
   const makeSub = (key) => ({ endpoint: ENDPOINT, options: { applicationServerKey: key.buffer },
     toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: 'p', auth: 'a' } }),
@@ -55,6 +55,8 @@ function browser({ permission = 'granted', ios = false, installed = false, exist
     crypto: webcrypto,
     setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
     clearInterval: () => {},
+    setTimeout: (fn, ms) => { timeouts.push({ fn, ms }); return timeouts.length; },
+    clearTimeout: (n) => { if (timeouts[n - 1]) timeouts[n - 1].fn = null; },
     addEventListener(kind, fn) { (winListeners[kind] ??= []).push(fn); },
     fetch: async (url, opts) => {
       const body = opts.body ? JSON.parse(opts.body) : null;
@@ -71,7 +73,7 @@ function browser({ permission = 'granted', ios = false, installed = false, exist
     },
   };
   if (ios && !installed) { delete env.PushManager; delete env.Notification; }       // Safari in a tab has no push
-  return { env, calls, intervals, docListeners, winListeners, sub: () => sub };
+  return { env, calls, intervals, timeouts, docListeners, winListeners, sub: () => sub };
 }
 const request = (b) => push.requester(b.env, () => 'csrf-synthetic');
 const posts = (b, path) => b.calls.filter((c) => c.url === '/push/v1' + path);
@@ -154,37 +156,116 @@ await check('the server not knowing the device, or not set up, is said plainly',
 });
 
 // ---- the visible report ------------------------------------------------------------------------------------------
-await check('every 30 s while the chat is open and visible; visible:false when hidden', async () => {
-  const b = browser();
+// A page's own clock: intervals and timeouts run when their time comes, as a browser would.
+function timed(b) {
+  let now = 0;
+  const due = [];                                     // { at, fn, every?, id }
+  let ids = 0;
+  b.env.setInterval = (fn, ms) => { due.push({ at: now + ms, fn, every: ms, id: ++ids }); return ids; };
+  b.env.clearInterval = (id) => { const i = due.findIndex((d) => d.id === id); if (i >= 0) due.splice(i, 1); };
+  b.env.setTimeout = (fn, ms) => { due.push({ at: now + ms, fn, id: ++ids }); return ids; };
+  b.env.clearTimeout = b.env.clearInterval;
+  return {
+    clock: () => now,
+    run(ms) {
+      const end = now + ms;
+      for (;;) {
+        due.sort((x, y) => x.at - y.at);
+        const next = due[0];
+        if (!next || next.at > end) break;
+        now = next.at;
+        if (next.every) next.at += next.every; else due.shift();
+        next.fn();
+      }
+      now = end;
+    },
+  };
+}
+const show = (b, state) => { b.env.document.visibilityState = state; for (const fn of b.docListeners.visibilitychange) fn(); };
+const seenBodies = (b) => posts(b, '/seen').map((c) => [c.body.conversation_id, c.body.visible]);
+
+await check('every 30 s while the chat is open and visible; visible:false at once when it stops', async () => {
+  const b = browser(), t = timed(b);
   let open = true, cid = 'c-0123456789ab';
-  const seen = push.startSeenReport({ partner: 'master_craftsman', conversationId: () => cid, chatOpen: () => open, request: request(b), env: b.env });
-  assert.equal(b.intervals[0].ms, 30000);
+  const seen = push.startSeenReport({ partner: 'master_craftsman', conversationId: () => cid, chatOpen: () => open,
+    request: request(b), env: b.env, clock: t.clock });
   let s = posts(b, '/seen');
   assert.deepEqual(s.map((c) => c.body), [{ partner: 'master_craftsman', conversation_id: 'c-0123456789ab', visible: true }]);
   assert.equal(s[0].headers['X-CSRF-Token'], 'csrf-synthetic');
-  b.intervals[0].fn();
+  t.run(30000);
   assert.equal(posts(b, '/seen').length, 2);
-  b.env.document.visibilityState = 'hidden';
-  b.docListeners.visibilitychange[0]();
+  show(b, 'hidden');
   s = posts(b, '/seen');
   assert.deepEqual(s.at(-1).body, { partner: 'master_craftsman', conversation_id: 'c-0123456789ab', visible: false });
   assert.equal(s.at(-1).keepalive, true);                                           // still sent while the page goes away
-  b.intervals[0].fn();
+  t.run(30000);
   assert.equal(posts(b, '/seen').length, 3);                                        // nothing while hidden
-  b.env.document.visibilityState = 'visible';
-  b.docListeners.visibilitychange[0]();
-  assert.equal(posts(b, '/seen').at(-1).body.visible, true);
+  show(b, 'visible');
+  assert.equal(posts(b, '/seen').at(-1).body.visible, true);                        // 30 s since the last: at once
+  t.run(10000);
   cid = 'c-ffffffffffff'; seen.tick();
-  const last2 = posts(b, '/seen').slice(-2).map((c) => [c.body.conversation_id, c.body.visible]);
-  assert.deepEqual(last2, [['c-0123456789ab', false], ['c-ffffffffffff', true]]);
+  assert.deepEqual(seenBodies(b).slice(-2), [['c-0123456789ab', false], ['c-ffffffffffff', true]]);
   open = false; seen.tick();
   assert.deepEqual(posts(b, '/seen').at(-1).body, { partner: 'master_craftsman', conversation_id: 'c-ffffffffffff', visible: false });
-  const n = posts(b, '/seen').length; seen.tick();
+  const n = posts(b, '/seen').length; seen.tick(); t.run(60000);
   assert.equal(posts(b, '/seen').length, n);                                        // closed chat: no report
   open = true; seen.tick(); b.winListeners.pagehide[0]();
-  assert.equal(posts(b, '/seen').at(-1).body.visible, false);
-  cid = null; open = true; const m = posts(b, '/seen').length; seen.tick();
+  assert.deepEqual(seenBodies(b).slice(-2), [['c-ffffffffffff', true], ['c-ffffffffffff', false]]);
+  cid = null; const m = posts(b, '/seen').length; seen.tick(); t.run(60000);
   assert.equal(posts(b, '/seen').length, m);                                        // no conversation yet: nothing
+});
+
+await check('the report keeps its pace whatever calls it (staging: 30 a minute from one tab)', async () => {
+  // A page's own events: Chief of Staff ticks on load, on each selection (twice) and on each tab press.
+  let b = browser(), t = timed(b);
+  let seen = push.startSeenReport({ partner: 'chief_of_staff', conversationId: () => 'cosc-0123456789ab', chatOpen: () => true,
+    request: request(b), env: b.env, clock: t.clock });
+  seen.tick(); seen.tick(); seen.tick();
+  assert.equal(posts(b, '/seen').length, 1);                                        // one report at load, not four
+  for (let i = 0; i < 300 * 10; i += 1) { t.run(100); seen.tick(); }               // 5 minutes of ticks every 100 ms
+  assert.equal(posts(b, '/seen').length, 11);                                       // once every 30 s, no more
+
+  // A page that flips between shown and hidden every second for 10 minutes: at most one visible:true per 30 s, each
+  // followed by at most one visible:false.
+  b = browser(); t = timed(b);
+  push.startSeenReport({ partner: 'master_craftsman', conversationId: () => 'c-0123456789ab', chatOpen: () => true,
+    request: request(b), env: b.env, clock: t.clock });
+  const times = [];
+  const realFetch = b.env.fetch;
+  b.env.fetch = (url, opts) => { if (url.endsWith('/seen')) times.push(t.clock()); return realFetch(url, opts); };
+  for (let i = 0; i < 600; i += 1) { t.run(1000); show(b, i % 2 ? 'visible' : 'hidden'); }
+  for (let start = 0; start <= 540000; start += 1000) {
+    const inMinute = times.filter((x) => x >= start && x < start + 60000).length;
+    assert.ok(inMinute <= 4, `${inMinute} reports in the minute from ${start / 1000} s`);
+  }
+  const bodies = seenBodies(b);
+  for (let i = 1; i < bodies.length; i += 1) assert.notDeepEqual(bodies[i], bodies[i - 1]);   // never two alike in a row
+  assert.equal(bodies[0][1], true);
+
+  // A page that starts the report again (a re-render) replaces the running one instead of adding another.
+  b = browser(); t = timed(b);
+  for (let i = 0; i < 5; i += 1) {
+    push.startSeenReport({ partner: 'master_craftsman', conversationId: () => 'c-0123456789ab', chatOpen: () => true,
+      request: request(b), env: b.env, clock: t.clock });
+  }
+  const before = posts(b, '/seen').length;
+  t.run(120000);
+  assert.equal(posts(b, '/seen').length - before, 4);                               // 2 a minute, from one report
+});
+
+await check('switching conversations reports at once, but rapid switches are paced', async () => {
+  const b = browser(), t = timed(b);
+  let cid = 'c-000000000001';
+  const seen = push.startSeenReport({ partner: 'master_craftsman', conversationId: () => cid, chatOpen: () => true,
+    request: request(b), env: b.env, clock: t.clock });
+  t.run(6000);
+  cid = 'c-000000000002'; seen.tick();
+  assert.deepEqual(seenBodies(b), [['c-000000000001', true], ['c-000000000001', false], ['c-000000000002', true]]);
+  cid = 'c-000000000003'; seen.tick(); t.run(1000);
+  cid = 'c-000000000004'; seen.tick();
+  assert.deepEqual(seenBodies(b).slice(3), [['c-000000000002', false]]);           // the server knows 2 is gone at once
+  t.run(5000);
+  assert.deepEqual(seenBodies(b).slice(4), [['c-000000000004', true]]);            // the one the owner stayed on
 });
 
 // ---- the ⋯ control -----------------------------------------------------------------------------------------------
@@ -262,6 +343,23 @@ await check('nothing runs while the portal has push off; an embedded page only r
   const cos = browser();
   push.initPhonePush({ partner: 'cos', root: null, csrfToken: () => 't', conversationId: () => 'cosc-0123456789abcdef01234567', chatOpen: () => true, env: cos.env });
   assert.equal(posts(cos, '/seen')[0].body.partner, 'chief_of_staff');
+});
+
+await check('the blocked words say where to allow notifications on this platform', async () => {
+  const words = (ua, opts = {}) => { const b = browser({ permission: 'denied', ...opts }); if (ua) b.env.navigator.userAgent = ua; return push.blockedWords(b.env); };
+  assert.match(words(null, { ios: true, installed: true }), /open Settings, then Notifications, then mini-moi/);
+  assert.match(words('Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36'), /Permissions/);
+  const chromeMac = words('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36');
+  assert.match(chromeMac, /icon beside the address/);
+  assert.doesNotMatch(chromeMac, /open Settings, then Notifications/);                 // staging: iPhone words on a desktop
+  const safari = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15';
+  assert.match(words(safari), /Safari, then Settings, then Websites/);
+  assert.match(words(safari, { installed: true }), /System Settings, then Notifications, then mini-moi/);
+  assert.match(words('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'), /icon beside the address/);
+  const b = browser({ permission: 'denied' }), { root, parts, c } = control(b);
+  await c.refresh();
+  assert.equal(root.dataset.push, 'blocked');
+  assert.match(parts['[data-push-state]'].textContent, /icon beside the address/);       // the fake is desktop Chrome
 });
 
 // ---- the service worker ------------------------------------------------------------------------------------------
