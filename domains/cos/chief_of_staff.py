@@ -1039,6 +1039,13 @@ def _mc_send():
     return from_environ(os.environ, bindings=_bindings, history=_history)
 
 
+def _telegram_send():
+    """cos_send_telegram (#789): one Telegram to the owner on his request, through her own bot. Needs the binding store
+    (its delivery record keeps one send per message). Staging writes a test file unless the host chooses the phone."""
+    from domains.cos.telegram_send import from_environ
+    return from_environ(os.environ, bindings=_bindings, history=_history)
+
+
 def _board_tool():
     """F2 M2: cos_board, bound. The Board key (COS_BOARD_PROFILE_FILE, owner-only JSON) lives in cos-scheduler, never
     in the agent; COS_BOARD_URL is the fixed internal Board address. Otherwise None, and the listener refuses
@@ -1071,7 +1078,8 @@ def _start_tool_listener():
     from werkzeug.serving import make_server
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
                          _tools_app(bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
-                                    task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send()),
+                                    task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
+                                    telegram_send=_telegram_send()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

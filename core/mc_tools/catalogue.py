@@ -28,7 +28,7 @@ class ArgumentsRefused(ActionContractError):
 # nowhere else (#395: every issue MC proposed in prod was refused for its line breaks). CRLF and surrounding
 # whitespace are preserved in these text fields; identifiers remain trimmed. Mirrored in the minimoi-tools plugin.
 MULTILINE = frozenset({("minimoi_repository_save", "content"),("minimoi_planning_write", "content"),("minimoi_work_save", "content"),("minimoi_issue_create", "body"), ("minimoi_issue_update", "body"),
-                       ("minimoi_issue_comment", "summary")})
+                       ("minimoi_issue_comment", "summary"), ("minimoi_owner_telegram", "text")})
 
 
 def _text_ok(value: str, multiline: bool = False) -> bool:
