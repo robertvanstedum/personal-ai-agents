@@ -398,6 +398,36 @@ def attached_item(words, earlier, note_request_id, hint):
     return None
 
 
+# #756: "Send a handoff to Claude Code" after pasting the hand-off (a long paste becomes pasted-text-<time>.txt in the chat) carries that text.
+# Only his words choose it: they must speak of a hand-off, a paste or an attachment, and only a pasted text kept in this conversation within
+# the last hour is taken, the newest one. Nothing else is guessed: no such words, or no such paste, and the request is his words alone.
+HANDOFF_WORDS = re.compile(r"\b(?:hand[- ]?offs?|handovers?|pasted|paste|attached|attachment)\b", re.I)
+HANDOFF_WINDOW_S = 3600
+_PASTED = re.compile(r"^pasted-text-[0-9TZ]{8,20}\.txt$")
+HANDOFF_TRUNCATED = ("Not sent. The pasted text was too long to keep whole, so it cannot go with the request. Nothing was put to any agent. "
+                     "Split it, or send it as a file.")
+
+
+def pick_handoff(owner_text, documents, now: float | None = None) -> dict | None:
+    """The pasted text his send means, as the conversation's document row, or None. ``documents`` are the conversation's rows (id, name, added_at, ...)."""
+    if not isinstance(owner_text, str) or not HANDOFF_WORDS.search(owner_text):
+        return None
+    import time as _time
+    from datetime import datetime
+    now = _time.time() if now is None else now
+    best = None
+    for d in documents or []:
+        if not isinstance(d, dict) or not _PASTED.fullmatch(str(d.get("name") or "")):
+            continue
+        try:
+            at = datetime.fromisoformat(str(d.get("added_at")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if 0 <= now - at <= HANDOFF_WINDOW_S and (best is None or at > best[0]):
+            best = (at, d)
+    return None if best is None else best[1]
+
+
 def is_bare_answer(text) -> bool:
     """His whole message is nothing but an agent's name (or two), as an answer to "which one?"."""
     return isinstance(text, str) and _OWNER_BARE.fullmatch(text) is not None
@@ -495,7 +525,7 @@ class AskService:
         st = self.manager_status(to)
         return not (st and (st.get("error") or st.get("state") not in ("idle", "busy")))          # a blocked, offline or mismatched manager is not a listener, whatever the marker says
 
-    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None) -> list[dict]:
+    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None) -> list[dict]:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
@@ -517,11 +547,13 @@ class AskService:
                     made.append({"request_id": None, "to": who, "ok": False, "error": "The files could not be copied just now, so nothing was put to the agent."})
                     continue
                 action = action + "\n\n" + evidence_lines(manifest)
-            expected = dict(frm="mc", to=who, action=action, conversation_id=conv.get("id"), origin="owner_message_via_mc")
+            expected = dict(frm="mc", to=who, action=action, conversation_id=conv.get("id"), origin="owner_message_via_mc",
+                            **({"attachment": attachment} if attachment is not None else {}))     # #756: the pasted hand-off rides beside the request
             try:
                 req, created = ar.create_request(self.root, request_id=rid, **{k: v for k, v in expected.items() if k != "action"}, action=action)
                 made.append({"request_id": req["request_id"], "to": who, "created": created, "listening": self.listening(who), "ok": True,
-                             **({"evidence": [f["name"] for f in manifest["files"]]} if manifest else {})})
+                             **({"evidence": [f["name"] for f in manifest["files"]]} if manifest else {}),
+                             **({"attached": {"name": req["attachment"]["name"], "bytes": req["attachment"]["bytes"]}} if req.get("attachment") else {})})
                 continue
             except ar.Refused as exc:
                 failure, message = exc, exc.message
@@ -596,6 +628,9 @@ class AskService:
             name = NAMES[m["to"]]
             ev = m.get("evidence")
             copied = f"{len(ev)} file{'s' if len(ev) != 1 else ''} copied and verified (staged; {name} has not opened {'them' if len(ev) != 1 else 'it'} yet); " if ev else ""
+            att = m.get("attached")
+            if att:
+                copied += f"your pasted text {att['name']} ({max(1, -(-att['bytes'] // 1024))} KB) went with it; "
             return copied + ("a listener is running, so it should see this soon" if m["listening"]
                     else f"no listener was seen just now; the request is kept and {name} will see it when its session next checks")
         good = [m for m in made if m.get("ok") is True]
