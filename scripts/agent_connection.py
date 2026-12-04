@@ -62,6 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--request-timeout", type=float, default=30.0)
     p.add_argument("--adopt-identity", action="store_true")
     p.add_argument("--census-dir", help="the host runtime's census folder (absolute; spec v0.5 §6.6): each start writes the session's root row there")
+    p.add_argument("--no-telegram-backstop", action="store_true", help="#784: do not send a failure Master Craftsman has not acknowledged within "
+                   "5 minutes to Telegram (it is still recorded in connection/<agent>/alerts.jsonl)")
     p.add_argument("--print-argv", action="store_true")
     p.add_argument("--interval", type=float, default=1.0)
     sub = p.add_subparsers(dest="cmd")
@@ -186,10 +188,13 @@ def main(argv=None) -> int:
             session_id = provider.thread_id
         else:
             session_id = a.session_id if a.provider == "claude-stream" else provider.thread_id
-        # Failures are recorded in connection/<agent>/alerts.jsonl only. Master Craftsman reads them first and tells the owner (owner, 4 Dec 2026:
-        # MC is in the loop first; the connection manager never messages the owner directly). No alert channel is wired here.
+        # Failures are recorded in connection/<agent>/alerts.jsonl. Master Craftsman reads them first and tells the owner; one it has not acknowledged
+        # within 5 minutes goes to Telegram, the backstop (owner, 4 Dec 2026). --no-telegram-backstop turns the backstop off.
+        alert = None
+        if not a.no_telegram_backstop:
+            from core.jobs.alert import send as alert                          # never raises; answers "sent" or "not_sent"
         manager = ConnectionManager(root, a.agent, provider, session_id=session_id, adopt_identity=a.adopt_identity, limits=getattr(a, "limits_obj", None),
-                                    census_dir=a.census_dir)
+                                    census_dir=a.census_dir, alert=alert)
 
         def start_or_resume():
             """(Re)start the child. A Claude session exists on disk only after its FIRST TURN, so until then a restart creates it again with the same id; after that every start

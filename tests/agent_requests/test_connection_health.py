@@ -109,14 +109,19 @@ def test_a_healthy_idle_connection_is_ok_and_says_nothing(root):
     assert a.sent == [] and alerts(root) == [] and armed(root)
 
 
-def test_a_lost_sign_in_seen_on_a_turn_is_failing_never_idle_and_is_announced_once_then_recovers(root):
-    """4 Dec 2026: the session's sign-in expired; every turn failed with "Failed to authenticate", and status.json said idle. Now it says failing."""
+def ack(root, rec):
+    C.acknowledge_alert(root, "claude-code", rec["alert_id"], by="mc")
+
+
+def test_a_lost_sign_in_seen_on_a_turn_is_failing_never_idle_and_goes_to_telegram_only_after_mc_had_five_minutes(root):
+    """4 Dec 2026: the session's sign-in expired; every turn failed with "Failed to authenticate", and status.json said idle. Now it says failing,
+    Master Craftsman is told first, and Telegram is the backstop after 5 minutes."""
     p, a, clock = Fake(), Alerts(), Clock()
     m = mgr(root, p, clock, alert=a)
     rid = ask(root, "one")
     m.step()                                                                            # delivered
     p.finish(ok=False, reason="signed_out:sign_in_expired")
-    for _ in range(5):                                                                  # many passes, one alert
+    for _ in range(5):                                                                  # many passes, one record
         clock.advance(1)
         out = m.step()
     st = status(root)
@@ -124,10 +129,18 @@ def test_a_lost_sign_in_seen_on_a_turn_is_failing_never_idle_and_is_announced_on
     assert st["state"] == "failing" and st["probe_state"] == "idle"
     assert st["health"]["reason"] == "signed_out:sign_in_expired" and st["health"]["failed_turns"] == 1 and st["health"]["since"]
     assert not armed(root)                                                              # a failing connection never advertises a listener
-    assert len(a.sent) == 1 and "Claude Code connection is failing (signed_out:sign_in_expired)" in a.sent[0]
-    assert [r["status"] for r in alerts(root)] == ["failing"] and alerts(root)[0]["sent"] == "sent"
+    recs = alerts(root)
+    assert [(r["status"], r["sent"]) for r in recs] == [("failing", "awaiting_mc")] and a.sent == []     # Master Craftsman first: nothing on Telegram yet
+    assert "Claude Code connection is failing (signed_out:sign_in_expired)" in recs[0]["text"]
     ev = [e for e in ar.load(root, rid)["events"] if e.get("kind") == "delivery"]
     assert any(e.get("state") == "needs_attention" for e in ev)                        # the request it failed is flagged on the ledger, as before
+    clock.advance(C.MC_GRACE_S)                                                         # five minutes, and Master Craftsman did not acknowledge it
+    m.step()
+    assert len(a.sent) == 1 and "has not acknowledged it after 5 min" in a.sent[0]
+    assert [(r["status"], r["sent"]) for r in alerts(root)][-1] == ("telegram", "sent") and alerts(root)[-1]["alert_id"] == recs[0]["alert_id"]
+    clock.advance(C.MC_GRACE_S)
+    m.step()
+    assert len(a.sent) == 1                                                             # once
     # The next notice clears the probe's attention, but not the failure: only a turn that works does.
     ask(root, "two")
     clock.advance(1)
@@ -138,8 +151,47 @@ def test_a_lost_sign_in_seen_on_a_turn_is_failing_never_idle_and_is_announced_on
     out = m.step()
     st = status(root)
     assert out["health"] == "ok" and st["state"] == "idle" and "failed_turns" not in st["health"] and armed(root)
-    assert len(a.sent) == 2 and "recovered" in a.sent[1]
-    assert [r["status"] for r in alerts(root)] == ["failing", "recovered"]
+    assert len(a.sent) == 2 and "recovered" in a.sent[1]                               # the failure went to Telegram, so the recovery does too
+    assert [r["status"] for r in alerts(root)] == ["failing", "telegram", "recovered"]
+
+
+def test_a_failure_master_craftsman_acknowledges_never_goes_to_telegram(root):
+    p, a, clock = Fake(), Alerts(), Clock()
+    p.signin = (False, "not_signed_in")
+    m = mgr(root, p, clock, alert=a)
+    m.step()
+    ack(root, alerts(root)[0])                                                          # Master Craftsman took it and tells the owner itself
+    clock.advance(C.MC_GRACE_S + 1)
+    m.step()
+    p.signin = (True, "")
+    clock.advance(C.SIGNIN_RECHECK_S)
+    m.step()
+    assert a.sent == [] and [(r["status"], r["sent"]) for r in alerts(root)] == [("failing", "awaiting_mc"), ("recovered", "mc_only")]
+
+
+def test_a_failure_that_recovers_inside_the_five_minutes_never_goes_to_telegram(root):
+    p, a, clock = Fake(), Alerts(), Clock()
+    m = mgr(root, p, clock, alert=a)
+    ask(root)
+    m.step()
+    p.finish(ok=False, reason="turn_failed:error")
+    clock.advance(1)
+    m.step()
+    ask(root, "b")
+    m.step()
+    p.finish(ok=True)
+    clock.advance(1)
+    m.step()
+    clock.advance(C.MC_GRACE_S + 1)
+    m.step()
+    assert a.sent == [] and [r["status"] for r in alerts(root)] == ["failing", "recovered"]
+
+
+def test_acknowledge_alert_refuses_what_is_not_an_alert_id(root):
+    with pytest.raises(ValueError):
+        C.acknowledge_alert(root, "claude-code", "../../x", by="mc")
+    with pytest.raises(ValueError):
+        C.acknowledge_alert(root, "grok", "0123456789ab", by="mc")
 
 
 def test_failed_turns_are_counted_in_a_row(root):
@@ -153,7 +205,7 @@ def test_failed_turns_are_counted_in_a_row(root):
         m.step()
     st = status(root)
     assert st["health"]["failed_turns"] == 3 and st["health"]["reason"] == "turn_failed:error_during_execution (3 turns in a row)"
-    assert [r["status"] for r in alerts(root)] == ["failing"] and alerts(root)[0]["sent"] == "no_channel"   # recorded even with no channel; never re-announced
+    assert [(r["status"], r["sent"]) for r in alerts(root)] == [("failing", "mc_only")]   # recorded for Master Craftsman with no backstop channel; never re-announced
 
 
 def test_a_missing_sign_in_holds_new_work_until_the_check_passes_again(root):
@@ -165,7 +217,7 @@ def test_a_missing_sign_in_holds_new_work_until_the_check_passes_again(root):
     st = status(root)
     assert p.delivered == [] and out["held"] == {rid: "signed_out"}                     # nothing is handed to a session that cannot sign in; the request waits
     assert st["state"] == "failing" and st["health"]["reason"] == "signed_out:not_signed_in" and not armed(root)
-    assert len(a.sent) == 1
+    assert [r["status"] for r in alerts(root)] == ["failing"]
     clock.advance(C.SIGNIN_RECHECK_S - 1)
     m.step()
     assert p.checks == 1                                                                # not re-checked every pass
@@ -175,7 +227,7 @@ def test_a_missing_sign_in_holds_new_work_until_the_check_passes_again(root):
     assert p.checks == 2 and p.delivered == [rid] and out["delivered"]["status"] == "accepted"
     clock.advance(1)
     m.step()
-    assert status(root)["state"] == "busy" and "recovered" in a.sent[-1]
+    assert status(root)["state"] == "busy" and alerts(root)[-1]["status"] == "recovered"
 
 
 def test_a_sign_in_check_that_cannot_run_invents_nothing(root):
@@ -200,7 +252,7 @@ def test_the_sign_in_is_rechecked_on_the_schedule(root):
     assert p.checks == 2 and status(root)["state"] == "failing"
 
 
-def test_a_flapping_failure_is_recorded_each_time_but_not_sent_again_within_the_quiet_window(root):
+def test_a_flapping_failure_is_recorded_each_time_but_not_backstopped_again_within_the_quiet_window(root):
     p, a, clock = Fake(), Alerts(), Clock()
     m = mgr(root, p, clock, alert=a)
     for i in range(2):
@@ -209,36 +261,46 @@ def test_a_flapping_failure_is_recorded_each_time_but_not_sent_again_within_the_
         p.finish(ok=False, reason="turn_failed:error")
         clock.advance(1)
         m.step()
+        clock.advance(C.MC_GRACE_S)                                                     # unacknowledged for five minutes
+        m.step()
         ask(root, f"g{i}")
         m.step()
         p.finish(ok=True)
         clock.advance(1)
         m.step()
-    assert [(r["status"], r["sent"]) for r in alerts(root)] == [("failing", "sent"), ("recovered", "sent"), ("failing", "repeat_not_sent"), ("recovered", "sent")]
-    assert len(a.sent) == 3
-    clock.advance(C.REALERT_S + 1)                                                      # after the quiet window the same failure is sent again
+    assert [(r["status"], r["sent"]) for r in alerts(root)] == [("failing", "awaiting_mc"), ("telegram", "sent"), ("recovered", "sent"),
+                                                                ("failing", "repeat_not_sent"), ("recovered", "mc_only")]
+    assert len(a.sent) == 2
+    clock.advance(C.REALERT_S + 1)                                                      # after the quiet window the same failure is backstopped again
     ask(root, "late")
     m.step()
     p.finish(ok=False, reason="turn_failed:error")
     clock.advance(1)
     m.step()
-    assert alerts(root)[-1]["sent"] == "sent" and len(a.sent) == 4
+    clock.advance(C.MC_GRACE_S)
+    m.step()
+    assert alerts(root)[-1]["status"] == "telegram" and len(a.sent) == 3
 
 
-def test_a_restarted_manager_does_not_announce_the_same_failure_again_and_announces_the_recovery(root):
+def test_a_restarted_manager_keeps_the_five_minute_clock_and_does_not_announce_the_same_failure_again(root):
     p, a, clock = Fake(), Alerts(), Clock()
     p.signin = (False, "not_signed_in")
     m = mgr(root, p, clock, alert=a)
     m.step()
     m.close()
+    clock.advance(C.MC_GRACE_S - 10)
     m2 = mgr(root, p, clock, alert=a)
     m2.step()
-    assert len(a.sent) == 1                                                             # same failure, already announced
+    assert a.sent == [] and [r["status"] for r in alerts(root)] == ["failing"]          # same failure: not recorded twice, and its clock did not restart
+    clock.advance(11)
+    m2.step()
+    assert len(a.sent) == 1
     p.signin = (True, "")
     m2.close()
+    clock.advance(C.SIGNIN_CHECK_S)
     m3 = mgr(root, p, clock, alert=a)
     m3.step()
-    assert len(a.sent) == 2 and "recovered" in a.sent[1]
+    assert len(a.sent) == 2 and "recovered" in a.sent[1]                                # it went to Telegram before the restart, so the recovery does too
 
 
 def test_an_alert_channel_that_fails_never_stops_the_manager(root):
@@ -248,8 +310,10 @@ def test_an_alert_channel_that_fails_never_stops_the_manager(root):
     def broken(text):
         raise OSError("no network")
     m = mgr(root, p, clock, alert=broken)
+    m.step()
+    clock.advance(C.MC_GRACE_S)
     out = m.step()
-    assert out["error"] == "" and alerts(root)[0]["sent"] == "not_sent"
+    assert out["error"] == "" and alerts(root)[-1]["sent"] == "not_sent"
 
 
 class Dying(Fake):
@@ -272,7 +336,7 @@ def _loop(m, p, clock, passes):
 
     def on_pass(out):
         n[0] += 1
-        clock.advance(1)
+        clock.advance(20)                                                               # twenty seconds a pass: thirty passes run past the five minutes
         if n[0] >= passes:
             stop.set()
     run_forever(m, stop, interval=0, sleep=lambda s: None, on_pass=on_pass, restart=p.start)
@@ -285,7 +349,7 @@ def test_a_wrong_pin_refusing_every_restart_is_failing_with_its_reason_and_annou
     st = status(root)
     assert p.starts >= 3 and st["state"] == "failing" and st["probe_state"] == "offline"
     assert st["health"]["reason"].startswith("restart_failing:") and "binary_unpinned" in st["health"]["reason"]
-    assert len(a.sent) == 1 and "binary_unpinned" in a.sent[0]
+    assert len(a.sent) == 1 and "binary_unpinned" in a.sent[0]                          # after Master Craftsman's five minutes, once
 
 
 def test_a_killed_process_that_comes_back_is_not_failing(root):
@@ -305,7 +369,7 @@ def test_a_killed_process_that_keeps_dying_is_failing(root):
 
     def on_pass(out):
         n[0] += 1
-        clock.advance(1)
+        clock.advance(20)
         if n[0] >= 30:
             stop.set()
     run_forever(m, stop, interval=0, sleep=lambda s: None, on_pass=on_pass, restart=start_and_die)
@@ -315,14 +379,17 @@ def test_a_killed_process_that_keeps_dying_is_failing(root):
 
 
 def test_a_blocked_manager_is_failing_and_announced(root):
-    p, a = Fake(), Alerts()
-    m = mgr(root, p, alert=a)
+    p, a, clock = Fake(), Alerts(), Clock()
+    m = mgr(root, p, clock, alert=a)
     with open(os.path.join(root, "connection", "claude-code", "attempts.jsonl"), "w") as fh:
         fh.write("not json\n{}\n")
     out = m.step()
     st = status(root)
     assert out["health"] == "failing" and st["state"] == "failing" and st["health"]["reason"].startswith("blocked:")
-    assert len(a.sent) == 1
+    assert [r["status"] for r in alerts(root)] == ["failing"] and a.sent == []
+    clock.advance(C.MC_GRACE_S)
+    m.step()
+    assert len(a.sent) == 1                                                             # the backstop runs even while the manager is blocked
 
 
 # ── the providers: a lost sign-in named from the session's own events; the sign-in check ──
