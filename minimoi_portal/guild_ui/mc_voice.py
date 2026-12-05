@@ -20,7 +20,9 @@ import re
 from flask import Response, jsonify, request, send_from_directory, stream_with_context
 
 from core.realtime_voice import budget
+from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.duration_guard import DurationGuard
+from core.realtime_voice.quiet import quiet_check
 # MC's reply as plain speech, cut at SPEECH_MAX_CHARS with a spoken pointer to the chat: the direct path's too (Spec 165 §4.2).
 from core.realtime_voice.direct_host import SPEECH_MAX_CHARS, speakable as _speakable  # noqa: F401
 
@@ -96,6 +98,7 @@ def capabilities():
     # voice_path is chained unless the host env names direct or realtime. The page uses it to choose the walk.
     return jsonify({"ok": True, "mode": mode, "default_provider": default.provider, "providers": [p.public_dict() for p in listed], "budget": budget.public_status(), "managed_realtime": cfg().get("mc_managed_realtime"),
                     "voice_path": voice_path(os.environ),
+                    "quiet_check": quiet_check(os.environ),          # #799: the walk asks after a long quiet, then ends
                     "direct_voice": direct, **({"direct_records": records} if records and not direct else {})})
 
 
@@ -369,6 +372,26 @@ def walk_checkpoint():
     return jsonify(out)
 
 
+def walk_client():
+    """#799: one of the walk's line, microphone or audio changes, logged for field tests (state, never content).
+    Nothing is kept; a body that is not a diagnostic is refused."""
+    if not enabled():
+        return _off()
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    if request.content_length is None or request.content_length > CLIENT_DIAGNOSTIC_MAX_BYTES:
+        return json_error("too_large", "A diagnostic is at most 2 KB.", 413)
+    body = request.get_json(force=True, silent=True) or {}
+    line = client_line(body)
+    if line is None:
+        return json_error("invalid_diagnostic", "That diagnostic is not valid.", 422)
+    session = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("session") or ""))[:64] or "-"
+    # Printed, as the bootstrap's outcome is: the portal configures no logging, so an INFO record would be dropped.
+    print(f"[realtime_voice] mc walk voice client session={session} {line}", flush=True)
+    return jsonify({"ok": True})
+
+
 def walk_end():
     if not enabled():
         return _off()
@@ -577,5 +600,6 @@ RULES = [
     ("/mc/voice/walk/tool", "api_mc_voice_walk_tool", walk_tool, ["POST"]),
     ("/mc/voice/walk/checkpoint", "api_mc_voice_walk_checkpoint", walk_checkpoint, ["POST"]),
     ("/mc/voice/walk/end", "api_mc_voice_walk_end", walk_end, ["POST"]),
+    ("/mc/voice/walk/client", "api_mc_voice_walk_client", walk_client, ["POST"]),
     ("/mc/voice/walk/transcript/<session>", "api_mc_voice_walk_transcript", walk_transcript, ["GET"]),
 ]
