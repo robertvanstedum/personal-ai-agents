@@ -1,7 +1,7 @@
 # Prototype Lab project manifest (spec 153 section 10 shape; schema not yet reviewed).
-# The id is permanent. The display name is a working name the owner has not confirmed, so a rename changes only display_name.
+# The id is permanent. The display name was confirmed by the owner on 5 Dec 2026; a rename changes only display_name.
 id: prl-rvs-skeleton
-display_name: Mini-moi LLC (working name)
+display_name: Mini-Moi LLC
 status: placeholder          # placeholder -> active (after S7's launch gate) -> maintain/promote/mothball/archive/discard
 owner: the-owner
 initiative: INIT-2026-0026
