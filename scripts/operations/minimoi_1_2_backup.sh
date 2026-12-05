@@ -24,7 +24,7 @@ DATABASES=(personal_agents litellm_keys)
 # docker-compose.mc.prod.yml's named volumes.
 MC_VOLUMES=(minimoi-mc-state minimoi-mc-auth minimoi-mc-claude-home minimoi-mc-relay-state)
 # Host paths as docker-compose.prod.yml binds them; cos_memory.md is a file beside cos/. Missing ones are named in the receipt.
-FILES=(data auth cos cos_memory.md cos_reminders cos_voice mc/portal mc/mc.env .env gateway-keys.env secrets/1-2 state/1-2)
+FILES=(data auth cos cos_memory.md cos_reminders cos_voice cos_pending_actions mc/portal mc/mc.env .env gateway-keys.env secrets/1-2 state/1-2)
 # The tables a rollback most needs. A table the old code hasn't got yet reads "absent" on both sides.
 PROOF_TABLES=(guild.mc_delegations guild.floor_messages guild.floor_postits guild.floor_board_meta)
 

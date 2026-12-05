@@ -264,11 +264,13 @@ services:
       # Shared voice beta: on-record MC speech and insertion-only dictation.
       - MINIMOI_GUILD_VOICE_PRODUCTION=1
       - MINIMOI_MC_VOICE=1
-      # Issue 768, slice 2 of 770. Production Master Craftsman uses the direct path, so the Voice
-      # menu chooses the provider. The walk remains the fallback: set this to realtime to start it.
-      # Starts also need MINIMOI_MC_VOICE_DIRECT and MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION, already on
-      # in the production host environment. MINIMOI_GUILD_AGENT_REQUESTS stays the host .env value.
-      - MINIMOI_MC_VOICE_PATH=direct
+      # Production Master Craftsman keeps the walk (spec v1.1): the owner's decision of 4 Dec 2026, after
+      # production's walk proved smoother than the direct path on Dev. 768 slice 2 (direct) stays on staging,
+      # where the free-flowing redesign is built. Set this to direct to move production; a .env value does not
+      # override it (compose's environment wins over env_file). The direct path's switches,
+      # MINIMOI_MC_VOICE_DIRECT and MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION, stay as the host environment has
+      # them. MINIMOI_GUILD_AGENT_REQUESTS stays the host .env value.
+      - MINIMOI_MC_VOICE_PATH=realtime
       - MINIMOI_DICTATION=1
       # MC's direct voice (Spec 165 §11.1; minimoi_portal/guild_mounts.py production_environ): MINIMOI_MC_VOICE_DIRECT
       # installs it (its routes, record routes included) and MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION admits starts; both
@@ -358,6 +360,15 @@ services:
       - MINIMOI_ACTION_NOTICES_CHAT_ID=8379221702
       - MINIMOI_ACTION_NOTICES_OWNER=robert
       - MINIMOI_ACTION_NOTICES_AGENT_TOKENS=${MINIMOI_ACTION_NOTICES_AGENT_TOKENS:-}
+      # Phone push (#787; docs/runbooks/push_notifications.md). OFF unless .env sets MINIMOI_PUSH=on (only
+      # `deploy_mc_container_ec2.sh push on|off`). The subscriptions live in the push/ folder inside the guild mount
+      # below (never a single-file mount); the VAPID private key is a root 0600 file projected from Parameter Store;
+      # Chief of Staff's raise token is a hash only.
+      - MINIMOI_PUSH=${MINIMOI_PUSH:-off}
+      - MINIMOI_PUSH_DIR=/app/runtime/guild/push
+      - MINIMOI_PUSH_VAPID_KEY_FILE=/run/secrets/push/vapid-private.pem
+      - MINIMOI_PUSH_VAPID_PUBLIC=${MINIMOI_PUSH_VAPID_PUBLIC:-}
+      - MINIMOI_PUSH_RAISE_TOKENS=${MINIMOI_PUSH_RAISE_TOKENS:-}
     volumes:
       # Mount the queue FOLDER, not the file: an atomic replace (the verified
       # Save, the deploy seed, --publish-queue) changes the file's inode, which
@@ -389,6 +400,9 @@ services:
       # the guild folder above (data/guild/notices on the host), so its renames stay in a mount and the daily backup
       # of data/guild/ covers it.
       - ${MINIMOI_ROOT:-/opt/minimoi}/notices:/run/secrets/notices:ro
+      # Phone push (#787): the VAPID private key's folder (read-only). The subscriptions need no bind of their own: they
+      # are the push/ folder inside the guild folder above (data/guild/push on the host), in its daily backup.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/push:/run/secrets/push:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/agent_logs:/app/agent_logs
       # Master Craftsman: its operator-installed policy, authority record and registries (read-only), and the
       # portal-owned lesson store (in the daily backup). Created by deploy_mc_container_ec2.sh; empty until then.
@@ -506,6 +520,10 @@ services:
       # The switches MINIMOI_COS_VOICE_DIRECT and MINIMOI_COS_DIRECT_VOICE_PRODUCTION default off.
       - COS_VOICE_DIR=/app/data/cos-voice
       - MINIMOI_GATEWAY_KEY_VOICE_SUMMARY_COS=${MINIMOI_GATEWAY_KEY_VOICE_SUMMARY_COS:-}
+      # Phone push (#787): after a saved reply, one call to the portal's /internal/push/v1/raise. Empty URL = nothing
+      # is sent; `deploy_mc_container_ec2.sh push on` sets it and writes the token file (root 0600, never printed).
+      - MINIMOI_PUSH_RAISE_URL=${MINIMOI_PUSH_RAISE_URL:-}
+      - MINIMOI_PUSH_RAISE_TOKEN_FILE=/run/secrets/push-raise/token
     volumes:
       # Same owner limit registry as the portal, including next-day limits.
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/limits:/app/runtime/guild/limits:ro
@@ -523,8 +541,14 @@ services:
       # Her voice store (Spec 165 §6.5, D5 (b)): beside cos_reminders, outside data/ and cos/, and never mounted into
       # cos-agent-a, so her runtime cannot read a live session. Operations creates it 0700 before her voice is on.
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos_voice:/app/data/cos-voice
+      # Her items saved for the owner's approval (#770; core/pending_actions/roots.cos_store: COS_VOICE_DIR's parent +
+      # /pending-actions). Without this mount they lived in the container and every recreate lost them (4 Dec 2026).
+      # Beside cos_voice for the same reason: outside data/ and cos/, never mounted into cos-agent-a; in the daily backup.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/cos_pending_actions:/app/data/pending-actions
       # The career mirror for CoS Work, read-only, root-owned 0700 (1.2 data map spec; #502). Never the private/ parent.
       - ${MINIMOI_ROOT:-/opt/minimoi}/private/professional:/minimoi/private/professional:ro
+      # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; never mounted into cos-agent-a).
+      - ${MINIMOI_ROOT:-/opt/minimoi}/push-raise:/run/secrets/push-raise:ro
     ports:
       - "127.0.0.1:8769:8769"
     # Vault retrieval for MC/CoS turns (owner decisions 17 Oct 2026). Off until the Vault
