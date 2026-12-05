@@ -1,7 +1,7 @@
 # Instance manifest (S8 section 2). Configuration only. Never: credentials, enrollments, grants, sign-offs, tasks, effects,
 # revocations or audit history; those are durable state in the instance's own database.
 installation_id: prl-rvs-skeleton-0001     # new id per fresh install or lab clone; same id across a move or restore
-display_name: Mini-moi LLC (working name)
+display_name: Mini-Moi LLC
 environment_class: lab
 domain: null                               # none for the placeholder
 endpoints: {}

@@ -1,4 +1,4 @@
-# Prototype Lab: RVS skeleton (working name Mini-moi LLC)
+# Prototype Lab: RVS skeleton (Mini-Moi LLC)
 
 | | |
 |---|---|
