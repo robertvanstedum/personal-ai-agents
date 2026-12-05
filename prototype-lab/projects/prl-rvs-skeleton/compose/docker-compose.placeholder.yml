@@ -3,7 +3,7 @@
 name: prl-rvs-skeleton
 services:
   db:
-    image: postgres:latest              # the image already on the host; nothing new is pulled
+    image: postgres:latest              # the image already on the host (PostgreSQL 18); nothing new is pulled. Pin before first run
     container_name: prl-rvs-skeleton-db
     restart: unless-stopped
     environment:
