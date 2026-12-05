@@ -92,7 +92,7 @@ def test_the_whole_call_is_bounded_and_never_retried(monkeypatch):
 
 
 def test_the_brief_bounds_are_the_modules():
-    assert ig.TOTAL_TIMEOUT_S == 2.5 and ig.MAX_TOKENS == 16 and ig.TEMPERATURE == 0        # review v3 N6: 16
+    assert ig.TOTAL_TIMEOUT_S == 4 and ig.MAX_TOKENS == 16 and ig.TEMPERATURE == 0          # review v3 N6: 16; 4 Dec: 4 s
     assert ig.LABELS == ("note", "postit", "consult", "lookup", "yes", "no", "read_back", "read_summary", "chat")
     from core.realtime_voice import direct_host
     assert ig.LABELS == direct_host.LABELS
@@ -141,6 +141,13 @@ def test_the_table_is_heard_by_the_grammar_or_the_call_and_decided_as_its_word(r
     if called:
         sent = r.cos.intents[-1]
         assert case["text"] in sent["messages"][1]["content"] and "tools" not in sent and "user" not in sent
+    # Commands are English (#776, 4 Dec). A German or Portuguese note, send, or yes or no
+    # stays conversation. A read-back, a summary, and ordinary chat are not commands.
+    if case["lang"] != "en" and case["label"] in ("note", "postit", "consult", "yes", "no"):
+        assert got["decision"] == "chat" and got["reason"] == "not_a_command", (case, got)
+        assert got["heard"] == "chat" and "action_id" not in got, (case, got)
+        assert "line" not in got, (case, got)
+        return
     assert got["heard"] == case["label"], (case, got)
     assert got["decision"] == EXPECTED[case["label"]], (case, got)
     if case["label"] in ("note", "postit", "consult"):
@@ -356,3 +363,15 @@ def test_the_lookups_turn_runs_at_once_and_marks_mcs_tools_read_only(ready):
     for change in ("minimoi_issue_create", "minimoi_agent_ask", "minimoi_board_note_save", "minimoi_delegate_build"):
         assert not read_only.allowed(note, change)
     assert read_only.allowed("vc-another-turn", "minimoi_issue_create")    # a typed or confirmed turn is not limited
+
+
+def test_a_call_that_did_not_answer_is_logged_as_a_warning(monkeypatch, caplog):
+    """4 Dec 2026: hosts keep only warnings, so a timeout must be a warning to be seen; an answer stays at INFO."""
+    import logging
+    gw = ig.GatewayIntent.__new__(ig.GatewayIntent)
+    with caplog.at_level(logging.INFO, logger=ig.log.name):
+        gw._said("chat", "timeout", 0.0)
+        gw._said("note", "answered", 0.0)
+    levels = {r.getMessage().split("outcome=")[1].split()[0]: r.levelno for r in caplog.records}
+    assert levels["timeout"] == logging.WARNING
+    assert levels["answered"] == logging.INFO

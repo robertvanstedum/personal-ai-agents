@@ -18,6 +18,7 @@ capability modules load only in install_direct_voice. German and Portuguese neve
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -532,6 +533,27 @@ def _status_rule(platform_status):
             "can't see GitHub or the deploys, since the app checks them for you. ")
 
 
+def call_identity(name, short, provider=None, voice=None):
+    """This call names the provider and the voice, and answers as the partner.
+
+    The provider's own assistant ("ChatGPT", "Grok Voice") is not who is speaking.
+    Turns carried in the instructions were just said.
+    """
+    labels = {"openai": "OpenAI", "xai": "Grok"}
+    who = labels.get(provider or "", "")
+    heard = voice.strip() if isinstance(voice, str) else ""
+    if who and heard:
+        run = f"This call runs on {who}, voice {heard}."
+    elif who:
+        run = f"This call runs on {who}."
+    else:
+        run = "This call runs on the provider chosen in the Voice menu."
+    return (f"{run} You answer as {name} ({short}). You are not that provider's assistant, and you are not ChatGPT. "
+            f"If asked what you run on, say the provider and the voice, and answer as {short}. "
+            "Turns from this conversation that are written below were just said, including one marked partial. "
+            "Do not say you cannot see them, and do not say nothing was said when one is listed.")
+
+
 def direct_rules(person, owner=OWNER, actions=False, *, page_asks=False, platform_status=True):
     """Spec 164 §7, part 1, as confirm by voice v3 makes it (V3_BUILD_BRIEF "The voice side"): what a direct session adds to
     the host's own operating rules. The model has no tools: it cannot act, the app does, and only after the owner
@@ -559,7 +581,7 @@ def direct_rules(person, owner=OWNER, actions=False, *, page_asks=False, platfor
               "it\", \"Will do\" or \"I'll do that\"; work he asks for waits for his confirmation. Beyond that one line, never narrate "
               "the machinery: never say you are waiting on a result, or that a result has not arrived. Never say you couldn't get "
               "an answer: the app tells you when a check could not be done or is taking longer. If he says something else "
-              "meanwhile, answer that, and if he asks about the check, say only that it is still running. "
+              "meanwhile, answer that. If he asks whether a check is done, say nothing about it: the app tells him when it is back. "
               # #653 (Robert, 16 Nov 2026, by phone): "Let me check with Master Craftsman" four times in two minutes, twice
               # back to back, while one lookup ran, and a garbled line got one more.
               "That one line is all for a question, however long its check takes and whatever is said meanwhile: never a "
@@ -1076,6 +1098,16 @@ class DirectVoiceAdapter:
         It only proposes a waiting action, which acts on nothing until his yes; the dispatch still passes refuse()."""
         return None
 
+    def note_words(self, text):
+        """Optional (#776): the note's own words when the owner's words are an explicit note by the host's grammar, else
+        None. The saved line says them back ("Saved: …"). Default: the core's plain reading of "note to/that …"."""
+        return None
+
+    def empty_note(self, text):
+        """Optional (#776): True when the owner asks for a note and names nothing to keep ("Yeah, make a note"). The core
+        then saves nothing and asks what the note should say. Default: never."""
+        return False
+
     def typed_turn(self, handle, principal, sid, n, name, text, *, item):
         """The owner's words through the person's typed turn, as if typed: the result the provider is given (ok,
         spoken, receipt, receipt_kind, saved, answered, …). ``n``: this consult's place in the session (1–12). ``item``:
@@ -1135,10 +1167,6 @@ class DirectVoiceAdapter:
         """Approve the durable action this slot points at. The default does not run anything."""
         return {"ok": False, "outcome": "gone", "spoken": "That is no longer waiting. Nothing was done."}
 
-    def keep_draft_reply(self, slot, answer, conversation=None):
-        """Keep the draft turn's text on the action. Saving the document still waits for approval."""
-        return None
-
     def is_production(self):
         return os.environ.get("MINIMOI_ROLE") != "development"
 
@@ -1158,6 +1186,53 @@ def allowance(environ):
 
 
 # ── the session ledger ────────────────────────────────────────────────────────────────────────────────────────────
+
+def _score(confidence):
+    """The transcriber's score on a decision log line: a number, or "-" when none was sent. Never the words."""
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        return "-"
+    return f"{float(confidence):.2f}"
+
+
+_KEPT = re.compile(r"\bnote\s+(?:to|that|saying|:)\s+(.+)$", re.I)
+_STALL = re.compile(r"still running|not finished yet", re.I)
+
+
+def _kept_words(text, adapter=None):
+    """The note itself, when the sentence names one (by the host's grammar, adapter.note_words). Otherwise the
+    sentence."""
+    body = None
+    if adapter is not None:
+        try:
+            body = adapter.note_words(text or "")
+        except Exception:
+            log.exception("direct voice: note_words failed; the plain reading is used")
+    if isinstance(body, str) and body.strip():
+        return body.strip()
+    found = _KEPT.search(" ".join((text or "").split()))
+    return found.group(1).strip(" .") if found else " ".join((text or "").split())
+
+
+def _saved_line(slot, answer, adapter=None):
+    """A note or a post-it is spoken only once it is saved, and the line says what was saved.
+
+    A progress line ("It's still running") is not the confirmation. The page stays quiet until the save.
+    """
+    if not isinstance(answer, dict) or slot.get("kind") not in ("note", "postit"):
+        return answer if isinstance(answer, dict) else {}
+    if answer.get("saved") is True:
+        words = _kept_words(slot.get("text") or "", adapter)
+        head = "Post-it added" if slot.get("kind") == "postit" else "Saved"
+        return {**answer, "saved_words": words, "spoken": f"{head}: {words}."}
+    spoken = answer.get("spoken") if isinstance(answer.get("spoken"), str) else ""
+    if answer.get("outcome") == "pending" or _STALL.search(spoken):
+        quiet = {key: value for key, value in answer.items() if key != "spoken"}
+        quiet["outcome"] = "pending"
+        quiet["ok"] = False
+        quiet["spoken"] = ""
+        return quiet
+    return answer
+
 
 class DirectSessions(ConsultLedger):
     """A voice session is a UUID bound at bootstrap to its owner and to the conversation it was started in, with a
@@ -1503,13 +1578,15 @@ class DirectSessions(ConsultLedger):
         with self._meta_lock:
             return self._deciding.get(sid)
 
-    def decide(self, sid, item, text, hear, tool_of):
+    def decide(self, sid, item, text, hear, tool_of, confidence=None):
         """His finished owner item ``item`` (its words ``text``), decided once (a retried post gets the first answer): the
         decision dict (DECISIONS), "cap" when the session's decisions are used up, or None (no such session here).
         ``hear(text, waiting kind, pending words)`` is the grammar fast path, then the understanding call: it runs outside the ledger's
         lock, under this session's own utterance lock, so one item is decided at a time and a Check tap is never held up.
         ``tool_of(kind, text)`` names the dispatch a new waiting action will use. An item older than one already decided
-        changes nothing (chat)."""
+        changes nothing (chat). ``confidence`` is the transcriber's score, 0 to 1, or None when the page did not send one
+        (#776). A note, a send, or a yes or no that is not an English command heard with confidence is conversation.
+        A lookup, a read-back, and a summary are not gated."""
         lock = self.deciding(sid)
         if lock is None:
             return None
@@ -1543,6 +1620,19 @@ class DirectSessions(ConsultLedger):
                 # A slow contextual yes belongs only to the exact request it classified. A concurrent
                 # screen action/replacement must not let it confirm a different request.
                 current = _heard_slot(self._live(meta, self.clock()))
+                from core.realtime_voice.command_gate import blocks, refusal_line
+                # A lookup, a read-back and a summary act on nothing, in any language. A note, a send,
+                # or a yes or no must be an English command heard with confidence (#776).
+                if label in ("note", "postit", "consult", "yes", "no") and blocks(text, confidence):
+                    decision = {"decision": "chat", "heard": "chat", "reason": "not_a_command"}
+                    line = refusal_line(text)
+                    if line:
+                        decision["line"] = line
+                    meta["decided"][item] = decision
+                    meta["last_place"] = item_place(item)
+                    log.info("%s direct voice decision: chat heard=chat waiting=%s reason=not_a_command kind=- score=%s",
+                             self._adapter.person["domain"], waiting or "-", _score(confidence))
+                    return dict(decision)
                 if label == "yes" and pending_id is not None and (current is None or current["action_id"] != pending_id):
                     decision = {"decision": "chat", "heard": "yes", "stale": True}
                     meta["decided"][item] = decision
@@ -1554,9 +1644,9 @@ class DirectSessions(ConsultLedger):
                 meta["last_place"] = item_place(item)
                 # One line per decision, never his words, so a voice fault can be proved from the log (Robert, 7 Nov:
                 # "Nothing's waiting" after each confirm, with no record of why).
-                log.info("%s direct voice decision: %s heard=%s waiting=%s reason=%s kind=%s",
+                log.info("%s direct voice decision: %s heard=%s waiting=%s reason=%s kind=%s score=%s",
                          self._adapter.person["domain"], decision.get("decision"), decision.get("heard"), waiting or "-",
-                         decision.get("reason", "-"), decision.get("kind", "-"))
+                         decision.get("reason", "-"), decision.get("kind", "-"), _score(confidence))
                 return dict(decision)
 
     def _apply(self, meta, item, text, label, tool_of):
@@ -1584,6 +1674,16 @@ class DirectSessions(ConsultLedger):
                     **({"action_id": slot["action_id"], "kind": slot["kind"]} if slot is not None else {})}
         if label in ("note", "postit", "consult", "lookup") and bare_confirmation(text):
             label = "chat"                                  # a bare yes or stop is never a request (D16)
+        # Phone test, 4 Dec: "Yeah, make a note" with nothing to keep was offered for a yes.
+        # Ask what it should say. Save nothing, and do not send it anywhere.
+        try:
+            empty = self._adapter.empty_note(text) is True
+        except Exception:
+            log.exception("%s direct voice: empty_note failed; read as not empty", self._adapter.person["domain"])
+            empty = False
+        if empty:
+            return {"decision": "chat", "heard": "note", "reason": "empty_note",
+                    "line": "What should the note say? Nothing was saved."}
         if label != "yes" and hasattr(self._adapter, "take_spoken"):
             try:
                 spoken = self._adapter.take_spoken(text, conversation=meta.get("conversation"))
@@ -1610,6 +1710,11 @@ class DirectSessions(ConsultLedger):
                 }
             if work is not None:
                 return self._park_work(meta, item, work, now, slot)
+            # A phrasing the classifier did not take that still names an agent must not
+            # fall through to the old one-yes consult. That yes would send it unseen.
+            from core.pending_actions.classify import named_agent
+            if named_agent(text):
+                return {"decision": "chat", "line": "Say the message, and who it is for. Nothing was sent."}
         if label == "lookup":
             # Robert, 8 Nov 2026: "I don't need you to ask me for permission to read things, maybe just to write things."
             # A lookup runs at once, confirmed by its own words, as a request whose host turn may only read (the host
@@ -2231,9 +2336,11 @@ def run(adapter, sessions, principal, handle, sid, call_id, name, text, item, n,
         finished.set()
         if told or sessions.told_when_done(sid, item):
             # saved goes with it (review v3 M1): the page says "Saved." for a late result only when the host saved it
+            saved = result.get("saved") is True
             sessions.announce(sid, {"owner_item_id": item, "tool": name, "outcome": result["outcome"],
-                                    "spoken": result.get("spoken") or "",
-                                    **({"saved": result["saved"]} if isinstance(result.get("saved"), bool) else {})})
+                                    "spoken": (f"Saved: {_kept_words(text, adapter)}." if saved else result.get("spoken") or ""),
+                                    **({"saved": result["saved"]} if isinstance(result.get("saved"), bool) else {}),
+                                    **({"saved_words": _kept_words(text, adapter)} if saved else {})})
     worker = copy_current_request_context(work) if has_request_context() else work
     threading.Thread(target=worker, name=f"voice-consult-{item}", daemon=True).start()
     finished.wait(consult_wait(adapter, read_only))
@@ -2626,6 +2733,21 @@ def _kind():
     return "bootstrap"
 
 
+def _instruction_args(page_asks, provider, card, instructions):
+    """Provider and voice are named only when this host's instructions take them.
+
+    Language hosts and the core's own test hosts keep the older signature.
+    """
+    args = {"actions": False, "page_asks": page_asks}
+    params = inspect.signature(instructions).parameters
+    accepts = any(item.kind == inspect.Parameter.VAR_KEYWORD for item in params.values())
+    if accepts or "provider" in params:
+        args["provider"] = provider
+    if accepts or "voice" in params:
+        args["voice"] = (card.get("voices") or {}).get(provider)
+    return args
+
+
 def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, clock=time.time, summary_http=None,
                          may_start=None, intent_http=None):
     """Register the bootstrap, consult, transcript, End, summary and decision routes under ``url_prefix`` for one host.
@@ -2769,7 +2891,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 **({"transcription": card["transcription"]} if card.get("transcription") else {}),
                 # A4-2: MiniMoi's names and command words for the transcriber, where the provider takes a hint (OpenAI)
                 "transcription_vocabulary": TRANSCRIPTION_VOCABULARY,
-                "instructions": adapter.instructions(card["card"], handle, actions=False, page_asks=actions is True)}
+                "instructions": adapter.instructions(card["card"], handle, **_instruction_args(
+                    actions is True, getattr(g, "direct_voice_provider", None), card, adapter.instructions))}
 
     def guard():
         return adapter.guard(_kind())
@@ -2840,8 +2963,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         """A consumed waiting action through the one dispatcher, on the action's own owner item and text, never the yes
         item's: the (session, owner_item_id) key, receipts, one effect per owner item, reconcile and retry unchanged.
 
-        A pending action is finished by the store's approval, not by a free typed turn. A draft turn runs now so the
-        proposal can be written, with acting tools refused, and the voice says it is saved only after that."""
+        A pending action is finished by the store's approval, not by a free typed turn. A leftover draft slot
+        is refused and does not run a turn."""
         if slot.get("tool") == "pending" and hasattr(adapter, "finish_pending"):
             try:
                 answer = adapter.finish_pending(slot, conversation=sessions.conversation_of(sid))
@@ -2853,23 +2976,14 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
             return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
                             "owner_item_id": slot["owner_item_id"]}), 200
         if slot.get("draft"):
-            answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"],
-                                     slot["owner_item_id"], read_only=False, offer=False, draft=True)
-            if isinstance(answer, dict):
-                answer = dict(answer)
-                reply = answer.get("spoken") if answer.get("outcome") == "done" and isinstance(answer.get("spoken"), str) else ""
-                answer["draft_text"] = reply
-                answer["spoken"] = "Saved for your approval."
-                answer.pop("saved", None)
-                if hasattr(adapter, "keep_draft_reply"):
-                    try:
-                        adapter.keep_draft_reply(slot, answer, conversation=sessions.conversation_of(sid))
-                    except Exception:
-                        log.exception("%s direct voice: the draft text was not kept", person["domain"])
-            return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
-                            "owner_item_id": slot["owner_item_id"]}), status
+            # Nothing parks a draft any more. A leftover slot must not run as a free turn.
+            log.error("%s direct voice: a draft slot has nothing to run", person["domain"])
+            return jsonify({"ok": False, "outcome": "not_done", "spoken": "Nothing was done.",
+                            "action_id": slot["action_id"], "kind": slot["kind"],
+                            "owner_item_id": slot["owner_item_id"]}), 200
         answer, status = consult(adapter, sessions, who, sid, call_id, slot["tool"], slot["text"], slot["owner_item_id"],
                                  read_only=slot.get("read_only") is True, offer=slot.get("offer") is True)
+        answer = _saved_line(slot, answer, adapter)
         return jsonify({**answer, "action_id": slot["action_id"], "kind": slot["kind"],
                         "owner_item_id": slot["owner_item_id"]}), status
 
@@ -3082,9 +3196,13 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
         body = request.get_json(silent=True)
         item = body.get("owner_item_id") if isinstance(body, dict) else None
         text = body.get("text") if isinstance(body, dict) else None
-        if (not isinstance(body, dict) or set(body) - {"conversation_id", "owner_item_id", "text"}
+        confidence = body.get("confidence") if isinstance(body, dict) and "confidence" in body else None
+        confidence_ok = confidence is None or (
+            not isinstance(confidence, bool) and type(confidence) in (int, float) and 0 <= confidence <= 1)
+        if (not isinstance(body, dict) or set(body) - {"conversation_id", "owner_item_id", "text", "confidence"}
                 or body.get("conversation_id") != sessions.conversation_of(sid) or not owner_item(item)
-                or not isinstance(text, str) or not text.strip() or len(text.encode()) > TURN_MAX_BYTES):
+                or not isinstance(text, str) or not text.strip() or len(text.encode()) > TURN_MAX_BYTES
+                or not confidence_ok):
             return refusal("invalid", "That utterance is not valid. Nothing was done.", 422)
         sessions.seen(sid)
 
@@ -3095,7 +3213,8 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 # Anything else it says (or no key, or a failure: chat) keeps it a request, which asks for his yes.
                 return "lookup" if understand(words, waiting, pending) == "lookup" else "consult"
             return label if label is not None else understand(words, waiting, pending)
-        decision = sessions.decide(sid, item, text.strip(), hear, tool_of)
+        decision = sessions.decide(sid, item, text.strip(), hear, tool_of,
+                                  None if confidence is None else float(confidence))
         if decision is None:
             return refusal("session_ended", "That voice session has ended. Nothing was done.", 409)
         if decision == "cap":

@@ -285,6 +285,25 @@ def test_the_talking_call_uses_the_persona_voice_and_refuses_a_silent_grok_swap(
     assert "Central time in Chicago." in minted["instructions"]          # A5: the walk knows the owner's time
 
 
+def test_the_walk_hears_german_as_german(turned, provider, monkeypatch):
+    """4 Dec 2026 walk test: pinned to English, the owner's German was transcribed as nonsense. The walk is bilingual like
+    the direct path (Spec 165 D19), with MiniMoi's names and command words so English commands stay English (A4-2)."""
+    from core.realtime_voice.providers import openai_realtime
+    from core.realtime_voice.standards import BILINGUAL_TRANSCRIPTION_HINT, TRANSCRIPTION_VOCABULARY
+    _on(monkeypatch)
+    monkeypatch.setenv("MINIMOI_MC_VOICE_PATH", "realtime")
+    minted = {}
+    monkeypatch.setattr(openai_realtime, "mint_ephemeral_credential",
+                        lambda **kw: minted.update(kw) or {"ok": True, "provider": "openai", "client_secret": "ek", "expires_at": 1, "model": "stand-in"})
+    client = turned.owner()
+    token = turned.csrf(client)
+    ok = client.post(f"{API}/mc/voice/bootstrap", json={"provider": "openai"}, headers=write_headers(token))
+    assert ok.status_code == 200
+    assert minted["transcription_language"] is None
+    assert minted["transcription_prompt"] == BILINGUAL_TRANSCRIPTION_HINT
+    assert minted["transcription_vocabulary"] == TRANSCRIPTION_VOCABULARY
+
+
 def test_a_talking_call_settles_at_end_to_the_minutes_it_ran_for_its_owner_only(turned, provider, monkeypatch):
     """#578 S5: the talking call reserves an hour at the realtime rate under its own ledger id; End brings it down to the
     one-minute minimum here, bound to its owner by the ledger row (not the in-memory table, which a restart empties)."""

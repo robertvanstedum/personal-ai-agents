@@ -248,7 +248,10 @@ def test_read_back_reads_his_words_pauses_the_window_and_a_yes_after_its_questio
     assert back["decision"] == "read_back" and back["text"] == REQUEST[h.kind] and back["action_id"] == ask["action_id"]
     clock[0] += 40                                                              # a long read-back: the window waits
     assert asked(h, sid, ask["action_id"], "t4").get_json()["expires_in"] == core.ANSWER_S
-    yes = utter(h, sid, "t5", "ja, mach das").get_json()
+    # Yes and no are English commands (#776). "Ja, mach das" stays conversation and the note still waits.
+    held = utter(h, sid, "t5", "ja, mach das").get_json()
+    assert held["decision"] == "chat" and held["reason"] == "not_a_command" and h.effects() == 0
+    yes = utter(h, sid, "t7", "yes").get_json()
     assert yes["decision"] == "confirm" and confirm(h, sid, yes).get_json()["outcome"] == "done" and h.effects() == 1
 
 

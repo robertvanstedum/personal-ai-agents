@@ -191,12 +191,9 @@ const YES = { decision: 'confirm', action_id: 'a1', kind: 'note', confirm_item_i
     owner_item_id: 't0', text_sha256: 'h1' });                                         // the request's item, never the yes
   assert.deepEqual(consult.opts.headers, HEADERS);
   assert.equal(consult.opts.credentials, 'same-origin');
-  r.advance(7999); assert.deepEqual(c.instructions, [D.ASK_LINE]);
-  r.advance(1); assert.deepEqual(c.instructions, [D.ASK_LINE, 'Still checking.']);      // the holding lines (Spec 165 §12.4)
-  c.options.onAssistantTurn('Still checking.');
-  r.advance(9000); assert.deepEqual(c.instructions.slice(1), ['Still checking.', 'Still working on it.']);
+  r.advance(8000); r.advance(9000);
+  assert.deepEqual(c.instructions, [D.ASK_LINE]);    // a note stays quiet while it is saved: no holding line (#776)
   release(); await flush();
-  c.options.onAssistantTurn('Still working on it.'); await flush();                      // said at a pause, as every line
   assert.equal(c.instructions.at(-1), 'Say this briefly, adding nothing: Saved.');
   assert.ok(!c.instructions.some((x) => x.includes('kiln')));                           // nothing said carries his words
   scenarios++;

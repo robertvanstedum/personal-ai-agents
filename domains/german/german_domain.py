@@ -1891,7 +1891,9 @@ def assemble_session_prompt(persona: dict, scene: str, memory: dict) -> str:
     learner_name = DEFAULT_USER.capitalize()
     role_anchor = (
         f"ROLES: You are {persona_name}. "
-        f"The learner you are speaking with is {learner_name}. "
+        f"The learner you are speaking with is {learner_name}; use that name only for "
+        f"transcript attribution. Do not say, ask about, or guess the learner's name "
+        f"unless they give it during this session. "
         f"Stay in character as {persona_name} for the entire session."
     )
 
@@ -2034,6 +2036,17 @@ another. Never judge conversational appropriateness from a response to an
 incomplete preceding turn, and ignore isolated fragments when a nearby complete
 turn makes them likely recognition noise. Every correction and the next-focus
 recommendation must be grounded in independently clear transcript evidence.
+
+Feedback must be balanced and concrete. "errors" lists one to three of
+LEARNER_NAME's most useful corrections, never an empty list when the transcript
+shows a clear learner error. Each item gives LEARNER_NAME's actual line in
+"original" and the full corrected line in "correction" -- for example
+"ein Semmel" -> "eine Semmel", or "später sicherlich möchte ich einen Kaffee"
+-> "Später möchte ich sicher einen Kaffee". Never name only a problem category
+(such as "noun gender") without the learner's line and the corrected line.
+"strengths" still lists what LEARNER_NAME did well; praise alone is not enough
+when corrections exist. Only when there is truly no clear learner error may
+"errors" be empty, and then the overall_summary says so explicitly.
 
 Required schema:
 {

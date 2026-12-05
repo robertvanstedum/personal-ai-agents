@@ -200,6 +200,9 @@ def mint_ephemeral_credential(
     session = {
             "type": "realtime",
             "model": _DEFAULT_MODEL,
+            # The completed transcription event then carries token logprobs. The page
+            # turns those into a confidence score. No logprobs means no score.
+            "include": ["item.input_audio_transcription.logprobs"],
             "instructions": instructions,
             "audio": {
                 "output": {"voice": voice},

@@ -27,6 +27,68 @@ import assert from 'node:assert/strict';
 const PATH = new URL('../../core/realtime_voice/static/realtime-voice-controller.js', import.meta.url);
 const BEFORE = '682906489b0b3f9f02cd3df951da6fbaaef74c2aa49927d5905827ea3b8c7f05';     // 93bf00c6, as German loads it today
 const CONTROLLER = [
+  // 4 Dec 2026 walk tests (additive, every session including German and Portuguese): the screen stays on while a call is
+  // live, and OpenAI's adapter under a new key for its lost-connection report.
+  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
+`,
+   `import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261107-context1";
+`],
+  [`
+// Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
+// suspends the page, the microphone stops and the call is lost; only the MC walk held a wake lock, and production's
+// 12-minute call was the one that lasted). The browser drops a wake lock whenever the page is hidden, so it is asked for
+// again each time the page is shown while a call is still live. Where the Screen Wake Lock API is missing, nothing happens.
+let awakeHeld = false;
+let awakeLock = null;
+let awakeListening = false;
+
+async function requestAwake() {
+  if (!awakeHeld || awakeLock || typeof document === "undefined" || (document.visibilityState || "visible") !== "visible") return;
+  try {
+    const wl = typeof navigator !== "undefined" ? navigator.wakeLock : null;
+    if (!wl || typeof wl.request !== "function") return;
+    const next = await wl.request("screen");
+    if (!awakeHeld) { try { await next.release(); } catch (_) { /* already released */ } return; }
+    awakeLock = next;
+    next.addEventListener?.("release", () => { if (awakeLock === next) awakeLock = null; });
+  } catch (_) { /* refused (battery saver, no user gesture yet): the call goes on without it */ }
+}
+
+function onVisibleAwake() {
+  if (document.visibilityState === "visible") requestAwake();
+}
+
+const ScreenAwake = {
+  // Called with every controller state: held from connecting to the end of the call, released when it ends.
+  follow(state) {
+    if (["requesting_mic", "connecting", "active", "reconnecting"].includes(state)) this.hold();
+    else if (["ending", "ended", "idle"].includes(state)) this.release();
+  },
+  hold() {
+    awakeHeld = true;
+    if (!awakeListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = true;
+    }
+    requestAwake();
+  },
+  release() {
+    awakeHeld = false;
+    const current = awakeLock;
+    awakeLock = null;
+    if (current) { try { current.release(); } catch (_) { /* already released */ } }
+    if (awakeListening && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = false;
+    }
+  },
+  held: () => awakeHeld,
+};
+`,
+   ``],
+  [`    ScreenAwake.follow(state);                               // the screen stays on from connecting until the call ends
+`,
+   ``],
   // 7 Nov 2026: additive, and German and Portuguese never call it.
   [`  // A line the model sees with no response asked for. Only the direct page's typed-during-a-call note calls it.
   addContext(text) {
@@ -753,6 +815,56 @@ const LATE_DONE = "That earlier check has finished; its answer is in the convers
   [`      if(this._pageResponses)++this._generation;   // a direct-path end also stops a start still in flight (Gate 2 Q S3)
 `,
    ``],
+  // #776: the transcriber's logprobs become a confidence on the turn. German sends none, so the turn is unchanged.
+  [`/** Mean token probability, 0 to 1. Matches core/realtime_voice/command_gate.py score_from_logprobs. */
+export function scoreFromLogprobs(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  const values = [];
+  for (const row of rows) {
+    const n = row && typeof row === "object" ? row.logprob : undefined;
+    if (typeof n === "number" && Number.isFinite(n)) values.push(n);
+  }
+  if (!values.length) return undefined;
+  const score = Math.exp(values.reduce((sum, n) => sum + n, 0) / values.length);
+  if (!Number.isFinite(score)) return undefined;
+  return Math.min(1, Math.max(0, score));
+}
+
+`,
+   ``],
+  [`    const score = scoreFromLogprobs(evt.logprobs);
+    const existing = this._items.get(evt.item_id);
+    if (!existing) {
+      this._items.set(evt.item_id, {
+        speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+        ...(score !== undefined ? { confidence: score } : {}),
+      });
+    } else {
+      existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
+      existing.completed = existing.completed || evt.completed;
+      if (score !== undefined) existing.confidence = score;
+    }
+    // Optional host-owned display only. Never authorizes or persists an action.
+    // confidence is present only when the transcriber sent logprobs (#776).
+    this._onTranscriptUpdate([...this._items.values()]
+      .sort((a,b) => a.firstSeq-b.firstSeq)
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed,
+        ...(typeof t.confidence === "number" ? {confidence: t.confidence} : {})})));
+`,
+   `    const existing = this._items.get(evt.item_id);
+    if (!existing) {
+      this._items.set(evt.item_id, {
+        speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+      });
+    } else {
+      existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
+      existing.completed = existing.completed || evt.completed;
+    }
+    // Optional host-owned display only. Never authorizes or persists an action.
+    this._onTranscriptUpdate([...this._items.values()]
+      .sort((a,b) => a.firstSeq-b.firstSeq)
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed})));
+`],
 ];
 let n = 0;
 
@@ -899,6 +1011,7 @@ const ADAPTERS = {
         this._emit("input_transcript", {
           item_id: event.item_id, text: event.transcript, is_delta: false,
           completed: true, provider_event_id: event.event_id, status: event.status || null,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
         });
 `,
    `      case "conversation.item.input_audio_transcription.completed":
@@ -909,6 +1022,55 @@ const ADAPTERS = {
 `],
   ]],
   'adapters/openai-webrtc-adapter.js': ['dae118fd252add9a80755a363d64ce6b4ef377b004d177e8dc10bba5a3c274a7', [
+    // 4 Dec 2026 walk tests: a lost connection is reported as closed, so the call ends visibly.
+    [`// The owner's walk tests, 4 Dec 2026: a network change (home Wi-Fi to cellular) broke the call with nothing said, and the
+// page went on as if it were live ("You seem completely gone"). A connection that fails, or stays disconnected this long,
+// is reported as closed, so the controller ends the call visibly and what was said is kept.
+const CONNECTION_GRACE_MS = 6000;
+
+`,
+     ``],
+    [`    this._pc.addEventListener?.("connectionstatechange", () => this._watchConnection());
+`,
+     ``],
+    [`  // A lost connection (failed, or disconnected past the grace) ends the transport and says so once. After end() the
+  // connection reads "closed" and no state change is reported, so nothing here runs twice.
+  _watchConnection() {
+    const pc = this._pc;
+    clearTimeout(this._lostTimer);
+    this._lostTimer = null;
+    if (!pc || this._lost) return;
+    if (pc.connectionState === "failed") this._connectionLost();
+    else if (pc.connectionState === "disconnected") {
+      this._lostTimer = setTimeout(() => { if (this._pc === pc && pc.connectionState === "disconnected") this._connectionLost(); },
+        CONNECTION_GRACE_MS);
+    }
+  }
+
+  _connectionLost() {
+    if (this._lost) return;
+    this._lost = true;
+    this.stopCapture();
+    this._dc?.close();
+    this._pc?.close();
+    this._emit("closed", { reason: "connection_lost" });
+  }
+
+`,
+     ``],
+  [`      case "conversation.item.input_audio_transcription.completed":
+        this._emit("input_transcript", {
+          item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
+          provider_event_id: event.event_id,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
+        });
+`,
+   `      case "conversation.item.input_audio_transcription.completed":
+        this._emit("input_transcript", {
+          item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
+          provider_event_id: event.event_id,
+        });
+`],
     [`  // A line for the model to see, with no response asked for. Only the direct page's typed-during-a-call note uses it.
   addContextItem(text) {
     this._dc?.send(JSON.stringify({

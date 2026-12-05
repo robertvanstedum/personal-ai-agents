@@ -60,6 +60,16 @@ SYSTEM_PROMPT = """\
 You are a German language tutor reviewing a voice practice session between a learner and an AI persona.
 Analyze the transcript and return a single JSON object — no markdown, no explanation, just the JSON.
 
+Review the learner's turns, not the persona's. Feedback must be balanced and
+concrete: "errors" lists one to three of the learner's most useful corrections,
+each with the learner's actual line in "original" and the full corrected line in
+"correction" (e.g. "ein Semmel" -> "eine Semmel"; "später sicherlich möchte ich
+einen Kaffee" -> "Später möchte ich sicher einen Kaffee").
+Never name only a problem category (such as "noun gender") without the
+corrected form. Also list strengths; praise alone is not enough when
+corrections exist. Only when there is truly no clear learner error may
+"errors" be empty, and then the overall_summary says so explicitly.
+
 Required schema:
 {
   "overall_summary": "2-3 sentence summary of the session quality and main takeaway",

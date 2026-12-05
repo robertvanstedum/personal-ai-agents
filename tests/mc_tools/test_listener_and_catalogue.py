@@ -212,6 +212,7 @@ class CatalogueTests(unittest.TestCase):
             "minimoi_issue_create": {"title": "Test issue"},
             "minimoi_issue_update": {"number": 402},
             "minimoi_issue_comment": {"number": 402, "refs": ["guild:3"]},
+            "minimoi_owner_telegram": {},
         }
         for name, field in catalogue.MULTILINE:
             base = examples[name]

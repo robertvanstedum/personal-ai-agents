@@ -168,6 +168,10 @@ class Host(DirectVoiceAdapter):
         """v3's grammar fast path, this host's own: "save a note: …" (its notes phrase)."""
         return "note" if text.lower().startswith("save a note:") else None
 
+    def empty_note(self, text):
+        """#776, this host's own grammar: a note asked for with nothing to keep."""
+        return re.fullmatch(r"(?:yeah,?\s+)?(?:make|save) a note[.!?]*", (text or "").strip(), re.I) is not None
+
     def clean(self, text, limit, what):
         if not isinstance(text, str) or not text.strip() or len(text) > limit:
             return None, refusal("invalid", f"The {what} is empty or too long.", 422)

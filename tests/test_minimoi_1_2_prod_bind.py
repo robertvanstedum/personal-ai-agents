@@ -999,7 +999,7 @@ def test_restore_proof_refuses_a_damaged_backup(backup_env):
 def test_backup_names_match_production():
     prod = (REPO / "docker-compose.prod.yml").read_text()
     assert "container_name: postgres-ai-agents" in prod and "POSTGRES_DB=personal_agents" in prod
-    for path in ("cos_memory.md", "cos_reminders", "cos_voice", "gateway-keys.env"):
+    for path in ("cos_memory.md", "cos_reminders", "cos_voice", "cos_pending_actions", "gateway-keys.env"):
         assert path in prod
     mc = (REPO / "docker-compose.mc.prod.yml").read_text()
     script = BACKUP.read_text()

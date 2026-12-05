@@ -17,6 +17,11 @@
  *   assistant_stopped, input_transcript, output_transcript, interrupted,
  *   usage, recoverable_error, fatal_error, closed
  */
+// The owner's walk tests, 4 Dec 2026: a network change (home Wi-Fi to cellular) broke the call with nothing said, and the
+// page went on as if it were live ("You seem completely gone"). A connection that fails, or stays disconnected this long,
+// is reported as closed, so the controller ends the call visibly and what was said is kept.
+const CONNECTION_GRACE_MS = 6000;
+
 export class OpenAIWebRTCAdapter {
   constructor() {
     this._listeners = {};
@@ -54,6 +59,7 @@ export class OpenAIWebRTCAdapter {
     this._remoteAudioEl.autoplay = true;
 
     this._pc = new RTCPeerConnection();
+    this._pc.addEventListener?.("connectionstatechange", () => this._watchConnection());
     this._pc.ontrack = (event) => {
       this._remoteAudioEl.srcObject = event.streams[0];
       this._remoteAudioEl.addEventListener("playing", () => {
@@ -147,6 +153,29 @@ export class OpenAIWebRTCAdapter {
     this._remoteAudioEl?.pause?.();
   }
 
+  // A lost connection (failed, or disconnected past the grace) ends the transport and says so once. After end() the
+  // connection reads "closed" and no state change is reported, so nothing here runs twice.
+  _watchConnection() {
+    const pc = this._pc;
+    clearTimeout(this._lostTimer);
+    this._lostTimer = null;
+    if (!pc || this._lost) return;
+    if (pc.connectionState === "failed") this._connectionLost();
+    else if (pc.connectionState === "disconnected") {
+      this._lostTimer = setTimeout(() => { if (this._pc === pc && pc.connectionState === "disconnected") this._connectionLost(); },
+        CONNECTION_GRACE_MS);
+    }
+  }
+
+  _connectionLost() {
+    if (this._lost) return;
+    this._lost = true;
+    this.stopCapture();
+    this._dc?.close();
+    this._pc?.close();
+    this._emit("closed", { reason: "connection_lost" });
+  }
+
   end(reason) {
     this.stopCapture();
     this._dc?.close();
@@ -224,6 +253,7 @@ export class OpenAIWebRTCAdapter {
         this._emit("input_transcript", {
           item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
           provider_event_id: event.event_id,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
         });
         break;
       case "conversation.item.input_audio_transcription.delta":

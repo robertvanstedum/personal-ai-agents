@@ -9,6 +9,13 @@
   <p class="partner-menu-model" data-partner-model-row hidden><span>Model</span> <span data-partner-model></span></p>
   {{ private }}
   <p class="partner-menu-last" data-partner-last aria-live="polite" hidden></p>
+  {#- Phone notifications (#787), the same for both twins: core/founders_ui/static/phone-push.js shows it only while the
+      portal has push on, with this device's state and its few buttons. #}
+  <div class="partner-menu-push" data-push-control hidden>
+    <p class="partner-menu-push-state" data-push-state role="status" aria-live="polite"></p>
+    <span class="partner-menu-push-actions"><button type="button" data-push-on hidden>Turn on notifications</button> <button type="button" data-push-test hidden>Send a test</button> <button type="button" data-push-off hidden>Turn off</button></span>
+    <p class="partner-menu-push-note" data-push-note aria-live="polite" hidden></p>
+  </div>
   <p class="partner-menu-note" data-partner-note role="status" aria-live="polite" hidden></p>
   <p class="partner-menu-foot">Voice is AI-generated.</p>
 </div>

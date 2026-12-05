@@ -88,7 +88,7 @@ def test_a_provider_that_never_comes_back_is_retried_at_most_every_five_minutes_
     run_forever(m, OnceStop(3600, clock), interval=1.0, restart=p.start)
     assert 12 <= p.starts <= 20                                                                            # an hour: bounded, not a tight loop
     st = status(root)
-    assert st["restart_attempts"] == p.starts and "spawn failed" in st["last_restart_error"] and st["state"] == "offline"
+    assert st["restart_attempts"] == p.starts and "spawn failed" in st["last_restart_error"] and st["state"] == "failing" and st["probe_state"] == "offline"
     m.close()
 
 

@@ -16,6 +16,7 @@ import json
 import hmac
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -669,7 +670,7 @@ def _build_system_prompt(memory: str | None = None) -> str:
     build_state = _read_build_state()
     date_str = datetime.now().strftime("%A, %B %d, %Y %H:%M")
 
-    return _SYSTEM_PROMPT.format(
+    prompt = _SYSTEM_PROMPT.format(
         cos_soul=cos_soul,
         cos_context=cos_context,
         cos_memory=cos_memory,
@@ -677,6 +678,10 @@ def _build_system_prompt(memory: str | None = None) -> str:
         build_state=build_state,
         date_str=date_str,
     )
+    # #788: the one view of everything waiting on Robert, the same one Master Craftsman answers from. Off: "".
+    from domains.cos.owner_waiting_client import block as _waiting_block
+    waiting = _waiting_block()
+    return prompt + ("\n\n" + waiting if waiting else "")
 
 
 def _build_cos_voice_instructions(_user_id: str) -> str:
@@ -1034,6 +1039,19 @@ def _mc_send():
     return from_environ(os.environ, bindings=_bindings, history=_history)
 
 
+def _due_reminders():
+    """#664: a dated Actions item keeps one reminder in this scheduler's reminder store, delivered by Loop R."""
+    from domains.cos import follow_up_due
+    return follow_up_due.sync
+
+
+def _telegram_send():
+    """cos_send_telegram (#789): one Telegram to the owner on his request, through her own bot. Needs the binding store
+    (its delivery record keeps one send per message). Staging writes a test file unless the host chooses the phone."""
+    from domains.cos.telegram_send import from_environ
+    return from_environ(os.environ, bindings=_bindings, history=_history)
+
+
 def _board_tool():
     """F2 M2: cos_board, bound. The Board key (COS_BOARD_PROFILE_FILE, owner-only JSON) lives in cos-scheduler, never
     in the agent; COS_BOARD_URL is the fixed internal Board address. Otherwise None, and the listener refuses
@@ -1066,7 +1084,8 @@ def _start_tool_listener():
     from werkzeug.serving import make_server
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
                          _tools_app(bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
-                                    task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send()),
+                                    task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
+                                    telegram_send=_telegram_send(), due_reminders=_due_reminders()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")
@@ -1722,9 +1741,15 @@ def _get_agent_log_listing() -> list:
 # ── Web UI (v3: landing + four-tab SPA with sidebar photos) ───────────────────
 
 _VALID_TABS = {"home", "confer", "records", "flight", "record", "track", "store"}   # records: the CoS Board; flight: In flight
+_UI_LINKED_ID = re.compile(r"^cosc-[0-9a-f]{12,32}$|^cos-before-1-2$")   # domains.cos.history's conversation ids
 
 @app.route("/ui")
 def ui():
+    # A link to one conversation (/app/cos/?c=<id>, a phone notification's tap, #787) keeps its id through this redirect;
+    # Confer's page opens it (cos-history-ui.js). Only that one parameter is carried.
+    wanted = request.args.get("c")
+    if wanted and _UI_LINKED_ID.match(wanted):
+        return redirect("/ui/confer?c=" + wanted)
     return redirect("/ui/confer")
 
 
@@ -2030,6 +2055,13 @@ def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, at
             return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
                     "status": turn["status"] if turn else "pending", "saved": True, "reply_saved": False}
         # A confirmed saved answer still needs its recall projection below.
+    try:
+        from core.pending_actions.roots import cos_store
+        pending = cos_store()
+        if pending is not None and turn.get("conversation_id"):
+            pending.mark_partner_line(turn["conversation_id"])
+    except Exception:
+        pass
     conversation_log.append(_conversations_dir, conversation_id=turn["conversation_id"], turn_id=turn["turn_id"],
                             channel=channel, owner_text=owner_text, attachments=attachment_names,
                             reply=payload["reply"], files=payload.get("files"), projection=True)

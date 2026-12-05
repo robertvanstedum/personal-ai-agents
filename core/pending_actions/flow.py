@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from .classify import classify
+from .classify import classify, saved_line
 from .store import present
 from .words import parse
 
@@ -32,6 +32,9 @@ def consider(store, *, conversation: str, partner: str, owner: str, text: str,
         return {"outcome": "private", "spoken": PRIVATE_LINE, "handled": True}
     reading = classify(text)
     if reading is None:
+        from .classify import unrecognised_send
+        reading = unrecognised_send(text)
+    if reading is None:
         return None
     if reading.kind == "empty":
         return {"outcome": "empty", "spoken": EMPTY_LINE, "handled": True}
@@ -44,8 +47,9 @@ def consider(store, *, conversation: str, partner: str, owner: str, text: str,
     row = store.save(conversation=conversation, owner=owner, kind=reading.kind, text=reading.text,
                      addressee=reading.addressee, source=source, request_id=request_id,
                      preparing=reading.kind == "draft")
+    spoken = saved_line(reading.addressee, reading.text) if reading.addressee else SAVED_LINE
     return {"outcome": "draft" if reading.kind == "draft" else "saved", "action": present(row, full=True),
-            "pending_count": store.pending_count(conversation), "spoken": SAVED_LINE, "handled": True}
+            "pending_count": store.pending_count(conversation), "spoken": spoken, "handled": True}
 
 
 def _private_conversation(conversation: str) -> bool:
@@ -55,14 +59,6 @@ def _private_conversation(conversation: str) -> bool:
     if conversation.startswith("private:"):
         return True
     return False
-
-
-def keep_draft(store, conversation: str, action_id: str, text: str):
-    """The draft was written. Saving it still waits. The shown text becomes this text."""
-    row = store.replace_text(conversation, action_id, text, preparing=False)
-    if row is None:
-        return {"outcome": "gone", "spoken": GONE_LINE, "handled": True}
-    return {"outcome": "saved", "action": present(row, full=True), "spoken": SAVED_LINE, "handled": True}
 
 
 def listing(store, conversation: str) -> dict:
@@ -108,12 +104,28 @@ def _unsent(store, conversation, row) -> dict:
             "action": present(kept)}
 
 
+def _refused(receipt) -> str | None:
+    """A sender's refusal. The row is not marked sent, and this line is spoken."""
+    if not isinstance(receipt, dict) or receipt.get("refused") is not True:
+        return None
+    spoken = receipt.get("spoken")
+    if isinstance(spoken, str) and spoken.strip():
+        return spoken
+    return NOT_SENT_LINE
+
+
 def _send(store, conversation, row, sender, *, draft=False) -> dict:
     try:
         receipt = sender(row)
     except Exception:
         log.exception("pending action %s was not sent", row.get("id"))
         receipt = None
+    refused = _refused(receipt)
+    if refused is not None:
+        log.error("pending action %s was not sent to the managed helper; left waiting", row.get("id"))
+        released = _unsent(store, conversation, row)
+        released["spoken"] = refused
+        return released
     if not receipt:
         if not draft:
             log.error("pending action %s was not sent; left waiting", row.get("id"))
@@ -142,10 +154,14 @@ def change(store, conversation: str, text: str, *, owner: str, source: str = "ch
     store.drop(conversation, old["id"])
     # not_here is Chief of Staff refusing a new message. This row already exists, so the correction is saved.
     if made is None or made.get("outcome") in ("private", "not_here"):
-        row = store.save(conversation=conversation, owner=owner, kind=old.get("kind") or "send", text=text,
-                         addressee=old.get("addressee"), source=source, preparing=old.get("kind") == "draft")
+        reading = classify(text)
+        exact = reading.text if reading is not None and reading.kind == "send" else text
+        who = reading.addressee if reading is not None and reading.kind == "send" else old.get("addressee")
+        row = store.save(conversation=conversation, owner=owner, kind=old.get("kind") or "send", text=exact,
+                         addressee=who, source=source, preparing=old.get("kind") == "draft")
+        spoken = saved_line(who, exact) if who else SAVED_LINE
         return {"handled": True, "outcome": "saved", "replaced": old["id"], "action": present(row, full=True),
-                "spoken": SAVED_LINE}
+                "spoken": spoken}
     made["replaced"] = old["id"]
     return made
 

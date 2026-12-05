@@ -24,6 +24,8 @@ ROUTE = "claude-code.subscription"                              # the plan sign-
 LaunchRefused = launch.LaunchRefused                            # a start the launch contract refuses, before any spawn (names only)
 
 PERMISSION_MODES = ("default", "acceptEdits", "plan")          # bypassPermissions is not offered
+_SIGNED_OUT = re.compile(r"failed to authenticate|authentication_error|oauth|please run /login|not logged in|invalid api key|\b401\b", re.I)
+SIGNIN_CHECK_TIMEOUT_S = 20
 _TOOL = re.compile(r"^[A-Za-z0-9_:*.\-/ ()]{1,400}$")
 BUDGET_MAX_USD = 50.0
 
@@ -40,7 +42,7 @@ class ClaudeStreamProvider(Provider):
 
     def __init__(self, *, claude_bin: str, session_id: str, cwd: str, allowed_tools: list[str], ledger_root: str, permission_mode: str = "default",
                  max_budget_usd=5.0, resume: bool = False, display_name: str = "", helper_bash: str | None = None, popen=subprocess.Popen, recycle_fraction: float = 0.6,
-                 binary_sha256: str | None = None):
+                 binary_sha256: str | None = None, run=subprocess.run):
         if not os.path.isabs(ledger_root):
             raise ValueError("ledger_root must be an absolute path (there is no default ledger for a managed session)")
         self.ledger_root = ledger_root
@@ -78,7 +80,9 @@ class ClaudeStreamProvider(Provider):
         self._seq = 0
         self.usage_sink = None                           # called with each cost record (the manager appends it to the day's usage file); a record without a cost says so
         self._unknown = False                            # a result arrived without a readable cost: usage may be undercounted until the process is replaced
-        self._turns = 0
+        self._turns = 0                                  # every finished turn of every process (never reset): the manager tells turns apart by it
+        self._last_turn = None
+        self._run = run                                  # runs the sign-in check (``claude auth status``), never a model
         self._recycles = 0
         self.display_name = re.sub(r"[^\w .\-]", "", display_name)[:60]
         self._popen = popen
@@ -212,10 +216,18 @@ class ClaudeStreamProvider(Provider):
                         self._unknown = True                                # the record could not be kept: usage is unknown, not zero
                 raw = ev.get("permission_denials")
                 denied = [d.get("tool_name", "?") for d in raw if isinstance(d, dict)] if isinstance(raw, list) else []
-                if denied:
+                failed = bool(ev.get("is_error") or (isinstance(ev.get("subtype"), str) and ev["subtype"] != "success"))
+                if failed:
+                    # A lost sign-in comes back as an error result (seen live 4 Dec 2026: is_error with subtype "success" and the text "Failed to authenticate:
+                    # OAuth session expired and could not be refreshed"). It is named as signed_out with a fixed code; the text itself is never copied.
+                    words = ev.get("result") if isinstance(ev.get("result"), str) else ""
+                    if _SIGNED_OUT.search(words):
+                        self._attention = "signed_out:" + ("sign_in_expired" if re.search(r"expired|refresh", words, re.I) else "sign_in_refused")
+                    else:
+                        self._attention = f"turn_failed:{str(ev.get('subtype') or 'error')[:40]}"
+                elif denied:
                     self._attention = "permission_denied:" + ",".join(sorted(set(str(x) for x in denied)))[:100]     # the normal approval policy blocked a tool: shown, never auto-approved
-                elif ev.get("is_error") or (isinstance(ev.get("subtype"), str) and ev["subtype"] != "success"):
-                    self._attention = f"turn_failed:{str(ev.get('subtype') or 'error')[:40]}"
+                self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
 
     # ── cost and the restart before the cap (#296) ──
     def usage_unknown(self) -> bool:
@@ -237,6 +249,31 @@ class ClaudeStreamProvider(Provider):
         self.start()
         with self._lock:
             self._recycles += 1
+
+    # ── health (#784) ──
+    def last_turn(self) -> dict | None:
+        with self._lock:
+            return None if self._last_turn is None else dict(self._last_turn)
+
+    def sign_in_check(self) -> tuple[bool, str] | None:
+        """``claude auth status --json`` with the session's own environment (the same sign-in the session uses). No model is called. It sees a sign-in
+        that is gone; a stored sign-in the server no longer honours shows up as the next turn's signed_out instead. None when it could not be run."""
+        env = self.child_env()
+        try:
+            self.launch_record(env)                                                     # the same launch contract as a start: a binary off its pin is never run, not even to check
+        except launch.LaunchRefused as exc:
+            return (False, "not_signed_in") if getattr(exc, "code", "") == "signin_missing" else None
+        except Exception:
+            return None
+        try:
+            out = self._run([self.claude_bin, "auth", "status", "--json"], capture_output=True, text=True, timeout=SIGNIN_CHECK_TIMEOUT_S, env=env,
+                            cwd=self.cwd, stdin=subprocess.DEVNULL)
+            doc = json.loads(out.stdout or "")
+        except Exception:
+            return None
+        if not isinstance(doc, dict) or not isinstance(doc.get("loggedIn"), bool):
+            return None
+        return (True, "") if doc["loggedIn"] else (False, "not_signed_in")
 
     # ── Provider ──
     def probe(self) -> Probe:
