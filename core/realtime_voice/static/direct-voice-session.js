@@ -183,6 +183,11 @@ const CAPTURE_POST_MS = 15000;            // a transcript post or heartbeat: pas
 const CONSULT_POST_MS = 35000;            // above the server's 25 s wait (it answers pending then): past it, unknown
 const CONTROL_POST_MS = 10000;            // one Keep talking request
 const DIAG_MAX = 60;                      // #799: the line's diagnostics a session sends the server's log, at most
+// #799 (the owner's design, 5 Dec 2026): after a long quiet the voice asks whether he is still there; with no word after
+// that the call ends, and the page says so. The times are the server's (capabilities quiet_check); none: no quiet check.
+const QUIET_END = 'Voice stopped: no answer for a while. What was said is kept; typing still works.';
+const quietCheckOf = (q) => (q && typeof q === 'object'
+  ? { askAfterMs: Number(q.ask_seconds) * 1000, endAfterMs: Number(q.end_seconds) * 1000 } : null);
 // The bootstrap POST and the reading of its answer (review W N3; the controller's opt-in bootstrapTimeoutMs): above the
 // portal's generic bound (5 s to connect, 30 s to read), so the server's own answer or refusal always comes first. Past it
 // the start fails as "the server did not answer"; End pressed while connecting still ends it sooner (START_END_MS).
@@ -1415,6 +1420,13 @@ export function directVoice(d) {
       },
       openingInstruction: null,                   // the server composes the session's instructions; the page sends none
       onDiagnostic: diagnose,
+      // A check still out, the voice answering or speaking, or a summary under way is not quiet.
+      quietCheck: quietCheckOf(direct.quiet_check),
+      quietBusy: () => checking || awaiting.size > 0 || responding || speaking || lifecycle !== 'live',
+      onQuiet: (stage) => {
+        diagnose({ kind: 'client', state: `quiet_${stage}` });
+        if (stage === 'ending' && !finalized) endedWords = [QUIET_END, false];
+      },
       onSessionInfo: (info) => {
         if (typeof info?.voice_session_id === 'string') sid = info.voice_session_id;
         // Ended while the server was still starting it: that session is ended on the server too, never left open. The

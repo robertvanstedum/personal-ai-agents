@@ -22,6 +22,7 @@ from flask import Response, jsonify, request, send_from_directory, stream_with_c
 from core.realtime_voice import budget
 from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.duration_guard import DurationGuard
+from core.realtime_voice.quiet import quiet_check
 # MC's reply as plain speech, cut at SPEECH_MAX_CHARS with a spoken pointer to the chat: the direct path's too (Spec 165 §4.2).
 from core.realtime_voice.direct_host import SPEECH_MAX_CHARS, speakable as _speakable  # noqa: F401
 
@@ -97,6 +98,7 @@ def capabilities():
     # voice_path is chained unless the host env names direct or realtime. The page uses it to choose the walk.
     return jsonify({"ok": True, "mode": mode, "default_provider": default.provider, "providers": [p.public_dict() for p in listed], "budget": budget.public_status(), "managed_realtime": cfg().get("mc_managed_realtime"),
                     "voice_path": voice_path(os.environ),
+                    "quiet_check": quiet_check(os.environ),          # #799: the walk asks after a long quiet, then ends
                     "direct_voice": direct, **({"direct_records": records} if records and not direct else {})})
 
 

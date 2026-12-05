@@ -40,12 +40,13 @@ Object.defineProperty(globalThis, 'navigator', {
 });
 
 class FakePC {
-  constructor() { this.connectionState = 'connected'; this.iceConnectionState = 'connected'; this.inBytes = 0; this.outPackets = 0; this.closed = false; this.withStats = true; }
+  constructor() { this.connectionState = 'connected'; this.iceConnectionState = 'connected'; this.inBytes = 0; this.outPackets = 0; this.consent = 0; this.closed = false; this.withStats = true; }
   async getStats() {
     if (!this.withStats) throw new Error('no stats');
     return new Map([
       ['t', { type: 'transport', bytesReceived: this.inBytes }],
       ['o', { type: 'outbound-rtp', kind: 'audio', packetsSent: this.outPackets }],
+      ['p', { type: 'candidate-pair', nominated: true, state: 'succeeded', bytesReceived: 0, responsesReceived: this.consent }],
     ]);
   }
   close() { this.closed = true; this.connectionState = 'closed'; }
@@ -119,6 +120,15 @@ let n = 0;
   await pass(c, 20, { inFlows: false });
   assert.deepEqual(c.seen.closed, ['connection_lost'], 'said once');
   assert.ok(!intervals.at(-1).live, 'the watch stopped');
+  n++;
+}
+
+// The far end still answers the connection's consent checks: the line is up, however quiet, even with no other bytes in.
+{
+  const c = call();
+  await pass(c, 4);
+  for (let s = 0; s < 60; s += 2) { clock += 2000; c.pc.outPackets += 50; if (s % 4 === 0) c.pc.consent += 1; await c.a._sample(c.pc); }
+  assert.deepEqual(c.seen.closed, [], 'a minute with only consent answers in: still open');
   n++;
 }
 

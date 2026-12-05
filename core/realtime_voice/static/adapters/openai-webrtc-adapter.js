@@ -24,8 +24,10 @@ const CONNECTION_GRACE_MS = 6000;
 
 // #799, the owner's screen-sleep test (5 Dec 2026): the call stayed "connected" for 11 minutes while nothing was heard either
 // way, and the page went on as if it were live. Three watches run while the call is open, sampled every HEALTH_EVERY_MS:
-// - the line: no bytes in on the connection for STALL_MS, or no audio packets out. Silence is not a stall: a quiet owner's
-//   microphone still sends audio, and the far end still sends its reports, so 20 or 30 s of nobody talking goes on;
+// - the line: nothing in on the connection for STALL_MS (no bytes, and no answer to the connection's own consent checks),
+//   or no audio packets out. Silence is not a stall: a quiet owner's microphone still sends audio, and the far end still
+//   sends its reports and answers its checks, so any length of nobody talking goes on (the controller's quiet check, not
+//   this, decides when a long quiet ends a call);
 // - the microphone: muted or ended by the phone (a locked screen, a phone call, Siri). It is asked for again when the page
 //   is shown; still not back after MIC_LOST_MS (a minute, the owner's rule) the line is reported lost;
 // - the call's audio: paused by the phone, played again when the page is shown.
@@ -232,8 +234,12 @@ export class OpenAIWebRTCAdapter {
         if (r.type === "transport") { transport = true; inBytes += Number(r.bytesReceived) || 0; }
         if (r.type === "outbound-rtp" && (r.kind || r.mediaType) === "audio") outPackets += Number(r.packetsSent) || 0;
       });
-      if (!transport) report.forEach((r) => {
-        if (r.type === "candidate-pair" && (r.nominated || r.selected) && r.state === "succeeded") inBytes += Number(r.bytesReceived) || 0;
+      // The pair in use: its bytes where the browser gives no transport entry, and always its consent checks (the far
+      // end answers every few seconds while the line is up, talking or not), so a quiet line never reads as dead.
+      report.forEach((r) => {
+        if (r.type !== "candidate-pair" || !(r.nominated || r.selected) || r.state !== "succeeded") return;
+        if (!transport) inBytes += Number(r.bytesReceived) || 0;
+        inBytes += (Number(r.responsesReceived) || 0) + (Number(r.requestsReceived) || 0);
       });
     } catch (_) { return; }
     if (this._pc !== pc || this._lost) return;

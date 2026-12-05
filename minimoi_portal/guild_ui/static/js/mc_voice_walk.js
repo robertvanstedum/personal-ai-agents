@@ -25,7 +25,7 @@ const waitOnline = (ms) => new Promise((resolve) => {
   window.addEventListener('online', done);
 });
 
-export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost }) {
+export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost, quiet = null }) {
   const { RealtimeVoiceController } = await import(`${api}/mc/voice/static/realtime-voice-controller.js`);
   const turns = [];
   let sessionId = null;
@@ -35,6 +35,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   let rejoins = 0;
   let rejoined = false;
   let diagSent = 0;
+  let toolsOut = 0;                          // #799: a lookup still running is not quiet
   const diagnose = (diag) => {
     if (!sessionId || diagSent >= DIAG_MAX) return;
     diagSent += 1;
@@ -56,6 +57,17 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     requestHeaders: headers,
     onSessionInfo(info) { sessionId = info?.voice_session_id || sessionId; ready(); },
     onDiagnostic: (diag) => diagnose(diag),
+    // #799 (the owner's design, 5 Dec 2026): after a long quiet MC asks whether he is still there; with no word after
+    // that the walk stops (no reconnect), says so, and keeps what was said. The times are the server's.
+    quietCheck: quiet ? { askAfterMs: Number(quiet.ask_seconds) * 1000, endAfterMs: Number(quiet.end_seconds) * 1000 } : null,
+    quietBusy: () => toolsOut > 0,
+    onQuiet: (stage) => {
+      diagnose({ kind: 'client', state: `quiet_${stage}` });
+      if (stage !== 'ending' || !active) return;
+      stop('quiet');
+      say('Voice stopped: no answer for a while. What was said is kept; typing still works.');   // before the page lets go
+      try { onLost?.(); } catch (_) { /* the page tidies up on its own (quietly: this line stays) */ }
+    },
     onFatalError(info) {
       const detail = info?.detail || 'could not start';
       failed(new Error(detail));
@@ -97,7 +109,8 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   hooks.onFunctionCall = (call) => {
     let query = '';
     try { query = JSON.parse(call?.arguments || '{}').query || ''; } catch (_) { query = ''; }
-    return post('tool', { name: call?.name, query }).then((body) => {
+    toolsOut += 1;
+    return post('tool', { name: call?.name, query }).finally(() => { toolsOut -= 1; }).then((body) => {
       const shown = typeof body?.text === 'string' ? body.text.slice(0, 1500) : '';
       if (shown) { try { paint?.('mc', stripSpokenLabel(shown)); } catch (_) { /* the call carries on */ } }
       return JSON.stringify(body || {});

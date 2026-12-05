@@ -572,6 +572,7 @@ def test_client_diagnostics_are_logged_for_the_owner_only(rig, capsys):
     with the browser's name; only the session's owner may send them, before or just after its end; nothing is kept."""
     r = rig
     assert r.metadata["client_url"] == "/tp/voice/api/realtime-voice/session/{session_id}/client"
+    assert r.metadata["quiet_check"] == {"ask_seconds": 60, "end_seconds": 30}          # #799: the page's quiet check
     sid = start(r)
     url = BASE + f"/session/{sid}/client"
     kept_before = len(r.store.rows)

@@ -344,3 +344,14 @@ def test_the_walk_logs_the_phones_line_microphone_and_audio_changes(turned, prov
     assert [m for m in capsys.readouterr().out.splitlines() if "voice client" in m] == [
         '[realtime_voice] mc walk voice client session=abc-123 kind=lost why=microphone at_ms=5 ua="Mozilla/5.0 (iPhone)"']
     assert client.post(url, json={"kind": "words"}, headers=write_headers(token)).status_code == 422
+
+
+def test_capabilities_carry_the_quiet_check_times(turned, provider, monkeypatch):
+    """#799: the walk's quiet check takes the server's times (MINIMOI_VOICE_QUIET_*); 0 turns it off."""
+    _on(monkeypatch)
+    client = turned.owner()
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] == {"ask_seconds": 60, "end_seconds": 30}
+    monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "90")
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"]["ask_seconds"] == 90
+    monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "0")
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] is None

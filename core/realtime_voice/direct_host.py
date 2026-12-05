@@ -33,6 +33,7 @@ from flask import Blueprint, copy_current_request_context, g, has_request_contex
 
 from core.realtime_voice import budget as shared_budget
 from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
+from core.realtime_voice.quiet import quiet_check
 from core.realtime_voice.consult import CAP, CAP_LINE, HOLD_AFTER_SECONDS, HOLDING_LINE, ConsultLedger, valid_token
 from core.realtime_voice.duration_guard import DurationGuard
 from core.realtime_voice.errors import SessionRefused, VoiceUnavailable
@@ -3516,6 +3517,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 "end_url": url_prefix + "/api/realtime-voice/session/{session_id}/end",
                 "transcript_url": url_prefix + "/api/realtime-voice/session/{session_id}/transcript",
                 "client_url": url_prefix + "/api/realtime-voice/session/{session_id}/client",
+                "quiet_check": quiet_check(environ),          # #799: the voice asks after a long quiet, then ends
                 "summary_url": url_prefix + "/api/realtime-voice/session/{session_id}/summary",
                 "summary_decision_url": url_prefix + "/api/realtime-voice/session/{session_id}/summary/decision",
                 "reconcile_url": url_prefix + "/api/realtime-voice/consult/{session_id}/{owner_item_id}",
