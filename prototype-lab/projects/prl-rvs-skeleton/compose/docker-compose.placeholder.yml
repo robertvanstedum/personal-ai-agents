@@ -12,7 +12,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     command: ["postgres", "-c", "shared_buffers=16MB", "-c", "max_connections=20", "-c", "work_mem=1MB"]
     secrets: [db_password]
-    volumes: ["db_data:/var/lib/postgresql/data"]
+    volumes: ["db_data:/var/lib/postgresql"]   # PostgreSQL 18+ layout: data in a version subdirectory
     networks: [lab_internal]
     mem_limit: 160m
     cpus: 0.25
