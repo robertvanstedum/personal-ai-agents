@@ -455,6 +455,9 @@ def test_chief_of_staff_never_reads_the_guild_ledger(monkeypatch):
     import types
     from core.pending_actions import hands
     from domains.cos import pending_routes
+    # No connection mirror here: since #780's fix (88be4332) an unreadable mirror counts as managed and holds the task,
+    # and other tests leave DATABASE_URL=postgresql://unused behind (tests/supervision/test_supervision.py).
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     assert pending_routes.ledger_root() is None
     reads = []
     package, ledger = types.ModuleType("core.agent_requests"), types.ModuleType("core.agent_requests.ledger")

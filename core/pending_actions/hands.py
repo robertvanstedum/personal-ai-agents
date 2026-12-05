@@ -11,7 +11,18 @@ MANAGED = "Claude Code, the managed helper"
 DESKTOP = "Claude Code, the desktop session"
 
 _BROWSER = re.compile(r"\bbrowser\b", re.I)
-_HOST = re.compile(r"\b(?:host|dev)\b", re.I)
+# A host or environment the task would run on, not the word alone (Grok's #780 review): "Check the voice on Dev." and
+# "Restart the dev server." need a host; "Review the dev release notes." does not. A preposition before an environment's
+# name (on Dev, to staging, in production, on EC2, on the host), an environment's host noun (dev server, staging box,
+# production host), Dev's address, or a host named as one (the host, a host, host machine).
+_ENV = r"(?:dev|staging|prod|production|ec2)"
+_HOST = re.compile(
+    r"\b(?:on|to|in|into|onto|from|at)\s+(?:the\s+)?(?:" + _ENV + r"|host)\b"
+    r"|\b" + _ENV + r"\s+(?:host|server|box|machine|instance|environment|container)s?\b"
+    r"|\bdev\.minimoi\.ai\b"
+    r"|\b(?:the|a|this|that|our|its)\s+host\b|\bhost\s+(?:machine|shell|command)s?\b",
+    re.I,
+)
 # A call he would have to place or join. "Call Codex." is a message to Codex.
 _CALL = re.compile(
     r"\b(?:start|place|make|open|join|begin)\s+(?:(?:a|the|his|her)\s+)?call\b"

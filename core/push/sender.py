@@ -14,6 +14,7 @@ it too. Nothing here logs an endpoint, a key or a response body: results are sta
 from __future__ import annotations
 
 import json
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -28,8 +29,10 @@ VAPID_EXP_S = 12 * 3600
 
 PARTNERS = {"master_craftsman": "Master Craftsman", "chief_of_staff": "Chief of Staff"}
 # RFC 8030 Topic: at most 32 characters of the URL-safe base64 alphabet. One per partner, so messages that wait while
-# the phone is offline collapse into one.
-TOPICS = {"master_craftsman": "master-craftsman", "chief_of_staff": "chief-of-staff", "test": "mini-moi-test"}
+# the phone is offline collapse into one. Letters only: Apple's push service (web.push.apple.com) refuses a topic with
+# "-" as 400 BadWebPushTopic although RFC 8030 allows it; "minimoitest" got 201 on production, 5 Dec 2026 (#790).
+TOPICS = {"master_craftsman": "mastercraftsman", "chief_of_staff": "chiefofstaff", "test": "minimoitest"}
+TOPIC_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")      # what every push service accepts, Apple's included
 
 
 def payload(title: str, navigate: str, *, body: str = BODY, app_badge: int | None = None) -> dict:
