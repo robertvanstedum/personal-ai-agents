@@ -21,10 +21,10 @@ def test_pinned_partner_cards_have_change_notes_and_the_settled_voices():
     assert cos["OpenAI voice"] == "ballad" and cos["Grok voice"] == "ara"
     assert mc["Change note"] == "yes" and cos["Change note"] == "yes"
     assert set(mc) == set(cos)
-    # This slice's production file sets the direct path. The pages follow the file. It is not released.
-    assert found["Guild"]["production_path"] == "direct, the provider the owner chooses"
-    assert found["Guild"]["production_path"] == found["Chief of Staff"]["production_path"]
-    assert "walk" not in found["Guild"]["production_path"]
+    # Production Master Craftsman keeps the walk (the owner's decision, 4 Dec 2026, #790); Chief of Staff's production
+    # path stays direct. The pages follow the production file. Both partners share the Dev path.
+    assert found["Guild"]["production_path"] == "walk, OpenAI only"
+    assert found["Chief of Staff"]["production_path"] == "direct, the provider the owner chooses"
     assert found["Guild"]["dev_path"] == found["Chief of Staff"]["dev_path"]
 
 

@@ -6,7 +6,7 @@ Find it here: `docs/registers/`. Each domain page is the source. This page only 
 
 ## Guild
 
-Production voice path: direct, the provider the owner chooses
+Production voice path: walk, OpenAI only
 
 Dev voice path: direct, the provider the owner chooses
 

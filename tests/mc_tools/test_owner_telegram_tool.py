@@ -113,11 +113,15 @@ def test_the_catalogue_takes_only_text_so_no_recipient_can_be_named():
             catalogue.validate("minimoi_owner_telegram", args)
 
 
-def test_both_policies_enable_it_at_tier_2_and_the_container_offers_it():
-    for name in ("mc-policy.prod.json", "mc-policy.example.json"):
-        doc = json.loads((ROOT / "services/mc_operations/policy" / name).read_text())
-        rule = policy._rule(next(r for r in doc["rules"] if r["handler"] == "owner_telegram_v1"))
-        assert (rule.tool, rule.tier, rule.capability) == ("minimoi_owner_telegram", 2, "owner.telegram.send")
+def test_the_example_policy_enables_it_at_tier_2_and_the_container_offers_it():
+    # #790: production's policy keeps the approved 28 Nov revision, so Master Craftsman's Telegram stays off there until
+    # the owner approves a revision that carries it (a new revision unapproved would refuse every MC tool, not only this).
+    doc = json.loads((ROOT / "services/mc_operations/policy/mc-policy.example.json").read_text())
+    rule = policy._rule(next(r for r in doc["rules"] if r["handler"] == "owner_telegram_v1"))
+    assert (rule.tool, rule.tier, rule.capability) == ("minimoi_owner_telegram", 2, "owner.telegram.send")
+    prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
+    assert prod["revision"] == "mc-prod-20261128-team-repositories"
+    assert not [r for r in prod["rules"] if r["handler"] == "owner_telegram_v1"]
     config = json.loads((ROOT / "docker/mc-agent-container/openclaw.json").read_text())
     assert "minimoi_owner_telegram" in config["plugins"]["entries"]["minimoi-tools"]["config"]["tools"]
     assert "minimoi_owner_telegram" in config["agents"]["entries"]["mc-chat"]["tools"]["alsoAllow"]
