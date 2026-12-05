@@ -27,6 +27,16 @@ from .retained import encoded
 
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}')
 BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9_./-]{0,199}')
+LOGIN = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?')
+TEXT_CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f\r]')
+
+
+def base_branch_ok(name):
+    """A plain branch name GitHub stores unchanged (git check-ref-format rules)."""
+    parts = name.split('/') if type(name) is str else ['']
+    return (BRANCH.fullmatch(name or '') is not None and not name.startswith(('refs/', 'publisher/'))
+            and '..' not in name and '@{' not in name and not name.endswith('.')
+            and all(part and not part.startswith('.') and not part.endswith('.lock') for part in parts))
 MAX_RESPONSE = 1024 * 1024
 MARKER_FORMAT = 'minimoi.github-draft/1'
 
@@ -73,16 +83,26 @@ class GitHubApi:
 
 
 class GitHubDraftTarget(DraftDependency):
-    def __init__(self, *, target_id, owner, repo, base_branch, repository, git_target, connect, observations, api):
-        require(BRANCH.fullmatch(base_branch) is not None and '..' not in base_branch
-                and not base_branch.endswith(('/', '.lock')), 'github_configuration')
+    def __init__(self, *, target_id, owner, repo, base_branch, author_login, repository, git_target, connect,
+                 observations, api):
+        require(base_branch_ok(base_branch) and LOGIN.fullmatch(author_login or '') is not None, 'github_configuration')
         require(type(api) is not type(None) and (api.owner, api.repo) == (owner, repo), 'github_configuration')
         self.target_id, self.owner, self.repo, self.base_branch = target_id, owner, repo, base_branch
+        # The account the publisher token acts as: a PR anyone else opened is never ours.
+        self.author_login = author_login
         self.repository, self.git, self.connect, self.observations, self.api = (
             repository, git_target, connect, observations, api)
 
     def _expected(self, pub, doc, source):
-        """The exact pull request this approval allows, marker included."""
+        """The exact pull request this approval allows, marker included.
+
+        Refuses text GitHub would store differently (trimmed title, CR, control
+        characters): the effect would happen but could never read back.
+        """
+        title, text = doc['title'], doc['body']
+        require(title == title.strip() and '\n' not in title and '\t' not in title
+                and not TEXT_CONTROL.search(title) and not TEXT_CONTROL.search(text)
+                and text == text.rstrip() and '<!--' not in text, 'draft_text')
         marker = encoded(dict(schema=MARKER_FORMAT, operation_id=pub.operation_id,
                               request_sha256=pub.request.arguments_sha256, git_operation_id=doc['git_operation_id'],
                               git_request_sha256=doc['git_request_sha256'], result_commit=source.result_revision))
@@ -94,10 +114,17 @@ class GitHubDraftTarget(DraftDependency):
         status, rows = self.api.request('GET', 'pulls', query={'head': f'{self.owner}:{head}', 'state': 'all',
                                                                'per_page': '100'}, end=end)
         require(status == 200 and type(rows) is list and len(rows) < 100, 'github_list')
-        # The head filter is server-side; keep only exact rows from THIS repository.
+        # Every row for this head name, whatever repository it claims (pre-check
+        # blocks on any of them); readback then demands exactly one, ours.
         return [row for row in rows if type(row) is dict and type(row.get('head')) is dict
-                and row['head'].get('ref') == head
-                and (row['head'].get('repo') or {}).get('full_name') == f'{self.owner}/{self.repo}']
+                and row['head'].get('ref') == head]
+
+    def _ours(self, row):
+        # GitHub returns canonical case; the configured remote may differ in case.
+        repo = (row['head'].get('repo') or {}).get('full_name')
+        user = (row.get('user') or {}).get('login')
+        return (type(repo) is str and repo.casefold() == f'{self.owner}/{self.repo}'.casefold()
+                and type(user) is str and user.casefold() == self.author_login.casefold())
 
     def send(self, pub, artifact, deadline):
         verify_bytes(pub, artifact)
@@ -120,7 +147,9 @@ class GitHubDraftTarget(DraftDependency):
             rows = self._pulls(expected['head'], time.monotonic() + 30)
         except Exception:
             return Readback('unknown')
-        if len(rows) != 1:
+        # A closed draft still matches: the approved effect happened. The
+        # prerequisite push must still read back too (_dependency).
+        if len(rows) != 1 or not self._ours(rows[0]):
             return Readback('unknown')
         row = rows[0]
         if not (row.get('draft') is True and row.get('title') == expected['title']

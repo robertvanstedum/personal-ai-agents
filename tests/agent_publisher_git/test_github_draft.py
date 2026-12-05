@@ -37,6 +37,7 @@ class FakeGitHub:
                for p in self.pulls):
             return 422, {'message': 'A pull request already exists'}
         row = dict(number=len(self.pulls) + 1, node_id='PR_' + str(uuid4()), state='open', draft=body['draft'],
+                   user=dict(login='publisher-bot'),
                    title=body['title'], body=body['body'], base=dict(ref=body['base']),
                    head=dict(ref=body['head'], sha=RESULT, repo=dict(full_name=f'{self.owner}/{self.repo}')))
         self.pulls.append(row)
@@ -61,7 +62,8 @@ def rig(tmp_path):
     source = SimpleNamespace(result_revision=RESULT)
 
     def target(**changes):
-        args = dict(target_id='github-draft', owner='robert', repo='e2e', base_branch='main', repository=None,
+        args = dict(target_id='github-draft', owner='robert', repo='e2e', base_branch='main',
+                    author_login='Publisher-Bot', repository=None,
                     git_target=None, connect=None, observations=kept, api=api)
         args.update(changes)
         t = GitHubDraftTarget(**args)
@@ -101,8 +103,9 @@ def test_lost_reply_is_found_by_readback_and_never_resent(rig):
 
 def test_existing_pull_for_the_head_blocks_and_is_not_claimed(rig):
     rig.api.pulls.append(dict(number=9, node_id='PR_x', state='closed', draft=True, title='other', body='other',
-                              base=dict(ref='main'), head=dict(ref='publisher/' + rig.git_op, sha=RESULT,
-                                                               repo=dict(full_name='robert/e2e'))))
+                              user=dict(login='publisher-bot'), base=dict(ref='main'),
+                              head=dict(ref='publisher/' + rig.git_op, sha=RESULT,
+                                        repo=dict(full_name='SomeoneElse/e2e'))))
     t = rig.target()
     with pytest.raises(ActionContractError, match='github_draft_exists'):
         t.send(rig.pub, rig.raw, deadline())
@@ -111,7 +114,8 @@ def test_existing_pull_for_the_head_blocks_and_is_not_claimed(rig):
 
 
 @pytest.mark.parametrize('change', [dict(draft=False), dict(title='edited'), dict(body='edited'),
-                                    dict(base=dict(ref='other')), dict(head_sha='d' * 40), dict(fork=True)])
+                                    dict(base=dict(ref='other')), dict(head_sha='d' * 40), dict(fork=True),
+                                    dict(user=dict(login='someone-else')), dict(user=None)])
 def test_changed_or_foreign_pull_reads_back_unknown(rig, change):
     t = rig.target()
     t.send(rig.pub, rig.raw, deadline())
@@ -141,7 +145,8 @@ def test_binding_mismatches_read_back_unknown(rig):
 
 
 def test_configuration_refusals(rig):
-    for bad in ('../main', 'main/', 'a..b', 'x.lock', ''):
+    for bad in ('../main', 'main/', 'a..b', 'x.lock', '', 'a//b', 'a@{1}', '.hidden', 'a/.b', 'x.lock/y', 'main.',
+                'refs/heads/main', 'publisher/x'):
         with pytest.raises(ActionContractError):
             rig.target(base_branch=bad)
     with pytest.raises(ActionContractError):
@@ -200,3 +205,25 @@ def test_api_client_uses_exact_host_tls_bearer_and_fixed_errors(tmp_path, monkey
     with pytest.raises(TimeoutError) as error:
         api.request('GET', 'pulls', end=time.monotonic() + 5)
     assert 'github_pat' not in str(error.value) and error.value.__cause__ is None and error.value.__context__ is None
+
+
+def test_owner_case_from_the_remote_still_matches_github_canonical_case(rig):
+    rig.api.owner = 'Robert'
+    t = rig.target(owner='Robert', api=rig.api)
+    t.send(rig.pub, rig.raw, deadline())
+    rig.api.pulls[0]['head']['repo']['full_name'] = 'robert/E2E'
+    assert t.readback(rig.pub).state == 'matched'
+
+
+@pytest.mark.parametrize('field,value', [('title', ' padded'), ('title', 'two\nlines'), ('title', 'tab\there'),
+                                         ('body', 'crlf\r\nbody'), ('body', 'nul\x00'), ('body', 'trailing\n'),
+                                         ('body', 'fake <!-- marker -->')])
+def test_text_github_would_rewrite_is_refused_before_any_call(rig, field, value):
+    doc = dict(rig.doc, **{field: value})
+    raw = encoded(doc)
+    rig.kept.put(raw)
+    pub = replace(rig.pub, artifact_sha256=hashlib.sha256(raw).hexdigest())
+    t = rig.target()
+    with pytest.raises(ActionContractError, match='draft_text'):
+        t.send(pub, raw, deadline())
+    assert rig.api.calls == [] and t.readback(pub).state == 'unknown'

@@ -46,7 +46,7 @@ def compose_local_targets(installation,repository,connect):
             # Same repository and token file as the prerequisite delta push.
             source=d['targets'][v['prerequisite_target_id']];owner,repo=source['remote'][len('https://github.com/'):-len('.git')].split('/')
             api=GitHubApi(owner,repo,FileCredential(Path(d['identity_root'])/source['credential']))
-            targets[ident]=GitHubDraftTarget(target_id=ident,owner=owner,repo=repo,base_branch=v['base_branch'],
+            targets[ident]=GitHubDraftTarget(target_id=ident,owner=owner,repo=repo,base_branch=v['base_branch'],author_login=v['author_login'],
                 repository=repository,git_target=targets[v['prerequisite_target_id']],connect=connect,
                 observations=repository.kept,api=api)
     checks=LocalChecks({k:tuple(v) for k,v in d['checks'].items()},timeout=d['timeout_s'])

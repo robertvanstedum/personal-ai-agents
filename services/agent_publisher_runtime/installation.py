@@ -98,7 +98,7 @@ class PublisherInstallation:
                 # Separate effect on the SAME GitHub repository as its verified prerequisite push.
                 source=doc['targets'].get(target['prerequisite_target_id'])
                 need(source is not None and source['kind']=='git_delta' and source['remote'].startswith('https://'),'draft_dependency')
-                b=target['base_branch'];need('..' not in b and not b.endswith(('/','.lock')),'github_base_branch');continue
+                from core.agent_publisher.github_draft import base_branch_ok;need(base_branch_ok(target['base_branch']),'github_base_branch');continue
             field='path' if target['kind']=='local_git' else 'object_root'
             p=existing_root(target[field]);need(p.is_relative_to(parent) and p!=parent,'disposable_target')
             if target['kind']=='local_draft':need(target['prerequisite_target_id'] in doc['targets'] and doc['targets'][target['prerequisite_target_id']]['kind']=='local_git','draft_dependency')
