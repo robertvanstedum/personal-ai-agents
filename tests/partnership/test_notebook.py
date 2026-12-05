@@ -254,3 +254,14 @@ def test_owner_request_seat_and_scope_still_gate(nb, seat, source, scope):
                             'source_event_id': source}, scope)
     assert r.status_code == 403
     assert count(remote) == 1
+
+
+def test_writer_checkout_refuses_a_plain_commit_but_writes_still_work(nb):
+    """The writer's checkout shows every file as deleted by design; a plain commit there is refused."""
+    call, _, _, remote, checkout, _ = nb
+    hook = checkout / '.git' / 'hooks' / 'pre-commit'
+    assert 'minimoi-writer-guard' in hook.read_text()
+    r = subprocess.run(['git', '-C', str(checkout), '-c', 'user.name=x', '-c', 'user.email=x@localhost',
+                        'commit', '--allow-empty', '-qm', 'oops'], capture_output=True, text=True)
+    assert r.returncode != 0 and 'writer checkout' in r.stderr
+    assert save(call, 'cos', 'after-guard.md', 'still saves').status_code == 200

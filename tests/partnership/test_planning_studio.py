@@ -19,7 +19,7 @@ def git(p, *args):
 
 def commit(p):
     git(p, 'add', '.')
-    git(p, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'fixture')
+    git(p, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '--no-verify', '-qm', 'fixture')  # fixture shortcut past the writer-checkout guard
 
 
 @pytest.fixture
