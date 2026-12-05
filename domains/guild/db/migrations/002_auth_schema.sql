@@ -3,7 +3,7 @@
 --   docker exec postgres-ai-agents psql -U minimoi personal_agents \
 --     < domains/guild/db/migrations/002_auth_schema.sql
 -- Or locally:
---   psql postgresql://minimoi:simple123@localhost:5432/personal_agents \
+--   psql postgresql://minimoi:${MINIMOI_PASSWORD}@localhost:5432/personal_agents \
 --     < domains/guild/db/migrations/002_auth_schema.sql
 
 -- 1. Extend guild.guest_requests

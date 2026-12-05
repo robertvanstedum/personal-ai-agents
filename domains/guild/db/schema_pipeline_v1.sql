@@ -1,6 +1,6 @@
 -- pipeline schema v1 — rename jobs.career_opportunities → pipeline.items
 -- Adds: context, close_reason, priority, closed_at columns
--- Apply: psql "postgresql://postgres:simple123@localhost:5432/personal_agents" -f domains/guild/db/schema_pipeline_v1.sql
+-- Apply: psql "postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/personal_agents" -f domains/guild/db/schema_pipeline_v1.sql
 
 -- 1. Create pipeline schema
 CREATE SCHEMA IF NOT EXISTS pipeline;

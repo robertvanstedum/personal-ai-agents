@@ -1,5 +1,5 @@
 -- Guild Phase 4 schema additions
--- Apply: psql "postgresql://minimoi:simple123@localhost:5432/personal_agents" -f domains/guild/db/schema_phase4.sql
+-- Apply: psql "postgresql://minimoi:${MINIMOI_PASSWORD}@localhost:5432/personal_agents" -f domains/guild/db/schema_phase4.sql
 
 -- Job opportunities found by Loop A (career focus scout)
 CREATE TABLE IF NOT EXISTS jobs.career_opportunities (
