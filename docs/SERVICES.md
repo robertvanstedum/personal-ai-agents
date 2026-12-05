@@ -42,7 +42,14 @@ Postgres 18 places data in a subdirectory of this mount. Do not change to `/data
 
 ### Database bootstrap (fresh container)
 ```bash
-docker exec -i postgres-ai-agents psql -U postgres < domains/guild/db/init_db.sql
+# init_db.sql needs both role passwords (it stops before creating anything if either is missing or empty).
+# Typed at the prompts, passed as environment variables: no command line shows them. See docs/DB_SCHEMA.md "Bootstrap".
+printf "minimoi password: "; read -rs MINIMOI_PASSWORD; echo
+printf "robert_ro password: "; read -rs ROBERT_RO_PASSWORD; echo
+export MINIMOI_PASSWORD ROBERT_RO_PASSWORD
+docker exec -i -e MINIMOI_PASSWORD -e ROBERT_RO_PASSWORD postgres-ai-agents \
+  psql -U postgres -d personal_agents < domains/guild/db/init_db.sql
+unset MINIMOI_PASSWORD ROBERT_RO_PASSWORD
 docker exec -i postgres-ai-agents psql -U minimoi -d personal_agents < domains/guild/db/schema.sql
 docker exec -i postgres-ai-agents psql -U minimoi -d personal_agents < domains/guild/db/schema_phase4.sql
 docker exec -i postgres-ai-agents psql -U minimoi -d personal_agents < domains/guild/db/schema_phase5.sql

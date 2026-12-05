@@ -99,10 +99,16 @@ robert_ro grant — that's the gap this pattern is designed to prevent.
 
 ## Bootstrap (fresh container)
 
-Run in order:
+Run in order. `init_db.sql` needs the two role passwords: choose them, type them at the prompts (nothing is echoed),
+and keep them in the Keychain. They travel as environment variables, so no command line shows them; the script stops
+before creating anything if either is missing or empty.
 ```bash
-docker exec -i postgres-ai-agents psql -U postgres -d personal_agents \
-  < domains/guild/db/init_db.sql
+printf "minimoi password: "; read -rs MINIMOI_PASSWORD; echo
+printf "robert_ro password: "; read -rs ROBERT_RO_PASSWORD; echo
+export MINIMOI_PASSWORD ROBERT_RO_PASSWORD
+docker exec -i -e MINIMOI_PASSWORD -e ROBERT_RO_PASSWORD postgres-ai-agents \
+  psql -U postgres -d personal_agents < domains/guild/db/init_db.sql
+unset MINIMOI_PASSWORD ROBERT_RO_PASSWORD
 
 docker exec -i postgres-ai-agents psql -U minimoi -d personal_agents \
   < domains/guild/db/schema.sql
