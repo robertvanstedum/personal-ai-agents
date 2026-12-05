@@ -9,8 +9,8 @@ from __future__ import annotations
 
 ASK_ENV = "MINIMOI_VOICE_QUIET_ASK_SECONDS"
 END_ENV = "MINIMOI_VOICE_QUIET_END_SECONDS"
-ASK_DEFAULT, ASK_MIN, ASK_MAX = 60, 20, 600
-END_DEFAULT, END_MIN, END_MAX = 30, 10, 300
+ASK_DEFAULT, ASK_MIN, ASK_MAX = 120, 20, 600     # the owner, 5 Dec 2026: two minutes, then two more
+END_DEFAULT, END_MIN, END_MAX = 120, 10, 300
 
 
 def _seconds(raw, default, low, high):

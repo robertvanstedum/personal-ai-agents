@@ -60,7 +60,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     // #799 (the owner's design, 5 Dec 2026): after a long quiet MC asks whether he is still there; with no word after
     // that the walk stops (no reconnect), says so, and keeps what was said. The times are the server's.
     quietCheck: quiet ? { askAfterMs: Number(quiet.ask_seconds) * 1000, endAfterMs: Number(quiet.end_seconds) * 1000 } : null,
-    quietBusy: () => toolsOut > 0,
+    quietBusy: () => (toolsOut > 0 ? 'lookup' : false),
     onQuiet: (stage) => {
       diagnose({ kind: 'client', state: `quiet_${stage}` });
       if (stage !== 'ending' || !active) return;
