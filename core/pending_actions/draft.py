@@ -134,7 +134,7 @@ def cos_blocked(name: str, op) -> bool:
     """True when this tool acts on its own and a draft must refuse it.
 
     Native tools (write, edit, exec, apply_patch, process) take no operation.
-    ``cos_send_to_mc`` always sends. Board mutations are save, update, and undo.
+    ``cos_send_to_mc`` and ``cos_send_telegram`` always send. Board mutations are save, update, and undo.
     ``cos_actions`` writes are everything outside its reads. ``cos_tasks`` writes
     are everything outside its reads except ``propose``.
     """
@@ -142,7 +142,7 @@ def cos_blocked(name: str, op) -> bool:
     # reports them and does not wait for a refusal. See the draft guard note in the spec.
     if name in NATIVE:
         return False
-    if name == "cos_send_to_mc":
+    if name in ("cos_send_to_mc", "cos_send_telegram"):
         return True
     if name == "cos_board":
         return op in BOARD_MUTATIONS
@@ -157,6 +157,7 @@ def cos_acting():
     """Every (tool, operation) that acts on its own today. The draft test blocks each one."""
     rows = []
     rows.append(("cos_send_to_mc", "send"))
+    rows.append(("cos_send_telegram", "send"))
     rows.extend(("cos_board", op) for op in sorted(BOARD_MUTATIONS))
     rows.extend(("cos_actions", op) for op in sorted(ACTION_WRITES))
     rows.extend(("cos_tasks", op) for op in sorted(TASK_WRITES))

@@ -66,7 +66,8 @@
       "minimoi_planning_read",
       "minimoi_planning_write",
       "minimoi_repository_read",
-      "minimoi_repository_save"
+      "minimoi_repository_save",
+      "minimoi_owner_telegram"
     ]
   },
   "configSchema": {
@@ -92,7 +93,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 63,
+        "maxItems": 64,
         "items": {
           "type": "string"
         }

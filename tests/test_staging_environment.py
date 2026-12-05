@@ -60,6 +60,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-agent-a", "/opt/minimoi/agent_logs", "/minimoi/agent_logs"),
     # CoS gets MC's skills (26 Oct 2026; docs/runbooks/cos_prod.md).
     ("cos-agent-a", "/opt/minimoi/cos/inbox", "/minimoi/cos/inbox"),
+    # #757: the same inbox inside her workspace, where her image tool may open a picture.
+    ("cos-agent-a", "/opt/minimoi/cos/inbox", "/home/node/.openclaw/workspace-cos-agent-a/cos-inbox"),
     ("cos-agent-a", "/opt/minimoi/cos/outbox", "/minimoi/cos/outbox"),
     ("cos-agent-a", "/opt/minimoi/cos/conversations", "/minimoi/cos/conversations"),
     ("cos-agent-a", "/opt/minimoi/planning/tree", "/minimoi/planning-studio"),

@@ -1,6 +1,6 @@
 /** CoS bound tools (F2 design v0.3, step 2). The CoS counterpart of MC's minimoi-tools.
  *
- * Every bound call (cos_actions, cos_tasks, cos_board, cos_send_to_mc) carries only host context (ctx.sessionKey, ctx.agentId, and the run and tool-call ids sealed
+ * Every bound call (cos_actions, cos_tasks, cos_board, cos_send_to_mc, cos_send_telegram) carries only host context (ctx.sessionKey, ctx.agentId, and the run and tool-call ids sealed
  * by this plugin's before_tool_call hook) plus the model's arguments. cos-scheduler's listener resolves the sealed run
  * to the live turn's binding and refuses otherwise; who, why, where and when come from that binding, never the model.
  *
@@ -20,7 +20,7 @@ export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process'
 // Meeting entries (review S2/S3): the hook is the second gate behind the config deny list. cos-meeting may call only
 // the bound tool and bounded search; cos-closed (a room with anyone outside Robert's team) may call nothing.
 export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'web_search']), 'cos-closed': new Set()});
-export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc']);
+export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram']);
 const STATE = Symbol.for('cos-bound/process-state/v1');
 globalThis[STATE] ??= Object.freeze({instance: randomBytes(16).toString('hex'), sealKey: randomBytes(32)});
 export const INSTANCE = globalThis[STATE].instance;
@@ -35,7 +35,7 @@ const str = {type: 'string'};
 
 export const ACTIONS_SPEC = {
   name: 'cos_actions', label: 'CoS Actions',
-  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS), comment for details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
+  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['list', 'get', 'open', 'update', 'comment', 'close']},
     item_id: str, revision: {type: 'integer', minimum: 1}, offset: {type: 'integer', minimum: 0},
@@ -43,7 +43,9 @@ export const ACTIONS_SPEC = {
     kind: {type: 'string', enum: ['action', 'briefing', 'follow-up', 'research', 'decision', 'risk']},
     priority: {type: 'integer', minimum: 1, maximum: 3}, status: {type: 'string', enum: ['open', 'doing', 'waiting']},
     with: {type: 'string', enum: ['cos', 'robert', 'mc']}, text: {type: 'string', maxLength: 4000},
-    note: {type: 'string', maxLength: 2000}, outcome: {type: 'string', enum: ['done', 'dropped']}}},
+    note: {type: 'string', maxLength: 2000}, outcome: {type: 'string', enum: ['done', 'dropped']},
+    detail: {type: 'string', minLength: 1, maxLength: 4000},
+    due: {anyOf: [{type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}, {type: 'null'}]}, guildhall: {type: 'boolean'}}},
 };
 
 export const TASKS_SPEC = {
@@ -93,6 +95,15 @@ export const SEND_TO_MC_SPEC = {
   description: 'Send Robert\u2019s own words to Master Craftsman (MC), who answers on his own and can ask Claude Code, Codex or Grok. Use it only when Robert\u2019s current message tells you to send, tell or ask something to MC, including "send this to MC", or when he says yes to your own last reply\u2019s offer to ask MC (then the host sends his message before that, with your reply attached). You write nothing: the host carries his exact words from this turn and, for "send this", attaches the latest earlier message of this conversation with its true author. Sends once per message. The answer says sent, not sent or unknown: repeat exactly that. On unknown do not try again. MC\u2019s answer comes back as a note in this chat, and it is in MC\u2019s history under Through CoS. Not available in meetings or Private conversations.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['send']}}},
+};
+
+// #789: one Telegram to Robert himself, on his request in this message. The model gives only the text; the host checks
+// his own words asked for it, sends to his own chat id (no other recipient exists) and answers with the receipt line.
+export const SEND_TELEGRAM_SPEC = {
+  name: 'cos_send_telegram', label: 'Send Robert a Telegram',
+  description: 'Send Robert one Telegram message, to his own chat, through your Chief of Staff bot. Use it only when Robert\u2019s current message asks you to send something to his Telegram ("send me this on Telegram", "put the list in my Telegram"), by chat or by voice; his request is the approval, so do not ask again. Write the text to send: plain text, no Markdown, at most 4000 characters; if it is longer, say so and offer a shorter version or parts. It can reach no one else. Once per message. The answer is one line (sent, not sent and why, or not confirmed): repeat that line to him as it is. On not confirmed, never send again. Not available in meetings.',
+  parameters: {type: 'object', additionalProperties: false, required: ['operation', 'text'], properties: {
+    operation: {type: 'string', enum: ['send']}, text: {type: 'string', minLength: 1, maxLength: 4000}}},
 };
 
 export function endpointUrl(endpoint) {
@@ -197,7 +208,7 @@ export function toolFactory({endpoint, token, tokenFile, agents, acceptCredentia
                   // Code mode hands the model's code these details, not the text, so the data must be here too.
                   {message: result.message, status: result.status, code: result.code, data: result.data});
     };
-    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC]
+    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC]
       .filter(spec => !Object.hasOwn(RESTRICTED, agentId) || RESTRICTED[agentId].has(spec.name));
     return offered.map(spec => ({...spec, execute: run(spec)}));
   };
@@ -320,5 +331,5 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   } else api.on('before_tool_call', toolsHook);
   api.on('model_call_ended', servedHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
-  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc']});
+  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram']});
 }};

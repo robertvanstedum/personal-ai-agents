@@ -37,6 +37,8 @@ def test_cos_agent_folders_and_modes():
     m = {target: (source, ro) for source, target, ro in _mounts("cos-agent-a")}
     assert m["/minimoi/scripts"][1] is True                 # root runs these: never writable by an agent
     assert m["/minimoi/cos/inbox"] == ("/opt/minimoi/cos/inbox", True)
+    # #757: read-only inside her workspace too, the only place her image tool opens a picture.
+    assert m["/home/node/.openclaw/workspace-cos-agent-a/cos-inbox"] == ("/opt/minimoi/cos/inbox", True)
     assert m["/minimoi/cos/outbox"] == ("/opt/minimoi/cos/outbox", False)
     assert m["/minimoi/cos/conversations"] == ("/opt/minimoi/cos/conversations", True)
     assert m["/minimoi/planning-studio"] == ("/opt/minimoi/planning/tree", True)
@@ -52,7 +54,7 @@ def test_scheduler_writes_inbox_and_only_reads_the_outbox():
     assert m["/app/data/cos-files/inbox"] == ("/opt/minimoi/cos/inbox", False)
     assert m["/app/data/cos-files/outbox"] == ("/opt/minimoi/cos/outbox", True)
     env = COMPOSE["services"]["cos-scheduler"]["environment"]
-    assert "COS_AGENT_INBOX=/minimoi/cos/inbox" in env and "COS_AGENT_OUTBOX=/minimoi/cos/outbox" in env
+    assert "COS_AGENT_INBOX=/home/node/.openclaw/workspace-cos-agent-a/cos-inbox" in env and "COS_AGENT_OUTBOX=/minimoi/cos/outbox" in env
     assert "MINIMOI_VAULT_ASK_CONVERSATIONS=${MINIMOI_COS_VAULT_CONVERSATIONS:-guild-}" in env
 
 
@@ -134,3 +136,23 @@ def test_cos_loads_only_its_allowed_plugins_and_no_paired_node_tools():
     assert "cos-actions" not in allow and "cos-board" not in allow
     for stock in ("file-transfer", "device-pair", "linux-node", "browser", "canvas", "cua-computer", "github"):
         assert stock not in allow
+
+
+def test_757_a_picture_is_handed_to_her_at_a_path_her_image_tool_opens(tmp_path):
+    """#757: OpenClaw's image tool opens a local file only under the agent's workspace (or its state media/tmp roots).
+    The path her turn names for a picture must lie inside her workspace, on a read-only mount of the same inbox."""
+    import json as _json
+    from domains.cos.files import CosFiles
+    config = _json.loads((REPO / "docker/cos-agent-a/openclaw.json").read_text())
+    workspace = config["agents"]["entries"]["cos-agent-a"]["workspace"].rstrip("/") + "/"
+    env = dict(e.split("=", 1) for e in COMPOSE["services"]["cos-scheduler"]["environment"] if isinstance(e, str) and "=" in e)
+    agent_inbox = env["COS_AGENT_INBOX"]
+    assert agent_inbox.startswith(workspace)
+    mounts = {c: (s, ro) for s, c, ro in _mounts("cos-agent-a")}
+    assert mounts[agent_inbox] == ("/opt/minimoi/cos/inbox", True)
+    inbox, outbox = tmp_path / "in", tmp_path / "out"
+    inbox.mkdir(), outbox.mkdir()
+    files = CosFiles(inbox, outbox, agent_inbox, "/minimoi/cos/outbox")
+    meta = files.save_upload("screenshot.png", b"\x89PNG\r\n\x1a\nfake")
+    turn = files.compose_turn("What does this show?", [meta["file_id"]])
+    assert f"at {agent_inbox}/{meta['file_id']}/screenshot.png" in turn and "view_image" in turn

@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-example-20261128-team-repositories",
+  "revision": "mc-example-20261204-owner-telegram",
   "rules": [
     {
       "capability": "host.health",
@@ -1135,6 +1135,24 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 5
+    },
+    {
+      "capability": "owner.telegram.send",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "owner_telegram_v1",
+      "verify": "telegram_receipt_v1",
+      "undo": null,
+      "egress": "telegram_owner",
+      "max_operations_per_turn": 2
     }
   ]
 }

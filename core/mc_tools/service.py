@@ -262,6 +262,13 @@ def result(status, code, message, data=None) -> dict:
     return {"status": status, "code": code, "message": message, "data": data or {}}
 
 
+def _telegram_answer(out) -> dict:
+    """#789: the receipt line Robert sees in the chat; MC repeats it as it is."""
+    status = {"sent": "done", "refused": "refused"}.get(out["state"], "unknown")
+    data = {k: v for k, v in out.items() if k in ("state", "code", "where", "message_id", "chars", "receipt_id")}
+    return result(status, out["code"], out["message"] + " Tell Robert this line as it is.", data)
+
+
 def refused(code) -> dict:
     return result("refused", code, REFUSED_WORDS.get(code, "MiniMoi refused that safely. Nothing was done."))
 
@@ -330,6 +337,9 @@ class ToolService:
         # conversation and this owner (minimoi_portal JobManager.report), or None when there is none. Set by the
         # portal's wiring; None keeps minimoi_delegate_result off (#693).
         self.delegation_jobs = None
+        # #789: core.owner_telegram.OwnerTelegram for minimoi_owner_telegram, or None: built from this process's
+        # environment at the first send (production sends to the phone; any other host writes the test file).
+        self.owner_telegram = None
 
     def _change_gate(self, kind):
         """(standard change, None) when MC may offer this kind here, else (None, refusal). Dev: no gate. Prod: a data or
@@ -1141,6 +1151,63 @@ class ToolService:
         return result("done", "published", f"Build update published for {local_date} (revision {on_disk['seq']}). "
                       "CoS reads it; tell Robert in a few words what you reported.",
                       {"local_date": local_date, "seq": on_disk["seq"], "receipt_id": str(receipt["receipt_id"])})
+
+    # ── tier 2: one Telegram to Robert himself, on his request in this note (#789; Chief of Staff's twin) ────────
+    def _owner_telegram(self, args, caller, observation):
+        """His own words in this note must ask for a Telegram (core.owner_telegram.asked). The text is MC's, plain and
+        capped; the only recipient is his chat id from host configuration. One send per note: the operation id is the
+        note's own, so a retry, even with other text, reads the receipt and never sends again. An unclear outcome stays
+        unknown."""
+        from core import owner_telegram as OT
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        words, refusal = self._owner_words(b)
+        if refusal:
+            return refusal
+        if not OT.asked(words):
+            return _telegram_answer(OT.outcome("refused", "not_asked"))
+        text, problem = OT.clean(args["text"])
+        if problem:
+            return _telegram_answer(OT.outcome("refused", problem))
+        op = self._operation_id(b, "owner.telegram.send", {"to": "owner"})
+        effect = earlier = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                earlier = effects.RECEIPTS.read(conn, self.principal, self.environment, op)
+            else:
+                req = effects.request("owner.telegram.send", {"to": "owner", "text_sha256": hashlib.sha256(
+                    text.encode("utf-8")).hexdigest()})
+                effect = effects.begin_standing_effect(conn, b, req, operation_id=op, worker=self.worker)
+        if effect is None:
+            state = earlier.get("state")
+            if state == "verified":
+                return _telegram_answer(OT.outcome("refused", "already_sent"))
+            if state == "failed":
+                out = OT.outcome("refused", "telegram_refused")
+                out["message"] = "Not sent the first time for this message, so not tried again. Ask again in a new message."
+                return _telegram_answer(out)
+            return _telegram_answer(OT.outcome("unknown", "unknown"))
+        if self.owner_telegram is None:
+            self.owner_telegram = OT.from_environ(partner="mc")
+        try:
+            out = self.owner_telegram.send(text, ref=f"mc:{b.note_request_id}")
+        except Exception:
+            _log.exception("mc tools: owner telegram outcome unknown")
+            out = OT.outcome("unknown", "unknown")
+        with self._tx() as conn:
+            if out["state"] == "unknown":
+                effect.unknown(conn)
+                receipt = None
+            else:
+                receipt = effect.finish(conn, "owner_telegram",
+                                        {k: v for k, v in out.items() if k in ("state", "code", "where", "message_id", "chars")},
+                                        verified=out["state"] == "sent")
+        if receipt is not None:
+            out["receipt_id"] = str(receipt["receipt_id"])
+        return _telegram_answer(out)
 
     def _register_effect(self, caller, b, op, capability, canonical, write, code):
         """Tier-2 file effect on MC's work register (§10.1): dispatched receipt first, the store's own request-id

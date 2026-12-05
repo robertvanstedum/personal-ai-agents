@@ -12,7 +12,8 @@ the repository root):
 - ``reminders.lock``: every read-modify-write holds an exclusive ``flock`` on
   this file, so concurrent Confer turns and due checks cannot lose updates.
 
-Each record moves ``pending -> sending -> delivered | failed | uncertain``.
+Each record moves ``pending -> sending -> delivered | failed | uncertain``;
+a record not yet sent may instead be ``withdrawn`` (final, never sent).
 The ``sending`` mark is written before the send call, and the send itself
 runs outside the lock. A crash or an ambiguous send therefore ends in
 ``uncertain`` and is never sent again: a missed reminder is visible in the
@@ -245,6 +246,46 @@ def add(
         reminders.append(record)
         _write(directory, document)
     return {"saved": True, "deduplicated": False, "reminder": dict(record)}
+
+
+def withdraw(
+    prefix: str,
+    *,
+    keep: str | None = None,
+    now: datetime | None = None,
+    root: str | os.PathLike | None = None,
+) -> int:
+    """Withdraw every reminder whose ``operation_id`` starts with ``prefix``
+    (except ``keep``) and has not been sent yet; return how many.
+
+    Only ``pending`` and ``failed`` records move, to ``withdrawn``, a final
+    state that is never sent. A ``sending`` or finished record is left as it
+    is: it may already be on its way. Used when a dated follow-up changes its
+    day or is closed (#664), so only its current day ever comes back.
+    """
+    if not isinstance(prefix, str) or not prefix.strip():
+        raise ReminderRefused("reminder_operation_id_missing")
+    directory = store_dir(root)
+    if not (directory / STORE_FILE).exists():
+        return 0
+    current = format_utc(_now(now))
+    count = 0
+    with _locked(directory):
+        document = _read(directory)
+        for record in document["reminders"]:
+            operation_id = record.get("operation_id")
+            if (
+                isinstance(operation_id, str)
+                and operation_id.startswith(prefix)
+                and operation_id != keep
+                and record.get("state") in ("pending", "failed")
+            ):
+                record["state"] = "withdrawn"
+                record["withdrawn_utc"] = current
+                count += 1
+        if count:
+            _write(directory, document)
+    return count
 
 
 def _classify(record: dict, current: datetime) -> str | None:

@@ -2216,6 +2216,26 @@
           }
         }
       }
+    },
+    {
+      "name": "minimoi_owner_telegram",
+      "capability": "owner.telegram.send",
+      "label": "Send Robert a Telegram",
+      "description": "Send Robert one Telegram message, to his own chat. Use it only when Robert's current message asks you to send something to his Telegram (\"send me this on Telegram\", \"put the list in my Telegram\"), in chat or by voice; his request is the approval, so do not ask again. Write the text to send: plain text, no Markdown, at most 4000 characters; if it is longer, say so and offer a shorter version or parts. MiniMoi checks his own words first: if they do not ask for a Telegram, nothing is sent. It can reach no one else. Once per message. The result is one line (sent, not sent and why, or not confirmed): repeat that line to him as it is. On not confirmed, never send again.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        }
+      }
     }
   ]
 }

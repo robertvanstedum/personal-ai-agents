@@ -62,7 +62,7 @@ class CosFiles:
         meta = {"file_id": file_id, "name": name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
                 "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         if Path(name).suffix.lower() in IMAGE_EXTENSIONS:
-            meta.update(kind="image", readable=False, note="Kept as a picture; CoS can open it with its image tool.")
+            meta.update(kind="image", readable=False, note="Kept as a picture. Open it with view_image at the path above.")
         else:
             reader = _doc_reader()
             try:

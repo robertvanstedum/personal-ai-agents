@@ -93,6 +93,23 @@ def _refuse(status: int, code: str, message: str):
     return jsonify({"outcome": "refused", "code": code, "message": message}), status
 
 
+def _due_refusal(due, at: str, *, clearable: bool) -> str:
+    """Why ``due`` can't be kept, or "". A due date is a day (YYYY-MM-DD), not before the action's own day in Robert's
+    time zone (#664: a follow-up "next week" is dated, so it comes back). An update may clear it with null."""
+    if due is None and clearable:
+        return ""
+    if not isinstance(due, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", due):
+        return "A due date is a day, like 2026-11-23. Nothing was changed."
+    try:
+        day = date.fromisoformat(due)
+    except ValueError:
+        return "That due date isn't a real day. Nothing was changed."
+    when = _parse(at)
+    if when is not None and day < when.astimezone(_TZ).date():
+        return "That due date has already passed. Nothing was changed."
+    return ""
+
+
 def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: str) -> tuple[dict | None, str]:
     """The command's payload for one page action, or (None, why) when the page sent something the table can't hold."""
     for key, limit in (("title", 200), ("text", 4000), ("note", 2000)):
@@ -100,6 +117,12 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
             return None, f"{key.capitalize()} must be text of at most {limit} characters. Nothing was saved."
     if body.get("status") == "done":
         return None, "Use Done to complete the record and keep it in Completed."
+    if "due" in body and op in ("open", "update"):
+        why = _due_refusal(body["due"], at, clearable=op == "update")
+        if why:
+            return None, why
+    if "guildhall" in body and (op not in ("open", "update") or type(body["guildhall"]) is not bool):
+        return None, "Guildhall is yes or no. Nothing was changed."
     action = {"type": "cos.owner_ui", "id": op_id}
     event = {"schema": f"minimoi.cos.in_flight_{op}/1", "data_scope": "personal", "environment": environment,
              "item_id": item_id, "at": at, "provenance": "approved", "ref": action}
@@ -111,8 +134,11 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
         event.update(kind=body.get("kind") or "follow-up", title=title, priority=body.get("priority") or 2,
                      status=body.get("status") or "open", by="robert", source=None)
         event["with"] = body.get("with") or "robert"
+        for key in ("due", "guildhall"):
+            if body.get(key):
+                event[key] = body[key]
     elif op == "update":
-        for key in ("kind", "priority", "status", "with"):
+        for key in ("kind", "priority", "status", "with", "due", "guildhall"):
             if key in body:
                 event[key] = body[key]
         if "title" in body:
@@ -120,7 +146,7 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
             if not title:
                 return None, "A row needs a few words. Nothing was changed."
             event["title"] = title
-        if not any(k in event for k in ("title", "kind", "priority", "status", "with")):
+        if not any(k in event for k in ("title", "kind", "priority", "status", "with", "due", "guildhall")):
             return None, "Nothing to change."
         event["by"] = "robert"
     elif op == "comment":
