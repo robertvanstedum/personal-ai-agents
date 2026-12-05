@@ -7,6 +7,7 @@ from core.agent_publisher.local_git import LocalGitTarget
 from core.agent_publisher.local_draft import LocalDraftTarget
 from core.agent_publisher.git_base import GitDeltaLimits
 from core.agent_publisher.git_delta_target import GitDeltaPushTarget,FileCredential
+from core.agent_publisher.github_draft import GitHubApi,GitHubDraftTarget
 from core.minimoi_actions.grants import GrantStore,CapabilityRule
 from .installation import PublisherInstallation,need
 
@@ -40,6 +41,14 @@ def compose_local_targets(installation,repository,connect):
             targets[ident]=GitDeltaPushTarget(target_id=ident,repository_id=v['repository_id'],remote=v['remote'],
                 base_stores=v['base_stores'],base_snapshots=v['base_snapshots'],retained=repository.kept,
                 limits=GitDeltaLimits(**v['limits']),credential=credential)
+    for ident,v in d['targets'].items():
+        if v['kind']=='github_draft':
+            # Same repository and token file as the prerequisite delta push.
+            source=d['targets'][v['prerequisite_target_id']];owner,repo=source['remote'][len('https://github.com/'):-len('.git')].split('/')
+            api=GitHubApi(owner,repo,FileCredential(Path(d['identity_root'])/source['credential']))
+            targets[ident]=GitHubDraftTarget(target_id=ident,owner=owner,repo=repo,base_branch=v['base_branch'],
+                repository=repository,git_target=targets[v['prerequisite_target_id']],connect=connect,
+                observations=repository.kept,api=api)
     checks=LocalChecks({k:tuple(v) for k,v in d['checks'].items()},timeout=d['timeout_s'])
     return checks,targets
 

@@ -165,3 +165,41 @@ def test_git_credential_may_not_reuse_a_partner_identity_file(setup):
     for name in ('publisher.token', 'verifier.token', 'broker.token'):
         with pytest.raises(InstallationUnavailable):
             setup.load(lambda t, name=name: t.update(remote=url, credential=name))
+
+
+def test_github_draft_composes_on_the_https_delta_target_only(setup):
+    from core.agent_publisher.github_draft import GitHubDraftTarget
+    url = 'https://github.com/example/disposable-e2e.git'
+
+    def with_draft(remote=url, credential='github.token', **draft):
+        def change(t):
+            t.update(remote=remote, **({'credential': credential} if credential else {}))
+        installation = setup.load(change)
+        return installation, dict(kind='github_draft', version='absent', prerequisite_target_id='github-test',
+                                  base_branch='main', **draft)
+
+    import json
+    installation, draft = with_draft()
+    doc = json.loads((setup.root / 'publisher.json').read_bytes())
+    doc['targets']['draft'] = draft
+    loaded = reload(setup, doc)
+    _, targets = compose_local_targets(loaded, SimpleNamespace(kept=Retained(doc['retained_root'])), None)
+    t = targets['draft']
+    assert type(t) is GitHubDraftTarget and (t.owner, t.repo, t.base_branch) == ('example', 'disposable-e2e', 'main')
+    assert t.git is targets['github-test'] and t.api.credential.path == setup.root / 'identity' / 'github.token'
+    for bad in (dict(base_branch='a..b'), dict(base_branch='x.lock'), dict(prerequisite_target_id='missing')):
+        with pytest.raises(InstallationUnavailable):
+            reload(setup, dict(doc, targets=dict(doc['targets'], draft=dict(draft, **bad))))
+    local = json.loads((setup.root / 'publisher.json').read_bytes())
+    local['targets']['github-test'] = dict(local['targets']['github-test'], remote=str(setup.remote))
+    local['targets']['github-test'].pop('credential')
+    with pytest.raises(InstallationUnavailable):  # a local qualification remote has no GitHub API
+        reload(setup, dict(local, targets=dict(local['targets'], draft=draft)))
+
+
+def reload(setup, doc):
+    cp = write(setup.root / 'publisher.json', doc)
+    approval = dict(schema='minimoi.publisher-installation-approval/1', installation='install', environment='dev',
+                    restore_epoch=EPOCH, principal='principal', config_sha256=hashlib.sha256(canonical(doc)).hexdigest(),
+                    approved_by='synthetic-owner', approved_at='2026-12-05T00:00:00Z', ref='synthetic-reviewed-config')
+    return PublisherInstallation.load(cp, write(setup.root / 'publisher-approval.json', approval))

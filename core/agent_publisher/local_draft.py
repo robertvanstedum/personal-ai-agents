@@ -12,11 +12,12 @@ from .retained import encoded
 from core.minimoi_actions.receipts import ReceiptStore
 
 
-class LocalDraftTarget:
-    def __init__(self, target_id, objects, observations, repository, git_target, connect):
-        self.target_id, self.objects, self.observations = target_id, objects, observations
-        self.repository, self.git, self.connect = repository, git_target, connect
+class DraftDependency:
+    """A draft is its own operation; it requires the exact verified Git publication.
 
+    Needs target_id, repository, git (the prerequisite target) and connect.
+    Returns the draft document and the verified source Publication.
+    """
     def _dependency(self, pub, artifact):
         doc = json.loads(artifact)
         require(type(doc) is dict and set(doc) == {'git_operation_id', 'git_request_sha256', 'title', 'body', 'draft'},
@@ -45,11 +46,17 @@ class LocalDraftTarget:
         observation = self.git.readback(source)
         require(observation.state == 'matched' and observation.request_sha256 == doc['git_request_sha256'],
                 'draft_dependency_changed')
-        return doc
+        return doc, source
+
+
+class LocalDraftTarget(DraftDependency):
+    def __init__(self, target_id, objects, observations, repository, git_target, connect):
+        self.target_id, self.objects, self.observations = target_id, objects, observations
+        self.repository, self.git, self.connect = repository, git_target, connect
 
     def send(self, pub, artifact, deadline):
         verify_bytes(pub, artifact)
-        doc = self._dependency(pub, artifact)
+        doc, _ = self._dependency(pub, artifact)
         require(datetime.now(timezone.utc) < deadline, 'draft_deadline')
         self.objects.bind(pub.scope[:2], 'draft-object', pub.target,
                           encoded({'request': pub.request.arguments_sha256, 'body': doc}))

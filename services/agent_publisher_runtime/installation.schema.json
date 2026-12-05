@@ -424,6 +424,33 @@
               "base_snapshots",
               "limits"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "github_draft"
+              },
+              "version": {
+                "const": "absent"
+              },
+              "prerequisite_target_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "base_branch": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]{0,199}$"
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "prerequisite_target_id",
+              "base_branch"
+            ]
           }
         ]
       }

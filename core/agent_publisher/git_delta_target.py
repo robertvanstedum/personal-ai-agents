@@ -98,7 +98,7 @@ class FileCredential:
         require(path.is_absolute() and not path.is_symlink(), 'git_credential')
         self.path = path
 
-    def header(self):
+    def token(self):
         parent = self.path.parent.lstat()
         require(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid() and not parent.st_mode & 0o022,
                 'git_credential')
@@ -111,8 +111,11 @@ class FileCredential:
         finally:
             os.close(fd)
         require(re.fullmatch(rb'[A-Za-z0-9_]{20,255}', token) is not None, 'git_credential')
-        basic = base64.b64encode(b'x-access-token:' + token).decode()
-        return 'Authorization: Basic ' + basic
+        return token
+
+    def header(self):
+        """Git smart-HTTP form (x-access-token basic auth)."""
+        return 'Authorization: Basic ' + base64.b64encode(b'x-access-token:' + self.token()).decode()
 
 
 class GitDeltaPushTarget:

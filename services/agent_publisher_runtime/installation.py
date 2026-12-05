@@ -94,6 +94,11 @@ class PublisherInstallation:
         for ident,target in doc['targets'].items():
             if target['kind']=='git_delta':
                 git_delta_target(doc,target,parent);continue
+            if target['kind']=='github_draft':
+                # Separate effect on the SAME GitHub repository as its verified prerequisite push.
+                source=doc['targets'].get(target['prerequisite_target_id'])
+                need(source is not None and source['kind']=='git_delta' and source['remote'].startswith('https://'),'draft_dependency')
+                b=target['base_branch'];need('..' not in b and not b.endswith(('/','.lock')),'github_base_branch');continue
             field='path' if target['kind']=='local_git' else 'object_root'
             p=existing_root(target[field]);need(p.is_relative_to(parent) and p!=parent,'disposable_target')
             if target['kind']=='local_draft':need(target['prerequisite_target_id'] in doc['targets'] and doc['targets'][target['prerequisite_target_id']]['kind']=='local_git','draft_dependency')
