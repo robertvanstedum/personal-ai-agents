@@ -7,13 +7,29 @@ export function stripSpokenLabel(text) {
     /^(?!(?:decision|task)\s*:)(?:(?:recommendation|answer|summary|next step|status|note)\s*[:\-–—]\s*|[A-Za-z][\w'’]*(?:\s+[A-Za-z][\w'’]*){0,2}\s*:\s+)/i, '')).filter((part) => part.trim()).join(' ');
 }
 
-export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint }) {
+// The owner's walk tests, 4 Dec 2026: a dropped line (Wi-Fi to cellular, a dead spot) ended the call with nothing said.
+// Now a call that ends without End being pressed keeps what was said (End is posted for it, so the next call's briefing
+// has it), says it is reconnecting, waits for the network, and starts a new call in the same conversation; the new call
+// says one short line and goes on. After MAX_REJOINS drops in one call it stops and says so.
+const MAX_REJOINS = 3;
+const ONLINE_WAIT_MS = 20000;
+const BACK_LINE = 'Say one short sentence, then go on from where you were: the line dropped for a moment and you are back.';
+const waitOnline = (ms) => new Promise((resolve) => {
+  if (typeof navigator === 'undefined' || navigator.onLine !== false || typeof window === 'undefined') { resolve(); return; }
+  const done = () => { window.removeEventListener('online', done); clearTimeout(timer); resolve(); };
+  const timer = setTimeout(done, ms);
+  window.addEventListener('online', done);
+});
+
+export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost }) {
   const { RealtimeVoiceController } = await import(`${api}/mc/voice/static/realtime-voice-controller.js`);
   const turns = [];
   let sessionId = null;
   const chatId = typeof conversationId === 'function' ? conversationId() : (conversationId || '');
   let holdId = null;
   let active = true;
+  let rejoins = 0;
+  let rejoined = false;
   const post = (path, body) => {
     const data = JSON.stringify(body);
     // keepalive lets End finish when the tab is closing; browsers cap such a body at 64 KiB, so a long call goes plainly.
@@ -35,7 +51,11 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
       if (current()) say(detail);
     },
     onStateChange(state) {
-      if (current() && state === 'active') { unlockComposer(); setPhase('listening'); say('Listening…'); }
+      if (current() && state === 'active') {
+        unlockComposer(); setPhase('listening'); say(rejoined ? 'Back. Listening…' : 'Listening…');
+        if (rejoined) { rejoined = false; try { controller.speak(BACK_LINE); } catch (_) { /* the call goes on */ } }
+      }
+      if (state === 'ended' && active) dropped();          // ended without End: the line dropped
     },
     onUserTurn(text) {
       if (!active || !sessionId || !text) return;
@@ -71,7 +91,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
       return JSON.stringify(body || {});
     });
   };
-  const controller = new RealtimeVoiceController(hooks);
+  let controller = new RealtimeVoiceController(hooks);
 
   function unlockComposer() {
     // The call does not take the composer's lock. If a page hid it, it is shown.
@@ -111,6 +131,33 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   function checkpoint() {
     if (!sessionId) return;
     post('checkpoint', { session: sessionId, turns: turns.slice(), conversation: chatId }).catch(() => {});
+  }
+
+  // The line dropped: keep what was said, then reconnect in the same conversation, or stop and say so.
+  async function dropped() {
+    const id = sessionId, said = turns.slice();
+    sessionId = null; holdId = null; turns.length = 0;
+    const kept = id ? post('end', { session: id, turns: said, conversation: chatId }).catch(() => {}) : Promise.resolve();
+    if (!active || !current()) return;
+    if (rejoins >= MAX_REJOINS) {
+      active = false;
+      say('The line keeps dropping. What was said is kept; start again when the signal is better.');
+      try { onLost?.(); } catch (_) { /* the page tidies up on its own */ }
+      return;
+    }
+    rejoins += 1;
+    say('Line dropped. Reconnecting…');
+    await Promise.race([kept, new Promise((r) => setTimeout(r, 4000))]);   // the next call's briefing reads what was kept
+    await waitOnline(ONLINE_WAIT_MS);
+    if (!active || !current()) return;
+    rejoined = true;
+    controller = new RealtimeVoiceController(hooks);
+    try { await controller.startSession({ provider: 'openai', conversation_id: chatId || undefined }); } catch (_) { /* below */ }
+    if (active && !sessionId) {
+      active = false;
+      say('Voice could not reconnect. What was said is kept; start again when the signal is better.');
+      try { onLost?.(); } catch (_) { /* the page tidies up on its own */ }
+    }
   }
 
   function stop(reason) {
