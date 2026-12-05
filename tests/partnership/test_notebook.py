@@ -214,6 +214,9 @@ def test_make_it_official_links_only_a_real_init(nb):
     rev = call('cos', 'read', {'repository': 'notebook', 'path': 'trip-planner.md'}).json['revision']
     early = save(call, 'cos', 'trip-planner.md', 'Idea: a trip planner.\nOfficial: INIT-2026-0012', rev)
     assert early.status_code == 422 and early.json['error'] == 'notebook_init_not_registered'
+    # INIT-2026-0011 exists only as a folder with a draft README (no initiative.json): reserved, not registered.
+    shaped = save(call, 'cos', 'trip-planner.md', 'Idea: a trip planner.\nOfficial: INIT-2026-0011', rev)
+    assert shaped.status_code == 422 and shaped.json['error'] == 'notebook_init_not_registered'
     pending = save(call, 'cos', 'trip-planner.md', 'Idea: a trip planner.\nOfficial: requested, pending.', rev)
     assert pending.status_code == 200
     # Only on the owner's explicit ask: the Path A write, then the link.
@@ -254,3 +257,37 @@ def test_owner_request_seat_and_scope_still_gate(nb, seat, source, scope):
                             'source_event_id': source}, scope)
     assert r.status_code == 403
     assert count(remote) == 1
+
+
+@pytest.mark.parametrize('later', ['delete', 'edit'])
+def test_committed_save_replays_its_receipt_after_the_owner_changes_the_file(nb, monkeypatch, tmp_path, later):
+    """A lost reply, then the owner deletes or edits the file: the retry replays the original receipt."""
+    call, _, owner_edit, remote, _, repo = nb
+    owner_edit('notebook/Owner Draft.md', '# Owner draft')          # a name only the owner may create
+    read = call('mc', 'read', {'repository': 'notebook', 'path': 'Owner Draft.md'}).json
+    original = repo._git
+
+    def lost(*args, **kwargs):
+        out = original(*args, **kwargs)
+        if args[0] == 'push':
+            raise PS.Unavailable('simulated_lost_response')
+        return out
+    monkeypatch.setattr(repo, '_git', lost)
+    args = ('mc', 'Owner Draft.md', '# Owner draft\nMC adds', read['revision'])
+    first = save(call, *args)
+    assert first.status_code == 200 and first.json['conflict_copy'] is False, first.json
+    monkeypatch.setattr(repo, '_git', original)
+    owner = tmp_path / 'owner'
+    if later == 'delete':
+        git(owner, 'pull', '-q', '--ff-only')
+        git(owner, 'rm', '-q', 'notebook/Owner Draft.md')
+        git(owner, '-c', 'user.name=Owner', '-c', 'user.email=owner@localhost', 'commit', '-qm', 'owner deletes')
+        git(owner, 'push', '-q', 'origin', 'main')
+    else:
+        owner_edit('notebook/Owner Draft.md', '# Owner draft\nOwner rewrote it')
+    commits = count(remote)
+    retry = save(call, *args)
+    assert retry.status_code == 200, retry.json
+    assert retry.json['replayed'] is True and retry.json['operation_id'] == first.json['operation_id']
+    assert retry.json['path'] == 'Owner Draft.md' and retry.json['conflict_copy'] is False
+    assert count(remote) == commits                                 # nothing written again
