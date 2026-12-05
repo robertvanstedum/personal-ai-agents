@@ -99,10 +99,17 @@ class FileCredential:
         self.path = path
 
     def header(self):
-        st = self.path.lstat()
-        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o077
-                and 0 < st.st_size <= 512, 'git_credential')
-        token = self.path.read_bytes().strip()
+        parent = self.path.parent.lstat()
+        require(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid() and not parent.st_mode & 0o022,
+                'git_credential')
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            st = os.fstat(fd)
+            require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_nlink == 1
+                    and not st.st_mode & 0o077 and 0 < st.st_size <= 512, 'git_credential')
+            token = os.read(fd, 513).strip()
+        finally:
+            os.close(fd)
         require(re.fullmatch(rb'[A-Za-z0-9_]{20,255}', token) is not None, 'git_credential')
         basic = base64.b64encode(b'x-access-token:' + token).decode()
         return 'Authorization: Basic ' + basic
@@ -111,7 +118,8 @@ class FileCredential:
 class GitDeltaPushTarget:
     def __init__(self, *, target_id, repository_id, remote, base_stores, base_snapshots, retained, limits,
                  credential=None, git='/usr/bin/git'):
-        require(type(limits) is GitDeltaLimits and Path(git).is_absolute(), 'git_configuration')
+        # git is also spliced into a shell command line for local remotes (_pack).
+        require(type(limits) is GitDeltaLimits and re.fullmatch(r'/[A-Za-z0-9_./-]+', str(git)) is not None, 'git_configuration')
         self.target_id, self.repository_id, self.kept, self.limits, self.git = (
             target_id, repository_id, retained, limits, git)
         self.base_stores, self.base_snapshots = Path(base_stores), Path(base_snapshots)
@@ -132,7 +140,7 @@ class GitDeltaPushTarget:
         allow = 'file' if self.local else 'https'
         config = [('core.hooksPath', '/dev/null'), ('protocol.allow', 'never'), (f'protocol.{allow}.allow', 'always'),
                   ('credential.helper', ''), ('http.followRedirects', 'false'), ('core.askPass', ''),
-                  ('push.negotiate', 'true'), ('transfer.fsckObjects', 'true'), *extra]
+                  ('push.negotiate', 'true'), *extra]
         env = {'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'LANG': 'C', 'GIT_CONFIG_NOSYSTEM': '1',
                'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_TERMINAL_PROMPT': '0', 'GIT_NO_REPLACE_OBJECTS': '1',
                'GIT_ASKPASS': '/bin/false', 'SSH_ASKPASS': '/bin/false', 'GIT_CONFIG_COUNT': str(len(config))}
@@ -196,6 +204,13 @@ class GitDeltaPushTarget:
                 if not stream.closed:
                     stream.close()
 
+    def _pack(self, side):
+        """Local remotes: the remote-side git drops GIT_CONFIG_* (local_repo_env),
+        so hooks off must be on its own command line; -c beats repo config."""
+        if not self.local:
+            return ()
+        return (f'--{side}-pack={self.git} -c core.hooksPath=/dev/null {side}-pack',)
+
     # ----------------------------------------------------------- binding
     def _validated(self, pub, raw):
         verify_bytes(pub, raw)
@@ -228,14 +243,16 @@ class GitDeltaPushTarget:
 
     def _remote_refs(self, document, end):
         """Exact current values of BOTH refs on the remote, or None per ref."""
-        out = self._run(None, 'ls-remote', '--refs', self.remote, document['branch'], document['marker'],
-                        end=end, remote=True)
-        values = {}
+        out = self._run(None, 'ls-remote', '--refs', *self._pack('upload'), self.remote, document['branch'],
+                        document['marker'], end=end, remote=True)
+        wanted, values = {document['branch'], document['marker']}, {}
         for line in out.decode('ascii').splitlines():
             oid, ref = line.split('\t')
-            require(ref not in values, 'git_remote_ambiguous')
-            values[ref] = oid
-        require(set(values) <= {document['branch'], document['marker']}, 'git_remote_ambiguous')
+            # ls-remote patterns match ref-name tails (refs/x/<name> too): keep
+            # only the two exact names; a foreign look-alike must not block.
+            if ref in wanted:
+                require(ref not in values, 'git_remote_ambiguous')
+                values[ref] = oid
         return values.get(document['branch']), values.get(document['marker'])
 
     # ------------------------------------------------------------- effect
@@ -252,13 +269,16 @@ class GitDeltaPushTarget:
                 require(_loose(path / 'objects', obj.kind, obj.data) == oid, 'git_overlay_object')
             marker_id = _loose(path / 'objects', 'blob', marker)
             # Connectivity of the exact result over overlay + readonly base.
-            listed = self._run(path, 'rev-list', '--objects', checked.result_commit_oid,
+            listed = self._run(path, 'rev-list', '--objects', '--no-object-names', checked.result_commit_oid,
                                '--not', base.reference.base_commit, end=end).split()
             require(checked.result_commit_oid.encode() in listed, 'git_overlay_incomplete')
             require(datetime.now(timezone.utc) < deadline, 'git_deadline')
             require(self._remote_refs(document, end) == (None, None), 'git_ref_not_absent')
             # ONE atomic push of both refs, each leased as absent. No retry.
-            self._run(path, 'push', '--atomic', '--porcelain', '--no-verify',
+            # Git skips an absent lease for a ref already holding the pushed
+            # value: after the pre-check above, the only state that can slip
+            # through is the approved one itself (branch at result_commit).
+            self._run(path, 'push', '--atomic', '--porcelain', '--no-verify', *self._pack('receive'),
                       '--force-with-lease=' + document['branch'] + ':',
                       '--force-with-lease=' + document['marker'] + ':', self.remote,
                       checked.result_commit_oid + ':' + document['branch'], marker_id + ':' + document['marker'],

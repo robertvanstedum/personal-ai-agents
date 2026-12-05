@@ -158,3 +158,10 @@ def test_group_writable_base_store_root_is_refused(setup):
     (setup.root / 'stores').chmod(0o770)
     with pytest.raises(InstallationUnavailable):
         setup.load()
+
+
+def test_git_credential_may_not_reuse_a_partner_identity_file(setup):
+    url = 'https://github.com/example/disposable-e2e.git'
+    for name in ('publisher.token', 'verifier.token', 'broker.token'):
+        with pytest.raises(InstallationUnavailable):
+            setup.load(lambda t, name=name: t.update(remote=url, credential=name))

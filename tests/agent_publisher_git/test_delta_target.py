@@ -253,3 +253,64 @@ def test_remote_that_moved_past_the_base_still_gets_only_new_objects(rig):
     sent = sent_objects(remote, lambda: rig['target']().send(pub, raw, deadline()))
     marker = refs(remote, pub.operation_id)[1].strip().decode()
     assert sent == {o.oid for o in new} | {pub.result_revision, marker}
+
+
+def test_local_remote_hooks_never_run(rig, tmp_path):
+    """The remote-side git drops GIT_CONFIG_*; hooks off must reach it anyway."""
+    remote = rig['remote']
+    proof = tmp_path / 'hook-ran'
+    hooks = remote / 'hooks'
+    hooks.mkdir(exist_ok=True)
+    for name in ('pre-receive', 'update', 'post-receive', 'reference-transaction'):
+        hook = hooks / name
+        hook.write_text(f'#!/bin/sh\necho {name} >> {proof}\n')
+        hook.chmod(0o755)
+    pub, raw, _ = rig['publication']()
+    target = rig['target']()
+    target.send(pub, raw, deadline())
+    assert target.readback(pub).state == 'matched'
+    assert not proof.exists()
+
+
+def test_foreign_look_alike_refs_do_not_block_send_or_readback(rig):
+    pub, raw, _ = rig['publication']()
+    remote, head = rig['remote'], rig['head']
+    for ref in ('refs/foo/refs/minimoi-effects/' + pub.operation_id, 'refs/x/refs/heads/publisher/' + pub.operation_id):
+        git(remote, 'update-ref', ref, head.oid)
+    target = rig['target']()
+    target.send(pub, raw, deadline())
+    assert target.readback(pub).state == 'matched'
+
+
+def test_many_long_paths_within_limits_do_not_hit_the_output_cap(rig):
+    files = {**BASE_FILES}
+    for i in range(400):
+        # ~3 KB paths: rev-list with object names would print ~1.2 MB (cap 1,114,112)
+        files['/'.join([c * 250 for c in 'ghijklmnopq'] + [f'{i:04d}-' + 'r' * 240])] = ('100644', f'{i}'.encode())
+    pub, raw, new = rig['publication'](files)
+    target = rig['target']()
+    target.send(pub, raw, deadline())
+    assert target.readback(pub).state == 'matched'
+
+
+def test_credential_file_must_be_single_link_regular_file(rig, tmp_path):
+    token = tmp_path / 'token'
+    token.write_text('ghp_' + 'A' * 36)
+    token.chmod(0o600)
+    os.link(token, tmp_path / 'second-name')
+    with pytest.raises(ActionContractError, match='git_credential'):
+        FileCredential(token).header()
+    os.unlink(tmp_path / 'second-name')
+    assert FileCredential(token).header()
+    link = tmp_path / 'link'
+    real = tmp_path / 'real'
+    real.write_text('ghp_' + 'B' * 36)
+    real.chmod(0o600)
+    os.symlink(real, link)
+    with pytest.raises(ActionContractError, match='git_credential'):
+        FileCredential(link)
+    link.unlink()
+    credential = FileCredential(link)  # swapped to a symlink after construction
+    os.symlink(real, link)
+    with pytest.raises(OSError):
+        credential.header()
