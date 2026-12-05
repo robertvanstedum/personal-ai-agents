@@ -5,6 +5,13 @@ import json
 import re
 
 
+# Each retained profile's fixed tools command profile. Review uses the research
+# entrypoints over a readonly checkout of the edition's result commit.
+TOOLS_PROFILES={'claude-subscription-research-v1':'research-tools-v1',
+               'claude-subscription-build-v1':'build-tools-v1',
+               'claude-subscription-review-v1':'review-tools-v1'}
+
+
 @dataclass(frozen=True)
 class Profile:
     principal: str
@@ -22,7 +29,7 @@ class Profile:
     environment: str = 'dev'
 
     def __post_init__(self):
-        if self.profile_id not in ('claude-subscription-research-v1','claude-subscription-build-v1') or self.environment!='dev':raise ValueError('profile_refused')
+        if self.profile_id not in ('claude-subscription-research-v1','claude-subscription-build-v1','claude-subscription-review-v1') or self.environment!='dev':raise ValueError('profile_refused')
         for value in (self.cli_image,self.tools_image,self.code_digest,self.config_digest,self.egress_digest):
             if not re.fullmatch('sha256:[0-9a-f]{64}',value):raise ValueError('immutable_profile_digest_required')
         if self.cli_image==self.tools_image:raise ValueError('separate_images_required')
@@ -55,9 +62,10 @@ class Profile:
             docker_socket=False,host_home=False,relay_ref=self.relay_ref,code_digest=self.code_digest,
             config_digest=self.config_digest)
         build=self.profile_id=='claude-subscription-build-v1'
+        tools_profile=TOOLS_PROFILES[self.profile_id]
         if role=='tools':
             common.update(network='none',checkout_ref=self.checkout_ref,checkout_readonly=True,auth_ref=None,
-                command_profile='build-tools-v1' if build else 'research-tools-v1')
+                command_profile=tools_profile)
             if build:common.update(memory_bytes=2147483648,memory_swap_bytes=2147483648)
         else:
             common.update(network='qualified-subscription-egress',egress_digest=self.egress_digest,

@@ -13,6 +13,7 @@ import os
 import re
 
 from services.agent_executor_operator.engine import TOOLS_ARGV, TOOLS_PYTHON_ENV
+from services.agent_executor_operator.profile import TOOLS_PROFILES
 from .docker_api import EngineUnavailable
 
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
@@ -42,14 +43,16 @@ def plan_copy(plan):
     need(all(DIGEST.fullmatch(plan[k] or '') for k in ('image','code_digest','config_digest')))
     need(all(DIGEST.fullmatch(labels[k]) for k in ('intent','profile')))
     need(re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})',labels['commit']) is not None)
-    build=plan.get('command_profile')==('build-tools-v1' if role=='tools' else 'claude-subscription-build-v1')
+    allowed=set(TOOLS_PROFILES.values()) if role=='tools' else set(TOOLS_PROFILES)
+    command=plan.get('command_profile');need(type(command) is str and command in allowed)
+    build=is_build(plan)
     memory=2147483648 if build and role=='tools' else 536870912
     fixed={'uid':65532 if role=='tools' else 65531,'readonly_root':True,'privileged':False,
            'cap_drop':['ALL'],'no_new_privileges':True,'restart':'no','pid_mode':'private',
            'ipc':'none','pids_limit':32,'memory_bytes':memory,'memory_swap_bytes':memory,
            'nano_cpus':1000000000,'docker_socket':False,'host_home':False,
            'network':'none' if role=='tools' else 'qualified-subscription-egress',
-           'command_profile':('build-tools-v1' if build else 'research-tools-v1') if role=='tools' else ('claude-subscription-build-v1' if build else 'claude-subscription-research-v1')}
+           'command_profile':command}
     need(all(type(plan[k]) is type(v) and plan[k]==v for k,v in fixed.items()))
     refs=('relay_ref','checkout_ref') if role=='tools' else ('relay_ref','auth_ref')
     need(all(type(plan[k]) is str and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',plan[k]) for k in refs))

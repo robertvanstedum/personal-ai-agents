@@ -394,6 +394,11 @@ def _worker(root,auth_ref,deadline):
     return base/'home',doc
 
 
+def worker_identity(root,auth_ref,*,deadline):
+    """Registered enrolment identity of one worker seat (for seat separation checks)."""
+    check_time(deadline);_,doc=_worker(_root(root),auth_ref,deadline);return doc['identity_ref']
+
+
 def _kernel_parent(kernel,name,deadline):
     check_time(deadline);relative=parent_relative(name);boot=kernel._boot();mount=kernel._mount(relative)
     fd,st=kernel._parent(relative)

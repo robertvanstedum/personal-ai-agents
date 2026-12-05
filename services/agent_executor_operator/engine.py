@@ -39,7 +39,8 @@ class Plan(TypedDict):
     network:Literal['none','qualified-subscription-egress']
     checkout_ref:str|None
     auth_ref:str|None
-    command_profile:Literal['research-tools-v1','claude-subscription-research-v1']
+    command_profile:Literal['research-tools-v1','claude-subscription-research-v1','build-tools-v1',
+                            'claude-subscription-build-v1','review-tools-v1','claude-subscription-review-v1']
     checkout_readonly:NotRequired[bool]
     egress_digest:NotRequired[str]
 

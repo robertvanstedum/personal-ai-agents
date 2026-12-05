@@ -52,7 +52,7 @@ def test_packet_refuses_another_edition(rig):  # noqa: F811
 def test_oversized_diffs_point_at_the_tree(rig):  # noqa: F811
     big = ''.join(f'line {i}\n' for i in range(20000)).encode()
     _, _, text = packet(rig, {**BASE_FILES, 'huge.txt': ('100644', big)})
-    assert '`huge.txt`: diff over 64 KiB' in text
+    assert '`huge.txt`: diff over 8 KiB' in text
 
 
 def test_verdict_is_accepted_only_for_this_edition(rig):  # noqa: F811
@@ -79,3 +79,106 @@ def test_record_review_uses_the_installed_session(rig):  # noqa: F811
     with pytest.raises(ActionContractError):
         record_review(session, pub, answer(pub, result_revision='e' * 40))
     assert len(calls) == 1
+
+
+def test_packet_always_fits_the_brief_bound(rig):  # noqa: F811
+    from services.agent_publisher_runtime.review_packet import PACKET_LIMIT
+    many = {**BASE_FILES, **{f'dir/{"p" * 120}{i}.txt': ('100644', f'{i}\n'.encode() * 50) for i in range(400)}}
+    _, _, text = packet(rig, many)
+    assert len(text.encode()) <= PACKET_LIMIT <= 32768
+    assert 'more additions or modifications not listed' in text and text.count('```minimoi-review-verdict') == 1
+    assert 'diffs omitted at the packet limit' in text and '## Binding' in text
+
+
+def test_deletions_and_link_targets_survive_trimming(rig):  # noqa: F811
+    many = {**BASE_FILES, 'link': ('120000', b'keep.txt'),
+            **{f'dir/{"p" * 120}{i}.txt': ('100644', f'{i}\n'.encode() * 50) for i in range(400)}}
+    many.pop('big.bin')
+    _, _, text = packet(rig, many)
+    assert '`big.bin`:' in text and '-> absent' in text
+    assert '`link`:' in text and 'link now "keep.txt"' in text
+
+
+def envelope(result, **changes):
+    doc = dict(type='result', subtype='success', is_error=False, result=result.decode())
+    doc.update(changes)
+    return json.dumps(doc).encode()
+
+
+def test_review_launch_is_accepted_only_from_the_reviewer_seat_at_this_edition(rig):  # noqa: F811
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+    from core.mc_delegation_runner.container_backend import (LaunchIntent, Observation, ContainerState,
+                                                              REVIEW_PROFILE)
+    from services.agent_executor_operator.profile import Profile
+    from services.agent_publisher_runtime.review_packet import record_review_launch
+    pub, _, text = packet(rig, None)
+    brief = text.encode()
+    seat = Profile('principal', 'repo', pub.result_revision, 'sha256:' + '1' * 64, 'sha256:' + '2' * 64,
+                   'sha256:' + '3' * 64, 'sha256:' + '4' * 64, 'sha256:' + '5' * 64, 'checkout', 'reviewer', 'relay',
+                   profile_id=REVIEW_PROFILE)
+    seats = {'author': 'author-account', 'reviewer': 'reviewer-account', 'twin': 'reviewer-account'}  # another seat on the reviewer's account
+
+    def launch(profile=seat, brief=text, stdout=None, **obs):
+        intent = LaunchIntent(str(uuid4()), str(uuid4()), 1, 'principal', 'dev', profile.profile_id, profile.digest,
+                              'repo', profile.commit, brief,
+                              (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(), 60000, 1024)
+        doc = dict(launch_id=intent.launch_id, intent_digest=intent.digest, operator_id='op', operator_boot_id='b',
+                   sequence=3, state='terminated', containers=(ContainerState('cli', 'a' * 64, True, 0),
+                                                              ContainerState('tools', 'b' * 64, True, 0)),
+                   started_ns=1, ended_ns=2, stdout=envelope(answer(pub)) if stdout is None else stdout,
+                   stderr=b'', logs_complete=True, truncated=False)
+        doc.update(obs)
+        return intent, Observation(**doc)
+
+    def call(intent, obs, *, profile=seat, author='author', outcome=None, packet=brief):
+        return record_review_launch(session, pub, packet=packet, repository_id='repo', intent=intent, observation=obs,
+                                    outcome=outcome or dict(status='completed', answer=answer(pub).decode()),
+                                    reviewer_profile=profile, author_auth_ref=author, seat_identity=seats.get)
+    calls = []
+    session = SimpleNamespace(review=lambda **kw: calls.append(kw) or 'recorded')
+    intent, obs = launch()
+    assert call(intent, obs) == 'recorded'
+    assert calls[0]['verdict'] == 'approved' and calls[0]['report'] == answer(pub)
+    other = replace(pub, operation_id=str(uuid4()))
+    forged = text.replace(pub.operation_id, other.operation_id)
+    research = replace(seat, profile_id='claude-subscription-research-v1')
+    bad = [dict(call=dict(author='reviewer')), dict(call=dict(author='twin')), dict(call=dict(author=None)),
+           dict(observation=dict(state='unknown')),
+           dict(observation=dict(logs_complete=False)), dict(observation=dict(truncated=True)),
+           dict(observation=dict(containers=(ContainerState('cli', 'a' * 64, True, 1),
+                                             ContainerState('tools', 'b' * 64, True, 0)))),
+           dict(observation=dict(containers=(ContainerState('cli', 'a' * 64, True, 0),))),
+           dict(observation=dict(intent_digest='sha256:' + '0' * 64)),
+           dict(observation=dict(stdout=answer(pub))),  # raw text is not the CLI's result envelope
+           dict(observation=dict(stdout=envelope(answer(pub), is_error=True))),
+           dict(call=dict(outcome=dict(status='interrupted', answer=None))),
+           dict(call=dict(outcome=dict(status='completed', answer='something else'))),
+           dict(launch=dict(brief=text + ' ')),  # brief differs from the packet
+           dict(launch=dict(brief=forged), call=dict(packet=forged.encode())),
+           dict(launch=dict(profile=research), call=dict(profile=research))]
+    for case in bad:
+        intent, obs = launch(**case.get('launch', {}), **case.get('observation', {}))
+        with pytest.raises(ActionContractError):
+            call(intent, obs, **case.get('call', {}))
+    assert len(calls) == 1
+
+
+def test_packet_refuses_to_drop_a_deletion_the_tree_cannot_show(rig):  # noqa: F811
+    import services.agent_publisher_runtime.review_packet as rp
+    from tests.agent_publisher_git.test_delta_target import BASE_FILES as base
+    gone = {k: v for k, v in base.items() if k != 'big.bin'}
+    pub, raw, _ = rig['publication'](gone)
+    original = rp.PACKET_LIMIT
+    text = rp.review_packet(raw, base_snapshots=rig['snapshots'], repository_id='repo', limits=LIMITS,
+                            pub=pub).decode()
+    assert '`big.bin`:' in text
+    # Fixed part (intro + answer form) plus the 512-byte heading reserve, leaving
+    # a row budget too small for the one deletion row.
+    fixed = len(text[:text.index('## Changed paths')].encode()) + len(text[text.index('\n## Your answer'):].encode())
+    try:
+        rp.PACKET_LIMIT = fixed + 512 + 10
+        with pytest.raises(ActionContractError, match='review_packet_unseen'):
+            rp.review_packet(raw, base_snapshots=rig['snapshots'], repository_id='repo', limits=LIMITS, pub=pub)
+    finally:
+        rp.PACKET_LIMIT = original

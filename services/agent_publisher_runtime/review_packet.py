@@ -20,8 +20,10 @@ from core.agent_publisher.git_delta_artifact import GitDeltaArtifact
 from core.agent_publisher.retained import encoded
 
 SCHEMA = 'minimoi.review-verdict/1'
-FILE_DIFF_LIMIT = 64 * 1024
-PACKET_LIMIT = 1024 * 1024
+# The packet is the reviewer's brief, so it stays inside the executor's 32 KiB
+# brief bound; anything larger is read from the read-only result tree.
+FILE_DIFF_LIMIT = 8 * 1024
+PACKET_LIMIT = 32 * 1024
 VERDICT_BLOCK = re.compile(r'```minimoi-review-verdict\n(.*?)\n```', re.S)
 
 
@@ -51,52 +53,83 @@ def review_packet(raw, *, base_snapshots, repository_id, limits, pub):
     def blob(oid):
         return objects[oid].data if oid in objects else base.read(oid, 'blob')
 
-    binding = dict(artifact_sha256=pub.artifact_sha256, result_revision=pub.result_revision,
-                   base_revision=pub.base_revision, operation_id=pub.operation_id,
-                   request_sha256=pub.request.arguments_sha256, repository_id=repository_id)
-    lines = ['# Independent review packet', '',
+    binding = _binding(pub, repository_id)
+    intro = ['# Independent review packet', '',
              'You are the independent reviewer of exactly this edition. Judge the change itself, from this',
-             'packet and the read-only result tree; you have no access to the author or its conversation.',
-             'Report blocking findings for defects that must be fixed before publication.', '',
-             '## Binding', '```json', encoded(binding).decode(), '```', '',
-             f'## Changed paths ({len(checked.change_manifest)})', '']
-    leaves = []
-    for c in checked.change_manifest:
-        before = f'{c.before_mode} {c.before_oid[:12]}' if c.before_oid else 'absent'
-        after = f'{c.after_mode} {c.after_oid[:12]}' if c.after_oid else 'absent'
-        lines.append(f'- `{c.path}`: {before} -> {after}')
-        if '40000' not in (c.before_mode, c.after_mode):
-            leaves.append(c)
-    lines += ['', '## Diffs', '']
-    omitted = []
-    for c in leaves:
-        old = blob(c.before_oid) if c.before_oid else b''
-        new = blob(c.after_oid) if c.after_oid else b''
-        a, b = _text(old), _text(new)
-        if a is None or b is None or '120000' in (c.before_mode, c.after_mode):
-            lines.append(f'`{c.path}`: non-text or link change ({len(old)} -> {len(new)} bytes)')
-            continue
-        diff = ''.join(difflib.unified_diff(a.splitlines(True), b.splitlines(True), 'a/' + c.path, 'b/' + c.path))
-        if len(diff.encode()) > FILE_DIFF_LIMIT:
-            omitted.append(c.path)
-            lines.append(f'`{c.path}`: diff over {FILE_DIFF_LIMIT // 1024} KiB; read it in the result tree')
-            continue
-        lines += ['```diff', diff.rstrip('\n'), '```']
-    lines += ['', '## Your answer',
-              'End with exactly one block in this form (no other block with this label):', '',
+             'packet and the read-only result tree at /checkout (the result only; the base is not there, so',
+             'deletions and symbolic links are visible only in this packet). You have no access to the author',
+             'or its conversation. Report blocking findings for defects that must be fixed before publication.', '',
+             '## Binding', '```json', encoded(binding).decode(), '```', '']
+    answer = ['', '## Your answer', 'End with exactly one block in this form (no other block with this label):', '',
               '```minimoi-review-verdict',
               encoded(dict(schema=SCHEMA, artifact_sha256=pub.artifact_sha256, result_revision=pub.result_revision,
                            verdict='approved or rejected', blocking_findings=['one line per blocking defect'],
                            notes='optional')).decode(),
               '```', '']
-    packet = '\n'.join(lines).encode()
-    if len(packet) > PACKET_LIMIT:
-        # Keep the binding, manifest and answer form; drop diffs, point at the tree.
-        head = '\n'.join(lines[:lines.index('## Diffs')])
-        tail = '\n'.join(lines[lines.index('## Your answer') - 1:])
-        packet = (head + '\n## Diffs\n\nDiffs exceed the packet limit; read the changed paths in the result tree.\n'
-                  + tail).encode()
+    changes = checked.change_manifest
+
+    def row(c):
+        before = f'{c.before_mode} {c.before_oid[:12]}' if c.before_oid else 'absent'
+        after = f'{c.after_mode} {c.after_oid[:12]}' if c.after_oid else 'absent'
+        text = f'- `{c.path}`: {before} -> {after}'
+        for label, mode, oid in (('was', c.before_mode, c.before_oid), ('now', c.after_mode, c.after_oid)):
+            if mode == '120000' and oid:
+                text += f'; link {label} {json.dumps(blob(oid).decode("utf-8", "replace"))}'
+        return text
+    # Deletions and links first: the result tree cannot show them.
+    hidden = [c.after_oid is None or '120000' in (c.before_mode, c.after_mode) for c in changes]
+    unseen = [c for c, h in zip(changes, hidden) if h]
+    rest = [c for c, h in zip(changes, hidden) if not h]
+    budget = PACKET_LIMIT - len('\n'.join(intro + answer).encode()) - 512  # room for headings and notes
+    require(budget > 0, 'review_packet_limit')
+    listed, used = [], 0
+    for c in unseen + rest:
+        line = row(c)
+        if used + len(line.encode()) + 1 > budget:
+            break
+        listed.append(line)
+        used += len(line.encode()) + 1
+    # The reviewer cannot recover a deletion or link from /checkout: never drop one.
+    require(len(listed) >= len(unseen), 'review_packet_unseen')
+    manifest = [f'## Changed paths ({len(changes)})', ''] + listed
+    if len(listed) < len(changes):
+        manifest.append(f'- ... {len(changes) - len(listed)} more additions or modifications not listed; '
+                        'read them in /checkout')
+    diffs = ['', '## Diffs', '']
+    skipped = 0
+    for c in unseen + rest:
+        if used >= budget:
+            skipped += 1
+            continue
+        if '40000' in (c.before_mode, c.after_mode) or '120000' in (c.before_mode, c.after_mode):
+            continue
+        old = blob(c.before_oid) if c.before_oid else b''
+        new = blob(c.after_oid) if c.after_oid else b''
+        a, b = _text(old), _text(new)
+        if a is None or b is None:
+            block = [f'`{c.path}`: non-text change ({len(old)} -> {len(new)} bytes)']
+        else:
+            diff = ''.join(difflib.unified_diff(a.splitlines(True), b.splitlines(True), 'a/' + c.path,
+                                                'b/' + c.path))
+            block = (['```diff', diff.rstrip('\n'), '```'] if len(diff.encode()) <= FILE_DIFF_LIMIT else
+                     [f'`{c.path}`: diff over {FILE_DIFF_LIMIT // 1024} KiB; read it in /checkout'])
+        size = len('\n'.join(block).encode()) + 1
+        if used + size > budget:
+            skipped += 1
+            continue
+        diffs += block
+        used += size
+    if skipped:
+        diffs.append(f'{skipped} diffs omitted at the packet limit; read those paths in /checkout')
+    packet = '\n'.join(intro + manifest + diffs + answer).encode()
+    require(len(packet) <= PACKET_LIMIT, 'review_packet_limit')
     return packet
+
+
+def _binding(pub, repository_id):
+    return dict(artifact_sha256=pub.artifact_sha256, result_revision=pub.result_revision,
+                base_revision=pub.base_revision, operation_id=pub.operation_id,
+                request_sha256=pub.request.arguments_sha256, repository_id=repository_id)
 
 
 def parse_verdict(output, pub):
@@ -126,3 +159,49 @@ def record_review(session, pub, output):
     """Record through the installed candidate session (reviewer token bound there)."""
     verdict, findings = parse_verdict(output, pub)
     return session.review(verdict=verdict, blocking_findings=findings, report=output)
+
+
+def record_review_launch(session, pub, *, packet, repository_id, intent, observation, outcome, reviewer_profile,
+                         author_auth_ref, seat_identity):
+    """Record the verdict of one finished reviewer-seat launch for this edition.
+
+    Accepted only when the launch ran the review profile at the edition's
+    result commit with a packet bound to this edition as its brief, under a
+    seat whose enrolled identity differs from the author's, and the recorded
+    session outcome is completed. ``outcome`` is Session.outcome(...) for this
+    observation (journal-recorded, no stop requested, within cap, complete
+    logs); the answer is re-read here from the CLI's own result envelope and
+    must agree. ``seat_identity`` maps a worker auth_ref to its registered
+    identity_ref (trusted wiring over the executor registry). The verdict text
+    is the only thing taken from the model's output.
+    """
+    from core.mc_delegation_runner.container_backend import LaunchIntent, Observation, REVIEW_PROFILE
+    from core.mc_delegation_runner.subscription import terminal
+    from services.agent_executor_operator.profile import Profile
+    require(type(intent) is LaunchIntent and type(observation) is Observation and type(reviewer_profile) is Profile
+            and type(outcome) is dict and callable(seat_identity), 'review_launch')
+    require(intent.profile_id == REVIEW_PROFILE and reviewer_profile.profile_id == REVIEW_PROFILE
+            and reviewer_profile.matches(intent), 'review_launch_profile')
+    seats = (author_auth_ref, reviewer_profile.worker_auth_ref)
+    require(all(type(x) is str and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', x) for x in seats)
+            and seats[0] != seats[1], 'review_same_seat')
+    identities = tuple(seat_identity(x) for x in seats)
+    require(all(type(x) is str and x for x in identities) and identities[0] != identities[1], 'review_same_seat')
+    require(intent.commit == pub.result_revision and type(packet) is bytes and intent.brief.encode() == packet,
+            'review_launch_edition')
+    shown = packet.decode().split('## Binding\n```json\n', 1)
+    require(len(shown) == 2 and shown[1].split('\n', 1)[0] == encoded(_binding(pub, repository_id)).decode(),
+            'review_launch_edition')
+    require(observation.launch_id == intent.launch_id and observation.intent_digest == intent.digest
+            and observation.state == 'terminated' and observation.logs_complete and not observation.truncated,
+            'review_launch_incomplete')
+    cli = [c for c in observation.containers if c.role == 'cli']
+    require(len(cli) == 1 and len(observation.containers) == 2
+            and all(c.stopped and c.exit_code == 0 for c in observation.containers), 'review_launch_failed')
+    try:
+        parsed = terminal(observation.stdout, cli[0].exit_code)
+    except (ValueError, UnicodeError):
+        parsed = {'status': 'failed', 'answer': None}
+    require(parsed['status'] == 'completed' and outcome.get('status') == 'completed'
+            and outcome.get('answer') == parsed['answer'], 'review_launch_failed')
+    return record_review(session, pub, parsed['answer'].encode())

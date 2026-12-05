@@ -17,6 +17,9 @@ from typing import Optional, Protocol, Tuple
 
 PROFILE = 'claude-subscription-research-v1'
 BUILD_PROFILE = 'claude-subscription-build-v1'
+# Independent review of one exact edition: research mechanics over the result
+# tree's retained read-only checkout, by a separately enrolled seat.
+REVIEW_PROFILE = 'claude-subscription-review-v1'
 MAX_OUTPUT = 2 * 1024 * 1024
 
 
@@ -74,7 +77,7 @@ class LaunchIntent:
         need(identifier(self.launch_id) and identifier(self.request_id), 'launch_identity_invalid')
         need(type(self.generation) is int and self.generation > 0, 'generation_invalid')
         need(type(self.principal) is str and 0 < len(self.principal) <= 128, 'principal_invalid')
-        need(self.environment == 'dev' and self.profile_id in (PROFILE,BUILD_PROFILE), 'profile_refused')
+        need(self.environment == 'dev' and self.profile_id in (PROFILE,BUILD_PROFILE,REVIEW_PROFILE), 'profile_refused')
         need(type(self.profile_digest) is str and re.fullmatch(r'sha256:[0-9a-f]{64}', self.profile_digest), 'profile_digest_invalid')
         need(type(self.repository_id) is str and re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', self.repository_id), 'repository_invalid')
         need(type(self.commit) is str and re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})', self.commit), 'commit_invalid')
