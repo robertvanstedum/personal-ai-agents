@@ -3,7 +3,8 @@
 The documented command passes shell variables (`-v minimoi_password="$MINIMOI_PASSWORD"`). An unset shell variable
 reaches psql as a defined but EMPTY value, and PostgreSQL treats an empty password as NULL, so a role would be created
 that cannot log in by password while the bootstrap reports success. The script must refuse a missing value and an
-empty (or blank) value alike, before any schema or role exists, and still bootstrap with real values.
+empty (or blank) value alike, before any schema or role exists, and still bootstrap with real values, whether they
+come as psql variables or from the environment (MINIMOI_PASSWORD, ROBERT_RO_PASSWORD; no command line shows them).
 
 Runs only where the PostgreSQL server binaries (initdb, pg_ctl) are found; skipped elsewhere. The cluster lives in a
 temporary folder, listens on a Unix socket only (in a short /tmp folder), and is stopped and deleted afterwards. Passwords here are synthetic.
@@ -58,11 +59,13 @@ def cluster(tmp_path):
         out = subprocess.run(base + ["-d", db, "-Atqc", query], check=True, capture_output=True, text=True)
         return out.stdout.strip()
 
-    def bootstrap(**variables):
+    def bootstrap(environ=None, **variables):
         args = base + ["-d", "personal_agents", "-q"]
         for name, value in variables.items():
             args += ["-v", f"{name}={value}"]
-        return subprocess.run(args, input=SCRIPT.read_text(), capture_output=True, text=True)
+        run_env = {k: v for k, v in os.environ.items() if k not in ("MINIMOI_PASSWORD", "ROBERT_RO_PASSWORD")}
+        run_env.update(environ or {})
+        return subprocess.run(args, input=SCRIPT.read_text(), capture_output=True, text=True, env=run_env)
 
     try:
         subprocess.run([INITDB, "-D", str(data), "-U", "postgres", "--auth=trust", "-E", "UTF8", "--locale=C"],
@@ -111,3 +114,30 @@ def test_real_values_bootstrap_both_roles_with_working_passwords(cluster):
     assert sql("SELECT count(*) FROM pg_authid WHERE rolname IN ('minimoi','robert_ro') AND rolpassword IS NOT NULL") == "2"
     again = bootstrap(minimoi_password="app-synthetic-1", robert_ro_password="ro-synthetic-1")
     assert again.returncode == 0, again.stderr      # safe to re-run, as the header says
+
+
+def test_the_environment_supplies_the_passwords_so_no_command_line_shows_them(cluster):
+    sql, bootstrap = cluster
+    done = bootstrap(environ={"MINIMOI_PASSWORD": "app-synthetic-2", "ROBERT_RO_PASSWORD": "ro-synthetic-2"})
+    assert done.returncode == 0, done.stderr
+    assert _state(sql) == ("guild,jobs", "minimoi,robert_ro")
+    assert sql("SELECT count(*) FROM pg_authid WHERE rolname IN ('minimoi','robert_ro') AND rolpassword IS NOT NULL") == "2"
+
+
+@pytest.mark.parametrize("environ, word", [
+    ({"MINIMOI_PASSWORD": "", "ROBERT_RO_PASSWORD": "ro-synthetic-2"}, "minimoi_password"),   # exported but empty
+    ({"MINIMOI_PASSWORD": "app-synthetic-2"}, "robert_ro_password"),                         # not exported
+])
+def test_an_empty_or_absent_environment_value_stops_too(cluster, environ, word):
+    sql, bootstrap = cluster
+    done = bootstrap(environ=environ)
+    assert done.returncode != 0 and word in done.stderr + done.stdout
+    assert _state(sql) == ("", "")
+
+
+def test_a_psql_variable_wins_over_the_environment(cluster):
+    sql, bootstrap = cluster
+    done = bootstrap(environ={"MINIMOI_PASSWORD": "", "ROBERT_RO_PASSWORD": ""},
+                     minimoi_password="app-synthetic-3", robert_ro_password="ro-synthetic-3")
+    assert done.returncode == 0, done.stderr
+    assert _state(sql) == ("guild,jobs", "minimoi,robert_ro")
