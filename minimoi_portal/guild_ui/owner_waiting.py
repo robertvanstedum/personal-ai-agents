@@ -218,12 +218,21 @@ def read_send_cards(prefix, root=None):
     except (OSError, ValueError) as exc:
         raise ow.Unreadable("a send-card file could not be read") from exc
     where = _mc_where(prefix)
+    # #780 (G staging E2E, 5 Dec): a card the managed Claude Code can't do says so here too, so neither partner tells
+    # the owner "reply yes" for a card that yes would only keep waiting.
+    from .agent_ask import _Once, held_for_hands, managed_claude_code
+    managed = _Once(lambda: managed_claude_code(str(root)))
     out = []
     for conversation, card in pending:
         code = card.get("id") if isinstance(card.get("id"), str) else "?"
         who = _AGENT_NAMES.get(card.get("to"), "an agent")
+        held = held_for_hands(card.get("text") or "", card.get("to"), managed)
+        if held:
+            action = f"{where(conversation)}: {held} Reply no {code} to cancel it"
+        else:
+            action = f"{where(conversation)}: reply yes {code} to send it, or no {code} to cancel it"
         out.append(ow.item("send_cards", f"Send card {code} to {who}", card.get("text"), card.get("issued_at"),
-                           f"{where(conversation)}: reply yes {code} to send it, or no {code} to cancel it", code))
+                           action, code))
     return out
 
 

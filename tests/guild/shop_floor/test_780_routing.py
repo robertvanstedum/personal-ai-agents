@@ -277,3 +277,24 @@ def test_chief_of_staffs_door_refuses_a_host_task_when_only_the_mirror_knows(tmp
     refused = pending_routes.platform_hold()({"id": "a1", "kind": "send", "addressee": "Claude Code",
                                               "text": "Check the voice on Dev.", "conversation": "c"})
     assert refused == {"refused": True, "spoken": hands_line("a host")}
+
+
+# ---- the one waiting view (#788): a held card says so to both partners (G staging E2E, 5 Dec) ---------------------------
+def test_the_waiting_view_says_a_held_card_waits_and_never_asks_for_yes(tmp_path, monkeypatch):
+    from minimoi_portal.guild_ui import owner_waiting as P
+    _mirror(monkeypatch, {"claude-code": {}})
+    store = Store(str(tmp_path))
+    held = store.issue("c-0000000780ab", [{"to": "claude-code", "text": "Check the voice menu on Dev"}])[0]
+    fine = store.issue("c-0000000780ab", [{"to": "codex", "text": "Check the voice menu on Dev"}])[0]
+    rows = {r["ref"]: r for r in P.read_send_cards("/guild-next", tmp_path)}
+    assert HOST in rows[held["id"]]["where"] and f"reply yes {held['id']}" not in rows[held["id"]]["where"]
+    assert rows[held["id"]]["where"].endswith(f"Reply no {held['id']} to cancel it")
+    assert f"reply yes {fine['id']} to send it" in rows[fine["id"]]["where"]
+
+
+def test_without_the_managed_helper_the_waiting_view_asks_for_yes_as_before(tmp_path, monkeypatch):
+    from minimoi_portal.guild_ui import owner_waiting as P
+    _mirror(monkeypatch, {"codex": {}})
+    card = Store(str(tmp_path)).issue("c-0000000780ab", [{"to": "claude-code", "text": "Check the voice menu on Dev"}])[0]
+    [row] = P.read_send_cards("/guild-next", tmp_path)
+    assert f"reply yes {card['id']} to send it" in row["where"]
