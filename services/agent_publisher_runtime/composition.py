@@ -49,7 +49,18 @@ def compose_local_targets(installation,repository,connect):
             targets[ident]=GitHubDraftTarget(target_id=ident,owner=owner,repo=repo,base_branch=v['base_branch'],author_login=v['author_login'],
                 repository=repository,git_target=targets[v['prerequisite_target_id']],connect=connect,
                 observations=repository.kept,api=api)
-    checks=LocalChecks({k:tuple(v) for k,v in d['checks'].items()},timeout=d['timeout_s'])
+    commands={k:tuple(v) for k,v in d['checks'].items()}
+    if 'check_runner' in d:
+        from services.agent_executor_linux.docker_api import DockerAPI
+        from services.agent_executor_linux.build_workspace import WorkspaceImages
+        from .isolated_checks import ContainerChecks
+        r=d['check_runner']
+        checks=ContainerChecks(commands=commands,image=r['image'],engine=DockerAPI(r['engine_socket'],version=r['engine_version']),
+            images=WorkspaceImages(),workspace_root=r['workspace_root'],base_snapshots=r['base_snapshots'],
+            repository_id=r['repository_id'],limits=GitDeltaLimits(**r['limits']),timeout_s=r['timeout_s'],
+            memory_bytes=r['memory_bytes'],cgroup_parent=r.get('cgroup_parent'))
+    else:
+        checks=LocalChecks(commands,timeout=d['timeout_s'])
     return checks,targets
 
 

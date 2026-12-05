@@ -90,6 +90,12 @@ class PublisherInstallation:
         EpochPin(doc['installation'],doc['environment'],doc['restore_epoch'])
         need(set(doc['checks'])==set(doc['publisher_policy']['required_checks']),'check_profile')
         for value in ('identity_root','task_root','retained_root','disposable_root'):existing_root(doc[value])
+        if 'check_runner' in doc:
+            # Checks run in a pinned image on base + delta; argv paths are inside the image.
+            r=doc['check_runner'];existing_root(r['workspace_root']);existing_root(r['base_snapshots'])
+            from core.agent_publisher.git_base import GitDeltaLimits
+            try:GitDeltaLimits(**r['limits'])
+            except Exception:need(False,'check_runner_limits')
         parent=Path(doc['disposable_root'])
         for ident,target in doc['targets'].items():
             if target['kind']=='git_delta':

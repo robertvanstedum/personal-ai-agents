@@ -95,10 +95,13 @@ def _exchange(sock, request, *, deadline, maximum):
 
 
 _ID = r'[0-9a-f]{64}'
-_NAME = r'minimoi-exec-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-(?:cli|tools)'
+_NAME = (r'(?:minimoi-exec-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-(?:cli|tools)'
+         r'|minimoi-check-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})')
 _ENDPOINTS = {
     'GET': re.compile(rf'(?:/containers/(?:{_ID}|{_NAME})/json|/images/sha256:{_ID}/json|/networks/{_ID}|/containers/{_ID}/logs\?stdout=1&stderr=1&timestamps=0&follow=0)'),
     'POST': re.compile(rf'(?:/containers/create\?name={_NAME}|/containers/{_ID}/(?:start|kill\?signal=SIGKILL))'),
+    # Publisher check containers only: removed by exact ID after their log is read.
+    'DELETE': re.compile(rf'/containers/{_ID}\?force=1'),
 }
 
 

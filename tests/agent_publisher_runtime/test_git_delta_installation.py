@@ -204,3 +204,25 @@ def reload(setup, doc):
                     restore_epoch=EPOCH, principal='principal', config_sha256=hashlib.sha256(canonical(doc)).hexdigest(),
                     approved_by='synthetic-owner', approved_at='2026-12-05T00:00:00Z', ref='synthetic-reviewed-config')
     return PublisherInstallation.load(cp, write(setup.root / 'publisher-approval.json', approval))
+
+
+def test_container_check_runner_composes_from_approved_config(setup):
+    import json
+    from services.agent_publisher_runtime.isolated_checks import ContainerChecks
+    from core.agent_publisher.local_checks import LocalChecks
+    doc = json.loads((setup.load() and (setup.root / 'publisher.json')).read_bytes())
+    checks, _ = compose_local_targets(reload(setup, doc), SimpleNamespace(kept=Retained(doc['retained_root'])), None)
+    assert type(checks) is LocalChecks
+    (setup.root / 'check-workspaces').mkdir(mode=0o700)
+    runner = dict(kind='container', engine_socket='/run/docker.sock', engine_version='1.47', image='sha256:' + 'e' * 64,
+                  workspace_root=str(setup.root / 'check-workspaces'), base_snapshots=str(setup.root / 'snapshots'),
+                  repository_id='repo', limits=dict(LIMIT_FIELDS), timeout_s=600, memory_bytes=1024 ** 3)
+    checks, _ = compose_local_targets(reload(setup, dict(doc, check_runner=runner)),
+                                      SimpleNamespace(kept=Retained(doc['retained_root'])), None)
+    assert type(checks) is ContainerChecks and checks.timeout_s == 600 and checks.image == runner['image']
+    assert checks.commands == {'unit': ('/usr/bin/true',)}
+    for bad in (dict(image='minimoi/tools:latest'), dict(timeout_s=901), dict(engine_version='2'),
+                dict(workspace_root=str(setup.root / 'missing')), dict(limits=dict(LIMIT_FIELDS, max_new_objects=10 ** 9)),
+                dict(extra=True)):
+        with pytest.raises(InstallationUnavailable):
+            reload(setup, dict(doc, check_runner=dict(runner, **bad)))
