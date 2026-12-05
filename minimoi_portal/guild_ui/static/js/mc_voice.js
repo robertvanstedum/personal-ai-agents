@@ -319,6 +319,7 @@ export function initMcVoice(page) {
         saved: showWalkTranscript,
         conversationId: () => page.conversation?.id,
         paint: (role, text) => { if (current()) paintSpoken(role, text); },
+        onLost: () => { if (current()) stop('connection_lost', { quiet: true }); },   // 4 Dec: gave up reconnecting
       });
     } catch (e) {
       if (current()) { stop('failed', { quiet: true }); say(`Voice could not start${e && e.message ? `: ${e.message}` : ''}. Typing still works.`, { loud: true, error: true }); }

@@ -210,6 +210,7 @@ def _bootstrap_walk(principal, guard, device):
     from .mc.voice_calls import call_record_folder
     from .mc.voice_walk import instructions, open_call, open_session, read_tools, recent_talk, talking_reservation
     from core.realtime_voice.direct_host import clock_line
+    from core.realtime_voice.standards import BILINGUAL_TRANSCRIPTION_HINT, TRANSCRIPTION_VOCABULARY
     body = request.get_json(silent=True) or {}
     asked = body.get("provider") or "openai"
     if asked != "openai":
@@ -236,7 +237,12 @@ def _bootstrap_walk(principal, guard, device):
                                           recent=recent_talk(folder, principal, conversation=conversation, session=session)),
                 voice=voice,
                 turn_detection=conversation_turn_detection("openai"),
-                transcription_language="en",
+                # 4 Dec walk test: pinned to English, the owner's German came out as nonsense ("Wie buchstabiert man passt"
+                # as "They ambushed a bearded man"). Bilingual as on the direct path (Spec 165 D19), with MiniMoi's names
+                # and command words so English commands stay English (A4-2).
+                transcription_language=None,
+                transcription_prompt=BILINGUAL_TRANSCRIPTION_HINT,
+                transcription_vocabulary=TRANSCRIPTION_VOCABULARY,
                 user_id_for_safety_identifier=principal,
                 tools=read_tools(),
             )
