@@ -1,8 +1,9 @@
 # Inert template. Retained immutable base/binary/source pins required before build.
+# Source tree uses 0555: COPY --chmod also sets directory modes (see Dockerfile.tools).
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 COPY --chmod=0555 retained/claude /opt/claude/claude
-COPY --chmod=0444 services /app/services
+COPY --chmod=0555 services /app/services
 COPY --chmod=0555 bin/stdio-relay bin/build-cli-entrypoint bin/build-cli-gated-entrypoint /opt/executor-tools/
 USER 65531:65531
 WORKDIR /work

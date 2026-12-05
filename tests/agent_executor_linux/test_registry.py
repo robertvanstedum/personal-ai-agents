@@ -139,6 +139,20 @@ def test_complete_install_prepare_resolve_and_expired_stop_readback(registered):
     assert Path(cli.brief_file).stat().st_ino==before
 
 
+def test_relay_holds_the_brief_mount_target_and_nothing_else(registered):
+    # Docker cannot create /run/research/brief.txt inside the readonly relay bind.
+    registry,intent,plans=registered;registry.prepare(plans['cli'],deadline=deadline())
+    cli=registry.resolve(plans['cli'],deadline=deadline());target=Path(cli.relay_directory)/'brief.txt'
+    st=target.lstat();assert os.listdir(cli.relay_directory)==['brief.txt']
+    assert st.st_size==0 and st.st_mode&0o777==0o444 and st.st_nlink==1
+    target.chmod(0o644);target.write_bytes(b'x');target.chmod(0o444)
+    with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
+    target.unlink();target.touch(mode=0o444)  # a replacement inode is not the prepared one
+    with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
+    target.unlink()
+    with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
+
+
 def test_partial_preparation_never_repairs_missing_paths(registered):
     registry,intent,plans=registered;registry.prepare(plans['cli'],deadline=deadline())
     path=registry.root/'launches'/intent.launch_id/'brief.txt';path.unlink()

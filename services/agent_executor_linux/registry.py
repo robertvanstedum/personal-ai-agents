@@ -463,13 +463,19 @@ def prepare_launch(root,store,launch_id,*,kernel,deadline,images=None):
     _immutable(marker,{'schema':'executor-physical-preparation/1','launch_id':launch_id,
         'profile_digest':plan['labels']['profile'],'intent_digest':row['digest']})
     _mkdir(path);relay=path/'relay';relay_identity=_mkdir(relay,0o755)
+    # Empty root 0444 mount target for the brief bind. Docker mounts the readonly
+    # relay directory first and cannot create /run/research/brief.txt inside it
+    # (staging run 3: "make mountpoint ... read-only file system").
+    fd=os.open(relay/'brief.txt',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444)
+    try:os.fchmod(fd,0o444);os.fsync(fd);placeholder_identity=_identity(os.fstat(fd))
+    finally:os.close(fd)
     gates={role:_make_gate(path/('gate-'+role),row['roles'][role]['spec']['uid']) for role in ('cli','tools')}
     brief=path/'brief.txt';fd=os.open(brief,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o444)
     try:os.fchmod(fd,0o444);os.fsync(fd);brief_identity=_identity(os.fstat(fd))
     finally:os.close(fd)
     doc={'schema':'executor-launch-physical/1','launch_id':launch_id,'profile_digest':plan['labels']['profile'],
          'intent_digest':row['digest'],'worker_auth_ref':plan['auth_ref'],'worker_identity':worker['home_identity'],
-         'relay_identity':relay_identity,'brief_identity':brief_identity,'cgroup_identities':parents,'gates':gates}
+         'relay_identity':relay_identity,'relay_placeholder_identity':placeholder_identity,'brief_identity':brief_identity,'cgroup_identities':parents,'gates':gates}
     if profile['profile']['profile_id']=='claude-subscription-build-v1':
         need(all(callable(getattr(images,n,None)) for n in ('create','mount','unmount','proof')))
         doc['build']=bw.prepare(path,images,launch_id=launch_id,intent_digest=row['digest'],
@@ -632,8 +638,12 @@ class FilesystemRegistry(Registry):
         relay=launch/'relay';need(_directory(relay,os.geteuid(),0o755)==physical['relay_identity'])
         # Do not inspect/read auth contents or socket traffic. The host custodian
         # validates exact peer and stream identity independently.
-        need(set(os.listdir(relay))<= {'bridge.sock'})
+        names=set(os.listdir(relay));need('brief.txt' in names and names<={'brief.txt','bridge.sock'})
+        st=(relay/'brief.txt').lstat()
+        need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_size==0
+             and _identity(st)==physical['relay_placeholder_identity'])
         for child in relay.iterdir():
+            if child.name=='brief.txt':continue
             st=child.lstat();need(stat.S_ISSOCK(st.st_mode) and st.st_uid==os.geteuid() and not st.st_mode & 0o007)
         brief=launch/'brief.txt';st=brief.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and st.st_size<=32768

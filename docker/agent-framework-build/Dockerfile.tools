@@ -1,9 +1,11 @@
 # Inert template. Retained Python/test-library/source closure required, no installs.
+# Source trees use 0555: COPY --chmod also sets directory modes, and 0444
+# directories cannot be traversed by uid 65532. Nothing here is writable.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
-COPY --chmod=0444 services /app/services
-COPY --chmod=0444 core /app/core
-COPY --chmod=0555 bin/build-tools-gated-entrypoint /opt/executor-tools/build-tools-gated-entrypoint
+COPY --chmod=0555 services /app/services
+COPY --chmod=0555 core /app/core
+COPY --chmod=0555 bin/build-tools-gated-entrypoint bin/build-test-wrapper /opt/executor-tools/
 USER 65532:65532
 WORKDIR /work
 ENV PYTHONPATH=/app PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1

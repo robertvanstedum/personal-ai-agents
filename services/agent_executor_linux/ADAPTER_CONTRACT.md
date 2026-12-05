@@ -116,7 +116,10 @@ Per-launch paths are derived only from the canonical Store UUID. The readonly
 brief spool is `launches/<uuid>/brief.txt`, outside its sibling `relay/` source,
 so the container's `/run/research/brief.txt` mount cannot be overlaid by relay
 contents. The stream custodian fills that same inode once, before start. Relay
-contains only its qualified `bridge.sock`; worker home is separate and stable.
+contains only its qualified `bridge.sock` and an empty root 0444 `brief.txt`
+mount target: Docker mounts the readonly relay directory first and cannot
+create a mount point inside it, so the brief bind needs an existing file to
+cover (staging proof, 5 Dec). Worker home is separate and stable.
 The registry never creates task/result/grant/lease or retry authority.
 
 Local tests use explicitly synthetic mount/kernel seams because macOS cannot

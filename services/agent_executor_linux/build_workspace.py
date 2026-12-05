@@ -205,7 +205,9 @@ class WorkspaceImages:
         fd=os.open(image,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
         try:os.posix_fallocate(fd,0,IMAGE_BYTES);os.fsync(fd)
         finally:os.close(fd)
-        self._run([self.MKFS,'-q','-F','-m','0','-E','root_owner=%d:%d'%(BUILD_UID,BUILD_UID),str(image)],deadline)
+        # nodiscard: mkfs would otherwise discard the loop device, which punches
+        # holes in the image and gives back the reserved space (staging run 2).
+        self._run([self.MKFS,'-q','-F','-m','0','-E','root_owner=%d:%d,nodiscard'%(BUILD_UID,BUILD_UID),str(image)],deadline)
 
     def mount(self,image,point,*,deadline):
         self._run([self.MOUNT,'-t','ext4','-o','loop,nodev,nosuid',str(image),str(point)],deadline)
