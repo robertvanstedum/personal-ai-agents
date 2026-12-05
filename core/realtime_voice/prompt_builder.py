@@ -106,7 +106,8 @@ def build_realtime_instructions(
         f"name is {learner_name}; use it only for internal context and "
         f"transcript attribution. Do not address the learner by name unless "
         f"they introduce themselves during this session or the scenario "
-        f"clearly establishes that you already know one another. Stay in "
+        f"clearly establishes that you already know one another. Never ask, "
+        f"guess, or confirm the learner's name either. Stay in "
         f"character as {persona_name} for the entire session."
     )
 
