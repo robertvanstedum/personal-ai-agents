@@ -1,19 +1,32 @@
 -- init_db.sql — Bootstrap personal_agents database
 -- Run as superuser (postgres) on a fresh container.
 -- Safe to re-run: all CREATE statements use IF NOT EXISTS / DO $$ idioms.
--- Usage: docker exec -i postgres-ai-agents psql -U postgres < domains/guild/db/init_db.sql
+-- Usage: docker exec -i postgres-ai-agents psql -U postgres \
+--          -v minimoi_password="$MINIMOI_PASSWORD" -v robert_ro_password="$ROBERT_RO_PASSWORD" \
+--          < domains/guild/db/init_db.sql
+-- Both passwords are required; the script stops before creating anything if either is missing (issue #42).
+
+-- ── Required passwords ───────────────────────────────────────────────────────
+-- Passwords come from psql variables, never from this file.
+\set ON_ERROR_STOP on
+\if :{?minimoi_password}
+\else
+    \echo 'init_db.sql: missing -v minimoi_password=...'
+    DO $$ BEGIN RAISE EXCEPTION 'init_db.sql needs psql variable minimoi_password'; END $$;
+\endif
+\if :{?robert_ro_password}
+\else
+    \echo 'init_db.sql: missing -v robert_ro_password=...'
+    DO $$ BEGIN RAISE EXCEPTION 'init_db.sql needs psql variable robert_ro_password'; END $$;
+\endif
 
 -- ── Schemas ───────────────────────────────────────────────────────────────────
 CREATE SCHEMA IF NOT EXISTS guild;
 CREATE SCHEMA IF NOT EXISTS jobs;
 
 -- ── App user ──────────────────────────────────────────────────────────────────
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'minimoi') THEN
-        CREATE USER minimoi WITH PASSWORD 'simple123';
-    END IF;
-END$$;
+SELECT format('CREATE USER minimoi WITH PASSWORD %L', :'minimoi_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'minimoi') \gexec
 
 GRANT ALL PRIVILEGES ON DATABASE personal_agents TO minimoi;
 GRANT ALL ON SCHEMA guild TO minimoi;
@@ -24,12 +37,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA jobs  GRANT ALL ON TABLES    TO minimoi;
 ALTER DEFAULT PRIVILEGES IN SCHEMA jobs  GRANT ALL ON SEQUENCES TO minimoi;
 
 -- ── Read-only user ────────────────────────────────────────────────────────────
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'robert_ro') THEN
-        CREATE USER robert_ro WITH PASSWORD 'simple123';
-    END IF;
-END$$;
+SELECT format('CREATE USER robert_ro WITH PASSWORD %L', :'robert_ro_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'robert_ro') \gexec
 
 GRANT USAGE ON SCHEMA research TO robert_ro;
 GRANT USAGE ON SCHEMA guild    TO robert_ro;
