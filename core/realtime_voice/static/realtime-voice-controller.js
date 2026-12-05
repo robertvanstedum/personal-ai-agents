@@ -28,7 +28,7 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261205-stall1";
 import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
 
 // Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
@@ -149,6 +149,7 @@ export class RealtimeVoiceController {
     respondFor = null, onResponseStarted = null, refuseCalls = false, onAudioStarted = null, onProviderError = null,
     openingInstruction = OPENING_INSTRUCTION,
     managedBootstrap = null, requestHeaders = null, includeTranscriptAfterEnd = true,
+    onDiagnostic = null,
   }) {
     this._bootstrapUrl = bootstrapUrl;
     this._managedBootstrap = managedBootstrap;
@@ -174,6 +175,9 @@ export class RealtimeVoiceController {
     this._onPlayback = onPlayback || (() => {});
     this._onSessionInfo = onSessionInfo || (() => {});
     this._onPlaybackDrained = onPlaybackDrained;     // optional (Spec 165 §5.3): a host that waits for a response's audio
+    // Optional (#799): onDiagnostic({kind, state, ...}) hears the adapter's line, microphone and audio changes (state, never
+    // content), for a host page that sends them to its server's log. A host that passes none hears nothing.
+    this._onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
     // Optional (review W N3): the direct-mode bootstrap POST, and the reading of its answer, aborted after this long (the
     // direct page passes it). At the bound it is the bootstrap's network failure. German and Portuguese pass none: unbounded.
     this._bootstrapTimeoutMs = Number(bootstrapTimeoutMs) > 0 ? Number(bootstrapTimeoutMs) : 0;
@@ -369,6 +373,7 @@ export class RealtimeVoiceController {
     // The page's own responses (Spec 165 §5.1), first, so a host asking inputOf() from any callback below sees them current.
     on("connected", () => this._reset());
     on("closed", () => this._reset(true));
+    on("diagnostic", (d) => { try { this._onDiagnostic?.(d); } catch (_) { /* a host's sink never breaks the call */ } });
     on("speech_started", () => { this._turn += 1; this._utterance = "speaking"; this._overtaken(); });
     on("speech_stopped", () => this._ended("stopped"));
     on("output_transcript", () => this._alive());

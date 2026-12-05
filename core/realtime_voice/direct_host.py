@@ -32,12 +32,14 @@ from zoneinfo import ZoneInfo
 from flask import Blueprint, copy_current_request_context, g, has_request_context, jsonify, request
 
 from core.realtime_voice import budget as shared_budget
+from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.consult import CAP, CAP_LINE, HOLD_AFTER_SECONDS, HOLDING_LINE, ConsultLedger, valid_token
 from core.realtime_voice.duration_guard import DurationGuard
 from core.realtime_voice.errors import SessionRefused, VoiceUnavailable
 from core.realtime_voice.transcripts import MAX_BYTES as TURN_MAX_BYTES, STAMP, stamp_time
 
 log = logging.getLogger(__name__)
+CLIENT_MAX_BYTES = CLIENT_DIAGNOSTIC_MAX_BYTES        # #799: one diagnostic post
 
 ALLOWANCE_ENV = "MINIMOI_REALTIME_SESSION_ALLOWANCE_MICRO"   # one value for every direct host (Spec 165 D10)
 DEFAULT_LOCALE = "en-US"
@@ -2727,6 +2729,7 @@ def _kind():
     # v3's utterance and asked posts have keep_transcript's checks: the host's guard asks the same of them (transcript).
     for kind, tail in (("end", "/end"), ("decision", "/decision"), ("summary", "/summary"), ("keep_talking", "/keep_talking"),
                        ("transcript", "/transcript"), ("transcript", "/utterance"), ("transcript", "/asked"),
+                       ("transcript", "/client"),
                        ("consult", "/consult"), ("dismiss", "/dismiss")):
         if request.path.endswith(tail):
             return kind
@@ -3122,6 +3125,25 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
     consulting.before_request(guard)
     transcript = Blueprint("voice_transcript", __name__)
 
+    @transcript.route("/api/realtime-voice/session/<session_id>/client", methods=["POST"])
+    def client_diagnostic(session_id):
+        """#799: one of the page's line, microphone or audio changes, logged for field tests (state, never content).
+        Only the session's owner, open or just closed (a lost line is reported as the call ends). Nothing is kept."""
+        if request.content_length is None or request.content_length > CLIENT_MAX_BYTES:
+            return refusal("too_large", "A diagnostic is at most 2 KB.", 413)
+        return log_client(session_id, request.get_json(silent=True))
+
+    def log_client(raw_sid, body):
+        who, sid = principal(), session_id(raw_sid)
+        if sid is None or who is None or sessions.owner_of(sid) != who:
+            return refusal("not_your_session", "That is not your voice session.", 403)
+        line = client_line(body)
+        if line is None:
+            return refusal("invalid_diagnostic", "That diagnostic is not valid.", 422)
+        # Printed, as the bootstrap's outcome is: the portal configures no logging, so an INFO record would be dropped there.
+        print(f"[realtime_voice] {person['domain']} voice client session={sid} {line}", flush=True)
+        return jsonify({"ok": True}), 200
+
     @transcript.route("/api/realtime-voice/session/<session_id>/transcript", methods=["POST"])
     def keep_transcript(session_id):
         """The page's completed owner and assistant turns, kept as they happen; an empty list is the heartbeat."""
@@ -3493,6 +3515,7 @@ def install_direct_voice(app, adapter, *, url_prefix, environ, budget=None, cloc
                 "consult_url": url_prefix + "/api/realtime-voice/consult",
                 "end_url": url_prefix + "/api/realtime-voice/session/{session_id}/end",
                 "transcript_url": url_prefix + "/api/realtime-voice/session/{session_id}/transcript",
+                "client_url": url_prefix + "/api/realtime-voice/session/{session_id}/client",
                 "summary_url": url_prefix + "/api/realtime-voice/session/{session_id}/summary",
                 "summary_decision_url": url_prefix + "/api/realtime-voice/session/{session_id}/summary/decision",
                 "reconcile_url": url_prefix + "/api/realtime-voice/consult/{session_id}/{owner_item_id}",

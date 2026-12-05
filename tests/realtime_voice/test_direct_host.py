@@ -565,3 +565,27 @@ def test_what_was_not_kept_and_what_still_ran_are_marked_at_the_cutoff(rig):
     other = start(r)
     r.client.post(BASE + f"/session/{other}/end", headers=OWNER, json={"capture": "incomplete"})
     assert r.store.markers[(other, "end")]["capture"] == "incomplete"
+
+
+def test_client_diagnostics_are_logged_for_the_owner_only(rig, capsys):
+    """#799: the page's line, microphone and audio changes reach the server log as one line each (state, never content),
+    with the browser's name; only the session's owner may send them, before or just after its end; nothing is kept."""
+    r = rig
+    assert r.metadata["client_url"] == "/tp/voice/api/realtime-voice/session/{session_id}/client"
+    sid = start(r)
+    url = BASE + f"/session/{sid}/client"
+    kept_before = len(r.store.rows)
+    capsys.readouterr()
+    ok = r.client.post(url, headers=OWNER, json={"kind": "mic", "state": "muted", "at": 1733370000000,
+                                                 "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)",
+                                                 "text": "anything said is never logged"})
+    assert ok.status_code == 200 and ok.get_json() == {"ok": True}
+    lines = [m for m in capsys.readouterr().out.splitlines() if "voice client" in m]
+    assert lines == [f"[realtime_voice] tp voice client session={sid} kind=mic state=muted at_ms=1733370000000 "
+                     'ua="Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)"']
+    assert r.client.post(url, headers=OWNER, json={"kind": "transcript"}).status_code == 422
+    assert r.client.post(url, headers={**OWNER, "X-Owner": "guest"}, json={"kind": "mic"}).status_code == 403
+    assert r.client.post(url, headers=OWNER, json={"kind": "mic", "state": "x" * 3000}).status_code == 413
+    r.client.post(BASE + f"/session/{sid}/end", headers=OWNER)
+    assert r.client.post(url, headers=OWNER, json={"kind": "lost", "why": "stall_in"}).status_code == 200
+    assert len(r.store.rows) == kept_before, "a diagnostic keeps nothing"

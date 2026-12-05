@@ -22,6 +22,20 @@
 // is reported as closed, so the controller ends the call visibly and what was said is kept.
 const CONNECTION_GRACE_MS = 6000;
 
+// #799, the owner's screen-sleep test (5 Dec 2026): the call stayed "connected" for 11 minutes while nothing was heard either
+// way, and the page went on as if it were live. Three watches run while the call is open, sampled every HEALTH_EVERY_MS:
+// - the line: no bytes in on the connection for STALL_MS, or no audio packets out. Silence is not a stall: a quiet owner's
+//   microphone still sends audio, and the far end still sends its reports, so 20 or 30 s of nobody talking goes on;
+// - the microphone: muted or ended by the phone (a locked screen, a phone call, Siri). It is asked for again when the page
+//   is shown; still not back after MIC_LOST_MS (a minute, the owner's rule) the line is reported lost;
+// - the call's audio: paused by the phone, played again when the page is shown.
+// A lost line is reported like connection_lost, so the walk reconnects and the direct page ends visibly. Each change is
+// also a "diagnostic" event (state, never content), which a host page may send to its server's log.
+const HEALTH_EVERY_MS = 2000;
+const STALL_MS = 15000;
+const MIC_LOST_MS = 60000;
+const MIC_RETRY_MS = 10000;
+
 export class OpenAIWebRTCAdapter {
   constructor() {
     this._listeners = {};
@@ -60,8 +74,11 @@ export class OpenAIWebRTCAdapter {
 
     this._pc = new RTCPeerConnection();
     this._pc.addEventListener?.("connectionstatechange", () => this._watchConnection());
+    this._pc.addEventListener?.("connectionstatechange", () => this._health());
+    this._pc.addEventListener?.("iceconnectionstatechange", () => this._diag("ice", { state: this._pc?.iceConnectionState }));
     this._pc.ontrack = (event) => {
       this._remoteAudioEl.srcObject = event.streams[0];
+      this._watchAudio();
       this._remoteAudioEl.addEventListener("playing", () => {
         this._emit("playback_started", {});
       }, { once: true });
@@ -80,6 +97,7 @@ export class OpenAIWebRTCAdapter {
     for (const track of this._micStream.getAudioTracks()) {
       this._pc.addTrack(track, this._micStream);
     }
+    this._watchMic();
 
     this._dc = this._pc.createDataChannel("oai-events");
     this._dc.addEventListener("message", (event) => this._handleServerEvent(JSON.parse(event.data)));
@@ -174,6 +192,145 @@ export class OpenAIWebRTCAdapter {
     this._dc?.close();
     this._pc?.close();
     this._emit("closed", { reason: "connection_lost" });
+  }
+
+  // #799: the three watches (see HEALTH_EVERY_MS). They start when the connection first reads "connected" and stop by
+  // themselves once the transport is closed or reported lost; nothing here closes anything except through _connectionLost.
+  _diag(kind, detail = {}) {
+    if (this._lost || this._pc?.connectionState === "closed") return;
+    try { this._emit("diagnostic", { kind, ...detail, at: Date.now() }); } catch (_) { /* a host's sink never breaks the call */ }
+  }
+
+  _health() {
+    const pc = this._pc;
+    if (!pc) return;
+    this._diag("connection", { state: pc.connectionState });
+    if (pc.connectionState !== "connected" || this._healthTimer || typeof pc.getStats !== "function") return;
+    const now = Date.now();
+    this._line = { inBytes: -1, outPackets: -1, inAt: now, outAt: now, sampledAt: now, stalled: null };
+    this._onVisible = () => {
+      this._diag("visibility", { state: document.visibilityState });
+      if (document.visibilityState === "visible") { this._recoverMic(); this._resumeAudio(); }
+    };
+    document.addEventListener?.("visibilitychange", this._onVisible);
+    this._healthTimer = setInterval(() => this._sample(pc), HEALTH_EVERY_MS);
+  }
+
+  _stopHealth() {
+    clearInterval(this._healthTimer);
+    this._healthTimer = null;
+    if (this._onVisible) document.removeEventListener?.("visibilitychange", this._onVisible);
+    this._onVisible = null;
+  }
+
+  async _sample(pc) {
+    if (this._pc !== pc || this._lost || pc.connectionState === "closed") { this._stopHealth(); return; }
+    let inBytes = 0, outPackets = 0, transport = false;
+    try {
+      const report = await pc.getStats();
+      report.forEach((r) => {
+        if (r.type === "transport") { transport = true; inBytes += Number(r.bytesReceived) || 0; }
+        if (r.type === "outbound-rtp" && (r.kind || r.mediaType) === "audio") outPackets += Number(r.packetsSent) || 0;
+      });
+      if (!transport) report.forEach((r) => {
+        if (r.type === "candidate-pair" && (r.nominated || r.selected) && r.state === "succeeded") inBytes += Number(r.bytesReceived) || 0;
+      });
+    } catch (_) { return; }
+    if (this._pc !== pc || this._lost) return;
+    const now = Date.now(), line = this._line;
+    // A gap well past the sampling interval means the page was suspended (a locked phone): the counters are read afresh,
+    // and the stall clock starts again from now rather than from before the gap.
+    if (now - line.sampledAt > 3 * HEALTH_EVERY_MS) { line.inAt = now; line.outAt = now; }
+    line.sampledAt = now;
+    if (inBytes !== line.inBytes) { line.inBytes = inBytes; line.inAt = now; }
+    if (outPackets !== line.outPackets) { line.outPackets = outPackets; line.outAt = now; }
+    // While the phone holds the microphone, no audio goes out and that is the microphone's watch (a minute), not a stall.
+    if (this._micDownSince) line.outAt = now;
+    const stalled = now - line.inAt >= STALL_MS ? "in" : now - line.outAt >= STALL_MS ? "out" : null;
+    if (stalled !== line.stalled) { line.stalled = stalled; if (stalled) this._diag("stall", { direction: stalled }); }
+    if (stalled) { this._lose(`stall_${stalled}`); return; }
+    const mic = this._micDownSince;
+    if (mic && now - mic >= MIC_LOST_MS) { this._lose("microphone"); return; }
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (mic) this._recoverMic();
+      if (this._remoteAudioEl?.paused && this._audioPausedByPhone) this._resumeAudio();
+    }
+  }
+
+  _lose(why) {
+    this._diag("lost", { why });
+    this._stopHealth();
+    this._connectionLost();
+  }
+
+  _watchMic() {
+    for (const track of this._micStream?.getAudioTracks() || []) {
+      if (track._watched799) continue;
+      track._watched799 = true;
+      const changed = (what) => {
+        if (track !== this._micStream?.getAudioTracks()[0]) return;   // a replaced track's last word is not news
+        this._diag("mic", { state: what });
+        const down = track.muted || track.readyState === "ended";
+        if (down && !this._micDownSince) this._micDownSince = Date.now();
+        if (!down) this._micDownSince = null;
+        if (down && typeof document !== "undefined" && document.visibilityState === "visible") this._recoverMic();
+      };
+      track.addEventListener?.("mute", () => changed("muted"));
+      track.addEventListener?.("unmute", () => changed("unmuted"));
+      track.addEventListener?.("ended", () => changed("ended"));
+    }
+  }
+
+  // The phone took the microphone (WebKit mutes or ends a capture it interrupts, and may not give it back): ask for it
+  // again and put the new track on the same sender, at most once every MIC_RETRY_MS. Mute (the page's) carries over.
+  async _recoverMic() {
+    const old = this._micStream?.getAudioTracks()[0];
+    if (!old || !(old.muted || old.readyState === "ended") || this._lost || !this._pc) return;
+    const now = Date.now();
+    if (this._micTriedAt && now - this._micTriedAt < MIC_RETRY_MS) return;
+    this._micTriedAt = now;
+    const sender = this._pc.getSenders?.().find((s) => s.track === old || s.track?.kind === "audio");
+    let stream = null;
+    try {
+      if (!sender || typeof sender.replaceTrack !== "function") throw new Error("no sender");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const track = stream.getAudioTracks()[0];
+      if (this._lost || !this._pc) { for (const t of stream.getTracks()) t.stop(); return; }
+      track.enabled = !this._muted;
+      await sender.replaceTrack(track);
+      this._micStream = stream;
+      try { old.stop(); } catch (_) { /* already ended */ }
+      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+      this._diag("mic", { state: "recovered" });
+    } catch (err) {
+      if (stream) for (const t of stream.getTracks()) t.stop();
+      this._diag("mic", { state: "recover_failed", error: String(err?.name || err).slice(0, 60) });
+    }
+  }
+
+  _watchAudio() {
+    const el = this._remoteAudioEl;
+    if (!el || el._watched799) return;
+    el._watched799 = true;
+    el.addEventListener?.("pause", () => {
+      if (this._lost || this._pc?.connectionState === "closed") return;
+      this._audioPausedByPhone = true;
+      this._diag("audio", { state: "paused" });
+    });
+    el.addEventListener?.("playing", () => {
+      if (!this._audioPausedByPhone) return;
+      this._audioPausedByPhone = false;
+      this._diag("audio", { state: "playing" });
+    });
+  }
+
+  _resumeAudio() {
+    const el = this._remoteAudioEl;
+    if (!el || !el.paused || !this._audioPausedByPhone || this._lost) return;
+    try {
+      Promise.resolve(el.play?.()).catch((err) => this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }));
+    } catch (err) { this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }); }
   }
 
   end(reason) {

@@ -182,6 +182,7 @@ const START_END_MS = 15000;               // End pressed while still connecting 
 const CAPTURE_POST_MS = 15000;            // a transcript post or heartbeat: past it, that attempt has no answer (one of its two)
 const CONSULT_POST_MS = 35000;            // above the server's 25 s wait (it answers pending then): past it, unknown
 const CONTROL_POST_MS = 10000;            // one Keep talking request
+const DIAG_MAX = 60;                      // #799: the line's diagnostics a session sends the server's log, at most
 // The bootstrap POST and the reading of its answer (review W N3; the controller's opt-in bootstrapTimeoutMs): above the
 // portal's generic bound (5 s to connect, 30 s to read), so the server's own answer or refusal always comes first. Past it
 // the start fails as "the server did not answer"; End pressed while connecting still ends it sooner (START_END_MS).
@@ -1377,6 +1378,16 @@ export function directVoice(d) {
     });
   }
 
+  // #799: the call's line, microphone and audio changes (the adapter's diagnostics: state, never content) go to the
+  // server's log with this browser's name, so a field test can be read from the logs. At most DIAG_MAX a session.
+  let diagSent = 0;
+  function diagnose(diag) {
+    if (!sid || !direct.client_url || diagSent >= DIAG_MAX) return;
+    diagSent += 1;
+    const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 300) : '';
+    Promise.resolve(postJson(at(direct.client_url), { ...diag, ua }, { timeoutMs: CONTROL_POST_MS })).catch(() => {});
+  }
+
   async function start(chosen) {
     cid = page.conversation?.id || null;
     provider = chosen || direct.default_provider;
@@ -1403,6 +1414,7 @@ export function directVoice(d) {
         if (d.warn) d.warn('voice response bound to nothing', info);
       },
       openingInstruction: null,                   // the server composes the session's instructions; the page sends none
+      onDiagnostic: diagnose,
       onSessionInfo: (info) => {
         if (typeof info?.voice_session_id === 'string') sid = info.voice_session_id;
         // Ended while the server was still starting it: that session is ended on the server too, never left open. The
@@ -1420,6 +1432,7 @@ export function directVoice(d) {
         if (state === 'connecting') ui.phase('connecting');
         if (state === 'active' && !finalized) {
           connected = true; started = clock(); become('live');
+          diagnose({ kind: 'client', state: 'live', visibility: typeof document !== 'undefined' ? document.visibilityState : '' });
           ui.live(true); ui.elapsed(clockWords(0)); ui.phase('listening'); ui.say('');
           ticker = every(() => ui.elapsed(clockWords(Math.floor((clock() - started) / 1000))), 1000);
           beat = every(() => capture.heartbeat(), Math.max(5, Number(direct.heartbeat_seconds) || 20) * 1000);

@@ -856,7 +856,7 @@ if (INITIAL_TAB !== 'confer' && INITIAL_TAB !== 'records') loadTab(INITIAL_TAB);
 </script>
 <script type="module">
 import { ConferVoiceController } from "../static/realtime-voice/realtime-confer-controller.js?v=20261015-token1";
-import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261204-awake1";
+import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261205-stall1";
 import { bindConferDictation, conferVoiceAvailability } from "../static/realtime-voice/confer-input-controls.js?v=20261015-dictation1";
 const button=document.getElementById('btn-voice');
 const status=document.getElementById('voice-status');
@@ -995,7 +995,7 @@ void refreshLegacyAvailability();
 // (her routes not installed, or admission off): Confer is exactly as it was. Not while a voice session of today's modes
 // runs: the path changes once it has ended.
 const DIRECT_CAPABILITIES='../api/realtime-voice/direct/api/realtime-voice/capabilities';
-const DIRECT_KEY='20261204-awake1';   // 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
+const DIRECT_KEY='20261205-stall1';   // 5 Dec (#799): the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
 // Not while a session of today's modes runs, nor while an earlier one's end is unconfirmed (its restart block, Gate 2 Q N10).
 // Admitted and refused (Q S2): the button says why, and no other mode is offered.
 function adoptDirect(){

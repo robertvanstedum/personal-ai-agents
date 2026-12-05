@@ -13,6 +13,10 @@ export function stripSpokenLabel(text) {
 // says one short line and goes on. After MAX_REJOINS drops in one call it stops and says so.
 const MAX_REJOINS = 3;
 const ONLINE_WAIT_MS = 20000;
+// #799: the call's line, microphone and audio changes (the adapter's diagnostics: state, never content) go to the server's
+// log with this browser's name, so a field test can be read from the logs. At most DIAG_MAX for one walk, rejoins included.
+const DIAG_MAX = 90;
+const browserName = () => (typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 300) : '');
 const BACK_LINE = 'Say one short sentence, then go on from where you were: the line dropped for a moment and you are back.';
 const waitOnline = (ms) => new Promise((resolve) => {
   if (typeof navigator === 'undefined' || navigator.onLine !== false || typeof window === 'undefined') { resolve(); return; }
@@ -30,6 +34,12 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   let active = true;
   let rejoins = 0;
   let rejoined = false;
+  let diagSent = 0;
+  const diagnose = (diag) => {
+    if (!sessionId || diagSent >= DIAG_MAX) return;
+    diagSent += 1;
+    post('client', { ...diag, session: sessionId, ua: browserName() }).catch(() => {});
+  };
   const post = (path, body) => {
     const data = JSON.stringify(body);
     // keepalive lets End finish when the tab is closing; browsers cap such a body at 64 KiB, so a long call goes plainly.
@@ -45,6 +55,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     bootstrapUrl: `${api}/mc/voice/bootstrap`,
     requestHeaders: headers,
     onSessionInfo(info) { sessionId = info?.voice_session_id || sessionId; ready(); },
+    onDiagnostic: (diag) => diagnose(diag),
     onFatalError(info) {
       const detail = info?.detail || 'could not start';
       failed(new Error(detail));
@@ -53,6 +64,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     onStateChange(state) {
       if (current() && state === 'active') {
         unlockComposer(); setPhase('listening'); say(rejoined ? 'Back. Listening…' : 'Listening…');
+        diagnose({ kind: 'client', state: rejoined ? 'rejoined' : 'live', visibility: typeof document !== 'undefined' ? document.visibilityState : '' });
         if (rejoined) { rejoined = false; try { controller.speak(BACK_LINE); } catch (_) { /* the call goes on */ } }
       }
       if (state === 'ended' && active) dropped();          // ended without End: the line dropped
