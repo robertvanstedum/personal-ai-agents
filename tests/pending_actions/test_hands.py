@@ -44,6 +44,17 @@ def stores(tmp_path):
     ("Join the call.", "a call"),
     ("Call me when it is done.", "a call"),
     ("Open it in a browser on Dev.", "a browser and a host"),
+    # Grok's #780 review: the word alone is not a host. An environment the task runs on, or a host named as one, is.
+    ("Review the dev release notes.", None),
+    ("Fix the dev branch tests.", None),
+    ("The production release notes are ready.", None),
+    ("Plan the development work.", None),
+    ("Restart the dev server.", "a host"),
+    ("Deploy it to staging.", "a host"),
+    ("Check it in production.", "a host"),
+    ("Run it on EC2.", "a host"),
+    ("Look at dev.minimoi.ai.", "a host"),
+    ("Look on the host.", "a host"),
 ))
 def test_needs_hands_matches_the_owners_examples(text, what):
     assert needs_hands(text) == what

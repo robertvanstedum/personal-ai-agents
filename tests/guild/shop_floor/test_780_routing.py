@@ -72,11 +72,23 @@ def test_the_connection_mirror_says_the_managed_helper_holds_claude_code(tmp_pat
     assert managed_claude_code(str(tmp_path)) is True
 
 
-@pytest.mark.parametrize("agents, enabled, fail", [({"codex": {}}, True, False), ({"claude-code": {}}, False, False),
-                                                    (None, True, True)])
-def test_no_claude_code_row_no_mirror_or_an_unreadable_one_is_not_managed(tmp_path, monkeypatch, agents, enabled, fail):
-    _mirror(monkeypatch, agents, enabled=enabled, fail=fail)
+@pytest.mark.parametrize("agents, enabled", [({"codex": {}}, True), ({"claude-code": {}}, False)])
+def test_no_claude_code_row_or_no_mirror_is_not_managed(tmp_path, monkeypatch, agents, enabled):
+    _mirror(monkeypatch, agents, enabled=enabled)
     assert managed_claude_code(str(tmp_path)) is False
+
+
+def test_a_mirror_that_cannot_be_read_holds_host_tasks_rather_than_sending_them(tmp_path, monkeypatch, caplog):
+    """Grok's #780 review of 01757201: an unreadable mirror counted as not managed, so during an outage a host task could
+    reach the managed helper. Now it counts as managed: the host task is held with its line; a message still goes."""
+    from minimoi_portal.guild_ui.agent_ask import held_for_hands
+    _mirror(monkeypatch, fail=True)
+    with caplog.at_level("WARNING", logger="supervision.managed"):
+        assert managed_claude_code(str(tmp_path)) is True
+    assert "host tasks are held" in caplog.text
+    managed = lambda: managed_claude_code(str(tmp_path))  # noqa: E731
+    assert held_for_hands("Check the voice on Dev.", "claude-code", managed)
+    assert held_for_hands("Tell Codex the build is green.", "claude-code", managed) is None
 
 
 def test_a_row_older_than_a_week_no_longer_holds_host_tasks(tmp_path, monkeypatch):
