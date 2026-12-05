@@ -31,8 +31,9 @@ def _view(environ):
 
 
 def from_mirror(environ=None) -> bool:
-    """True when the mirror has a recent ``claude-code`` row. No database, no row, an old row or a mirror that can't be
-    read count as not managed, as before #780 (the reason is logged)."""
+    """True when the mirror has a recent ``claude-code`` row. No database (a process with no mirror), no row or an old row
+    count as not managed. A mirror that can't be read counts as managed (Grok's #780 review): during an outage a host task
+    is held, with its line, rather than sent to a helper that may be the managed one. Messages still go."""
     try:
         view = _view(os.environ if environ is None else environ)
         row = ((view or {}).get("agents") or {}).get("claude-code")
@@ -44,8 +45,8 @@ def from_mirror(environ=None) -> bool:
             return False
         return True
     except Exception:
-        _log.warning("the connection mirror could not be read for #780", exc_info=True)
-        return False
+        _log.warning("the connection mirror could not be read; host tasks are held until it can (#780)", exc_info=True)
+        return True
 
 
 def managed_claude_code(root, environ=None) -> bool:
