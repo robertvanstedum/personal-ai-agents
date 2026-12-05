@@ -2,7 +2,8 @@
 -- Run as superuser (postgres) on a fresh container.
 -- Safe to re-run: all CREATE statements use IF NOT EXISTS / DO $$ idioms.
 -- Usage (the passwords travel as environment variables, so no command line shows them):
---   read -rs MINIMOI_PASSWORD; read -rs ROBERT_RO_PASSWORD; export MINIMOI_PASSWORD ROBERT_RO_PASSWORD
+--   printf 'minimoi: '; read -rs MINIMOI_PASSWORD; echo; printf 'robert_ro: '; read -rs ROBERT_RO_PASSWORD; echo
+--   export MINIMOI_PASSWORD ROBERT_RO_PASSWORD
 --   docker exec -i -e MINIMOI_PASSWORD -e ROBERT_RO_PASSWORD postgres-ai-agents \
 --     psql -U postgres -d personal_agents < domains/guild/db/init_db.sql
 -- psql variables still work and win over the environment: -v minimoi_password=... -v robert_ro_password=...
