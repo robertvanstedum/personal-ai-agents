@@ -162,6 +162,7 @@ EXPECTED = {
     "/guild-next/api/v1/mc/voice/walk/end",
     # Voice bundle (spec 770): the walk keeps the talk so far after each turn, so a dropped call loses nothing.
     "/guild-next/api/v1/mc/voice/walk/checkpoint",
+    "/guild-next/api/v1/mc/voice/walk/note",
     "/guild-next/api/v1/mc/voice/walk/transcript/<session>",
     # Dictation (12 Oct): owner-only; every one answers "not switched on" (404) unless MINIMOI_DICTATION=1; the bootstrap is a CSRF-checked on-the-record write.
     "/guild-next/api/v1/dictation/capabilities",

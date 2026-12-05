@@ -11,7 +11,7 @@ its gateway address, its streaming guard (_streamed) and its one bounded call (b
   MINIMOI_GATEWAY_KEY_<NAME>; the key's allowed models name this alias (scripts/staging/mc_keys.sh);
 * given only this utterance's words, the kind and exact words of the pending request (if any), and the host's person: no general history
   or other session records;
-* one call, never retried, with a total deadline of 2.5 s (connect 1 s, each read 2.5 s, and the server stops waiting at
+* one call, never retried, with a total deadline of 4 s (connect 1 s, each read 4 s, and the server stops waiting at
   the deadline, as the summary's 35 s).
 
 It answers one word of LABELS. Anything else (another word, more words, a tool-call-shaped answer), a failure, the
@@ -33,8 +33,11 @@ INTENT_MODEL = "minimoi-voice-intent"                     # a gateway alias: the
 LABELS = ("note", "postit", "consult", "lookup", "yes", "no", "read_back", "read_summary", "chat")   # direct_host.LABELS
 log = logging.getLogger(__name__)
 CONNECT_TIMEOUT_S = 1
-READ_TIMEOUT_S = 2.5
-TOTAL_TIMEOUT_S = 2.5                                     # the whole call, never retried
+# 4 Dec 2026 (build thread's live read on Dev): the first call of a burst took 2.7 s through the gateway to xAI and fell
+# back to chat at 2.5 s, so the first request in a call was refused; warm calls answered in 0.4-1.7 s. The gateway itself
+# allows 5 s; 4 s keeps a margin under it.
+READ_TIMEOUT_S = 4
+TOTAL_TIMEOUT_S = 4                                       # the whole call, never retried
 # One word ("read_summary" is the longest), with room for a stray reasoning token: at 8 a model that spends one despite
 # reasoning off would answer nothing, which counts as chat every time (review v3 N6).
 MAX_TOKENS = 16
@@ -140,4 +143,6 @@ class GatewayIntent:
         """One line per call: the label, how it came about and how long it took, never his words (Robert, 7 Nov: every
         spoken request was heard as chat on Dev, and nothing said whether the call answered, timed out or was refused)."""
         took = int((time.monotonic() - started) * 1000) if started else 0
-        log.info("voice intent: label=%s outcome=%s ms=%d", label, outcome, took)
+        # A call that did not answer is logged at WARNING, so a timeout or refusal shows on hosts whose logs keep only
+        # warnings (Dev and production: no INFO line was kept on 4 Dec, so nothing showed why requests became chat).
+        (log.info if outcome == "answered" else log.warning)("voice intent: label=%s outcome=%s ms=%d", label, outcome, took)

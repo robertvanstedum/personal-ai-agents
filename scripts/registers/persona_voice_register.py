@@ -30,7 +30,13 @@ def _manner(text: str, limit: int = 320) -> str:
 
 
 def _assigned(text: str, key: str, value: str) -> bool:
-    return f"{key}={value}" in text or f'{key}: "{value}"' in text
+    """A compose assignment, not a comment. ${KEY:-value} counts as that default."""
+    default = f"{key}=${{{key}:-{value}}}"
+    for line in text.splitlines():
+        body = line.split("#", 1)[0].replace(" ", "")
+        if f"{key}={value}" in body or f'{key}:"{value}"' in body or default in body:
+            return True
+    return False
 
 
 def _voice_path(compose: str, name: str) -> str:

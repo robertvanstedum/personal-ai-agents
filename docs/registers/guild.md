@@ -4,7 +4,7 @@ Persona and voice register. Generated from the pinned files. Do not edit this pa
 
 Source: `services/mc_operations/personas/mc-chat`
 
-Production voice path: walk, OpenAI only
+Production voice path: direct, the provider the owner chooses
 
 Dev voice path: direct, the provider the owner chooses
 

@@ -39,13 +39,3 @@ def finish(store, slot, *, conversation, sender=None) -> dict:
             "spoken": result.get("spoken") or "", "receipt": result.get("receipt")}
 
 
-def keep_reply(store, slot, answer, *, conversation) -> None:
-    action_id = (slot or {}).get("pending_id")
-    text = ""
-    if isinstance(answer, dict):
-        text = answer.get("draft_text") or ""
-        if not text and answer.get("outcome") == "done":
-            text = ""
-    if store is None or not conversation or not action_id or not str(text).strip():
-        return
-    flow.keep_draft(store, conversation, action_id, str(text).strip())

@@ -28,8 +28,59 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261107-context1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
 import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
+
+// Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
+// suspends the page, the microphone stops and the call is lost; only the MC walk held a wake lock, and production's
+// 12-minute call was the one that lasted). The browser drops a wake lock whenever the page is hidden, so it is asked for
+// again each time the page is shown while a call is still live. Where the Screen Wake Lock API is missing, nothing happens.
+let awakeHeld = false;
+let awakeLock = null;
+let awakeListening = false;
+
+async function requestAwake() {
+  if (!awakeHeld || awakeLock || typeof document === "undefined" || (document.visibilityState || "visible") !== "visible") return;
+  try {
+    const wl = typeof navigator !== "undefined" ? navigator.wakeLock : null;
+    if (!wl || typeof wl.request !== "function") return;
+    const next = await wl.request("screen");
+    if (!awakeHeld) { try { await next.release(); } catch (_) { /* already released */ } return; }
+    awakeLock = next;
+    next.addEventListener?.("release", () => { if (awakeLock === next) awakeLock = null; });
+  } catch (_) { /* refused (battery saver, no user gesture yet): the call goes on without it */ }
+}
+
+function onVisibleAwake() {
+  if (document.visibilityState === "visible") requestAwake();
+}
+
+const ScreenAwake = {
+  // Called with every controller state: held from connecting to the end of the call, released when it ends.
+  follow(state) {
+    if (["requesting_mic", "connecting", "active", "reconnecting"].includes(state)) this.hold();
+    else if (["ending", "ended", "idle"].includes(state)) this.release();
+  },
+  hold() {
+    awakeHeld = true;
+    if (!awakeListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = true;
+    }
+    requestAwake();
+  },
+  release() {
+    awakeHeld = false;
+    const current = awakeLock;
+    awakeLock = null;
+    if (current) { try { current.release(); } catch (_) { /* already released */ } }
+    if (awakeListening && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = false;
+    }
+  },
+  held: () => awakeHeld,
+};
 
 const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
 // The page's own responses (Spec 165 §5.1 as amended for Robert's C2 decision, 28 Oct 2026: "tie by construction"): a page
@@ -75,6 +126,20 @@ const BENIGN_PROVIDER_ERRORS = new Set([
   "response_cancel_not_active",
   "input_audio_buffer_commit_empty",
 ]);
+
+/** Mean token probability, 0 to 1. Matches core/realtime_voice/command_gate.py score_from_logprobs. */
+export function scoreFromLogprobs(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  const values = [];
+  for (const row of rows) {
+    const n = row && typeof row === "object" ? row.logprob : undefined;
+    if (typeof n === "number" && Number.isFinite(n)) values.push(n);
+  }
+  if (!values.length) return undefined;
+  const score = Math.exp(values.reduce((sum, n) => sum + n, 0) / values.length);
+  if (!Number.isFinite(score)) return undefined;
+  return Math.min(1, Math.max(0, score));
+}
 
 export class RealtimeVoiceController {
   constructor({
@@ -179,6 +244,7 @@ export class RealtimeVoiceController {
 
   _setState(state) {
     this._state = state;
+    ScreenAwake.follow(state);                               // the screen stays on from connecting until the call ends
     this._onStateChange(state);
   }
 
@@ -411,19 +477,24 @@ export class RealtimeVoiceController {
       if (this._seenEventIds.has(evt.provider_event_id)) return;
       this._seenEventIds.add(evt.provider_event_id);
     }
+    const score = scoreFromLogprobs(evt.logprobs);
     const existing = this._items.get(evt.item_id);
     if (!existing) {
       this._items.set(evt.item_id, {
         speaker, text: evt.text, completed: evt.completed, firstSeq: this._seq++,
+        ...(score !== undefined ? { confidence: score } : {}),
       });
     } else {
       existing.text = evt.is_delta ? existing.text + evt.text : evt.text;
       existing.completed = existing.completed || evt.completed;
+      if (score !== undefined) existing.confidence = score;
     }
     // Optional host-owned display only. Never authorizes or persists an action.
+    // confidence is present only when the transcriber sent logprobs (#776).
     this._onTranscriptUpdate([...this._items.values()]
       .sort((a,b) => a.firstSeq-b.firstSeq)
-      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed})));
+      .map(t => ({speaker:t.speaker,text:t.text,completed:t.completed,
+        ...(typeof t.confidence === "number" ? {confidence: t.confidence} : {})})));
   }
 
   _startDurationWatch() {

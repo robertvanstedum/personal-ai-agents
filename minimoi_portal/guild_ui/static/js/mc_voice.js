@@ -148,6 +148,12 @@ export function initMcVoice(page) {
   const paint = (on) => { pressed=on;button.setAttribute('aria-pressed', String(on));draw();button.disabled=restartBlocked||Boolean(ending); };
   const headers = () => ({ 'Content-Type':'application/json', 'X-CSRF-Token': page.csrf_token, 'X-Record-Mode': recordMode() });
   const busy = () => Boolean(controller || starting || ending);
+  // A note the chat just showed, while this direct call is open. The walk listens for the same event itself.
+  document.addEventListener('guild:call-news', (event) => {
+    const key = event.detail?.key;
+    const instruction = event.detail?.instruction;
+    if (key && instruction) directSession?.news?.(key, instruction);
+  });
 
   // The Voice choice is the shared ⋯ menu's (core/founders_ui/static/partner-menu.js): the owner's, kept by MiniMoi for
   // every device (#659), and the server binds a call to it. Here it is only read at start and held while a call is live.
@@ -313,6 +319,7 @@ export function initMcVoice(page) {
         saved: showWalkTranscript,
         conversationId: () => page.conversation?.id,
         paint: (role, text) => { if (current()) paintSpoken(role, text); },
+        onLost: () => { if (current()) stop('connection_lost', { quiet: true }); },   // 4 Dec: gave up reconnecting
       });
     } catch (e) {
       if (current()) { stop('failed', { quiet: true }); say(`Voice could not start${e && e.message ? `: ${e.message}` : ''}. Typing still works.`, { loud: true, error: true }); }

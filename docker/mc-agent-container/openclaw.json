@@ -112,7 +112,8 @@
             "minimoi_planning_read",
             "minimoi_planning_write",
             "minimoi_repository_read",
-            "minimoi_repository_save"
+            "minimoi_repository_save",
+            "minimoi_owner_telegram"
           ],
           "diskPaths": [
             "/",
@@ -363,7 +364,8 @@
             "minimoi_planning_read",
             "minimoi_planning_write",
             "minimoi_repository_read",
-            "minimoi_repository_save"
+            "minimoi_repository_save",
+            "minimoi_owner_telegram"
           ],
           "deny": [
             "group:runtime",

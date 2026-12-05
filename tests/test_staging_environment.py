@@ -60,6 +60,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-agent-a", "/opt/minimoi/agent_logs", "/minimoi/agent_logs"),
     # CoS gets MC's skills (26 Oct 2026; docs/runbooks/cos_prod.md).
     ("cos-agent-a", "/opt/minimoi/cos/inbox", "/minimoi/cos/inbox"),
+    # #757: the same inbox inside her workspace, where her image tool may open a picture.
+    ("cos-agent-a", "/opt/minimoi/cos/inbox", "/home/node/.openclaw/workspace-cos-agent-a/cos-inbox"),
     ("cos-agent-a", "/opt/minimoi/cos/outbox", "/minimoi/cos/outbox"),
     ("cos-agent-a", "/opt/minimoi/cos/conversations", "/minimoi/cos/conversations"),
     ("cos-agent-a", "/opt/minimoi/planning/tree", "/minimoi/planning-studio"),
@@ -86,6 +88,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-scheduler", "/opt/minimoi/cos/inbox", "/app/data/cos-files/inbox"),
     ("cos-scheduler", "/opt/minimoi/cos/outbox", "/app/data/cos-files/outbox"),
     ("cos-scheduler", "/opt/minimoi/cos/conversations", "/app/data/cos-conversations"),
+    # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; cos-scheduler only).
+    ("cos-scheduler", "/opt/minimoi/push-raise", "/run/secrets/push-raise"),
     ("curator", "/opt/minimoi/data/curator", "/app/data/curator"),
     ("curator", "/opt/minimoi/data/curator_archive", "/app/curator_archive"),
     ("curator", "/opt/minimoi/data/curator_history.json", "/app/curator_history.json"),
@@ -109,6 +113,8 @@ EXPECTED_PROD_MOUNTS = [
     ("portal", "/opt/minimoi/auth/pending.json", "/app/minimoi_portal/auth/pending.json"),
     ("portal", "/opt/minimoi/auth/reset_requests.json", "/app/minimoi_portal/auth/reset_requests.json"),
     ("portal", "/opt/minimoi/notices", "/run/secrets/notices"),
+    # Phone push (#787): the VAPID private key's folder (read-only); the subscriptions are inside data/guild above.
+    ("portal", "/opt/minimoi/push", "/run/secrets/push"),
     ("portal", "/opt/minimoi/agent_logs", "/app/agent_logs"),
     # Master Craftsman's own container (docs/runbooks/mc_container_prod.md): its protected files and lesson store.
     ("portal", "/opt/minimoi/mc/portal", "/run/secrets/mc"),

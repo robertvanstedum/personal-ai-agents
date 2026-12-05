@@ -1080,6 +1080,40 @@
     "minimoi_portal/guild_ui/lab_catalog.py"
    ]
   },
+  "minimoi_portal/push/static/icons/apple-touch-icon.png": {
+   "bytes": 10415,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/push/__init__.py",
+    "minimoi_portal/push/static/manifest.webmanifest"
+   ]
+  },
+  "minimoi_portal/push/static/icons/badge-96.png": {
+   "bytes": 1158,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/push/static/sw.js"
+   ]
+  },
+  "minimoi_portal/push/static/icons/icon-192.png": {
+   "bytes": 11324,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/push/static/manifest.webmanifest",
+    "minimoi_portal/push/static/sw.js"
+   ]
+  },
+  "minimoi_portal/push/static/icons/icon-512.png": {
+   "bytes": 33964,
+   "class": "stays",
+   "reason": "site_page",
+   "used_by": [
+    "minimoi_portal/push/static/manifest.webmanifest"
+   ]
+  },
   "minimoi_portal/static/guild/cos-mark-96.webp": {
    "bytes": 3666,
    "class": "stays",

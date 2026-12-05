@@ -28,6 +28,11 @@ def text_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _bound(addressee, text: str) -> str:
+    from .classify import bound_text
+    return bound_text(addressee, text)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -100,7 +105,7 @@ class Store:
                 "kind": kind,
                 "addressee": addressee,
                 "text": exact,
-                "text_hash": text_hash(exact),
+                "text_hash": text_hash(_bound(addressee, exact)),
                 "state": "pending",
                 "source": source,
                 "created": _now(),
@@ -185,18 +190,27 @@ class Store:
 
     def mark_owner_line(self, conversation: str) -> None:
         """The owner posted an ordinary line in this chat. A bare yes after this is not the action."""
+        self._mark_line(conversation, "owner_at")
+
+    def mark_partner_line(self, conversation: str) -> None:
+        """The partner posted a line after the action. A bare yes is answering that line, not approving."""
+        self._mark_line(conversation, "partner_at")
+
+    def _mark_line(self, conversation: str, key: str) -> None:
         with self._lock():
             doc = self._load(conversation)
-            doc["owner_at"] = _now()
+            doc[key] = _now()
             self._write(conversation, doc)
 
     def is_latest(self, conversation: str, action: dict) -> bool:
-        """True when no ordinary owner line was posted at or after this action was saved."""
+        """True when no later owner line and no later partner line was posted."""
         with self._lock():
-            owner_at = self._load(conversation).get("owner_at")
-        if not owner_at:
+            doc = self._load(conversation)
+            stamps = [doc.get("owner_at"), doc.get("partner_at")]
+        latest = max((stamp for stamp in stamps if stamp), default="")
+        if not latest:
             return True
-        return (action.get("created") or "") > owner_at
+        return (action.get("created") or "") > latest
 
     def drop(self, conversation: str, action_id: str) -> dict | None:
         def change(row):
@@ -213,7 +227,7 @@ class Store:
             if row.get("state") != "pending":
                 return
             row["text"] = exact
-            row["text_hash"] = text_hash(exact)
+            row["text_hash"] = text_hash(_bound(row.get("addressee"), exact))
             row["preparing"] = preparing is True
 
         return self._update(conversation, action_id, change)

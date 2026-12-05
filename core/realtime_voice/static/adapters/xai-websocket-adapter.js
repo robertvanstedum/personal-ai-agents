@@ -320,6 +320,7 @@ export class XAIWebSocketAdapter {
         this._emit("input_transcript", {
           item_id: event.item_id, text: event.transcript, is_delta: false,
           completed: true, provider_event_id: event.event_id, status: event.status || null,
+          ...(Array.isArray(event.logprobs) ? { logprobs: event.logprobs } : {}),
         });
         break;
       case "response.output_audio_transcript.delta":

@@ -108,8 +108,9 @@ def test_a_bare_yes_writes_mcs_sentence_and_a_task_is_an_act_note():
     assert "confirmed by Robert, by voice" in saved["text"]
     assert saved["text"].startswith("Decision:")
 
+    before = dict(saved)
     out = _yes("s2", "Task: fix the call record folder.", "go ahead", add)
-    assert out["for"] == "act" and saved["what_for"] == "act" and saved["topic"] == "voice-task"
+    assert out["confirmed"] is False and out["ended"] is False and saved == before
 
 
 def test_extra_words_and_a_stop_do_not_write():
@@ -233,6 +234,7 @@ def test_the_walk_keeps_answers_short_and_takes_issue_questions_to_the_issues_to
     user cannot type."""
     from minimoi_portal.guild_ui.mc.voice_walk import instructions, READ_TOOLS
     words = instructions(briefing="Waiting: W-1 Blue Lantern.")
-    assert "Keep spoken answers short: two or three sentences, then stop." in words
+    assert "Keep spoken answers short" not in words and "two or three sentences" not in words
+    assert words.count("Keep it short, one or two sentences, fifteen to forty words") == 1
     assert "is for the issues tool" in words and "never answer an issue question from them" in words and "issues" in READ_TOOLS
     assert "never tell him to type something" in words

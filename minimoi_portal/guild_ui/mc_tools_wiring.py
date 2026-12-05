@@ -558,6 +558,24 @@ def continuity_reader(services, principal):
     return read
 
 
+def handoff_reader(services, principal):
+    """#756: ``read(conversation_id, owner_text) -> {"name", "text"} | None``: the pasted text his send means (agent_ask.pick_handoff), read from
+    this owner's own conversation under the same fresh authorization as the conversation export. Raises when it cannot be read whole."""
+    authorize = conversation_exporter(services, principal).authorize
+
+    def read(conversation_id, owner_text):
+        from .agent_ask import pick_handoff
+        from .conversations import conversations_of
+        conv = authorize(conversation_id)
+        doc = pick_handoff(owner_text, conv.get("documents") or [])
+        if doc is None:
+            return None
+        if doc.get("truncated"):
+            raise ValueError("handoff_truncated")
+        return {"name": doc["name"], "text": conversations_of(services).document_text(conversation_id, principal, doc["id"])}
+    return read
+
+
 def proposal_reader(services, principal):
     """``read_shown(conversation_id, note_key) -> note | None``: the platform's own note under that key, read back from
     the owner's conversation, so an offer becomes approvable only once its card is really there (spec §9.1, A04).
@@ -583,9 +601,10 @@ class AgentAsker:
     Calling it asks them: ``(conversation_id, note_text, note_request_id, to) -> (made, words)``.
     ``earlier_notes`` is continuity_reader's ``read``: only ``admit`` uses it, and only for a note that is nothing but a name."""
 
-    def __init__(self, asks, earlier_notes=None):
+    def __init__(self, asks, earlier_notes=None, handoffs=None):
         self.asks = asks
         self.earlier_notes = earlier_notes
+        self.handoffs = handoffs                 # #756: handoff_reader's ``read``, or None (no pasted text ever travels)
 
     def admit(self, conversation_id, note_request_id, note_text, to):
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
@@ -653,7 +672,19 @@ class AgentAsker:
         return self.asks.withdraw_typed(conversation_id, request_id)
 
     def __call__(self, conversation_id, note_text, note_request_id, to):
-        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to))
+        attachment = None
+        if self.handoffs is not None:
+            from .agent_ask import HANDOFF_TRUNCATED
+            try:
+                attachment = self.handoffs(conversation_id, note_text)
+            except ValueError as exc:
+                words = HANDOFF_TRUNCATED if str(exc) == "handoff_truncated" else (
+                    "Not sent. Your message speaks of a pasted hand-off, and it could not be read just now. Nothing was put to any agent.")
+                return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
+            except Exception:
+                words = "Not sent. Your message speaks of a pasted hand-off, and it could not be read just now. Nothing was put to any agent."
+                return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
+        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
         return made, self.asks.words(made)
 
 
@@ -668,9 +699,9 @@ def build_log_store(environ):
     return QueueStore(path)
 
 
-def agent_asker(asks, earlier_notes=None):
+def agent_asker(asks, earlier_notes=None, handoffs=None):
     """An AgentAsker over the front door, or None while MINIMOI_GUILD_AGENT_REQUESTS is off."""
-    return None if asks is None else AgentAsker(asks, earlier_notes)
+    return None if asks is None else AgentAsker(asks, earlier_notes, handoffs)
 
 
 def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, show=None, read_shown=None,
@@ -797,7 +828,8 @@ def attach(app, blueprint_name, services):
                             registers=_mc_registers(environ, cfg["principal"],
                                                     app.extensions[blueprint_name].get("base_url", "")),
                             agent_ask=agent_asker(app.extensions[blueprint_name].get("agent_asks"),
-                                                  continuity_reader(services, cfg["principal"])),
+                                                  continuity_reader(services, cfg["principal"]),
+                                                  handoff_reader(services, cfg["principal"])),
                             build_log=build_log_store(environ))
     service.tasks = tasks_adapter(environ)
     service.delegation_jobs = delegation_job_reader(app, blueprint_name, cfg["principal"])
@@ -874,6 +906,10 @@ def attach(app, blueprint_name, services):
     attach_cos_delivery(listener, app, app.extensions[blueprint_name], services, environ, cfg)   # off unless MINIMOI_COS_TO_MC is on
     from .cos_room_approvals import attach as attach_cos_room_approvals
     attach_cos_room_approvals(listener, environ)          # off unless MINIMOI_COS_ROOM_APPROVALS is on
+    from .owner_waiting import attach as attach_owner_waiting      # #788: CoS reads the same waiting view; off unless MINIMOI_OWNER_WAITING
+    attach_owner_waiting(listener, environ, prefix=app.extensions[blueprint_name].get("url_prefix", ""),
+                         ledger_root=(os.path.join(services.store.folder, "agent_requests")
+                                      if getattr(services.store, "folder", None) else None))
     thread = serve(listener, host=host, port=cfg["port"])
     app.extensions["mc_tools_listener"] = thread
     _log.info("mc tools: listener on %s:%s (agents %s)", host, cfg["port"], ",".join(cfg["agents"]))

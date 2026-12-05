@@ -27,7 +27,9 @@ Host runtime P1-a, each off unless a release sets it:
     this process also runs the authority's own timers over the link's store (core/mc_delegation_dispatcher/server.py
     AuthorityLoops: liveness, the sweeper publishing state.json there, and the sweeper watch), each a thread of its
     own; SIGUSR1 stops the sweeper alone (E11).
-With none set it is exactly today's supervisor.
+With none set it is exactly today's supervisor, but for one thing (#778): the outbox is told on every tick, so
+Master Craftsman's Telegram for an agent connection's failure or recovery (channel ``connection``, queued by the
+supervision store with the alert itself) goes out whatever else is configured.
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from core.supervision import telegram as tg, watch  # noqa: E402
-from core.supervision.store import Store, public_receipt  # noqa: E402
+from core.supervision.store import OUTBOX_CHANNELS, Store, public_receipt  # noqa: E402
 from services.supervisor import activity_facts  # noqa: E402
 
 log = logging.getLogger("supervisor")
@@ -88,6 +90,8 @@ class Supervisor:
         self.next_checkin = clock()
         self.runtime, self.sync_view_bound_s, self.watch = runtime, sync_view_bound_s, watch
         self._outbox_unrecorded = set()     # outbox keys sent, not yet recorded as sent (never sent twice meanwhile)
+        self._ticks, self._told_tick = 0, -1  # the outbox is told once per tick, whatever else is configured (#778)
+        self._outbox_unreadable = False     # its unreadable outbox is logged once until it reads again
 
     # -- decisions out -------------------------------------------------------------------------------------------
     def runtime_tick(self):
@@ -135,18 +139,23 @@ class Supervisor:
         self.tell_outbox()
 
     def tell_outbox(self):
-        """Every notice the outbox holds unsent (the staging watch's, the runtime link's errors), oldest first, one
-        message per channel and at most OUTBOX_PER_MESSAGE notices, each marked sent only after its message went out
-        (Codex part 2 P2-3). A failed send is counted on its notices and leaves them, and everything after, for the
-        next tick. A message sent whose record fails is held here, so this process never sends it twice; a restart in
-        between could repeat that one message, never lose it. Never stops the tick."""
+        """Every notice the outbox holds unsent (the staging watch's, the runtime link's errors, and Master
+        Craftsman's connection alerts, #778), oldest first, one message per channel and at most OUTBOX_PER_MESSAGE
+        notices, each marked sent only after its message went out (Codex part 2 P2-3). A failed send is counted on its
+        notices and leaves them, and everything after, for the next tick. A message sent whose record fails is held
+        here, so this process never sends it twice; a restart in between could repeat that one message, never lose it.
+        Never stops the tick."""
+        self._told_tick = self._ticks
         self._record_outbox()
         try:
             rows = [r for r in self.store.outbox_unsent() if r["key"] not in self._outbox_unrecorded]
         except Exception:
-            log.exception("supervisor outbox unreadable")
+            if not self._outbox_unreadable:              # every tick now reads it: said once, not every 25 s
+                log.exception("supervisor outbox unreadable")
+            self._outbox_unreadable = True
             return
-        for channel in ("staging_watch", "runtime_link"):
+        self._outbox_unreadable = False
+        for channel in OUTBOX_CHANNELS:
             group = [r for r in rows if r["channel"] == channel]
             for chunk in _outbox_chunks(channel, group):
                 keys = [r["key"] for r in chunk]
@@ -318,6 +327,7 @@ class Supervisor:
         return summary, new_items
 
     def tick(self):
+        self._ticks += 1
         if self.runtime is not None:
             try:                    # S1-G: the runtime link never stops today's approvals, check-ins or health (SF3)
                 self.runtime_tick()
@@ -325,6 +335,8 @@ class Supervisor:
                 log.exception("runtime tick failed")
         if self.watch is not None:
             self.watch_tick()
+        if self._told_tick != self._ticks:    # #778: Master Craftsman's connection alerts go out with neither configured
+            self.tell_outbox()
         self.send_new()
         self.announce()
         if self.checkin_due():

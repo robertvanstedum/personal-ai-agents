@@ -44,19 +44,26 @@ class Catalogue:
         for alias, e in entries.items():
             if not re.fullmatch('[a-z][a-z0-9-]{0,63}', alias):
                 raise ValueError('invalid repository alias')
-            if e['write_mode'] not in ('documents', 'planning', 'build'):
+            if e['write_mode'] not in ('documents', 'planning', 'build', 'notebook'):
                 raise ValueError('invalid repository mode')
             if not e['private'] and e['write_mode'] != 'build':
                 raise ValueError('public repository writes prohibited')
             if e['transport'].principal != principal or e['transport'].environment != environment:
                 raise ValueError('repository owner or environment mismatch')
+        # The shared working notebook (INIT-2026-0019): a fixed folder on a private document transport.
+        # Its INIT links are checked read-only against the formal planning repository, when one is configured.
+        from services.partnership_tasks.notebook import Notebook
+        planning = next((e['transport'] for e in entries.values() if e['write_mode'] == 'planning'), None)
+        self.notebooks = {alias: Notebook(e['transport'], alias=alias, planning=planning)
+                          for alias, e in entries.items() if e['write_mode'] == 'notebook'}
 
     def catalog(self):
         # No network calls: configured does not mean a successful live connection.
         return {'repositories': [{k: e[k] for k in ('repository', 'purpose', 'private', 'write_mode')} |
                                 {'alias': alias, 'connection': 'configured_not_probed',
                                  'branch': e['transport'].branch} for alias, e in self.entries.items()],
-                'message': 'Read/list verifies each connection live. Documents save here; formal INIT uses planning tools. Build mode is read-only here: this connection does not provide a builder or code publication route.'}
+                'message': 'Read/list verifies each connection live. Documents save here; formal INIT uses planning tools. Build mode is read-only here: this connection does not provide a builder or code publication route. '
+                           'Notebook mode is the shared working notebook: paths are relative to its folder, list is newest first, and a save against a changed file is kept as a conflict copy, never an overwrite.'}
 
     def entry(self, alias):
         if not isinstance(alias, str) or alias not in self.entries:
@@ -86,6 +93,8 @@ class Catalogue:
 
     def read(self, action, args):
         e = self.entry(args['repository']); repo = e['transport']
+        if e['write_mode'] == 'notebook':
+            return self.notebooks[args['repository']].read(action, args)
         path = path_ok(args.get('path', ''), empty=action == 'list')
         offset = args.get('offset', 0)
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
@@ -135,6 +144,8 @@ class Catalogue:
 
     def save(self, args, *, opid, seat, source, validate):
         e = self.entry(args['repository']); repo = e['transport']
+        if e['private'] and e['write_mode'] == 'notebook':
+            return self.notebooks[args['repository']].save(args, opid=opid, seat=seat, source=source, validate=validate)
         if not e['private'] or e['write_mode'] != 'documents':
             raise PS.Refused('repository_use_planning_or_build_path')
         path = path_ok(args['path'])

@@ -11,27 +11,39 @@ from core.pending_actions import flow
 from core.pending_actions.roots import mc_store
 
 
+def _asks():
+    try:
+        from . import agent_ask
+        return agent_ask.service()
+    except Exception:
+        return None
+
+
 def platform_sender():
-    """The portal sends a message to an agent. A draft is not sent here."""
+    """The portal sends a message to an agent. A draft is not sent here.
+
+    A task the managed helper cannot do is not written to the ledger. He is told.
+    """
 
     def send(row):
-        if not isinstance(row, dict) or row.get("kind") != "send":
+        from core.pending_actions.hands import guarded
+        from .agent_ask import managed_claude_code
+        svc = _asks()
+        root = getattr(svc, "root", None) if svc is not None else None
+
+        def ask(pending):
+            if svc is None:
+                return None
+            who = {"Claude Code": "claude-code", "Codex": "codex", "Grok": "grok"}.get(pending.get("addressee") or "")
+            if who is None:
+                return None
+            made = svc.ask({"id": pending.get("conversation")}, {"text": pending.get("text") or ""}, pending["id"], [who])
+            first = made[0] if made else {}
+            if first.get("ok") and first.get("request_id"):
+                return first["request_id"]
             return None
-        who = {"Claude Code": "claude-code", "Codex": "codex", "Grok": "grok"}.get(row.get("addressee") or "")
-        if who is None:
-            return None
-        try:
-            from . import agent_ask
-            svc = agent_ask.service()
-        except Exception:
-            return None
-        if svc is None:
-            return None
-        made = svc.ask({"id": row.get("conversation")}, {"text": row.get("text") or ""}, row["id"], [who])
-        first = made[0] if made else {}
-        if first.get("ok") and first.get("request_id"):
-            return first["request_id"]
-        return None
+
+        return guarded(row, ask=ask, managed=managed_claude_code(root))         # #780: the Mac's lease or the portal's mirror
 
     return send
 
@@ -52,11 +64,26 @@ def _json(body, status=200):
     return response
 
 
+def claude_code_receiver(root):
+    """Which Claude Code will get a saved send. A held lease is the managed helper. No lease is the desktop session."""
+    from core.pending_actions.hands import claude_code_name
+    return claude_code_name(root)
+
+
 def list_pending(cid):
     store = _store()
     if store is None:
         return _json({"items": [], "count": 0, "available": False})
-    return _json({**flow.listing(store, cid), "available": True})
+    from core.pending_actions.hands import present_pending
+    from core.supervision.managed import name_the_helper
+    from .agent_ask import managed_claude_code
+    svc = _asks()
+    root = getattr(svc, "root", None) if svc is not None else None
+    rows = store.pending(cid)
+    # #780: in the portal the Mac's lease is not visible, so present_pending names the desktop session; #778's mirror
+    # says when the managed helper holds Claude Code, and the row then says what it cannot do. Chief of Staff's twin.
+    items = name_the_helper(present_pending(rows, root), rows, lambda: managed_claude_code(root))
+    return _json({"items": items, "count": len(items), "available": True})
 
 
 def get_pending(cid, action_id):
@@ -118,8 +145,10 @@ def edit_pending(cid, action_id):
             saved = store.save(conversation=cid, owner="owner", kind=row.get("kind") or "send", text=text,
                                addressee=row.get("addressee"), source="chat")
             from core.pending_actions.store import present
+            from core.pending_actions.classify import saved_line
+            spoken = saved_line(row.get("addressee"), text) if row.get("addressee") else flow.SAVED_LINE
             return _json({"handled": True, "outcome": "saved", "replaced": action_id,
-                          "action": present(saved, full=True), "spoken": flow.SAVED_LINE})
+                          "action": present(saved, full=True), "spoken": spoken})
         made["replaced"] = action_id
         return _json(made)
     result = flow.change(store, cid, text, owner="owner", source="chat")

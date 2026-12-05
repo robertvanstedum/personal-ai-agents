@@ -268,6 +268,7 @@ BACKEND_IMPORT_EXPECTED = {
     # repository text. Both dependencies already rebuild its scheduler image.
     "services/partnership_tasks/planning_studio.py": ("core.jobs.status",),
     "services/partnership_tasks/team_repositories.py": ("utils.credential_scrub",),
+    "services/partnership_tasks/notebook.py": ("utils.credential_scrub",),
 }
 SKIPPED_DIRS = {".git", "node_modules", "venv", "ai-env", ".venv", "_working", ".claude", "__pycache__"}
 

@@ -63,6 +63,9 @@ _NAMES = {
     "codex": "Codex",
     "grok": "Grok",
 }
+_NAMED = re.compile(r"\b(claude\s+code|claude|codex|grok)\b", re.I)
+# A line that is a ticket, a specification, or a note stays on the path it already has.
+_NOT_A_MESSAGE = re.compile(r"\b(?:note|post-?it|ticket|issue|spec|specification)\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -97,6 +100,65 @@ def subject_empty(body: str) -> bool:
     return len(counted) <= EMPTY_WORDS
 
 
+_DEV = re.compile(r"\bdev\b", re.I)
+
+
+def as_command(body: str) -> str:
+    """The task, not his sentence to the partner.
+
+    "to check the voice on dev?" becomes "Check the voice on Dev."
+    """
+    subject = _LEAD.sub("", " ".join((body or "").split())).strip()
+    subject = _LEAD.sub("", subject).strip(" .!?")
+    subject = _DEV.sub("Dev", subject)
+    if not subject:
+        return ""
+    command = subject[0].upper() + subject[1:]
+    if command[-1] not in ".!?":
+        command += "."
+    return command
+
+
+def saved_line(addressee: str, command: str) -> str:
+    """What he hears and what approval is bound to. The first word of the command is not capitalised again."""
+    words = (command or "").strip()
+    if words:
+        words = words[0].lower() + words[1:]
+    return f"Saved for your approval: to {addressee}, {words}"
+
+
+def bound_text(addressee: str | None, command: str) -> str:
+    """The hash covers the recipient and the command when a recipient is named."""
+    if addressee:
+        return saved_line(addressee, command)
+    return command or ""
+
+
+def named_agent(text: str) -> str | None:
+    """The agent named in the line, or None."""
+    found = _NAMED.search(" ".join((text or "").split()))
+    if found is None:
+        return None
+    return _NAMES[found.group(1).casefold()]
+
+
+def unrecognised_send(text: str) -> Reading | None:
+    """A line the send grammar missed that still names an agent.
+
+    His words are saved and shown. One spoken yes must not send them unseen.
+    A question, a note, a ticket, or a specification is not taken here.
+    """
+    line = " ".join((text or "").split())
+    if not line or line.endswith("?") or _NOT_A_MESSAGE.search(line):
+        return None
+    who = named_agent(line)
+    if who is None:
+        return None
+    if subject_empty(line):
+        return Reading("empty", who, line)
+    return Reading("send", who, line)
+
+
 def classify(text: str) -> Reading | None:
     """A message to an agent, or None when this line is not one.
 
@@ -114,4 +176,4 @@ def classify(text: str) -> Reading | None:
     body = addressed.group("body").strip()
     if subject_empty(body):
         return Reading("empty", who, line)
-    return Reading("send", who, line)
+    return Reading("send", who, as_command(body))

@@ -319,3 +319,15 @@ test('a lost formal initiative response recovers through the planning repository
   assert.deepEqual(out.details.data,{repository:'planning',recovery_operation:'repository_receipt'});
   assert.match(out.content[0].text,/no receipt_id/);
 });
+
+test('#789: the owner turn is offered cos_send_telegram, sealed like every bound tool; a meeting is not', () => {
+  const {tools, h, context} = rig();
+  const spec = tools.find(t => t.name === 'cos_send_telegram');
+  assert.ok(spec);
+  assert.deepEqual(Object.keys(spec.parameters.properties).sort(), ['operation', 'text']);   // no recipient field exists
+  assert.equal(spec.parameters.additionalProperties, false);
+  assert.ok(h({toolName: 'cos_send_telegram', params: {operation: 'send', text: 'x'}}, {...context, runId: RUN, toolCallId: 't1'}).params);
+  const meeting = rig({agent: 'cos-meeting', accept: []});
+  assert.ok(!(meeting.tools || []).some(t => t.name === 'cos_send_telegram'));
+  assert.equal(meeting.h({toolName: 'cos_send_telegram', params: {}}, {...meeting.context, runId: RUN, toolCallId: 'm2'}).block, true);
+});

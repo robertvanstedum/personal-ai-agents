@@ -36,6 +36,12 @@ DOMAIN_API_ADDED = {
 VAULT_ADDED = {"sqlite-vec": "0.1.9"}
 # Signed completion evidence (366a399e): core/model_routes/runtime_proof.py verifies Ed25519 signatures.
 EVIDENCE_ADDED = {"cryptography": "46.0.4"}
+# Phone push (#787): core/push/sender.py seal(). pywebpush 2.3.0 because 2.4.0+ needs cryptography>=47; aiohttp's closure
+# comes with it (pywebpush imports aiohttp at load).
+PUSH_ADDED = {
+    "pywebpush": "2.3.0", "py-vapid": "1.9.6", "http-ece": "1.2.1", "aiohttp": "3.14.5", "aiohappyeyeballs": "2.7.1",
+    "aiosignal": "1.4.0", "frozenlist": "1.8.0", "multidict": "7.2.1", "propcache": "0.5.4", "yarl": "1.25.1",
+}
 
 
 def _pins():
@@ -58,7 +64,8 @@ def test_production_baseline_unchanged_and_only_reviewed_ui_and_realtime_package
     pins = _pins()
     assert {name: pins.get(name) for name in BASELINE} == BASELINE
     assert set(pins) - set(BASELINE) == (UI_ADDED | set(MANAGED_REALTIME_ADDED) | set(REGISTER_ADDED) | set(DOMAIN_API_ADDED)
-                                         | set(VAULT_ADDED) | set(EVIDENCE_ADDED))
+                                         | set(VAULT_ADDED) | set(EVIDENCE_ADDED) | set(PUSH_ADDED))
+    assert {name: pins.get(name) for name in PUSH_ADDED} == PUSH_ADDED
     assert {name: pins.get(name) for name in MANAGED_REALTIME_ADDED} == MANAGED_REALTIME_ADDED
     assert {name: pins.get(name) for name in EVIDENCE_ADDED} == EVIDENCE_ADDED
     assert {name: pins.get(name) for name in DOMAIN_API_ADDED} == DOMAIN_API_ADDED
