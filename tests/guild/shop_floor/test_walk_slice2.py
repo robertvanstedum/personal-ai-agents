@@ -194,7 +194,8 @@ def test_a_typed_line_is_delivered_into_the_open_session(tmp_path):
     staging = (ROOT / "docker-compose.staging.yml").read_text()
     production = (ROOT / "docker-compose.prod.yml").read_text()
     assert "MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}" in staging
-    assert "MINIMOI_MC_VOICE_PATH=direct" in production and "MINIMOI_MC_VOICE_PATH=realtime" not in production
+    # Production keeps the walk (the owner, 4 Dec 2026); staging stays on the direct path.
+    assert "MINIMOI_MC_VOICE_PATH=realtime" in production and "MINIMOI_MC_VOICE_PATH=direct" not in production
 
 
 def _window_closed(session, now):
