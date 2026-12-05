@@ -28,7 +28,7 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261205-stall1";
 import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
 
 // Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
@@ -141,6 +141,31 @@ export function scoreFromLogprobs(rows) {
   return Math.min(1, Math.max(0, score));
 }
 
+// #799: the quiet check's settings, from a host's quietCheck option (or none). Bounded, so a bad value cannot ask every
+// second or never end: the question at 20 s to 10 minutes of quiet (default 2 minutes), the end 10 s to 5 minutes after
+// it (default 2 minutes; the owner, 5 Dec 2026: "2x two minutes quiet ... it should be able to end the call").
+// Nothing may hold the check off for good: a busy state (a lookup, a reply, his turn) counts as quiet once it has lasted
+// QUIET_BUSY_MAX_MS, so a state that never clears cannot keep a call open; noise that never becomes words does not count
+// as him speaking. QUIET_NOTES_MAX diagnostics a call say why a quiet stretch was held.
+const QUIET_BUSY_MAX_MS = 120000;
+const QUIET_NOTE_MS = 60000;
+const QUIET_NOTES_MAX = 20;
+const WORDS = /[\p{L}\p{N}]/u;
+const QUIET_ASK = "The person you are talking with has been quiet for a while. In one short sentence, in your own voice, " +
+  "ask whether they are still there. Say nothing else.";
+function quietCheckOf(option) {
+  if (!option || typeof option !== "object") return null;
+  const within = (value, low, high, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.min(high, Math.max(low, n)) : fallback;
+  };
+  return {
+    askAfterMs: within(option.askAfterMs, 20000, 600000, 120000),
+    endAfterMs: within(option.endAfterMs, 10000, 300000, 120000),
+    ask: typeof option.ask === "string" && option.ask.trim() ? option.ask : QUIET_ASK,
+  };
+}
+
 export class RealtimeVoiceController {
   constructor({
     bootstrapUrl, onStateChange, onInputState, onWarning, onStop,
@@ -149,6 +174,8 @@ export class RealtimeVoiceController {
     respondFor = null, onResponseStarted = null, refuseCalls = false, onAudioStarted = null, onProviderError = null,
     openingInstruction = OPENING_INSTRUCTION,
     managedBootstrap = null, requestHeaders = null, includeTranscriptAfterEnd = true,
+    onDiagnostic = null,
+    quietCheck = null, onQuiet = null, quietBusy = null,
   }) {
     this._bootstrapUrl = bootstrapUrl;
     this._managedBootstrap = managedBootstrap;
@@ -174,6 +201,19 @@ export class RealtimeVoiceController {
     this._onPlayback = onPlayback || (() => {});
     this._onSessionInfo = onSessionInfo || (() => {});
     this._onPlaybackDrained = onPlaybackDrained;     // optional (Spec 165 §5.3): a host that waits for a response's audio
+    // Optional (#799): onDiagnostic({kind, state, ...}) hears the adapter's line, microphone and audio changes (state, never
+    // content), for a host page that sends them to its server's log. A host that passes none hears nothing.
+    this._onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
+    // Optional (#799, the owner's design, 5 Dec 2026): "if I don't speak for a long time it asks me if I'm there. waits
+    // some more, then stops". quietCheck {askAfterMs, endAfterMs, ask}: after askAfterMs with nobody speaking (and nothing
+    // in flight, and quietBusy() false: a lookup still running is not quiet), the voice asks once, with the ask line,
+    // whether he is still there; any word of his starts the clock again. No word within endAfterMs after that: onQuiet
+    // ("ending"), then the call ends with the reason "quiet". onQuiet("asked") when it asks. A host that passes none has
+    // no quiet check: German and Portuguese are unchanged.
+    this._quietCheck = quietCheckOf(quietCheck);
+    this._onQuiet = typeof onQuiet === "function" ? onQuiet : null;
+    this._quietBusy = typeof quietBusy === "function" ? quietBusy : null;
+    this._quietTimer = null;
     // Optional (review W N3): the direct-mode bootstrap POST, and the reading of its answer, aborted after this long (the
     // direct page passes it). At the bound it is the bootstrap's network failure. German and Portuguese pass none: unbounded.
     this._bootstrapTimeoutMs = Number(bootstrapTimeoutMs) > 0 ? Number(bootstrapTimeoutMs) : 0;
@@ -245,6 +285,7 @@ export class RealtimeVoiceController {
   _setState(state) {
     this._state = state;
     ScreenAwake.follow(state);                               // the screen stays on from connecting until the call ends
+    this._quietFollow(state);
     this._onStateChange(state);
   }
 
@@ -369,6 +410,14 @@ export class RealtimeVoiceController {
     // The page's own responses (Spec 165 §5.1), first, so a host asking inputOf() from any callback below sees them current.
     on("connected", () => this._reset());
     on("closed", () => this._reset(true));
+    on("diagnostic", (d) => { try { this._onDiagnostic?.(d); } catch (_) { /* a host's sink never breaks the call */ } });
+    // #799: his WORDS start the quiet clock again; a detected start of speech alone (noise that never becomes words)
+    // does not (it holds the clock only while his turn lasts, see _quietTick), and is counted for the diagnostics.
+    on("speech_started", () => { this._quietNoise = (this._quietNoise || 0) + 1; });
+    on("input_transcript", (e) => { if (WORDS.test(String(e?.text || ""))) { this._quietNoise = 0; this._quietHeard(true); } });
+    on("assistant_started", () => this._quietHeard(false));
+    on("assistant_stopped", () => this._quietHeard(false));
+    on("output_transcript", () => this._quietHeard(false));
     on("speech_started", () => { this._turn += 1; this._utterance = "speaking"; this._overtaken(); });
     on("speech_stopped", () => this._ended("stopped"));
     on("output_transcript", () => this._alive());
@@ -509,6 +558,72 @@ export class RealtimeVoiceController {
         this._onWarning(elapsedSeconds);
       }
     }, 5000);
+  }
+
+  // #799: the quiet check (see the constructor). It runs while the call is active, once a second; a page that is suspended
+  // (a locked phone) runs it again on waking, and the time asleep counts as quiet.
+  _quietFollow(state) {
+    if (state === "active" && this._quietCheck && !this._quietTimer) {
+      this._quietAt = Date.now(); this._quietAsked = false;
+      this._quietHeldSince = null; this._quietNoise = 0; this._quietNotes = 0; this._quietNoteAt = 0; this._quietNoteWhy = "";
+      this._quietTimer = setInterval(() => this._quietTick(), 1000);
+    } else if (state !== "active" && this._quietTimer) {
+      clearInterval(this._quietTimer); this._quietTimer = null;
+    }
+  }
+
+  // His words start the clock again and take back the question; the voice's own speech only starts the clock again.
+  _quietHeard(his) {
+    this._quietAt = Date.now();
+    if (his) this._quietAsked = false;
+  }
+
+  _quietTick() {
+    if (this._state !== "active" || !this._quietCheck) return;
+    const now = Date.now(), q = this._quietCheck;
+    let host = false;
+    try { host = this._quietBusy?.() || false; } catch (_) { host = false; }
+    // A lookup, a reply or a queued line is the voice at work: it starts the clock again. His turn (the provider heard a
+    // start of speech) only waits for it to end, so the voice never asks over him; it never starts the clock again,
+    // because background noise starts "turns" too. Only his words do (_quietHeard). Either one lasting past
+    // QUIET_BUSY_MAX_MS no longer holds anything.
+    const work = host ? `busy:${typeof host === "string" ? host : "host"}`
+      : this._inflight ? "busy:response" : this._queue.length ? "busy:queue" : "";
+    const why = work || (this._utterance === "speaking" ? "his_turn" : "");
+    if (why) {
+      if (this._quietHeldSince == null) this._quietHeldSince = now;
+      if (now - this._quietHeldSince < QUIET_BUSY_MAX_MS) {
+        if (work) this._quietAt = now;
+        this._quietNote("quiet_held", why, now);
+        return;
+      }
+      this._quietNote("quiet_held", `${why}:overdue`, now);     // held too long: from here on it counts as quiet
+    } else {
+      this._quietHeldSince = null;
+    }
+    if (this._quietNoise && now - this._quietNoteAt >= QUIET_NOTE_MS) {
+      this._quietNote("quiet_noise", `starts:${this._quietNoise}`, now); this._quietNoise = 0;
+    }
+    if (!this._quietAsked) {
+      if (now - this._quietAt < q.askAfterMs) return;
+      this._quietAsked = true; this._quietAt = now;
+      try { this._onQuiet?.("asked"); } catch (_) { /* the call goes on */ }
+      this.speak(q.ask);
+      return;
+    }
+    if (now - this._quietAt < q.endAfterMs) return;
+    clearInterval(this._quietTimer); this._quietTimer = null;
+    try { this._onQuiet?.("ending"); } catch (_) { /* the call still ends */ }
+    if (!["ending", "ended"].includes(this._state)) this.endSession("quiet");
+  }
+
+  // One diagnostic line for the server's log: why a quiet stretch is held (a new reason, or once a minute), or how many
+  // starts of speech never became words. At most QUIET_NOTES_MAX a call; the host's sink never breaks the call.
+  _quietNote(state, why, now) {
+    if (this._quietNotes >= QUIET_NOTES_MAX) return;
+    if (state === "quiet_held" && why === this._quietNoteWhy && now - this._quietNoteAt < QUIET_NOTE_MS) return;
+    this._quietNotes += 1; this._quietNoteAt = now; this._quietNoteWhy = why;
+    try { this._onDiagnostic?.({ kind: "client", state, why }); } catch (_) { /* the call goes on */ }
   }
 
   /** Idle re-engagement (Section 9) -- fixed, scene-neutral instruction. */

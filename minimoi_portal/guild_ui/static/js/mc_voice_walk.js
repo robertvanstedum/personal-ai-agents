@@ -13,6 +13,10 @@ export function stripSpokenLabel(text) {
 // says one short line and goes on. After MAX_REJOINS drops in one call it stops and says so.
 const MAX_REJOINS = 3;
 const ONLINE_WAIT_MS = 20000;
+// #799: the call's line, microphone and audio changes (the adapter's diagnostics: state, never content) go to the server's
+// log with this browser's name, so a field test can be read from the logs. At most DIAG_MAX for one walk, rejoins included.
+const DIAG_MAX = 90;
+const browserName = () => (typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 300) : '');
 const BACK_LINE = 'Say one short sentence, then go on from where you were: the line dropped for a moment and you are back.';
 const waitOnline = (ms) => new Promise((resolve) => {
   if (typeof navigator === 'undefined' || navigator.onLine !== false || typeof window === 'undefined') { resolve(); return; }
@@ -21,7 +25,7 @@ const waitOnline = (ms) => new Promise((resolve) => {
   window.addEventListener('online', done);
 });
 
-export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost }) {
+export async function startMcWalk({ api, headers, current, say, setPhase, saved, conversationId, paint, onLost, quiet = null }) {
   const { RealtimeVoiceController } = await import(`${api}/mc/voice/static/realtime-voice-controller.js`);
   const turns = [];
   let sessionId = null;
@@ -30,6 +34,13 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   let active = true;
   let rejoins = 0;
   let rejoined = false;
+  let diagSent = 0;
+  let toolsOut = 0;                          // #799: a lookup still running is not quiet
+  const diagnose = (diag) => {
+    if (!sessionId || diagSent >= DIAG_MAX) return;
+    diagSent += 1;
+    post('client', { ...diag, session: sessionId, ua: browserName() }).catch(() => {});
+  };
   const post = (path, body) => {
     const data = JSON.stringify(body);
     // keepalive lets End finish when the tab is closing; browsers cap such a body at 64 KiB, so a long call goes plainly.
@@ -45,6 +56,18 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     bootstrapUrl: `${api}/mc/voice/bootstrap`,
     requestHeaders: headers,
     onSessionInfo(info) { sessionId = info?.voice_session_id || sessionId; ready(); },
+    onDiagnostic: (diag) => diagnose(diag),
+    // #799 (the owner's design, 5 Dec 2026): after a long quiet MC asks whether he is still there; with no word after
+    // that the walk stops (no reconnect), says so, and keeps what was said. The times are the server's.
+    quietCheck: quiet ? { askAfterMs: Number(quiet.ask_seconds) * 1000, endAfterMs: Number(quiet.end_seconds) * 1000 } : null,
+    quietBusy: () => (toolsOut > 0 ? 'lookup' : false),
+    onQuiet: (stage) => {
+      diagnose({ kind: 'client', state: `quiet_${stage}` });
+      if (stage !== 'ending' || !active) return;
+      stop('quiet');
+      say('Voice stopped: no answer for a while. What was said is kept; typing still works.');   // before the page lets go
+      try { onLost?.(); } catch (_) { /* the page tidies up on its own (quietly: this line stays) */ }
+    },
     onFatalError(info) {
       const detail = info?.detail || 'could not start';
       failed(new Error(detail));
@@ -53,6 +76,7 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
     onStateChange(state) {
       if (current() && state === 'active') {
         unlockComposer(); setPhase('listening'); say(rejoined ? 'Back. Listening…' : 'Listening…');
+        diagnose({ kind: 'client', state: rejoined ? 'rejoined' : 'live', visibility: typeof document !== 'undefined' ? document.visibilityState : '' });
         if (rejoined) { rejoined = false; try { controller.speak(BACK_LINE); } catch (_) { /* the call goes on */ } }
       }
       if (state === 'ended' && active) dropped();          // ended without End: the line dropped
@@ -85,7 +109,8 @@ export async function startMcWalk({ api, headers, current, say, setPhase, saved,
   hooks.onFunctionCall = (call) => {
     let query = '';
     try { query = JSON.parse(call?.arguments || '{}').query || ''; } catch (_) { query = ''; }
-    return post('tool', { name: call?.name, query }).then((body) => {
+    toolsOut += 1;
+    return post('tool', { name: call?.name, query }).finally(() => { toolsOut -= 1; }).then((body) => {
       const shown = typeof body?.text === 'string' ? body.text.slice(0, 1500) : '';
       if (shown) { try { paint?.('mc', stripSpokenLabel(shown)); } catch (_) { /* the call carries on */ } }
       return JSON.stringify(body || {});

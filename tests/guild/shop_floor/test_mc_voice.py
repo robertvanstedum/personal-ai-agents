@@ -326,3 +326,32 @@ def test_a_talking_call_settles_at_end_to_the_minutes_it_ran_for_its_owner_only(
     assert budget.default_budget().status()["reserved_usd"] == pytest.approx(0.10)
     again = client.post(f"{API}/mc/voice/walk/end", json={"session": session, "turns": []}, headers=write_headers(token)).get_json()
     assert again["settled"] is False                                # once
+
+
+def test_the_walk_logs_the_phones_line_microphone_and_audio_changes(turned, provider, monkeypatch, capsys):
+    """#799: the walk's diagnostics (state, never content) are one server log line each, with the browser's name; a guarded
+    write like the walk's other posts, off when voice is off, and anything that is not a diagnostic is refused."""
+    client = turned.owner()
+    token = turned.csrf(client)
+    url = f"{API}/mc/voice/walk/client"
+    body = {"kind": "lost", "why": "microphone", "session": "abc-123", "at": 5, "ua": "Mozilla/5.0 (iPhone)", "text": "said"}
+    assert client.post(url, json=body, headers=write_headers(token)).status_code != 200          # voice off
+    _on(monkeypatch)
+    assert client.post(url, json=body).status_code in (400, 403)                                # no CSRF token
+    capsys.readouterr()
+    ok = client.post(url, json=body, headers=write_headers(token))
+    assert ok.status_code == 200 and ok.get_json() == {"ok": True}
+    assert [m for m in capsys.readouterr().out.splitlines() if "voice client" in m] == [
+        '[realtime_voice] mc walk voice client session=abc-123 kind=lost why=microphone at_ms=5 ua="Mozilla/5.0 (iPhone)"']
+    assert client.post(url, json={"kind": "words"}, headers=write_headers(token)).status_code == 422
+
+
+def test_capabilities_carry_the_quiet_check_times(turned, provider, monkeypatch):
+    """#799: the walk's quiet check takes the server's times (MINIMOI_VOICE_QUIET_*); 0 turns it off."""
+    _on(monkeypatch)
+    client = turned.owner()
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] == {"ask_seconds": 120, "end_seconds": 120}
+    monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "90")
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"]["ask_seconds"] == 90
+    monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "0")
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] is None

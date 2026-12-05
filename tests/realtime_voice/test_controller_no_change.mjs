@@ -27,9 +27,139 @@ import assert from 'node:assert/strict';
 const PATH = new URL('../../core/realtime_voice/static/realtime-voice-controller.js', import.meta.url);
 const BEFORE = '682906489b0b3f9f02cd3df951da6fbaaef74c2aa49927d5905827ea3b8c7f05';     // 93bf00c6, as German loads it today
 const CONTROLLER = [
+  // #799: the optional quiet check (the owner's design: after a long quiet the voice asks whether he is there, then
+  // the call ends).
+  [`// #799: the quiet check's settings, from a host's quietCheck option (or none). Bounded, so a bad value cannot ask every
+// second or never end: the question at 20 s to 10 minutes of quiet (default 2 minutes), the end 10 s to 5 minutes after
+// it (default 2 minutes; the owner, 5 Dec 2026: "2x two minutes quiet ... it should be able to end the call").
+// Nothing may hold the check off for good: a busy state (a lookup, a reply, his turn) counts as quiet once it has lasted
+// QUIET_BUSY_MAX_MS, so a state that never clears cannot keep a call open; noise that never becomes words does not count
+// as him speaking. QUIET_NOTES_MAX diagnostics a call say why a quiet stretch was held.
+const QUIET_BUSY_MAX_MS = 120000;
+const QUIET_NOTE_MS = 60000;
+const QUIET_NOTES_MAX = 20;
+const WORDS = /[\\p{L}\\p{N}]/u;
+const QUIET_ASK = "The person you are talking with has been quiet for a while. In one short sentence, in your own voice, " +
+  "ask whether they are still there. Say nothing else.";
+function quietCheckOf(option) {
+  if (!option || typeof option !== "object") return null;
+  const within = (value, low, high, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.min(high, Math.max(low, n)) : fallback;
+  };
+  return {
+    askAfterMs: within(option.askAfterMs, 20000, 600000, 120000),
+    endAfterMs: within(option.endAfterMs, 10000, 300000, 120000),
+    ask: typeof option.ask === "string" && option.ask.trim() ? option.ask : QUIET_ASK,
+  };
+}
+
+`,
+   ``],
+  [`    this._quietFollow(state);
+`,
+   ``],
+  [`  // #799: the quiet check (see the constructor). It runs while the call is active, once a second; a page that is suspended
+  // (a locked phone) runs it again on waking, and the time asleep counts as quiet.
+  _quietFollow(state) {
+    if (state === "active" && this._quietCheck && !this._quietTimer) {
+      this._quietAt = Date.now(); this._quietAsked = false;
+      this._quietHeldSince = null; this._quietNoise = 0; this._quietNotes = 0; this._quietNoteAt = 0; this._quietNoteWhy = "";
+      this._quietTimer = setInterval(() => this._quietTick(), 1000);
+    } else if (state !== "active" && this._quietTimer) {
+      clearInterval(this._quietTimer); this._quietTimer = null;
+    }
+  }
+
+  // His words start the clock again and take back the question; the voice's own speech only starts the clock again.
+  _quietHeard(his) {
+    this._quietAt = Date.now();
+    if (his) this._quietAsked = false;
+  }
+
+  _quietTick() {
+    if (this._state !== "active" || !this._quietCheck) return;
+    const now = Date.now(), q = this._quietCheck;
+    let host = false;
+    try { host = this._quietBusy?.() || false; } catch (_) { host = false; }
+    // A lookup, a reply or a queued line is the voice at work: it starts the clock again. His turn (the provider heard a
+    // start of speech) only waits for it to end, so the voice never asks over him; it never starts the clock again,
+    // because background noise starts "turns" too. Only his words do (_quietHeard). Either one lasting past
+    // QUIET_BUSY_MAX_MS no longer holds anything.
+    const work = host ? \`busy:\${typeof host === "string" ? host : "host"}\`
+      : this._inflight ? "busy:response" : this._queue.length ? "busy:queue" : "";
+    const why = work || (this._utterance === "speaking" ? "his_turn" : "");
+    if (why) {
+      if (this._quietHeldSince == null) this._quietHeldSince = now;
+      if (now - this._quietHeldSince < QUIET_BUSY_MAX_MS) {
+        if (work) this._quietAt = now;
+        this._quietNote("quiet_held", why, now);
+        return;
+      }
+      this._quietNote("quiet_held", \`\${why}:overdue\`, now);     // held too long: from here on it counts as quiet
+    } else {
+      this._quietHeldSince = null;
+    }
+    if (this._quietNoise && now - this._quietNoteAt >= QUIET_NOTE_MS) {
+      this._quietNote("quiet_noise", \`starts:\${this._quietNoise}\`, now); this._quietNoise = 0;
+    }
+    if (!this._quietAsked) {
+      if (now - this._quietAt < q.askAfterMs) return;
+      this._quietAsked = true; this._quietAt = now;
+      try { this._onQuiet?.("asked"); } catch (_) { /* the call goes on */ }
+      this.speak(q.ask);
+      return;
+    }
+    if (now - this._quietAt < q.endAfterMs) return;
+    clearInterval(this._quietTimer); this._quietTimer = null;
+    try { this._onQuiet?.("ending"); } catch (_) { /* the call still ends */ }
+    if (!["ending", "ended"].includes(this._state)) this.endSession("quiet");
+  }
+
+  // One diagnostic line for the server's log: why a quiet stretch is held (a new reason, or once a minute), or how many
+  // starts of speech never became words. At most QUIET_NOTES_MAX a call; the host's sink never breaks the call.
+  _quietNote(state, why, now) {
+    if (this._quietNotes >= QUIET_NOTES_MAX) return;
+    if (state === "quiet_held" && why === this._quietNoteWhy && now - this._quietNoteAt < QUIET_NOTE_MS) return;
+    this._quietNotes += 1; this._quietNoteAt = now; this._quietNoteWhy = why;
+    try { this._onDiagnostic?.({ kind: "client", state, why }); } catch (_) { /* the call goes on */ }
+  }
+
+`,
+   ``],
+  // #799: the optional onDiagnostic hook, which hears the adapter's line, microphone and audio diagnostics.
+  [`    onDiagnostic = null,
+    quietCheck = null, onQuiet = null, quietBusy = null,
+`,
+   ``],
+  [`    // Optional (#799): onDiagnostic({kind, state, ...}) hears the adapter's line, microphone and audio changes (state, never
+    // content), for a host page that sends them to its server's log. A host that passes none hears nothing.
+    this._onDiagnostic = typeof onDiagnostic === "function" ? onDiagnostic : null;
+    // Optional (#799, the owner's design, 5 Dec 2026): "if I don't speak for a long time it asks me if I'm there. waits
+    // some more, then stops". quietCheck {askAfterMs, endAfterMs, ask}: after askAfterMs with nobody speaking (and nothing
+    // in flight, and quietBusy() false: a lookup still running is not quiet), the voice asks once, with the ask line,
+    // whether he is still there; any word of his starts the clock again. No word within endAfterMs after that: onQuiet
+    // ("ending"), then the call ends with the reason "quiet". onQuiet("asked") when it asks. A host that passes none has
+    // no quiet check: German and Portuguese are unchanged.
+    this._quietCheck = quietCheckOf(quietCheck);
+    this._onQuiet = typeof onQuiet === "function" ? onQuiet : null;
+    this._quietBusy = typeof quietBusy === "function" ? quietBusy : null;
+    this._quietTimer = null;
+`,
+   ``],
+  [`    on("diagnostic", (d) => { try { this._onDiagnostic?.(d); } catch (_) { /* a host's sink never breaks the call */ } });
+    // #799: his WORDS start the quiet clock again; a detected start of speech alone (noise that never becomes words)
+    // does not (it holds the clock only while his turn lasts, see _quietTick), and is counted for the diagnostics.
+    on("speech_started", () => { this._quietNoise = (this._quietNoise || 0) + 1; });
+    on("input_transcript", (e) => { if (WORDS.test(String(e?.text || ""))) { this._quietNoise = 0; this._quietHeard(true); } });
+    on("assistant_started", () => this._quietHeard(false));
+    on("assistant_stopped", () => this._quietHeard(false));
+    on("output_transcript", () => this._quietHeard(false));
+`,
+   ``],
   // 4 Dec 2026 walk tests (additive, every session including German and Portuguese): the screen stays on while a call is
   // live, and OpenAI's adapter under a new key for its lost-connection report.
-  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
+  [`import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261205-stall1";
 `,
    `import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261107-context1";
 `],
@@ -1058,6 +1188,182 @@ const CONNECTION_GRACE_MS = 6000;
 
 `,
      ``],
+    // #799 (the owner's screen-sleep test, 5 Dec 2026): the line, microphone and audio watches, and their diagnostics.
+    [`// #799, the owner's screen-sleep test (5 Dec 2026): the call stayed "connected" for 11 minutes while nothing was heard either
+// way, and the page went on as if it were live. Three watches run while the call is open, sampled every HEALTH_EVERY_MS:
+// - the line: nothing in on the connection for STALL_MS (no bytes, and no answer to the connection's own consent checks),
+//   or no audio packets out. Silence is not a stall: a quiet owner's microphone still sends audio, and the far end still
+//   sends its reports and answers its checks, so any length of nobody talking goes on (the controller's quiet check, not
+//   this, decides when a long quiet ends a call);
+// - the microphone: muted or ended by the phone (a locked screen, a phone call, Siri). It is asked for again when the page
+//   is shown; still not back after MIC_LOST_MS (a minute, the owner's rule) the line is reported lost;
+// - the call's audio: paused by the phone, played again when the page is shown.
+// A lost line is reported like connection_lost, so the walk reconnects and the direct page ends visibly. Each change is
+// also a "diagnostic" event (state, never content), which a host page may send to its server's log.
+const HEALTH_EVERY_MS = 2000;
+const STALL_MS = 15000;
+const MIC_LOST_MS = 60000;
+const MIC_RETRY_MS = 10000;
+
+`,
+     ``],
+    [`    this._pc.addEventListener?.("connectionstatechange", () => this._health());
+    this._pc.addEventListener?.("iceconnectionstatechange", () => this._diag("ice", { state: this._pc?.iceConnectionState }));
+`,
+     ``],
+    [`      this._watchAudio();
+`,
+     ``],
+    [`  // #799: the three watches (see HEALTH_EVERY_MS). They start when the connection first reads "connected" and stop by
+  // themselves once the transport is closed or reported lost; nothing here closes anything except through _connectionLost.
+  _diag(kind, detail = {}) {
+    if (this._lost || this._pc?.connectionState === "closed") return;
+    try { this._emit("diagnostic", { kind, ...detail, at: Date.now() }); } catch (_) { /* a host's sink never breaks the call */ }
+  }
+
+  _health() {
+    const pc = this._pc;
+    if (!pc) return;
+    this._diag("connection", { state: pc.connectionState });
+    if (pc.connectionState !== "connected" || this._healthTimer || typeof pc.getStats !== "function") return;
+    const now = Date.now();
+    this._line = { inBytes: -1, outPackets: -1, inAt: now, outAt: now, sampledAt: now, stalled: null };
+    this._onVisible = () => {
+      this._diag("visibility", { state: document.visibilityState });
+      if (document.visibilityState === "visible") { this._recoverMic(); this._resumeAudio(); }
+    };
+    document.addEventListener?.("visibilitychange", this._onVisible);
+    this._healthTimer = setInterval(() => this._sample(pc), HEALTH_EVERY_MS);
+  }
+
+  _stopHealth() {
+    clearInterval(this._healthTimer);
+    this._healthTimer = null;
+    if (this._onVisible) document.removeEventListener?.("visibilitychange", this._onVisible);
+    this._onVisible = null;
+  }
+
+  async _sample(pc) {
+    if (this._pc !== pc || this._lost || pc.connectionState === "closed") { this._stopHealth(); return; }
+    let inBytes = 0, outPackets = 0, transport = false;
+    try {
+      const report = await pc.getStats();
+      report.forEach((r) => {
+        if (r.type === "transport") { transport = true; inBytes += Number(r.bytesReceived) || 0; }
+        if (r.type === "outbound-rtp" && (r.kind || r.mediaType) === "audio") outPackets += Number(r.packetsSent) || 0;
+      });
+      // The pair in use: its bytes where the browser gives no transport entry, and always its consent checks (the far
+      // end answers every few seconds while the line is up, talking or not), so a quiet line never reads as dead.
+      report.forEach((r) => {
+        if (r.type !== "candidate-pair" || !(r.nominated || r.selected) || r.state !== "succeeded") return;
+        if (!transport) inBytes += Number(r.bytesReceived) || 0;
+        inBytes += (Number(r.responsesReceived) || 0) + (Number(r.requestsReceived) || 0);
+      });
+    } catch (_) { return; }
+    if (this._pc !== pc || this._lost) return;
+    const now = Date.now(), line = this._line;
+    // A gap well past the sampling interval means the page was suspended (a locked phone): the counters are read afresh,
+    // and the stall clock starts again from now rather than from before the gap.
+    if (now - line.sampledAt > 3 * HEALTH_EVERY_MS) { line.inAt = now; line.outAt = now; }
+    line.sampledAt = now;
+    if (inBytes !== line.inBytes) { line.inBytes = inBytes; line.inAt = now; }
+    if (outPackets !== line.outPackets) { line.outPackets = outPackets; line.outAt = now; }
+    // While the phone holds the microphone, no audio goes out and that is the microphone's watch (a minute), not a stall.
+    if (this._micDownSince) line.outAt = now;
+    const stalled = now - line.inAt >= STALL_MS ? "in" : now - line.outAt >= STALL_MS ? "out" : null;
+    if (stalled !== line.stalled) { line.stalled = stalled; if (stalled) this._diag("stall", { direction: stalled }); }
+    if (stalled) { this._lose(\`stall_\${stalled}\`); return; }
+    const mic = this._micDownSince;
+    if (mic && now - mic >= MIC_LOST_MS) { this._lose("microphone"); return; }
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      if (mic) this._recoverMic();
+      if (this._remoteAudioEl?.paused && this._audioPausedByPhone) this._resumeAudio();
+    }
+  }
+
+  _lose(why) {
+    this._diag("lost", { why });
+    this._stopHealth();
+    this._connectionLost();
+  }
+
+  _watchMic() {
+    for (const track of this._micStream?.getAudioTracks() || []) {
+      if (track._watched799) continue;
+      track._watched799 = true;
+      const changed = (what) => {
+        if (track !== this._micStream?.getAudioTracks()[0]) return;   // a replaced track's last word is not news
+        this._diag("mic", { state: what });
+        const down = track.muted || track.readyState === "ended";
+        if (down && !this._micDownSince) this._micDownSince = Date.now();
+        if (!down) this._micDownSince = null;
+        if (down && typeof document !== "undefined" && document.visibilityState === "visible") this._recoverMic();
+      };
+      track.addEventListener?.("mute", () => changed("muted"));
+      track.addEventListener?.("unmute", () => changed("unmuted"));
+      track.addEventListener?.("ended", () => changed("ended"));
+    }
+  }
+
+  // The phone took the microphone (WebKit mutes or ends a capture it interrupts, and may not give it back): ask for it
+  // again and put the new track on the same sender, at most once every MIC_RETRY_MS. Mute (the page's) carries over.
+  async _recoverMic() {
+    const old = this._micStream?.getAudioTracks()[0];
+    if (!old || !(old.muted || old.readyState === "ended") || this._lost || !this._pc) return;
+    const now = Date.now();
+    if (this._micTriedAt && now - this._micTriedAt < MIC_RETRY_MS) return;
+    this._micTriedAt = now;
+    const sender = this._pc.getSenders?.().find((s) => s.track === old || s.track?.kind === "audio");
+    let stream = null;
+    try {
+      if (!sender || typeof sender.replaceTrack !== "function") throw new Error("no sender");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const track = stream.getAudioTracks()[0];
+      if (this._lost || !this._pc) { for (const t of stream.getTracks()) t.stop(); return; }
+      track.enabled = !this._muted;
+      await sender.replaceTrack(track);
+      this._micStream = stream;
+      try { old.stop(); } catch (_) { /* already ended */ }
+      this._micDownSince = (track.muted || track.readyState === "ended") ? this._micDownSince : null;
+      this._watchMic();
+      this._diag("mic", { state: "recovered" });
+    } catch (err) {
+      if (stream) for (const t of stream.getTracks()) t.stop();
+      this._diag("mic", { state: "recover_failed", error: String(err?.name || err).slice(0, 60) });
+    }
+  }
+
+  _watchAudio() {
+    const el = this._remoteAudioEl;
+    if (!el || el._watched799) return;
+    el._watched799 = true;
+    el.addEventListener?.("pause", () => {
+      if (this._lost || this._pc?.connectionState === "closed") return;
+      this._audioPausedByPhone = true;
+      this._diag("audio", { state: "paused" });
+    });
+    el.addEventListener?.("playing", () => {
+      if (!this._audioPausedByPhone) return;
+      this._audioPausedByPhone = false;
+      this._diag("audio", { state: "playing" });
+    });
+  }
+
+  _resumeAudio() {
+    const el = this._remoteAudioEl;
+    if (!el || !el.paused || !this._audioPausedByPhone || this._lost) return;
+    try {
+      Promise.resolve(el.play?.()).catch((err) => this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }));
+    } catch (err) { this._diag("audio", { state: "resume_failed", error: String(err?.name || err).slice(0, 60) }); }
+  }
+
+`,
+     ``],
+    [`    }
+    this._watchMic();
+`,
+     `    }
+`],
   [`      case "conversation.item.input_audio_transcription.completed":
         this._emit("input_transcript", {
           item_id: event.item_id, text: event.transcript, is_delta: false, completed: true,
