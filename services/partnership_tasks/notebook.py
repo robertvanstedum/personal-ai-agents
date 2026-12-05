@@ -178,8 +178,9 @@ class Notebook:
         with p._lock():
             if p.verify_private() is not True:
                 raise PS.Refused('notebook_init_unverifiable')
-            _, reserved = p._catalog(p._tree(p._refresh()))
-        if refs - reserved:
+            # Canonically registered only (a folder with its initiative.json), not a reserved INIT-shaped path.
+            registered, _ = p._catalog(p._tree(p._refresh()))
+        if refs - set(registered):
             raise PS.Refused('notebook_init_not_registered')
 
     def _existing(self, full):
@@ -191,6 +192,17 @@ class Notebook:
                 return None
             from services.partnership_tasks.team_repositories import Catalogue
             return Catalogue._blob(repo, entry)
+
+    def _replay(self, opid, validate):
+        """An already committed save replays its own receipt, whatever the notebook holds now."""
+        from services.partnership_tasks.team_repositories import Catalogue
+        repo = self.repo
+        with repo._lock():
+            validate()
+            found = repo._receipt(self._open(), opid)   # _open checks the private destination first
+            if found:
+                Catalogue._verify_receipt(repo, found)
+            return found
 
     # ---- the one write -----------------------------------------------------------------
     def save(self, args, *, opid, seat, source, validate):
@@ -209,6 +221,11 @@ class Notebook:
         if revision != 'new' and not (isinstance(revision, str) and PS.SHA.fullmatch(revision)):
             raise PS.Refused('repository_revision_invalid')
         validate()
+        # Reconcile first: a save that committed (its reply lost) must not be refused later by state
+        # that has since changed, such as the owner deleting or editing the file.
+        replay = self._replay(opid, validate)
+        if replay:
+            return replay
         old = self._existing(full)
         if old is None:
             new_path_ok(rel)                 # the rule binds files the partners create, not the owner's own
