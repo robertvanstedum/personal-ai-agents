@@ -33,6 +33,7 @@ def atomic(installed, tmp_path):
     head = commit(tree, message='base')
     for obj in (*objects.values(), head):
         git(remote, 'hash-object', '-w', '-t', obj.kind, '--stdin', data=obj.data)
+    git(remote, 'update-ref', 'refs/heads/main', head.oid)  # base connected, like GitHub's main
     root = tmp_path.resolve() / 'delta'
     for n in ('', 'stores', 'snapshots', 'snapshots/capture'):
         (root / n).mkdir(mode=0o700)

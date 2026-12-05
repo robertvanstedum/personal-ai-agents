@@ -113,12 +113,15 @@ def test_atomic_push_sends_only_new_objects_and_readback_matches(rig):
     sent = sent_objects(remote, lambda: target.send(pub, raw, deadline()))
     branch, marker = refs(remote, pub.operation_id)
     assert branch.strip().decode() == pub.result_revision
-    # result commit + new trees/blobs + the marker; no history, no base object resent
-    assert sent == {o.oid for o in new} | {pub.result_revision, marker.strip().decode()}
-    doc = git(remote, 'cat-file', 'blob', marker.strip().decode())
+    # result commit + new trees/blobs + marker commit (+ empty tree); no history, no base object resent
+    EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+    assert sent == {o.oid for o in new} | {pub.result_revision, marker.strip().decode(), EMPTY}
+    marker_commit = git(remote, 'cat-file', 'commit', marker.strip().decode())
+    header, doc = marker_commit.split(b'\n\n', 1)
+    assert header.split(b'\n')[:2] == [b'tree ' + EMPTY.encode(), b'parent ' + pub.result_revision.encode()]
     assert doc == encoded(dict(schema='minimoi.git-effect/1', repository_id='repo', operation_id=pub.operation_id,
                                request_sha256=pub.request.arguments_sha256, result_commit=pub.result_revision,
-                               branch='refs/heads/publisher/' + pub.operation_id))
+                               branch='refs/heads/publisher/' + pub.operation_id)) + b'\n'
     git(remote, 'fsck', '--strict', '--no-reflogs')
     seen = target.readback(pub)
     assert seen.state == 'matched' and seen.request_sha256 == pub.request.arguments_sha256 and seen.evidence_ref
@@ -252,7 +255,7 @@ def test_remote_that_moved_past_the_base_still_gets_only_new_objects(rig):
     pub, raw, new = rig['publication']()
     sent = sent_objects(remote, lambda: rig['target']().send(pub, raw, deadline()))
     marker = refs(remote, pub.operation_id)[1].strip().decode()
-    assert sent == {o.oid for o in new} | {pub.result_revision, marker}
+    assert sent == {o.oid for o in new} | {pub.result_revision, marker, '4b825dc642cb6eb9a060e54bf8d69288fbee4904'}
 
 
 def test_local_remote_hooks_never_run(rig, tmp_path):
@@ -314,3 +317,16 @@ def test_credential_file_must_be_single_link_regular_file(rig, tmp_path):
     os.symlink(real, link)
     with pytest.raises(OSError):
         credential.header()
+
+
+def test_remote_without_the_base_connected_rejects_both_refs_never_one(rig):
+    """Git rejects a shallow update per ref outside --atomic; the marker commit
+    depends on the result, so neither ref can land alone."""
+    remote = rig['remote']
+    git(remote, 'update-ref', '-d', 'refs/heads/main')  # base object present but unreferenced
+    pub, raw, _ = rig['publication']()
+    target = rig['target']()
+    with pytest.raises(ActionContractError, match='git_command_failed'):
+        target.send(pub, raw, deadline())
+    assert refs(remote, pub.operation_id) == (None, None)
+    assert target.readback(pub).state == 'unknown'

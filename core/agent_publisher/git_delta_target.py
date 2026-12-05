@@ -2,7 +2,7 @@
 
 Sender object store = an installer-made READONLY base object store (the
 verified current-tree closure of one admitted base commit) plus a private
-per-send overlay holding only the artifact's new objects and the marker blob.
+per-send overlay holding only the artifact's new objects and the marker commit.
 The overlay borrows the base through objects/info/alternates and records the
 base commit as a shallow boundary: no history is read, copied or trusted.
 Push negotiation lets a remote that already holds the base receive only the
@@ -13,7 +13,13 @@ repository (offline qualification) or one exact https URL. Credentials, when
 needed, are read at use from a root-only file and given only to the git child
 as an HTTP header; never argv, logs, receipts or errors. One send, no retry.
 The reply is not proof: readback compares BOTH remote refs with the exact
-result commit ID and the exact marker blob ID; anything else is unknown.
+result commit ID and the exact marker commit ID; anything else is unknown.
+
+The marker is a commit whose only parent is the result commit (empty tree,
+fixed identity and time, the effect document as message). A remote that
+cannot connect the result to its history rejects a shallow update per ref,
+outside --atomic: a marker that did not depend on the result could land
+alone. As a child of the result, both refs share that fate.
 """
 from datetime import datetime, timezone
 import base64
@@ -40,6 +46,7 @@ from .git_delta_artifact import GitDeltaArtifact
 
 HTTPS = re.compile(r'https://github\.com/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.git')
 ODB_MANIFEST = 'base-odb.json'
+EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 
 def _loose(objects_dir, kind, data):
@@ -235,6 +242,13 @@ class GitDeltaPushTarget:
                               result_commit=checked.result_commit_oid, branch=document['branch']))
         return base, checked, document, marker
 
+    @staticmethod
+    def _marker_commit(result, marker):
+        when = '0 +0000'
+        who = 'minimoi publisher <publisher@minimoi.invalid>'
+        return (f'tree {EMPTY_TREE}\nparent {result}\nauthor {who} {when}\ncommitter {who} {when}\n\n'.encode()
+                + marker + b'\n')
+
     def _store(self, base):
         store = self.base_stores / base.reference.snapshot_sha256
         st = store.lstat()
@@ -270,7 +284,8 @@ class GitDeltaPushTarget:
             (path / 'shallow').write_text(base.reference.base_commit + '\n')
             for oid, obj in checked.new_objects.items():
                 require(_loose(path / 'objects', obj.kind, obj.data) == oid, 'git_overlay_object')
-            marker_id = _loose(path / 'objects', 'blob', marker)
+            require(_loose(path / 'objects', 'tree', b'') == EMPTY_TREE, 'git_overlay_object')
+            marker_id = _loose(path / 'objects', 'commit', self._marker_commit(checked.result_commit_oid, marker))
             # Connectivity of the exact result over overlay + readonly base.
             listed = self._run(path, 'rev-list', '--objects', '--no-object-names', checked.result_commit_oid,
                                '--not', base.reference.base_commit, end=end).split()
@@ -293,12 +308,13 @@ class GitDeltaPushTarget:
             branch, mark = self._remote_refs(document, time.monotonic() + 60)
         except Exception:
             return Readback('unknown')
-        if (branch, mark) != (checked.result_commit_oid, object_id('blob', marker)):
+        expected = object_id('commit', self._marker_commit(checked.result_commit_oid, marker))
+        if (branch, mark) != (checked.result_commit_oid, expected):
             return Readback('unknown')
         observation = encoded({'scope': pub.scope, 'request': pub.request.arguments_sha256, 'target': pub.target,
                                'remote_kind': 'local' if self.local else 'https', 'branch': document['branch'],
                                'marker': document['marker'], 'result_commit': checked.result_commit_oid,
-                               'marker_blob': mark, 'artifact_sha256': pub.artifact_sha256})
+                               'marker_commit': mark, 'artifact_sha256': pub.artifact_sha256})
         evidence = str(uuid4())
         self.kept.bind(pub.scope[:2], 'readback', evidence, observation)
         return Readback('matched', pub.request.arguments_sha256, evidence)
