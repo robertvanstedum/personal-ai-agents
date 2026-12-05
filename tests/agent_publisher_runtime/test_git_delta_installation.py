@@ -223,6 +223,7 @@ def test_container_check_runner_composes_from_approved_config(setup):
     assert checks.commands == {'unit': ('/usr/bin/true',)}
     for bad in (dict(image='minimoi/tools:latest'), dict(timeout_s=901), dict(engine_version='2'),
                 dict(workspace_root=str(setup.root / 'missing')), dict(limits=dict(LIMIT_FIELDS, max_new_objects=10 ** 9)),
-                dict(extra=True)):
+                dict(extra=True), dict(workspace_root=str(setup.root / 'snapshots')),
+                dict(workspace_root=str(setup.root / 'disposable'))):
         with pytest.raises(InstallationUnavailable):
             reload(setup, dict(doc, check_runner=dict(runner, **bad)))

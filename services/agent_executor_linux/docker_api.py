@@ -1,4 +1,7 @@
-"""Bounded, one-shot local Engine transport; no retry, shell, pull or deletion.
+"""Bounded, one-shot local Engine transport; no retry, shell or pull.
+
+The only deletion is of publisher check containers, by their minimoi-check-
+name (executor containers can never be deleted through this module).
 
 Only trusted operator code may call this module. A timeout after a write means
 delivery is UNKNOWN: the daemon may still apply it. The operator must reconcile
@@ -100,8 +103,8 @@ _NAME = (r'(?:minimoi-exec-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-(?:cli|to
 _ENDPOINTS = {
     'GET': re.compile(rf'(?:/containers/(?:{_ID}|{_NAME})/json|/images/sha256:{_ID}/json|/networks/{_ID}|/containers/{_ID}/logs\?stdout=1&stderr=1&timestamps=0&follow=0)'),
     'POST': re.compile(rf'(?:/containers/create\?name={_NAME}|/containers/{_ID}/(?:start|kill\?signal=SIGKILL))'),
-    # Publisher check containers only: removed by exact ID after their log is read.
-    'DELETE': re.compile(rf'/containers/{_ID}\?force=1'),
+    # Publisher check containers only, by their own name (never an executor container).
+    'DELETE': re.compile(r'/containers/minimoi-check-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\?force=1&v=1'),
 }
 
 

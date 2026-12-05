@@ -36,6 +36,14 @@ from core.agent_publisher.retained import encoded
 CHECK_UID = 65532
 LOG_LIMIT = 1024 * 1024
 POLL_S = .2
+GRACE_S = 15
+# json-file keeps two 64 MiB files: rotation only past ~10 MiB of raw output,
+# and docker logs then returns both files, which exceeds the 4 MiB response
+# cap. So output is either complete (<1 MiB), output_limit (1-4 MiB) or
+# unreadable (log_unavailable); a cut tail can never pass.
+LOG_CONFIG = {'Type': 'json-file', 'Config': {'max-size': '64m', 'max-file': '2'}}
+IMAGE_ENV = frozenset({'PATH', 'HOME', 'LANG', 'LC_ALL', 'PYTHONPATH', 'PYTHONSAFEPATH', 'PYTHONDONTWRITEBYTECODE',
+                       'PYTHON_VERSION', 'PYTHON_SHA256', 'GPG_KEY'})
 
 
 def result_tree(raw, *, base_snapshots, repository_id, limits, pub):
@@ -65,45 +73,68 @@ def result_tree(raw, *, base_snapshots, repository_id, limits, pub):
     return entries, read
 
 
-def materialize(entries, read, root, *, owner=(CHECK_UID, CHECK_UID)):
-    """Write the tree under root (an empty directory) without following links."""
-    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    require(not os.listdir(root_fd) or os.listdir(root_fd) == ['lost+found'], 'check_workspace_not_empty')
-    dirs = {'': root_fd}
-    try:
-        def parent_fd(path):
-            return dirs[path.rpartition('/')[0]]
+def _open_dir(root_fd, rel):
+    """Open a directory below root_fd component by component, never following links."""
+    fd = os.dup(root_fd)
+    for part in [p for p in rel.split('/') if p]:
+        try:
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        finally:
+            os.close(fd)
+        fd = nxt
+    return fd
 
-        # Paths sort parent-first; directories before their contents.
-        for path in sorted(entries, key=lambda p: p.encode()):
-            mode, oid = entries[path]
-            name = path.rpartition('/')[2]
-            if mode == '40000':
-                os.mkdir(name, 0o755, dir_fd=parent_fd(path))
-                dirs[path] = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd(path))
-        links = []
-        for path in sorted(entries, key=lambda p: p.encode()):
-            mode, oid = entries[path]
-            name = path.rpartition('/')[2]
-            if mode in ('100644', '100755'):
-                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                             0o755 if mode == '100755' else 0o644, dir_fd=parent_fd(path))
-                with os.fdopen(fd, 'wb') as out:
-                    out.write(read(oid, 'blob'))
-                    os.fchmod(out.fileno(), 0o755 if mode == '100755' else 0o644)
-                    os.fchown(out.fileno(), *owner)
-            elif mode == '120000':
-                links.append((path, name, read(oid, 'blob').decode('utf-8')))
+
+def materialize(entries, read, root, *, owner=(CHECK_UID, CHECK_UID)):
+    """Write the tree under root (an empty filesystem) without following links.
+
+    Depth-first in tree order, holding only the open ancestors' directory
+    handles (bounded by the tree depth, not its size).
+    """
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.listdir(root_fd) == ['lost+found']:
+            os.rmdir('lost+found', dir_fd=root_fd)  # mkfs leftover: root-only, not part of the tree
+        require(os.listdir(root_fd) == [], 'check_workspace_not_empty')
+        stack, links = [('', os.dup(root_fd))], []
+        try:
+            for path in sorted(entries, key=lambda p: tuple(p.encode().split(b'/'))):
+                mode, oid = entries[path]
+                parent, _, name = path.rpartition('/')
+                while stack[-1][0] != parent:
+                    os.close(stack.pop()[1])
+                pfd = stack[-1][1]
+                if mode == '40000':
+                    os.mkdir(name, 0o755, dir_fd=pfd)
+                    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)
+                    os.fchmod(fd, 0o755)
+                    os.fchown(fd, *owner)
+                    stack.append((path, fd))
+                elif mode in ('100644', '100755'):
+                    perm = 0o755 if mode == '100755' else 0o644
+                    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, perm, dir_fd=pfd)
+                    with os.fdopen(fd, 'wb') as out:
+                        out.write(read(oid, 'blob'))
+                        os.fchmod(out.fileno(), perm)
+                        os.fchown(out.fileno(), *owner)
+                elif mode == '120000':
+                    links.append((parent, name, read(oid, 'blob').decode('utf-8')))
+        finally:
+            for _, fd in stack:
+                os.close(fd)
         # Symlinks last: nothing is ever written through one (walk_tree has
         # already proved every target stays inside the tree).
-        for path, name, target in links:
-            os.symlink(target, name, dir_fd=parent_fd(path))
-            os.chown(name, *owner, dir_fd=parent_fd(path), follow_symlinks=False)
-        for path, fd in dirs.items():
-            os.fchown(fd, *owner)
+        for parent, name, target in links:
+            fd = _open_dir(root_fd, parent)
+            try:
+                os.symlink(target, name, dir_fd=fd)
+                os.chown(name, *owner, dir_fd=fd, follow_symlinks=False)
+            finally:
+                os.close(fd)
+        os.fchmod(root_fd, 0o755)
+        os.fchown(root_fd, *owner)
     finally:
-        for fd in dirs.values():
-            os.close(fd)
+        os.close(root_fd)
 
 
 def demux(body):
@@ -112,6 +143,7 @@ def demux(body):
     while offset < len(body):
         require(offset + 8 <= len(body) and body[offset] in (1, 2), 'check_log_framing')
         size = struct.unpack('>I', body[offset + 4:offset + 8])[0]
+        require(offset + 8 + size <= len(body), 'check_log_framing')
         out += body[offset + 8:offset + 8 + size]
         offset += 8 + size
     return bytes(out)
@@ -156,8 +188,8 @@ class ContainerChecks:
                 'Mounts': [{'Type': 'bind', 'Source': str(workspace), 'Target': '/workspace', 'ReadOnly': False,
                             'BindOptions': {'Propagation': 'rprivate'}}],
                 'Tmpfs': {'/tmp': 'rw,noexec,nosuid,nodev,size=67108864,mode=1777'},
-                # Bounded host log (single 1 MiB file), read back then removed with the container.
-                'LogConfig': {'Type': 'json-file', 'Config': {'max-size': '1m', 'max-file': '1'}}}
+                'Ulimits': [{'Name': 'core', 'Soft': 0, 'Hard': 0}, {'Name': 'nofile', 'Soft': 4096, 'Hard': 4096}],
+                'LogConfig': LOG_CONFIG}
         if self.cgroup_parent:
             host['CgroupParent'] = self.cgroup_parent
         return {'Image': self.image, 'Hostname': name[:63], 'Domainname': '', 'User': f'{CHECK_UID}:{CHECK_UID}',
@@ -174,51 +206,87 @@ class ContainerChecks:
         require(reply.status == 200, 'check_engine')
         return json.loads(reply.body)
 
+    def _image(self, end):
+        """The pinned image may add no volumes and only expected environment."""
+        reply = self._call('GET', f'/images/{self.image}/json', end)
+        require(reply.status == 200, 'check_image_missing')
+        config = json.loads(reply.body).get('Config') or {}
+        env = [e.split('=', 1)[0] for e in config.get('Env') or []]
+        require(not config.get('Volumes') and set(env) <= IMAGE_ENV, 'check_image_shape')
+        return sorted(config.get('Env') or [])
+
+    def _remove(self, name):
+        """Force-remove by our own name; verify it is gone, within the grace window."""
+        end = time.monotonic() + GRACE_S
+        while True:
+            try:
+                reply = self._call('DELETE', f'/containers/{name}?force=1&v=1', end)
+                if reply.status in (204, 404):
+                    gone = self._call('GET', f'/containers/{name}/json', end)
+                    if gone.status == 404:
+                        return
+            except Exception:
+                pass
+            require(time.monotonic() + POLL_S < end, 'check_container_not_removed')
+            time.sleep(POLL_S)
+
     def _run_container(self, command, workspace, end):
         name = 'minimoi-check-' + str(uuid4())
-        container = None
         try:
             reply = self._call('POST', '/containers/create?name=' + name, end, self._body(command, workspace, name))
             require(reply.status == 201, 'check_engine')
             container = json.loads(reply.body)['Id']
             require(type(container) is str and len(container) == 64, 'check_engine')
             state = self._inspect(container, end)
-            require(state.get('Image') == self.image and state['HostConfig']['NetworkMode'] == 'none'
-                    and state['Config']['User'] == f'{CHECK_UID}:{CHECK_UID}', 'check_engine_drift')
+            host, body = state['HostConfig'], self._body(command, workspace, name)
+            require(state.get('Image') == self.image and state['Config']['User'] == body['User']
+                    and state['Config'].get('Entrypoint') == body['Entrypoint']
+                    and (state['Config'].get('Cmd') or []) == body['Cmd']
+                    and all(host.get(k) == body['HostConfig'][k] for k in (
+                        'NetworkMode', 'ReadonlyRootfs', 'Privileged', 'CapDrop', 'Memory', 'PidsLimit', 'IpcMode'))
+                    and [(m.get('Source'), m.get('Target')) for m in host.get('Mounts') or []]
+                    == [(str(workspace), '/workspace')], 'check_engine_drift')
             reply = self._call('POST', f'/containers/{container}/start', end)
             require(reply.status in (204, 304), 'check_engine')
             status, code = 'timed_out', None
-            while time.monotonic() < end:
+            while time.monotonic() + POLL_S < end:
                 s = self._inspect(container, end)['State']
                 if s.get('Status') == 'exited':
                     code = s.get('ExitCode')
                     require(type(code) is int, 'check_engine')
                     status = 'out_of_memory' if s.get('OOMKilled') else ('passed' if code == 0 else 'failed')
                     break
-                time.sleep(min(POLL_S, max(0, end - time.monotonic())))
-            grace = time.monotonic() + 10  # the bounded cleanup window
+                time.sleep(POLL_S)
+            grace = time.monotonic() + GRACE_S  # bounded cleanup/evidence window
             if status == 'timed_out':
                 self._call('POST', f'/containers/{container}/kill?signal=SIGKILL', grace)
-            reply = self._call('GET', f'/containers/{container}/logs?stdout=1&stderr=1&timestamps=0&follow=0',
-                               grace, maximum=LOG_LIMIT + 1024 * 1024)
-            require(reply.status == 200, 'check_engine')
-            log = demux(reply.body)
+            try:
+                reply = self._call('GET', f'/containers/{container}/logs?stdout=1&stderr=1&timestamps=0&follow=0',
+                                   grace)
+                require(reply.status == 200, 'check_engine')
+                log = demux(reply.body)
+            except Exception:
+                return code, 'log_unavailable', b''
             if len(log) >= LOG_LIMIT:
                 status = 'output_limit'
             return code, status, log[:LOG_LIMIT]
         finally:
-            if container is not None:
-                self._call('DELETE', f'/containers/{container}?force=1', time.monotonic() + 10)
+            # By name: also removes a container whose create reply was lost.
+            self._remove(name)
 
     def _workspace(self):
         ident = str(uuid4())
         return self.root / (ident + '.img'), self.root / ident
+
+    def _mounted(self, point):
+        return self.images.proof(point, deadline=time.monotonic() + 10) is not None if self.mountinfo else None
 
     def run(self, pub, artifact, identity, kept):
         verify_bytes(pub, artifact)
         require(set(self.commands) == set(pub.required_checks), 'check_profile_mismatch')
         entries, read = result_tree(artifact, base_snapshots=self.base_snapshots, repository_id=self.repository_id,
                                     limits=self.limits, pub=pub)
+        image_env = self._image(time.monotonic() + 10)
         checks = []
         for name, command in self.commands.items():
             end = time.monotonic() + self.timeout_s + 30
@@ -230,20 +298,22 @@ class ContainerChecks:
                 self.images.mount(image, point, deadline=end)
                 mounted = True
                 if self.mountinfo:
-                    require(self.images.proof(point, deadline=end) is not None, 'check_workspace_mount')
+                    require(self._mounted(point), 'check_workspace_mount')
                 materialize(entries, read, point, owner=self.owner)
-                os.chown(point, *self.owner)
                 code, status, log = self._run_container(command, point, time.monotonic() + self.timeout_s)
             finally:
-                if mounted:
+                # Trust the kernel, not the flag: a timed-out mount may have happened.
+                if (self._mounted(point) if self.mountinfo and point.exists() else mounted):
                     self.images.unmount(point, deadline=time.monotonic() + 30)
+                    require(not (self.mountinfo and self._mounted(point)), 'check_workspace_still_mounted')
                 if point.exists() and not point.is_symlink():
                     point.rmdir()
                 if image.exists():
                     image.unlink()
-            environment = kept.put(encoded({'runner': 'container', 'image': self.image, 'command': list(command),
-                                            'network': 'none', 'uid': CHECK_UID, 'timeout_s': self.timeout_s,
-                                            'memory_bytes': self.memory_bytes, 'tree': pub.result_revision}))
+            environment = kept.put(encoded({'runner': 'container', 'image': self.image, 'image_env': image_env,
+                                            'command': list(command), 'network': 'none', 'uid': CHECK_UID,
+                                            'timeout_s': self.timeout_s, 'memory_bytes': self.memory_bytes,
+                                            'tree': pub.result_revision}))
             checks.append(Check(name, pub.artifact_sha256, environment, kept.put(log or b'(empty output)'),
                                 command, code, status, identity))
         return tuple(checks)

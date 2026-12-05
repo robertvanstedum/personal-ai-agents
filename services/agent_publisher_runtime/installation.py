@@ -93,6 +93,10 @@ class PublisherInstallation:
         if 'check_runner' in doc:
             # Checks run in a pinned image on base + delta; argv paths are inside the image.
             r=doc['check_runner'];existing_root(r['workspace_root']);existing_root(r['base_snapshots'])
+            w=Path(r['workspace_root'])
+            need(all(not w.is_relative_to(Path(doc[k])) and not Path(doc[k]).is_relative_to(w)
+                     for k in ('identity_root','task_root','retained_root','disposable_root'))
+                 and not Path(r['base_snapshots']).is_relative_to(w) and not w.is_relative_to(Path(r['base_snapshots'])),'check_workspace_root')
             from core.agent_publisher.git_base import GitDeltaLimits
             try:GitDeltaLimits(**r['limits'])
             except Exception:need(False,'check_runner_limits')
