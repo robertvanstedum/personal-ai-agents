@@ -1422,7 +1422,9 @@ export function directVoice(d) {
       onDiagnostic: diagnose,
       // A check still out, the voice answering or speaking, or a summary under way is not quiet.
       quietCheck: quietCheckOf(direct.quiet_check),
-      quietBusy: () => checking || awaiting.size > 0 || responding || speaking || lifecycle !== 'live',
+      // #799: why the quiet check waits, by name, for the server's log (the controller caps how long any of these holds).
+      quietBusy: () => (checking ? 'checking' : awaiting.size > 0 ? 'awaiting' : responding ? 'responding'
+        : speaking ? 'speaking' : lifecycle !== 'live' ? `lifecycle:${lifecycle}` : false),
       onQuiet: (stage) => {
         diagnose({ kind: 'client', state: `quiet_${stage}` });
         if (stage === 'ending' && !finalized) endedWords = [QUIET_END, false];

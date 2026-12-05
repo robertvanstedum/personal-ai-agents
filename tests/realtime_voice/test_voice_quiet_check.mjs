@@ -25,8 +25,8 @@ const { RealtimeVoiceController } = await import('../../core/realtime_voice/stat
 // A controller on a synthetic transport, active, with its quiet check (the settings a host passes).
 function call(quietCheck, extra = {}) {
   const listeners = {};
-  const quiet = [];
-  const c = new RealtimeVoiceController({ quietCheck, onQuiet: (stage) => quiet.push(stage), ...extra });
+  const quiet = [], notes = [];
+  const c = new RealtimeVoiceController({ quietCheck, onQuiet: (stage) => quiet.push(stage), onDiagnostic: (d) => notes.push(d), ...extra });
   const spoken = [], ended = [];
   c._adapter = { on: (name, fn) => { (listeners[name] ||= []).push(fn); } };
   c._wireAdapterEvents();
@@ -34,7 +34,7 @@ function call(quietCheck, extra = {}) {
   c.endSession = (reason) => { ended.push(reason); c._setState('ended'); };
   c._setState('active');
   const emit = (name, e = {}) => { for (const fn of listeners[name] || []) fn(e); };
-  return { c, quiet, spoken, ended, emit };
+  return { c, quiet, spoken, ended, emit, notes };
 }
 // Seconds pass; the quiet check's interval runs once a second.
 function pass(seconds) {
@@ -80,14 +80,14 @@ let n = 0;
   pass(60);
   x.emit('assistant_started'); pass(3); x.emit('assistant_stopped');   // the question is said
   pass(20);
-  x.emit('speech_started'); pass(1); x.emit('speech_stopped');          // "yes, I'm here"
+  x.emit('speech_started'); x.emit('input_transcript', { text: "yes, I'm here" }); pass(1); x.emit('speech_stopped');
   pass(50);
   assert.deepEqual(x.ended, [], 'he answered: the call goes on');
   assert.equal(x.spoken.length, 1);
-  pass(9);
+  pass(8);
   assert.equal(x.spoken.length, 1);
   pass(1);
-  assert.equal(x.spoken.length, 2, 'another long quiet: asked again');
+  assert.equal(x.spoken.length, 2, 'another long quiet, counted from his words: asked again');
   n++;
 }
 
@@ -107,8 +107,8 @@ let n = 0;
 {
   let busy = true;
   const x = call({ askAfterMs: 60000, endAfterMs: 30000 }, { quietBusy: () => busy });
-  pass(300);
-  assert.deepEqual(x.spoken, [], 'five minutes of lookup: no question');
+  pass(100);
+  assert.deepEqual(x.spoken, [], 'a lookup of 100 s: no question');
   busy = false;
   pass(59);
   assert.deepEqual(x.spoken, []);
@@ -135,8 +135,8 @@ let n = 0;
   pass(10);
   assert.deepEqual(x.ended, ['quiet'], 'the end at least 10 s after');
   const y = call({});
-  pass(59); assert.deepEqual(y.spoken, []); pass(1); assert.equal(y.spoken.length, 1, 'defaults: 60 s');
-  pass(30); assert.deepEqual(y.ended, ['quiet'], 'then 30 s');
+  pass(119); assert.deepEqual(y.spoken, []); pass(1); assert.equal(y.spoken.length, 1, 'defaults: 2 minutes (the owner, 5 Dec)');
+  pass(119); assert.deepEqual(y.ended, []); pass(1); assert.deepEqual(y.ended, ['quiet'], 'then 2 more minutes');
   n++;
 }
 
@@ -146,6 +146,59 @@ let n = 0;
   x.c._setState('ended');
   pass(200);
   assert.deepEqual(x.spoken, []); assert.deepEqual(x.ended, []);
+  n++;
+}
+
+// The owner's test (5 Dec 2026): background noise kept a call open. A start of speech that never becomes words is not him:
+// it neither starts the clock again nor takes back the question, and it is counted for the log.
+{
+  const x = call({ askAfterMs: 60000, endAfterMs: 30000 });
+  for (let i = 0; i < 4; i += 1) {
+    pass(14); x.emit('speech_started'); pass(1); x.emit('speech_stopped'); x.emit('input_transcript', { text: ' ' });
+  }
+  assert.deepEqual(x.spoken, [], 'a blip under way at 60 s: the question waits for it to end');
+  pass(1);
+  assert.equal(x.spoken.length, 1, 'noise every 15 s: still asked, right after the 60 s mark');
+  pass(10); x.emit('speech_started'); pass(1); x.emit('speech_stopped');
+  pass(19);
+  assert.deepEqual(x.ended, ['quiet'], 'noise does not answer the question: the call ends 30 s after it');
+  assert.ok(x.notes.some((d) => d.kind === 'client' && d.state === 'quiet_noise' && /^starts:\d+$/.test(d.why)), 'the log hears of the noise');
+  n++;
+}
+
+// His turn (a start of speech with no end, a hum the provider keeps hearing) only waits; past two minutes it holds
+// nothing, and the call still asks and ends. Each hold is logged with its reason.
+{
+  const x = call({ askAfterMs: 60000, endAfterMs: 30000 });
+  x.emit('speech_started');
+  pass(120);
+  assert.deepEqual(x.spoken, [], 'never over him while his turn lasts');
+  pass(1);
+  assert.equal(x.spoken.length, 1, 'a turn that never ends holds for two minutes at most (from the first check)');
+  pass(30);
+  assert.deepEqual(x.ended, ['quiet']);
+  const why = x.notes.filter((d) => d.state === 'quiet_held').map((d) => d.why);
+  assert.ok(why.includes('his_turn') && why.includes('his_turn:overdue'), JSON.stringify(why));
+  n++;
+}
+
+// A busy state that never clears (a reply or lookup marked open for good) cannot keep the call open: after two minutes it
+// counts as quiet. The host may name the reason; the log gets it, at most once a minute and twenty times a call.
+{
+  const x = call({ askAfterMs: 60000, endAfterMs: 30000 }, { quietBusy: () => 'responding' });
+  pass(179);
+  assert.deepEqual(x.spoken, []);
+  pass(1);
+  assert.equal(x.spoken.length, 1, 'stuck busy: two minutes, then the usual minute of quiet');
+  pass(30);
+  assert.deepEqual(x.ended, ['quiet'], 'and the call ends');
+  const held = x.notes.filter((d) => d.state === 'quiet_held');
+  assert.equal(held[0].why, 'busy:responding');
+  assert.ok(held.some((d) => d.why === 'busy:responding:overdue'));
+  assert.ok(x.notes.length <= 20, 'at most twenty notes a call');
+  const y = call({ askAfterMs: 60000, endAfterMs: 30000 }, { quietBusy: () => true });
+  pass(2);
+  assert.equal(y.notes.find((d) => d.state === 'quiet_held').why, 'busy:host', 'a host that answers true: busy:host');
   n++;
 }
 

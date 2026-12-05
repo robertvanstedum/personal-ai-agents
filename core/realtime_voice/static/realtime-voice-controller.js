@@ -142,8 +142,15 @@ export function scoreFromLogprobs(rows) {
 }
 
 // #799: the quiet check's settings, from a host's quietCheck option (or none). Bounded, so a bad value cannot ask every
-// second or never end: the question at 20 s to 10 minutes of quiet (default 60 s), the end 10 s to 5 minutes after it
-// (default 30 s).
+// second or never end: the question at 20 s to 10 minutes of quiet (default 2 minutes), the end 10 s to 5 minutes after
+// it (default 2 minutes; the owner, 5 Dec 2026: "2x two minutes quiet ... it should be able to end the call").
+// Nothing may hold the check off for good: a busy state (a lookup, a reply, his turn) counts as quiet once it has lasted
+// QUIET_BUSY_MAX_MS, so a state that never clears cannot keep a call open; noise that never becomes words does not count
+// as him speaking. QUIET_NOTES_MAX diagnostics a call say why a quiet stretch was held.
+const QUIET_BUSY_MAX_MS = 120000;
+const QUIET_NOTE_MS = 60000;
+const QUIET_NOTES_MAX = 20;
+const WORDS = /[\p{L}\p{N}]/u;
 const QUIET_ASK = "The person you are talking with has been quiet for a while. In one short sentence, in your own voice, " +
   "ask whether they are still there. Say nothing else.";
 function quietCheckOf(option) {
@@ -153,8 +160,8 @@ function quietCheckOf(option) {
     return Number.isFinite(n) && n > 0 ? Math.min(high, Math.max(low, n)) : fallback;
   };
   return {
-    askAfterMs: within(option.askAfterMs, 20000, 600000, 60000),
-    endAfterMs: within(option.endAfterMs, 10000, 300000, 30000),
+    askAfterMs: within(option.askAfterMs, 20000, 600000, 120000),
+    endAfterMs: within(option.endAfterMs, 10000, 300000, 120000),
     ask: typeof option.ask === "string" && option.ask.trim() ? option.ask : QUIET_ASK,
   };
 }
@@ -404,8 +411,10 @@ export class RealtimeVoiceController {
     on("connected", () => this._reset());
     on("closed", () => this._reset(true));
     on("diagnostic", (d) => { try { this._onDiagnostic?.(d); } catch (_) { /* a host's sink never breaks the call */ } });
-    on("speech_started", () => this._quietHeard(true));
-    on("input_transcript", () => this._quietHeard(true));
+    // #799: his WORDS start the quiet clock again; a detected start of speech alone (noise that never becomes words)
+    // does not (it holds the clock only while his turn lasts, see _quietTick), and is counted for the diagnostics.
+    on("speech_started", () => { this._quietNoise = (this._quietNoise || 0) + 1; });
+    on("input_transcript", (e) => { if (WORDS.test(String(e?.text || ""))) { this._quietNoise = 0; this._quietHeard(true); } });
     on("assistant_started", () => this._quietHeard(false));
     on("assistant_stopped", () => this._quietHeard(false));
     on("output_transcript", () => this._quietHeard(false));
@@ -556,6 +565,7 @@ export class RealtimeVoiceController {
   _quietFollow(state) {
     if (state === "active" && this._quietCheck && !this._quietTimer) {
       this._quietAt = Date.now(); this._quietAsked = false;
+      this._quietHeldSince = null; this._quietNoise = 0; this._quietNotes = 0; this._quietNoteAt = 0; this._quietNoteWhy = "";
       this._quietTimer = setInterval(() => this._quietTick(), 1000);
     } else if (state !== "active" && this._quietTimer) {
       clearInterval(this._quietTimer); this._quietTimer = null;
@@ -571,9 +581,29 @@ export class RealtimeVoiceController {
   _quietTick() {
     if (this._state !== "active" || !this._quietCheck) return;
     const now = Date.now(), q = this._quietCheck;
-    let busy = false;
-    try { busy = !!this._quietBusy?.(); } catch (_) { busy = false; }
-    if (busy || this._inflight || this._queue.length || this._utterance === "speaking") { this._quietAt = now; return; }
+    let host = false;
+    try { host = this._quietBusy?.() || false; } catch (_) { host = false; }
+    // A lookup, a reply or a queued line is the voice at work: it starts the clock again. His turn (the provider heard a
+    // start of speech) only waits for it to end, so the voice never asks over him; it never starts the clock again,
+    // because background noise starts "turns" too. Only his words do (_quietHeard). Either one lasting past
+    // QUIET_BUSY_MAX_MS no longer holds anything.
+    const work = host ? `busy:${typeof host === "string" ? host : "host"}`
+      : this._inflight ? "busy:response" : this._queue.length ? "busy:queue" : "";
+    const why = work || (this._utterance === "speaking" ? "his_turn" : "");
+    if (why) {
+      if (this._quietHeldSince == null) this._quietHeldSince = now;
+      if (now - this._quietHeldSince < QUIET_BUSY_MAX_MS) {
+        if (work) this._quietAt = now;
+        this._quietNote("quiet_held", why, now);
+        return;
+      }
+      this._quietNote("quiet_held", `${why}:overdue`, now);     // held too long: from here on it counts as quiet
+    } else {
+      this._quietHeldSince = null;
+    }
+    if (this._quietNoise && now - this._quietNoteAt >= QUIET_NOTE_MS) {
+      this._quietNote("quiet_noise", `starts:${this._quietNoise}`, now); this._quietNoise = 0;
+    }
     if (!this._quietAsked) {
       if (now - this._quietAt < q.askAfterMs) return;
       this._quietAsked = true; this._quietAt = now;
@@ -585,6 +615,15 @@ export class RealtimeVoiceController {
     clearInterval(this._quietTimer); this._quietTimer = null;
     try { this._onQuiet?.("ending"); } catch (_) { /* the call still ends */ }
     if (!["ending", "ended"].includes(this._state)) this.endSession("quiet");
+  }
+
+  // One diagnostic line for the server's log: why a quiet stretch is held (a new reason, or once a minute), or how many
+  // starts of speech never became words. At most QUIET_NOTES_MAX a call; the host's sink never breaks the call.
+  _quietNote(state, why, now) {
+    if (this._quietNotes >= QUIET_NOTES_MAX) return;
+    if (state === "quiet_held" && why === this._quietNoteWhy && now - this._quietNoteAt < QUIET_NOTE_MS) return;
+    this._quietNotes += 1; this._quietNoteAt = now; this._quietNoteWhy = why;
+    try { this._onDiagnostic?.({ kind: "client", state, why }); } catch (_) { /* the call goes on */ }
   }
 
   /** Idle re-engagement (Section 9) -- fixed, scene-neutral instruction. */

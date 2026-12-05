@@ -350,7 +350,7 @@ def test_capabilities_carry_the_quiet_check_times(turned, provider, monkeypatch)
     """#799: the walk's quiet check takes the server's times (MINIMOI_VOICE_QUIET_*); 0 turns it off."""
     _on(monkeypatch)
     client = turned.owner()
-    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] == {"ask_seconds": 60, "end_seconds": 30}
+    assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"] == {"ask_seconds": 120, "end_seconds": 120}
     monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "90")
     assert client.get(f"{API}/mc/voice/capabilities").get_json()["quiet_check"]["ask_seconds"] == 90
     monkeypatch.setenv("MINIMOI_VOICE_QUIET_ASK_SECONDS", "0")
