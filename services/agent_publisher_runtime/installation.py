@@ -52,6 +52,21 @@ def existing_root(value):
     return p
 
 
+def git_delta_target(doc,target,parent):
+    """Remote is one exact allowlisted location; credential only for https."""
+    from core.agent_publisher.git_delta_target import HTTPS
+    from core.agent_publisher.git_base import GitDeltaLimits
+    for field in ('base_stores','base_snapshots'):existing_root(target[field])
+    if target['remote'].startswith('https://'):
+        need(HTTPS.fullmatch(target['remote']) is not None and 'credential' in target,'git_delta_remote')
+        c=Path(target['credential']);need(not c.is_absolute() and len(c.parts)==1 and c.name not in ('.','..'),'shared_identity_path')
+    else:
+        need('credential' not in target,'git_delta_remote')
+        p=existing_root(target['remote']);need(p.is_relative_to(parent) and p!=parent,'disposable_target')
+    try:GitDeltaLimits(**target['limits'])
+    except Exception:need(False,'git_delta_limits')
+
+
 @dataclass(frozen=True)
 class PublisherInstallation:
     path: str
@@ -76,6 +91,8 @@ class PublisherInstallation:
         for value in ('identity_root','task_root','retained_root','disposable_root'):existing_root(doc[value])
         parent=Path(doc['disposable_root'])
         for ident,target in doc['targets'].items():
+            if target['kind']=='git_delta':
+                git_delta_target(doc,target,parent);continue
             field='path' if target['kind']=='local_git' else 'object_root'
             p=existing_root(target[field]);need(p.is_relative_to(parent) and p!=parent,'disposable_target')
             if target['kind']=='local_draft':need(target['prerequisite_target_id'] in doc['targets'] and doc['targets'][target['prerequisite_target_id']]['kind']=='local_git','draft_dependency')
@@ -150,4 +167,4 @@ class PublisherInstallation:
         p=d['publisher_policy'];need(tuple(p['required_checks'])==pub.required_checks,'check_profile')
         return ReadPolicy(self.version,tuple(p['required_checks']),p['different_review_family'],p['different_failure_domain'],
             tuple((role,d['role_requirements'][role]['profile'],d['role_requirements'][role]['runtime_digest']) for role in ('author','test','review')),
-            'push' if target['kind']=='local_git' else 'pull_request')
+            'push' if target['kind'] in ('local_git','git_delta') else 'pull_request')

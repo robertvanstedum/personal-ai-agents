@@ -321,6 +321,109 @@
               "object_root",
               "prerequisite_target_id"
             ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "git_delta"
+              },
+              "version": {
+                "const": "absent"
+              },
+              "repository_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "remote": {
+                "type": "string",
+                "maxLength": 4096,
+                "pattern": "^(/|https://github\\.com/)"
+              },
+              "base_stores": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "base_snapshots": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "credential": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "max_new_objects": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_new_raw_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_object_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_result_entries": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_result_path_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_result_depth": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_tree_walks": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_manifest_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_base_bytes": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "max_base_objects": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "max_new_objects",
+                  "max_new_raw_bytes",
+                  "max_object_bytes",
+                  "max_result_entries",
+                  "max_result_path_bytes",
+                  "max_result_depth",
+                  "max_tree_walks",
+                  "max_manifest_bytes",
+                  "max_base_bytes",
+                  "max_base_objects"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "version",
+              "repository_id",
+              "remote",
+              "base_stores",
+              "base_snapshots",
+              "limits"
+            ]
           }
         ]
       }

@@ -1,0 +1,160 @@
+"""Installed git_delta target: approved config validation and composition, no PG.
+
+The composed target is the one Runtime hands to Publisher; this proves the
+installation path builds it from approved config alone and that it publishes
+and reads back against a disposable local bare remote.
+"""
+from dataclasses import replace
+import hashlib
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from core.agent_publisher.contracts import Publication
+from core.agent_publisher.git_base import BaseSnapshot, RawGitObject, write_base_snapshot
+from core.agent_publisher.git_delta_artifact import AtomicRefSet, GitDeltaArtifact
+from core.agent_publisher.git_delta_target import GitDeltaPushTarget, install_base_store
+from core.agent_publisher.retained import Retained
+from core.mc_tools.policy import compile_policy
+from services.agent_publisher_runtime.composition import compose_local_targets
+from services.agent_publisher_runtime.installation import InstallationUnavailable, PublisherInstallation, canonical
+from tests.agent_publisher_git.test_delta_artifact import LIMITS, commit, tree_objects
+from tests.agent_publisher_git.test_delta_target import deadline, git
+from tests.mc_tools.test_policy import EXAMPLE, authority
+
+LIMIT_FIELDS = dict(zip(('max_new_objects', 'max_new_raw_bytes', 'max_object_bytes', 'max_result_entries',
+                         'max_result_path_bytes', 'max_result_depth', 'max_tree_walks', 'max_manifest_bytes',
+                         'max_base_bytes', 'max_base_objects'), (getattr(LIMITS, f) for f in LIMITS.__dataclass_fields__)))
+EPOCH = str(uuid4())
+
+
+def write(p, value):
+    p.write_bytes(canonical(value))
+    p.chmod(0o600)
+    return str(p)
+
+
+@pytest.fixture
+def setup(tmp_path):
+    root = tmp_path.resolve() / 'operator'
+    root.mkdir(mode=0o700)
+    for n in ('identity', 'tasks', 'kept', 'kept/objects', 'kept/references', 'disposable', 'stores', 'snapshots'):
+        (root / n).mkdir(mode=0o700)
+    remote = root / 'disposable' / 'remote.git'
+    git(remote, 'init', '--bare', '--template=', str(remote))
+    tree, objects = tree_objects({'keep.txt': ('100644', b'keep')})
+    head = commit(tree, message='base')
+    for obj in (*objects.values(), head):
+        git(remote, 'hash-object', '-w', '-t', obj.kind, '--stdin', data=obj.data)
+    git(remote, 'update-ref', 'refs/heads/main', head.oid)
+    capture = root / 'snapshots' / 'capture'
+    capture.mkdir(mode=0o700)
+    ref = write_base_snapshot(root=capture, repository_id='repo', base_commit=RawGitObject('commit', head.data),
+                              objects=objects.values(), limits=LIMITS)
+    capture.rename(root / 'snapshots' / ref.snapshot_sha256)
+    base = BaseSnapshot.open_verified(root=str(root / 'snapshots' / ref.snapshot_sha256), reference=ref, limits=LIMITS)
+    install_base_store(root / 'stores', base)
+    policy = compile_policy(canonical(EXAMPLE), canonical(authority(EXAMPLE)))
+    target = dict(kind='git_delta', version='absent', repository_id='repo', remote=str(remote),
+                  base_stores=str(root / 'stores'), base_snapshots=str(root / 'snapshots'), limits=dict(LIMIT_FIELDS))
+    config = dict(schema='minimoi.publisher-installation/1', mode='local_disposable', installation='install',
+                  environment='dev', restore_epoch=EPOCH, principal='principal', task_id='task', data_scope='personal',
+                  identity_root=str(root / 'identity'), task_root=str(root / 'tasks'), retained_root=str(root / 'kept'),
+                  disposable_root=str(root / 'disposable'), mc_policy_file=write(root / 'mc.json', EXAMPLE),
+                  mc_authority_file=write(root / 'mc-approval.json', authority(EXAMPLE)), activation_version=policy.version,
+                  publisher_policy=dict(required_checks=['unit'], different_review_family=True, different_failure_domain=True),
+                  role_requirements={role: dict(profile='profile', runtime_digest='e' * 64)
+                                     for role in ('author', 'test', 'review', 'publisher', 'verifier')},
+                  credentials=dict(publisher='publisher.token', verifier='verifier.token', broker='broker.token'),
+                  broker_binding_id='bind-runtime-broker', checks=dict(unit=['/usr/bin/true']), timeout_s=5,
+                  targets={'github-test': target}, worker_id='publisher-service',
+                  candidate_contract='minimoi.publication_candidate/1')
+
+    def load(change=None):
+        doc = canonical_copy(config)
+        if change:
+            change(doc['targets']['github-test'])
+        cp = write(root / 'publisher.json', doc)
+        approval = dict(schema='minimoi.publisher-installation-approval/1', installation='install', environment='dev',
+                        restore_epoch=EPOCH, principal='principal', config_sha256=hashlib.sha256(canonical(doc)).hexdigest(),
+                        approved_by='synthetic-owner', approved_at='2026-12-05T00:00:00Z', ref='synthetic-reviewed-config')
+        return PublisherInstallation.load(cp, write(root / 'publisher-approval.json', approval))
+
+    yield SimpleNamespace(root=root, remote=remote, head=head, base=base, load=load)
+    for folder, dirs, _ in os.walk(root):
+        for name in dirs:
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o700)
+
+
+def canonical_copy(value):
+    import json
+    return json.loads(canonical(value))
+
+
+def test_installed_config_composes_the_delta_target_that_publishes_and_reads_back(setup):
+    installation = setup.load()
+    kept = Retained(installation.config['retained_root'])
+    _, targets = compose_local_targets(installation, SimpleNamespace(kept=kept), connect=None)
+    target = targets['github-test']
+    assert type(target) is GitDeltaPushTarget and target.credential is None and target.local
+    operation = str(uuid4())
+    t, objs = tree_objects({'keep.txt': ('100644', b'keep'), 'new.txt': ('100644', b'new')})
+    result = commit(t, setup.head.oid, 'result')
+    new = tuple(o for o in objs.values() if setup.base.metadata(o.oid) is None)
+    raw = GitDeltaArtifact.create(base=setup.base, result_commit=result, new_objects=new,
+                                  effect=AtomicRefSet('repo', operation), limits=LIMITS)
+    pub = Publication(operation_id=operation, principal_id='principal', environment='dev', installation_id='install',
+                      restore_epoch=EPOCH, task_id='task', control_version='1', artifact_sha256=kept.put(raw),
+                      base_revision=setup.head.oid, result_revision=result.oid, target='github-test',
+                      target_version='absent', quality_ref=str(uuid4()), required_checks=('unit',))
+    target.send(pub, raw, deadline())
+    assert target.readback(pub).state == 'matched'
+    assert git(setup.remote, 'rev-parse', 'refs/heads/publisher/' + operation).strip().decode() == result.oid
+
+
+def test_https_remote_takes_a_named_identity_file_only(setup):
+    url = 'https://github.com/example/disposable-e2e.git'
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(remote=url))
+    for bad in ('/abs/token', '../token', 'a/b'):
+        with pytest.raises(InstallationUnavailable):
+            setup.load(lambda t, bad=bad: t.update(remote=url, credential=bad))
+    for bad in ('https://github.com/example/repo', 'https://evil.example/o/r.git', 'https://github.com/o/r.git/x'):
+        with pytest.raises(InstallationUnavailable):
+            setup.load(lambda t, bad=bad: t.update(remote=bad, credential='github.token'))
+    installation = setup.load(lambda t: t.update(remote=url, credential='github.token'))
+    _, targets = compose_local_targets(installation, SimpleNamespace(kept=Retained(installation.config['retained_root'])), None)
+    target = targets['github-test']
+    assert not target.local and target.remote == url
+    assert target.credential.path == setup.root / 'identity' / 'github.token'
+    assert 'token' not in repr(installation.config['targets']['github-test']['remote'])
+
+
+def test_local_remote_must_be_disposable_and_uncredentialed(setup):
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(credential='github.token'))
+    outside = setup.root / 'stores'
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(remote=str(outside)))
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(remote=str(setup.root / 'disposable')))
+
+
+def test_limits_and_versions_are_bounded(setup):
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t['limits'].update(max_new_objects=10 ** 9))
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t['limits'].pop('max_base_objects'))
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(version='a' * 40))
+    with pytest.raises(InstallationUnavailable):
+        setup.load(lambda t: t.update(base_stores=str(setup.root / 'missing')))
+
+
+def test_group_writable_base_store_root_is_refused(setup):
+    (setup.root / 'stores').chmod(0o770)
+    with pytest.raises(InstallationUnavailable):
+        setup.load()

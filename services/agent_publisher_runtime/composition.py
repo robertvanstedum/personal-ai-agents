@@ -5,6 +5,8 @@ from core.agent_publisher.retained import Retained,JournalRepository
 from core.agent_publisher.local_checks import LocalChecks
 from core.agent_publisher.local_git import LocalGitTarget
 from core.agent_publisher.local_draft import LocalDraftTarget
+from core.agent_publisher.git_base import GitDeltaLimits
+from core.agent_publisher.git_delta_target import GitDeltaPushTarget,FileCredential
 from core.minimoi_actions.grants import GrantStore,CapabilityRule
 from .installation import PublisherInstallation,need
 
@@ -32,6 +34,12 @@ def compose_local_targets(installation,repository,connect):
             prerequisite=v['prerequisite_target_id'];target=d['targets'][prerequisite]
             scoped_git=LocalGitTarget({prerequisite:(target['path'],target['ref'])},repository.kept)
             targets[ident]=LocalDraftTarget(ident,Retained(v['object_root']),repository.kept,repository,scoped_git,connect)
+        elif v['kind']=='git_delta':
+            # Credential file is named only; read at each use by the git child.
+            credential=FileCredential(Path(d['identity_root'])/v['credential']) if 'credential' in v else None
+            targets[ident]=GitDeltaPushTarget(target_id=ident,repository_id=v['repository_id'],remote=v['remote'],
+                base_stores=v['base_stores'],base_snapshots=v['base_snapshots'],retained=repository.kept,
+                limits=GitDeltaLimits(**v['limits']),credential=credential)
     checks=LocalChecks({k:tuple(v) for k,v in d['checks'].items()},timeout=d['timeout_s'])
     return checks,targets
 
