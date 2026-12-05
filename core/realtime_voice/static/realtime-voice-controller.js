@@ -28,8 +28,59 @@
 // for each response's first audio (audio_started; the v3 fix round, review M2), and OpenAI's for the page's lines as system
 // items (the v3 live check, fault 1): new keys so browsers fetch them (Spec 165 §4.3, §5.1, §5.3; review FR N3, V R2-M1;
 // v0.3 G3; the C2 binding pass).
-import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261107-context1";
+import { OpenAIWebRTCAdapter } from "./adapters/openai-webrtc-adapter.js?v=20261204-connection1";
 import { XAIWebSocketAdapter } from "./adapters/xai-websocket-adapter.js?v=20261107-context1";
+
+// Keeps the phone's screen on while a voice call is live (owner's walk tests, 4 Dec 2026: on an iPhone a sleeping screen
+// suspends the page, the microphone stops and the call is lost; only the MC walk held a wake lock, and production's
+// 12-minute call was the one that lasted). The browser drops a wake lock whenever the page is hidden, so it is asked for
+// again each time the page is shown while a call is still live. Where the Screen Wake Lock API is missing, nothing happens.
+let awakeHeld = false;
+let awakeLock = null;
+let awakeListening = false;
+
+async function requestAwake() {
+  if (!awakeHeld || awakeLock || typeof document === "undefined" || (document.visibilityState || "visible") !== "visible") return;
+  try {
+    const wl = typeof navigator !== "undefined" ? navigator.wakeLock : null;
+    if (!wl || typeof wl.request !== "function") return;
+    const next = await wl.request("screen");
+    if (!awakeHeld) { try { await next.release(); } catch (_) { /* already released */ } return; }
+    awakeLock = next;
+    next.addEventListener?.("release", () => { if (awakeLock === next) awakeLock = null; });
+  } catch (_) { /* refused (battery saver, no user gesture yet): the call goes on without it */ }
+}
+
+function onVisibleAwake() {
+  if (document.visibilityState === "visible") requestAwake();
+}
+
+const ScreenAwake = {
+  // Called with every controller state: held from connecting to the end of the call, released when it ends.
+  follow(state) {
+    if (["requesting_mic", "connecting", "active", "reconnecting"].includes(state)) this.hold();
+    else if (["ending", "ended", "idle"].includes(state)) this.release();
+  },
+  hold() {
+    awakeHeld = true;
+    if (!awakeListening && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = true;
+    }
+    requestAwake();
+  },
+  release() {
+    awakeHeld = false;
+    const current = awakeLock;
+    awakeLock = null;
+    if (current) { try { current.release(); } catch (_) { /* already released */ } }
+    if (awakeListening && typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibleAwake);
+      awakeListening = false;
+    }
+  },
+  held: () => awakeHeld,
+};
 
 const CONTINUATION_INSTRUCTION = "Continue naturally in character.";
 // The page's own responses (Spec 165 §5.1 as amended for Robert's C2 decision, 28 Oct 2026: "tie by construction"): a page
@@ -193,6 +244,7 @@ export class RealtimeVoiceController {
 
   _setState(state) {
     this._state = state;
+    ScreenAwake.follow(state);                               // the screen stays on from connecting until the call ends
     this._onStateChange(state);
   }
 
