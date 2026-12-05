@@ -146,7 +146,7 @@ def test_payload_is_declarative_web_push_with_no_message_text(service, fake):
         "title": "Master Craftsman", "body": "New message", "lang": "en", "dir": "ltr", "silent": False,
         "navigate": f"{BASE}/guild-next/guild/build?c=c-0123456789ab"}}
     (_, data, headers, contact) = fake.sealed[0]
-    assert headers["TTL"] == "3600" and headers["Urgency"] == "normal" and headers["Topic"] == "master-craftsman"
+    assert headers["TTL"] == "3600" and headers["Urgency"] == "normal" and headers["Topic"] == "mastercraftsman"
     assert contact == "mailto:no-reply@minimoi.ai"
     assert len(data) < 4096
 
@@ -161,7 +161,7 @@ def test_chief_of_staff_push_uses_her_title_topic_and_link(service, fake):
     assert service.raise_message("chief_of_staff", "cosc-0123456789abcdef", "t-" + "a" * 32) == "sent"
     message = fake.payloads[0]["notification"]
     assert message["title"] == "Chief of Staff" and message["navigate"] == f"{BASE}/app/cos/?c=cosc-0123456789abcdef"
-    assert fake.sealed[0][2]["Topic"] == "chief-of-staff"
+    assert fake.sealed[0][2]["Topic"] == "chiefofstaff"
 
 
 def test_send_logs_counts_only(service, fake, caplog):
@@ -278,7 +278,7 @@ def test_test_notification_goes_to_every_device(service, fake):
     assert service.test() == "sent"
     assert len(fake.posted) == 2
     assert fake.payloads[0]["notification"]["title"] == "mini-moi"
-    assert fake.sealed[0][2]["Topic"] == "mini-moi-test"
+    assert fake.sealed[0][2]["Topic"] == "minimoitest"
 
 
 def test_two_raises_at_once_never_push_twice(tmp_path, keyed, fake, clock):
@@ -308,3 +308,11 @@ def test_a_push_without_devices_opens_no_window(tmp_path, keyed, fake, clock):
     assert svc.raise_message("master_craftsman", "shop-floor-thread", "floor-1") == "no_devices"
     svc.store.upsert("robert", subscription(1), 1.0)
     assert svc.raise_message("master_craftsman", "shop-floor-thread", "floor-2") == "sent"
+
+
+def test_every_topic_is_letters_and_digits_only():
+    # #790: Apple's push service refuses "-" in a Topic (400 BadWebPushTopic), so no push reached an iPhone.
+    assert set(snd.TOPICS) == {"master_craftsman", "chief_of_staff", "test"}
+    for partner, topic in snd.TOPICS.items():
+        assert snd.TOPIC_RE.match(topic), (partner, topic)
+        assert snd.headers_for(topic)["Topic"] == topic
