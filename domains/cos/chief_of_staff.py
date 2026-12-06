@@ -1132,6 +1132,7 @@ _loop_state: dict[str, dict] = {
     "loop_g": {"name": "guest_nudge_check",      "last_run": None, "last_result": None, "error": None},
     "loop_h": {"name": "ec2_health_check",       "last_run": None, "last_result": None, "error": None},
     "loop_i": {"name": "model_gateway_cost_check", "last_run": None, "last_result": None, "error": None},
+    "loop_j": {"name": "plan_daily_note", "last_run": None, "last_result": None, "error": None},
     "loop_r": {"name": "reminder_delivery",      "last_run": None, "last_result": None, "error": None},
 }
 _loop_lock = threading.Lock()
@@ -1167,6 +1168,28 @@ def _send_cost_checkpoint_alert(message: str) -> None:
     if not token or not chat_id:
         raise RuntimeError("COS Telegram credentials are unavailable")
     _tg_send(token, chat_id, message)
+
+
+def _run_plan_daily_note() -> dict:
+    """Loop J — the owner's daily note from the plan files: done, blank, needs you (INIT-2026-0026 plan, need 2).
+
+    Reads the read-only planning mirror and sends one plain-text note to the owner only, through core.owner_telegram (a test file on
+    every host that is not production). No model is called and nothing is written to the mirror. Off unless both
+    MINIMOI_PLAN_WATCH_ROOT (the mirror) and MINIMOI_PLAN_WATCH_STATE (a folder for the last-seen record) are set.
+    """
+    root = os.environ.get("MINIMOI_PLAN_WATCH_ROOT", "").strip()
+    state = os.environ.get("MINIMOI_PLAN_WATCH_STATE", "").strip()
+    if not root or not state:
+        return {"off": True}
+    from zoneinfo import ZoneInfo
+
+    from core import owner_telegram
+    from core.partner_notes import daily_note
+
+    today = datetime.now(ZoneInfo(os.environ.get("COS_AGENT_TIMEZONE", "America/Chicago"))).date()
+    result = daily_note.run("cos", root, state, today=today, send=owner_telegram.from_environ(partner="cos").send)
+    result.pop("text", None)        # the note itself stays out of the loop log
+    return result
 
 
 def _deliver_due_reminders() -> dict:
@@ -2469,6 +2492,11 @@ def _start_cos():
     scheduler.add_job(
         lambda: _run_loop("loop_i", _run_model_gateway_cost_checkpoint),
         "cron", hour=7, minute=45, id="loop_i", misfire_grace_time=600
+    )
+    # Loop J — the owner's daily plan note (done, blank, needs you). Off until the mirror and state folder are configured.
+    scheduler.add_job(
+        lambda: _run_loop("loop_j", _run_plan_daily_note),
+        "cron", hour=7, minute=50, id="loop_j", misfire_grace_time=600
     )
     # Loop R — explicit reminder due check every minute. One run at a time;
     # the reminder file's sending mark keeps any overlap from sending twice.

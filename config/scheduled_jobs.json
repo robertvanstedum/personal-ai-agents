@@ -970,6 +970,29 @@
       ]
     },
     {
+      "id": "cos-loop-j",
+      "name": "CoS loop J: the owner's daily plan note (off until configured)",
+      "host": "ec2",
+      "schedule": {
+        "text": "daily 07:50 (APScheduler)",
+        "kind": "interval",
+        "every_s": 86400
+      },
+      "expected_every_s": 86400,
+      "missed_after_s": 259200,
+      "stuck_after_s": 3600,
+      "evidence": {
+        "kind": "none",
+        "why": "in-process scheduler; writes no run record a watchdog can read yet"
+      },
+      "healthy": "ran on its schedule (the CoS log shows each loop run)",
+      "owner": "robert",
+      "runbook": "domains/cos/chief_of_staff.py",
+      "defined_in": [
+        "domains/cos/chief_of_staff.py::id=\"loop_j\""
+      ]
+    },
+    {
       "id": "cos-loop-r",
       "name": "CoS loop R: reminders due",
       "host": "ec2",
