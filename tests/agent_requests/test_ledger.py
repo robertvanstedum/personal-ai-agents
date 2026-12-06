@@ -247,3 +247,48 @@ def test_grok_can_ask_and_answer_through_the_ledger_like_the_other_agents(root):
 
 def test_grok_has_no_automated_connection_or_mc_direct_contact():
     assert "grok" in ar.RECIPIENTS and "grok" in ar.ACTORS and "grok" not in ar.CONNECTED
+
+
+# --- Claude Chat on the ledger (INIT-2026-0026 spec section 11, rules L1 to L3) ---
+
+def test_claude_chat_is_a_party_that_nothing_can_wake():
+    assert "claude-chat" in ar.ACTORS and "claude-chat" in ar.RECIPIENTS
+    assert "claude-chat" not in ar.CONNECTED and "claude-chat" in ar.NOT_WAKEABLE
+
+
+def test_a_request_to_claude_chat_waits_for_the_party_with_an_age_until_picked_up(root):
+    req, created = _ask(root, to="claude-chat", frm="mc", action="Fold the two reviews into the specification.")
+    assert created
+    doc = ar.load(root, req["request_id"])
+    assert doc["stage"] == "queued"
+    assert doc["waiting_for_party"]["party"] == "claude-chat" and doc["waiting_for_party"]["age_s"] >= 0
+    assert req["request_id"] in [d["request"]["request_id"] for d in ar.pending(root, "claude-chat")]
+    ar.receipt(root, req["request_id"], "claude-chat")
+    after = ar.load(root, req["request_id"])
+    assert after["stage"] == "acknowledged" and after["waiting_for_party"] is None            # a receipt is pickup, not completion
+
+
+def test_a_request_to_a_connected_agent_has_no_party_wait(root):
+    req, _ = _ask(root, to="claude-code")
+    assert ar.load(root, req["request_id"])["waiting_for_party"] is None
+
+
+def test_claude_chat_can_name_a_handoff_file_by_pointer_and_digest(root):
+    sha = "a" * 64
+    req, _ = _ask(root, to="claude-code", frm="claude-chat", pointer={"path": "initiatives/INIT-2026-0026-minimoi-1-3/handoffs/HANDOFF_X.md", "sha256": sha})
+    assert req["from"] == "claude-chat" and req["pointer"]["sha256"] == sha
+    with pytest.raises(ar.Refused):
+        _ask(root, seed="bad", to="claude-code", frm="claude-chat", pointer={"path": "x", "sha256": "not-a-digest"})
+
+
+def test_a_build_envelope_to_claude_chat_is_still_refused(root):
+    env = {"purpose": "build", "item": None, "owner": {"sha256": "b" * 64, "text": "x"}, "analysis": {"by": "master-craftsman", "text": "x"},
+           "allowed_effects": ["none"], "authorization": {"kind": "standing_review", "source_note": "n"}, "scrubbed": True}
+    with pytest.raises(ar.Refused):
+        _ask(root, to="claude-chat", envelope=env)
+
+
+def test_claude_chat_is_not_a_connected_or_managed_writer(root):
+    req, _ = _ask(root, to="claude-chat")
+    assert ar.connection_owner(root, "claude-chat") is None
+    ar.receipt(root, req["request_id"], "claude-chat")      # no managed-session lease blocks it
