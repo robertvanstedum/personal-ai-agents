@@ -19,6 +19,12 @@ agents improve through retained context and feedback, while the owner builds
 knowledge, judgment and skills. That loop works today in parts of the solution,
 and it will extend through more of it over time.
 
+Release 1.3 carries the same aim into a business. There, the people of a firm
+and its agents get better together over time, and the firm keeps its own record
+of what was decided, why, and how it turned out. This is not a separate
+product. It is mini-moi applied to a business domain, on the same platform and
+under the same principles.
+
 It is built to evolve as the AI era develops, and to preserve optionality and
 independence. From the start, the design was to keep the models swappable and
 to include a local open-source one. The cloud models have the world's
@@ -67,7 +73,8 @@ and verified separate from what is planned.
 
 The platform is personal, but the pattern transfers to commercial work: helping
 teams retain institutional knowledge, strengthen decisions and execution, and
-evolve their tools without starting over. Each part of mini-moi answers a
+evolve their tools without starting over. Release 1.3 puts that to the test
+with a working business instance; see the [roadmap](ROADMAP.md). Each part of mini-moi answers a
 problem a business meets when it puts AI to work. The last column is what the field calls it.
 
 | In mini-moi | The business problem | Field term |

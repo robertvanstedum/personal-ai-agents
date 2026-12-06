@@ -64,6 +64,15 @@ the owner, with other users supported in the learning domains; it has not been
 run at the scale of a business. The concepts are
 meant to transfer; the scale has not been tested.
 
+Release 1.3 is that test. In mini-moi each domain runs one loop: take in
+signals, analyse, keep a profile of what matters, produce something fitted,
+learn from the response, and save a record that later work can use. In a
+business each function is a domain and runs the same loop on its own work:
+sales on leads and proposals, accounting on the books, returns on refunds. The
+business instance is not a second architecture. It is this one, with business
+functions as its domains, and with one shared structure underneath so the work
+is recorded in the same terms wherever it happens.
+
 The platform began in 2025 as a proof of concept: a small Python and LLM system,
 running entirely on a local model, built to show that a local model could do
 useful work on private data. The premise was that capable intelligence can run
