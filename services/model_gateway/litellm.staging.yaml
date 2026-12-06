@@ -117,7 +117,7 @@ model_list:
   # its tier (the latency routes run without reasoning), and its receipt
   # identity (model_info.id, fallback_position), which stays put across switches.
   - model_name: minimoi-cos-agent
-    litellm_params: {<<: *xai-strong, timeout: 120}
+    litellm_params: {<<: *anthropic-mid, timeout: 120}
     model_info: {id: cos-xai-grok43-primary, mode: chat, supports_function_calling: true, fallback_position: 0}
 
   - model_name: minimoi-cos-agent-xai-fast
