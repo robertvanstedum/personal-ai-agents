@@ -37,6 +37,44 @@ import os
 
 _RECOGNIZED_ROLES = ("production", "standby")
 
+# The Prototype Lab (INIT-2026-0026, spec section 10.3, rules R1 and R2) runs
+# in the same AWS account as production. Its separation rests on this module:
+# a lab instance names itself with MINIMOI_ROLE=lab plus its own installation
+# identifier, and a lab instance never reads the production secret path.
+LAB_ROLE = "lab"
+_INSTALLATION_ENV = "MINIMOI_INSTALLATION_ID"
+
+
+def is_lab() -> bool:
+    return os.environ.get("MINIMOI_ROLE") == LAB_ROLE
+
+
+def assert_lab_instance() -> str:
+    """Start-up refusal for a lab instance (rule R2). Returns the installation id.
+
+    Refuses unless the role is explicitly "lab" and an installation
+    identifier is set. Nothing defaults, and nothing falls back to
+    production. Called where a lab instance starts, never globally: production
+    hosts keep their zero-setup default."""
+    role = os.environ.get("MINIMOI_ROLE")
+    installation = (os.environ.get(_INSTALLATION_ENV) or "").strip()
+    if role != LAB_ROLE:
+        raise RuntimeError(
+            f"lab start-up requires MINIMOI_ROLE={LAB_ROLE!r}, got {role!r}. "
+            f"Refusing to start; nothing defaults to production."
+        )
+    if not installation or installation.lower().startswith("production"):
+        raise RuntimeError(
+            f"lab start-up requires {_INSTALLATION_ENV} to name this installation "
+            f"(not empty, not a production identifier), got {installation!r}."
+        )
+    return installation
+
+
+def _lab_ssm_path(key: str) -> str:
+    installation = assert_lab_instance()
+    return f"/minimoi/lab/{installation}/{key.lower()}"
+
 
 def _explicit_environment_role() -> str:
     """Require MINIMOI_ROLE to be one of the recognized, explicit values.
@@ -70,7 +108,8 @@ def _from_keyring(keyring_service: str | None, keyring_account: str | None) -> s
 def _from_ssm(key: str) -> str:
     import boto3
     ssm = boto3.client("ssm", region_name="us-east-1")
-    param_name = f"/minimoi/production/{key.lower()}"
+    # Rule R1: a lab instance resolves only from its own namespace.
+    param_name = _lab_ssm_path(key) if is_lab() else f"/minimoi/production/{key.lower()}"
     response = ssm.get_parameter(Name=param_name, WithDecryption=True)
     return response["Parameter"]["Value"]
 
@@ -85,6 +124,23 @@ def get_secret(
     value = os.environ.get(key)
     if value:
         return value
+
+    if is_lab():
+        # Lab: environment, then its own Keychain entry, then its own SSM
+        # namespace. The production path is never requested (R1). The
+        # installation identifier is checked first (R2).
+        assert_lab_instance()
+        val = _from_keyring(keyring_service, keyring_account)
+        if val:
+            return val
+        try:
+            return _from_ssm(key)
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not retrieve lab secret '{key}' from env, Keychain or the "
+                f"lab namespace {_lab_ssm_path(key)!r}. The production path is not "
+                f"consulted for a lab instance. {e}"
+            ) from e
 
     if environment_scoped:
         role = _explicit_environment_role()
