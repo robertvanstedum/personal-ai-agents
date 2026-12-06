@@ -37,3 +37,20 @@ def test_form_two_style_tables_without_the_box_column():
 def test_a_source_tag_must_name_a_source():
     assert [f.problem for f in check(rows("| 1 | Q | Yes (src: ) | ☐ |"))] == ["no_source"]
 
+
+
+def test_v02_calculations_and_proposed_judgments_count_as_sourced():
+    text = rows("| 1 | Q | 12 hours a week (calc from: form 3 rows 2 and 4, src: owner call) | ☐ |",
+                "| 2 | Q | proposed: start with returns (basis: highest volume, form 3) | ☐ |",
+                "| 3 | Q | proposed: start with returns | ☐ |",
+                "| 4 | Q | 12 hours a week (calc from: ) | ☐ |")
+    assert [(f.line, f.problem) for f in check(text)] == [(5, "no_source"), (6, "no_source")]
+
+
+def test_scorecard_evidence_column_and_question_mark_rating():
+    head = "| Dimension | The question | Rating | Evidence (src: ) |\n|---|---|---|---|\n"
+    text = head + "\n".join(["| Workflow | Clear? | 3 | Written down in form 3 (src: workshop 13 Dec) |",
+                             "| Data | Reachable? | ? | |",
+                             "| People | Owner? | 2 | Owner has two hours a week |",
+                             "| Value | Baseline? | | |"]) + "\n"
+    assert [(f.line, f.problem) for f in check(text)] == [(5, "no_source"), (6, "skipped")]
