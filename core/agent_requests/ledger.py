@@ -21,12 +21,15 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-ACTORS = ("mc", "claude-code", "codex", "grok", "claude-chat", "robert")
-RECIPIENTS = ("claude-code", "codex", "grok", "claude-chat")       # who can be asked and pick a request up in the ledger
-CONNECTED = ("claude-code", "codex")               # who has an automated session connection or MC direct contact; grok checks `pending` itself
-# Parties nothing can wake (INIT-2026-0026 spec section 11, rule L1). Claude Chat acts only when the owner opens it and reads and writes
-# through the owner's connected folder, so a request to it is "waiting for the party" until it picks the request up; that wait is shown with its age.
-NOT_WAKEABLE = ("claude-chat",)
+from core.agent_requests import parties as _parties
+
+# Who the ledger knows, derived from core/agent_requests/parties.py (one entry per party; INIT-2026-0026 spec section 11, issue 784).
+ACTORS = _parties.actors()
+RECIPIENTS = _parties.recipients()       # who can be asked and pick a request up in the ledger
+CONNECTED = _parties.connected()         # who has an automated session connection or MC direct contact
+# Parties nothing can wake (spec rule L1): they act only when the owner opens them on his plan and read and write the ledger themselves,
+# so a request to one is "waiting for the party" until it picks the request up; that wait is shown with its age.
+NOT_WAKEABLE = _parties.not_wakeable()
 EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel")
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
 ACTION_MAX = 4000
@@ -287,7 +290,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     if frm not in ACTORS:
         raise Refused("invalid", "Unknown sender.")
     if to not in RECIPIENTS:
-        raise Refused("invalid", "A request can be addressed to claude-code, codex, grok or claude-chat.")
+        raise Refused("invalid", "A request can be addressed to " + ", ".join(RECIPIENTS[:-1]) + " or " + RECIPIENTS[-1] + ".")
     if frm == to:
         raise Refused("invalid", "A request cannot be addressed to its sender.")
     if conversation_id is not None and not valid_conversation(conversation_id):
