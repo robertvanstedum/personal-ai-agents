@@ -50,7 +50,7 @@ def _document(value):
     p = PurePosixPath(value)
     if str(p) != value or p.is_absolute() or any(x in ('.', '..') for x in p.parts):
         raise Refused('planning_document_invalid')
-    if value not in ('README.md', 'NOW.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
+    if value not in ('README.md', 'NOW.md', 'PLAN.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
         raise Refused('planning_document_invalid')
     if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', x) for x in p.parts):
         raise Refused('planning_document_invalid')
