@@ -44,7 +44,7 @@ def needs_you(text: str) -> list[str]:
             inside = line.startswith("## Needs the owner")
             continue
         match = _ITEM.match(line) if inside else None
-        if match:
+        if match and not match[1].startswith("~~"):  # a struck-through item is settled
             out.append(match[1])
     return out
 
