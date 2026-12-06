@@ -21,9 +21,12 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
-RECIPIENTS = ("claude-code", "codex", "grok")       # who can be asked and pick a request up in the ledger
+ACTORS = ("mc", "claude-code", "codex", "grok", "claude-chat", "robert")
+RECIPIENTS = ("claude-code", "codex", "grok", "claude-chat")       # who can be asked and pick a request up in the ledger
 CONNECTED = ("claude-code", "codex")               # who has an automated session connection or MC direct contact; grok checks `pending` itself
+# Parties nothing can wake (INIT-2026-0026 spec section 11, rule L1). Claude Chat acts only when the owner opens it and reads and writes
+# through the owner's connected folder, so a request to it is "waiting for the party" until it picks the request up; that wait is shown with its age.
+NOT_WAKEABLE = ("claude-chat",)
 EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel")
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
 ACTION_MAX = 4000
@@ -284,7 +287,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     if frm not in ACTORS:
         raise Refused("invalid", "Unknown sender.")
     if to not in RECIPIENTS:
-        raise Refused("invalid", "A request can be addressed to claude-code, codex or grok.")
+        raise Refused("invalid", "A request can be addressed to claude-code, codex, grok or claude-chat.")
     if frm == to:
         raise Refused("invalid", "A request cannot be addressed to its sender.")
     if conversation_id is not None and not valid_conversation(conversation_id):
@@ -358,12 +361,25 @@ def _derive(request: dict, events: list[dict]) -> dict:
     return {"stage": stage, "closed": closed, "needs_you": waiting if closed is None else None}
 
 
+def _waiting_for_party(request: dict, derived: dict) -> dict | None:
+    """For a request to a party nothing can wake: who it waits for and how long (seconds) since it was filed, until the party picks it up.
+    A receipt is pickup, not completion; this is only the wait before pickup."""
+    if request.get("to") not in NOT_WAKEABLE or derived["closed"] is not None or derived["stage"] != "queued":
+        return None
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(request["created_at"].replace("Z", "+00:00"))).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        age = 0.0
+    return {"party": request["to"], "age_s": max(0, int(age))}
+
+
 def load(root: str, rid: str) -> dict | None:
     request = _request(root, rid)
     if request is None:
         return None
     events = _events(root, rid)
-    return {"request": request, "events": events, **_derive(request, events)}
+    derived = _derive(request, events)
+    return {"request": request, "events": events, **derived, "waiting_for_party": _waiting_for_party(request, derived)}
 
 
 @contextlib.contextmanager
