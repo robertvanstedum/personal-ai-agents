@@ -35,7 +35,8 @@ aim.
    and a shared model of meaning are applied to mini-moi itself first, so that
    the method transfers.
 7. **A mini-moi for someone else.** The long-term aim is that a mini-moi can be
-   set up for another person or another setting.
+   set up for another person or another setting. Release 1.3 is the first step:
+   mini-moi for the business domain.
 
 ## How to read it
 
@@ -53,6 +54,31 @@ The work in flight gives the two partners better tools for following work
 through, and adds bounded agents under them. Master Craftsman sets and enforces
 the standards for how mini-moi is built and operated, and the agents working in
 each area act with autonomy inside those standards.
+
+### Release 1.3: mini-moi for the business domain
+
+The same mini-moi, applied to a business. The aim carries over: the people of
+a firm and its agents get better together over time, and the firm keeps its
+own record of what was decided, why, and how it turned out.
+
+- Each business function is a domain and runs the same loop mini-moi's
+  domains run today, under a director agent, with people called in where
+  they are needed.
+- One structure and one set of patterns sit under every function, so the
+  work is recorded in the same terms wherever it happens.
+- The same three guards apply: a spend cap, Stop, and sign-off for each
+  effect that moves money, publishes outside, or writes to a system of
+  record.
+- Good practice found in the business instance is brought back into
+  mini-moi. Hardening mini-moi and building the business instance are one
+  piece of work.
+- A prototype comes first, as a proof of concept, in its own containers on
+  staging. An official release is committed to only after the prototype has
+  shown the flow end to end.
+- It draws on items 6, 9, 15, 16 and 18.
+
+Status: design. The specification for the prototype is adopted; nothing is
+built.
 
 ### 1. Shared notebook
 
@@ -298,6 +324,7 @@ medium business, or somewhere else altogether.
 
 | No. | Initiative | Group | Status |
 |---|---|---|---|
+| 1.3 | Mini-moi for the business domain (prototype first, as proof of concept) | In flight | Design |
 | 1 | Shared notebook | In flight | Spec ready |
 | 2 | Send now | In flight | Backlog |
 | 3 | Following agreed work to completion | In flight | Design |
