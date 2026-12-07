@@ -4,6 +4,8 @@ Canonical records are read under the existing outer Journal guard. This module
 never edits Journal, manufactures a completion ACK, or creates task/effect IDs.
 Missing pending-authority/continuation integration refuses execution.
 """
+from __future__ import annotations        # the Mac runs this file with Python 3.9
+
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING

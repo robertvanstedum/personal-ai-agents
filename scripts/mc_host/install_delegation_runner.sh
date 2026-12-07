@@ -81,7 +81,7 @@ fi
 install -d -m 0700 "$BASE" "$BASE/work" "$BASE/artifacts" "$BASE/mirrors"
 git -C "$REPO_DIR" fetch --quiet origin main
 rm -rf "$BUNDLE.new" && mkdir -p "$BUNDLE.new"
-git -C "$REPO_DIR" archive origin/main core/__init__.py core/mc_delegation_runner core/mc_delegation_dispatcher \
+git -C "$REPO_DIR" archive origin/main core/__init__.py core/canonical_json.py core/mc_delegation_runner core/mc_delegation_dispatcher \
   | tar -x -C "$BUNDLE.new"
 cat > "$BUNDLE.new/run_runner.py" <<'EOF'
 import sys
