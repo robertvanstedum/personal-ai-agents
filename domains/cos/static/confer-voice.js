@@ -327,12 +327,21 @@ export function conferSessions(d) {
     old.remove();
   }
 
+  // Once a session's block is in the conversation, the lines painted while it was live have done their job. Left there,
+  // the chat's redraw (cos-history-ui.js) carried them to the bottom again after every later message.
+  function settle(sid) {
+    for (const line of [...(d.chat.querySelectorAll?.('[data-live-spoken]') || [])]) {
+      if (line.getAttribute('data-live-spoken') === sid) line.remove();
+    }
+  }
+
   // The reveal at this page's own End: the session's records, from her store, at the end of the conversation.
   async function reveal(sid, cid = conversation()) {
     const view = await detail(sid, cid);
     if (cid !== conversation()) return false;
     if (!view || view.state === 'live') return false;
     shown.add(sid);
+    settle(sid);
     d.chat.append(render(view));
     try { doc.dispatchEvent(new CustomEvent('cos:voice-ended')); } catch (_) { /* a test document with no events */ }
     if (typeof d.chat.scrollHeight === 'number') d.chat.scrollTop = d.chat.scrollHeight;
@@ -409,6 +418,7 @@ export function conferSessions(d) {
       if (!fresh || fresh.state === 'live') continue;
       const at = Date.parse(view.started_at || '');
       const next = [...d.chat.querySelectorAll('.msg[data-at]')].find((m) => !m.closest('.voice-session') && Date.parse(m.dataset.at) > at);
+      settle(sid);
       d.chat.insertBefore(render(fresh), next || null);
     }
   }
@@ -504,7 +514,7 @@ export function conferVoice(d) {
       /^(?!(?:decision|task)\s*:)(?:(?:recommendation|answer|summary|next step|status|note)\s*[:\-–—]\s*|[A-Za-z][\w'’]*(?:\s+[A-Za-z][\w'’]*){0,2}\s*:\s+)/i, '')).filter((part) => part.trim()).join(' ');
     const log = els.chat;
     if (!log || !clean || typeof log.append !== 'function') return;
-    const box = make('div', { class: who === 'You:' ? 'msg msg-voice msg-user' : 'msg msg-voice msg-cos', 'data-live-spoken': '' });
+    const box = make('div', { class: who === 'You:' ? 'msg msg-voice msg-user' : 'msg msg-voice msg-cos', 'data-live-spoken': s?.sessionId?.() || '' });
     box.append(make('div', { class: 'msg-label' }, who), make('div', { class: 'msg-text' }, clean));
     log.append(box);
     try { log.scrollTop = log.scrollHeight; } catch (_) { /* the line is already in the thread */ }

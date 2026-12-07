@@ -995,7 +995,7 @@ void refreshLegacyAvailability();
 // (her routes not installed, or admission off): Confer is exactly as it was. Not while a voice session of today's modes
 // runs: the path changes once it has ended.
 const DIRECT_CAPABILITIES='../api/realtime-voice/direct/api/realtime-voice/capabilities';
-const DIRECT_KEY='20261205-quiet2';   // 5 Dec (#799): the quiet check ignores noise and cannot be held off for good; the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
+const DIRECT_KEY='20261207-lines1';   // 7 Dec: a finished call's live lines leave the chat once its block is shown. 5 Dec (#799): the quiet check ignores noise and cannot be held off for good; the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
 // Not while a session of today's modes runs, nor while an earlier one's end is unconfirmed (its restart block, Gate 2 Q N10).
 // Admitted and refused (Q S2): the button says why, and no other mode is offered.
 function adoptDirect(){
