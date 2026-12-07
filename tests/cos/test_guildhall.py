@@ -130,20 +130,6 @@ def test_real_coordinator_retains_memory_and_exact_owner_operations(tmp_path):
     assert notes==['Our decision'] and len(calls)==1
 
 
-def test_closed_room_never_asks_the_vault():
-    from domains.cos.vault_context import call_with_vault
-    asked=[]
-    backend=SimpleNamespace(call_backend=lambda p,c,t:'ok')
-    env={'MINIMOI_VAULT_ASK_URL':'http://vault','MINIMOI_VAULT_ASK_TOKEN':'t','MINIMOI_VAULT_ASK_CONVERSATIONS':'guildhall:'}
-    ctx={'meeting_scope':'closed','confer':{'conversation_id':'guildhall:r:t'}}
-    assert call_with_vault(backend,'q',ctx,{},retrieve=lambda *a,**k:asked.append(1),environ=env)=='ok'
-    assert asked==[]
-    # Control: the same turn in an owner-private room does ask, so the refusal above is the scope's doing.
-    ctx=dict(ctx,meeting_scope='owner_private')
-    call_with_vault(backend,'q',ctx,{},retrieve=lambda *a,**k:asked.append(1) or (_ for _ in ()).throw(ValueError()),environ=env)
-    assert asked==[1]
-
-
 def test_a_reissued_claim_replays_the_same_turn(tmp_path):
     calls=[]
     c,h=setup(tmp_path,lambda text,**k:calls.append(1) or SimpleNamespace(reply='ok'))

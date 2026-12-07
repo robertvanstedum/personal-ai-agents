@@ -1,240 +1,348 @@
+"""#841: Chief of Staff's Vault on demand. Nothing is searched before the agent; ``cos_vault`` serves only the owner's own
+chats on the CoS page; the reply's citations are checked against what this turn's searches returned."""
+import hashlib
+import logging
+import sys
+import threading
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
-from domains.cos.vault_context import UNAVAILABLE, call_with_vault
+from core.memory_ask import context as renderer
+from core.memory_ask.consumer import Retrieved
+from domains.cos import vault_context as V
+from domains.cos.binding import BindingStore, TurnBinder
+from domains.cos.history import DEFAULT_CONVERSATION_ID, History, backend_session
+from domains.cos.store.writer import StoreWriter
+from domains.cos.tool_listener import create_app
+
+CONFIG = {"MINIMOI_VAULT_ASK_URL": "http://vault-ask:8771", "MINIMOI_VAULT_ASK_TOKEN": "private-token"}
+TOKEN = "t" * 40
+INST = "a" * 32
+USER = "cos-confer:" + "0" * 32
+PATH = "/internal/cos/v1/tools/cos_vault"
 
 
-class Backend:
-    def call_backend(self, prompt, context, policy):
-        self.input = (prompt, context.copy(), policy)
-        context["runtime_route"] = {"served_model": "actual-model"}
-        return "The agent's answer."
+def hit(file="a/one.md", lines=(1, 3), passage="Earlier decision"):
+    return {"file": file, "lines": list(lines), "passage": passage, "speaker": "human", "provenance": "original"}
 
 
-CONFIG = {"MINIMOI_VAULT_ASK_URL": "https://ask.example", "MINIMOI_VAULT_ASK_TOKEN": "private-token"}
-HIT = {"file": "decision.md", "lines": [1, 3], "passage": "Earlier decision", "speaker": "human", "provenance": "original"}
+def found(keyword=(), meaning=(), adjacent=None):
+    return Retrieved("ok", "", renderer.build({"keyword": list(keyword), "meaning": list(meaning),
+                                               "adjacent": adjacent or {"none": "not_retained"}}, max_chars=6000, max_bytes=12000))
 
 
-@pytest.mark.parametrize("environ,record_mode", [({}, "on_record"), (CONFIG, "off_record")])
-def test_disabled_and_private_turns_do_not_query_or_change_the_prompt(environ, record_mode):
-    backend = Backend()
-    context = {"system_prompt": "Standing instructions", "record_mode": record_mode}
+class Vault:
+    """The Ask consumer's stand-in: answers in order, and records what it was asked."""
 
-    def forbidden(_, **kwargs):
-        pytest.fail("retrieval must not run")
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
 
-    assert call_with_vault(backend, "Owner's words", context, {}, retrieve=forbidden, environ=environ) == "The agent's answer."
-    assert backend.input[0] == "Owner's words"
-    assert backend.input[1]["system_prompt"] == "Standing instructions"
+    def __call__(self, query, **kw):
+        self.asked.append((query, kw.get("private")))
+        answer = self.answers.pop(0) if self.answers else found([hit()])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer() if callable(answer) else answer
 
 
-def test_evidence_and_retained_citations_reach_the_same_agent_without_replacing_owner_text():
-    backend = Backend()
-    context = {"system_prompt": "Standing instructions"}
-    built = SimpleNamespace(mark_synthesis=lambda text: text + " [checked retained ranges]", report={"passages_prepared": 1})
-    result = SimpleNamespace(prompt_block="BEGIN SOURCE DATA\nEarlier decision\nEND SOURCE DATA", built=built,
-                             report={"hook_status": "ok"})
+class Rig:
+    """The real listener, binding store and history, with the agent played by a function that calls the tool."""
+
+    def __init__(self, tmp_path, vault=None, wait_s=5.0):
+        self.bindings = BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
+        self.bindings.start_epoch("e1")
+        self.history = History(tmp_path / "cos", "dev")
+        self.evidence = V.TurnEvidence()
+        self.vault = vault or Vault()
+        tool = V.CosVault(evidence=self.evidence, history=self.history, retrieve=self.vault, wait_s=wait_s)
+        self.client = create_app(bindings=self.bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, vault=tool,
+                                 token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
+        self.client.post("/internal/cos/v1/instance", json={"instance": INST}, headers={"Authorization": "Bearer " + TOKEN})
+        self.binder, self.n = TurnBinder(self.bindings), 0
+
+    def turn(self, agent, *, chat=None, origin="owner", scope=None, record_mode=None, **binding):
+        """One turn through the real citation boundary. ``agent(call)`` writes the reply; ``call(query)`` is cos_vault."""
+        self.n += 1
+        turn_id, run = f"turn-{self.n}", f"chatcmpl_{self.n:08x}-0000-0000-0000-000000000000"
+        entry = "cos-agent-a" if scope is None else "cos-meeting"
+        bound = dict({"origin": origin, "principal": "robert"}, **binding)
+        if chat:
+            bound["history"] = {"conversation_id": chat, "turn_id": "x"}
+        context = {"system_prompt": "S", "binding": bound if origin else None, "confer": {
+            "conversation_id": backend_session(chat) if chat else "owner", "receipt_id": turn_id}}
+        if scope:
+            context["meeting_scope"] = scope
+        if record_mode:
+            context["record_mode"] = record_mode
+
+        def call(query="voice in October 2026", call_id="c1", **args):
+            return self.client.post(PATH, json={"arguments": {"operation": "search", "query": query, **args}}, headers={
+                "Authorization": "Bearer " + TOKEN, "X-CoS-Session": f"agent:{entry}:openai-user:{USER}",
+                "X-CoS-Agent": entry, "X-CoS-Run": run, "X-CoS-Tool-Call": call_id, "X-CoS-Instance": INST}).json
+
+        def call_backend(prompt, ctx, policy):
+            assert (prompt, ctx["system_prompt"]) == ("Owner's words", "S")          # nothing was added before the agent
+            if self.binder.begin(turn_id=turn_id, session_user=USER, agent_entry=entry, meeting_scope=scope,
+                                 conversation_id=ctx["confer"]["conversation_id"], binding=ctx["binding"]):
+                assert self.binder.attach(turn_id, run)
+            try:
+                return agent(call)
+            finally:
+                self.bindings.end(turn_id)
+        return V.call_with_citations(SimpleNamespace(call_backend=call_backend), "Owner's words", context, {},
+                                     evidence=self.evidence)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    return Rig(tmp_path)
+
+
+def ask(out, **kw):
+    """An agent that searches once and keeps the tool's answer."""
+    def agent(call):
+        out.append(call(**kw))
+        return "ok"
+    return agent
+
+
+# ── nothing before the agent ──
+
+MEETING = {"origin": "meeting", "principal": "robert", "audience": "r", "claim_id": "c", "room_generation": "g"}
+TURNS = {"typed": ("html_text", {"origin": "owner", "principal": "robert"}, None),
+         "direct voice": ("html_voice", {"origin": "owner", "principal": "robert", "read_only": True}, None),
+         "managed voice": ("html_voice", None, None),
+         "telegram": ("telegram_text", {"origin": "service:telegram", "principal": "robert"}, None),
+         "relayed": ("api_text", {"origin": "service:mc", "principal": "robert"}, None),
+         "meeting": ("guildhall", MEETING, "owner_private"), "closed room": ("guildhall", None, "closed")}
+
+
+@pytest.fixture
+def cos(monkeypatch, tmp_path):
+    """The CoS app with its scheduler stubbed, as in test_cos_prompt_order.py."""
+    for name in ("apscheduler", "apscheduler.schedulers", "apscheduler.schedulers.background", "apscheduler.triggers",
+                 "apscheduler.triggers.cron", "apscheduler.triggers.interval"):
+        monkeypatch.setitem(sys.modules, name, MagicMock())
+    for key, value in {"DATABASE_URL": "postgresql://u:p@127.0.0.1:1/none", "DISABLE_TELEGRAM_POLL": "1",
+                       "COS_BACKEND_TYPE": "grok", "MINIMOI_LIMITS_DIR": str(tmp_path / "limits"),
+                       "COS_REMINDERS_DIR": str(tmp_path / "reminders")}.items():
+        monkeypatch.setenv(key, value)
+    sys.modules.pop("domains.cos.chief_of_staff", None)
+    import domains.cos.chief_of_staff as module
+    yield module
+    sys.modules.pop("domains.cos.chief_of_staff", None)
+
+
+@pytest.mark.parametrize("kind", TURNS)
+def test_no_turn_asks_the_vault_before_the_agent(kind, monkeypatch, cos):
+    from core.memory_ask import consumer
+    for key, value in CONFIG.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(consumer, "retrieve", lambda *a, **k: pytest.fail("searched before the agent"))
+    monkeypatch.setattr(consumer, "default_post", lambda *a, **k: pytest.fail("asked before the agent"))
+    monkeypatch.setattr(cos, "_build_confer_context", lambda: {"recent_memory": "", "system_prompt": "S"})
     seen = []
-    original_call = backend.call_backend
-    def source_answer(*args):
-        original_call(*args)
-        return "[VAULT_SYNTHESIS]The earlier decision was recorded.[/VAULT_SYNTHESIS]"
-    backend.call_backend = source_answer
-    reply = call_with_vault(backend, "Why did we decide?", context, {},
-                           retrieve=lambda query, **kwargs: (seen.append(query), result)[1], environ=CONFIG)
-    assert seen == ["Why did we decide?"]
-    assert backend.input[0] == "Why did we decide?"
-    assert "Standing instructions" in backend.input[1]["system_prompt"]
-    assert "Earlier decision" in backend.input[1]["system_prompt"]
-    assert context["runtime_route"]["served_model"] == "actual-model"
-    assert reply.endswith("[checked retained ranges]")
+    monkeypatch.setattr(cos, "_backend", SimpleNamespace(
+        call_backend=lambda p, c, t: seen.append((p, c["system_prompt"])) or "Good morning.", backend_label="b", model_label="m"))
+    channel, binding, scope = TURNS[kind]
+    result = cos._process_confer_turn("Good morning!", channel=channel, conversation_id="cosc-" + "a" * 24, binding=binding,
+                                      meeting_scope=scope, meeting_context="earlier words" if scope else None)
+    assert result.reply == "Good morning." and seen[0][0] == "Good morning!" and "VAULT" not in seen[0][1]
 
 
-def test_broken_retrieval_keeps_the_answer_and_explains_missing_evidence_without_secrets():
-    backend = Backend()
-    context = {"system_prompt": "Standing instructions"}
+# ── which turns may search ──
 
-    def broken(_, **kwargs):
-        raise ValueError("secret private-token URL or query")
-
-    assert call_with_vault(backend, "Owner's words", context, {}, retrieve=broken, environ=CONFIG) == "The agent's answer."
-    assert UNAVAILABLE in backend.input[1]["system_prompt"]
-    assert "private-token" not in repr(context)
-
-
-def test_unavailable_result_is_explained_even_if_consumer_returns_no_block():
-    backend = Backend()
-    context = {}
-    result = SimpleNamespace(prompt_block=None, built=None, report={"hook_status": "disabled", "code": "bad_config"})
-    call_with_vault(backend, "History?", context, {}, retrieve=lambda _, **kwargs: result, environ=CONFIG)
-    assert UNAVAILABLE in backend.input[1]["system_prompt"]
+def test_a_typed_turn_and_a_spoken_lookup_may_search(rig):
+    chat, out = rig.history.create("Plans")["conversation_id"], []
+    rig.turn(ask(out), chat=chat)
+    rig.turn(ask(out), chat=chat, read_only=True)
+    assert [(o["status"], o["code"], o["data"]) for o in out] == [("done", "ok", {"passages": 1})] * 2
+    assert "Earlier decision" in out[0]["message"] and V.SYNTHESIS_RULE in out[0]["message"] and V.HISTORY in out[0]["message"]
+    assert rig.vault.asked == [("voice in October 2026", False)] * 2
 
 
-def test_backend_failure_is_preserved_and_not_misreported_as_retrieval_failure():
-    class BrokenBackend:
-        def call_backend(self, *args):
-            raise RuntimeError("agent failed")
-
-    with pytest.raises(RuntimeError, match="agent failed"):
-        call_with_vault(BrokenBackend(), "question", {}, {}, environ={})
-
-
-@pytest.mark.parametrize("payload", [
-    {"error": "unavailable"},
-    {"keyword": [], "meaning": [], "adjacent": {"none": "not_retained"}},
-    {"keyword": [HIT], "meaning": []},
+@pytest.mark.parametrize("turn,code", [
+    ({"origin": "service:telegram"}, "vault_not_here"), ({"origin": "service:mc"}, "vault_not_here"),
+    ({"origin": "owner"}, "vault_not_here"),                                              # no source_ref
+    ({"origin": None}, "run_unattached"),
+    ({"origin": "meeting", "scope": "owner_private", **{k: MEETING[k] for k in ("audience", "claim_id", "room_generation")}},
+     "vault_not_here"),
 ])
-def test_real_renderer_does_not_mark_an_unrelated_agent_answer(payload):
-    renderer = pytest.importorskip("core.memory_ask.context")
-    built = renderer.build(payload, max_chars=6000, max_bytes=12000)
-    result = SimpleNamespace(prompt_block=built.block, built=built, report=built.report)
-    answer = call_with_vault(Backend(), "What is the current status?", {}, {},
-                            retrieve=lambda _, **kwargs: result, environ=CONFIG)
-    assert answer == "The agent's answer."
+def test_other_turns_are_refused(rig, turn, code):
+    out = []
+    rig.turn(ask(out), **turn)
+    assert (out[0]["status"], out[0]["code"]) == ("refused", code) and rig.vault.asked == []
 
 
-def test_real_renderer_checks_only_the_vault_synthesis_ranges():
-    renderer = pytest.importorskip("core.memory_ask.context")
-    built = renderer.build({"keyword": [HIT], "meaning": []})
-    assert built.report["passages_prepared"] == 1
-    result = SimpleNamespace(prompt_block=built.block, built=built, report=built.report)
-    backend = SimpleNamespace(call_backend=lambda *args: (
-        "The current tool reports everything healthy.\n"
-        "[VAULT_SYNTHESIS]The earlier decision was made (decision.md:2). "
-        "A different decision was made (decision.md:99).[/VAULT_SYNTHESIS]"))
-    answer = call_with_vault(backend, "question", {}, {}, retrieve=lambda _, **kwargs: result, environ=CONFIG)
-    assert answer.startswith("The current tool reports everything healthy.\n")
-    assert answer.count("[unsupported:") == 1
-    assert "citation is not a passage" in answer
-    assert "[VAULT_SYNTHESIS]" not in answer
+def test_telegram_is_refused_even_if_it_named_a_chat(rig):
+    out = []
+    rig.turn(ask(out), origin="service:telegram", chat=rig.history.create("Plans")["conversation_id"])
+    assert out[0]["code"] == "vault_not_here" and rig.vault.asked == []
 
 
-def test_actual_openclaw_adapter_receives_evidence_as_system_data():
-    from domains.cos.backends.openclaw_backend import OpenClawBackend
-    renderer = pytest.importorskip("core.memory_ask.context")
-    built = renderer.build({"keyword": [HIT], "meaning": []})
-    result = SimpleNamespace(prompt_block=built.block, built=built, report=built.report)
-    sent = []
-    def post(url, **kwargs):
-        sent.append(kwargs["json"])
-        return SimpleNamespace(status_code=200, json=lambda: {
-            "choices": [{"message": {"content": "The agent's answer."}}],
-            "model": "openclaw/cos-agent-a"})
-    backend = OpenClawBackend(write_memory=lambda _: True, dispatch_tool=lambda *_: {},
-        gateway_url="http://cos-agent-a:18789/v1", gateway_token="synthetic-token", http_post=post)
-    context = {"system_prompt": "Standing instructions", "confer": {"conversation_id": "synthetic-vault"}}
-    call_with_vault(backend, "Explain the earlier choice", context, {},
-        retrieve=lambda _, **kwargs: result, environ=CONFIG)
-    assert len(sent) == 1
-    assert sent[0]["messages"][1] == {"role": "user", "content": "Explain the earlier choice"}
-    assert built.block in sent[0]["messages"][0]["content"]
-    assert "private-token" not in str(sent)
+def test_a_uat_chat_and_an_off_record_turn_are_refused(rig):
+    out = []
+    rig.turn(ask(out), chat=rig.history.create("Check", uat=True)["conversation_id"])
+    rig.turn(ask(out), chat=rig.history.create("Plans")["conversation_id"], record_mode="off_record")
+    assert [o["code"] for o in out] == ["vault_not_here"] * 2 and rig.vault.asked == []
 
 
-def test_synthesis_copies_full_retained_file_paths_and_cites_every_claim_sentence():
-    from domains.cos.vault_context import SYNTHESIS_RULE
-    renderer = pytest.importorskip("core.memory_ask.context")
-    full_path = "conversations/01M00000000000000000000000.md"
-    hit = {**HIT, "file": full_path, "lines": [10, 12]}
-    built = renderer.build({"keyword": [hit], "meaning": []})
-    result = SimpleNamespace(prompt_block=built.block, built=built, report=built.report)
-    backend = Backend()
-    original = backend.call_backend
-    def answer(*args):
-        original(*args)
-        return (
-            "[VAULT_SYNTHESIS]The earlier owner decision was recorded "
-            f"({full_path}:10-12). "
-            "Another earlier decision was recorded (01M00000000000000000000000.md:10-12). "
-            "This final claim has no citation.[/VAULT_SYNTHESIS]"
-        )
-    backend.call_backend = answer
-    owner_text = "What was the earlier decision?"
-    reply = call_with_vault(backend, owner_text, {}, {},
-                            retrieve=lambda _, **kwargs: result, environ=CONFIG)
-    assert backend.input[0] == owner_text
-    assert SYNTHESIS_RULE in backend.input[1]["system_prompt"]
-    assert "including its directory prefix" in SYNTHESIS_RULE
-    assert "every claim sentence" in SYNTHESIS_RULE
-    assert "never the claim in one sentence" in SYNTHESIS_RULE and "b.md:51-54" in SYNTHESIS_RULE
-    assert reply.count("[unsupported:") == 2
-    assert f"({full_path}:10-12)." in reply
-    assert "citation is not a passage this query returned" in reply
-    assert "no file:line citation from this query" in reply
-    assert "[VAULT_SYNTHESIS]" not in reply and "[/VAULT_SYNTHESIS]" not in reply
+def test_a_third_search_is_refused_and_a_repeated_call_is_not_searched_again(rig):
+    out = []
+
+    def agent(call):
+        out.extend(call(call_id=c) for c in ("c1", "c1", "c2", "c3"))
+        return "ok"
+    rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
+    assert [o["code"] for o in out] == ["ok", "ok", "ok", "quota_exceeded"] and out[0] == out[1]
+    assert len(rig.vault.asked) == 2
 
 
-# ── conversation scope (review finding, 17 Oct): production asks only for Guild MC conversations ──
-
-@pytest.mark.parametrize("conversation,asked", [("guild-0123abcd", True), ("owner", False), ("telegram-42", False), (None, False)])
-def test_production_scope_limits_the_vault_to_guild_mc_conversations(conversation, asked):
-    from domains.cos import vault_context as V
-    env = {"MINIMOI_VAULT_ASK_URL": "http://vault-ask:8771", "MINIMOI_VAULT_ASK_TOKEN": "t", "MINIMOI_VAULT_ASK_CONVERSATIONS": "guild-"}
-    calls = []
-
-    class Backend:
-        def call_backend(self, prompt, context, tool_policy):
-            return "reply"
-    def retrieve(prompt, **kw):
-        calls.append(prompt)
-        raise RuntimeError("stop after the call is recorded")
-    context = {"system_prompt": "s", "confer": {"conversation_id": conversation}} if conversation else {"system_prompt": "s"}
-    V.call_with_vault(Backend(), "what did we do in May", context, {}, retrieve=retrieve, environ=env)
-    assert bool(calls) is asked
+@pytest.mark.parametrize("args", [{"query": "x" * 201}, {"query": "  "}, {"query": 5}, {"private": False}, {"k": 50}])
+def test_the_model_sends_a_short_query_and_nothing_else(rig, args):
+    out = []
+    rig.turn(ask(out, **args), chat=rig.history.create("Plans")["conversation_id"])
+    assert out[0]["code"] == "arguments_invalid" and rig.vault.asked == []
 
 
-def test_unset_scope_keeps_every_conversation_as_before():
-    from domains.cos import vault_context as V
-    assert V.in_scope({"confer": {"conversation_id": "owner"}}, {}) is True
+# ── private ──
+
+def test_the_first_chat_is_judged_by_its_own_record_not_its_session_name(rig):
+    rig.history.create("other")
+    rig.history._ensure_conversation(DEFAULT_CONVERSATION_ID, "Chief of Staff", private=True)
+    assert backend_session(DEFAULT_CONVERSATION_ID) == "owner"
+    rig.turn(ask([]), chat=DEFAULT_CONVERSATION_ID)
+    assert rig.vault.asked == [("voice in October 2026", True)]
 
 
-@pytest.mark.parametrize("flag", [True, None, "yes", RuntimeError])
-def test_a_private_or_unreadable_cos_conversation_reads_the_vault_privately(flag):
-    """#532 (Robert, 12 Nov 2026), replacing the #516 rule: a Private CoS conversation still reads the Vault, so CoS keeps
-    Robert's history, but every query it sends is marked private (logged without words or record ids). Anything but
-    private False (an unreadable record, a lookup that fails) counts as private: it fails closed to the private mark."""
-    backend = Backend()
-    context = {"system_prompt": "S", "confer": {"conversation_id": "cosc-" + "a" * 24}}
-
-    def lookup(_):
-        if flag is RuntimeError:
-            raise RuntimeError("history unreadable")
-        return flag
-
-    calls = []
-    result = SimpleNamespace(prompt_block="", built=None, report={"hook_status": "ok"})
-
-    def retrieve(query, **kwargs):
-        calls.append(kwargs.get("private"))
-        return result
-
-    assert call_with_vault(backend, "Owner's words", context, {}, retrieve=retrieve, environ=CONFIG,
-                           is_private=lookup) == "The agent's answer."
-    assert call_with_vault(backend, "Owner's words", dict(context), {}, retrieve=retrieve,
-                           environ=CONFIG) == "The agent's answer."
-    assert calls == [True, True]
+def test_a_private_or_unreadable_chat_asks_privately(rig, monkeypatch):
+    private = rig.history.create("Private", private=True)["conversation_id"]
+    rig.turn(ask([]), chat=private)
+    rig.turn(ask([]), chat="cosc-" + "f" * 24)                                            # no record
+    monkeypatch.setattr(rig.history, "conversation", lambda _: (_ for _ in ()).throw(OSError("unreadable")))
+    rig.turn(ask([]), chat=private)
+    assert [private for _, private in rig.vault.asked] == [True, True, True]
 
 
-def test_an_off_record_turn_still_never_queries_the_vault():
-    backend = Backend()
-    context = {"system_prompt": "S", "record_mode": "off_record", "confer": {"conversation_id": "cosc-" + "c" * 24}}
+# ── citations ──
 
-    def forbidden(_, **kwargs):
-        pytest.fail("retrieval must not run")
-
-    assert call_with_vault(backend, "Owner's words", context, {}, retrieve=forbidden, environ=CONFIG,
-                           is_private=lambda cid: True) == "The agent's answer."
+ONE, TWO, NEAR_ONE, NEAR_TWO = "a/one.md", "b/two.md", "c/near-one.md", "d/near-two.md"
 
 
-def test_an_on_record_cos_conversation_still_asks_the_vault():
-    backend = Backend()
-    context = {"system_prompt": "S", "confer": {"conversation_id": "cosc-" + "b" * 24}}
-    asked = []
-    result = SimpleNamespace(prompt_block="", built=None, report={"hook_status": "ok"})
-    kwargs_seen = []
-    call_with_vault(backend, "Why?", context, {},
-                    retrieve=lambda q, **k: (asked.append(q), kwargs_seen.append(k), result)[2], environ=CONFIG,
-                    is_private=lambda cid: False)
-    assert asked == ["Why?"]
-    assert "private" not in kwargs_seen[0]           # an on-record query is logged as before
+def test_both_searches_support_a_citation_with_their_adjacent_passages(tmp_path):
+    rig = Rig(tmp_path, Vault(found([hit(ONE)], adjacent=hit(NEAR_ONE)), found(meaning=[hit(TWO)], adjacent=hit(NEAR_TWO))))
+
+    def agent(call):
+        call(call_id="c1"), call(call_id="c2")
+        return ("Everything is healthy today.\n[VAULT_SYNTHESIS]The first choice was made early (a/one.md:2). "
+                "Both talks agreed on that (a/one.md:1-3, b/two.md:3). "
+                "Two nearby talks mention it too (c/near-one.md:1 and d/near-two.md:2). "
+                "A fourth talk said otherwise (a/one.md:99). This claim has no source.[/VAULT_SYNTHESIS]")
+    reply = rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
+    lines = reply.split("\n")
+    assert lines[0] == "Everything is healthy today."                                     # outside the marks: not checked
+    assert ["[unsupported" in line for line in lines[1:]] == [False, False, False, True, True]
+    assert "citation is not a passage" in lines[4] and "VAULT_SYNTHESIS" not in reply
+
+
+@pytest.mark.parametrize("second", [RuntimeError("secret private-token"), Retrieved("unavailable", "unavailable"), found()])
+def test_a_failed_or_empty_second_search_keeps_the_first(tmp_path, second):
+    rig, out = Rig(tmp_path, Vault(found([hit(ONE)]), second)), []
+
+    def agent(call):
+        out.extend((call(call_id="c1"), call(call_id="c2")))
+        return "[VAULT_SYNTHESIS]The first choice was made early (a/one.md:2).[/VAULT_SYNTHESIS]"
+    assert "[unsupported" not in rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
+    assert out[1]["code"] in ("vault_unavailable", "no_passages") and "private-token" not in str(out)
+
+
+def test_evidence_lasts_one_turn_and_a_later_turn_only_loses_its_marks(rig):
+    chat, words = rig.history.create("Plans")["conversation_id"], "The first choice was made early (a/one.md:2)."
+    rig.turn(ask([]), chat=chat)
+    assert rig.turn(lambda call: f"[VAULT_SYNTHESIS]{words}[/VAULT_SYNTHESIS]", chat=chat) == words
+    assert rig.evidence._turns == {}
+
+
+def test_an_agent_failure_is_passed_on_and_drops_the_evidence(rig):
+    def agent(call):
+        call()
+        raise RuntimeError("agent failed")
+    with pytest.raises(RuntimeError, match="agent failed"):
+        rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
+    assert rig.evidence._turns == {}
+
+
+# ── failure and time ──
+
+def test_an_unreadable_vault_is_never_an_empty_one(tmp_path):
+    rig, out = Rig(tmp_path, Vault(Retrieved("unavailable", "bad_config"), Retrieved("unavailable", "rate_limited"))), []
+    chat = rig.history.create("Plans")["conversation_id"]
+    rig.turn(ask(out), chat=chat)
+    rig.turn(ask(out), chat=chat)
+    assert [(o["status"], o["code"]) for o in out] == [("refused", "vault_unavailable"), ("refused", "vault_rate_limited")]
+    assert all(o["message"] == V.UNAVAILABLE for o in out)
+
+
+def test_a_blocked_search_is_given_up_and_its_late_result_dropped(tmp_path):
+    release, finished = threading.Event(), threading.Event()
+
+    def blocked():
+        release.wait(10)
+        finished.set()
+        return found([hit(ONE)])
+    rig, out = Rig(tmp_path, Vault(blocked), wait_s=0.05), []
+
+    def agent(call):
+        out.append(call())
+        release.set()
+        assert finished.wait(5)
+        return "[VAULT_SYNTHESIS]The first choice was made early (a/one.md:2).[/VAULT_SYNTHESIS]"
+    reply = rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
+    assert out[0]["code"] == "vault_unavailable" and "VAULT_SYNTHESIS" not in reply
+    assert V.WAIT_S == 8.0
+
+
+def test_a_search_that_outlives_its_turn_is_dropped():
+    evidence, release = V.TurnEvidence(), threading.Event()
+    tool = V.CosVault(evidence=evidence, history=SimpleNamespace(conversation=lambda _: {"private": False}),
+                      retrieve=lambda *a, **k: release.wait(5) and found([hit()]))
+    binding = SimpleNamespace(turn_id="t", origin="owner", scope="owner", source_ref={"conversation_id": "cosc-" + "a" * 24})
+    evidence.open("t")
+    out = []
+    waiting = threading.Thread(target=lambda: out.append(tool.serve(binding, "search", {"query": "x"}, call_id="c")))
+    waiting.start()
+    while not evidence._turns.get("t"):
+        pass
+    assert evidence.close("t") == []
+    release.set()
+    waiting.join(5)
+    assert out[0]["code"] == "turn_ended"
+
+
+def test_the_log_line_holds_the_turn_the_code_and_the_time_only(rig, caplog):
+    with caplog.at_level(logging.INFO):
+        rig.turn(ask([], query="a very private topic"), chat=rig.history.create("Plans")["conversation_id"])
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("cos_vault ")]
+    assert len(lines) == 1 and lines[0].startswith("cos_vault turn=turn-1 code=ok ms=")
+    assert "private topic" not in caplog.text and "Earlier decision" not in caplog.text
+
+
+# ── connected or not ──
+
+def test_the_tool_needs_the_url_the_token_and_history(tmp_path):
+    history = object()
+    make = lambda env, h=history: V.from_environ(env, evidence=V.TurnEvidence(), history=h)
+    assert make(CONFIG) is not None and make(CONFIG, None) is None and make({}) is None
+    assert all(make({**CONFIG, key: ""}) is None for key in CONFIG)
+    b = BindingStore(tmp_path / "b" / "x.sqlite3", "dev")
+    app = create_app(bindings=b, writer=StoreWriter(tmp_path / "s", "dev"), token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest())
+    out = app.test_client().post(PATH, json={"arguments": {"operation": "search", "query": "x"}},
+                                 headers={"Authorization": "Bearer " + TOKEN}).json
+    assert out["code"] == "tool_unavailable"
+
+
+def test_the_synthesis_rule_asks_for_full_paths_and_a_citation_per_sentence():
+    assert "including its directory prefix" in V.SYNTHESIS_RULE and "every claim sentence" in V.SYNTHESIS_RULE
+    assert "never the claim in one sentence" in V.SYNTHESIS_RULE and "b.md:51-54" in V.SYNTHESIS_RULE
