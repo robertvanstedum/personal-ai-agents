@@ -451,6 +451,36 @@ def test_health_keeps_unconfirmed_filing_red(setup,monkeypatch):
     assert repo.reconcile()=={'writer':'failed','reconciliation':'failed','unresolved':1}
 
 
+def _refuse(repo,call):
+    r=call('mc','update',{'initiative_id':'INIT-2026-9999','expected_revision':'0'*64,'content':'dummy','source_event_id':'SE-owner-mc'})
+    assert 400<=r.status_code<500
+    last=max(repo._outcomes().values(),key=lambda v:v['sequence'])
+    assert last['state']=='refused'
+
+
+def test_health_stays_green_after_a_refused_filing(setup):
+    """Production, 3 to 7 Dec: one refused create kept the writer red until the next save."""
+    repo,_,call,_,_=setup
+    healthy={'writer':'ok','reconciliation':'ok','unresolved':0}
+    _refuse(repo,call)                                      # the only outcome on record
+    assert repo.reconcile()==healthy
+    assert call('mc','create',{'title':'Saved','content':'dummy','source_event_id':'SE-owner-mc'}).status_code==200
+    _refuse(repo,call)                                      # after a save
+    assert repo.reconcile()==healthy
+
+
+def test_a_refusal_does_not_hide_an_unconfirmed_filing(setup,monkeypatch):
+    repo,_,call,_,_=setup
+    real=repo._git
+    def no_push(*a,**kw):
+        if a[0]=='push':raise PS.Unavailable('unreachable')
+        return real(*a,**kw)
+    monkeypatch.setattr(repo,'_git',no_push)
+    assert call('mc','create',{'title':'Unconfirmed','content':'dummy','source_event_id':'SE-owner-mc'}).status_code==503
+    _refuse(repo,call)
+    assert repo.reconcile()=={'writer':'failed','reconciliation':'failed','unresolved':1}
+
+
 def test_monitor_unreachable_writer_is_failed_in_watchdog(tmp_path):
     from scripts.jobs.planning_health import run
     from core.jobs.status import read_status
