@@ -508,6 +508,10 @@ services:
       # conversation ("owner") is added only by setting MINIMOI_COS_VAULT_CONVERSATIONS=guild-,owner in /opt/minimoi/.env.
       - MINIMOI_VAULT_ASK_CONVERSATIONS=${MINIMOI_COS_VAULT_CONVERSATIONS:-guild-}
       - COS_REMINDERS_DIR=/app/data/cos_reminders
+      # The partners' daily note to the owner (loops J and K, 07:50 owner time; core/partner_notes): the planning mirror
+      # below, and each partner's last-seen record in a folder of its own inside the reminders mount (in the daily backup).
+      - MINIMOI_PLAN_WATCH_ROOT=/minimoi/planning-studio
+      - MINIMOI_PLAN_WATCH_STATE=/app/data/cos_reminders/plan-watch
       # Confer files and recall (domains/cos/files.py, conversation_log.py): the scheduler's paths, then the same
       # folders as CoS's runtime sees them.
       - COS_FILES_INBOX=/app/data/cos-files/inbox
@@ -550,6 +554,8 @@ services:
       - ${MINIMOI_ROOT:-/opt/minimoi}/cos_pending_actions:/app/data/pending-actions
       # The career mirror for CoS Work, read-only, root-owned 0700 (1.2 data map spec; #502). Never the private/ parent.
       - ${MINIMOI_ROOT:-/opt/minimoi}/private/professional:/minimoi/private/professional:ro
+      # The live planning mirror, read-only, for the partners' daily note: the folder cos-agent-a already reads.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/planning/tree:/minimoi/planning-studio:ro
       # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; never mounted into cos-agent-a).
       - ${MINIMOI_ROOT:-/opt/minimoi}/push-raise:/run/secrets/push-raise:ro
     ports:
