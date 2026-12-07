@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 
 from flask import Flask
 import pytest
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "docker/cos-agent-a/plan-access.cjs"
 CONFIG = ROOT / "docker/cos-agent-a/openclaw.json"
 ASTRA, SOL = "plan-openai-strong", "plan-openai-mid"
+REQUEST_OWNER = model_route._request_owner
 PLAN_ENV = {"COS_RUNTIME_MODEL_ACCESS": "plan", "COS_PLAN_MODEL": "openai/gpt-6-astra",
             "COS_PLAN_ROUTES": "openai/gpt-6-sol,openai/gpt-6-luna", "COS_PLAN_AUTH_PROFILE": "openai:robert"}
 
@@ -328,6 +330,49 @@ def test_a_page_turn_takes_the_owners_voice_model_and_the_next_turn_on_the_threa
     assert model_route.last_turn(cos._history, cid)["served"] is None
 
 
+@pytest.mark.parametrize("background", [True, False])
+def test_a_message_sent_by_the_page_takes_the_owners_voice_model(page, monkeypatch, background):
+    """The page sends in the background: the turn runs on a thread with no request, so the owner must travel with it."""
+    import time
+    cos, seen, _ = page
+    monkeypatch.setattr(model_route, "_request_owner", REQUEST_OWNER)       # the real one, not the fixture's stand-in
+    cid = cos._history.ensure_default()["conversation_id"]
+    _voice(cos._history, "xai", owner=7)
+    sent = cos.app.test_client().post("/ui/send", headers={"X-Minimoi-Auth-Id": "7"}, json={
+        "text": "hello", "request_id": "b" * 32, "conversation_id": cid, "background": background, "_owner": "someone-else"})
+    assert sent.status_code == (202 if background else 200), sent.get_json()
+    deadline = time.monotonic() + 5
+    while not model_route.last_turn(cos._history, cid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert seen == ["openai/gpt-6-sol"] and model_route.last_turn(cos._history, cid)["route_id"] == SOL
+
+
+def test_a_spoken_request_takes_the_owners_voice_model(page, monkeypatch):
+    """Her voice runs the turn on its own thread, through the function chief_of_staff hands it (direct_voice.typed_turn)."""
+    from domains.cos.direct_voice import ChiefOfStaff
+    cos, seen, _ = page
+    monkeypatch.setattr(model_route, "_request_owner", REQUEST_OWNER)
+    cid = cos._history.ensure_default()["conversation_id"]
+    _voice(cos._history, "xai", owner=7)
+    host = object.__new__(ChiefOfStaff)
+    host._files = lambda: None
+    host._request_binding = lambda: {"origin": "owner", "principal": "7", "owner_request_id": None}
+    host._owner_turn = lambda *a, **k: cos._voice_owner_turn(*a, **k)
+    host._result = lambda name, result, files, before: {"ok": True}
+    assert host.typed_turn(cid, "7", str(uuid.uuid4()), 1, "consult", "what is next", item="t1") == {"ok": True}
+    assert seen == ["openai/gpt-6-sol"] and model_route.last_turn(cos._history, cid)["route_id"] == SOL
+
+
+def test_a_spoken_request_with_a_broken_catalogue_is_marked_failed(page):
+    cos, seen, path = page
+    cid = cos._history.ensure_default()["conversation_id"]
+    path.write_text("{ not json")
+    with pytest.raises(RouteRefused):
+        cos._voice_owner_turn("what is next", conversation=cid, request_id=str(uuid.uuid4()), on_dispatch=lambda: None,
+                              binding={"origin": "owner", "principal": "7"})
+    assert seen == [] and [t["status"] for t in cos._history.turns(cid)["items"]] == ["failed"]
+
+
 def test_a_page_turn_with_a_broken_catalogue_sends_nothing(page):
     cos, seen, path = page
     cid = cos._history.ensure_default()["conversation_id"]
@@ -539,6 +584,60 @@ def test_rule_1_each_declared_signal_moves_the_turn(failover, kind):
     reply = f.turn()
     assert [p["model"] for p in f.posts] == ["openai/gpt-6-astra", "minimoi-gateway/minimoi-openai-strong"]
     assert reply.startswith("Answer.") and "the API" in reply and f.state["switched"]["route_id"] == "api-openai-strong"
+
+
+def _grok_turn(text):
+    """The route a Grok turn gets from production's own catalogue template, with its depth pair."""
+    from core.model_routes.depth import for_owner_turn
+    catalogue = load_catalogue(ROOT / "scripts/operations/production_route_catalogue.json")
+    return for_owner_turn(catalogue, "cos-conversation", {"routes": {"cos": {"route_id": "api-xai-strong"}}}, text, attached=False)
+
+
+@pytest.mark.parametrize("text, kind, sent_on", [("where are we with the release", "quick", "api-xai-strong"),
+                                                 ("hello", "light", "api-xai-strong-light")])
+def test_an_ordinary_grok_turn_keeps_its_failover_to_claude(failover, text, kind, sent_on):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=_grok_turn(text))
+    assert (f.state["route"]["depth"]["kind"], f.state["route"]["route_id"]) == (kind, sent_on)
+    assert f.turn().startswith("Answer.") and f.posts[1]["model"] == "minimoi-gateway/minimoi-anthropic-strong"
+    assert [(a["route_id"], a["run_id"], a["outcome"]) for a in f.state["attempts"]] == [
+        (sent_on, RUN_A, "unavailable"), ("api-anthropic-strong", RUN_B, "stop")]
+    assert served_receipt(f.state["switched"], None)["attempts"] == f.state["attempts"]
+
+
+def _timeout(f):
+    raise openclaw_backend.requests.Timeout("slow")
+
+
+@pytest.mark.parametrize("second, run", [
+    (_timeout, None),
+    (lambda f: FakeResponse(status_code=400, text="model not allowed"), None),
+    (lambda f: _Sse(RUN_B, _error("rate_limit_error")), RUN_B),
+    (lambda f: _Sse(RUN_B, {"delta": {"content": "Part"}}, _error("api_error")), RUN_B),
+], ids=["timeout", "refused", "also at its limit", "part way"])
+def test_a_second_run_that_fails_is_on_the_record(failover, second, run):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), second, _ok(), route=_grok_turn("where are we with the release"))
+    with pytest.raises(openclaw_backend.AgentRuntimeError):
+        f.turn()
+    assert len(f.posts) == 2
+    assert [(a["route_id"], a["run_id"], a["outcome"]) for a in f.state["attempts"]] == [
+        ("api-xai-strong", RUN_A, "unavailable"), ("api-anthropic-strong", run, "uncertain")]
+    assert served_receipt(f.state["route"], None)["attempts"] == f.state["attempts"]      # what a failed turn saves
+
+
+def test_a_deep_grok_turn_declares_no_failover_and_stops(failover):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=_grok_turn("think hard about the plan"))
+    with pytest.raises(openclaw_backend.AgentRuntimeError, match="No API route is declared"):
+        f.turn()
+    assert len(f.posts) == 1 and "switched" not in f.state
+
+
+def test_a_turn_that_may_still_go_deeper_is_never_sent_again(failover):
+    route = _grok_turn("where are we with the release")
+    route["depth"] = {**route["depth"], "allow_continuation": True, "continuation_route": _grok_turn("go deep")}
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=route)
+    with pytest.raises(openclaw_backend.AgentRuntimeError, match="No automatic retry was made"):
+        f.turn()
+    assert len(f.posts) == 1 and "switched" not in f.state
 
 
 @pytest.mark.parametrize("error", [_error("api_error", "rate limit reached"), _error("permission_error"), _error("invalid_request_error"), {"error": {"message": "internal error"}}])

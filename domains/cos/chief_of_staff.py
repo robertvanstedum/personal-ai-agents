@@ -1835,7 +1835,9 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         try:
             before = _cos_files.snapshot() if _cos_files is not None else None
             routed = model_route.for_turn(_history, kept["conversation_id"], owner_text,
-                                          attached=bool(attachments)) if kept else None
+                                          attached=bool(attachments),
+                                          # A background turn has no request to read him from: /ui/send put him here.
+                                          owner=body.get("_owner")) if kept else None
             model_token = openclaw_backend_module.turn_model.set(model_route.runtime_model(routed))
             route_state = {"route": routed, "route_notice": model_route.notice_for_turn(
                 _history, kept["conversation_id"], kept["turn_id"], routed)} if routed is not None else None
@@ -1910,16 +1912,18 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
     # or a chat id.
     """A spoken action as an owner turn, the way a typed one runs (Dev, 7 Nov: from voice, every Board post-it and work
     card was refused run_unattached, while the same words typed worked). His words are saved in the chat on the voice
-    channel, the turn is bound to the signed request that carried them, so a proposal cites them, and the chat's chosen
+    channel, the turn is bound to the signed request that carried them, so a proposal cites them, and his Voice's
     model serves it. Returns the turn service's result, as the voice adapter expects."""
     kept = None
     if _history is not None and not _is_confer_operation(text):
         kept, early = _history_begin({"conversation_id": conversation, "request_id": request_id}, text, [], "html_voice")
         if early is not None:
             raise InvalidConferTurn(early[0]["reply"])
-    model_token = route_token = routed = None
+    model_token = route_token = routed = route_state = None
     try:
-        routed = model_route.for_turn(_history, kept["conversation_id"], text) if kept else None
+        # Her voice runs this on its own thread, with no request: the signed binding names the owner.
+        routed = model_route.for_turn(_history, kept["conversation_id"], text,
+                                      owner=binding.get("principal")) if kept else None
         model_token = openclaw_backend_module.turn_model.set(model_route.runtime_model(routed))
         route_state = {"route": routed, "route_notice": model_route.notice_for_turn(
                 _history, kept["conversation_id"], kept["turn_id"], routed)} if routed is not None else None
