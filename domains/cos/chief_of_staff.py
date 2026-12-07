@@ -1065,9 +1065,9 @@ def _board_tool():
     from domains.cos.catch_up import SHOWN
     copy = _board_copy = BackgroundCopy("Board", lambda: tool.newest(SHOWN))
 
-    def changed(note):
+    def changed(op, args, note):
         copy.discard()
-        _catch_up().own_note(note)
+        _catch_up().own_note(op, args, note)
     tool = CosBoardTool(profile=lambda: load_profile(profile_file), exchange=http_exchange(url), changed=changed)
     return tool
 

@@ -120,8 +120,13 @@ def _full(rows: list | None, board, now: datetime, *, unread: bool, actions: boo
 
 # ── what changed ──
 
+def _others(row: dict) -> list:
+    """The item's comments, without CoS's own."""
+    return [c for c in row.get("comments") or [] if c.get("author") != "cos"]
+
+
 def _kept_action(row: dict) -> dict:
-    return {"title": row["title"], "comments": len(row.get("comments") or []), **{k: row.get(k) for k in _FIELDS}}
+    return {"title": row["title"], "comments": len(_others(row)), **{k: row.get(k) for k in _FIELDS}}
 
 
 def _kept_note(note: dict) -> dict:
@@ -132,6 +137,12 @@ def _just_closed(table: dict, now: datetime) -> dict:
     """Items closed in the last RECENT, by id. Enough to notice one opened and closed between two messages of a day."""
     return {r["item_id"]: r for week in table["earlier"] for r in week["rows"]
             if (_parse(r["closed_at"]) or now) > now - RECENT}
+
+
+def _new_comments(was: dict, row: dict) -> list[str]:
+    added = _others(row)[was["comments"]:]
+    return ([f"{len(added) - 2} more new comments"] if len(added) > 2 else []) + [
+        f"comment from {c['author']}: “{_cut(c['text'], 120)}”" for c in added[-2:]]
 
 
 def _action_news(told: dict, rows: list, closed: dict, now: datetime) -> list[str]:
@@ -145,16 +156,17 @@ def _action_news(told: dict, rows: list, closed: dict, now: datetime) -> list[st
         if is_now["title"] != was["title"]:
             what.append(f"was called “{_cut(was['title'], 60)}”")
         what += [f"{k} {was[k] or 'none'} → {is_now[k] or 'none'}" for k in _FIELDS if is_now[k] != was[k]]
-        added = row["comments"][was["comments"]:]
-        what += [f"{len(added) - 2} more new comments"] if len(added) > 2 else []
-        what += [f"comment from {c['author']}: “{_cut(c['text'], 120)}”" for c in added[-2:]]
+        what += _new_comments(was, row)
         if what:
             lines.append(f"- {row['item_id']} “{_cut(row['title'], 80)}”: " + "; ".join(what))
     is_open = {r["item_id"] for r in rows}
     for item, was in was_open.items():
         if item not in is_open:
-            outcome = (closed.get(item) or {}).get("outcome") or "outcome not known"
-            lines.append(f"- {item} “{_cut(was['title'], 80)}”: closed, {outcome}")
+            row = closed.get(item) or {}
+            said = _new_comments(was, row)
+            if said or not was.get("closed_by_cos"):
+                end = "closed by you" if was.get("closed_by_cos") else f"closed, {row.get('outcome') or 'outcome not known'}"
+                lines.append(f"- {item} “{_cut(was['title'], 80)}”: " + "; ".join([end, *said]))
     for item, row in closed.items():
         if item not in was_open and item not in told["closed"]:
             lines.append(f"- {item} “{_cut(row['title'], 80)}”: opened and closed, {row.get('outcome') or 'outcome not known'}")
@@ -193,6 +205,18 @@ def _news(lines: list[str]) -> str:
 
 
 # ── what CoS has been told ──
+
+def _with(told: dict, source: str, name: str, key: str, kept: dict | None, first: bool) -> dict:
+    """``told`` with CoS's own change to one item or note: ``first`` adds it, otherwise ``kept`` goes over what was told of
+    it, or None takes it out. What CoS did not add and was never told about stays untold, so it is still news."""
+    part = told.get(source)
+    if not part or (key in part[name]) is first:
+        return told
+    entries = {k: v for k, v in part[name].items() if k != key}
+    if kept is not None:
+        entries[key] = {**part[name].get(key, {}), **kept}
+    return {**told, source: {**part, name: entries}}
+
 
 class Told:
     """One turn's text, and whether it arrived: ``settle(True)`` once the agent has answered, else ``settle(False)``."""
@@ -268,35 +292,31 @@ class CatchUp:
                 self._save()
         return Told("\n\n".join(p for p in parts if p), settle)
 
-    def own_action(self, row) -> None:
-        """CoS changed this item itself through cos_actions: not news. A change needs the item's current revision, so CoS
-        has seen what anyone else did to it first."""
+    def own_action(self, op: str, args: dict, row) -> None:
+        """CoS changed this item itself through cos_actions: not news. Only what CoS set counts as known; what someone else
+        did to the same item is still told. CoS's own comments are never counted (``_others``)."""
         if not isinstance(row, dict) or not row.get("item_id"):
             return
-        item, is_open, kept = row["item_id"], row.get("closed_at") is None, _kept_action(row)
+        item = row["item_id"]
+        if op == "open":
+            first, kept = True, {**_kept_action(row), "comments": 0}
+        elif op == "close":
+            first, kept = False, {"closed_by_cos": True}
+        else:
+            first, kept = False, {k: args[k] for k in ("title", *_FIELDS) if k in args}
+        self._note_own(lambda told: _with(told, "actions", "items", item, kept, first))
 
-        def change(told):
-            actions = told.get("actions")
-            if not actions:
-                return told
-            items = {k: v for k, v in actions["items"].items() if k != item}
-            return {**told, "actions": {**actions, "items": {**items, item: kept} if is_open else items,
-                                        "closed": actions["closed"] if is_open else sorted({*actions["closed"], item})}}
-        self._note_own(change)
-
-    def own_note(self, note) -> None:
-        """CoS changed this note itself through cos_board: not news."""
+    def own_note(self, op: str, args: dict, note) -> None:
+        """CoS changed this note itself through cos_board: not news, as for an item. An undo, or a save confirmed only
+        later, may be told back to CoS."""
         if not isinstance(note, dict) or not note.get("id"):
             return
-        active, kept = note.get("state") == "active", _kept_note(note)
-
-        def change(told):
-            board = told.get("board")
-            if not board:
-                return told
-            notes = {k: v for k, v in board["notes"].items() if k != note["id"]}
-            return {**told, "board": {**board, "notes": {**notes, note["id"]: kept} if active else notes}}
-        self._note_own(change)
+        if op == "save":
+            self._note_own(lambda told: _with(told, "board", "notes", note["id"], _kept_note(note), True))
+        elif op == "update":
+            changes = args.get("changes") or {}
+            kept = None if note.get("state") != "active" else {k: changes[k] for k in ("text", "label") if k in changes}
+            self._note_own(lambda told: _with(told, "board", "notes", note["id"], kept, False))
 
     def _note_own(self, change) -> None:
         with self._lock:

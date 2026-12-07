@@ -274,7 +274,7 @@ def _watched(rig):
     from domains.cos.background_copy import BackgroundCopy
     copy = BackgroundCopy("Board", lambda: rig["tool"].newest(12))
     rig["own"] = []
-    rig["tool"]._changed = lambda note: (copy.discard(), rig["own"].append(note and (note["text"], note["state"])))
+    rig["tool"]._changed = lambda op, args, note: (copy.discard(), rig["own"].append(note and (note["text"], note["state"])))
     live(rig["bindings"])
     return copy
 

@@ -384,7 +384,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                            "CoS could not confirm what happened. Do not repeat it; tell Robert.")
         if out["status"] == 200:
             if own_action is not None and op in actions_v2.WRITES:
-                own_action(out["body"].get("row"))          # CoS's own change is not news to CoS (#841)
+                own_action(op, args, out["body"].get("row"))          # CoS's own change is not news to CoS (#841)
             return _answer("done", "ok", _actions_done(out["body"]), out["body"])
         return _answer("refused", str(out["body"].get("error", "refused")), "Nothing was saved.", out["body"])
 

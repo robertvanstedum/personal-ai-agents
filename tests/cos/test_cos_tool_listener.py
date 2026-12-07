@@ -177,7 +177,7 @@ def test_an_accepted_write_is_reported_as_her_own_change(tmp_path):
     bindings = BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
     bindings.start_epoch("e1")
     own = []
-    client = create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, own_action=own.append,
+    client = create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, own_action=lambda *a: own.append(a),
                         token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
     client.post("/internal/cos/v1/instance", json={"instance": INST}, headers=auth())
     live(bindings)
@@ -185,4 +185,4 @@ def test_an_accepted_write_is_reported_as_her_own_change(tmp_path):
     tool(client, {"operation": "get", "item_id": item}, call="c2")
     tool(client, {"operation": "update", "item_id": item, "revision": 99, "status": "doing"}, call="c3")
     tool(client, {"operation": "close", "item_id": item, "revision": 2, "outcome": "dropped"}, call="c4")
-    assert [(r["item_id"], len(r["comments"]), r["outcome"]) for r in own] == [(item, 1, None), (item, 1, "dropped")]
+    assert [(op, args.get("outcome"), r["item_id"]) for op, args, r in own] == [("open", None, item), ("close", "dropped", item)]

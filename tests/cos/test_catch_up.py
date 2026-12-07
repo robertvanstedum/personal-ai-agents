@@ -14,6 +14,7 @@ from domains.cos import catch_up as R
 from domains.cos.background_copy import EVERY_S, MAX_AGE_S, BackgroundCopy, Held
 from domains.cos.in_flight import create_blueprint, rows_payload
 from domains.cos.store import StoreWriter
+from domains.cos.store.actions_v2 import BoundCall, serve
 
 NOW = datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
 OWNER = {"origin": "owner", "principal": "robert"}
@@ -47,6 +48,17 @@ class Day:
     def restart(self):
         self.it = R.CatchUp(writer=lambda: self.writer, path=self.path, clock=lambda: self.now,
                             board=lambda: SimpleNamespace(get=lambda: self.board and Held(self.board, NOW.timestamp())))
+
+    def cos(self, op, **args):
+        """CoS's own change through cos_actions."""
+        self.calls = getattr(self, "calls", 0) + 1
+        call = BoundCall("dev", "owner", f"call-{self.calls}", NOW)
+        if op != "open":
+            args["revision"] = self.writer.get("cos.in_flight", args["item_id"])["revision"]
+        out = serve(self.writer, call, op, args)
+        assert out["status"] == 200, out
+        self.it.own_action(op, args, out["body"]["row"])
+        return out["body"]["row"]["item_id"]
 
     def message(self, arrived=True):
         told = self.it.turn()
@@ -410,12 +422,11 @@ def test_her_own_changes_are_not_news_but_a_later_change_by_someone_else_is(writ
     day = Day(writer, notes("Book the dentist"))
     day.message()
     told = day.it.turn()                                                     # CoS works during this turn
-    day.it.own_action(page("update", item_id=item["item_id"], status="doing"))
-    closed = page("open", title="Mine", priority=1)
-    day.it.own_action(closed)
-    day.it.own_action(page("close", item_id=closed["item_id"]))
-    day.it.own_note({"id": "101", "text": "Saved for Robert", "label": None, "state": "active"})
-    day.it.own_note({"id": "100", "text": "Book the dentist", "label": None, "state": "done"})
+    day.cos("update", item_id=item["item_id"], status="doing")
+    day.cos("comment", item_id=item["item_id"], text="Called them")
+    day.cos("close", item_id=day.cos("open", title="Mine", priority=1, detail="More about it"), outcome="done")
+    day.it.own_note("save", {"text": "Saved for Robert"}, {"id": "101", "text": "Saved for Robert", "label": None, "state": "active"})
+    day.it.own_note("update", {"changes": {"done": True}}, {"id": "100", "text": "Book the dentist", "label": None, "state": "done"})
     told.settle(True)
     day.board = {"notes": [{"id": "101", "text": "Saved for Robert", "label": None}], "more": False}
     assert day.message() == ""
@@ -489,12 +500,48 @@ def test_her_own_change_in_one_turn_stays_known_when_an_overlapping_turn_arrives
     day = Day(writer, notes("Book the dentist"))
     day.message()
     voice, typed = day.it.turn(), day.it.turn()
-    day.it.own_action(page("update", item_id=item, status="doing"))
-    day.it.own_note({"id": "101", "text": "Saved", "label": None, "state": "active"})
+    day.cos("update", item_id=item, status="doing")
+    day.it.own_note("save", {"text": "Saved"}, {"id": "101", "text": "Saved", "label": None, "state": "active"})
     typed.settle(True)                                                       # it looked before the change
     voice.settle(True)
     day.board = {"notes": [{"id": "101", "text": "Saved", "label": None}, *notes("Book the dentist")["notes"]], "more": False}
     assert day.message() == ""
+
+
+@pytest.mark.parametrize("arrived", [True, False])
+@pytest.mark.parametrize("during", [True, False])
+@pytest.mark.parametrize("own", [("update", {"priority": 3}), ("comment", {"text": "Noted"}), ("close", {"outcome": "done"})])
+def test_what_the_owner_did_to_an_item_is_told_even_when_cos_then_changes_it(own, during, arrived, writer, page):
+    """Grok's second review: CoS's write used to mark the whole item as known, the owner's words with it."""
+    item = page("open", title="Supplier", priority=2)["item_id"]
+    day = Day(writer, notes())
+    day.message()
+    told = day.it.turn() if during else None
+    page("comment", item_id=item, text="They want Friday")
+    page("update", item_id=item, status="waiting")
+    fresh = page("open", title="From the owner", priority=1)["item_id"]
+    op, args = own
+    day.cos(op, item_id=item, **args)
+    day.cos(op, item_id=fresh, **args)
+    if told:
+        told.settle(arrived)
+    text = day.message()
+    assert "comment from robert: “They want Friday”" in text and "Noted" not in text and "priority 2" not in text
+    assert "From the owner" in text
+    assert "closed by you" in text if op == "close" else "→ waiting" in text
+    assert day.message() == ""
+
+
+def test_the_owners_edit_of_a_note_is_told_even_when_cos_then_relabels_it(writer):
+    day = Day(writer, notes("Book the dentist"))
+    day.message()
+    note = {"id": "100", "text": "Book the dentist for May", "label": "followup", "state": "active"}
+    new = {"id": "101", "text": "From the owner", "label": "followup", "state": "active"}
+    for n in (note, new):
+        day.it.own_note("update", {"changes": {"label": "followup"}}, n)
+    day.board = {"notes": [new, note], "more": False}
+    text = day.message()
+    assert "Book the dentist for May" in text and "- new note 101" in text and day.message() == ""
 
 
 def test_every_new_comment_counts_and_an_item_opened_and_closed_in_between_is_told(writer, page):
