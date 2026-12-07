@@ -69,14 +69,14 @@ class PaidCeiling(PostgresFixture,unittest.TestCase):
                     (json.dumps(dict(requested=float(amount),reserved=float(amount),unit='usd',day=day.isoformat())),job))
             return hold
 
-    def closed(self,job,*,state='settled',finished='yesterday',released='yesterday'):
+    def closed(self,job,*,state='settled',finished='yesterday',released='yesterday',observed=0.01):
         self.sql("""UPDATE guild.mc_delegations SET state='cancelled',finished_at=
             date_trunc('day',clock_timestamp() AT TIME ZONE 'America/Chicago') AT TIME ZONE 'America/Chicago'
             + %s::interval,reservation=reservation || %s::jsonb,
             facts=jsonb_build_object('released_at',
               date_trunc('day',clock_timestamp() AT TIME ZONE 'America/Chicago') AT TIME ZONE 'America/Chicago'
               + %s::interval) WHERE job_id=%s""",
-            ('-1 second' if finished=='yesterday' else '1 second',json.dumps({'state':state,'observed':0.01}),
+            ('-1 second' if finished=='yesterday' else '1 second',json.dumps({'state':state,'observed':observed}),
              '-1 second' if released=='yesterday' else '1 second',job))
 
     def fill(self,n=5):
@@ -88,6 +88,15 @@ class PaidCeiling(PostgresFixture,unittest.TestCase):
         a=self.candidate(1.99);self.assertIsNone(self.allocate(a));self.closed(a)
         b=self.candidate(.01);self.assertIsNone(self.allocate(b))
         self.assertEqual(self.allocate(self.candidate(.0001)),'paid_task_lifetime_cap')
+
+    def test_an_amount_the_broker_recorded_as_text_still_counts(self):
+        # As paid_completion writes them: a settled charge, and a call cancelled before it started.
+        for root,observed in (('a','0.0004'),('b','0')):
+            job=self.candidate(1.9,root=root);self.assertIsNone(self.allocate(job));self.closed(job,observed=observed)
+        self.assertIsNone(self.allocate(self.candidate(.1,root='a')))
+        self.assertEqual(self.allocate(self.candidate(.2,root='b')),'paid_task_lifetime_cap')
+        for observed,code in (('2','paid_observed_overrun'),('NaN','paid_history_invalid'),('-1','paid_history_invalid'),('much','paid_history_invalid')):
+            self.closed(job,observed=observed);self.assertEqual(self.allocate(self.candidate(.01,root='new')),code)
 
     def test_two_workers_compete_for_last_daily_cents(self):
         self.fill(4)

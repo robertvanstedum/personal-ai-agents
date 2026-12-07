@@ -151,7 +151,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 
@@ -1986,11 +1986,12 @@ class DispatcherStore:
             try:
                 original=_amount(res.get("requested"))
                 known=_amount(res.get("spent",0),zero=True)
-                if res.get("observed") is not None:
-                    known+=_amount(res["observed"],zero=True)
+                seen=res.get("observed")
+                if seen is not None:  # paid_completion records its exact amounts as text
+                    known+=_amount(Decimal(seen) if type(seen) is str else seen,zero=True)
                 if known>original:
                     return "paid_observed_overrun"
-            except AuthorityRefused:
+            except (AuthorityRefused,InvalidOperation):
                 return "paid_history_invalid"
             roots=row["roots"] or []
             if len(roots)!=1 or not roots[0]:
