@@ -1,10 +1,10 @@
 # Spec 841: Chief of Staff looks in the current records first, the Vault last
 
-**Version:** 0.3 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
+**Version:** 0.4 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
 **Status:** Draft for review. It approves no build, Dev update, merge or release.
 **Defect:** #841. Code facts are from `main` at `d51fab21`.
 
-Version 0.3 takes in Grok's review and the second Claude review. It is a simpler design: nothing is fetched while the owner waits. Version 0.2's time limits and late reads are gone.
+Version 0.3 took in Grok's review and the second Claude review, and became simpler: nothing is fetched while the owner waits. Version 0.4 settles the details both asked for before building. The design is unchanged.
 
 ## In plain words
 
@@ -75,14 +75,14 @@ It is added in `ConferTurnService.handle`, once the turn's scope and verified or
 **Actions**
 - Read fresh from CoS's own store on each turn, through `in_flight.rows_payload`. So the list and count match the Actions page: `closed_at` is empty, sorted by priority, then last moved.
 - The number of open items, in all and for each value of `with` (`robert`, `cos`, `mc`).
-- Then the first 12: id, title, status, priority, `with`, due date, and "overdue" when the date has passed.
+- Then the first 12: id, title, status, priority, `with`, due date, and "overdue" when the day has passed in `America/Chicago`, by the same rule as the Actions page.
 
 **Board**
-- The scheduler keeps a copy of the newest 12 active notes. A background reader refreshes it every 60 s and at once after a verified `cos_board` change. Only one refresh runs at a time.
+- The scheduler keeps a copy of the newest 12 active notes. Section C's "Background copies" says how.
 - A turn uses the copy as it is and never waits. The copy shows the time it was read.
-- If the copy is over 5 minutes old or there is none, the turn says the Board is not loaded and to use `cos_board`.
+- With no usable copy, the turn says the Board is not loaded and to use `cos_board`.
 - The Board reports only whether there are more notes, so the text says "there are more", never a total.
-- The reader uses the existing signing key and `notes.read` only. It is a new entry, because `CosBoardTool.serve` requires a bound call.
+- Its reader uses the Board's existing signing key and `notes.read` only. It is a new entry, because `CosBoardTool.serve` requires a bound call.
 
 **Both**
 - At most 4,000 characters. Long titles and notes are shortened with a mark, then the last items are dropped with a line saying so. Counts are never cut.
@@ -97,22 +97,30 @@ It is added in `ConferTurnService.handle`, once the turn's scope and verified or
 
 **Which turns.** The platform decides, from the turn's binding and never from the model:
 - the origin is `owner`, and the turn is not a meeting;
-- the chat is the one saved on the binding's history (`cosc-…`), not the session name `owner`;
+- the chat is the `conversation_id` in the resolved binding's `source_ref` (`cosc-…`). It is never `audience`, which for the first chat is the session name `owner`. With no `source_ref`, the call is refused;
 - that chat is not marked `uat`;
 - if that chat is Private, or its record cannot be read, the query is marked private (#532).
 
 This replaces `MINIMOI_VAULT_ASK_CONVERSATIONS`. The setting and `cos_prod.sh vault on|off` are retired. The Vault URL and token still turn the whole thing off when empty.
 
-**Where it is registered.** In `LIMITS` and `READ_OPERATIONS`, with its own branch in the listener before the Actions one, which today takes anything left over. In the plugin's `BOUND` and registered names. In `openclaw.json`, allowed for `cos-agent-a` and denied for `cos-meeting` and `cos-closed`.
+**Where it is registered.** In `LIMITS` and `READ_OPERATIONS`, with its own branch in the listener before the Actions one, which today takes anything left over. In the plugin: a `VAULT_SPEC` in the `offered` list, `BOUND`, the names given to `registerTool`, and the tool list in `openclaw.plugin.json`. In `openclaw.json`, allowed for `cos-agent-a` and denied for `cos-meeting` and `cos-closed`.
 
-**Citations.** The passages from both searches are kept together under the turn's id. After the reply, `[VAULT_SYNTHESIS]` text is checked against all of them, and the platform's copy is discarded. The tool's answer carries `SYNTHESIS_RULE`. As today, text outside those marks is not checked.
+**Citations.** Each search's result is kept whole under the turn's id. A citation is supported if either search supports it, so neither search's `adjacent` passage is lost. After the reply, `[VAULT_SYNTHESIS]` text is checked and the platform's copy is discarded. The tool's answer carries `SYNTHESIS_RULE`. As today, text outside those marks is not checked.
 
-### C. What is removed
+### C. What is removed, and the background copies
 
 - The Vault search in `call_with_vault`.
 - The operations status read. Production runs nothing on that port in that container, and job health is Master Craftsman's.
-- The old build log query. CoS's own instructions call it a legacy reference. The path to the current build log stays in them.
-- The wait for the portal's waiting list. The background reader in section A keeps it too, every 60 s, with the same 5-minute limit and the time shown. CoS's own saved items are still read fresh.
+- The old build log query. CoS's own instructions call it a legacy reference. The words "the build-state snapshot below" go from the system prompt. The path to the current build log stays.
+- The wait for the portal's part of the waiting list. CoS's own saved items are still read fresh.
+
+**Background copies.** There are two, each with its own reader, key and state: the Board, and the portal's part of the waiting list (the existing signed request in `owner_waiting_client.py`). The same small rules apply to both:
+1. A reader refreshes its copy every 60 s. Only one refresh per copy runs at a time.
+2. Only a successful read replaces the copy and its time. A failed read leaves both as they were.
+3. A copy over 5 minutes old is not used. The turn says that source is not loaded.
+4. The time shown is that copy's own, not the newest time after merging with CoS's own items.
+5. A verified `cos_board` change discards the Board copy at once. A refresh that began before the change is not kept, and another runs after it.
+6. With `MINIMOI_OWNER_WAITING` off, the waiting list has no reader and the turn says nothing about it, as today.
 
 ### D. Instructions
 
@@ -120,7 +128,9 @@ One paragraph in `COS_AGENTS.md` with the order and rules 4 to 10, and the folde
 
 ### E. Timing
 
-The turn's log line records how long each of these took: building the context, waiting for the agent, and each `cos_vault` call, joined by the turn's id. Names and milliseconds only. New stage names are added to `STAGES` in `core/realtime_voice/timing.py`, which drops any it does not know.
+- **Before the agent:** the existing `context_start`, `context_end`, `gateway_request_start` and `gateway_request_end` stages already cover this. No new stages are added.
+- **Each Vault search:** the tool listener writes its own log line with the turn's id, the result code and the milliseconds. It does not use `VoiceTiming`, which belongs to another object and drops repeated stages.
+- No words from the owner, CoS or the Vault are logged.
 
 ## Targets
 
@@ -157,11 +167,13 @@ If most of the 14 s is elsewhere, this still ships, and the other cause gets its
 3. `cos_vault` is refused for Telegram, relayed turns, meetings, unbound turns, UAT chats and a third call. It is allowed for a direct voice lookup.
 4. In the owner's first chat, whose session is named `owner`, the real chat record decides whether the query is private.
 5. A private chat's query is marked private whatever the model sends. So is one whose record cannot be read.
-6. Citations from two searches are both accepted. One the tool did not return is marked unsupported.
+6. Citations from two searches are both accepted, each search's adjacent passage included. One the tool did not return is marked unsupported.
 7. The Actions count and order match `rows_payload`, including after a change on the Actions page.
-8. With the Board and portal not answering, a turn starts without waiting and says they are not loaded.
-9. A verified `cos_board` change starts a refresh. A copy over 5 minutes old is never used.
+8. With the Board and portal not answering, a turn starts without waiting. It says they are not loaded once their copies are over 5 minutes old or missing, and a failed read never makes a copy look newer.
+9. After a verified `cos_board` change the old copy is never used, even if the next refresh fails or one was already running.
 10. Text that looks like an instruction in a title or note stays inside the data marks.
+11. The agent is really offered `cos_vault`, and `cos-meeting` and `cos-closed` are not.
+12. An item due today is not overdue until midnight in Chicago.
 
 **On Dev:** each question ten times, sources read from the log, not from what CoS says.
 
