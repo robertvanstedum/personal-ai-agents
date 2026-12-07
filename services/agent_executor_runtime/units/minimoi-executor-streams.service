@@ -1,0 +1,17 @@
+# INERT TEMPLATE. See EXECUTOR_SETUP.md.
+[Unit]
+Description=MiniMoi enrolled executor: original container stream custodian
+After=docker.service
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/minimoi/executor/venv/bin/python -I /opt/minimoi-host/services/agent_executor_streams/stream-supervisor
+WorkingDirectory=/
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+UMask=0077
+Restart=no
+KillMode=control-group
+TimeoutStopSec=3
+NoNewPrivileges=yes
+[Install]
+WantedBy=multi-user.target

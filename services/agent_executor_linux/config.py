@@ -245,6 +245,11 @@ def verify_container(actual,resolved,container_id=None):
     need(not cfg.get('Volumes') and not cfg.get('ExposedPorts') and not cfg.get('OnBuild'))
     for key,value in expected['HostConfig'].items():
         if key=='Sysctls' and not value and key not in host:continue
+        # Docker 25 on cgroup v2 cannot disable the OOM killer and reports null for our False.
+        if key=='OomKillDisable' and key in host and host[key] is None:continue
+        if key=='Mounts':  # ReadOnly is left out of the answer when it is false
+            need(type(host.get(key)) is list and all(type(m) is dict for m in host[key]))
+            need(_same([dict({'ReadOnly':False},**m) for m in host[key]],value));continue
         need(key in host and _same(host[key],value))
     need(not host.get('DeviceCgroupRules') and not host.get('Annotations'))
     need(not host.get('Runtime') or host['Runtime']=='runc')
@@ -259,8 +264,12 @@ def verify_container(actual,resolved,container_id=None):
     networks=(actual.get('NetworkSettings') or {}).get('Networks')
     need(type(networks) is dict and len(networks)==1)
     if p['role']=='tools':need(set(networks)=={'none'})
-    else:need(next(iter(networks.values())).get('NetworkID')==resolved.network_id)
     need(actual.get('RestartCount')==0)
     state=actual.get('State');need(type(state) is dict)
+    if p['role']!='tools':
+        # Docker fills in the id when it connects the container at start. Until then
+        # HostConfig.NetworkMode, compared above, is what names the network.
+        found=next(iter(networks.values()));need(type(found) is dict)
+        need(found.get('NetworkID')==resolved.network_id or (state.get('Status')=='created' and found.get('NetworkID') in (None,'')))
     need(state.get('Restarting') is False and state.get('Paused') is False and state.get('Dead') is False)
     return copy.deepcopy(p)

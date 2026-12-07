@@ -39,8 +39,18 @@ from core.agent_publisher.git_delta_artifact import GitDeltaArtifact
 from core.agent_publisher.git_delta_target import _loose
 from . import build_workspace as bw
 from .config import need
-from .registry import (_directory, _json, _read, _root, _verify_checkout, canonical, check_time, git_tree, initialize,
+from .registry import (_directory, _json, _profile, _read, _root, _verify_checkout, canonical, check_time, git_tree, initialize,
                        install_checkout, register_edition, review_edition, seal_checkout, sha)
+
+
+def kept_checkout(kept, commit, *, deadline):
+    """What install_checkout returned when it made this checkout. Not verified here; seal_checkout does that."""
+    raw = _read(kept / 'manifest.json', deadline=deadline)
+    manifest = json.loads(raw)
+    need(manifest['commit'] == commit)
+    return {'archive_sha256': 'sha256:' + kept.name, 'manifest_sha256': sha(raw),
+            'tree_identity': _directory(kept / 'tree', os.geteuid(), 0o555),
+            'projection_sha256': sha(canonical(manifest['projection']))}
 
 
 def install_review_checkout(root, raw, *, artifact_sha256, result_revision, git='/usr/bin/git', deadline):
@@ -112,12 +122,7 @@ def install_review_checkout(root, raw, *, artifact_sha256, result_revision, git=
                 digest.update(chunk)
         kept = root / 'checkouts' / digest.hexdigest()
         if kept.exists():  # made by an earlier run; sealing verifies every file again
-            raw_manifest = _read(kept / 'manifest.json', deadline=deadline)
-            manifest = json.loads(raw_manifest)
-            need(manifest['commit'] == result_revision)
-            return {'archive_sha256': 'sha256:' + digest.hexdigest(), 'manifest_sha256': sha(raw_manifest),
-                    'tree_identity': _directory(kept / 'tree', os.geteuid(), 0o555),
-                    'projection_sha256': sha(canonical(manifest['projection']))}
+            return kept_checkout(kept, result_revision, deadline=deadline)
         return install_checkout(root, repo, result_revision, archive, git=git, deadline=deadline,
                                 omit_symlinks=links)
     finally:
@@ -192,6 +197,14 @@ def install_review_edition(root, raw, *, repository_id, artifact_sha256, result_
         register_edition(root, repository_id=repository_id, commit=result_revision, checkout=sealed, mounts=mounts,
                          deadline=deadline)
         return sealed
+
+
+def remount_profile(root, profile_digest, *, binds, deadline):
+    """Controller start: a reboot dropped the mount of this profile's one checkout, and a
+    launch without it would stay an unresolved allocation. The launch still verifies it."""
+    root = _root(root)
+    with _installing(root, deadline):
+        binds.ensure(_tree(root, _profile(root, profile_digest, deadline)['checkout']), deadline=deadline)
 
 
 def remount_editions(root, *, binds, deadline):

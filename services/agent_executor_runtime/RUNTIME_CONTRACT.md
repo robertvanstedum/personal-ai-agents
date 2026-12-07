@@ -62,6 +62,25 @@ image/adapter/config digest meanings. The build receipt and retained source byte
 are independently verified. A registration manifest alone never establishes
 observed Linux/runtime qualification.
 
+`executor_install` writes all of this from the operator's own values, for one host and
+one commit; `readiness` reports what is missing without changing anything. Order,
+commands and prerequisites: `EXECUTOR_SETUP.md`.
+
+- `register` writes the live configuration without any task. `enroll` replaces it for
+  one task, always starting from what was registered, so no enrollment adds to another.
+- Every registration has its own copies of the pinned files, in a folder named by their
+  content. A stopped or refused `register` leaves the configuration in use as it was.
+- The retained sources are one file, and `register` measures a complete verification on
+  the machine itself: the engine repeats it up to seven times in 250 ms. A review edition
+  is not measured; it is a commit of the same repository.
+- The profile's egress digest covers the proxy's image, command and host list. The
+  installer refuses a network with a route out, a host address or another list, and
+  `enroll` refuses when the network or proxy differs from what was registered.
+- The worker's fixed environment names that proxy. Only the proxy and the CLI containers
+  of both seats are on its network.
+- A reboot drops the checkout's read-only mount. The controller puts it back when it
+  starts; every launch still verifies it.
+
 ## Commands and supervision
 
 Run the fixed module as Linux root with exactly one of `validate`, `controller`,
@@ -128,7 +147,7 @@ store, evidence and stream state. `reviewer` selects its fixed configuration fil
 
 - Actual Linux image creation/import, readonly checkout mount, cgroup parents,
   startup gate and stream-supervisor performance must be qualified together.
-- Dedicated worker subscription sign-in and exact egress are installation work;
+- Dedicated worker subscription sign-in and the egress proxy have not been tried live;
   this package never reads/copies the owner's provider credentials.
 - Observed qualifications expire. A separately approved qualification lifecycle
   must keep the installed identity current; expiry correctly blocks this runtime.

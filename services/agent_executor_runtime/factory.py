@@ -157,9 +157,10 @@ def compose_controller(config):
          and host.clock_check and host.effect_sink is None,'dedicated_root_controller_required')
     need((contracts.REVIEW_CAPABILITY in host.capabilities)==(p.profile.profile_id==contracts.REVIEW_PROFILE),
          'reviewer_seat_capability')
+    from services.agent_executor_linux.review_checkout import ReadOnlyBind,remount_editions,remount_profile
     if p.profile.profile_id==contracts.REVIEW_PROFILE:
-        from services.agent_executor_linux.review_checkout import ReadOnlyBind,remount_editions
         remount_editions(p.closure.registry_root,binds=ReadOnlyBind(),deadline=time.monotonic()+60)
+    else:remount_profile(p.closure.registry_root,p.profile.digest,binds=ReadOnlyBind(),deadline=time.monotonic()+60)
     need(host.authority.transport=='dsn' and str(host.authority.dsn_file)==d['database_dsn_file']
          and str(host.authority.values)==config.path('authority'),'canonical_authority_configuration_required')
     for path in (host.artifact_root,host.workspace_root,host.bundle_root,*host.mirrors.values()):

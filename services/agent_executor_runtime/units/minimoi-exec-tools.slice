@@ -1,0 +1,6 @@
+# INERT TEMPLATE. See EXECUTOR_SETUP.md.
+[Unit]
+Description=MiniMoi enrolled executor: tools containers
+Before=slices.target
+[Install]
+WantedBy=multi-user.target

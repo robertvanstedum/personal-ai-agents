@@ -239,8 +239,10 @@ def test_sign_in_is_interactive_into_the_new_home_only(installation):
     work,paths,reviewer=installation;reviewer().seat();command=reviewer().sign_in_command()
     mounts=[command[i+1] for i,x in enumerate(command) if x=='--mount']
     assert mounts==[f"type=bind,src={reviewer()._home()},dst=/work"] and command[-3:]==['sha256:'+'1'*64,'auth','login']
+    assert 'HTTPS_PROXY=http://minimoi-exec-egress-proxy:3128' in command
     assert command[command.index('--network')+1]=='9'*64 and '--privileged' not in command
-    assert not any('docker.sock' in x or 'TOKEN' in x or 'KEY' in x for x in command)
+    assert command[1:4]==['--host','unix:///run/docker.sock','run']                             # this host's engine, never root's docker context
+    assert not any('docker.sock' in x or 'TOKEN' in x or 'KEY' in x for x in command[3:])
     assert not reviewer().signed_in()
     path=signed_in(reviewer());assert reviewer().signed_in()
     os.link(path,work/'copy');assert not reviewer().signed_in()
@@ -251,7 +253,7 @@ def test_sign_in_is_interactive_into_the_new_home_only(installation):
 def test_evidence_must_be_recent_passed_and_about_this_runtime(installation):
     from datetime import datetime,timedelta,timezone
     work,paths,reviewer=installation;reviewer().seat();digest=reviewer().register()['runtime_digest'];signed_in(reviewer())
-    now=datetime.now(timezone.utc);good=dict(schema=ri.EVIDENCE,runtime_digest=digest,observer='observer',observed_at=now.isoformat(),passed=True)
+    now=datetime.now(timezone.utc);good=dict(schema=ri.Reviewer.EVIDENCE,runtime_digest=digest,observer='observer',observed_at=now.isoformat(),passed=True)
     for change,code in ((dict(passed=False),'reviewer_evidence'),(dict(runtime_digest='0'*64),'reviewer_evidence_other_runtime'),
                         (dict(observed_at=(now-timedelta(minutes=21)).isoformat()),'reviewer_evidence_old')):
         with pytest.raises(RuntimeRefused,match=code):reviewer().enroll('TK-x',str(write(work/'evidence.json',dict(good,**change))))
@@ -264,6 +266,6 @@ def test_units_run_the_reviewer_and_the_slices_the_profile_names():
                          ('streams','stream-supervisor reviewer')):
         unit=text[f'minimoi-executor-reviewer-{role}.service'];assert re.search('^ExecStart=.*'+command+'$',unit,re.M)
         for named in re.findall(r'minimoi-[a-z-]+\.(?:service|slice)',unit):assert named in text and 'review' in named
-    for name in ri.CGROUPS.values():assert name in text and parent_relative(name)
-    assert not set(ri.CGROUPS.values())&set(CGROUPS.values())
+    for name in ri.Reviewer.CGROUPS.values():assert name in text and parent_relative(name)
+    assert not set(ri.Reviewer.CGROUPS.values())&set(CGROUPS.values())
     watchdog=text['minimoi-executor-reviewer-watchdog.service'];assert not re.search('^(PartOf|BindsTo)=',watchdog,re.M)

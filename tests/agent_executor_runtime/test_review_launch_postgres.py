@@ -158,11 +158,11 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         clock=Clock(str(uuid4()));store=Store(self.ownership);self.engine=ReviewerEngine(self.work/'engine.sqlite')
         ctx=multiprocessing.get_context('spawn');stop=ctx.Event()
         watchdog=ctx.Process(target=monitor,args=(str(store.root),self.engine.path,self.profile,clock.boot_id,stop,self.operator_id));watchdog.start()
-        self.addCleanup(lambda:(stop.set(),watchdog.join(5),watchdog.kill()))
+        self.stop_watchdog=lambda:(stop.set(),watchdog.join(5),watchdog.kill());self.addCleanup(self.stop_watchdog)
         end=time.monotonic()+10
         while store.heartbeat() is None and time.monotonic()<end:time.sleep(.02)
         self.runtime=self.compose(doc,authority,store,clock)
-        self.runtime.cfg.max_output_bytes=65536;self.runtime.cfg.tick_s=.05
+        self.runtime.cfg.max_output_bytes=self.launches.output_limit_bytes;self.runtime.cfg.tick_s=.05
         self.addCleanup(self.runtime.stop_contact);self.assertTrue(self.runtime.contact())
 
     def compose(self,doc,authority,store,clock):
@@ -244,6 +244,7 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
 
     def test_retained_launch_must_agree_with_the_board(self):
         self.reviewed();path=self.ownership/'ownership.sqlite'
+        self.stop_watchdog()                                     # it would finish the record whose ending is taken away below
         def rewrite(change):
             with sqlite3.connect(path) as c:
                 (key,body),=c.execute('SELECT id,body FROM allocations').fetchall();doc=json.loads(body);change(doc)

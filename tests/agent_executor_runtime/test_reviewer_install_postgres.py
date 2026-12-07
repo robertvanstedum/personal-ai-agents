@@ -25,7 +25,7 @@ from postgres_fixture_support import DSN
 from core.mc_delegation_runner import host as host_module
 from core.minimoi_actions.agent_directory import Card
 from services.agent_executor_linux import registry as r
-from services.agent_executor_runtime import factory,reviewer_install as ri
+from services.agent_executor_runtime import factory,reviewer_install as ri,seat_install
 from services.agent_executor_operator.store import Store
 from services.agent_executor_runtime.closure import RuntimeClosure
 from services.agent_executor_runtime.configuration import RuntimeRefused,load
@@ -54,7 +54,7 @@ class InstalledReviewerTests(launch.ReviewLaunchTests):
             installation=self.pin.installation,restore_epoch=self.pin.epoch)
         self.installer=lambda:ri.Reviewer(self.paths,kernel)
         self.installer().seat();digest=self.installer().register()['runtime_digest'];self.credentials=signed_in(self.installer())
-        self.evidence=str(write(self.work/'evidence.json',dict(schema=ri.EVIDENCE,runtime_digest=digest,observer='synthetic-observer',
+        self.evidence=str(write(self.work/'evidence.json',dict(schema=ri.Reviewer.EVIDENCE,runtime_digest=digest,observer='synthetic-observer',
             observed_at=datetime.now(timezone.utc).isoformat(),passed=True)))
         for code in ('dispatcher_cutover_required','directory_cutover_required'):
             with self.assertRaisesRegex(RuntimeRefused,code):self.installer().enroll(self.tid,self.evidence)
@@ -95,14 +95,14 @@ class InstalledReviewerTests(launch.ReviewLaunchTests):
         self.assertEqual(Path(self.paths.config).read_bytes(),before)
 
     def test_refusals_leave_the_installed_configuration_and_no_live_session(self):
-        self.refuses('review_task',task='TK-syn-pub')                    # held by codex
+        self.refuses('reviewer_task',task='TK-syn-pub')                    # held by codex
         self.refuses('host_lock_held',host_module.HostRefused)            # its controller is running
         self.lock.release()
         with patch.object(Store,'active',lambda _:[{}]):self.refuses('reviewer_busy')
         real=factory.enrolled_admissions
         def broken(*a):
             admissions,connect=real(*a);return SimpleNamespace(issue_to_file=lambda *a,**k:(_ for _ in ()).throw(OSError('synthetic disk'))),connect
-        with patch.object(ri,'enrolled_admissions',broken):self.refuses('synthetic disk',OSError)
+        with patch.object(seat_install,'enrolled_admissions',broken):self.refuses('synthetic disk',OSError)
         self.assertEqual([s['live'] for s in self.sessions()],[True,False])
         with patch.object(ri,'separate',side_effect=RuntimeRefused('synthetic_shared')):self.refuses('synthetic_shared')
         self.assertEqual([s['live'] for s in self.sessions()],[True,False,False])

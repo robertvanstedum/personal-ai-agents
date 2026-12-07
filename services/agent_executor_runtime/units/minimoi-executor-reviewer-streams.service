@@ -5,7 +5,7 @@ After=docker.service
 [Service]
 Type=simple
 User=root
-ExecStart=/opt/minimoi-host/services/agent_executor_streams/stream-supervisor reviewer
+ExecStart=/opt/minimoi/executor/venv/bin/python -I /opt/minimoi-host/services/agent_executor_streams/stream-supervisor reviewer
 WorkingDirectory=/
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 UMask=0077

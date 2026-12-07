@@ -7,10 +7,8 @@ Nothing here has been run on staging. Each staging step needs the owner's word.
 The reviewer is a second installation beside an installed research executor. It
 reads the board, images, network, relay and policy from that installation's files.
 
-1. The research executor is installed on this machine and `validate` passes. Its
-   Python must be 3.10 or later, in `/opt/minimoi/executor/venv`. Both code trees,
-   `/opt/minimoi/executor` and `/opt/minimoi-host` (the stream custodian), must be
-   at a version that knows the `reviewer` argument.
+1. The research executor is installed on this machine (`EXECUTOR_SETUP.md`, up to and
+   including `register`) and `validate` passes. An enrollment of it is not needed.
 2. `minimoi-executor-admissions.service` is installed and running. After the
    dispatcher cutover it admits approved cards; the partnership worker's container
    stops doing so by itself. Both must run this version or later before the cutover:

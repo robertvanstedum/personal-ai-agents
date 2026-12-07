@@ -85,6 +85,35 @@ def test_tools_cannot_gain_network_or_writable_checkout():
     with pytest.raises(EngineUnavailable):verify_container(actual,r)
 
 
+def as_docker_25_answers(resolved):
+    """The three places where a cgroup v2 host's answer to inspect differs from the request."""
+    actual=inspect_document(resolved);actual['HostConfig']['OomKillDisable']=None
+    for m in actual['HostConfig']['Mounts']:
+        if not m['ReadOnly']:del m['ReadOnly']
+    if resolved.plan['role']=='cli':actual['NetworkSettings']['Networks']['qualified']['NetworkID']=''
+    return actual
+
+
+@pytest.mark.parametrize('role',['cli','tools'])
+def test_answer_of_docker_25_on_cgroup_v2_is_accepted(role):
+    _,pair=resolved_pair();r=pair[role];assert verify_container(as_docker_25_answers(r),r)==r.plan
+
+
+@pytest.mark.parametrize('role,change',[
+    ('cli',lambda x:x['HostConfig'].update(OomKillDisable=True)),
+    ('cli',lambda x:x['HostConfig'].pop('OomKillDisable')),
+    ('cli',lambda x:[m.pop('ReadOnly',None) for m in x['HostConfig']['Mounts']]),       # a read-only mount became writable
+    ('tools',lambda x:[m.pop('ReadOnly',None) for m in x['HostConfig']['Mounts']]),
+    ('cli',lambda x:x['HostConfig'].update(Mounts=None)),
+    ('cli',lambda x:x['State'].update(Status='running',Running=True)),                  # running without the network's id
+    ('cli',lambda x:x['State'].update(Status='exited')),
+    ('cli',lambda x:x['HostConfig'].update(NetworkMode='bridge')),
+    ('cli',lambda x:x['NetworkSettings']['Networks']['qualified'].update(NetworkID='8'*64))])
+def test_nothing_else_about_that_answer_is_relaxed(role,change):
+    _,pair=resolved_pair();r=pair[role];actual=as_docker_25_answers(r);change(actual)
+    with pytest.raises(EngineUnavailable):verify_container(actual,r)
+
+
 @pytest.mark.parametrize('env',[('LD_PRELOAD=/evil',),('PATH=/checkout',),('HOME=/root',),('PYTHONPATH=/checkout',),('LANG=C.UTF-8','LANG=C.UTF-8')])
 def test_image_env_is_exact_source_allowlist(env):
     _,pair=resolved_pair()

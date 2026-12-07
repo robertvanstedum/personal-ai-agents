@@ -1,0 +1,37 @@
+# The only way out for an executor's CLI container. INERT until the owner approves its start; see
+# services/agent_executor_runtime/EXECUTOR_SETUP.md. The network is internal (no route out) and the host has no address
+# on it, so a worker reaches neither the host nor the instance metadata, only this proxy. The proxy is the Master
+# Craftsman's (docker/mc-agent-container/egress-proxy.mjs): TLS tunnels to an exact list of hosts, public addresses only.
+# The installer refuses any other list, command or network (services/agent_executor_runtime/executor_install.py).
+name: minimoi-exec-egress
+services:
+  proxy:
+    image: ${EXECUTOR_EGRESS_IMAGE:?the local image id (sha256:...) of an mc-agent image}
+    pull_policy: never
+    container_name: minimoi-exec-egress-proxy
+    entrypoint: ["tini", "-g", "--", "node", "/opt/minimoi/mc-agent/egress-proxy.mjs"]
+    environment:
+      - EGRESS_ALLOW=api.anthropic.com,claude.ai,platform.claude.com,console.anthropic.com
+    restart: unless-stopped
+    networks: [workers, out]
+    mem_limit: 96m
+    pids_limit: 64
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "require('net').connect(3128,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 1m, max-file: "2"}
+networks:
+  workers:
+    name: minimoi-exec-egress
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"
+  out:
+    name: minimoi-exec-egress-out

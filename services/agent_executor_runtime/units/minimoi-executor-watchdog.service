@@ -1,8 +1,8 @@
 # INERT TEMPLATE. Deliberately no PartOf/BindsTo controller: survive its death.
 [Unit]
 Description=MiniMoi independent executor watchdog
-After=minimoi-executor-streams.service
-Wants=minimoi-executor-streams.service
+After=minimoi-executor-streams.service minimoi-exec-cli.slice minimoi-exec-tools.slice
+Wants=minimoi-executor-streams.service minimoi-exec-cli.slice minimoi-exec-tools.slice
 [Service]
 Type=simple
 User=root

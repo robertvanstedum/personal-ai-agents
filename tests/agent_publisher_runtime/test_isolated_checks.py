@@ -300,7 +300,8 @@ def test_lost_and_found_is_removed_and_large_trees_stay_within_file_limits(check
     root.mkdir()
     (root / 'lost+found').mkdir(mode=0o700)
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (128, hard))
+    inherited = len(os.listdir('/dev/fd'))  # earlier tests of the same run may still hold files
+    resource.setrlimit(resource.RLIMIT_NOFILE, (inherited + 110, hard))
     try:
         materialize(entries, read, root, owner=(os.getuid(), os.getgid()))
     finally:

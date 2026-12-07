@@ -7,7 +7,9 @@ from .command import CLI_ARGV
 
 SPOOL='/run/research/brief.txt'
 MAX_BRIEF=32768
-ENV={'HOME':'/work','PATH':'/opt/claude:/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8'}
+# The container's network has no route out; this proxy on it reaches only the provider (docker/agent-framework-egress).
+ENV={'HOME':'/work','PATH':'/opt/claude:/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8',
+     'HTTPS_PROXY':'http://minimoi-exec-egress-proxy:3128'}
 
 
 def read_brief():

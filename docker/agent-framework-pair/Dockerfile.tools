@@ -1,12 +1,14 @@
 # Retained base MUST contain pinned /usr/local/bin/python3 and its standard library.
+# 0555: COPY --chmod can also set the mode of a directory it makes, and the worker must enter it.
+# PATH is set because a base may put its own folder first; the engine accepts only this value.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
-COPY --chmod=0444 services/__init__.py /app/services/__init__.py
-COPY --chmod=0444 services/agent_executor_tools/__init__.py services/agent_executor_tools/__main__.py services/agent_executor_tools/files.py services/agent_executor_tools/protocol.py /app/services/agent_executor_tools/
-COPY --chmod=0444 barrier/__init__.py barrier/common.py barrier/helper.py /opt/minimoi-barrier/agent_executor_barrier/
+COPY --chmod=0555 services/__init__.py /app/services/__init__.py
+COPY --chmod=0555 services/agent_executor_tools/__init__.py services/agent_executor_tools/__main__.py services/agent_executor_tools/files.py services/agent_executor_tools/protocol.py /app/services/agent_executor_tools/
+COPY --chmod=0555 barrier/__init__.py barrier/common.py barrier/helper.py /opt/minimoi-barrier/agent_executor_barrier/
 COPY --chmod=0555 bin/tools-gated-entrypoint /opt/executor-tools/tools-gated-entrypoint
 USER 65532:65532
 WORKDIR /work
-ENV PYTHONPATH=/app PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PYTHONPATH=/app PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT ["/opt/executor-tools/tools-gated-entrypoint"]
 CMD []
