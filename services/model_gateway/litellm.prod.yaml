@@ -14,18 +14,30 @@ model_list:
       model: anthropic/claude-opus-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
       reasoning_effort: high
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
     model_info: {id: tier-anthropic-strong, mode: chat, supports_function_calling: true}
   - model_name: minimoi-anthropic-mid
     litellm_params: &anthropic-mid
       model: anthropic/claude-sonnet-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
       reasoning_effort: medium
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
     model_info: {id: tier-anthropic-mid, mode: chat, supports_function_calling: true}
   - model_name: minimoi-anthropic-low
     litellm_params: &anthropic-low
       model: anthropic/claude-haiku-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
       reasoning_effort: low
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
     model_info: {id: tier-anthropic-low, mode: chat, supports_function_calling: true}
   - model_name: minimoi-openai-strong
     litellm_params: &openai-strong
