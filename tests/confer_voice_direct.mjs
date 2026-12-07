@@ -165,6 +165,8 @@ function page({ caps = CAPS, path = '/ui/confer', managed = true, routes = {}, s
   const sandbox = { document, window, fetch, console, URL, Blob, setTimeout, clearTimeout, Promise, AbortController,
     UI_BASE: path.replace(/\/ui(\/[^/]*)?\/?$/, '') + '/ui/', chatLog: chat, cosWriteHeaders: () => ({ 'X-CSRF-Token': 'csrf-synthetic' }),
     appendMsg: (role, text) => appended.push([role, text]),
+    // From the page's first, classic script, which this harness does not run: the waiting-for-approval box and its 1.5 s poll.
+    paintPending: () => {}, setInterval: () => 0,
     ConferVoiceController, RealtimeVoiceController, bindConferDictation, conferVoiceAvailability,
     importConfer: async () => { imports.push('confer-voice'); return PAGE; },
     importSession: async () => { imports.push('session'); return SESSION; },

@@ -39,7 +39,7 @@ def _is_release_only(path: str) -> bool:
         # Chooses which tests CI runs; CI only, never in a service image.
         "scripts/ci/select_tests.py",
         # The deploy job's SSM runner and its stacks summary (#550); CI only, never in a service image.
-        "scripts/ci/ssm_run.sh", "scripts/ci/release_summary.py",
+        "scripts/ci/ssm_run.sh", "scripts/ci/release_summary.py", "scripts/ci/nightly_report.py",
         # A nightly full-suite run on GitHub's runners; it deploys nothing.
         ".github/workflows/nightly-tests.yml",
     }
