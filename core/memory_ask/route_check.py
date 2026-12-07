@@ -13,7 +13,7 @@ into the Ask query log, which is the record of what Robert and his agents ask, n
 * ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's profile, built with the expected access rules
   (``--expect-digest``), a meaning index, and answer a fixed neutral question with hits labelled ``meaning``. What MC may
   see is the owner's choice, kept in the rules and not here: the default rules limit nothing (7 Dec 2026), so career
-  material is no fault. Where the default rules do limit, a fixed career question must serve no turn they drop: each hit's
+  material is no fault, and an index that holds records back is. Where the default rules do limit, a fixed career question must serve no turn they drop: each hit's
   whole record goes through them, as in the index build. The probe reads records in this process only to count.
 * ``embedder``: the pinned embedder answers its identity check and embeds one fixed text with the right width.
 """
@@ -44,6 +44,16 @@ def canary(days, *, shelf_root, embedder, index_path=None) -> dict:
             return {"result": PASS, "code": "found_keyword_and_meaning", "day": day}
         seen = "meaning_missing" if verdict.get("keyword") else "keyword_missing"
     return {"result": FAIL, "code": seen, "days": len(days)}
+
+
+def _held_back(index_path) -> int:
+    """How many records the access rules kept out of this index."""
+    from core.memory_index import career_filter, store
+    con = store.connect(index_path, readonly=True)
+    try:
+        return con.execute("SELECT count(*) FROM records WHERE state='held' AND reason=?", (career_filter.CAREER_EXCLUDED,)).fetchone()[0]
+    finally:
+        con.close()
 
 
 def _meta(index_path) -> dict:
@@ -85,6 +95,8 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
         rules = career_filter.load()
     except career_filter.FilterError:
         return {"result": FAIL, "code": "career_rules_unusable"}
+    if not rules.limits and _held_back(index_path):
+        return {"result": FAIL, "code": "records_held_back"}
     caller = policy.Caller(tier="all", scopes=("robert",), agent="mc", entry_point="health")
     try:
         neutral = search.search(NEUTRAL_QUERY, shelf_root=shelf_root, embedder=embedder, index_path=index_path,

@@ -1,7 +1,7 @@
-"""The career filter: what never enters Master Craftsman's index (#594; Robert's decision 4, 13 Nov 2026).
+"""The career filter: the access rules for Master Craftsman's index (#594). By default they limit nothing (see below).
 
-Private career material stays off MC's reach, and the filter works at **index time**: an index built with a filter
-(``indexer.update/rebuild(..., career=CareerFilter)``) never receives a career record or a career turn, so no query,
+What the rules limit, they limit at **index time**: an index built with a filter
+(``indexer.update/rebuild(..., career=CareerFilter)``) never receives a record or a turn they drop, so no query,
 caller or tier can bring one back. Search results are read from the shelf at the lines of an index row, after the
 resolver re-chunks the record and checks the row is one of its chunks; a turn whose chunks were never written has no
 row to point at.
@@ -130,6 +130,11 @@ class CareerFilter:
                                 re.IGNORECASE)
             object.__setattr__(self, "_compiled", cached)
         return cached
+
+    @property
+    def limits(self) -> bool:
+        """False when these rules can drop nothing: whoever reads the index sees the whole Vault."""
+        return bool(self.terms or self.exclude_providers or self.exclude_records)
 
     def matches(self, text: str | None) -> bool:
         pattern = self._pattern

@@ -34,7 +34,7 @@ meaning embedder: ``--network minimoi-vault-embed`` instead of ``none``, and ``-
       -v /opt/minimoi/vault:/vault:ro -v /opt/minimoi/vault-mc:/vault-mc \\
       "$(docker inspect minimoi-portal --format '{{.Image}}')" python -m core.memory_index.mc_index build \\
       --shelf /vault/current/shelf --release-from /vault/current --out /vault-mc/index/memory-mc.sqlite \\
-      --private /vault-mc/career_filter.private.json --require-private
+      --rules /vault-mc/rules.mc.json --private /vault-mc/career_filter.private.json --require-private
 """
 from __future__ import annotations
 

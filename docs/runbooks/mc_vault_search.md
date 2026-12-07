@@ -25,7 +25,7 @@ What does not change with these rules:
 - Conversations marked private never enter the Vault, so neither partner finds them there.
 - Master Craftsman's writes to public GitHub need the owner's exact approval each time.
 
-The index stays separate, with its own service and token, so limits can return without building anything.
+The index stays separate, with its own service and token, so limits can return without building anything. One small difference from Chief of Staff's search remains: for a decision that was later replaced, Master Craftsman's result says so but does not attach the newer passage (`search.py`, `successor`). It can search for that passage.
 
 **The rules files** (same schema; `config/vault/`):
 - `career_filter.default.json`: no limits. Staging reads this one.
@@ -37,10 +37,11 @@ The index stays separate, with its own service and token, so limits can return w
 1. **Choose the limits.** `exclude_providers: ["minimoi-cos"]` keeps Chief of Staff conversations out. `terms` drops turns that match words. `exclude_records` holds single conversations. `career_filter.restricted.json` has the first two filled in.
 2. **In the repository:** put those rules in `career_filter.default.json`, and set `expect_digest` of the `mc-vault` route in `config/services.json` to the first 12 characters of the new digest. A test fails until the two agree. Print the digest with:
    `python -c "from core.memory_index import career_filter as c; print(c.load().digest[:12])"`
-   If the host also has private names, the digest covers them too: use the `career_filter` value the index build prints in `vault_mc_index.log`, and adjust that test.
+   The host's rules must give the same digest. If the host also keeps private names, its digest differs: take the `career_filter` value from `vault_mc_index.log` instead, and change the test `test_the_weekly_check_expects_the_default_rules` to expect that value.
 3. **Tell Master Craftsman:** say what is left out in the `minimoi_vault_search` description (both copies of `tools.json`) and release its image.
 4. **On the production host:** make the same change in `/opt/minimoi/vault-mc/rules.mc.json`. The next index run (every 15 minutes) sees the new digest and rebuilds the whole index. The old index keeps answering until the new one is complete, so a limit takes effect only when the log shows `"swapped": true`.
-5. **Check:** `fn-mc-vault` passes, and a phrase from a conversation that should be out is not found.
+5. **Check:** `fn-mc-vault` passes, and a phrase from a conversation that should be out is not found. The weekly check compares the digest and probes one fixed career question, so limits on other subjects need that second test by hand.
+6. **The public descriptions** (`README.md`, `ARCHITECTURE.md`) say what Master Craftsman can search: update them once the change is proven.
 
 What the rules cannot do: they limit the search, not what Master Craftsman already read or was told in a conversation. They also do not limit Chief of Staff, whose search reads the full index. Full separation between people or companies needs separate instances, each with its own Vault.
 
@@ -49,7 +50,7 @@ What the rules cannot do: they limit the search, not what Master Craftsman alrea
 Same schema as the default file: `{"schema": "minimoi.career-filter.v1", "terms": [...], "exclude_providers": [], "exclude_records": []}`.
 
 - **Terms** are regex fragments, matched case-insensitively as whole words.
-- **Merging with the default file:** lists are united, `record_threshold` and `record_fraction` take the lower value, `turn_window` the wider.
+- **Merging with the rules file** (production: `rules.mc.json`; staging: the default file): lists are united, `record_threshold` and `record_fraction` take the lower value, `turn_window` the wider.
 - **Permissions:** root-owned, mode 0600. A file readable by group or others is refused (`filter_insecure`).
 - Production's private file has been empty since 15 November 2026. `--require-private` still needs the file to exist.
 
@@ -81,7 +82,7 @@ Same schema as the default file: `{"schema": "minimoi.career-filter.v1", "terms"
 1. **Folders:** `install -d -m 0700 /opt/minimoi/vault-mc /opt/minimoi/vault-mc/index /opt/minimoi/vault-mc/memory-ask`. Write the rules `/opt/minimoi/vault-mc/rules.mc.json` (a copy of the default file) and the private rules file `/opt/minimoi/vault-mc/career_filter.private.json` (both 0600).
 2. **First build,** then cron (root, every 15 minutes, offset from vault-apply):
    ```
-   7,22,37,52 * * * * docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m -v /opt/minimoi/vault:/vault:ro -v /opt/minimoi/vault-mc:/vault-mc "$(docker inspect minimoi-portal --format '{{.Image}}')" python -m core.memory_index.mc_index build --shelf /vault/current/shelf --release-from /vault/current --out /vault-mc/index/memory-mc.sqlite --rules /vault-mc/rules.mc.json --private /vault-mc/career_filter.private.json --require-private >> /opt/minimoi/logs/vault_mc_index.log 2>&1
+   7,22,37,52 * * * * docker run --rm --network minimoi-vault-embed --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m -v /opt/minimoi/vault:/vault:ro -v /opt/minimoi/vault-mc:/vault-mc "$(docker inspect minimoi-portal --format '{{.Image}}')" python -m core.memory_index.mc_index build --embedder-url http://vault-embedder:11434 --shelf /vault/current/shelf --release-from /vault/current --out /vault-mc/index/memory-mc.sqlite --rules /vault-mc/rules.mc.json --private /vault-mc/career_filter.private.json --require-private >> /opt/minimoi/logs/vault_mc_index.log 2>&1
    ```
 3. **Grant:** at an interactive terminal:
    `docker run --rm -it -v /opt/minimoi/vault-mc/memory-ask:/r <portal image> python -m core.memory_ask.agents_cli --registry /r/agents-mc.json add mc --raw`.

@@ -178,6 +178,19 @@ def test_an_index_still_built_with_the_old_limits_fails_the_mc_check(tmp_path):
                           expect_digest=career_filter.load().digest[:12])["code"] == "career_filter_changed"
 
 
+def test_an_index_that_holds_records_back_fails_even_when_it_names_the_open_rules(tmp_path):
+    shelf, full = mc_world(tmp_path)
+    mc = tmp_path / "mc.sqlite"
+    old = career_filter.load(career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json"))
+    mc_index.build(shelf.root, mc, old, release="r1", embedder=pinned(), donor_path=full)
+    con = store.connect(mc)
+    store.set_meta(con, **indexer.career_meta(career_filter.load()))
+    con.commit()
+    con.close()
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                          expect_digest=career_filter.load().digest[:12])["code"] == "records_held_back"
+
+
 def test_mc_index_passes_when_meaning_labelled_and_career_filtered(tmp_path, restricted):
     shelf, full = mc_world(tmp_path)
     f = career_filter.load()

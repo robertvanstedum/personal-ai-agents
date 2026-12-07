@@ -1,6 +1,6 @@
 # Vault meaning search (#660)
 
-The Vault's Ask returns two lists: exact-word (`keyword`) and meaning (`meaning`) matches. Production and Dev served the keyword list only, because no embedder ran there. This adds the pinned embedder beside the Vault and turns both indexes (CoS's full index and MC's career-filtered index) into keyword-and-meaning indexes.
+The Vault's Ask returns two lists: exact-word (`keyword`) and meaning (`meaning`) matches. Production and Dev served the keyword list only, because no embedder ran there. This adds the pinned embedder beside the Vault and turns both indexes (CoS's full index and MC's own index) into keyword-and-meaning indexes.
 
 Build spec: planning `operations/OPS-2026-11-25-big-build/SPEC_LANE_E_v0.2.md`.
 
@@ -9,7 +9,7 @@ Build spec: planning `operations/OPS-2026-11-25-big-build/SPEC_LANE_E_v0.2.md`.
    ▲ query vectors                    ▲ document vectors
  vault-ask ─ CoS                      vault-apply index step  ─► full index (meaning after the seed is promoted)
  vault-ask-mc ─ MC (tools door)       vault-apply seed (00:00–06:00 Chicago) ─► <vault>-work/meaning-seed/
-                                      vault-mc-index ─► MC's index (borrows the full index's vectors; career filter first)
+                                      vault-mc-index ─► MC's index (borrows the full index's vectors; access rules first)
 ```
 
 - **The embedder:** `docker/vault-embedder/Dockerfile`. Bases pinned by digest; the model is pulled at build and the build fails unless its manifest digest is `0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f`. CPU back ends only (~350 MB). Runs as uid 10001, read-only, no capabilities, 1 GiB and 1.5 CPU.
@@ -17,7 +17,7 @@ Build spec: planning `operations/OPS-2026-11-25-big-build/SPEC_LANE_E_v0.2.md`.
 - **Nothing changes until the seed is promoted:** while the serving index is keyword-only, `search` never calls the embedder.
 - **The seed** (`vault_apply.py seed`): one time-boxed slice (default 420 s) per run, only between 00:00 and 06:00 Chicago, under apply's lock, into `<vault>-work/meaning-seed/`. Resumable record by record, and inside a big record batch by batch (see *Slices that overrun* below). **Only apply promotes it**, inside its ordinary single build and switch, before its acks. The seed folder goes after the inventory.
 - **After promotion:** each apply copies the serving meaning index and embeds only the applied records' new text. An unreachable embedder fails that run (no switch, no ack; retried next run); the serving release keeps answering.
-- **MC's index** turns meaning only once the full index of the same release is meaning. The career filter runs before any vector is taken: the donor is asked only for the kept chunks, and only kept text reaches the embedder. MC's index holds no career vector.
+- **MC's index** turns meaning only once the full index of the same release is meaning. The access rules (`mc_vault_search.md`; no limits since 7 December 2026) run before any vector is taken: the donor is asked only for the kept chunks, and only kept text reaches the embedder. MC's index holds no vector for anything the rules drop.
 
 ## Production activation (the owner's go)
 
