@@ -335,14 +335,28 @@ export function conferSessions(d) {
     }
   }
 
+  // The blocks this page has shown, by session: a redraw takes them out of the chat, and they go back at once, whether or
+  // not the server can be read again. One block per session, however a reveal and a redraw overlap.
+  const placed = new Map();
+  const blockOf = (sid) => d.chat.querySelector?.(`[data-voice-session="${sid}"]`);
+  function place(sid, entry, next = null) {
+    settle(sid);
+    const old = blockOf(sid);
+    if (old) swap(old, entry.block); else d.chat.insertBefore(entry.block, next);
+    placed.set(sid, entry);
+  }
+  const after = (startedAt) => {
+    const at = Date.parse(startedAt || '');
+    return [...d.chat.querySelectorAll('.msg[data-at]')].find((m) => !m.closest('.voice-session') && Date.parse(m.dataset.at) > at) || null;
+  };
+
   // The reveal at this page's own End: the session's records, from her store, at the end of the conversation.
   async function reveal(sid, cid = conversation()) {
     const view = await detail(sid, cid);
     if (cid !== conversation()) return false;
     if (!view || view.state === 'live') return false;
     shown.add(sid);
-    settle(sid);
-    d.chat.append(render(view));
+    place(sid, { cid, startedAt: view.started_at, block: render(view) });
     try { doc.dispatchEvent(new CustomEvent('cos:voice-ended')); } catch (_) { /* a test document with no events */ }
     if (typeof d.chat.scrollHeight === 'number') d.chat.scrollTop = d.chat.scrollHeight;
     await refresh();
@@ -408,18 +422,21 @@ export function conferSessions(d) {
   async function restore() {
     if (!direct.sessions_url || !d.chat?.querySelector) return;
     const mine = ++restoring, cid = conversation();
+    const back = new Set();                              // put back as last shown; read again below for what changed since
+    for (const [sid, entry] of placed) {
+      if (entry.cid !== cid || blockOf(sid)) continue;
+      place(sid, entry, after(entry.startedAt));
+      back.add(sid);
+    }
     const r = await get(`${direct.sessions_url}?conversation_id=${encodeURIComponent(cid)}&view=ended`);
     if (mine !== restoring || cid !== conversation() || r.status !== 200 || !Array.isArray(r.body?.sessions)) return;
     for (const view of [...r.body.sessions].reverse()) {
       const sid = view?.session_id;
-      if (typeof sid !== 'string' || (view.needs_attention && !shown.has(sid)) || d.chat.querySelector(`[data-voice-session="${sid}"]`)) continue;
+      if (typeof sid !== 'string' || (view.needs_attention && !shown.has(sid)) || (blockOf(sid) && !back.has(sid))) continue;
       const fresh = await detail(sid, cid);
       if (mine !== restoring || cid !== conversation()) return;
       if (!fresh || fresh.state === 'live') continue;
-      const at = Date.parse(view.started_at || '');
-      const next = [...d.chat.querySelectorAll('.msg[data-at]')].find((m) => !m.closest('.voice-session') && Date.parse(m.dataset.at) > at);
-      settle(sid);
-      d.chat.insertBefore(render(fresh), next || null);
+      place(sid, { cid, startedAt: view.started_at, block: render(fresh) }, after(view.started_at));
     }
   }
   return { reveal, refresh, render, detail, restore };

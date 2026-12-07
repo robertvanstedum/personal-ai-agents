@@ -51,3 +51,18 @@ test('a new call keeps its own lines when the earlier one is shown', async () =>
   await first.reveal();
   assert.deepEqual(p.lines(), ['s2', 's2']);
 });
+
+test('after a redraw the finished call is put back even when it cannot be read again', async () => {
+  const p = await call(), run = await p.talk();
+  await run.reveal();
+  p.els.chat.textContent = '';                                    // what the chat's redraw does to the block
+  p.server.readable = false;
+  await p.voice.records.restore();
+  assert.deepEqual([p.lines(), p.blocks()], [[], 1]);
+});
+
+test('End and a redraw at the same moment show the call once', async () => {
+  const p = await call(), run = await p.talk();
+  await Promise.all([p.voice.records.restore(), run.reveal()]);
+  assert.deepEqual([p.lines(), p.blocks()], [[], 1]);
+});
