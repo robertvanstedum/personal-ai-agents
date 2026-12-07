@@ -892,7 +892,8 @@
             "timed_out",
             "output_limit",
             "interrupted",
-            "cancelled"
+            "cancelled",
+            "stop_requested"
           ]
         }
       },

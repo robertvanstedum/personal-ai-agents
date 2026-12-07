@@ -8,10 +8,12 @@ from datetime import datetime,timedelta,timezone
 from core.minimoi_actions.grants import GrantDefinition
 import pytest
 import psycopg2
+from jsonschema import Draft202012Validator
 from services.partnership_tasks.agent_work_pg import CurrentPin
 from services.partnership_tasks.agent_work_pg_observer import PostgresObserver
 from services.partnership_tasks.agent_work_sources import Scope,TaskAnchor,AdmissionAnchor,AncestorAnchor
 from services.partnership_tasks.agent_work_journal import Unavailable
+from services.partnership_tasks.agent_work_view import schema
 
 BASE=Path(__file__).resolve().parents[2]
 DSN=os.environ.get('AGENT_WORK_TEST_DSN','')
@@ -110,6 +112,7 @@ def test_attempt_past_its_lease_or_asked_to_stop_is_not_shown_as_running(pg,stat
     with pg[0].cursor() as cur:
         cur.execute('UPDATE guild.mc_delegations SET state=%s,lease_until=clock_timestamp()+%s::interval,cancel_requested=%s',(state,lease,stop))
     r=observe(pg).records[0];assert (r['state'],r['reason'])==(shown,reason)
+    Draft202012Validator(schema('seat-health')['$defs']['attempts']).validate(r)     # one record it refuses hides them all
 
 
 @pytest.mark.parametrize('field',['epoch','principal','installation','digest','fence','missing_grant','missing_attempt'])

@@ -946,6 +946,14 @@ class DispatcherStore:
     def _outside(self, cur) -> bool:
         return self._scope_adapter is None and self._cutover(cur, self.principal, self.environment) is not None
 
+    def _not_for_enrolled(self, cur, runner_id):
+        """After the switch only the enrolled executor takes work, so a runner with open work, paused or lapsed too, is
+        that one (as in _vacated). No other store speaks for it: not that it is there, and not that it stopped."""
+        if self._outside(cur):
+            cur.execute("""SELECT 1 FROM guild.mc_delegations WHERE principal_id=%s AND environment=%s AND runner_id=%s
+                AND NOT state=ANY(%s) LIMIT 1""", (self.principal, self.environment, runner_id, list(TERMINAL)))
+            _need(cur.fetchone() is None, "dispatcher_enrollment_required")
+
     @contextmanager
     def _tx(self):
         with self._session() as conn, self._txn(conn) as cur:
@@ -1126,6 +1134,7 @@ class DispatcherStore:
         if self._protocol(protocol, (facts, census)):
             return self._heartbeat_v2(runner_id, state, capabilities, facts, census)
         with self._tx() as cur:
+            self._not_for_enrolled(cur, runner_id)
             # With version 2 on, the row also says the runner last spoke version 1 (so it claims nothing as a host).
             cur.execute("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
                 VALUES (%s,%s,%s::jsonb, clock_timestamp()) ON CONFLICT (runner_id) DO UPDATE
@@ -1344,6 +1353,7 @@ class DispatcherStore:
         _need(type(state) is str and _WORD.match(state), "state_invalid")
         caps, facts = check_capabilities(capabilities), check_facts(facts)
         with self._tx() as cur:
+            self._not_for_enrolled(cur, runner_id)
             cur.execute("SELECT * FROM guild.mc_delegation_runners WHERE runner_id=%s FOR UPDATE", (runner_id,))
             old = cur.fetchone()
             # The owner identity is the runner id: another host, or another environment, never takes it over.
@@ -1380,7 +1390,7 @@ class DispatcherStore:
             if changed or old is None or old["protocol"] != 2:
                 self._event(cur, "host.facts", host_id=facts["host_id"], source="host",
                             body={"runner_id": runner_id, "changed": changed, **facts})
-            if facts["announced"] == "stopped" and not self._outside(cur):      # as in _vacated
+            if facts["announced"] == "stopped" and not self._outside(cur):      # work claimed since the check above too
                 # The owner stopped its children at a checkpoint and said so (G4; E2, E9, E14): each item it holds is
                 # paused, owner unchanged, its lease ended now, and it reconciles on its return. Said here, not at a
                 # sweep, so a restart quicker than a sweep still shows it.

@@ -174,11 +174,35 @@ class RuntimeAuthorityTests(linked.DirectoryExecutorTests):
                      'lease':{'receipt_generation':1,'token':'t'*43,'mode':'execute'}}):
             self.assertEqual(old.effect('host-a:runner',rid,gen,{'key':'k','grant_id':str(uuid4()),
                 'request':{'operation':'fixture.write','operation_version':1,'arguments':{}},**step})['code'],refused)
-        old.heartbeat('host-a:runner','stopped',['actor:claude-code'],protocol=2,
-                      facts=cards_fixture.facts('host-a',announced='stopped'))            # nor pause it by saying goodbye for it
-        self.assertEqual(read(),before)
+        # Nor speak for it: not that it stopped, which would pause its work and show it as held, and not that it is there.
+        runner=lambda:self.sql('SELECT * FROM guild.mc_delegation_runners WHERE runner_id=%s',('host-a:runner',))
+        there=runner();self.assertTrue(there)
+        for announced in ('stopped','online'):
+            with self.assertRaisesRegex(ValueError,refused):
+                old.heartbeat('host-a:runner','stopped',['actor:claude-code'],protocol=2,facts=cards_fixture.facts('host-a',announced=announced))
+        with self.assertRaisesRegex(ValueError,refused):first.heartbeat('host-a:runner','online',{})
+        self.assertEqual((read(),runner()),(before,there))
+        old.heartbeat('host-z:runner','online',['actor:claude-code'],protocol=2,facts=cards_fixture.facts('host-z'))   # its own name it may
         eid=str(uuid4());self.assertEqual(report(self.store,eid)['state'],'accepted')     # the executor itself still can
         self.assertEqual(report(old,str(uuid4()))['code'],'different_result_already_recorded')
+
+    def test_after_the_switch_nobody_else_speaks_for_paused_work_or_pauses_work_claimed_in_between(self):
+        rid=self.intent.request_id
+        old=DispatcherStore(self.connect,principal='principal',environment='dev',authority=self.store.authority,grants=cards_fixture.GRANTS)
+        first=DispatcherStore(self.connect,principal='principal',environment='dev')
+        say=lambda store,announced:store.heartbeat('host-a:runner',announced,['actor:claude-code'],protocol=2,
+                                                   facts=cards_fixture.facts('host-a',announced=announced))
+        item=lambda:self.sql('SELECT * FROM guild.mc_delegations WHERE request_id=%s',(rid,))
+        runner=lambda:self.sql('SELECT * FROM guild.mc_delegation_runners WHERE runner_id=%s',('host-a:runner',))
+        before=item()
+        with patch.object(DispatcherStore,'_not_for_enrolled',lambda *a:None):say(old,'stopped')   # the claim came after the check
+        self.assertEqual(item(),before)
+        say(self.store,'stopped')                                                     # the executor itself says goodbye
+        self.assertEqual(item()[0]['state'],'paused')
+        left=(item(),runner())
+        for speak in (lambda:say(old,'online'),lambda:say(old,'stopped'),lambda:first.heartbeat('host-a:runner','online',{})):
+            with self.assertRaisesRegex(ValueError,'dispatcher_enrollment_required'):speak()
+        self.assertEqual((item(),runner()),left)
 
 # Reuse actual fixture construction, not its unrelated inherited test cases.
 for name in dir(linked.DirectoryExecutorTests):
