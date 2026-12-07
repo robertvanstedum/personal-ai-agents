@@ -6,7 +6,7 @@ import io
 import json
 import os
 import stat
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -333,7 +333,8 @@ def test_moi_ask_is_always_the_owner_and_cannot_be_told_to_be_an_agent(shelf_wor
 
 def canary_world(tmp_path, day="2026-10-04"):
     shelf = make_shelf(tmp_path)
-    add_record(shelf, "canary", shelf_canary.canary_id(day), [(s, t) for s, t in shelf_canary.TURNS], kind="canary")
+    add_record(shelf, "canary", shelf_canary.canary_id(day), [(s, t) for s, t in shelf_canary.TURNS], kind="canary",
+               created=f"{day}T00:00:00Z")
     emb = FakeEmbedder()
     indexer.update(shelf.root, emb, min_free_bytes=0)
     return shelf, emb
@@ -354,6 +355,27 @@ def test_a_missing_canary_or_a_missing_index_is_loud(tmp_path):
     assert cli_run(shelf, emb, "--canary-check", "2026-10-05")[0] == 1
     empty = make_shelf(tmp_path / "x")
     assert canary_check.check("2026-10-04", shelf_root=empty.root, embedder=emb)["state"] == "unavailable"
+
+
+def test_the_newest_canary_is_found_however_many_older_ones_there_are(tmp_path):
+    """Every canary has the same words: more of them than the meaning list's nearest 100 must not hide any one day's."""
+    shelf = make_shelf(tmp_path)
+    first = date(2026, 12, 13)
+    days = [(first + timedelta(days=7 * n)).isoformat() for n in range(110)]
+    for day in days:
+        add_record(shelf, "canary", shelf_canary.canary_id(day), list(shelf_canary.TURNS), kind="canary", created=f"{day}T00:00:00Z")
+    emb = FakeEmbedder()
+    indexer.update(shelf.root, emb, min_free_bytes=0)
+    for day in (days[0], days[5], days[-1]):
+        verdict = canary_check.check(day, shelf_root=shelf.root, embedder=emb)
+        assert verdict["state"] == "found" and verdict["keyword"] and verdict["meaning"], (day, verdict)
+    assert canary_check.check("2026-12-14", shelf_root=shelf.root, embedder=emb)["state"] == "missing"
+
+
+def test_a_canary_day_that_is_not_a_date_is_refused(tmp_path):
+    shelf, emb = canary_world(tmp_path)
+    assert canary_check.check("last sunday", shelf_root=shelf.root, embedder=emb)["reason"] == "bad_date"
+    assert cli_run(shelf, emb, "--canary-check", "last sunday")[0] == 1
 
 
 def test_ordinary_asks_never_see_the_canary(tmp_path):

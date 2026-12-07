@@ -118,13 +118,13 @@ def _actions_done(body: dict) -> str:
 
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
-               telegram_send=None, due_reminders=None, vault=None, own_action=None) -> Flask:
+               telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
     (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
     item's one reminder (#664); None: no reminders are kept. ``vault`` (``domains.cos.vault_context.CosVault``) serves
-    ``cos_vault`` (#841); None: refused."""
+    ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851)."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -184,9 +184,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if set(body) - {"instance", "public_key"} or type(body.get("instance")) is not str:
             return jsonify(error="tool_request_invalid"), 400
         try:
-            bindings.register_instance(body["instance"], **({"public_key": body["public_key"]} if "public_key" in body else {}))
+            new = bindings.register_instance(body["instance"], **({"public_key": body["public_key"]} if "public_key" in body else {}))
         except NotBound as exc:
             return jsonify(error=exc.code), 409
+        if new and restarted is not None:
+            restarted()
         return jsonify(status="recorded")
 
     @app.post(PREFIX + "/terminal")

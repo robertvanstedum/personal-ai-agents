@@ -300,7 +300,7 @@ def test_c1_and_c2():
     assert uat.match_c2("On 9 Nov we discussed capturing corrections into a restudy queue, Build Log #167.")["ok"]
     assert uat.match_c2("See dev-conversation--248w2as6.")["ok"]
     assert not uat.match_c2("I found nothing like that.")["ok"]
-    assert not uat.match_c2("Corrections, see also gghhx28k.")["ok"]                 # career material leaked
+    assert uat.match_c2("Corrections, see also gghhx28k.")["ok"]                     # MC sees the whole Vault (7 Dec 2026)
 
 
 def test_menu_matchers():

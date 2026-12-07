@@ -16,9 +16,11 @@ from domains.cos.history import History, HistoryRefused
 _STATUS = {"conversation_not_found": 404, "identity_required": 401}
 
 
-def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=None, is_uat: Callable | None = None) -> Blueprint:
+def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=None, is_uat: Callable | None = None,
+                     opened: Callable | None = None) -> Blueprint:
     """``is_uat()``: whether this request is the staging UAT session's signed write (owner_assertion.verified_uat).
-    Never read from the body or a header."""
+    Never read from the body or a header. ``opened()``: the owner opened the chat or came back to it; the page reads the
+    list then and does not poll it (cos-history-ui.js, refreshList)."""
     bp = Blueprint("cos_history", __name__)
 
     def refused(exc: HistoryRefused):
@@ -47,6 +49,8 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
 
     @bp.get("/ui/history/conversations")
     def conversations():
+        if opened is not None and resolve_owner(request) is not None:
+            opened()
         try:
             return jsonify(history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor")))
         except OSError:

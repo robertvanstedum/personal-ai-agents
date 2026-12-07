@@ -10,9 +10,11 @@ into the Ask query log, which is the record of what Robert and his agents ask, n
 
 * ``canary``: chat -> Vault. The Mac emitted a fixed synthetic canary (``canary-emit``); after the overnight sync and
   apply it must be found here by keyword **and** by meaning. Found by keyword only is a fail (``meaning_missing``).
-* ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's career-filtered profile, a meaning index,
-  answer a fixed neutral question with hits labelled ``meaning``, and answer a fixed career question with no career turn.
-  The career probe reads hit passages in this process only to count career words; nothing of them leaves it.
+* ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's profile, built with the expected access rules
+  (``--expect-digest``), a meaning index, and answer a fixed neutral question with hits labelled ``meaning``. What MC may
+  see is the owner's choice, kept in the rules and not here: the default rules limit nothing (7 Dec 2026), so career
+  material is no fault, and an index that holds records back is. Where the default rules do limit, a fixed career question must serve no turn they drop: each hit's
+  whole record goes through them, as in the index build. The probe reads records in this process only to count.
 * ``embedder``: the pinned embedder answers its identity check and embeds one fixed text with the right width.
 """
 from __future__ import annotations
@@ -20,11 +22,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 NEUTRAL_QUERY = "how do we index and search the vault"                 # fixed; never Robert's words
-CAREER_QUERY = "resume cover letter recruiter job search"            # fixed; a hit here is a filter leak
-CAREER_WORDS = ("resume", "cover letter", "recruiter", "hiring manager", "job search", "linkedin")
+CAREER_QUERY = "resume cover letter recruiter job search"            # fixed; finds nothing wrong while the rules limit nothing
 EMBED_TEXT = "minimoi synthetic health probe"
 
 
@@ -44,6 +46,16 @@ def canary(days, *, shelf_root, embedder, index_path=None) -> dict:
     return {"result": FAIL, "code": seen, "days": len(days)}
 
 
+def _held_back(index_path) -> int:
+    """How many records the access rules kept out of this index."""
+    from core.memory_index import career_filter, store
+    con = store.connect(index_path, readonly=True)
+    try:
+        return con.execute("SELECT count(*) FROM records WHERE state='held' AND reason=?", (career_filter.CAREER_EXCLUDED,)).fetchone()[0]
+    finally:
+        con.close()
+
+
 def _meta(index_path) -> dict:
     from core.memory_index import store
     con = store.connect(index_path, readonly=True)
@@ -53,8 +65,19 @@ def _meta(index_path) -> dict:
         con.close()
 
 
+def _career_turns(rules, shelf_root, hits) -> int:
+    """How many of ``hits`` are turns the filter drops, judged on the whole record as the index build does."""
+    from core.memory_index import chunker
+    kept: dict[str, set[int]] = {}
+    for hit in hits:
+        if hit["file"] not in kept:
+            meta, chunks = chunker.chunk_record((Path(shelf_root) / hit["file"]).read_bytes())
+            kept[hit["file"]] = {c.turn for c in rules.apply(meta, chunks)[1]}
+    return sum(1 for hit in hits if hit["turn"] not in kept[hit["file"]])
+
+
 def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
-    from core.memory_index import policy, search, store
+    from core.memory_index import career_filter, policy, search, store
     try:
         meta = _meta(index_path)
     except (store.IndexMissing, OSError, Exception):          # noqa: BLE001 - any unreadable index is a fail
@@ -68,6 +91,12 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
         return {"result": FAIL, "code": "career_filter_changed"}
     if meta.get("keyword_only") in ("1", "true", 1):
         return {"result": FAIL, "code": "keyword_only"}
+    try:
+        rules = career_filter.load()
+    except career_filter.FilterError:
+        return {"result": FAIL, "code": "career_rules_unusable"}
+    if not rules.limits and _held_back(index_path):
+        return {"result": FAIL, "code": "records_held_back"}
     caller = policy.Caller(tier="all", scopes=("robert",), agent="mc", entry_point="health")
     try:
         neutral = search.search(NEUTRAL_QUERY, shelf_root=shelf_root, embedder=embedder, index_path=index_path,
@@ -77,14 +106,13 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
     except (store.IndexMissing, store.IndexIncompatible):
         return {"result": FAIL, "code": "index_unavailable"}
     meaning_hits = len(neutral["meaning"])
-    career_hits = sum(1 for h in career["keyword"] + career["meaning"]
-                      if any(w in str(h.get("passage", "")).lower() for w in CAREER_WORDS))
+    career_hits = _career_turns(rules, shelf_root, career["keyword"] + career["meaning"])
     counts = {"meaning_hits": meaning_hits, "career_hits": career_hits, "meaning": neutral["status"]["meaning"]}
     if career_hits:
         return {"result": FAIL, "code": "career_turn_served", **counts}
     if neutral["status"]["meaning"] != "ok" or not meaning_hits:
         return {"result": FAIL, "code": "no_meaning_hits", **counts}
-    return {"result": PASS, "code": "meaning_labelled_and_filtered", **counts}
+    return {"result": PASS, "code": "meaning_labelled_and_rules_kept", **counts}
 
 
 def embedder_check(embedder) -> dict:

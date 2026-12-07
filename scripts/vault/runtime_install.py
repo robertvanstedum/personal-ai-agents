@@ -24,6 +24,10 @@ spec; usually the same identity as ``mc_pull_identity``): with it, the candidate
 ``scripts/vault/vault_cos_pull.py run --execute --identity <spec>`` every 2 h and at load, and the shelf config gains the ``minimoi-cos``
 source (kind ``cos``, rooted at ``~/minimoi-staging/cos-export``), which captures nothing until ``moi approve-source minimoi-cos``.
 Without it, neither exists.
+
+The weekly Vault canary (``canary-emit``, 7 Dec 2026) is pinned too: its candidate ``com.vanstedum.minimoi-canary-emit.plist`` runs
+``<pin>/scripts/jobs/canary_emit.py`` on Sundays at 12:00. Like the sync it is not a ``run-job``: it is one small write by day, outside
+the 00:00-06:00 window. Production's Monday check (``fn-chat-vault``) looks for what it wrote.
 """
 from __future__ import annotations
 import argparse
@@ -44,7 +48,7 @@ from zoneinfo import ZoneInfo
 ROOTS = ('core/memory_shelf', 'core/memory_index', 'core/memory_ask', 'core/memory_backup', 'core/memory_sync', 'core/vault_t1', 'core/jobs')
 FILES = ('core/__init__.py', 'core/agent_turns/__init__.py', 'core/agent_turns/writer.py',
          'utils/__init__.py', 'utils/credential_scrub.py', 'utils/payment_scrub.py',
-         'scripts/moi', 'scripts/jobs/watchdog.py', 'scripts/vault/backup.py',
+         'scripts/moi', 'scripts/jobs/watchdog.py', 'scripts/jobs/canary_emit.py', 'scripts/vault/backup.py',
          'scripts/vault/runtime_install.py', 'scripts/vault/query_suite.py',
          'scripts/vault/assets.py', 'scripts/vault/vault_sync.py', 'scripts/vault/vault_mc_pull.py', 'scripts/vault/vault_cos_pull.py',
          'scripts/vault/aws_keychain_credentials.py', 'scripts/vault/check_s3_access.py', 'scripts/vault/publish_production.py',
@@ -52,13 +56,14 @@ FILES = ('core/__init__.py', 'core/agent_turns/__init__.py', 'core/agent_turns/w
 LABELS = {'capture': 'com.vanstedum.minimoi-memory-watch', 'index': 'com.vanstedum.minimoi-memory-index',
           'backup': 'com.vanstedum.minimoi-vault-backup', 'watchdog': 'com.vanstedum.minimoi-jobs-watchdog',
           'ask': 'com.vanstedum.minimoi-vault-ask', 'sync': 'com.vanstedum.minimoi-vault-sync',
-          'mc_pull': 'com.vanstedum.minimoi-vault-mc-pull'}
+          'mc_pull': 'com.vanstedum.minimoi-vault-mc-pull', 'canary': 'com.vanstedum.minimoi-canary-emit'}
 SYNC_INTERVAL_S = 7200
 MC_WATCH = 'minimoi-staging/mc-export'          # under the home folder; == core/memory_sync/mc_pull.py DEFAULT_WATCH
 COS_WATCH = 'minimoi-staging/cos-export'        # under the home folder; == core/memory_sync/cos_pull.py DEFAULT_WATCH
 # Optional agents beyond LABELS: written only when the profile names their identity spec.
 COS_PULL_LABEL = 'com.vanstedum.minimoi-vault-cos-pull'
 INTERVAL_JOBS = ('sync', 'mc_pull')
+CANARY_AT = {'Weekday': 0, 'Hour': 12, 'Minute': 0}      # Sunday noon on the Mac: the same Sunday in UTC, which is the canary's day
 TIMES = {'capture': (0, 15), 'index': (2, 30), 'backup': (4, 30), 'watchdog': (9, 0)}
 KEYS = {'python', 'shelf_root', 'inbox_root', 'jobs_root', 'logs_root', 'ask_registry',
         'age_bin', 'age_version', 'backup_dest', 'public_recipient', 'launch_agents'}
@@ -121,6 +126,8 @@ def commands(pin, cfg, job):
         return [py, str(pin / 'scripts/vault/vault_mc_pull.py'), 'run', '--execute', '--identity', cfg['mc_pull_identity']]
     if job == 'cos_pull':
         return [py, str(pin / 'scripts/vault/vault_cos_pull.py'), 'run', '--execute', '--identity', cfg['cos_pull_identity']]
+    if job == 'canary':
+        return [py, str(pin / 'scripts/jobs/canary_emit.py')]
     paths = {'capture': 'scripts/memory/daily_watch.py', 'index': 'scripts/memory/index_job.py',
              'watchdog': 'scripts/jobs/watchdog.py', 'backup': 'scripts/vault/backup.py'}
     result = [py, str(pin / paths[job])]
@@ -220,7 +227,7 @@ def prepare(repo, cfg, out):
         if old.is_file():
             shutil.copyfile(old, previous / old.name)
             (previous / old.name).chmod(0o600)
-        args = commands(pin, cfg, job) if job in ('ask',) + INTERVAL_JOBS else [cfg['python'], str(pin / 'scripts/vault/runtime_install.py'),
+        args = commands(pin, cfg, job) if job in ('ask', 'canary') + INTERVAL_JOBS else [cfg['python'], str(pin / 'scripts/vault/runtime_install.py'),
                     'run-job', '--config', str(config / 'runtime.json'), '--job', job]
         doc = {'Label': label, 'ProgramArguments': args, 'WorkingDirectory': str(pin),
                'EnvironmentVariables': environment(pin, cfg),
@@ -230,6 +237,8 @@ def prepare(repo, cfg, out):
             doc.update({'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 15})
         elif job in INTERVAL_JOBS:
             doc.update({'RunAtLoad': True, 'StartInterval': SYNC_INTERVAL_S})
+        elif job == 'canary':
+            doc.update({'RunAtLoad': False, 'StartCalendarInterval': CANARY_AT})
         else:
             h, minute = TIMES[job]; doc.update({'RunAtLoad': False, 'StartCalendarInterval': {'Hour': h, 'Minute': minute}})
         (candidates / (label + '.plist')).write_bytes(plistlib.dumps(doc))

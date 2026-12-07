@@ -692,6 +692,9 @@ _vault_evidence = vault_context.TurnEvidence()
 _board_copy = None
 _waiting_copy = None
 
+from domains.cos.warm_up import WarmUp as _WarmUp
+_warm_up = _WarmUp(lambda: _backend)     # the first reply after a restart or a quiet spell (#851)
+
 
 def _dispatch_tool(name: str, args: dict) -> dict:
     """Execute a tool call and return the result dict."""
@@ -1100,7 +1103,8 @@ def _start_tool_listener():
                          _tools_app(bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
-                                    vault=_vault_tool(), own_action=_catch_up().own_action),
+                                    vault=_vault_tool(), own_action=_catch_up().own_action,
+                                    restarted=_warm_up.restarted),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")
@@ -1610,7 +1614,8 @@ if _history is not None:
         _bindings.revoke(_receipt_turn_id(turn_id), "owner_stop")
     from domains.cos.owner_assertion import verified_uat as _verified_uat
     app.register_blueprint(_history_blueprint(_history, resolve_owner=resolve_user_id,
-                                             stop_turn=_stop_history_turn, is_uat=_verified_uat))
+                                             stop_turn=_stop_history_turn, is_uat=_verified_uat,
+                                             opened=_warm_up.opened))
 
 
 
