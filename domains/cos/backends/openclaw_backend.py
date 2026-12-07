@@ -658,10 +658,16 @@ class OpenClawBackend:
                 result = self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent,
                                          on_run=on_run)
             except PlanUnavailable as down:
-                if depth:
+                # A quick or light turn keeps its route's declared failover, as MC's does (#586, #593); a deep route declares
+                # none. Only a turn that could still ask to go deeper stops here.
+                if depth.get("allow_continuation"):
                     raise AgentRuntimeError("The selected reasoning route is unavailable. No automatic retry was made.") from down
                 result = self._fail_over(down, messages=messages, conversation_id=conversation_id, agent=agent,
                                          bound=bound, attached=attached, context=context)
+                if active_attempt is not None:
+                    active_attempt["outcome"] = "unavailable"
+                    active_attempt = {"route_id": state["switched"]["route_id"], "run_id": attached.get("run"), "outcome": "started"}
+                    attempts.append(active_attempt)
             record_result(result)
             if automatic:
                 from core.model_routes.depth_control import ControlBuffer, InvalidDepthControl

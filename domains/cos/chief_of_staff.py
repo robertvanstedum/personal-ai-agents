@@ -1912,14 +1912,14 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
     # or a chat id.
     """A spoken action as an owner turn, the way a typed one runs (Dev, 7 Nov: from voice, every Board post-it and work
     card was refused run_unattached, while the same words typed worked). His words are saved in the chat on the voice
-    channel, the turn is bound to the signed request that carried them, so a proposal cites them, and the chat's chosen
+    channel, the turn is bound to the signed request that carried them, so a proposal cites them, and his Voice's
     model serves it. Returns the turn service's result, as the voice adapter expects."""
     kept = None
     if _history is not None and not _is_confer_operation(text):
         kept, early = _history_begin({"conversation_id": conversation, "request_id": request_id}, text, [], "html_voice")
         if early is not None:
             raise InvalidConferTurn(early[0]["reply"])
-    model_token = route_token = routed = None
+    model_token = route_token = routed = route_state = None
     try:
         # Her voice runs this on its own thread, with no request: the signed binding names the owner.
         routed = model_route.for_turn(_history, kept["conversation_id"], text,

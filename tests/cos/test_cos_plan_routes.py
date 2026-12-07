@@ -363,6 +363,16 @@ def test_a_spoken_request_takes_the_owners_voice_model(page, monkeypatch):
     assert seen == ["openai/gpt-6-sol"] and model_route.last_turn(cos._history, cid)["route_id"] == SOL
 
 
+def test_a_spoken_request_with_a_broken_catalogue_is_marked_failed(page):
+    cos, seen, path = page
+    cid = cos._history.ensure_default()["conversation_id"]
+    path.write_text("{ not json")
+    with pytest.raises(RouteRefused):
+        cos._voice_owner_turn("what is next", conversation=cid, request_id=str(uuid.uuid4()), on_dispatch=lambda: None,
+                              binding={"origin": "owner", "principal": "7"})
+    assert seen == [] and [t["status"] for t in cos._history.turns(cid)["items"]] == ["failed"]
+
+
 def test_a_page_turn_with_a_broken_catalogue_sends_nothing(page):
     cos, seen, path = page
     cid = cos._history.ensure_default()["conversation_id"]
@@ -574,6 +584,40 @@ def test_rule_1_each_declared_signal_moves_the_turn(failover, kind):
     reply = f.turn()
     assert [p["model"] for p in f.posts] == ["openai/gpt-6-astra", "minimoi-gateway/minimoi-openai-strong"]
     assert reply.startswith("Answer.") and "the API" in reply and f.state["switched"]["route_id"] == "api-openai-strong"
+
+
+def _grok_turn(text):
+    """The route a Grok turn gets from production's own catalogue template, with its depth pair."""
+    from core.model_routes.depth import for_owner_turn
+    catalogue = load_catalogue(ROOT / "scripts/operations/production_route_catalogue.json")
+    return for_owner_turn(catalogue, "cos-conversation", {"routes": {"cos": {"route_id": "api-xai-strong"}}}, text, attached=False)
+
+
+@pytest.mark.parametrize("text, kind, sent_on", [("where are we with the release", "quick", "api-xai-strong"),
+                                                 ("hello", "light", "api-xai-strong-light")])
+def test_an_ordinary_grok_turn_keeps_its_failover_to_claude(failover, text, kind, sent_on):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=_grok_turn(text))
+    assert (f.state["route"]["depth"]["kind"], f.state["route"]["route_id"]) == (kind, sent_on)
+    assert f.turn().startswith("Answer.") and f.posts[1]["model"] == "minimoi-gateway/minimoi-anthropic-strong"
+    assert [(a["route_id"], a["run_id"], a["outcome"]) for a in f.state["attempts"]] == [
+        (sent_on, RUN_A, "unavailable"), ("api-anthropic-strong", RUN_B, "stop")]
+    assert served_receipt(f.state["switched"], None)["attempts"] == f.state["attempts"]
+
+
+def test_a_deep_grok_turn_declares_no_failover_and_stops(failover):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=_grok_turn("think hard about the plan"))
+    with pytest.raises(openclaw_backend.AgentRuntimeError, match="No API route is declared"):
+        f.turn()
+    assert len(f.posts) == 1 and "switched" not in f.state
+
+
+def test_a_turn_that_may_still_go_deeper_is_never_sent_again(failover):
+    route = _grok_turn("where are we with the release")
+    route["depth"] = {**route["depth"], "allow_continuation": True, "continuation_route": _grok_turn("go deep")}
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=route)
+    with pytest.raises(openclaw_backend.AgentRuntimeError, match="No automatic retry was made"):
+        f.turn()
+    assert len(f.posts) == 1 and "switched" not in f.state
 
 
 @pytest.mark.parametrize("error", [_error("api_error", "rate limit reached"), _error("permission_error"), _error("invalid_request_error"), {"error": {"message": "internal error"}}])

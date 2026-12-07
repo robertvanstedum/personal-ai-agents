@@ -5,7 +5,7 @@ is the owner's Voice's model (#661, core.model_routes.picker), kept per owner fo
 file beside CoS's conversation (its conversation file is written once, with a closed schema) keeps the evidence: the
 last turn's receipt and the notice candidates.
 It is fixed when a turn starts, a later change is the next turn's, and a route that cannot serve refuses that turn.
-Only the page's owner turns read it. Telegram, the MC lane and meetings take the runtime's default, which is the same A."""
+Only the owner's typed and spoken turns read it. Telegram, the MC lane and meetings take the runtime's default, which is the same A."""
 from __future__ import annotations
 
 import hashlib
