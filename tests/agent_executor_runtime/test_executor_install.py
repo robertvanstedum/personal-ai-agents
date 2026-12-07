@@ -81,7 +81,8 @@ class Engine:
             return out.getvalue()
         if name in self.service_code:return [dict(Image='sha256:'+hashlib.sha256(name.encode()).hexdigest(),Config={'WorkingDir':'/app'})]
         if name!=ei.PROXY:raise subprocess.CalledProcessError(1,'docker')
-        doc=dict(Image=PROXY_IMAGE,State={'Running':self.running},Mounts=[],HostConfig={'Privileged':False,'PortBindings':{}},
+        doc=dict(Image=PROXY_IMAGE,State={'Running':self.running},Mounts=[],HostConfig={'Privileged':False,'PortBindings':{},'ReadonlyRootfs':True,'CapAdd':None,
+            'CapDrop':['ALL'],'SecurityOpt':['no-new-privileges:true']},
             NetworkSettings={'Networks':{ei.NETWORK:{'NetworkID':self.network_id},'minimoi-exec-egress-out':{}}},
             Config={'Entrypoint':ei.PROXY_COMMAND,'Cmd':None,'Env':['A=b','EGRESS_ALLOW='+','.join(ei.EGRESS_HOSTS)]})
         for key,value in self.change.get('proxy',{}).items():doc[key]=dict(doc[key],**value) if type(value) is dict else value
@@ -303,6 +304,7 @@ def test_images_set_the_search_path_and_import_everything_their_commands_need():
     for role,(folders,modules) in ei.IMPORTS.items():
         text=(ROOT/f'docker/agent-framework-pair/Dockerfile.{role}').read_text();path=re.search(r'^ENV (PATH=\S+)',text,re.M)[1]
         assert approved_environment((path,),role) and '0444' not in text and all(f+'/' in text for f in folders)
+        build=(ROOT/f'docker/agent-framework-build/Dockerfile.{role}').read_text();assert re.search(r'^ENV (PATH=\S+)',build,re.M)[1]==path
     for name,module in (('relay/cli-entrypoint','entrypoint'),('relay/stdio-relay','relay'),('barrier/cli-gated-entrypoint','helper')):
         package=name.split('/')[0];text=(ROOT/('services/agent_executor_'+name)).read_text()
         assert f'from agent_executor_{package}.{module} import' in text and f'agent_executor_{package}.{module}' in ei.IMPORTS['cli'][1]
@@ -374,7 +376,8 @@ def test_claude_binary_must_be_the_pinned_one(host):
     (dict(network={'Internal':False}),'network'),(dict(network={'Options':{}}),'network'),(dict(network={'EnableIPv6':True}),'network'),
     (dict(proxy={'State':{'Running':False}}),'proxy'),(dict(proxy={'Config':{'Env':['EGRESS_ALLOW=api.anthropic.com,example.org']}}),'proxy'),
     (dict(proxy={'Config':{'Env':['A=b']}}),'proxy'),(dict(proxy={'Config':{'Cmd':['other']}}),'proxy'),(dict(proxy={'Mounts':[{'Source':'/x'}]}),'proxy'),
-    (dict(proxy={'HostConfig':{'PortBindings':{'3128/tcp':[{}]}}}),'proxy'),(dict(proxy={'NetworkSettings':{'Networks':{ei.NETWORK:{'NetworkID':'8'*64}}}}),'proxy')])
+    *((dict(proxy={'HostConfig':h}),'proxy') for h in ({'PortBindings':{'3128/tcp':[{}]}},{'ReadonlyRootfs':False},{'CapDrop':None},{'CapAdd':['NET_ADMIN']},{'SecurityOpt':None})),
+    (dict(proxy={'NetworkSettings':{'Networks':{ei.NETWORK:{'NetworkID':'8'*64}}}}),'proxy')])
 def test_any_wider_way_out_is_refused(host,change,code):
     host.executor().prepare();host.executor().images(str(host.claude));host.engine.change=change
     for run in (host.executor().register,host.executor().sign_in_command):

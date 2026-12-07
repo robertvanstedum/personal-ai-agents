@@ -191,6 +191,8 @@ class Executor(Seat):
              and proxy['NetworkSettings']['Networks'][NETWORK]['NetworkID']==net['Id'],'executor_egress_proxy')
         need([*(c['Entrypoint'] or []),*(c['Cmd'] or [])]==PROXY_COMMAND and env.get('EGRESS_ALLOW')==','.join(EGRESS_HOSTS)
              and 'EGRESS_PORT' not in env and not h['Privileged'] and not h.get('PortBindings') and not proxy.get('Mounts'),'executor_egress_proxy')
+        need(h.get('ReadonlyRootfs') is True and h.get('CapDrop')==['ALL'] and not h.get('CapAdd')
+             and h.get('SecurityOpt') in (['no-new-privileges:true'],['no-new-privileges']),'executor_egress_proxy')
         return net['Id'],r.sha(r.canonical(dict(schema='executor-egress/1',network=NETWORK,hosts=EGRESS_HOSTS,proxy_image=proxy['Image'],command=PROXY_COMMAND)))
 
     def sign_in_command(self,docker='/usr/bin/docker'):
