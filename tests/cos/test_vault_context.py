@@ -346,3 +346,12 @@ def test_the_tool_needs_the_url_the_token_and_history(tmp_path):
 def test_the_synthesis_rule_asks_for_full_paths_and_a_citation_per_sentence():
     assert "including its directory prefix" in V.SYNTHESIS_RULE and "every claim sentence" in V.SYNTHESIS_RULE
     assert "never the claim in one sentence" in V.SYNTHESIS_RULE and "b.md:51-54" in V.SYNTHESIS_RULE
+
+
+def test_her_instructions_give_the_order_with_the_vault_last():
+    from pathlib import Path
+    words = (Path(__file__).parents[2] / "docker/cos-agent-a/COS_AGENTS.md").read_text()
+    section = words.split("## Where to look, in order", 1)[1].split("\n## ", 1)[0]
+    places = ["1. This conversation", "2. Actions and the Board", "3. Your memory", "4. One search in the folder", "5. The Vault"]
+    assert [section.index(p) for p in places] == sorted(section.index(p) for p in places)
+    assert "No lookup without a question" in section and "not an empty source" in section
