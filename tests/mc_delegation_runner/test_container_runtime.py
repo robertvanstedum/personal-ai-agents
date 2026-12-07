@@ -90,6 +90,20 @@ def test_stop_before_launch_does_not_call_operator(tmp_path,mirror,monkeypatch):
     assert out['state']=='refused' and op.launches==[]
 
 
+@pytest.mark.parametrize('failures,state,asked',[(2,'completed',3),(99,'refused',3)])
+def test_a_first_permit_is_asked_again_before_the_item_is_refused(tmp_path,mirror,monkeypatch,failures,state,asked):
+    op=CompletingOperator();fake,rid,rt=setup(tmp_path,mirror,monkeypatch,op);permit=rt.container_authority.permit;before_launch=[]
+    monkeypatch.setattr(runner,'CONTAINER_PERMIT_PAUSES_S',(0,0),raising=False)
+    def busy(intent):
+        if not op.launches:before_launch.append(intent)
+        if len(before_launch)<=failures and not op.launches:raise C.OperatorUnavailable('the database was busy')
+        return permit(intent)
+    rt.container_authority.permit=busy
+    assert run_pass(rt)['state']==state
+    assert len(before_launch)==asked and len(set(before_launch))==1            # one launch identity, whatever it took
+    assert len(op.launches)==(state=='completed')
+
+
 def test_controller_restart_stops_original_running_pair(tmp_path,mirror,monkeypatch):
     op=CompletingOperator();fake,rid,rt=setup(tmp_path,mirror,monkeypatch,op)
     # First RPC reply is lost and stop RPC unavailable; next pass only reconciles.

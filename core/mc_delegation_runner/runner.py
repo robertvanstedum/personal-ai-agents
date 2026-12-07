@@ -314,6 +314,7 @@ RUNNER = "runner"
 DEFAULT_TEST_COMMAND = (sys.executable, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider")
 BUILD_STAGES = ("exited", "committed", "tested", "published")
 TEST_PATHS_MAX, TEST_SUMMARY_LINES, TEST_SUMMARY_CHARS, TEST_TAIL_BYTES = 20, 40, 4000, 64 * 1024
+CONTAINER_PERMIT_PAUSES_S = (1, 3)      # before the first launch only; far inside the claim's lease
 DETAIL_MAX = 6000                       # the door takes a detail of at most 8192 characters of JSON
 BRIEF_QUOTE_CHARS, FOOTER_MARK = 1500, "--- Delegated build ---"
 _TEST_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
@@ -2517,7 +2518,11 @@ class HostRuntime:
                     self.host.principal,self.host.environment,self.container_backend.profile_id,self.container_backend.profile_digest,
                     env.repository,env.ref,commands.PREAMBLE+env.brief,env.deadline.isoformat(),
                     int(cap*60000),min(self.cfg.max_output_bytes,2*1024*1024))
-                permit=self._container_permit(claim,intent)
+                # A refusal ends the item for good, and the authority gives none of its reasons. A database that was busy
+                # for a moment is asked again; a real refusal only comes a little later. Nothing has been started yet.
+                for pause in (*CONTAINER_PERMIT_PAUSES_S,None):
+                    permit=self._container_permit(claim,intent)
+                    if permit is not None or pause is None or self.stop_requested.wait(pause):break
                 if permit is None:
                     return self._refuse(claim,"container_authority_refused")
                 if self.stop_requested.is_set():
