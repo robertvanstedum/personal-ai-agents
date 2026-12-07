@@ -78,6 +78,41 @@ def test_the_hook_never_raises_into_litellm(monkeypatch):
     assert asyncio.run(hook.async_pre_call_deployment_hook(_call(), None)) is None
 
 
+def _claude(system, **extra):
+    return {"model": "anthropic/claude-sonnet-5-5",
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": "hi"}], **extra}
+
+
+def test_claude_gets_the_stable_beginning_as_its_own_cached_block():
+    """#824: what changes each turn comes after the mark, so the part before it is the same bytes next time."""
+    call = _claude(f"rules\n\n{ca.STABLE_END}\n\nnow 10:00")
+    out = asyncio.run(ca.CacheAffinity().async_pre_call_deployment_hook(call, None))
+    later = ca.with_stable_prefix(_claude(f"rules\n\n{ca.STABLE_END}\n\nnow 10:01"))
+    stable = {"type": "text", "text": "rules", "cache_control": {"type": "ephemeral"}}
+    assert out["messages"][0]["content"] == [stable, {"type": "text", "text": "now 10:00"}]
+    assert later["messages"][0]["content"][0] == stable
+    assert out["messages"][1:] == call["messages"][1:]
+    assert call == _claude(f"rules\n\n{ca.STABLE_END}\n\nnow 10:00")   # a fallback still sends what the caller sent
+
+
+def test_system_text_already_in_blocks_is_split_in_place():
+    out = ca.with_stable_prefix(_claude([{"type": "text", "text": "a"}, {"type": "text", "text": f"b{ca.STABLE_END}c"}]))
+    assert out["messages"][0]["content"] == [
+        {"type": "text", "text": "a"}, {"type": "text", "text": "b", "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "c"}]
+
+
+@pytest.mark.parametrize("kwargs", [
+    _claude("no mark"), _claude(None), _claude(f"{ca.STABLE_END}only live text"),
+    {**_claude(f"a{ca.STABLE_END}b"), "model": "openai/gpt-6-astra"},
+    {**_claude(f"a{ca.STABLE_END}b"), "model": "xai/grok-4.7"},
+    {"model": "anthropic/claude-sonnet-5-5", "messages": [{"role": "user", "content": f"a{ca.STABLE_END}b"}]},
+    {"model": "anthropic/claude-sonnet-5-5"}, None,
+])
+def test_nothing_is_split_without_a_mark_in_claudes_system_text(kwargs):
+    assert ca.with_stable_prefix(kwargs) is None
+
+
 @pytest.mark.parametrize("name", ["litellm.prod.yaml", "litellm.staging.yaml"])
 def test_the_production_and_staging_gateways_load_the_hook(name):
     callbacks = yaml.safe_load((REPO / "services/model_gateway" / name).read_text())["litellm_settings"]["callbacks"]
