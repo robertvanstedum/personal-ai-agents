@@ -355,3 +355,4 @@ def test_her_instructions_give_the_order_with_the_vault_last():
     places = ["1. This conversation", "2. Actions and the Board", "3. Your memory", "4. One search in the folder", "5. The Vault"]
     assert [section.index(p) for p in places] == sorted(section.index(p) for p in places)
     assert "No lookup without a question" in section and "not an empty source" in section
+    assert 'In a meeting, "Meeting participation"' in section and "## Meeting participation" in words

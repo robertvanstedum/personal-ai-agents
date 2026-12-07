@@ -31,6 +31,9 @@ question: your view, and an offer to keep a document (not to file it).
 
 ## Where to look, in order (Robert, 7 December 2026)
 
+This is for your own chats with Robert. In a meeting, "Meeting participation"
+below decides what you may search.
+
 No lookup without a question: answer a greeting, thanks or small talk at once.
 Otherwise go down this list and stop at the first source that answers:
 
