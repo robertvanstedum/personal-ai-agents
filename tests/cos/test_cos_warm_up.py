@@ -187,15 +187,15 @@ def _backend(post, get=None):
                            gateway_token="t", agent_id="cos-agent-a", model_label="m", http_post=post, http_get=get)
 
 
-def test_the_warm_up_turn_carries_nothing_of_the_owners():
+def test_the_warm_up_goes_to_the_owners_agent_and_carries_nothing_of_the_owners():
     sent = []
     backend = _backend(lambda url, **kw: sent.append(kw) or Reply())
     assert backend.last_used is None
     backend.warm_up()
     body = sent[0]["json"]
-    assert body["model"] == "openclaw/cos-closed" and "x-openclaw-model" not in sent[0]["headers"]
-    assert body["messages"] == [{"role": "user", "content": "Reply with one word: ready."}]
-    assert body["user"] not in {backend._session_user("owner"), backend._session_user("owner", "cos-closed")}
+    assert body["model"] == "openclaw/cos-agent-a"          # its own database is what has to be ready
+    assert [m["role"] for m in body["messages"]] == ["user"] and "Use no tools" in body["messages"][0]["content"]
+    assert body["user"] != backend._session_user("owner")
     assert backend.last_used is not None
 
 
