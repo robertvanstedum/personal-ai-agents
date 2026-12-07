@@ -38,6 +38,16 @@ class _Upstream(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         type(self).seen.append(({k.lower(): v for k, v in self.headers.items()}, body))
+        if self.path.endswith("/messages"):      # Anthropic's API (#824)
+            raw = json.dumps({"id": "m", "type": "message", "role": "assistant", "model": body["model"],
+                              "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "stop_sequence": None,
+                              "usage": {"input_tokens": 3, "output_tokens": 1}}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if body.get("stream"):
             self.send_response(200)
             self.send_header("content-type", "text/event-stream")
@@ -80,6 +90,15 @@ model_list:
     litellm_params: {{model: xai/grok-4.7, api_key: synthetic, api_base: "{base}", reasoning_effort: low}}
   - model_name: minimoi-openai-strong
     litellm_params: {{model: openai/gpt-6-astra, api_key: synthetic, api_base: "{base}"}}
+  - model_name: minimoi-anthropic-mid
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: synthetic
+      api_base: "{base.removesuffix('/v1')}"
+      reasoning_effort: medium
+      cache_control_injection_points:
+        - {{location: message, role: system}}
+        - {{location: message, index: -1}}
 litellm_settings:
   drop_params: true
   callbacks:
@@ -151,3 +170,24 @@ def test_openclaws_cache_key_reaches_xai_as_a_stable_conversation_header(proxy):
     assert "xai call with x-grok-conv-id (with=3 without=0)" in out
     assert "xai call without x-grok-conv-id (with=3 without=1)" in out
     assert "sess-a" not in out and ca.conversation_id("sess-a:0") not in out
+
+
+def test_a_marked_system_text_reaches_claude_split_with_its_stable_part_cached(proxy):
+    """#824: the stable part is its own cached block, identical on the next turn, and the config still marks the newest message."""
+    port, _child = proxy
+    sys.path.insert(0, str(REPO / "services/model_gateway"))
+    import cache_affinity as ca
+    tools = [{"type": "function", "function": {"name": "look", "description": "d", "parameters": {"type": "object", "properties": {}}}}]
+    for now in ("10:00", "10:01"):
+        _post(port, {"model": "minimoi-anthropic-mid", "tools": tools, "messages": [
+            {"role": "system", "content": f"stable\n{ca.STABLE_END}\nnow {now}"}, {"role": "user", "content": "hi"}]})
+    _post(port, {"model": "minimoi-openai-strong", "messages": [
+        {"role": "system", "content": f"stable\n{ca.STABLE_END}\nnow 10:02"}, {"role": "user", "content": "hi"}]})
+    first, second, openai = (body for _headers, body in _Upstream.seen)
+    cached = {"type": "ephemeral"}
+    assert first["system"] == [{"type": "text", "text": "stable", "cache_control": cached},
+                               {"type": "text", "text": "now 10:00"}]
+    assert second["system"][0] == first["system"][0] and second["tools"] == first["tools"]
+    assert first["messages"][-1]["content"][-1]["cache_control"] == cached
+    assert json.dumps(first).count('"cache_control"') == 2               # Claude refuses more than four
+    assert "cache_control" not in json.dumps(openai)
