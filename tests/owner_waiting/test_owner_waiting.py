@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from flask import Flask
@@ -298,9 +300,17 @@ def test_cos_block_merges_her_own_items_with_the_portal_view(tmp_path, monkeypat
             return SimpleNamespace(status_code=200, content=ow.to_json(portal))
     env = {"MINIMOI_OWNER_WAITING": "1", "COS_ROOM_APPROVE_URL": "http://portal:5011",
            "COS_OWNER_ASSERTION_KEY_FILE": key_file, "COS_OWNER_ASSERTION_ENV": "dev"}
-    text = C.block(env, session=S())
+    copy = C.portal_copy(env, session=S())
+    assert "not loaded" in C.block(env, copy) and seen == {}          # no turn asks the portal (#841)
+    assert copy.refresh()
+    text = C.block(env, copy)
     assert seen == {"url": "http://portal:5011/internal/mc/v1/waiting?without=cos_saved", "subject": "service:cos"}
     assert "2 waiting" in text and "Ask Codex about the menu" in text and "Check voice" in text
+    # The time shown is the copy's own, although CoS's own items were read later (#841).
+    at = datetime.fromtimestamp(copy.get().read_at, ZoneInfo("America/Chicago")).strftime("%H:%M:%S on %d %B")
+    assert f"The portal's part of this list was read at {at} (Chicago time)" in text
+    _saved(tmp_path, partner="cos", text="Book the room", addressee="Codex", conversation="cosc-2")
+    assert "3 waiting" in C.block(env, copy) and "Book the room" in C.block(env, copy)
 
 
 def test_cos_block_names_every_portal_source_when_the_portal_cannot_be_asked(tmp_path, monkeypatch):
@@ -316,14 +326,32 @@ def test_cos_block_names_every_portal_source_when_the_portal_cannot_be_asked(tmp
     key_file, _key_ = _key(tmp_path)
     env = {"MINIMOI_OWNER_WAITING": "1", "COS_ROOM_APPROVE_URL": "http://portal:5011",
            "COS_OWNER_ASSERTION_KEY_FILE": key_file, "COS_OWNER_ASSERTION_ENV": "dev"}
-    text = C.block(env, session=S())
+    copy = C.portal_copy(env, session=S())
+    assert copy.refresh() is False
+    text = C.block(env, copy)
     assert "Could NOT be read" in text and "Nothing waiting" not in text
     for source in ("Master Craftsman's chats", "proposals (P-codes)", "task service", "action notices",
                    "agent requests"):
         assert source in text
-    assert C.block({}, session=S()) == ""
+    assert C.block({}, copy) == "" and C.portal_copy(dict(env, MINIMOI_OWNER_WAITING="0")) is None      # off: no reader
     bad = dict(env, COS_ROOM_APPROVE_URL="http://evil.example:5011")
-    assert "not configured for her here" in C.block(bad, session=S())
+    assert C.portal_copy(bad) is None and "not configured for her here" in C.block(bad)
+
+
+@pytest.mark.parametrize("status, content", [(500, b""), (302, b""), (200, b"{}"), (200, b"not json")])
+def test_a_bad_portal_answer_leaves_the_copy_as_it_was(tmp_path, monkeypatch, status, content):
+    from domains.cos import owner_waiting_client as C
+    (tmp_path / "cos-voice").mkdir()
+    monkeypatch.setenv("COS_VOICE_DIR", str(tmp_path / "cos-voice"))
+    answer = SimpleNamespace(status_code=200, content=ow.to_json(ow.collect([("notices", lambda: [])])))
+    key_file, _key_ = _key(tmp_path)
+    env = {"MINIMOI_OWNER_WAITING": "1", "COS_ROOM_APPROVE_URL": "http://portal:5011",
+           "COS_OWNER_ASSERTION_KEY_FILE": key_file, "COS_OWNER_ASSERTION_ENV": "dev"}
+    copy = C.portal_copy(env, session=SimpleNamespace(get=lambda *a, **k: answer))
+    assert copy.refresh()
+    first = copy.get()
+    answer.status_code, answer.content = status, content
+    assert copy.refresh() is False and copy.get() == first
 
 
 # ---- staging E2E, 4 Dec: a send card waiting for his yes is in the view, and leaves it when answered -------------------

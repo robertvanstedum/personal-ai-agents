@@ -197,17 +197,47 @@ def http_exchange(base_url: str):
 
 
 class CosBoardTool:
-    def __init__(self, *, profile: BoardProfile | callable, exchange, clock=time.time):
+    def __init__(self, *, profile: BoardProfile | callable, exchange, clock=time.time, changed=None):
         """``profile`` is a BoardProfile or a callable returning one (read fresh, so a rotated key applies at once).
-        ``exchange(method, route, raw, headers) -> (status, body, signature)`` is the transport."""
-        self._profile, self._exchange, self._clock = profile, exchange, clock
+        ``exchange(method, route, raw, headers) -> (status, body, signature)`` is the transport. ``changed()`` is called
+        before the agent is answered whenever the Board has changed or may have (#841: the turn's copy is then dropped)."""
+        self._profile, self._exchange, self._clock, self._changed = profile, exchange, clock, changed
 
     def profile(self) -> BoardProfile:
         return self._profile() if callable(self._profile) else self._profile
 
+    def newest(self, limit: int) -> dict:
+        """The newest active notes, for the scheduler's own background copy (#841). Not a tool call: it takes no turn,
+        sends only ``list`` (``notes.read``), and raises on any doubt, so a failed read is never an empty Board."""
+        method, route, raw, _ = wire("list", {"state": "active", "limit": limit})
+        p = self.profile()
+        headers = protocol.request_headers(p.key, method=method, route=route, raw=raw, operation="", now=self._clock())
+        status, value = self._ask(p, method, route, raw, headers)
+        notes = value.get("notes")
+        _need(status == 200 and isinstance(notes, list) and all(isinstance(n, dict) for n in notes)
+              and type(value.get("truncated")) is bool, "shape")
+        return {"notes": notes, "more": value["truncated"]}
+
+    def _ask(self, p, method, route, raw, headers):
+        """One exchange: (status, the signed answer). Raises unless the Board's own signature covers it."""
+        status, body, signature = self._exchange(method, route, raw, headers)
+        _need(type(status) is int and 200 <= status < 600 and not 300 <= status < 400, "status")
+        _need(isinstance(body, bytes) and len(body) <= MAX_RESPONSE, "body")
+        protocol.verify_response(p.key, nonce=headers["X-MiniMoi-Nonce"], status=status, raw=body, signature=signature)
+        value = json.loads(body.decode("utf-8"))
+        _need(isinstance(value, dict), "shape")
+        return status, value
+
     def serve(self, call, op: str, args: dict) -> dict:
         """Serve one admitted call (``actions_v2.BoundCall``). Never raises for a Board outcome: transport doubt is
         ``unknown`` with the operation id, so the agent recovers with ``result`` instead of writing again."""
+        out = self._serve(call, op, args)
+        # Unknown may have been saved, and ``result`` can be how a save is first confirmed: both count as a change.
+        if self._changed is not None and op in MUTATIONS | {"result"} and out["outcome"] != "refused":
+            self._changed()
+        return out
+
+    def _serve(self, call, op: str, args: dict) -> dict:
         if call is None or not getattr(call, "call_id", None):
             return {"status": 403, "outcome": "refused", "body": {"error": "unbound"}}
         if op not in SCOPES.get(call.scope, frozenset()):
@@ -227,13 +257,7 @@ class CosBoardTool:
         except DomainError as exc:
             return {"status": 422, "outcome": "refused", "body": {"state": "not_applied", "error": exc.code}}
         try:
-            status, body, signature = self._exchange(method, route, raw, headers)
-            _need(type(status) is int and 200 <= status < 600 and not 300 <= status < 400, "status")
-            _need(isinstance(body, bytes) and len(body) <= MAX_RESPONSE, "body")
-            protocol.verify_response(p.key, nonce=headers["X-MiniMoi-Nonce"], status=status, raw=body,
-                                     signature=signature)
-            value = json.loads(body.decode("utf-8"))
-            _need(isinstance(value, dict), "shape")
+            status, value = self._ask(p, method, route, raw, headers)
             if status >= 400:
                 _need(value.get("state") in {"not_applied", "unknown"} and isinstance(value.get("error"), str)
                       and _CODE.fullmatch(value["error"]), "shape")

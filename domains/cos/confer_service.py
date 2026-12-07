@@ -111,6 +111,11 @@ CLOSED_ROOM_PROMPT = ("You are Chief of Staff (CoS) to Robert, taking part in a 
                       "records and memory are not loaded for this room.")
 
 
+# #841: the turns that start with Actions and the Board in hand: the owner's own, typed, by direct voice or on Telegram.
+# Never a relay from MC, a meeting, or a turn nobody verified (managed voice sends no binding).
+CURRENT_RECORDS_ORIGINS = frozenset({"owner", "service:telegram"})
+
+
 @dataclass(frozen=True)
 class ConferTurnRequest:
     text: str
@@ -327,6 +332,7 @@ class ConferTurnService:
         get_routing_receipt: Callable[[str], dict | None] | None = None,
         save_reminder: Callable[[datetime, str, str], dict] | None = None,
         workspace_note: str | None = None,
+        current_records: Callable[[], str] | None = None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -339,6 +345,8 @@ class ConferTurnService:
         # With Confer's folders on (domains/cos/files.py, conversation_log.py) CoS is told where attachments and its
         # past conversations are and how a file becomes a download; without them, files it writes stay its own.
         self._workspace_note = workspace_note
+        # #841: Actions and the Board as they are now, for the owner's own turns only (domains/cos/current_records.py).
+        self._current_records = current_records
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -459,6 +467,11 @@ class ConferTurnService:
             # A closed room never receives the owner's memory or standing prompt (F2 D8).
             context = ({"recent_memory": "", "system_prompt": CLOSED_ROOM_PROMPT} if scope == "closed"
                        else dict(self._build_context()))
+            # After the standing text, so it stays outside the part a provider reuses (CACHE_STABLE_END).
+            origin = request.binding.get("origin") if isinstance(request.binding, dict) else None
+            if self._current_records is not None and scope is None and origin in CURRENT_RECORDS_ORIGINS:
+                context["system_prompt"] = (context.get("system_prompt", "").rstrip() + "\n\n"
+                                            + self._current_records()).strip()
         except Exception:
             timing.emit("context_failed")
             raise

@@ -265,3 +265,63 @@ def test_a_bad_profile_turns_off_only_the_board_at_start(tmp_path, monkeypatch, 
     assert start() is None
     monkeypatch.setenv("COS_BOARD_PROFILE_FILE", str(_profile_file(tmp_path)))
     assert isinstance(start(), CosBoardTool)
+
+
+# ── #841: the copy of the newest notes that the owner's turns start with ──
+
+def _watched(rig):
+    """The rig's Board tool with the turn's copy beside it, wired as chief_of_staff._board_tool wires them."""
+    from domains.cos.background_copy import BackgroundCopy
+    copy = BackgroundCopy("Board", lambda: rig["tool"].newest(12))
+    rig["tool"]._changed = copy.discard
+    live(rig["bindings"])
+    return copy
+
+
+def test_the_copy_holds_the_newest_twelve_active_notes_newest_first(rig):
+    copy = _watched(rig)
+    assert copy.refresh() and copy.get().value == {"notes": [], "more": False}
+    saved = [board(rig, dict(operation="save", text=f"Note {n}"), f"c{n}")["data"]["current"] for n in range(14)]
+    board(rig, dict(operation="update", note_ref=saved[13]["id"], expected_revision=1, changes={"done": True}), "c-done")
+    assert copy.refresh()
+    assert [n["text"] for n in copy.get().value["notes"]] == [f"Note {n}" for n in range(12, 0, -1)]
+    assert copy.get().value["more"] is True
+
+
+def test_every_change_through_cos_board_drops_the_copy_and_reads_do_not(rig):
+    copy = _watched(rig)
+
+    def drops(args, call):
+        assert copy.refresh()
+        out = board(rig, args, call)
+        return copy.get() is None, out["data"]
+    gone, saved = drops(dict(operation="save", text="One"), "c1")
+    note = saved["current"]["id"]
+    assert gone
+    gone, done = drops(dict(operation="update", note_ref=note, expected_revision=1, changes={"done": True}), "c2")
+    assert gone and drops(dict(operation="undo", operation_ref=done["operation_id"], expected_revision=2), "c3")[0]
+    assert not drops(dict(operation="list"), "c4")[0] and not drops(dict(operation="read", note_ref=note), "c5")[0]
+    refused, out = drops(dict(operation="update", note_ref=note, expected_revision=1, changes={"text": "Stale"}), "c6")
+    assert not refused and out["state"] == "not_applied"            # nothing changed, so the copy is still right
+
+
+def test_a_save_whose_reply_was_lost_drops_the_copy_too(rig):
+    copy = _watched(rig)
+    assert copy.refresh()
+    rig["faults"]["mode"] = "lost"
+    lost = board(rig, dict(operation="save", text="Saved, reply lost"), "c1")["data"]
+    assert lost["state"] == "unknown" and copy.get() is None
+    assert copy.refresh() is False and copy.get() is None           # the next read fails: the old copy does not return
+    rig["faults"]["mode"] = None
+    assert copy.refresh() and [n["text"] for n in copy.get().value["notes"]] == ["Saved, reply lost"]
+    board(rig, dict(operation="result", operation_ref=lost["operation_id"]), "c2")
+    assert copy.get() is None                                       # confirmed now, so read again
+
+
+def test_an_unsigned_or_refused_answer_is_never_an_empty_board(rig):
+    copy = _watched(rig)
+    rig["faults"]["mode"] = "signature"
+    assert copy.refresh() is False and copy.get() is None
+    rig["faults"]["mode"] = None
+    rig["registry"].replace([replace(rig["key"], enabled=False)])
+    assert copy.refresh() is False and copy.get() is None
