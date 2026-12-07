@@ -1,8 +1,10 @@
 """#824: Chief of Staff's system text keeps everything that changes after everything that does not, so a provider can reuse
 the beginning from one turn to the next."""
 import importlib.util
+import sys
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -10,10 +12,20 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def C(monkeypatch):
+def C(monkeypatch, tmp_path):
+    """The CoS app with its scheduler stubbed: importing it starts its loops (as tests/cos/test_history_wiring.py)."""
+    for name in ("apscheduler", "apscheduler.schedulers", "apscheduler.schedulers.background", "apscheduler.triggers",
+                 "apscheduler.triggers.cron", "apscheduler.triggers.interval"):
+        monkeypatch.setitem(sys.modules, name, MagicMock())
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@127.0.0.1:1/none")
+    monkeypatch.setenv("DISABLE_TELEGRAM_POLL", "1")
+    monkeypatch.setenv("COS_BACKEND_TYPE", "grok")
+    monkeypatch.setenv("MINIMOI_LIMITS_DIR", str(tmp_path / "limits"))
+    monkeypatch.setenv("COS_REMINDERS_DIR", str(tmp_path / "reminders"))
+    sys.modules.pop("domains.cos.chief_of_staff", None)
     import domains.cos.chief_of_staff as module
-    return module
+    yield module
+    sys.modules.pop("domains.cos.chief_of_staff", None)
 
 
 @pytest.fixture
