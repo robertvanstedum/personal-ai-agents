@@ -4,6 +4,10 @@ FROM ghcr.io/openclaw/openclaw:2026.9.6@sha256:0a5ff5e682e62afa19149df126aa50063
 # Never self-update inside the container; releases move only through this pin.
 ENV OPENCLAW_NO_AUTO_UPDATE=1
 
+# Without this, the first reply after about a minute's quiet waits about 4 to 5 seconds for OpenClaw's helpers to restart.
+COPY --chown=root:root docker/cos-agent-a/keep-helpers-warm.mjs /opt/minimoi/cos-agent-a/keep-helpers-warm.mjs
+RUN node /opt/minimoi/cos-agent-a/keep-helpers-warm.mjs /app/dist
+
 # The pinned gateway config lives in the image, root-owned (read-only to the
 # node user), and apply-config.sh (git mode 755; COPY keeps it executable)
 # copies it over the state volume's openclaw.json on every start (Docker seeds
