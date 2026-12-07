@@ -354,7 +354,13 @@ class Repository:
                     folder, meta = catalog[iid]
                     document = _document(args.get('document', 'README.md'))
                     if args['expected_revision'] != self._revision(tree, folder, document):
-                        raise Refused('planning_revision_conflict')
+                        # A revision belongs to one document, and planning_read gives the README's unless asked for another
+                        # (production, 7 Dec: a first PLAN.md was refused). For a document that does not exist yet, the
+                        # README's current revision is enough: it proves the metadata is current, and nothing is replaced.
+                        if args['expected_revision'] != self._revision(tree, folder, 'README.md'):
+                            raise Refused('planning_revision_conflict')
+                        if folder + '/' + document in tree:
+                            raise Refused('planning_revision_is_for_readme_read_this_document')
                     if folder + '/' + document in tree:
                         self._blob(tree[folder + '/' + document])  # no symlink replacement
                     meta = {**meta, **changes, 'updated_at': stamp}  # explicit owner-requested initiative decisions; no runtime grants
