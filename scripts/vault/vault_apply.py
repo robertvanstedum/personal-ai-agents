@@ -157,15 +157,18 @@ def _behind(s, job, running, now) -> str:
         told = status.parse_time(mark.read_text().strip())
     except (OSError, ValueError):
         told = None
-    if told is not None and (now - told).total_seconds() < BEHIND_REPEAT_S:
+    if told is not None and 0 <= (now - told).total_seconds() < BEHIND_REPEAT_S:     # a mark from a wrong clock's future is no mark
         return "not_needed"
     try:
         sent = alert.send(f"minimoi job {job.id} on {job.host}: the Vault is {int((now - last).total_seconds() // 3600)} h behind and still catching up")
-        if sent == alert.SENT:
-            mark.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"))
-        return sent if sent in status.ALERT_VALUES else alert.NOT_SENT
     except Exception:                                                       # noqa: BLE001
         return alert.NOT_SENT
+    if sent == alert.SENT:
+        try:
+            mark.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        except OSError:
+            pass                                                            # told again next run: repeated beats silent
+    return sent if sent in status.ALERT_VALUES else alert.NOT_SENT
 
 
 def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None, success=None, alert_result="not_needed") -> None:

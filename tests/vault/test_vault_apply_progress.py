@@ -15,6 +15,7 @@ from core.memory_backup import backup as B
 from core.memory_index import chunker, indexer, store
 from core.memory_index.embedder import PIN_DIGEST_FULL, SERVER_BATCH, request_timeout
 from core.memory_sync import apply as A
+from tests.memory_index.helpers import add_record, make_shelf
 from tests.memory_index.test_indexer_resume import big_record, vectors_by_text
 from tests.vault.test_vault_apply import ack, apply, cli, current, load, send, statuses, w  # noqa: F401
 from tests.vault.test_vault_apply_meaning import Pinned, no_real_deadline, seed_slice, serving_index  # noqa: F401
@@ -137,6 +138,26 @@ def test_a_rebuild_resumes_too(m, monkeypatch):
     saved = A.saved_state(progress(m))[1]
     out = apply(m, index_runner=A.HostRunner(last))
     assert out["index_seed"] and saved and not set(first.seen) & set(last.seen)
+
+
+def test_small_records_stop_between_records_and_a_new_chunker_is_another_identity(tmp_path, monkeypatch):
+    clock, shelf = [0.0], make_shelf(tmp_path)
+    for i in range(6):
+        add_record(shelf, "grok", f"g-{i}", [("human", f"question {i}"), ("assistant", f"answer {i}")])
+
+    class Slow(Pinned):
+        def _embed(self, texts):
+            clock[0] += 100
+            return super()._embed(texts)
+    monkeypatch.setattr(indexer.time, "monotonic", lambda: clock[0])
+    go = lambda name, emb, budget: indexer.update(shelf.root, emb, index_path=tmp_path / name, min_free_bytes=None, budget_s=budget,  # noqa: E731
+                                                  saved_path=tmp_path / A.PROGRESS_NAME)
+    first = Slow()
+    assert go("one.sqlite", first, 250)["code"] == indexer.BUDGET_SPENT and first.calls == 3                 # each record fits one request
+    before = A.saved_state(tmp_path)
+    monkeypatch.setattr(chunker, "CHUNKER_VERSION", chunker.CHUNKER_VERSION + 1)
+    assert "resumed_vectors" not in {k for k, v in go("two.sqlite", Pinned(), 9999).items() if v}
+    assert A.saved_state(tmp_path)[0] != before[0]
 
 
 def test_a_rebuild_stops_inside_its_budget(m, monkeypatch):
@@ -292,6 +313,7 @@ def test_catching_up_is_not_a_failure_but_the_vault_falling_behind_still_alerts(
     job, now = va.job_definition(), datetime.now(timezone.utc)
     behind = judge.judge(job, doc, now + timedelta(seconds=job.missed_after_s))
     assert (behind.state, behind.code, behind.key) == ("red", "missed", good)
+    behind_now = lambda: va._behind({"vault_root": str(m.vault)}, job, status(), datetime.now(timezone.utc))   # noqa: E731
     # Hours behind: the job says so itself, once, whatever the watchdog already reported; an undelivered message is tried again.
     last_success(timedelta(hours=5))
     monkeypatch.setattr(va.alert, "send", lambda text: "not_sent")
@@ -299,6 +321,15 @@ def test_catching_up_is_not_a_failure_but_the_vault_falling_behind_still_alerts(
     monkeypatch.setattr(va.alert, "send", lambda text: sent.append(text) or "sent")
     assert run(Stops(1)) == 0 and status()["alert"] == "sent" and len(sent) == 1 and "5 h behind" in sent[0]
     assert run(Stops(1)) == 0 and len(sent) == 1
+    mark = progress(m) / va.BEHIND_MARK
+    for age, told in ((timedelta(hours=23), 1), (timedelta(hours=25), 2), (timedelta(hours=-5), 3)):       # daily; a future mark is no mark
+        mark.write_text((datetime.now(timezone.utc) - age).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        assert behind_now() == ("not_needed" if told == 1 else "sent") and len(sent) == told
+    mark.unlink()
+    mark.mkdir()                                                                                            # the mark cannot be written: still "sent"
+    assert behind_now() == "sent" and len(sent) == 4
+    mark.rmdir()
+    sent[1:] = []
     assert run(Stops(0)) == 1 and status()["state"] == "failed" and len(sent) == 2                          # no progress: a failure, as before
     assert run(Pinned()) == 0 and status()["state"] == "ok" and not progress(m).exists()
     assert os.path.exists(m.destdir / "sync" / "acks" / f"{m.bid}.json")
