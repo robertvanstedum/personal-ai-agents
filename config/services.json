@@ -218,7 +218,7 @@
     },
     {
       "id": "vault-ask-mc",
-      "name": "Vault Ask for MC (career-filtered index)",
+      "name": "Vault Ask for MC (MC's own index)",
       "route": "mc-vault",
       "host": "ec2",
       "kind": "container",
@@ -300,7 +300,7 @@
     },
     {
       "id": "mc-vault",
-      "name": "MC minimoi_vault_search index (meaning-labelled hits, career filter)",
+      "name": "MC minimoi_vault_search index (meaning-labelled hits, expected access rules)",
       "route": "mc-vault",
       "host": "ec2",
       "check": "mc_vault",
@@ -308,7 +308,7 @@
       "runbook": "config/services.json",
       "synthetic": "fixed neutral and career questions searched in-process; counts only leave the container; no Ask log line",
       "args": {
-        "expect_digest": "d9ceb28ffeea"
+        "expect_digest": "108bab58c725"
       }
     },
     {

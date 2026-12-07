@@ -376,6 +376,7 @@ VAULT_SYNC_PREFIXES = ("core/memory_sync/",)
 # reading the generic career rules the image carries, so both rebuild the portal image.
 VAULT_SYNC_IMAGE_FILES = frozenset({"scripts/vault/vault_apply.py", "scripts/vault/export_mc_conversations.py",
                                     "core/memory_index/mc_index.py", "config/vault/career_filter.default.json",
+                                    "config/vault/career_filter.restricted.json",
                                     # #660: the embedder's known-answer probe, read by every client in the portal image
                                     "core/memory_index/embedder_probe.json"})
 # The portal metadata view loads regression -> runner -> existing remote

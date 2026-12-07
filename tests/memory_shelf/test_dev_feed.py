@@ -223,8 +223,13 @@ def test_platform_only_evidence_is_saved_but_not_owner_dialogue(tmp_path):
     assert not result["keyword"]
 
 
-def test_mc_index_is_published_with_career_turns_filtered_and_served_by_the_mc_profile(tmp_path):
-    """#594: the feed also publishes MC's career-filtered index; dev_ask's MC profile serves only that index."""
+@pytest.mark.parametrize("limited", [False, True], ids=["default-rules", "restricted-rules"])
+def test_mc_index_is_published_under_the_access_rules_and_served_by_the_mc_profile(tmp_path, monkeypatch, limited):
+    """#594: the feed also publishes MC's own index; dev_ask's MC profile serves only that index. The default rules limit nothing
+    (the owner, 7 Dec 2026); the restricted rules keep CoS's conversations and career turns out."""
+    from core.memory_index import career_filter
+    if limited:
+        monkeypatch.setattr(career_filter, "DEFAULT_RULES", career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json"))
     root, turns, row = source(tmp_path)
     career = dict(row, seq=2, turn_id="t-0123456789abcdee", user_text="Rewrite my resume for the recruiter call",
                   reply_text="Here is a tighter resume summary", status="answered", answered_at=AT)
@@ -253,11 +258,10 @@ def test_mc_index_is_published_with_career_turns_filtered_and_served_by_the_mc_p
     def hits(index, q):
         return search.search(q, shelf_root=args["shelf_root"], index_path=index, embedder=NoModel(), caller=caller)["keyword"]
     assert hits(args["index_path"], "recruiter") and hits(args["index_path"], "amber otter")   # CoS's index: unchanged
-    assert hits(args["mc_index_path"], "recruiter") == []                          # MC's: never
-    assert hits(args["mc_index_path"], "amber otter") == []                        # CoS's conversations: excluded by default
     assert hits(args["index_path"], "cover letter")
-    assert hits(args["mc_index_path"], "cover letter") == []                       # a career turn in an MC conversation
-    assert hits(args["mc_index_path"], "blue heron meeting")                       # MC's: everything else
+    for q in ("recruiter", "amber otter", "cover letter"):                         # CoS's conversations, and a career turn in MC's own
+        assert bool(hits(args["mc_index_path"], q)) is not limited, q
+    assert hits(args["mc_index_path"], "blue heron meeting")                       # everything else, either way
     assert hits(args["mc_index_path"], "green kestrel gauge")
     from scripts.memory.dev_ask import app_for
     from core.memory_ask.identity import add_agent
@@ -301,7 +305,7 @@ def test_ask_keeps_answering_from_the_published_index_while_a_feed_run_is_in_pro
 
 def test_with_the_embedder_dev_builds_meaning_indexes_and_never_re_embeds_unchanged_text(tmp_path):
     """#660 on Dev: the feed builds meaning indexes for CoS and MC; each 5-minute run borrows the last published index's
-    vectors, so unchanged text is never embedded again; MC's index still never holds a career turn."""
+    vectors, so unchanged text is never embedded again; under the default rules MC's index holds CoS's turns too."""
     from core.memory_index.embedder import PIN_DIGEST_FULL
     from tests.memory_index.helpers import FakeEmbedder
 
@@ -337,7 +341,7 @@ def test_with_the_embedder_dev_builds_meaning_indexes_and_never_re_embeds_unchan
     meaning = search.search("Please arrange the blue heron meeting", shelf_root=args["shelf_root"], index_path=args["mc_index_path"],
                             embedder=Recording(), caller=caller)
     assert meaning["status"]["meaning"] == "ok" and meaning["meaning"]
-    assert not any("resume" in h["passage"].lower() for h in meaning["meaning"])
+    assert any(h["chair"] == "CoS" for h in meaning["meaning"])
 
 
 def test_an_unfinished_meaning_seed_keeps_dev_keyword_only_and_resumes(tmp_path, monkeypatch):

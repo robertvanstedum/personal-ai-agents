@@ -8,7 +8,7 @@ asks the same questions of the live system; these tests prove the paths themselv
   keyword and by meaning (``route_check canary``); a keyword-only index is a fail (``meaning_missing``), not a pass.
 * synthetic never mixes with real: real records are untouched, the real inbox is never read, ordinary Asks never see the
   canary, and the check writes no query-log line.
-* MC's search: a career-filtered meaning index passes ``route_check mc``; an unfiltered or keyword-only index fails.
+* MC's search: a meaning index built with the expected access rules passes ``route_check mc``; any other index fails.
 """
 from __future__ import annotations
 
@@ -151,21 +151,61 @@ def mc_world(tmp_path):
     return shelf, full
 
 
-def test_mc_index_passes_when_meaning_labelled_and_career_filtered(tmp_path):
+@pytest.fixture
+def restricted(monkeypatch):
+    """An instance whose default rules limit what MC sees."""
+    monkeypatch.setattr(career_filter, "DEFAULT_RULES", career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json"))
+
+
+def test_career_material_is_no_fault_while_the_rules_limit_nothing(tmp_path):
+    """Production, 30 Nov and 7 Dec 2026: the check failed on material the owner lets MC see."""
+    shelf, full = mc_world(tmp_path)
+    mc = tmp_path / "mc.sqlite"
+    assert mc_index.build(shelf.root, mc, career_filter.load(), release="r1", embedder=pinned(), donor_path=full)["kind"] == "meaning"
+    served = search.search(route_check.CAREER_QUERY, shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                           caller=policy.Caller(tier="all", scopes=("robert",)), k=5)
+    assert any("cover letter" in h["passage"] for h in served["keyword"])
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc, expect_digest=career_filter.load().digest[:12])
+    assert (out["result"], out["code"]) == ("pass", "meaning_labelled_and_rules_kept"), out
+
+
+def test_an_index_still_built_with_the_old_limits_fails_the_mc_check(tmp_path):
+    shelf, full = mc_world(tmp_path)
+    old = career_filter.load(career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json"))
+    mc = tmp_path / "mc.sqlite"
+    mc_index.build(shelf.root, mc, old, release="r1", embedder=pinned(), donor_path=full)
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                          expect_digest=career_filter.load().digest[:12])["code"] == "career_filter_changed"
+
+
+def test_an_index_that_holds_records_back_fails_even_when_it_names_the_open_rules(tmp_path):
+    shelf, full = mc_world(tmp_path)
+    mc = tmp_path / "mc.sqlite"
+    old = career_filter.load(career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json"))
+    mc_index.build(shelf.root, mc, old, release="r1", embedder=pinned(), donor_path=full)
+    con = store.connect(mc)
+    store.set_meta(con, **indexer.career_meta(career_filter.load()))
+    con.commit()
+    con.close()
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                          expect_digest=career_filter.load().digest[:12])["code"] == "records_held_back"
+
+
+def test_mc_index_passes_when_meaning_labelled_and_career_filtered(tmp_path, restricted):
     shelf, full = mc_world(tmp_path)
     f = career_filter.load()
     mc = tmp_path / "mc.sqlite"
     assert mc_index.build(shelf.root, mc, f, release="r1", embedder=pinned(), donor_path=full)["kind"] == "meaning"
     out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc)
-    assert out["result"] == "pass" and out["code"] == "meaning_labelled_and_filtered", out
+    assert out["result"] == "pass" and out["code"] == "meaning_labelled_and_rules_kept", out
     assert out["career_hits"] == 0 and out["meaning_hits"] > 0
     assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
                           expect_digest="000000")["code"] == "career_filter_changed"
     assert not querylog.path_for(mc).exists()
 
 
-def test_engineering_words_that_look_like_career_words_do_not_fail_the_mc_check(tmp_path):
-    """Production, 30 Nov and 7 Dec 2026: "resume" the verb was counted as a career turn, so the check could not pass."""
+def test_engineering_words_that_look_like_career_words_do_not_fail_the_mc_check(tmp_path, restricted):
+    """Where the rules do limit, "resume" the verb is not a career turn."""
     shelf, full = mc_world(tmp_path)
     add_record(shelf, "codex", "c-resume", [("human", "Resume the build and search for the job that stopped."),
                                             ("assistant", "I presumed the index job would resume from the last batch.")], normalizer=5)
@@ -182,7 +222,7 @@ def test_engineering_words_that_look_like_career_words_do_not_fail_the_mc_check(
     assert (out["result"], out["career_hits"]) == ("pass", 0), out
 
 
-def test_a_career_turn_in_an_index_that_claims_the_filter_is_caught(tmp_path):
+def test_a_career_turn_in_an_index_that_claims_the_filter_is_caught(tmp_path, restricted):
     """The index names the MC profile and the right digest, but its turns were never filtered."""
     shelf, full = mc_world(tmp_path)
     con = store.connect(full)
@@ -201,7 +241,7 @@ LONG_TURN = "\n".join([LOOKS_NEUTRAL] * 20 + [f"Line {n} of the container log." 
     [("human", LONG_TURN)],                                                                   # the career words are in another part of the turn
     [("human", LOOKS_NEUTRAL), ("assistant", "Talent acquisition wrote back.")],              # ... or in the turn next to it
 ], ids=["same-turn", "neighbour"])
-def test_a_served_turn_the_filter_drops_is_caught_even_when_its_passage_reads_neutral(tmp_path, turns):
+def test_a_served_turn_the_filter_drops_is_caught_even_when_its_passage_reads_neutral(tmp_path, restricted, turns):
     shelf, full, rules = make_shelf(tmp_path), tmp_path / "full.sqlite", career_filter.load()
     add_record(shelf, "codex", "c-mixed", turns, normalizer=5)
     for n in range(12):
@@ -220,16 +260,14 @@ def test_a_served_turn_the_filter_drops_is_caught_even_when_its_passage_reads_ne
     assert out["code"] == "career_turn_served" and out["career_hits"] > 0
 
 
-def test_career_rules_that_match_nothing_never_pass_the_mc_check(tmp_path, monkeypatch):
+def test_unreadable_rules_never_pass_the_mc_check(tmp_path, monkeypatch):
     shelf, full = mc_world(tmp_path)
     mc = tmp_path / "mc.sqlite"
     mc_index.build(shelf.root, mc, career_filter.load(), release="r1", embedder=pinned(), donor_path=full)
     empty = tmp_path / "rules.json"
-    for text in (json.dumps({"schema": career_filter.SCHEMA, "terms": []}), "not json"):
-        empty.write_text(text)
-        monkeypatch.setattr(career_filter, "DEFAULT_RULES", empty)
-        assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc) == {
-            "result": "fail", "code": "career_rules_unusable"}
+    empty.write_text("not json")
+    monkeypatch.setattr(career_filter, "DEFAULT_RULES", empty)
+    assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc) == {"result": "fail", "code": "career_rules_unusable"}
 
 
 def test_an_unfiltered_or_keyword_only_index_fails_the_mc_check(tmp_path):
