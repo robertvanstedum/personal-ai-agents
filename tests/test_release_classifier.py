@@ -690,7 +690,7 @@ def _vault_runtime_importers(root):
                      # FF-19 (#537): the Mac push of its health report uses the Vault Dest; the import runs only on the Mac,
                      # from its runtime pin, never in a release image or on EC2/Dev (they push with the instance role).
                      "core/jobs/health.py": ("core.memory_backup.backup",),
-                     # The weekly canary emit (28 Nov 2026): runs on the Mac from the main checkout, never in an image.
+                     # The weekly canary emit (28 Nov 2026): runs on the Mac from its runtime pin, never in an image.
                      "scripts/jobs/canary_emit.py": ("core.memory_shelf.canary", "core.memory_shelf.codes",
                                                      "core.memory_shelf.inbox", "core.memory_shelf.config",
                                                      "core.memory_shelf.shelf")}

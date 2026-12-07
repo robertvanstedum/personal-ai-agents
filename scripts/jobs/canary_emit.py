@@ -3,7 +3,8 @@
 
     venv/bin/python scripts/jobs/canary_emit.py
 
-Registered as job ``canary-emit`` (Mac, Sundays 12:00 Chicago, ``infrastructure/launchd/com.vanstedum.minimoi-canary-emit.plist``).
+Registered as job ``canary-emit`` (Mac, Sundays 12:00 Chicago). It runs from the pinned Vault runtime, never from a checkout:
+``scripts/vault/runtime_install.py prepare`` pins it and writes its candidate ``com.vanstedum.minimoi-canary-emit.plist``.
 28 Nov 2026: the canary producer existed since M2 but was never scheduled, so production's F3 check found nothing.
 
 * Writes the fixed synthetic canary conversation (``core.memory_shelf.canary``) into a **canary-only inbox**
@@ -85,7 +86,7 @@ def run(*, jobs_root, registry_path=None, shelf=None, canary_inbox=None, sender=
         if shelf is None:
             from core.memory_shelf import config
             from core.memory_shelf.shelf import Shelf
-            cfg = config.load(None)
+            cfg = config.load(os.environ.get("MOI_CONFIG") or None)
             shelf = Shelf(cfg.shelf_root, min_free_bytes=cfg.min_free_bytes, min_free_fraction=cfg.min_free_fraction)
         target = Path(canary_inbox or os.environ.get("MINIMOI_CANARY_INBOX") or DEFAULT_CANARY_INBOX).expanduser()
         results = put_on_shelf(shelf, target, started)

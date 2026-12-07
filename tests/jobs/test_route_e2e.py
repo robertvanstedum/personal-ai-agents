@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from core.memory_ask import querylog, route_check
-from core.memory_index import career_filter, indexer, mc_index, policy, search
+from core.memory_index import career_filter, indexer, mc_index, policy, search, store
 from core.memory_index.embedder import PIN_DIGEST_FULL
 from core.memory_shelf import canary
 from tests.memory_index.helpers import FakeEmbedder, add_record, make_shelf, tree_digest
@@ -100,6 +100,22 @@ def test_no_canary_this_week_is_a_fail(world, tmp_path):
     assert out["result"] == "fail" and out["code"] == "missing"
 
 
+def test_this_weeks_canary_is_found_after_many_weeks(tmp_path):
+    """The job's own records, week after week: the sixth week used to read ``missing`` behind five older canaries."""
+    shelf, index = make_shelf(tmp_path), tmp_path / "weeks.sqlite"
+    sunday = datetime(2026, 12, 13, 18, 0, tzinfo=timezone.utc)
+    for week in range(8):
+        now = sunday + timedelta(days=7 * week)
+        assert EMIT.put_on_shelf(shelf, tmp_path / "canary-inbox", now)["inbox"] == "taken"
+        assert indexer.update(shelf.root, pinned(), index_path=index, min_free_bytes=0)["code"] == "ok"
+        monday = now + timedelta(days=1)
+        days = [(monday - timedelta(days=n)).strftime("%Y-%m-%d") for n in (1, 2, 3, 0)]        # as functional_weekly asks
+        out = route_check.canary(days, shelf_root=shelf.root, embedder=pinned(), index_path=index)
+        assert out == {"result": "pass", "code": "found_keyword_and_meaning", "day": now.strftime("%Y-%m-%d")}, week
+    skipped = route_check.canary(["2027-02-07"], shelf_root=shelf.root, embedder=pinned(), index_path=index)
+    assert skipped["code"] == "missing"                                        # an older canary never stands in for a missed week
+
+
 def test_canary_emit_only_ever_takes_canary_files(tmp_path):
     shelf = make_shelf(tmp_path)
     folder = tmp_path / "canary-inbox"
@@ -146,6 +162,74 @@ def test_mc_index_passes_when_meaning_labelled_and_career_filtered(tmp_path):
     assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc,
                           expect_digest="000000")["code"] == "career_filter_changed"
     assert not querylog.path_for(mc).exists()
+
+
+def test_engineering_words_that_look_like_career_words_do_not_fail_the_mc_check(tmp_path):
+    """Production, 30 Nov and 7 Dec 2026: "resume" the verb was counted as a career turn, so the check could not pass."""
+    shelf, full = mc_world(tmp_path)
+    add_record(shelf, "codex", "c-resume", [("human", "Resume the build and search for the job that stopped."),
+                                            ("assistant", "I presumed the index job would resume from the last batch.")], normalizer=5)
+    for n in range(12):                                # enough other turns that "resume" is not dropped from the query as a common word
+        add_record(shelf, "codex", f"c-other-{n}", [("human", f"Note {n} on the database container."),
+                                                    ("assistant", f"Container {n} restarted cleanly.")], normalizer=5)
+    assert indexer.update(shelf.root, pinned(), index_path=full, min_free_bytes=0)["code"] == "ok"
+    mc = tmp_path / "mc.sqlite"
+    assert mc_index.build(shelf.root, mc, career_filter.load(), release="r1", embedder=pinned(), donor_path=full)["kind"] == "meaning"
+    served = search.search(route_check.CAREER_QUERY, shelf_root=shelf.root, embedder=pinned(), index_path=mc,
+                           caller=policy.Caller(tier="all", scopes=("robert",)), k=5)
+    assert any("resume" in h["passage"].lower() for h in served["keyword"])    # the career question does reach those turns
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc)
+    assert (out["result"], out["career_hits"]) == ("pass", 0), out
+
+
+def test_a_career_turn_in_an_index_that_claims_the_filter_is_caught(tmp_path):
+    """The index names the MC profile and the right digest, but its turns were never filtered."""
+    shelf, full = mc_world(tmp_path)
+    con = store.connect(full)
+    store.set_meta(con, **indexer.career_meta(career_filter.load()))
+    con.commit()
+    con.close()
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=full, expect_digest=career_filter.load().digest[:12])
+    assert out["code"] == "career_turn_served" and out["career_hits"] > 0
+
+
+LOOKS_NEUTRAL = "Resume the build and search for the job that stopped."
+LONG_TURN = "\n".join([LOOKS_NEUTRAL] * 20 + [f"Line {n} of the container log." for n in range(80)] + ["Talent acquisition wrote back."])
+
+
+@pytest.mark.parametrize("turns", [
+    [("human", LONG_TURN)],                                                                   # the career words are in another part of the turn
+    [("human", LOOKS_NEUTRAL), ("assistant", "Talent acquisition wrote back.")],              # ... or in the turn next to it
+], ids=["same-turn", "neighbour"])
+def test_a_served_turn_the_filter_drops_is_caught_even_when_its_passage_reads_neutral(tmp_path, turns):
+    shelf, full, rules = make_shelf(tmp_path), tmp_path / "full.sqlite", career_filter.load()
+    add_record(shelf, "codex", "c-mixed", turns, normalizer=5)
+    for n in range(12):
+        add_record(shelf, "codex", f"c-other-{n}", [("human", f"Note {n} on the database container."),
+                                                    ("assistant", f"Container {n} restarted cleanly.")], normalizer=5)
+    assert indexer.update(shelf.root, pinned(), index_path=full, min_free_bytes=0)["code"] == "ok"
+    con = store.connect(full)
+    store.set_meta(con, **indexer.career_meta(rules))                          # claims the filter, never had it
+    con.commit()
+    con.close()
+    served = search.search(route_check.CAREER_QUERY, shelf_root=shelf.root, embedder=pinned(), index_path=full,
+                           caller=policy.Caller(tier="all", scopes=("robert",)), k=5)
+    neutral = [h for h in served["keyword"] if not rules.matches(h["passage"])]
+    assert neutral and route_check._career_turns(rules, shelf.root, neutral) == len(neutral)
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=full)
+    assert out["code"] == "career_turn_served" and out["career_hits"] > 0
+
+
+def test_career_rules_that_match_nothing_never_pass_the_mc_check(tmp_path, monkeypatch):
+    shelf, full = mc_world(tmp_path)
+    mc = tmp_path / "mc.sqlite"
+    mc_index.build(shelf.root, mc, career_filter.load(), release="r1", embedder=pinned(), donor_path=full)
+    empty = tmp_path / "rules.json"
+    for text in (json.dumps({"schema": career_filter.SCHEMA, "terms": []}), "not json"):
+        empty.write_text(text)
+        monkeypatch.setattr(career_filter, "DEFAULT_RULES", empty)
+        assert route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=mc) == {
+            "result": "fail", "code": "career_rules_unusable"}
 
 
 def test_an_unfiltered_or_keyword_only_index_fails_the_mc_check(tmp_path):
