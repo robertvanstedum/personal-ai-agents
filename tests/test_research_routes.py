@@ -103,25 +103,28 @@ def test_dive_model_is_one_configured_value_with_its_true_cost_and_label(monkeyp
     assert module.dive_model() == "claude-opus-4-5"                               # no config file: the default
     config.write_text('{"models": {"synthesis": {"model": "claude-sonnet-4-5"}}}')
     assert module.dive_model() == "claude-opus-4-5"                               # no dive entry: the default
-    config.write_text('{"models": {"dive": {"model": "claude-sonnet-4-5"}}}')
-    assert module.dive_model() == "claude-sonnet-4-5"
+    config.write_text('{"models": {"dive": {"model": "claude-sonnet-5-5"}}}')
+    assert module.dive_model() == "claude-sonnet-5-5"
+    config.write_text('{"models": {"dive": {"model": "claude-sonnet-4-5"}}}')     # retired 30 Nov 2026: its replacement
+    assert module.dive_model() == "claude-sonnet-5-5"
 
     seen = {}
 
     class Messages:
         def create(self, **kwargs):
             seen.update(kwargs)
-            return types.SimpleNamespace(content=[types.SimpleNamespace(text="essay")],
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="essay")],
                                          usage=types.SimpleNamespace(input_tokens=1000, output_tokens=1000))
 
     client = types.SimpleNamespace(messages=Messages())
     assert module.run_agent(client, "s", "u", "claude-opus-4-5", 0.3, "x")[1] == pytest.approx(0.030)
-    assert module.run_agent(client, "s", "u", "claude-sonnet-4-5", 0.3, "x")[1] == pytest.approx(0.018)
-    assert seen["model"] == "claude-sonnet-4-5"
+    assert "thinking" not in seen                                                 # Opus 4.5 refuses Sonnet 5.5's setting
+    assert module.run_agent(client, "s", "u", "claude-sonnet-5-5", 0.3, "x")[1] == pytest.approx(0.012)
+    assert seen["model"] == "claude-sonnet-5-5" and seen["thinking"] == {"type": "between_tools"}
 
     essay = module.assemble_essay({"topic": "t", "motivation": "m", "sessions": [], "domain": "d"}, "s", "c", 0.5,
-                                  "claude-sonnet-4-5")
-    assert "Synthesizer: claude-sonnet-4-5 · Challenger: claude-sonnet-4-5" in essay
+                                  "claude-sonnet-5-5")
+    assert "Synthesizer: claude-sonnet-5-5 · Challenger: claude-sonnet-5-5" in essay
     assert "temp 0." not in essay and "Est. cost: $0.50" in essay
 
 

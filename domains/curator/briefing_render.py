@@ -102,7 +102,7 @@ def format_html(entries: List[Dict], model: str = "xai", run_mode: str = "produc
         'xai': xai_ranking_model,
         'grok-4.3': xai_ranking_model,
         'haiku': 'claude-haiku-5-5',
-        'sonnet': 'claude-sonnet-4-5',
+        'sonnet': 'claude-sonnet-5-5',
     }
     model_display = _escape(str(model_display_map.get(model, model)))
 

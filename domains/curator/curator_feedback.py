@@ -32,6 +32,7 @@ load_dotenv()
 # File paths
 REPO_ROOT = Path(__file__).parent.parent.parent  # domains/curator -> domains -> repo root
 sys.path.insert(0,str(REPO_ROOT))
+from domains.curator.research import claude_sonnet as _sonnet_api
 from domains.curator import preferences_store as preference_store
 from domains.curator.research.paths import configured as research_paths
 _RESEARCH_DATA = research_paths().data
@@ -236,17 +237,18 @@ Write directly - no preamble."""
     
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-5",
+            model=_sonnet_api.SONNET_MODEL,
             max_tokens=4000,
-            messages=[{"role": "user", "content": prompt}]
+            messages=[{"role": "user", "content": prompt}],
+            **_sonnet_api.request_options(),
         )
         
-        content = response.content[0].text
+        content = _sonnet_api.reply_text(response)
         
         # Calculate cost
         input_tokens = response.usage.input_tokens
         output_tokens = response.usage.output_tokens
-        cost = (input_tokens * 0.000003) + (output_tokens * 0.000015)
+        cost = _sonnet_api.sonnet_cost(input_tokens, output_tokens)
         
         # Create output path
         slug = re.sub(r'[^a-z0-9]+', '-', article_data['title'].lower())[:50].strip('-')
@@ -340,18 +342,20 @@ def extract_metadata(article, user_words, feedback_type):
     
     client = Anthropic(api_key=api_key)
     
+    from domains.curator.research import claude_sonnet as _sonnet_api
     from domains.curator.feedback_prompts import metadata_prompt
     prompt = metadata_prompt(article, user_words, feedback_type)
 
     response = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=500,
-        messages=[{"role": "user", "content": prompt}]
+        model=_sonnet_api.SONNET_MODEL,
+        max_tokens=800,
+        messages=[{"role": "user", "content": prompt}],
+        **_sonnet_api.request_options(),
     )
     
     # Parse JSON from response
     try:
-        response_text = response.content[0].text.strip()
+        response_text = _sonnet_api.reply_text(response)
         # Handle markdown code blocks if present
         if response_text.startswith('```'):
             # Extract JSON from code block
@@ -362,7 +366,7 @@ def extract_metadata(article, user_words, feedback_type):
         
         metadata = json.loads(response_text)
         return metadata
-    except (json.JSONDecodeError, IndexError, AttributeError) as e:
+    except (ValueError, IndexError, AttributeError) as e:  # ValueError: not JSON, or no text
         # Fallback if parsing fails
         print(f"⚠️  Metadata extraction failed ({type(e).__name__}); using fallback")
         return {

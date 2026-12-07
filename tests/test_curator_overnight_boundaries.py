@@ -26,7 +26,7 @@ def test_explicit_data_root_is_preserved(monkeypatch, tmp_path, value):
     assert data_directory(tmp_path) == Path(value)
 
 
-@pytest.mark.parametrize("content", [[], [SimpleNamespace(text="PRIVATE_SENTINEL_INVALID_JSON")],
+@pytest.mark.parametrize("content", [[], [SimpleNamespace(type="text", text="PRIVATE_SENTINEL_INVALID_JSON")],
                                     [SimpleNamespace()]])
 def test_metadata_parse_failure_does_not_log_response(monkeypatch, capsys, content):
     # Compile the real function without importing the adapter, whose cold import

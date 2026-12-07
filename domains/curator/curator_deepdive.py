@@ -31,7 +31,8 @@ from typing import Dict, Optional
 # Add project directory to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from curator_rss_v2 import get_anthropic_api_key
+from curator_rss_v2 import get_anthropic_api_key   # also puts the repo root on sys.path
+from domains.curator.research import claude_sonnet as _sonnet_api
 
 def get_article_from_briefing(rank: int) -> Optional[Dict]:
     """
@@ -207,17 +208,18 @@ def analyze_with_sonnet(prompt: str) -> str:
     
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-5",
+            model=_sonnet_api.SONNET_MODEL,
             max_tokens=4096,
-            messages=[{"role": "user", "content": prompt}]
+            messages=[{"role": "user", "content": prompt}],
+            **_sonnet_api.request_options(),
         )
         
-        analysis = response.content[0].text.strip()
+        analysis = _sonnet_api.reply_text(response)
         
         # Report cost
         input_tokens = response.usage.input_tokens
         output_tokens = response.usage.output_tokens
-        cost = (input_tokens / 1_000_000 * 3.00) + (output_tokens / 1_000_000 * 15.00)
+        cost = _sonnet_api.sonnet_cost(input_tokens, output_tokens)
         
         print(f"✅ Analysis complete")
         print(f"💰 Cost: ${cost:.4f} ({input_tokens:,} in + {output_tokens:,} out tokens)")
