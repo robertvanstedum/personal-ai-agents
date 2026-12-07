@@ -298,7 +298,7 @@ export function conferSessions(d) {
 
   // One session's block: what the reveal adds to the conversation, and what Open shows in the list.
   function render(view, { listed = false } = {}) {
-    const block = make('div', { class: 'voice-session', 'data-voice-session': view.session_id });
+    const block = make('div', { class: 'voice-session', 'data-voice-session': view.session_id, 'data-voice-started': view.started_at || '' });
     const when = [clock(view.started_at), view.ended_at ? clock(view.ended_at).slice(11) : ''].filter(Boolean).join('–');
     block.append(make('div', { class: 'msg-label' }, `Voice with ${short}${when ? ` · ${when}` : ''}`));
     block.append(make('div', { class: 'voice-line', 'data-voice-done': '' }, doneLine(view)));
@@ -313,6 +313,7 @@ export function conferSessions(d) {
       if (!fresh) return;
       const next = render(fresh, { listed });
       if (typeof block.replaceWith === 'function') block.replaceWith(next); else swap(block, next);
+      if (!listed && placed.has(view.session_id)) placed.get(view.session_id).block = next;
     };
     const s = summary(view, again, listed);
     if (s) block.append(s);
@@ -327,13 +328,38 @@ export function conferSessions(d) {
     old.remove();
   }
 
+  // Once a session's block is in the conversation, the lines painted while it was live have done their job. Left there,
+  // the chat's redraw (cos-history-ui.js) carried them to the bottom again after every later message.
+  function settle(sid) {
+    for (const line of [...(d.chat.querySelectorAll?.('[data-live-spoken]') || [])]) {
+      if (line.getAttribute('data-live-spoken') === sid) line.remove();
+    }
+  }
+
+  // The blocks this page has shown, by session: a redraw takes them out of the chat, and they go back at once, whether or
+  // not the server can be read again. One block per session, however a reveal and a redraw overlap.
+  const placed = new Map();
+  const blockOf = (sid) => d.chat.querySelector?.(`[data-voice-session="${sid}"]`);
+  function place(sid, entry, next = null) {
+    settle(sid);
+    const old = blockOf(sid);
+    if (old) swap(old, entry.block); else d.chat.insertBefore(entry.block, next);
+    placed.set(sid, entry);
+  }
+  // Where a call belongs: before the first message or call that came after it.
+  const after = (startedAt) => {
+    const at = Date.parse(startedAt || '');
+    return [...d.chat.querySelectorAll('.msg[data-at], [data-voice-started]')].find((m) => (m.dataset.voiceStarted
+      ? Date.parse(m.dataset.voiceStarted) > at : !m.closest('.voice-session') && Date.parse(m.dataset.at) > at)) || null;
+  };
+
   // The reveal at this page's own End: the session's records, from her store, at the end of the conversation.
   async function reveal(sid, cid = conversation()) {
     const view = await detail(sid, cid);
     if (cid !== conversation()) return false;
     if (!view || view.state === 'live') return false;
     shown.add(sid);
-    d.chat.append(render(view));
+    place(sid, { cid, startedAt: view.started_at, block: render(view) });
     try { doc.dispatchEvent(new CustomEvent('cos:voice-ended')); } catch (_) { /* a test document with no events */ }
     if (typeof d.chat.scrollHeight === 'number') d.chat.scrollTop = d.chat.scrollHeight;
     await refresh();
@@ -399,17 +425,21 @@ export function conferSessions(d) {
   async function restore() {
     if (!direct.sessions_url || !d.chat?.querySelector) return;
     const mine = ++restoring, cid = conversation();
+    const back = new Set();                              // put back as last shown; read again below for what changed since
+    for (const [sid, entry] of placed) {
+      if (entry.cid !== cid || blockOf(sid)) continue;
+      place(sid, entry, after(entry.startedAt));
+      back.add(sid);
+    }
     const r = await get(`${direct.sessions_url}?conversation_id=${encodeURIComponent(cid)}&view=ended`);
     if (mine !== restoring || cid !== conversation() || r.status !== 200 || !Array.isArray(r.body?.sessions)) return;
     for (const view of [...r.body.sessions].reverse()) {
       const sid = view?.session_id;
-      if (typeof sid !== 'string' || (view.needs_attention && !shown.has(sid)) || d.chat.querySelector(`[data-voice-session="${sid}"]`)) continue;
+      if (typeof sid !== 'string' || (view.needs_attention && !shown.has(sid)) || (blockOf(sid) && !back.has(sid))) continue;
       const fresh = await detail(sid, cid);
       if (mine !== restoring || cid !== conversation()) return;
       if (!fresh || fresh.state === 'live') continue;
-      const at = Date.parse(view.started_at || '');
-      const next = [...d.chat.querySelectorAll('.msg[data-at]')].find((m) => !m.closest('.voice-session') && Date.parse(m.dataset.at) > at);
-      d.chat.insertBefore(render(fresh), next || null);
+      place(sid, { cid, startedAt: view.started_at, block: render(fresh) }, after(view.started_at));
     }
   }
   return { reveal, refresh, render, detail, restore };
@@ -504,7 +534,7 @@ export function conferVoice(d) {
       /^(?!(?:decision|task)\s*:)(?:(?:recommendation|answer|summary|next step|status|note)\s*[:\-–—]\s*|[A-Za-z][\w'’]*(?:\s+[A-Za-z][\w'’]*){0,2}\s*:\s+)/i, '')).filter((part) => part.trim()).join(' ');
     const log = els.chat;
     if (!log || !clean || typeof log.append !== 'function') return;
-    const box = make('div', { class: who === 'You:' ? 'msg msg-voice msg-user' : 'msg msg-voice msg-cos', 'data-live-spoken': '' });
+    const box = make('div', { class: who === 'You:' ? 'msg msg-voice msg-user' : 'msg msg-voice msg-cos', 'data-live-spoken': s?.sessionId?.() || '' });
     box.append(make('div', { class: 'msg-label' }, who), make('div', { class: 'msg-text' }, clean));
     log.append(box);
     try { log.scrollTop = log.scrollHeight; } catch (_) { /* the line is already in the thread */ }
