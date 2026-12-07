@@ -11,18 +11,15 @@ import hashlib
 import json
 import re
 
-try:
-    from core.minimoi_actions.context import ActionContractError
-except ModuleNotFoundError as exc:          # the Mac's runner is installed without that package and scopes nothing
-    if exc.name != 'core.minimoi_actions':raise
-    class ActionContractError(ValueError):pass
-
 GATE=0x4D435343
 _MODE=ContextVar('dispatcher_transaction_mode',default='execute')
 
 
 def need(ok,code):
-    if not ok:raise ActionContractError(code)
+    if ok:return
+    # Here and not above: the Mac's production runner loads this file without that package, under Python 3.9.
+    from core.minimoi_actions.context import ActionContractError
+    raise ActionContractError(code)
 
 
 def mode(value):
