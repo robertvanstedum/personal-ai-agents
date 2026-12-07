@@ -404,11 +404,12 @@ class OpenClawBackend:
             return False
 
     def warm_up(self) -> None:
-        """One short turn that readies the agent for the owner's next message. It goes to the entry with no tools, with no
-        owner context and no binding, in a session of its own (a new one each day, so it never grows)."""
-        self._post_turn(messages=[{"role": "user", "content": "Reply with one word: ready."}],
-                        conversation_id=f"warm-up:{self._owner_local_now()[0].date().isoformat()}",
-                        agent_id=self._closed_agent_id)
+        """One short turn that readies the agent for the owner's next message: to the owner's own entry, because each entry
+        has its own database to ready. No platform context and no binding, so the platform's tools refuse it, and a session
+        of its own (a new one each day, so it never grows)."""
+        self._post_turn(messages=[{"role": "user", "content": "This is a start-up check by the platform, not a message from "
+                                   "Robert. Use no tools and save nothing. Reply with one word: ready."}],
+                        conversation_id=f"warm-up:{self._owner_local_now()[0].date().isoformat()}")
 
     def reset_conversation(self, conversation_id: str) -> bool:
         """Reset the mapped Gateway session in place using its supported command."""

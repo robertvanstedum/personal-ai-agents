@@ -5,9 +5,11 @@ hour without one. So the platform gives it that turn in the background, before t
   - when the agent announces a new process;
   - when the owner opens the chat, or comes back to it, after a quiet spell. Nothing runs while nobody is there.
 
-The turn goes to cos-closed, which has no tools and none of the owner's context, in a session of its own. It is one short
-model call. Nothing waits for it, nothing of it reaches a chat, and when it fails the owner's message is only as slow as
-before.
+The turn has to go to the owner's own agent entry. Each entry has its own database, and OpenClaw checks and tidies that
+database when it is first written to: on staging a warm-up of another entry left 12.6 s for the owner's first message. It
+is one fixed line in a session of its own, without the platform's context and without a binding, so every tool that goes
+through the platform refuses it. It is one short model call. Nothing waits for it, nothing of it reaches a chat, and when
+it fails the owner's message is only as slow as before.
 """
 import logging
 import threading
