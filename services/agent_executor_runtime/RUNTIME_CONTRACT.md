@@ -136,8 +136,8 @@ store, evidence and stream state. `reviewer` selects its fixed configuration fil
   and the registry resolves only the checkout registered for that repository and
   commit (`install_review_edition`), verified against the launch.
 - LaunchAuthority requires that checkout to be installed and behind its read-only
-  mount before anything is allocated. A create that fails later stays an unresolved
-  allocation and holds the seat. A reboot drops the mounts; the reviewer controller
+  mount before anything is allocated. A create that fails later ends the launch, with no
+  use. A reboot drops the mounts; the reviewer controller
   puts them back when it starts.
 - Its host must offer the capability `seat:independent-review`; a host with any
   other profile must not. The dispatcher gives a host with a `seat:` capability only

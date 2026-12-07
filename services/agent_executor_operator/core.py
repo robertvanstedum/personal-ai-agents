@@ -1,8 +1,11 @@
 """Durable original-container operator. Engine/qualification are trusted dependencies.
 
 No engine I/O while holding SQLite locks: independent watchdog survives a dead
-or stalled controller. Unacknowledged start remains unknown forever; a stopped
-snapshot cannot prove a delayed engine start won't arrive. Never relaunch it.
+or stalled controller. A launch is never repeated. It ends when each container is
+proved at rest: it ran and exited with nothing left of it, or it was never asked to
+start and, being stopped, never will be. An uncertain launch can end this way too, but
+its output never counts as complete. A start that was asked for and left no trace stays
+unknown until the host has rebooted: until then it could still arrive.
 """
 from dataclasses import asdict
 from functools import wraps
@@ -264,6 +267,20 @@ class Operator:
         r=self._save(intent,finish_close)
         return r
 
+    def _at_rest(self,r,role,info):
+        """The exit code of a container that can not run (again), NEVER_STARTED if it never ran, None while unproved.
+
+        `r` was read before `info`. Docker starts a container only when asked, and each one is asked at most once."""
+        e=r['roles'][role]
+        if not e['start']:
+            # `starting` is saved before the engine is asked, and refuses a stopped launch. A create whose answer is
+            # still out is waited for, unless its launcher gave up or is gone.
+            return self.c.NEVER_STARTED if r['stop'] and (e['id'] or not e['create'] or r['ambiguous']) else None
+        if not info:return None
+        if (info.get('stopped') is True and info.get('descendants_empty') is True and type(info.get('exit_code')) is int
+                and (e['started'] or info.get('ran') is True)):return info['exit_code']
+        return self.c.NEVER_STARTED if info.get('never_ran') is True and r['boot']!=self.clock.boot_id else None
+
     def _observe(self,intent):
         r=self._record(intent)
         if r['terminal'] is not None:return self._decode(r['terminal'])
@@ -272,8 +289,7 @@ class Operator:
         if preparing and preparing['state']!='released' and self.clock.monotonic_ns()>=preparing['until_ns']:
             r=self._stop(intent)
         phase=self._phase(r)
-        settled_before_inspection=self._settled(r)
-        infos={};bad=False
+        infos={};bad=unread=False
         for role in ('cli','tools'):
             try:infos[role]=self._inspect(intent,role)
             except Exception:infos[role]=None;bad=True
@@ -290,10 +306,10 @@ class Operator:
                 if len(stdout)+len(stderr)>intent.output_limit_bytes:
                     stdout=stdout[:intent.output_limit_bytes];stderr=stderr[:max(0,intent.output_limit_bytes-len(stdout))];truncated=True;complete=False
                 if truncated:r=self._stop(intent)
-            except Exception:bad=True;complete=False;r=self._stop(intent,True)
+            except Exception:unread=True;complete=False;r=self._stop(intent,True)     # nothing about whether it runs
         if cli and cli.get('stopped') and r['roles']['cli']['started']:
             if (cli.get('exit_code')==0 and cli.get('descendants_empty') is True
-                    and complete and not truncated and not bad):
+                    and complete and not truncated and not bad and not unread):
                 r=self._normal_close(intent,infos,phase)
             else:r=self._stop(intent)
         else:r=self._record(intent)
@@ -313,31 +329,35 @@ class Operator:
         for role in ('cli','tools'):
             try:fresh[role]=self._inspect(intent,role)
             except Exception:fresh[role]=None;bad=True
-        states=[]
+        states=[];at_rest={}
         for role in ('cli','tools'):
             cid=r['roles'][role]['id'];info=fresh.get(role)
             if info is not None and info.get('id') not in (None,cid):info=None;bad=True
+            code=at_rest[role]=self._at_rest(r,role,info)
             if cid:
                 stopped=bool(info and info.get('stopped') is True and info.get('descendants_empty') is True and type(info.get('exit_code')) is int)
-                states.append(self.c.ContainerState(role,cid,stopped,info['exit_code'] if stopped else None))
+                if code is None and stopped:code=info['exit_code']
+                states.append(self.c.ContainerState(role,cid,code is not None,code))
         # Contract accepts zero or two IDs, never a partial identity claim.
         containers=tuple(states) if len(states)==2 else ()
-        pending=any(e['start'] and not e['started'] for e in r['roles'].values())
         closing=r.get('closing_tools')
         close_resolved=(closing is None or closing.get('settled') or closing.get('failed') or r['stop'])
-        ended=bool(containers and all(s.stopped for s in containers) and not pending and not bad
-                   and close_resolved and settled_before_inspection and self._settled(r) and self._phase(r)==phase)
-        state='terminated' if ended and not r['ambiguous'] else 'running' if (containers and not r['stop'] and not r['ambiguous'] and all(e['started'] for e in r['roles'].values()) and not bad) else 'unknown'
+        # Both containers exist before either is started, so one without an ID means that nothing ever ran.
+        asked=any(e['start'] for e in r['roles'].values())
+        ended=bool(all(code is not None for code in at_rest.values()) and (containers or not asked)
+                   and not (bad and asked) and close_resolved and self._phase(r)==phase)
+        state='terminated' if ended else 'running' if (containers and not r['stop'] and not r['ambiguous'] and all(e['started'] for e in r['roles'].values()) and not bad) else 'unknown'
         # Re-read complete final logs only after both containers proved stopped.
-        if ended:
+        if ended and not unread and self._settled(r):
             try:
                 stdout,stderr,complete,truncated=self.engine.logs(r['roles']['cli']['id'],intent.output_limit_bytes)
                 if type(stdout) is not bytes or type(stderr) is not bytes or type(complete) is not bool or type(truncated) is not bool or len(stdout)+len(stderr)>intent.output_limit_bytes:self._fail()
             except Exception:stdout=stderr=b'';complete=False;truncated=True
+        elif ended:stdout=stderr=b'';complete=False
         timing=r['boot']==self.clock.boot_id and r['started_ns'] is not None
         obs=self.c.Observation(intent.launch_id,intent.digest,self.operator_id,self.clock.boot_id,r['sequence']+1,state,containers,
             r['started_ns'] if timing else None,self.clock.monotonic_ns() if timing and state=='terminated' else None,stdout,stderr,
-            bool(complete and ended and not r.get('closing_tools',{}).get('failed')),truncated)
+            bool(complete and ended and not r['ambiguous'] and not r.get('closing_tools',{}).get('failed')),truncated)
         def observed(row):
             if row['terminal'] is not None:return
             row['sequence']+=1
@@ -347,8 +367,8 @@ class Operator:
                 self._mark_stop(row)
             # Concurrent monitors may advance sequence; use assigned durable value.
             doc=self._encode(obs);doc['sequence']=row['sequence']
-            if (row['ambiguous'] or self._phase(row)!=phase
-                    or (doc['state']=='terminated' and not self._settled(row))
+            if row['ambiguous']:doc['logs_complete']=False
+            if (self._phase(row)!=phase or (row['ambiguous'] and not r['ambiguous'] and doc['state']=='terminated')
                     or (row['stop'] and doc['state']=='running')):
                 doc['state']='unknown';doc['ended_ns']=None;doc['logs_complete']=False
             if closing and (closing.get('failed') or not closing.get('settled')):

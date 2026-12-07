@@ -109,6 +109,14 @@ class Permit:
         need(now < timestamp(intent.deadline), 'deadline_expired')
 
 
+NEVER_STARTED = -1                  # the exit code of a container that was made and never ran
+
+
+def never_started(containers):
+    """Of a terminated observation: nothing ran in it. Takes ContainerState or its retained form."""
+    return all((c['exit_code'] if type(c) is dict else c.exit_code) == NEVER_STARTED for c in containers)
+
+
 @dataclass(frozen=True)
 class ContainerState:
     role: str
@@ -217,7 +225,10 @@ class Session:
         need(type(obs.stdout) is bytes and type(obs.stderr) is bytes and len(obs.stdout)+len(obs.stderr)<=intent.output_limit_bytes,'operator_output_bound')
         need(type(obs.logs_complete) is bool and type(obs.truncated) is bool,'observation_logs_invalid')
         need(len(obs.containers) in (0,2),'container_count_invalid')
-        if obs.state!='unknown':need(len(obs.containers)==2,'container_identity_missing')
+        if obs.state!='unknown':
+            # A launch that failed before both containers existed can end without them: then nothing ran.
+            need(len(obs.containers)==2 or obs.state=='terminated' and obs.started_ns is None and not obs.stdout
+                 and not obs.stderr and not obs.logs_complete,'container_identity_missing')
         roles=set();ids=set()
         for c in obs.containers:
             need(type(c) is ContainerState and c.role in ('cli','tools') and c.role not in roles,'container_role_invalid')
@@ -246,12 +257,12 @@ class Session:
         """Caller obtains fresh authority; no tool-provided children_stopped/usage."""
         from .subscription import terminal
         need(metadata(obs)==self.previous(),'observation_not_recorded')
-        stopped=obs.state=='terminated' and len(obs.containers)==2 and all(c.stopped for c in obs.containers)
+        stopped=obs.state=='terminated' and all(c.stopped for c in obs.containers)
         starts=[n['fields']['container_observation'] for n in self.journal.notes('usage') if 'container_observation' in n['fields']]
         boot_ok=all(n['operator_boot_id']==obs.operator_boot_id for n in starts)
         elapsed=None if not stopped or not boot_ok or obs.started_ns is None or obs.ended_ns is None else (obs.ended_ns-obs.started_ns+999999)//1000000
         # Minutes rounded up to the dispatcher's four decimals (store._amount); 0.0001 minute is 6 ms.
-        amount=None if elapsed is None else ((elapsed+5)//6)/10000
+        amount=0.0 if stopped and never_started(obs.containers) else None if elapsed is None else ((elapsed+5)//6)/10000
         status,answer='interrupted',None
         stop_requested=any('container_stop_reason' in n['fields'] for n in self.journal.notes('usage'))
         if stopped and not stop_requested and authority_valid is True and elapsed is not None and elapsed<=self.intent().cap_ms and obs.logs_complete and not obs.truncated:

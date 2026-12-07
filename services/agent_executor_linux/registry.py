@@ -739,8 +739,8 @@ class FilesystemRegistry(Registry):
         launch=self.root/'launches'/launch_id;physical=_json(launch/'launch.json',deadline)
         need(physical['launch_id']==launch_id and 'build' in physical)
         if reason=='interrupted':
-            need(row['terminal'] is None and row.get('boot')!=self.kernel._boot())
+            need((row['terminal'] is None or row['ambiguous']) and row.get('boot')!=self.kernel._boot())
             need(self.images.proof(launch/'workspace',deadline=deadline) is None)
-        else:need(row['terminal'] is not None and not row['ambiguous'])
+        else:need(row['terminal'] is not None and (reason=='terminal' or not row['ambiguous']))
         bw.discard(launch,self.images,launch_id=launch_id,reason=reason,
                    mounted_expected=physical['build']['mount'],deadline=deadline)

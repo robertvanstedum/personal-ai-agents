@@ -197,10 +197,14 @@ class LinuxEngine:
                  and type(state.get('FinishedAt')) is str and not state['FinishedAt'].startswith('0001-')
                  and bool(state['FinishedAt']) and entry['start'] is True)
         witness=self.evidence.load(container_id,deadline=deadline)
-        empty=self.kernel.empty(witness,container_id,plan,resolved) if stopped else False
+        # Nothing of a launch outlives the boot it ran in, whatever its control group looks like now.
+        empty=stopped and (row['boot']!=self.clock.boot_id or self.kernel.empty(witness,container_id,plan,resolved))
+        never=(state.get('Status')=='created' and state.get('Running') is False and state.get('Pid')==0
+               and type(state.get('StartedAt')) is str and state['StartedAt'].startswith('0001-'))
         self._remaining(deadline)
         return {'id':container_id,'spec':plan,'stopped':bool(stopped),
-                'exit_code':state['ExitCode'] if stopped else None,'descendants_empty':bool(empty)}
+                'exit_code':state['ExitCode'] if stopped else None,'descendants_empty':bool(empty),
+                'ran':bool(stopped),'never_ran':bool(never)}
 
     @bounded
     def start(self,container_id,brief):

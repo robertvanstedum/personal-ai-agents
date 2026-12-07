@@ -8,7 +8,7 @@ import time
 
 from core.mc_delegation_dispatcher.store import DispatcherStore,_row_subject
 from core.mc_delegation_runner import commands
-from core.mc_delegation_runner.container_backend import Backend,LaunchIntent,Permit,OperatorUnavailable,REVIEW_CAPABILITY,REVIEW_PROFILE,timestamp
+from core.mc_delegation_runner.container_backend import Backend,LaunchIntent,Permit,OperatorUnavailable,REVIEW_CAPABILITY,REVIEW_PROFILE,never_started,timestamp
 from services.agent_coordinator.executor_admission import ExecutorAdmissions
 from core.minimoi_actions.agent_directory import AgentDirectory
 from services.agent_executor_operator.profile import Profile
@@ -74,6 +74,7 @@ class LaunchAuthority:
                 need(old==vars(intent),'original_launch_identity_changed');continue
             need(generation not in seen,'ambiguous_prior_generation');seen.add(generation)
             result=record['terminal'];need(type(result) is dict and result.get('state')=='terminated','prior_usage_unknown')
+            if never_started(result['containers']):continue
             need(result.get('operator_boot_id')==record['boot'] and type(result.get('started_ns')) is int
                  and type(result.get('ended_ns')) is int and result['ended_ns']>=result['started_ns'],'prior_usage_unknown')
             if generation not in accounted:

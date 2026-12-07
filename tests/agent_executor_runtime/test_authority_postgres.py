@@ -146,6 +146,15 @@ class RuntimeAuthorityTests(linked.DirectoryExecutorTests):
         self.authority.ownership.insert(old.launch_id,dict(intent=vars(old),terminal=None))
         with self.assertRaises(ValueError):self.authority.check(self.intent,renew=False)
 
+    def test_an_earlier_launch_that_never_ran_used_nothing(self):
+        later=replace(self.intent,generation=2,launch_id=str(uuid4()));row=dict(reservation={'attempts':[]})
+        old=replace(self.intent,launch_id=str(uuid4()))
+        ended=dict(state='terminated',containers=[],operator_boot_id='b',started_ns=None,ended_ns=None)
+        self.authority.ownership.insert(old.launch_id,dict(intent=vars(old),boot='b',terminal=ended))
+        self.assertEqual(self.authority._prior_usage(row,later),0)
+        self.authority.ownership.update(old.launch_id,lambda r:r['terminal'].update(containers=[dict(exit_code=-1),dict(exit_code=137)]))
+        with self.assertRaisesRegex(ValueError,'prior_usage_unknown'):self.authority._prior_usage(row,later)      # one of them ran, time unknown
+
     def test_after_the_switch_a_runner_without_enrollment_cannot_report_on_open_work(self):
         """It could name the executor's own runner id and generation: the old door takes those from the caller."""
         rid,gen=self.intent.request_id,self.intent.generation

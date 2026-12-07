@@ -156,7 +156,9 @@ The enrollment lasts under an hour, so do these together.
 ## Stopping and undoing
 
 Stop the controller first and leave the watchdog and stream custodian running until no
-worker container is left. After a reboot the controller puts the read-only mount of the
+worker container is left. If the controller reports `container_termination_unknown` and it
+does not clear within a minute, a start was asked for and Docker shows no trace of it. Only
+a reboot of the host settles that; the seat takes no work until then. After a reboot the controller puts the read-only mount of the
 checkout back when it starts. Never delete the ownership store: the installer refuses to
 recreate it, because it would forget launches still owed an end. The switch-over cannot be
 undone; everything before it can be left in place, stopped, without effect.

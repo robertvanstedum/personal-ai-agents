@@ -101,7 +101,16 @@ def test_stopped_without_original_cgroup_capture_is_unknown(engine):
     eng,i,p,ids,docs,calls,custody=engine
     docs[ids['cli']]['State'].update(Status='exited',StartedAt='2026-12-04T01:00:00Z',FinishedAt='2026-12-04T01:00:01Z')
     result=eng.inspect(ids['cli'])
-    assert result['stopped'] and not result['descendants_empty']
+    assert result['stopped'] and result['ran'] and not result['descendants_empty']
+    eng.ownership.update(i.launch_id,lambda r:r.update(boot='an earlier boot'))
+    assert eng.inspect(ids['cli'])['descendants_empty'] is True              # no process outlives the boot it ran in
+
+
+def test_made_and_never_ran_is_its_own_answer(engine):
+    eng,i,p,ids,docs,calls,custody=engine
+    result=eng.inspect(ids['cli']);assert (result['stopped'],result['ran'],result['never_ran'])==(False,False,True)
+    eng.start(ids['cli'],'brief');result=eng.inspect(ids['cli']);assert (result['ran'],result['never_ran'])==(False,False)
+    eng.stop(ids['cli']);result=eng.inspect(ids['cli']);assert (result['ran'],result['never_ran'])==(True,False)
 
 
 def test_unknown_start_delivery_is_never_retried(engine,monkeypatch):

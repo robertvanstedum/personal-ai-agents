@@ -158,12 +158,76 @@ def test_output_overflow_and_partial_descendants(rig):
     assert all(x['stopped'] for x in op.engine.all())
 
 
-def test_reboot_and_same_boot_restart_unknown_preserve_original_start(rig):
+def another(op,i):return replace(i,launch_id=str(uuid4()),request_id=str(uuid4()))
+
+
+def permit_for(op,i):return op.c.Permit(i.request_id,1,(op.clock.now()+timedelta(seconds=8)).isoformat(),op.clock.now().isoformat())
+
+
+def test_a_launch_found_by_a_new_controller_is_stopped_ends_and_frees_the_seat(rig):
     op,i,p,_,_=rig;first=op.launch(i,p());op.session=str(uuid4())
-    later=op.reconcile(i);assert later.state=='unknown' and later.started_ns==first.started_ns and later.ended_ns is None
+    later=op.reconcile(i);assert later.state=='terminated' and later.started_ns==first.started_ns and later.ended_ns>first.started_ns
     assert [x.container_id for x in later.containers]==[x.container_id for x in first.containers]
-    op.clock.boot_id=str(uuid4());reboot=op.reconcile(i)
-    assert reboot.state=='unknown' and reboot.started_ns is None and reboot.ended_ns is None
+    assert not later.logs_complete and all(x['starts']==1 for x in op.engine.all())         # ended, never completed
+    following=another(op,i);assert op.launch(following,permit_for(op,following)).state=='running'
+
+
+def test_after_a_reboot_the_launch_ends_without_a_measured_time(rig):
+    op,i,p,watchdog,stop=rig;op.launch(i,p());stop.set();watchdog.join(4)
+    body=op.store.get(i.launch_id);assert body['terminal'] is not None                       # an orderly stop ends it at once
+    def reopen(r):r.update(terminal=None,stop=False)
+    op.store.update(i.launch_id,reopen);op.clock.boot_id=str(uuid4())                        # as if the power had failed
+    reboot=op.reconcile(i);assert reboot.state=='terminated' and reboot.started_ns is None and reboot.ended_ns is None
+    assert not reboot.logs_complete
+
+
+def test_one_failed_look_ends_the_launch_and_not_the_seat(rig,monkeypatch):
+    op,i,p,_,_=rig;op.launch(i,p());real=op.engine.inspect;failing=[True]
+    def busy(cid):
+        if failing:failing.clear();raise OSError('Docker was busy')
+        return real(cid)
+    monkeypatch.setattr(op.engine,'inspect',busy)
+    assert op.reconcile(i).state!='running'
+    ended=op.reconcile(i);assert ended.state=='terminated' and not ended.logs_complete and op.store.active()==[]
+
+
+@pytest.mark.parametrize('fails',['create tools','create cli','start tools'])
+def test_a_launch_that_never_got_going_ends_and_costs_nothing(rig,tmp_path,monkeypatch,fails):
+    op,i,p,_,_=rig;act,role=fails.split()
+    if act=='create':
+        real=op.engine.create
+        def refused(plan):
+            if plan['role']==role:raise OSError('no such image')
+            return real(plan)
+        monkeypatch.setattr(op.engine,'create',refused)
+    else:monkeypatch.setattr(op,'_watchdog_ready',lambda calls=[]:calls.append(1) or (len(calls)>1 and op._fail()))
+    class Journal:
+        path=tmp_path/'journal';rows=[]
+        def notes(self,kind):return [x for x in self.rows if x['kind']==kind]
+        def note(self,kind,at,**fields):self.rows.append(dict(kind=kind,fields=fields))
+    Journal.rows=[];session=op.c.Session(op,op.operator_id,Journal())
+    obs=session.start(i,p());assert obs.state=='terminated' and op.c.never_started(obs.containers)
+    assert len(obs.containers)==(0 if act=='create' else 2) and all(x['starts']==0 for x in op.engine.all())
+    assert session.outcome(obs,authority_valid=True)=={'status':'interrupted','answer':None,
+        'usage':{'amount':0.0,'unit':'minutes','children_stopped':True}}
+    assert op.store.active()==[]
+
+
+@pytest.mark.parametrize('evidence,state',[({},'unknown'),({'ran':False,'never_ran':True},'unknown'),({'ran':True},'terminated')])
+def test_a_start_without_an_answer_ends_only_on_proof_that_it_ran(rig,monkeypatch,evidence,state):
+    """Docker ran it and it exited: the one start is used up. Made and never ran: that start could still arrive."""
+    op,i,p,watchdog,stop=rig;stop_calls=[];real=op.engine.inspect
+    def seen(cid):
+        info=real(cid)
+        if info['spec']['role']=='tools':
+            info.update(evidence)
+            if evidence.get('never_ran'):info.update(stopped=False,exit_code=None)
+        return info
+    op.engine.lose_start=True;monkeypatch.setattr(op.engine,'inspect',seen)
+    op.launch(i,p());stop.set();watchdog.join(4)
+    assert op.reconcile(i).state==state
+    if evidence.get('never_ran'):                                                            # after a reboot it can not
+        op.clock.boot_id=str(uuid4());assert op.reconcile(i).state=='terminated'
 
 
 def test_actual_frozen_session_accepts_same_boot_restart(rig,tmp_path):
@@ -174,7 +238,8 @@ def test_actual_frozen_session_accepts_same_boot_restart(rig,tmp_path):
         def note(self,kind,at,**fields):self.rows.append(dict(kind=kind,fields=fields))
     session=op.c.Session(op,op.operator_id,Journal())
     first=session.start(i,p());op.session=str(uuid4())
-    later=session.reconcile();assert later.state=='unknown' and later.started_ns==first.started_ns
+    later=session.reconcile();assert later.state=='terminated' and later.started_ns==first.started_ns
+    assert session.outcome(later,authority_valid=True)['status']=='interrupted'
 
 
 def test_start_transaction_wait_rechecks_expiry(rig,monkeypatch):
@@ -183,7 +248,7 @@ def test_start_transaction_wait_rechecks_expiry(rig,monkeypatch):
         if change.__name__=='starting':op.clock.offset+=30
         return original(key,change)
     monkeypatch.setattr(op.store,'update',delayed)
-    result=op.launch(i,p());assert result.state=='unknown'
+    result=op.launch(i,p());assert result.state=='terminated' and op.c.never_started(result.containers)
     assert all(x['starts']==0 for x in op.engine.all())
 
 
@@ -301,7 +366,7 @@ def test_durable_intent_precedes_create_and_stop_during_create(rig,monkeypatch):
         try:
             assert entered.wait(2);assert op.terminate(i,'stop').state=='unknown'
         finally:release.set()
-        assert future.result(3).state=='unknown'
+        ended=future.result(3);assert ended.state=='terminated' and ended.containers==()
     assert len(op.engine.all())==1 and op.engine.all()[0]['starts']==0 and op.engine.all()[0]['stopped']
 
 
