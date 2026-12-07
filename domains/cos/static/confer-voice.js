@@ -298,7 +298,7 @@ export function conferSessions(d) {
 
   // One session's block: what the reveal adds to the conversation, and what Open shows in the list.
   function render(view, { listed = false } = {}) {
-    const block = make('div', { class: 'voice-session', 'data-voice-session': view.session_id });
+    const block = make('div', { class: 'voice-session', 'data-voice-session': view.session_id, 'data-voice-started': view.started_at || '' });
     const when = [clock(view.started_at), view.ended_at ? clock(view.ended_at).slice(11) : ''].filter(Boolean).join('–');
     block.append(make('div', { class: 'msg-label' }, `Voice with ${short}${when ? ` · ${when}` : ''}`));
     block.append(make('div', { class: 'voice-line', 'data-voice-done': '' }, doneLine(view)));
@@ -313,6 +313,7 @@ export function conferSessions(d) {
       if (!fresh) return;
       const next = render(fresh, { listed });
       if (typeof block.replaceWith === 'function') block.replaceWith(next); else swap(block, next);
+      if (!listed && placed.has(view.session_id)) placed.get(view.session_id).block = next;
     };
     const s = summary(view, again, listed);
     if (s) block.append(s);
@@ -345,9 +346,11 @@ export function conferSessions(d) {
     if (old) swap(old, entry.block); else d.chat.insertBefore(entry.block, next);
     placed.set(sid, entry);
   }
+  // Where a call belongs: before the first message or call that came after it.
   const after = (startedAt) => {
     const at = Date.parse(startedAt || '');
-    return [...d.chat.querySelectorAll('.msg[data-at]')].find((m) => !m.closest('.voice-session') && Date.parse(m.dataset.at) > at) || null;
+    return [...d.chat.querySelectorAll('.msg[data-at], [data-voice-started]')].find((m) => (m.dataset.voiceStarted
+      ? Date.parse(m.dataset.voiceStarted) > at : !m.closest('.voice-session') && Date.parse(m.dataset.at) > at)) || null;
   };
 
   // The reveal at this page's own End: the session's records, from her store, at the end of the conversation.
