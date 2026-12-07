@@ -389,7 +389,7 @@
       "runbook": "scripts/jobs/canary_emit.py",
       "healthy": "the canary went onto the shelf this week; production finds it Monday (fn-chat-vault)",
       "defined_in": [
-        "infrastructure/launchd/com.vanstedum.minimoi-canary-emit.plist::StartCalendarInterval"
+        "scripts/vault/runtime_install.py::CANARY_AT"
       ]
     },
     {

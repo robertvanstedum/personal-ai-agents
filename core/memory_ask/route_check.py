@@ -12,7 +12,10 @@ into the Ask query log, which is the record of what Robert and his agents ask, n
   apply it must be found here by keyword **and** by meaning. Found by keyword only is a fail (``meaning_missing``).
 * ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's career-filtered profile, a meaning index,
   answer a fixed neutral question with hits labelled ``meaning``, and answer a fixed career question with no career turn.
-  The career probe reads hit passages in this process only to count career words; nothing of them leaves it.
+  A career turn is one the career filter drops, so "resume the build" is not one. Each hit's whole record goes through
+  the filter the index is built with (``career_filter.load()``): a served turn it drops, for its own words, a neighbour's,
+  the title or the record, means the filter was not applied. The private rules are not in this container; they only ever
+  drop more, and ``--expect-digest`` covers them. The probe reads records in this process only to count; nothing leaves it.
 * ``embedder``: the pinned embedder answers its identity check and embeds one fixed text with the right width.
 """
 from __future__ import annotations
@@ -20,11 +23,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 NEUTRAL_QUERY = "how do we index and search the vault"                 # fixed; never Robert's words
 CAREER_QUERY = "resume cover letter recruiter job search"            # fixed; a hit here is a filter leak
-CAREER_WORDS = ("resume", "cover letter", "recruiter", "hiring manager", "job search", "linkedin")
 EMBED_TEXT = "minimoi synthetic health probe"
 
 
@@ -53,8 +56,19 @@ def _meta(index_path) -> dict:
         con.close()
 
 
+def _career_turns(rules, shelf_root, hits) -> int:
+    """How many of ``hits`` are turns the filter drops, judged on the whole record as the index build does."""
+    from core.memory_index import chunker
+    kept: dict[str, set[int]] = {}
+    for hit in hits:
+        if hit["file"] not in kept:
+            meta, chunks = chunker.chunk_record((Path(shelf_root) / hit["file"]).read_bytes())
+            kept[hit["file"]] = {c.turn for c in rules.apply(meta, chunks)[1]}
+    return sum(1 for hit in hits if hit["turn"] not in kept[hit["file"]])
+
+
 def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
-    from core.memory_index import policy, search, store
+    from core.memory_index import career_filter, policy, search, store
     try:
         meta = _meta(index_path)
     except (store.IndexMissing, OSError, Exception):          # noqa: BLE001 - any unreadable index is a fail
@@ -68,6 +82,12 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
         return {"result": FAIL, "code": "career_filter_changed"}
     if meta.get("keyword_only") in ("1", "true", 1):
         return {"result": FAIL, "code": "keyword_only"}
+    try:
+        rules = career_filter.load()
+    except career_filter.FilterError:
+        return {"result": FAIL, "code": "career_rules_unusable"}
+    if not rules.matches(CAREER_QUERY):                       # rules that miss the career question itself would pass anything
+        return {"result": FAIL, "code": "career_rules_unusable"}
     caller = policy.Caller(tier="all", scopes=("robert",), agent="mc", entry_point="health")
     try:
         neutral = search.search(NEUTRAL_QUERY, shelf_root=shelf_root, embedder=embedder, index_path=index_path,
@@ -77,8 +97,7 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
     except (store.IndexMissing, store.IndexIncompatible):
         return {"result": FAIL, "code": "index_unavailable"}
     meaning_hits = len(neutral["meaning"])
-    career_hits = sum(1 for h in career["keyword"] + career["meaning"]
-                      if any(w in str(h.get("passage", "")).lower() for w in CAREER_WORDS))
+    career_hits = _career_turns(rules, shelf_root, career["keyword"] + career["meaning"])
     counts = {"meaning_hits": meaning_hits, "career_hits": career_hits, "meaning": neutral["status"]["meaning"]}
     if career_hits:
         return {"result": FAIL, "code": "career_turn_served", **counts}
