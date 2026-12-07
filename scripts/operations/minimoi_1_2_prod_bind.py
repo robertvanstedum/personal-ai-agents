@@ -138,8 +138,10 @@ WORKER_TABLES = {
     "guild.mc_action_grant_consumptions": "SELECT, INSERT",
     "guild.mc_action_receipts": "SELECT",
     "guild.supervision_decisions": "SELECT",
+    "guild.mc_dispatcher_cutovers": "SELECT",            # read by every store operation once its migration is in
 }
-OPTIONAL_TABLES = frozenset({"guild.supervision_decisions"})     # read on one path only; granted when it exists
+# Granted when they exist. The cutover table's own migration (005) grants it to a role that was there first.
+OPTIONAL_TABLES = frozenset({"guild.supervision_decisions", "guild.mc_dispatcher_cutovers"})
 
 BOARD_DB_ROLE = "cos_board"          # minimoi_portal/guild_ui/board_headless_runner.py
 # What the Board API's own path does: board_headless -> BoardActions.{query,read,create,update,result,undo} on FloorStores.

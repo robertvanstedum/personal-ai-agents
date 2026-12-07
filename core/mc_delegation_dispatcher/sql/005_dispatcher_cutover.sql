@@ -17,3 +17,10 @@ ON guild.mc_dispatcher_cutovers FOR EACH ROW EXECUTE FUNCTION guild.mc_dispatche
 DROP TRIGGER IF EXISTS mc_dispatcher_cutover_no_truncate ON guild.mc_dispatcher_cutovers;
 CREATE TRIGGER mc_dispatcher_cutover_no_truncate BEFORE TRUNCATE
 ON guild.mc_dispatcher_cutovers FOR EACH STATEMENT EXECUTE FUNCTION guild.mc_dispatcher_cutover_immutable();
+
+-- Every dispatcher store reads this marker first, so the partnership worker's own role must be able to.
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='partnership_worker') THEN
+        GRANT SELECT ON guild.mc_dispatcher_cutovers TO partnership_worker;
+    END IF;
+END $$;

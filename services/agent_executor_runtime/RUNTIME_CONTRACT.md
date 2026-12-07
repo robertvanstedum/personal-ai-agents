@@ -65,12 +65,31 @@ observed Linux/runtime qualification.
 ## Commands and supervision
 
 Run the fixed module as Linux root with exactly one of `validate`, `controller`,
-`watchdog`, optionally followed by `reviewer` (see below). `validate` is read-only and reports `qualified:false`: installed state
+`watchdog`, optionally followed by `reviewer` (see below), or `admissions` alone. `validate` is read-only and reports `qualified:false`: installed state
 validation is not a live test. The supplied units are inert templates using the
 retained interpreter path. Installing or enabling them requires the deployment
 review and real qualification. The stream supervisor remains its own existing
 service. Do not change profile/configuration or prune physical records while
 any allocation remains unresolved.
+
+## Admitting approved cards
+
+After the dispatcher cutover, admitting a card checks the live credential of the
+executor that will run it. Those files stay with root on this host, so `admissions`
+does that half of the partnership worker's work here, for both installations:
+
+- It sends only admissions, looks up their lost answers, and stops cards whose task
+  has moved on. Fences, notices and the runner door stay in the container.
+- The permanent cutover marker decides which of the two admits. There is no setting.
+- Before the approval is spent it checks the executor's authority and its time left,
+  the card's class and the task's lineage. If this host or the executor is not ready,
+  or no installation (or more than one) has the task, the card stays pending. A fault
+  of the card itself is refused, where the board shows it. The same checks run again
+  inside the admission, and those are what count.
+- It reads each installation's own files, again when the configuration or a credential
+  changes or a pass fails. An installation whose files cannot be read holds up only its
+  own tasks. Both must use one database file; if that fails, everything waits.
+- Only root tasks: a child task's card is refused (`paid_child_task_refused`).
 
 ## The reviewer seat
 

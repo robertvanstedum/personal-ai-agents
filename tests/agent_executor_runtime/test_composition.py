@@ -34,11 +34,12 @@ def test_watchdog_uses_same_original_store_profile_and_cannot_authorize(tmp_path
 
 def test_watchdog_unit_is_independent_and_templates_are_inert():
     root=Path(factory.__file__).parent/'units'
-    files=[p for p in root.glob('*.service') if 'reviewer' not in p.name];assert len(files)==2
+    files=[p for p in root.glob('*.service') if 'reviewer' not in p.name];assert len(files)==3
     watchdog=next(p.read_text() for p in files if 'watchdog' in p.name)
     controller=next(p.read_text() for p in files if 'controller' in p.name)
     assert 'PartOf=' not in watchdog and 'BindsTo=' not in watchdog
     assert 'agent_executor_runtime watchdog' in watchdog
     assert 'agent_executor_runtime controller' in controller
+    assert 'agent_executor_runtime admissions' in next(p.read_text() for p in files if 'admissions' in p.name)
     assert 'minimoi-executor-watchdog.service' in controller
     assert 'User=root' in watchdog and 'User=root' in controller

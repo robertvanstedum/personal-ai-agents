@@ -33,7 +33,8 @@ def main():
         with (evidence/'postgres.log').open('w') as log:
             result=subprocess.run([sys.executable,'-m','pytest','-vv','-ra','-p','no:cacheprovider',
                 '--junitxml='+str(evidence/'postgres.xml'),'tests/agent_executor_runtime/test_authority_postgres.py',
-                'tests/agent_executor_runtime/test_review_launch_postgres.py','tests/agent_executor_runtime/test_reviewer_install_postgres.py'],
+                'tests/agent_executor_runtime/test_review_launch_postgres.py','tests/agent_executor_runtime/test_reviewer_install_postgres.py',
+                'tests/agent_executor_runtime/test_admissions_postgres.py'],
                 cwd=repo,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=240)
         print((evidence/'postgres.log').read_text()[-16000:]);return result.returncode
     finally:

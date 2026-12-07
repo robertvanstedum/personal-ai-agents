@@ -83,13 +83,13 @@ def installed_directory(profile):
     return AgentDirectory((InstalledRoute(TRANSPORT,profile.profile_id,('task',),(OPERATION,),(('task',OPERATION),)),))
 
 
-def connector(config):
+def connector(config,*,statement_ms=1500,lock_ms=500):
     import psycopg2
     # Read only in the trusted controller and installer; never passed to worker image/env.
     dsn=private_bytes(config.document['database_dsn_file'],limit=16384).decode().strip();need(dsn and '\x00' not in dsn)
     def connect():
         return psycopg2.connect(dsn,connect_timeout=2,application_name='minimoi-enrolled-executor',
-            options='-c statement_timeout=1500 -c lock_timeout=500 -c idle_in_transaction_session_timeout=3000')
+            options=f'-c statement_timeout={statement_ms} -c lock_timeout={lock_ms} -c idle_in_transaction_session_timeout=3000')
     return connect
 
 

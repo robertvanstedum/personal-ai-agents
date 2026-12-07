@@ -11,14 +11,29 @@ reads the board, images, network, relay and policy from that installation's file
    Python must be 3.10 or later, in `/opt/minimoi/executor/venv`. Both code trees,
    `/opt/minimoi/executor` and `/opt/minimoi-host` (the stream custodian), must be
    at a version that knows the `reviewer` argument.
-2. The partnership worker admits approved cards through the enrolled dispatcher
-   store. Today `services/partnership_tasks/worker.py` builds the ordinary store,
-   which is refused once the dispatcher cutover is active. Until that is wired, an
-   approved review card is never handed out.
+2. `minimoi-executor-admissions.service` is installed and running. After the
+   dispatcher cutover it admits approved cards; the partnership worker's container
+   stops doing so by itself. Both must run this version or later before the cutover:
+   an older container would refuse every approved card for good. It needs:
+   - a drainer token of its own in `/etc/minimoi/executor-admissions.token` (root,
+     0400), read once at start. Its binding goes in the first installation's
+     `task_bindings`: seat `outbox-drainer`, origin `platform`, operation
+     `outbox.record`, this principal and environment, and every data scope in use in
+     both `scopes` and `read_scopes`. Cards of a scope it lacks are never seen;
+   - in `task_bindings`, every binding the task service has ever used, kept up to
+     date. The reviewer takes its copy at `enroll`;
+   - the same card classes as the task service: update the executor's code tree
+     before the task service gets a new class or version;
+   - the dispatcher's migration 005, which also lets the database role
+     `partnership_worker` read the cutover marker. A worker with another role name
+     needs that `SELECT` granted by hand, or every card operation of it fails.
 3. Two permanent cutovers: the dispatcher's (`JournalDispatcherScope.activate`) and
    the agent directory's (`AgentDirectory.activate_cutover`). They stop every
    ordinary dispatcher and unlinked session there, so running work must be finished
    first. No command performs them yet. `enroll` refuses until both are active.
+   Settle approved cards and stop the partnership worker's container for the
+   dispatcher's, then start it again. A card caught in between is not lost, but the
+   owner must approve it again.
 4. A way to issue the publisher's own credentials for the published task: author,
    test and `reviewer` role for the seat `claude-reviewer`. `enroll` issues only the
    credential that runs the review.
@@ -74,7 +89,10 @@ The enrollment lasts under an hour, so do these together.
    custodian and the watchdog too). Start, do not enable: after an hour there is
    nothing it may run.
 7. The publisher requests the review (`request_review`). The owner approves the card;
-   an approval is used within about 14 minutes or must be given again.
+   an approval is used within about 14 minutes or must be given again. While the
+   reviewer is not enrolled for that task, or its enrollment ends before the card's
+   step deadline (30 minutes at most counts), the card waits and keeps its approval;
+   the admissions service logs the reason under `held`.
 8. When the card has finished, the publisher records the verdict (`record_review`).
    A refused or failed review has used its card: another needs a new review task.
 

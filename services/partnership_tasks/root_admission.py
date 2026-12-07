@@ -42,6 +42,14 @@ class JournalRootAdmission:
         self.service,self._token=service,token
 
     def run(self, store, operation_id, bundle_digest, task_id, fence, attempt, admit):
+        require(type(attempt) is int,'lineage_attempt_mismatch')
+        return self._run(store,operation_id,bundle_digest,task_id,fence,attempt,admit)
+
+    def check(self, store, operation_id, bundle_digest, task_id, fence):
+        """The same lineage checks on an approved entry nobody has sent yet. Makes no proof and admits nothing."""
+        self._run(store,operation_id,bundle_digest,task_id,fence,None,None)
+
+    def _run(self, store, operation_id, bundle_digest, task_id, fence, attempt, admit):
         svc=self.service
         def guarded():
             binding=svc.bindings.resolve(self._token,svc._clock())
@@ -58,7 +66,9 @@ class JournalRootAdmission:
                     and ob['task_id']==task_id and ob['bundle_digest']==bundle_digest
                     and ob['fence_generation']==fence and ob['environment']==svc.environment
                     and ob['operation_id']==operation_id and not contracts.errors('records','outbox',ob),'lineage_outbox_mismatch')
-            require(ob['state'] in ('attempted','unknown','acknowledged') and type(attempt) is int
+            if attempt is None:require(ob['state']=='pending','lineage_attempt_mismatch')
+            else:
+                require(ob['state'] in ('attempted','unknown','acknowledged')
                     and attempt==sum(a['observation']=='attempted' for a in ob['attempts']), 'lineage_attempt_mismatch')
             scope=ob['data_scope']
             require(scope in binding.scopes and scope in binding.read_scopes,'lineage_scope_mismatch')
@@ -83,7 +93,7 @@ class JournalRootAdmission:
             require(any(r['store']=='harness' and r['id']==operation_id and r['digest']==bundle_digest
                         for r in task['execution_refs']),'lineage_admission_missing')
             approval=ob.get('approval')
-            require(approval is not None and approval['spent_at'] is not None
+            require(approval is not None and (approval['spent_at'] is None)==(attempt is None)
                     and approval['card_digest']==bundle_digest,'lineage_approval_missing')
             event=read('source_event',approval['event_id'])
             require(event['source']['store']==OWNER_ACTION_STORE and event['provenance']['origin']=='owner_session'
@@ -140,6 +150,7 @@ class JournalRootAdmission:
             card=ob['packet'];require(isinstance(card,dict),'card_missing')
             require(ob['bundle_ref']['store']=='harness' and ob['bundle_ref']['id']==card['card_id']
                     and ob['bundle_ref']['digest']==bundle_digest,'lineage_card_mismatch')
+            if attempt is None:return None
             reference=digest({'schema':'root-card-lineage/1','principal':binding.principal,'environment':svc.environment,
                 'scope':scope,'root':task_id,'root_creation':history[0][0]['hash'],'source':source_i['hash'],
                 'request':request_i['hash'],'interpretation':interp_i['hash'],'admission':admission_i['hash'],

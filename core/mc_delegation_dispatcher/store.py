@@ -886,6 +886,12 @@ class DispatcherStore:
         row=cur.fetchone()
         return row["installation"] if row else None
 
+    @_scope_mode("observe")
+    def enrolled_installation(self) -> str | None:
+        """The installation this board's permanent cutover names, or None while ordinary stores may still admit."""
+        with self._tx() as cur:
+            return self._cutover(cur,self.principal,self.environment)
+
     @contextmanager
     def _txn(self,conn):
         from contextlib import nullcontext
@@ -1799,7 +1805,7 @@ class DispatcherStore:
             # valid, so it stays queued and unclaimed until the owner resolves it or Stop ends it, while the runner's
             # other work goes on.
             allowed=self._scope_adapter is not None and str(exc) in {
-                'executor_runner_mismatch','dispatcher_task_fenced',
+                'executor_runner_mismatch','executor_mapping_missing','dispatcher_task_fenced',
                 'dispatcher_task_not_executable','dispatcher_lead_unavailable',
                 'question_ack_missing','question_activation_missing','question_resume_changed',
                 'question_assignment_or_intent_changed'}

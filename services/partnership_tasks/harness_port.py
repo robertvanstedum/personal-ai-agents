@@ -71,6 +71,16 @@ class HarnessDispatcher:
         except self._unreachable:
             raise DestinationUnreachable() from None
 
+    def _admission(self, fn):
+        try:
+            return self._call(fn)
+        except HarnessRefused as exc:
+            # The board was switched to enrolled executors after this pass began. Nothing was admitted and the card is
+            # still good, so it is left to the host's lookup (absent, then pending for a fresh approval), not refused.
+            if exc.code == "dispatcher_enrollment_required":
+                raise DestinationUnreachable() from None
+            raise
+
     def admit(self, operation_id, bundle_digest, *, task_id, fence_generation, attempt):
         scope = getattr(self.store, '_scope_adapter', None)
         if scope is not None:
@@ -112,7 +122,7 @@ class HarnessDispatcher:
             raise HarnessRefused("approval_expired")
         ids = dict(grant_id=str(uuid.uuid5(NS_GRANT, operation_id)),
                    proposal_id=str(uuid.uuid5(NS_PROPOSAL, operation_id)))
-        answer = self._call(lambda: self.store.admit_card_for_task(
+        answer = self._admission(lambda: self.store.admit_card_for_task(
             operation_id, card, task_id=task_id, fence=fence_generation, attempt=attempt,
             grant_id=ids["grant_id"], owner_turn_ids=(approval["event_id"],), proposal_id=ids["proposal_id"],
             approved_operation_id=ids["proposal_id"], approval_expires_at=expires, by=proof.principal if proof is not None else self.owner,
@@ -140,6 +150,14 @@ class HarnessDispatcher:
         answer = self._call(lambda: self.store.set_task_fence(operation_id, task_id=task_id, fence=fence_generation,
                                                               digest=ob["bundle_digest"], attempt=attempt))
         return {"receipt": _receipt(answer["receipt"])}
+
+    def admits_elsewhere(self) -> bool:
+        """True once the board is switched to enrolled executors and this port holds the ordinary store. Admitting a
+        card then needs the executor's own credential, and stopping a stale one the canonical question records, so
+        both belong to services.agent_executor_runtime.admissions on the executor's host. The switch is permanent."""
+        if self.store._scope_adapter is not None:
+            return False
+        return self._call(self.store.enrolled_installation) is not None
 
     def stop_stale_cards(self) -> list:
         """v0.5 S3 and the increment-2 review S1/S2: running work admitted under an older fence stops. Every pass, each

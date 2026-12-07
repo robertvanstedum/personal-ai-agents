@@ -442,6 +442,7 @@ def test_the_grants_cover_every_table_the_workers_code_names():
     named = set()
     for rel in ("core/mc_delegation_dispatcher/store.py", "core/minimoi_actions/grants.py", "services/partnership_tasks/runner_door.py"):
         named |= set(re.findall(r"(?:FROM|INTO|UPDATE|JOIN)\s+(guild\.[a-z_]+)", (REPO / rel).read_text()))
+    named -= {"guild.mc_scoped_controls"}      # read only by an enrolled store, which this role never opens
     assert named <= set(bind.WORKER_TABLES), sorted(named - set(bind.WORKER_TABLES))
 
 

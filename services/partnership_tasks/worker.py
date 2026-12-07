@@ -8,6 +8,10 @@ Each pass:
    - fences, notices, and entries already attempted or unknown always go (lookups settle them).
 2. Runner door: harness results become task-service commands under each child's holder seat.
 
+Once the board is switched to enrolled executors (the dispatcher cutover), admissions and the stale-card stop belong to
+services.agent_executor_runtime.admissions, a root process beside the executor: they need the executor's credential,
+which never enters this container. This worker sees the switch by itself and keeps the rest: fences, notices, the door.
+
 Holds the drainer seat and the runner seats (claude-code, codex) only; the portal holds none of them (ends R-S4).
 One process: a file lock in the store directory. The idle sleep is 5 s, with a jittered backoff on errors. This is a
 worker loop doing its job, not a monitor of anyone's work.
@@ -72,13 +76,23 @@ def one_pass(*, drainer, svc, harness, notices, door, token=None,
              clock=lambda: datetime.now(timezone.utc), lead_wake=None, publication=None) -> dict:
     """``token`` is the drainer token for an in-process service; over HTTP the client already holds it."""
     report = {"drained": [], "door": []}
+    elsewhere = False
+    if hasattr(harness, "admits_elsewhere"):
+        try:
+            elsewhere = harness.admits_elsewhere()
+        except Exception:
+            # Not knowing is no reason to spend an approval: admissions wait for a pass that can tell.
+            _log.exception("partnership worker: cannot read who admits; admissions wait for the next pass")
+            elsewhere = True
     for row in choose(drainer.outbox_pending(), clock()):
+        if elsewhere and row["operation"] == "admit_bundle":
+            continue
         try:
             state = drain_once(svc, token, harness, row["operation_id"], notices, lead_wake=lead_wake, publication=publication)
             report["drained"].append((row["operation_id"], state))
         except Exception:
             _log.exception("partnership worker: drain failed for %s", row["operation_id"])
-    if hasattr(harness, "stop_stale_cards"):
+    if hasattr(harness, "stop_stale_cards") and not elsewhere:
         try:
             report["revoked"] = harness.stop_stale_cards()
         except Exception:

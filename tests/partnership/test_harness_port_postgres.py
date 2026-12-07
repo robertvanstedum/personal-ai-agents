@@ -17,7 +17,7 @@ from core.mc_delegation_dispatcher import cards as card_mod  # noqa: E402
 from core.mc_delegation_dispatcher.store import DispatcherStore  # noqa: E402
 from services.partnership_tasks.harness_port import HarnessDispatcher  # noqa: E402
 from services.partnership_tasks.outbox import drain_once  # noqa: E402
-from tests.partnership.synth import Flow, approve_admission, cmd, service  # noqa: E402
+from tests.partnership.synth import Flow, approve_admission, cmd, ref, service  # noqa: E402
 
 if DSN:
     from test_cards_postgres import AUTH, GRANTS  # noqa: E402
@@ -67,6 +67,39 @@ class HarnessPortEndToEnd(PostgresFixture, unittest.TestCase):
                                   expected=t["revision"]), "tok-mc")
         self.assertEqual(res["outcome"], "accepted", res)
         return d
+
+    def worker_flow(self, n):
+        from types import SimpleNamespace
+        from services.partnership_tasks import worker
+        from services.partnership_tasks.reconstruct import outbox_queue
+        op = "OB-pass-" + n
+        go = lambda: worker.one_pass(drainer=SimpleNamespace(outbox_pending=lambda: outbox_queue(self.svc, D)), svc=self.svc,  # noqa: E731
+                                     harness=self.port, notices=None, door=None, token=D)
+        self.request(card("C-pass-" + n), op=op)
+        self.assertEqual(go()["drained"], [])
+        self.assertEqual(approve_admission(self.svc, op)["outcome"], "accepted")
+        self.assertEqual(go()["drained"], [(op, "acknowledged")])
+        self.flow.transition(self.tid, "canceled", reason="stop", evidence=[ref("records", "stop")])
+        self.assertEqual([s for _, s in go()["revoked"]], ["revoked"])
+
+    def without_marker_table(self):
+        """Disposable database only: other suites leave theirs behind, and each makes its own again."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("DROP TABLE IF EXISTS guild.mc_dispatcher_cutovers")
+
+    def test_the_worker_admits_and_stops_cards_where_the_cutover_table_does_not_exist(self):
+        self.without_marker_table()
+        self.worker_flow("absent")
+
+    def test_the_worker_admits_and_stops_cards_while_only_other_boards_are_switched(self):
+        self.without_marker_table()
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE guild.mc_dispatcher_cutovers (principal_id text, environment text, installation text)")
+            cur.execute("INSERT INTO guild.mc_dispatcher_cutovers VALUES ('someone','dev','x'),('robert','prod','y')")
+        try:
+            self.worker_flow("present")
+        finally:
+            self.without_marker_table()
 
     def cards(self):
         with self.connect() as conn, conn.cursor() as cur:
