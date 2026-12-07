@@ -275,7 +275,9 @@ class Repository:
                         raise Unavailable('planning_receipt_readback_failed')
                 row['state'] = 'saved'
             write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
-            last = max(rows.values(), key=lambda v: v.get('sequence', 0)) if rows else {'state': 'saved'}
+            # A refusal is an answer the caller was given, not a fault: it neither marks the writer failed nor hides an unconfirmed save.
+            last = max((v for v in rows.values() if v['state'] != 'refused'), key=lambda v: v.get('sequence', 0),
+                       default={'state': 'saved'})
             return {'writer': 'ok' if last['state'] == 'saved' else 'failed',
                     'reconciliation': 'ok' if not unresolved else 'failed',
                     'unresolved': unresolved}
