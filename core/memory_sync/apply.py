@@ -66,10 +66,11 @@ made with the pinned embedder (``core/memory_index/embedder.py``) in the vault p
 Progress that survives an attempt (7 Dec 2026). A build that does not finish is discarded whole, so a batch needing more embedding than one
 attempt allows used to start from nothing every time and never finished (6 Dec: 3,209 chunks at about 900 an hour against a 1 h limit, 17
 attempts). Now a meaning build's index step also saves every embedded batch in ``<vault>-work/apply-progress/`` (root-only; a cache tied to the
-embedder and chunker) and stops itself after ``INDEX_BUDGET_S``. The run then raises ``CatchingUp`` when the saved count grew: nothing is
-switched or acked, and the next run embeds only what is left. Without growth it fails as before. The folder goes after the acks. The folder
+embedder and chunker) and stops itself after ``INDEX_BUDGET_S``. The run then raises ``CatchingUp`` when it saved new vectors: nothing is
+switched or acked, and the next run embeds only what is left. Without new vectors it fails as before. The folder goes after the acks. The folder
 and the budget reach the image as a mount and environment variables, so an older portal image ignores them and behaves as before. A catching-up
-run never counts as a success, so the job's ``missed_after_s`` still raises the alert when the Vault falls behind.
+run never counts as a success, so the job still turns red when the Vault falls behind; ``vault_apply.py`` also sends its own "behind" message,
+because the watchdog stays quiet about a missed job whose earlier failure it already reported.
 
 RUNBOOK (described, NOT installed; nothing here has run against real S3 or EC2):
   python3 -I -B /opt/minimoi/vault-tools/<sha>/scripts/vault/vault_apply.py plan --check-remote
@@ -143,24 +144,26 @@ TRANSIENT = frozenset({"download_failed", "list_failed", "insufficient_space", "
 class CatchingUp(BackupError):
     """The index step ran out of time but saved new vectors: nothing switched, nothing acked, the next run carries on."""
 
-    def __init__(self, embedded: int, saved: int):
+    def __init__(self, embedded: int, saved: int, transient: str | None = None):
         super().__init__("catching_up")
-        self.embedded, self.saved = embedded, saved
+        self.embedded, self.saved, self.transient = embedded, saved, transient      # transient: why a later batch was not read this run
 
 
-def saved_count(folder: Path) -> int:
-    """How many vectors the progress file holds (0 when absent or unreadable). Opened for writing: a removed container may leave a journal."""
+def saved_state(folder: Path) -> tuple[str | None, int]:
+    """(identity, how many vectors) of the progress file; (None, 0) when absent or unreadable. Opened for writing: a removed container may
+    leave a journal."""
     path = folder / PROGRESS_NAME
     if not path.is_file() or path.is_symlink():
-        return 0
+        return None, 0
     try:
         con = sqlite3.connect(path, timeout=10)
         try:
-            return int(con.execute("SELECT COUNT(*) FROM vectors").fetchone()[0])
+            row = con.execute("SELECT value FROM identity").fetchone()
+            return row[0] if row else None, int(con.execute("SELECT COUNT(*) FROM vectors").fetchone()[0])
         finally:
             con.close()
     except sqlite3.Error:
-        return 0
+        return None, 0
 
 
 def _utc(t: datetime) -> str:
@@ -399,6 +402,8 @@ class DockerRunner:
     def index(self, build: Path, only: list | None, *, meaning: bool = False, update_all: bool = False, progress: Path | None = None) -> dict:
         if meaning and not self.meaning:
             raise BackupError("bad_arguments")
+        if meaning and progress is not None:
+            self.clear_leftovers()              # a killed run's container must never write the progress file beside this one (caller holds the lock)
         only_file = build.parent / "only.json"
         only_file.write_text(json.dumps(sorted(only or [])))
         try:
@@ -979,7 +984,7 @@ def _run_locked(d, lay, state, scratch, current, *, runner, identity_spec, age_b
     if to_apply or seed_due or promote:
         if build_meaning:
             progress.mkdir(mode=0o700, exist_ok=True)
-        saved_before = saved_count(progress)
+        identity_before, saved_before = saved_state(progress)
         while True:
             try:
                 built = _build_and_switch(lay, scratch, base, mark, to_apply=to_apply, base_versions=base_versions,
@@ -990,9 +995,10 @@ def _run_locked(d, lay, state, scratch, current, *, runner, identity_spec, age_b
                                           progress=progress if build_meaning else None)
                 break
             except BackupError as exc:
-                saved = saved_count(progress)
-                if build_meaning and exc.code in UNFINISHED and saved > saved_before:
-                    raise CatchingUp(saved - saved_before, saved) from None
+                identity_now, saved = saved_state(progress)
+                new = saved - (saved_before if identity_now == identity_before else 0)       # another embedder or chunker started the file afresh
+                if build_meaning and exc.code in UNFINISHED and new > 0:
+                    raise CatchingUp(new, saved, transient) from None
                 raise
             except _Rejected as r:
                 for rid, code in r.codes.items():

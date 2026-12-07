@@ -78,6 +78,7 @@ SEED_JOB_ID = "vault-meaning-seed"
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED = 0, 1, 2
 # Nothing to do right now (a snapshot refresh or another apply holds the lock): warn, never a FAILED alert.
 QUIET_REFUSALS = {"apply_busy"}
+BEHIND_AFTER_S, BEHIND_REPEAT_S, BEHIND_MARK = 3 * 3600, 24 * 3600, "behind-alerted"
 REFUSALS = {"root_required", "apply_busy", "nothing_installed", "vault_root_unsafe", "current_not_a_link", "current_link_unexpected",
             "sync_state_unsafe", "bad_arguments", "index_runner_required", "host_sqlite_too_old", "meaning_embedder_required",
             "index_identity_mismatch", "seed_unsafe", "donor_not_pinned", "donor_incomplete"}
@@ -144,13 +145,35 @@ def cmd_plan(a) -> int:
     return EXIT_OK
 
 
-def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None, success=None) -> None:
+def _behind(s, job, running, now) -> str:
+    """Catching up, and no completed run for ``BEHIND_AFTER_S``: tell the owner, once a day until it is done. The mark lives in the progress
+    folder, so it goes when the Vault has caught up; an undelivered message is tried again next run. Returns the status file's alert word."""
+    last = status.parse_time(running.get("last_success_at"))
+    if last is None or (now - last).total_seconds() < BEHIND_AFTER_S:
+        return "not_needed"
+    root = Path(s["vault_root"])
+    mark = root.parent / f"{root.name}-work" / apply.PROGRESS_DIR / BEHIND_MARK
+    try:
+        told = status.parse_time(mark.read_text().strip())
+    except (OSError, ValueError):
+        told = None
+    if told is not None and (now - told).total_seconds() < BEHIND_REPEAT_S:
+        return "not_needed"
+    try:
+        sent = alert.send(f"minimoi job {job.id} on {job.host}: the Vault is {int((now - last).total_seconds() // 3600)} h behind and still catching up")
+        if sent == alert.SENT:
+            mark.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        return sent if sent in status.ALERT_VALUES else alert.NOT_SENT
+    except Exception:                                                       # noqa: BLE001
+        return alert.NOT_SENT
+
+
+def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None, success=None, alert_result="not_needed") -> None:
     finished = datetime.now(timezone.utc)
     try:
         next_due = schedule.next_fire(job.schedule, finished)
     except Exception:                                                       # noqa: BLE001
         next_due = None
-    alert_result = "not_needed"
     if state == "failed":
         try:
             alert_result = alert.send(f"minimoi job {job.id} FAILED on {job.host}, run {run_id}: "
@@ -195,7 +218,7 @@ def cmd_run(a) -> int:
             running = status.start_run(s["jobs_root"], job, run_id, started)
         except Exception:                                                       # noqa: BLE001
             return refuse("status_file_not_writable")
-        results, state, code, summary, success = {}, "failed", EXIT_FAIL, "apply failed", None
+        results, state, code, summary, success, told = {}, "failed", EXIT_FAIL, "apply failed", None, "not_needed"
         try:
             out = apply.run_apply(dest=s["dest"], vault_root=s["vault_root"], identity_spec=s["identity"], index_runner=runner,
                                   age_bin=s["age_bin"], expect_age=s["expect_age"], owner_uid=os.geteuid() if a._allow_non_root else 0,
@@ -214,9 +237,11 @@ def cmd_run(a) -> int:
             else:                                                               # a transient stop: processed batches completed, the rest retries
                 summary = f"failed: {out['code']} after {out['batches']} batches"
         except apply.CatchingUp as exc:
-            # Out of time with progress saved: not a failure, and not a success either. ``last_success_at`` stays, so the watchdog's
-            # ``missed`` alert goes out once the Vault is more than the job's ``missed_after_s`` behind.
-            results = {"apply": exc.code, "embedded_chunks": str(exc.embedded), "saved_chunks": str(exc.saved)}
+            # Out of time with progress saved: not a failure, and not a success either: ``last_success_at`` stays, so the job turns red
+            # (``missed``) while the Vault is behind.
+            results = {"apply": exc.code, "embedded_chunks": str(exc.embedded), "saved_chunks": str(exc.saved),
+                       **({"later_batch": exc.transient[:40]} if exc.transient else {})}
+            told = _behind(s, job, running, datetime.now(timezone.utc))
             state, code, success = "warn", EXIT_OK, False
             summary = f"catching up: {exc.embedded} chunks embedded this run, {exc.saved} saved; the next run continues"
         except backup.BackupError as exc:
@@ -228,7 +253,7 @@ def cmd_run(a) -> int:
         except Exception as exc:                                                # noqa: BLE001
             results["apply"] = f"exception_{type(exc).__name__.lower()}"[:40]
             summary = "failed: unexpected error"
-        _finish(s, job, running, state, code, summary, results, run_id, success=success)
+        _finish(s, job, running, state, code, summary, results, run_id, success=success, alert_result=told)
         print(summary)
         return code
     finally:

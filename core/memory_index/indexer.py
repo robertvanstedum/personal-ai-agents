@@ -384,7 +384,9 @@ def _sync(con, shelf_root: Path, embedder: Embedder | None, ident: Identity | No
     try:
         for rid, rel, path in entries:
             batch_window.remaining()
-            if stop_at is not None and time.monotonic() >= stop_at:
+            # With ``saved``, only a run that embedded something stops early: stopping work that needs no embedding would save nothing, and
+            # the next attempt would stop at the same place.
+            if stop_at is not None and time.monotonic() >= stop_at and (saved is None or run.counts["embedded_chunks"]):
                 con.commit()
                 return run.result(BUDGET_SPENT, started)
             run.record(rid, rel, path)

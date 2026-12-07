@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from core.jobs import judge
 from core.memory_backup import backup as B
 from core.memory_index import chunker, indexer, store
-from core.memory_index.embedder import PIN_DIGEST_FULL
+from core.memory_index.embedder import PIN_DIGEST_FULL, SERVER_BATCH, request_timeout
 from core.memory_sync import apply as A
 from tests.memory_index.test_indexer_resume import big_record, vectors_by_text
 from tests.vault.test_vault_apply import ack, apply, cli, current, load, send, statuses, w  # noqa: F401
@@ -63,7 +64,7 @@ def catching_up(w, emb):
 
 def test_attempts_that_run_out_of_time_add_up_until_the_batch_is_applied(m):
     first, second, last = Stops(3), Stops(3), Pinned()
-    assert (catching_up(m, first).embedded, A.saved_count(progress(m))) == (12, 12)
+    assert (catching_up(m, first).embedded, A.saved_state(progress(m))[1]) == (12, 12)
     got = catching_up(m, second)
     assert (got.embedded, got.saved) == (12, 24)
     out = apply(m, index_runner=A.HostRunner(last))
@@ -88,7 +89,20 @@ def test_the_step_stops_itself_inside_its_budget(m, monkeypatch):
     monkeypatch.setattr(indexer.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(A, "INDEX_BUDGET_S", 250)
     assert catching_up(m, Slow()).saved == 12
-    assert A.INDEX_BUDGET_S < A.INDEX_TIMEOUT_S
+    monkeypatch.undo()
+    assert A.INDEX_BUDGET_S + 2 * request_timeout(SERVER_BATCH) < A.INDEX_TIMEOUT_S                      # room to finish the batch in flight
+
+
+def test_work_that_needs_no_embedding_is_not_stopped_by_the_budget(m, monkeypatch):
+    """Stopping it would save nothing, so every attempt would stop at the same place."""
+    clock = [0.0]
+    monkeypatch.setattr(indexer.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + 1000) or clock[0])
+    emb = Pinned()
+    index = m.tmp / "again.sqlite"
+    index.write_bytes(serving_index(m).read_bytes())
+    out = indexer.rebuild(m.vault / "current" / "shelf", emb, index_path=index, min_free_bytes=None, reuse_vectors=True, budget_s=250,
+                          saved_path=m.tmp / "v.sqlite")
+    assert out["code"] == "ok" and emb.seen == []
 
 
 def test_no_progress_is_still_a_failure(m):
@@ -99,7 +113,7 @@ def test_no_progress_is_still_a_failure(m):
         assert e.value.code == code and not isinstance(e.value, A.CatchingUp)
     with pytest.raises(B.BackupError) as e:                                     # another failure keeps its own code even when vectors were saved
         apply(m, index_runner=A.HostRunner(Stops(1, "index_runner_failed")))
-    assert e.value.code == "index_runner_failed" and A.saved_count(progress(m)) == 12
+    assert e.value.code == "index_runner_failed" and A.saved_state(progress(m))[1] == 12
 
 
 def test_a_crash_after_the_switch_leaves_nothing_behind_for_good(m):
@@ -120,9 +134,60 @@ def test_a_rebuild_resumes_too(m, monkeypatch):
     monkeypatch.setattr(chunker, "CHUNKER_VERSION", chunker.CHUNKER_VERSION + 1)
     first, last = Stops(3), Pinned()
     catching_up(m, first)
-    saved = A.saved_count(progress(m))
+    saved = A.saved_state(progress(m))[1]
     out = apply(m, index_runner=A.HostRunner(last))
     assert out["index_seed"] and saved and not set(first.seen) & set(last.seen)
+
+
+def test_a_rebuild_stops_inside_its_budget(m, monkeypatch):
+    clock = [0.0]
+
+    class Slow(Pinned):
+        batch = 4
+
+        def _embed(self, texts):
+            clock[0] += 100
+            return super()._embed(texts)
+    monkeypatch.setattr(chunker, "CHUNKER_VERSION", chunker.CHUNKER_VERSION + 1)
+    monkeypatch.setattr(indexer.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(A, "INDEX_BUDGET_S", 250)
+    assert catching_up(m, Slow()).saved
+
+
+def test_a_seed_promotion_resumes_too(w):  # noqa: F811
+    assert seed_slice(w, Pinned())["complete"]
+    w.big = big_record(w.mac)
+    w.bid = send(w, [w.big])
+    first, last = Stops(3), Pinned()
+    with pytest.raises(A.CatchingUp):
+        apply(w, index_runner=A.HostRunner(first))
+    assert apply(w, index_runner=A.HostRunner(last))["seed_promoted"] and not set(first.seen) & set(last.seen)
+    assert not progress(w).exists()
+
+
+def test_a_new_embedder_or_chunker_mid_way_starts_afresh_and_still_counts_as_progress(m):
+    catching_up(m, Stops(4))
+    con = sqlite3.connect(progress(m) / A.PROGRESS_NAME)
+    con.execute("UPDATE identity SET value='an older image'")
+    con.commit()
+    con.close()
+    got = catching_up(m, Stops(1))
+    assert (got.embedded, got.saved) == (4, 4)
+
+
+def test_a_later_batch_that_cannot_be_read_is_named_and_a_transient_stop_keeps_the_progress(m, monkeypatch):
+    real = A.BT.fetch_ciphertext
+    later = send(m, [m.ids["a"]])
+
+    def fetch(d, bid, *a):
+        if bid in blocked:
+            raise B.BackupError("download_failed")
+        return real(d, bid, *a)
+    monkeypatch.setattr(A.BT, "fetch_ciphertext", fetch)
+    blocked = {later}
+    assert catching_up(m, Stops(2)).transient == "download_failed"
+    blocked = {later, m.bid}
+    assert apply(m, index_runner=A.HostRunner(Pinned()))["code"] == "download_failed" and A.saved_state(progress(m))[1] == 8
 
 
 def test_a_symlink_in_place_of_the_folder_is_refused(m):
@@ -139,7 +204,7 @@ def test_saved_vectors_are_never_used_across_embedders_and_damage_only_costs_tim
     s.put({"a": good, "short": b"xx"})
     assert s.get(["a", "short", "b"]) == {"a": good}                            # a vector of the wrong size is not a vector
     s.close()
-    assert oct(path.stat().st_mode & 0o777) == "0o600" and A.saved_count(tmp_path) == 0
+    assert oct(path.stat().st_mode & 0o777) == "0o600" and A.saved_state(tmp_path) == (None, 0)
     same = store.SavedVectors(path, "one"); assert same.get(["a"]); same.close()
     other = store.SavedVectors(path, "two"); assert other.get(["a"]) == {}; other.put({"b": good}); other.close()
     path.write_bytes(b"not a database" * 100)
@@ -168,6 +233,27 @@ def test_the_docker_step_names_the_folder_without_a_flag_an_older_image_would_re
     assert str(keep) not in " ".join(r.argv(build, tmp_path / "o", False, name="n", progress=keep))         # never for a keyword step
 
 
+def test_a_real_run_through_docker_passes_the_folder_clears_orphans_and_reports_progress(m):
+    """The production path: ``run_apply`` -> ``DockerRunner.index`` -> the image. The fake image saves a batch, then runs out of budget."""
+    orphan = A.INDEX_CONTAINER_PREFIX + "0123456789ab"
+
+    class Image(FakeDocker):
+        def __call__(self, argv, **kw):
+            if argv[1] != "run":
+                return super().__call__(argv, **kw)
+            assert orphan not in self.containers and kw["timeout"] == A.INDEX_TIMEOUT_S
+            assert f"{progress(m)}:/progress" in argv and f"{A.PROGRESS_ENV}=/progress/{A.PROGRESS_NAME}" in argv
+            assert f"{A.BUDGET_ENV}={A.INDEX_BUDGET_S}" in argv
+            s = store.SavedVectors(progress(m) / A.PROGRESS_NAME, IDENTITY)
+            s.put({f"h{i}": b"\0" * (4 * store.DIMS) for i in range(3)})
+            s.close()
+            return subprocess.CompletedProcess(argv, 1, stdout='{"protocol": 1, "code": "budget_spent"}\n', stderr="")
+    docker = Image(containers={orphan, "minimoi-portal"})
+    with pytest.raises(A.CatchingUp) as e:
+        apply(m, index_runner=docker_runner(docker))
+    assert e.value.saved == 3 and docker.containers == {"minimoi-portal"}
+
+
 def test_the_index_step_takes_the_folder_and_budget_from_the_environment(tmp_path, monkeypatch, capsys):
     va, seen = load("vault_apply"), {}
     (tmp_path / "only.json").write_text("[]")
@@ -178,6 +264,7 @@ def test_the_index_step_takes_the_folder_and_budget_from_the_environment(tmp_pat
     monkeypatch.setenv(A.PROGRESS_ENV, "/progress/vectors.sqlite")
     monkeypatch.setenv(A.BUDGET_ENV, "2700")
     assert va.main(base + url) == 0 and str(seen["saved_path"]) == "/progress/vectors.sqlite" and seen["budget_s"] == 2700
+    assert va.main(base + url + ["--budget-s", "60"]) == 0 and seen["budget_s"] == 60                      # an explicit budget wins
     assert va.main(base) == 0 and seen["saved_path"] is None and seen["budget_s"] is None                  # a keyword step ignores both
 
 
@@ -189,18 +276,29 @@ def test_catching_up_is_not_a_failure_but_the_vault_falling_behind_still_alerts(
     run = lambda emb: (monkeypatch.setattr(va.apply, "make_index_runner", lambda *a, **k: A.HostRunner(emb)),  # noqa: E731
                        va.main(cli(m, jobs) + ["--index-runner", "host", "run", "--execute"]))[1]
     status = lambda: json.loads((jobs / "vault-apply.json").read_text())                                    # noqa: E731
-    waiting = m.destdir / "sync" / "batches"
-    waiting.rename(m.tmp / "aside")
+    def last_success(ago):
+        doc = status()
+        then = (datetime.now(timezone.utc) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
+        (jobs / "vault-apply.json").write_text(json.dumps({**doc, "last_success_at": then}))
+        return then
+    aside = m.destdir / "sync" / "batches"
+    aside.rename(m.tmp / "aside")
     assert run(Pinned()) == 0                                                                              # a good run first
-    good = status()["last_success_at"]
-    (m.tmp / "aside").rename(waiting)
+    (m.tmp / "aside").rename(aside)
+    good = last_success(timedelta(hours=1))
     assert run(Stops(2)) == 0
     doc = status()
     assert doc["state"] == "warn" and doc["last_success_at"] == good and doc["results"]["saved_chunks"] == "8" and sent == []
     job, now = va.job_definition(), datetime.now(timezone.utc)
-    assert judge.judge(job, doc, now).state != "red"
-    behind = judge.judge(job, doc, now + timedelta(seconds=job.missed_after_s + 60))
-    assert (behind.state, behind.code, behind.key) == ("red", "missed", good)                              # one key: one alert, not one per run
-    assert run(Stops(0)) == 1 and status()["state"] == "failed" and len(sent) == 1                          # no progress: the job's own alert
-    assert run(Pinned()) == 0 and status()["state"] == "ok"
+    behind = judge.judge(job, doc, now + timedelta(seconds=job.missed_after_s))
+    assert (behind.state, behind.code, behind.key) == ("red", "missed", good)
+    # Hours behind: the job says so itself, once, whatever the watchdog already reported; an undelivered message is tried again.
+    last_success(timedelta(hours=5))
+    monkeypatch.setattr(va.alert, "send", lambda text: "not_sent")
+    assert run(Stops(1)) == 0 and status()["alert"] == "not_sent"
+    monkeypatch.setattr(va.alert, "send", lambda text: sent.append(text) or "sent")
+    assert run(Stops(1)) == 0 and status()["alert"] == "sent" and len(sent) == 1 and "5 h behind" in sent[0]
+    assert run(Stops(1)) == 0 and len(sent) == 1
+    assert run(Stops(0)) == 1 and status()["state"] == "failed" and len(sent) == 2                          # no progress: a failure, as before
+    assert run(Pinned()) == 0 and status()["state"] == "ok" and not progress(m).exists()
     assert os.path.exists(m.destdir / "sync" / "acks" / f"{m.bid}.json")
