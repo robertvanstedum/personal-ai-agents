@@ -213,8 +213,28 @@ def test_both_notes_run_on_the_owners_clock_not_the_containers(cos):
     jobs = {c.kwargs["id"]: c for c in scheduler.add_job.call_args_list}
     for loop, minute in (("loop_j", 50), ("loop_k", 51)):
         assert jobs[loop].args[1] == "cron"
-        assert {k: jobs[loop].kwargs[k] for k in ("hour", "minute", "timezone")} == {
-            "hour": 7, "minute": minute, "timezone": "America/Chicago"}
+        assert {k: str(jobs[loop].kwargs[k]) for k in ("hour", "minute", "timezone")} == {
+            "hour": "7", "minute": str(minute), "timezone": "America/Chicago"}
+
+
+def test_a_time_zone_that_cannot_be_loaded_never_stops_the_other_loops(cos, monkeypatch):
+    import zoneinfo
+    monkeypatch.setenv("COS_AGENT_TIMEZONE", "Nowhere/Town")
+    assert str(cos._owner_zone()) == "America/Chicago"
+    real = zoneinfo.ZoneInfo
+
+    def missing(name):
+        raise zoneinfo.ZoneInfoNotFoundError(name)
+
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", missing)
+    scheduler = cos.BackgroundScheduler.return_value
+    scheduler.reset_mock()
+    cos._start_cos()
+    started = {c.kwargs["id"] for c in scheduler.add_job.call_args_list}
+    assert {"loop_f", "loop_r"} <= started and not {"loop_j", "loop_k"} & started
+    scheduler.start.assert_called_once()
+    assert "no time zone" in cos._loop_state["loop_k"]["error"]
+    monkeypatch.setattr(zoneinfo, "ZoneInfo", real)
 
 
 def _configured(monkeypatch, mirror, tmp_path, **env):

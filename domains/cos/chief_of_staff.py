@@ -1179,8 +1179,17 @@ def _send_cost_checkpoint_alert(message: str) -> None:
     _tg_send(token, chat_id, message)
 
 
-def _owner_timezone() -> str:
-    return os.environ.get("COS_AGENT_TIMEZONE", "").strip() or "America/Chicago"
+def _owner_zone():
+    """The owner's time zone, or None. A wrong name or a missing zone file never stops the other loops from starting."""
+    from zoneinfo import ZoneInfo
+
+    for name in (os.environ.get("COS_AGENT_TIMEZONE", "").strip(), "America/Chicago"):
+        try:
+            if name:
+                return ZoneInfo(name)
+        except Exception as e:
+            log.error("Time zone %s could not be loaded: %s", name, type(e).__name__)
+    return None
 
 
 def _run_plan_daily_note(partner: str = "cos") -> dict:
@@ -1197,12 +1206,10 @@ def _run_plan_daily_note(partner: str = "cos") -> dict:
     state = os.environ.get("MINIMOI_PLAN_WATCH_STATE", "").strip()
     if not root or not state:
         return {"off": True}
-    from zoneinfo import ZoneInfo
-
     from core import owner_telegram
     from core.partner_notes import daily_note
 
-    today = datetime.now(ZoneInfo(_owner_timezone())).date()
+    today = datetime.now(_owner_zone()).date()
     result = daily_note.run(partner, root, state, today=today, send=owner_telegram.from_environ(partner=partner).send)
     result.pop("text", None)        # the note itself stays out of the loop log
     if not result["sent"]:
@@ -2517,14 +2524,19 @@ def _start_cos():
     )
     # Loops J and K — the owner's daily plan note (done, blank, needs you) from each partner, on the owner's clock: the
     # container runs on UTC, where 07:50 is the middle of the owner's night. Off until the mirror and state folder are set.
-    scheduler.add_job(
-        lambda: _run_loop("loop_j", _run_plan_daily_note),
-        "cron", hour=7, minute=50, timezone=_owner_timezone(), id="loop_j", misfire_grace_time=600
-    )
-    scheduler.add_job(
-        lambda: _run_loop("loop_k", lambda: _run_plan_daily_note("mc")),
-        "cron", hour=7, minute=51, timezone=_owner_timezone(), id="loop_k", misfire_grace_time=600
-    )
+    zone = _owner_zone()
+    if zone is None:
+        for loop_id in ("loop_j", "loop_k"):
+            _loop_state[loop_id]["error"] = "not scheduled: no time zone could be loaded"
+    else:
+        scheduler.add_job(
+            lambda: _run_loop("loop_j", _run_plan_daily_note),
+            "cron", hour=7, minute=50, timezone=zone, id="loop_j", misfire_grace_time=600
+        )
+        scheduler.add_job(
+            lambda: _run_loop("loop_k", lambda: _run_plan_daily_note("mc")),
+            "cron", hour=7, minute=51, timezone=zone, id="loop_k", misfire_grace_time=600
+        )
     # Loop R — explicit reminder due check every minute. One run at a time;
     # the reminder file's sending mark keeps any overlap from sending twice.
     scheduler.add_job(
