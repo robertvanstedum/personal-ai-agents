@@ -15,7 +15,7 @@ MODES:
 - ollama: Legacy alias for mechanical scoring
 - xai: Single-stage Grok 4.3 scoring (production default)
 - haiku: Single-stage Claude Haiku 5.5 scoring
-- sonnet: Haiku 5.5 pre-filter → Sonnet 4.5 ranking
+- sonnet: Haiku 5.5 pre-filter → Sonnet 5.5 ranking
 
 COST NOTES:
 - ollama has no per-token API charge; host compute is not included
@@ -32,7 +32,7 @@ USAGE:
     --model=grok-4.3     Explicit alias for the production xAI model
     --model=haiku        Use Anthropic Claude Haiku 5.5
     --model=configured   The daily cron's choice: CURATOR_RANKING_MODEL, grok-4.3 unless set to haiku
-    --model=sonnet       Use Anthropic Claude Sonnet 4.5
+    --model=sonnet       Use Anthropic Claude Sonnet 5.5
     
     --dry-run            Preview without saving (output to curator_preview.html)
                          Buttons disabled, no archive/history updates
@@ -87,6 +87,7 @@ from curator_config import ACTIVE_DOMAIN
 from curator_utils import get_telegram_token, send_telegram_alert
 from core.get_secret import get_secret
 from domains.curator import briefing_render as _briefing_render
+from domains.curator.research import claude_sonnet as _sonnet_api
 from domains.curator import scoring_rules as _scoring_rules
 from domains.curator import scoring_prompts as _scoring_prompts
 from domains.curator import scoring_responses as _scoring_responses
@@ -638,9 +639,10 @@ def score_entries_sonnet_ranking(entries: List[Dict], fallback_on_error: bool = 
     
     try:
         response = client.messages.create(
-            model="claude-sonnet-4-5",
+            model=_sonnet_api.SONNET_MODEL,
             max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}]
+            messages=[{"role": "user", "content": prompt}],
+            **_sonnet_api.request_options(),
         )
         
         output = _response_text(response).strip()
@@ -658,7 +660,7 @@ def score_entries_sonnet_ranking(entries: List[Dict], fallback_on_error: bool = 
         # Report costs
         input_tokens = response.usage.input_tokens
         output_tokens = response.usage.output_tokens
-        cost = (input_tokens / 1_000_000 * 3.00) + (output_tokens / 1_000_000 * 15.00)
+        cost = _sonnet_api.sonnet_cost(input_tokens, output_tokens)
         
         print(f"   ✅ Stage 2 complete: {len([e for e in entries if e.get('method') == 'sonnet-ranking'])} articles ranked")
         print(f"   💰 Stage 2 cost: ${cost:.4f} ({input_tokens:,} in + {output_tokens:,} out)")

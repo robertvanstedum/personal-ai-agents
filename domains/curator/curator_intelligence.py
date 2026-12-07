@@ -40,6 +40,7 @@ for import_root in (REPO_ROOT, CURATOR_DIR):
         sys.path.insert(0, import_root_str)
 
 from curator_utils import send_telegram_alert, extract_domain
+from domains.curator.research.claude_sonnet import SONNET_MODEL, reply_text, request_options
 
 # ── Paths & constants ─────────────────────────────────────────────────────────
 
@@ -52,7 +53,6 @@ OUTPUT_DIR     = DATA_DIR
 RESPONSES_PATH = DATA_DIR / "intelligence_responses.json"
 
 HAIKU_MODEL    = "claude-haiku-4-5"
-SONNET_MODEL   = "claude-sonnet-4-5"   # confirmed from curator_rss_v2.py line 801
 MAX_CANDIDATES = 5      # max probationary domains evaluated per day
 MAX_TITLES     = 60     # interest profile cap (keeps prompt size predictable)
 MAX_BASELINE   = 200    # baseline history cap
@@ -98,8 +98,9 @@ def _sonnet(prompt: str, max_tokens: int = 800) -> str:
         model=SONNET_MODEL,
         max_tokens=max_tokens,
         messages=[{"role": "user", "content": prompt}],
+        **request_options(),
     )
-    return response.content[0].text.strip()
+    return reply_text(response)
 
 
 # ── Data loaders ──────────────────────────────────────────────────────────────
@@ -562,7 +563,7 @@ Be specific and intellectually honest. Do not suggest topics already well-covere
 in their history. Format using HTML bold tags for Telegram."""
 
     try:
-        response = _sonnet(prompt, max_tokens=600)
+        response = _sonnet(prompt, max_tokens=900)
         print(f"   Sonnet response: {len(response)} chars")
     except Exception as e:
         print(f"   ⚠️  Sonnet call failed: {e}")
