@@ -52,7 +52,10 @@ Cron (root, with the meaning embedder; the seed offset from apply, only in the b
   7-59/15 0-5 * * * ... vault_apply.py --index-runner docker-container:minimoi-portal --meaning-embedder http://vault-embedder:11434 \
                        --embed-network minimoi-vault-embed seed --execute     (cron runs in the host's zone: write it for Chicago time)
 
-Exit codes: 0 ok/noop, 1 failed, 2 refused (fixed reason on stderr). Job id: vault-apply. Runbook and cron entry: core/memory_sync/apply.py.
+A batch that needs more embedding than one run allows finishes over several: each run stops itself in time, saves its vectors, reports
+"catching up" (warn, exit 0, not a success) and the next one continues (core/memory_sync/apply.py, "Progress that survives an attempt").
+
+Exit codes: 0 ok/noop/catching up, 1 failed, 2 refused (fixed reason on stderr). Job id: vault-apply. Runbook and cron entry: core/memory_sync/apply.py.
 """
 from __future__ import annotations
 
@@ -75,6 +78,7 @@ SEED_JOB_ID = "vault-meaning-seed"
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED = 0, 1, 2
 # Nothing to do right now (a snapshot refresh or another apply holds the lock): warn, never a FAILED alert.
 QUIET_REFUSALS = {"apply_busy"}
+BEHIND_AFTER_S, BEHIND_REPEAT_S, BEHIND_MARK = 3 * 3600, 24 * 3600, "behind-alerted"
 REFUSALS = {"root_required", "apply_busy", "nothing_installed", "vault_root_unsafe", "current_not_a_link", "current_link_unexpected",
             "sync_state_unsafe", "bad_arguments", "index_runner_required", "host_sqlite_too_old", "meaning_embedder_required",
             "index_identity_mismatch", "seed_unsafe", "donor_not_pinned", "donor_incomplete"}
@@ -141,13 +145,38 @@ def cmd_plan(a) -> int:
     return EXIT_OK
 
 
-def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None) -> None:
+def _behind(s, job, running, now) -> str:
+    """Catching up, and no completed run for ``BEHIND_AFTER_S``: tell the owner, once a day until it is done. The mark lives in the progress
+    folder, so it goes when the Vault has caught up; an undelivered message is tried again next run. Returns the status file's alert word."""
+    last = status.parse_time(running.get("last_success_at"))
+    if last is None or (now - last).total_seconds() < BEHIND_AFTER_S:
+        return "not_needed"
+    root = Path(s["vault_root"])
+    mark = root.parent / f"{root.name}-work" / apply.PROGRESS_DIR / BEHIND_MARK
+    try:
+        told = status.parse_time(mark.read_text().strip())
+    except (OSError, ValueError):
+        told = None
+    if told is not None and 0 <= (now - told).total_seconds() < BEHIND_REPEAT_S:     # a mark from a wrong clock's future is no mark
+        return "not_needed"
+    try:
+        sent = alert.send(f"minimoi job {job.id} on {job.host}: the Vault is {int((now - last).total_seconds() // 3600)} h behind and still catching up")
+    except Exception:                                                       # noqa: BLE001
+        return alert.NOT_SENT
+    if sent == alert.SENT:
+        try:
+            mark.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        except OSError:
+            pass                                                            # told again next run: repeated beats silent
+    return sent if sent in status.ALERT_VALUES else alert.NOT_SENT
+
+
+def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None, success=None, alert_result="not_needed") -> None:
     finished = datetime.now(timezone.utc)
     try:
         next_due = schedule.next_fire(job.schedule, finished)
     except Exception:                                                       # noqa: BLE001
         next_due = None
-    alert_result = "not_needed"
     if state == "failed":
         try:
             alert_result = alert.send(f"minimoi job {job.id} FAILED on {job.host}, run {run_id}: "
@@ -157,7 +186,7 @@ def _finish(s, job, running, state, code, summary, results, run_id, alert_code=N
         if alert_result not in status.ALERT_VALUES:
             alert_result = alert.NOT_SENT
     status.finish_run(s["jobs_root"], job, running, state=state, now=finished, exit_code=code, summary=summary[: status.SUMMARY_MAX],
-                      results=results, next_due_by=next_due, alert=alert_result)
+                      results=results, next_due_by=next_due, alert=alert_result, success=success)
 
 
 def cmd_run(a) -> int:
@@ -192,7 +221,7 @@ def cmd_run(a) -> int:
             running = status.start_run(s["jobs_root"], job, run_id, started)
         except Exception:                                                       # noqa: BLE001
             return refuse("status_file_not_writable")
-        results, state, code, summary = {}, "failed", EXIT_FAIL, "apply failed"
+        results, state, code, summary, success, told = {}, "failed", EXIT_FAIL, "apply failed", None, "not_needed"
         try:
             out = apply.run_apply(dest=s["dest"], vault_root=s["vault_root"], identity_spec=s["identity"], index_runner=runner,
                                   age_bin=s["age_bin"], expect_age=s["expect_age"], owner_uid=os.geteuid() if a._allow_non_root else 0,
@@ -210,6 +239,14 @@ def cmd_run(a) -> int:
                            f"{', meaning seed promoted' if out.get('seed_promoted') else ''}, release {out['release']}")
             else:                                                               # a transient stop: processed batches completed, the rest retries
                 summary = f"failed: {out['code']} after {out['batches']} batches"
+        except apply.CatchingUp as exc:
+            # Out of time with progress saved: not a failure, and not a success either: ``last_success_at`` stays, so the job turns red
+            # (``missed``) while the Vault is behind.
+            results = {"apply": exc.code, "embedded_chunks": str(exc.embedded), "saved_chunks": str(exc.saved),
+                       **({"later_batch": exc.transient[:40]} if exc.transient else {})}
+            told = _behind(s, job, running, datetime.now(timezone.utc))
+            state, code, success = "warn", EXIT_OK, False
+            summary = f"catching up: {exc.embedded} chunks embedded this run, {exc.saved} saved; the next run continues"
         except backup.BackupError as exc:
             results["apply"] = exc.code[:40]
             summary = f"{'refused' if exc.code in REFUSALS else 'failed'}: {exc.code}"
@@ -219,7 +256,7 @@ def cmd_run(a) -> int:
         except Exception as exc:                                                # noqa: BLE001
             results["apply"] = f"exception_{type(exc).__name__.lower()}"[:40]
             summary = "failed: unexpected error"
-        _finish(s, job, running, state, code, summary, results, run_id)
+        _finish(s, job, running, state, code, summary, results, run_id, success=success, alert_result=told)
         print(summary)
         return code
     finally:
@@ -352,8 +389,11 @@ def cmd_index_step(a) -> int:
             raise ValueError("update_all_needs_embedder")
         if a.donor and not a.update_all:
             raise ValueError("donor_needs_update_all")
-        out = apply.index_step(shelf, index, only, embedder=embedder, update_all=a.update_all, budget_s=a.budget_s,
-                               donor_path=Path(a.donor) if a.donor else None)
+        # Apply's meaning builds name the progress file and the budget in the environment (an older image ignores them); the seed has neither.
+        saved = os.environ.get(apply.PROGRESS_ENV) if embedder is not None else None
+        budget_s = float(os.environ[apply.BUDGET_ENV]) if saved and a.budget_s is None and os.environ.get(apply.BUDGET_ENV) else a.budget_s
+        out = apply.index_step(shelf, index, only, embedder=embedder, update_all=a.update_all, budget_s=budget_s,
+                               donor_path=Path(a.donor) if a.donor else None, saved_path=Path(saved) if saved else None)
     except Exception as exc:                                                # noqa: BLE001
         out = {"protocol": apply.INDEX_PROTOCOL, "code": f"exception_{type(exc).__name__.lower()}"[:40]}
     print(json.dumps(out, sort_keys=True))

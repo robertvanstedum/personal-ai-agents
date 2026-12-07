@@ -9,6 +9,9 @@ A big record's new text is embedded batch by batch and each batch is saved (``st
 stopped inside it (``budget_s``, the batch window, the embedder) loses at most the batch in flight, and the next run carries on
 from the saved batches (#660: production's seed records of up to ~1,200 chunks). ``budget_s`` is checked between batches too.
 
+``saved_path`` (vault-apply): each batch is also saved to a file outside the index (``store.SavedVectors``) and taken from there, so an
+attempt whose whole index is discarded still moves the next one forward.
+
 ``rebuild`` is the recovery story: wipe nothing in place; build a complete new file next to the old one from the
 shelf alone (no vector is carried over), then swap it in atomically. A failed rebuild leaves the old index as it was.
 ``rebuild(reuse_vectors=True)`` (``moi rebuild --reuse-vectors``) is for a schema change, not for recovery: everything
@@ -52,7 +55,7 @@ except ImportError:                         # building an index needs it; readin
 
 from core.jobs import batch_window
 from core.memory_index import career_filter, chunker, policy, store
-from core.memory_index.embedder import DIMS, Embedder, EmbedderUnavailable, Identity, PinMismatch, cosine
+from core.memory_index.embedder import DIMS, DOC_PREFIX, Embedder, EmbedderUnavailable, Identity, PinMismatch, cosine
 from core.memory_shelf import fsio
 from core.memory_shelf.shelf import Shelf, read_front_matter
 
@@ -170,7 +173,9 @@ KEYWORD_ONLY_EMBEDDER = ("none", "0")      # (name, version) on chunk rows writt
 
 class _Run:
     def __init__(self, con, shelf_root: Path, embedder: Embedder | None, ident: Identity | None, now: Callable[[], datetime],
-                 keyword_only: bool = False, donor=None, career=None, donor_check: bool = False, stop_at: float | None = None):
+                 keyword_only: bool = False, donor=None, career=None, donor_check: bool = False, stop_at: float | None = None,
+                 saved: "store.SavedVectors | None" = None):
+        self.saved = saved              # vectors kept outside this index by an attempt that did not finish (``saved_path``)
         self.con, self.root, self.embedder, self.ident, self.now = con, shelf_root, embedder, ident, now
         self.stop_at = stop_at          # time.monotonic() past which no further embedding batch starts (``budget_s``)
         self.donor_check = donor_check  # spot-check lent vectors against this embedder (a donor made on another machine)
@@ -280,6 +285,10 @@ class _Run:
                 self.counts["donor_vectors"] += len(lent)
                 if self.donor_check:
                     self._spot_check(chunks, lent)
+            if self.saved is not None:
+                found = self.saved.get(kept - reuse.keys())
+                self.counts["resumed_vectors"] += len(found)
+                reuse.update(found)
             todo = [c for c in chunks if c.text_hash not in reuse]
             vectors = self._embed_saving(rid, todo)
             self.counts["reused_vectors"] += len(chunks) - len(todo)
@@ -322,6 +331,8 @@ class _Run:
             got = {c.text_hash: sqlite_vec.serialize_float32(v) for c, v in zip(part, fresh)}
             store.save_pending(self.con, rid, got)
             self.con.commit()
+            if self.saved is not None:
+                self.saved.put(got)
             vectors.update(got)
             self.counts["embedded_chunks"] += len(part)
         return vectors
@@ -360,10 +371,10 @@ class _Run:
 
 def _sync(con, shelf_root: Path, embedder: Embedder | None, ident: Identity | None, now, only: Iterable[str] | None,
           limit: int | None, keyword_only: bool = False, donor=None, career=None, budget_s: float | None = None,
-          donor_check: bool = False) -> dict:
+          donor_check: bool = False, saved=None) -> dict:
     started = time.monotonic()
     stop_at = None if budget_s is None else started + max(0.0, float(budget_s))
-    run = _Run(con, shelf_root, embedder, ident, now, keyword_only, donor, career, donor_check, stop_at)
+    run = _Run(con, shelf_root, embedder, ident, now, keyword_only, donor, career, donor_check, stop_at, saved)
     entries = shelf_entries(shelf_root)
     if only is not None:
         wanted = set(only)
@@ -373,7 +384,9 @@ def _sync(con, shelf_root: Path, embedder: Embedder | None, ident: Identity | No
     try:
         for rid, rel, path in entries:
             batch_window.remaining()
-            if stop_at is not None and time.monotonic() >= stop_at:
+            # With ``saved``, only a run that embedded something stops early: stopping work that needs no embedding would save nothing, and
+            # the next attempt would stop at the same place.
+            if stop_at is not None and time.monotonic() >= stop_at and (saved is None or run.counts["embedded_chunks"]):
                 con.commit()
                 return run.result(BUDGET_SPENT, started)
             run.record(rid, rel, path)
@@ -406,6 +419,14 @@ def _sync(con, shelf_root: Path, embedder: Embedder | None, ident: Identity | No
     return run.result(OK, started)
 
 
+def _saved(path: str | Path | None, ident: Identity | None):
+    """The saved vectors at ``path``, usable only by exactly this embedder, chunker and embedded text form; ``None`` without a path."""
+    if path is None or ident is None:
+        return None
+    return store.SavedVectors(path, "|".join((ident.digest, str(ident.dims), str(chunker.CHUNKER_VERSION),
+                                              str(chunker.EMBED_MAX_CHARS), DOC_PREFIX)))
+
+
 def _pin(embedder: Embedder) -> tuple[Identity | None, str | None]:
     try:
         return embedder.check_pin(), None
@@ -423,7 +444,8 @@ def _keyword_meta(con, now, career=None) -> None:
 def update(shelf_root: str | Path, embedder: Embedder | None, *, index_path: str | Path | None = None,
            min_free_bytes: int | None = fsio.DEFAULT_MIN_FREE_BYTES, now: Callable[[], datetime] | None = None,
            only: Iterable[str] | None = None, limit: int | None = None, keyword_only: bool = False, career=None,
-           budget_s: float | None = None, donor_path: str | Path | None = None, donor_check: bool = False) -> dict:
+           budget_s: float | None = None, donor_path: str | Path | None = None, donor_check: bool = False,
+           saved_path: str | Path | None = None) -> dict:
     """Bring the index up to date with the shelf (creating it if missing). Returns counts and a result code.
     ``keyword_only``: no embedder (``None``), no vectors; the index must be (or is created) keyword-only.
     ``career``: a ``career_filter.CareerFilter``; the index must be (or is created) filtered with exactly it.
@@ -431,7 +453,8 @@ def update(shelf_root: str | Path, embedder: Embedder | None, *, index_path: str
     ``donor_path``: another vector index, opened read-only, that lends the vectors of chunk text it already embedded for the same
     record, only when made with this embedder and chunker (MC's index borrows the full index's: #660).
     ``donor_check``: the donor was made on another machine (the Mac's index, the one-time production copy): a sample of the lent
-    vectors is embedded again here and must agree, else ``donor_mismatch`` (the caller discards what this run built)."""
+    vectors is embedded again here and must agree, else ``donor_mismatch`` (the caller discards what this run built).
+    ``saved_path``: keep each embedded batch there too and reuse what it holds (a caller that discards an unfinished index)."""
     shelf_root = Path(shelf_root)
     index_path = Path(index_path) if index_path else default_index_path(shelf_root)
     now = now or (lambda: datetime.now(timezone.utc))
@@ -465,10 +488,13 @@ def update(shelf_root: str | Path, embedder: Embedder | None, *, index_path: str
                 donor = _donor(Path(donor_path), ident) if donor_path is not None and not keyword_only else None
                 if donor_check and donor_path is not None and donor is None:
                     return {"code": DONOR_UNUSABLE}         # asked to copy: another embedder, chunker or an unreadable file is refused
+                saved = _saved(saved_path, ident)
                 try:
                     return _sync(con, shelf_root, embedder, ident, now, only, limit, keyword_only, donor, career, budget_s,
-                                 donor_check and donor is not None)
+                                 donor_check and donor is not None, saved)
                 finally:
+                    if saved is not None:
+                        saved.close()
                     if donor is not None:
                         donor.close()
             finally:
@@ -498,9 +524,11 @@ def _donor(index_path: Path, ident: Identity):
 
 def rebuild(shelf_root: str | Path, embedder: Embedder | None, *, index_path: str | Path | None = None,
             min_free_bytes: int | None = fsio.DEFAULT_MIN_FREE_BYTES, now: Callable[[], datetime] | None = None,
-            keyword_only: bool = False, reuse_vectors: bool = False, career=None) -> dict:
+            keyword_only: bool = False, reuse_vectors: bool = False, career=None, budget_s: float | None = None,
+            saved_path: str | Path | None = None) -> dict:
     """Build a complete new index from the shelf alone and swap it in. The old file stays until the swap. With
-    ``reuse_vectors`` (a vector index only) the old index lends the vectors of unchanged chunk text (see the module note)."""
+    ``reuse_vectors`` (a vector index only) the old index lends the vectors of unchanged chunk text (see the module note).
+    ``budget_s`` and ``saved_path`` as in ``update``: a rebuild stopped by its budget swaps nothing, and the next resumes from the file."""
     shelf_root = Path(shelf_root)
     index_path = Path(index_path) if index_path else default_index_path(shelf_root)
     now = now or (lambda: datetime.now(timezone.utc))
@@ -519,6 +547,7 @@ def rebuild(shelf_root: str | Path, embedder: Embedder | None, *, index_path: st
             tmp.unlink(missing_ok=True)
             con = store.connect(tmp, create=True, keyword_only=keyword_only)
             donor = None
+            saved = _saved(saved_path, ident)
             try:
                 if keyword_only:
                     _keyword_meta(con, now, career)
@@ -527,7 +556,7 @@ def rebuild(shelf_root: str | Path, embedder: Embedder | None, *, index_path: st
                     store.set_meta(con, embedder=ident.name, embedder_digest=ident.digest, dims=ident.dims,
                                    policy_version=policy.POLICY_VERSION, chunker_version=chunker.CHUNKER_VERSION,
                                    built_at=_utc(now()), **career_meta(career))
-                result = _sync(con, shelf_root, embedder, ident, now, None, None, keyword_only, donor, career)
+                result = _sync(con, shelf_root, embedder, ident, now, None, None, keyword_only, donor, career, budget_s, saved=saved)
                 if reuse_vectors and not keyword_only:
                     result["vectors_from_old_index"] = donor is not None
             except BaseException:
@@ -537,6 +566,8 @@ def rebuild(shelf_root: str | Path, embedder: Embedder | None, *, index_path: st
             finally:
                 if donor is not None:
                     donor.close()
+                if saved is not None:
+                    saved.close()
             con.close()
             if result["code"] != OK:
                 tmp.unlink(missing_ok=True)                  # the old index stays as it was

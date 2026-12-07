@@ -63,6 +63,15 @@ made with the pinned embedder (``core/memory_index/embedder.py``) in the vault p
   * the index step joins the embed network (``--network <name>``, still read-only, no capabilities) only for a meaning step; keyword steps
     stay ``--network none``.
 
+Progress that survives an attempt (7 Dec 2026). A build that does not finish is discarded whole, so a batch needing more embedding than one
+attempt allows used to start from nothing every time and never finished (6 Dec: 3,209 chunks at about 900 an hour against a 1 h limit, 17
+attempts). Now a meaning build's index step also saves every embedded batch in ``<vault>-work/apply-progress/`` (root-only; a cache tied to the
+embedder and chunker) and stops itself after ``INDEX_BUDGET_S``. The run then raises ``CatchingUp`` when it saved new vectors: nothing is
+switched or acked, and the next run embeds only what is left. Without new vectors it fails as before. The folder goes after the acks. The folder
+and the budget reach the image as a mount and environment variables, so an older portal image ignores them and behaves as before. A catching-up
+run never counts as a success, so the job still turns red when the Vault falls behind; ``vault_apply.py`` also sends its own "behind" message,
+because the watchdog stays quiet about a missed job whose earlier failure it already reported.
+
 RUNBOOK (described, NOT installed; nothing here has run against real S3 or EC2):
   python3 -I -B /opt/minimoi/vault-tools/<sha>/scripts/vault/vault_apply.py plan --check-remote
   AWS_DEFAULT_REGION=us-east-1 python3 -I -B /opt/minimoi/vault-tools/<sha>/scripts/vault/vault_apply.py --index-runner docker:<portal image id> run --execute
@@ -110,6 +119,11 @@ SEED_TIMEOUT_GRACE_S = 300                      # the seed step's docker timeout
 # under the vault lock, which every index step holds: anything left with these names is an orphan).
 SEED_CONTAINER, INDEX_CONTAINER_PREFIX = "minimoi-vault-seed", "minimoi-vault-index-"
 CONTAINER_REMOVE_TIMEOUT_S = 60
+# Progress that survives an attempt (see the module note). The budget plus one embedding request (160 s) stays well inside the hard limit.
+INDEX_TIMEOUT_S, INDEX_BUDGET_S = 3600, 2700
+PROGRESS_DIR, PROGRESS_NAME = "apply-progress", "vectors.sqlite"
+PROGRESS_ENV, BUDGET_ENV = "MOI_VAULT_SAVED_VECTORS", "MOI_VAULT_INDEX_BUDGET_S"
+UNFINISHED = frozenset({"index_failed:budget_spent", "index_runner_timeout"})     # out of time: progress decides whether it is a failure
 WINDOW_TZ, WINDOW_END_HOUR = ZoneInfo("America/Chicago"), 6        # the standing batch window: midnight to 06:00 Chicago
 EMBED_NETWORK = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
 EMBEDDER_URL = re.compile(r"^http://[a-z0-9][a-z0-9.-]{0,62}:[0-9]{2,5}$")       # an internal container name or loopback, no path
@@ -125,6 +139,31 @@ INTEGRITY = frozenset({"complete_unreadable", "manifest_mismatch", "manifest_unr
 # The network, the disk or the key is not available right now: stop, ack nothing for this batch, retry it next run.
 TRANSIENT = frozenset({"download_failed", "list_failed", "insufficient_space", "identity_unavailable", "identity_malformed",
                        "identity_source_unknown", "key_write_failed", "key_cleanup_failed", "batch_deadline", "outside_window"})
+
+
+class CatchingUp(BackupError):
+    """The index step ran out of time but saved new vectors: nothing switched, nothing acked, the next run carries on."""
+
+    def __init__(self, embedded: int, saved: int, transient: str | None = None):
+        super().__init__("catching_up")
+        self.embedded, self.saved, self.transient = embedded, saved, transient      # transient: why a later batch was not read this run
+
+
+def saved_state(folder: Path) -> tuple[str | None, int]:
+    """(identity, how many vectors) of the progress file; (None, 0) when absent or unreadable. Opened for writing: a removed container may
+    leave a journal."""
+    path = folder / PROGRESS_NAME
+    if not path.is_file() or path.is_symlink():
+        return None, 0
+    try:
+        con = sqlite3.connect(path, timeout=10)
+        try:
+            row = con.execute("SELECT value FROM identity").fetchone()
+            return row[0] if row else None, int(con.execute("SELECT COUNT(*) FROM vectors").fetchone()[0])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None, 0
 
 
 def _utc(t: datetime) -> str:
@@ -202,11 +241,12 @@ def window_deadline(now: datetime) -> float:
 
 # ── the index runner: where the index is written and probed ──
 def index_step(shelf: Path, index: Path, only: list | None, *, embedder=None, update_all: bool = False,
-               budget_s: float | None = None, donor_path: Path | None = None) -> dict:
+               budget_s: float | None = None, donor_path: Path | None = None, saved_path: Path | None = None) -> dict:
     """Update (``only`` = record ids) or rebuild (``only`` = None) the index file ``index`` from ``shelf`` (the shelf is only read: the docker
     runner mounts it read-only). Keyword-only without ``embedder``; with one (#660), a meaning index: ``only`` updates and embeds new chunk
     text, ``update_all`` brings the whole index up to date with the shelf (the seed's slice, within ``budget_s``; a promotion), and a rebuild
     reuses the old file's vectors. ``donor_path`` (the seed only): the Mac's index lends vectors, spot-checked against this embedder.
+    ``budget_s`` and ``saved_path`` (apply's meaning builds): stop in time, and keep the embedded batches for the next attempt.
     Runs in-process for ``host`` and as ``vault_apply.py index-step`` inside the image for ``docker:``. Counts
     and a fixed code only."""
     from core.memory_index import indexer
@@ -218,11 +258,13 @@ def index_step(shelf: Path, index: Path, only: list | None, *, embedder=None, up
             out = indexer.update(shelf, None, index_path=index, keyword_only=True, only=list(only), min_free_bytes=None)
     elif update_all:
         out = indexer.update(shelf, embedder, index_path=index, min_free_bytes=None, budget_s=budget_s, donor_path=donor_path,
-                             donor_check=donor_path is not None)
+                             donor_check=donor_path is not None, saved_path=saved_path)
     elif only is None:
-        out = indexer.rebuild(shelf, embedder, index_path=index, min_free_bytes=None, reuse_vectors=True)
+        out = indexer.rebuild(shelf, embedder, index_path=index, min_free_bytes=None, reuse_vectors=True, budget_s=budget_s,
+                              saved_path=saved_path)
     else:
-        out = indexer.update(shelf, embedder, index_path=index, only=list(only), min_free_bytes=None)
+        out = indexer.update(shelf, embedder, index_path=index, only=list(only), min_free_bytes=None, budget_s=budget_s,
+                             saved_path=saved_path)
     code = str(out.get("code"))
     counts = {k: v for k, v in out.items() if isinstance(v, int) and not isinstance(v, bool) and V.CODE.match(k)}
     return {"protocol": INDEX_PROTOCOL, "code": code if V.CODE.match(code) else "unknown", **counts}
@@ -239,9 +281,10 @@ class HostRunner:
     def meaning(self) -> bool:
         return self.embedder is not None
 
-    def index(self, build: Path, only: list | None, *, meaning: bool = False, update_all: bool = False) -> dict:
+    def index(self, build: Path, only: list | None, *, meaning: bool = False, update_all: bool = False, progress: Path | None = None) -> dict:
+        keep = {"budget_s": INDEX_BUDGET_S, "saved_path": progress / PROGRESS_NAME} if meaning and progress else {}
         return _checked(index_step(build / "shelf", build / "index" / P.INDEX_NAME, only, embedder=self.embedder if meaning else None,
-                                   update_all=update_all))
+                                   update_all=update_all, **keep))
 
     def seed(self, shelf: Path, seed_index: Path, budget_s: float, deadline: float | None, donor: bool = False) -> dict:
         old = os.environ.get("MOI_BATCH_DEADLINE_EPOCH")
@@ -284,10 +327,13 @@ class DockerRunner:
                 "--security-opt", "no-new-privileges", "--user", "0:0", *envs]
 
     def argv(self, build: Path, only_file: Path, rebuild: bool, *, meaning: bool = False, update_all: bool = False,
-             name: str | None = None) -> list:
-        """Keyword steps: ``--network none``, exactly as before #660. Meaning steps: the embed network only (internal: no route out)."""
+             name: str | None = None, progress: Path | None = None) -> list:
+        """Keyword steps: ``--network none``, exactly as before #660. Meaning steps: the embed network only (internal: no route out), and
+        the ``progress`` folder, named by environment variables that an older image ignores."""
+        keep = meaning and progress is not None
+        env = {PROGRESS_ENV: f"/progress/{PROGRESS_NAME}", BUDGET_ENV: str(INDEX_BUDGET_S)} if keep else {}
         tail = ["--rebuild"] if rebuild and not update_all else ["--update-all"] if update_all else ["--only-file", "/only.json"]
-        return [*self._base(self.network if meaning else "none", {}, name or self.step_name()), "-v", f"{build / 'shelf'}:/shelf:ro", "-v", f"{build / 'index'}:/index",
+        return [*self._base(self.network if meaning else "none", env, name or self.step_name()), *(["-v", f"{progress}:/progress"] if keep else []), "-v", f"{build / 'shelf'}:/shelf:ro", "-v", f"{build / 'index'}:/index",
                 "-v", f"{only_file}:/only.json:ro", "--entrypoint", "python3", self.image, "-I", "-B", "/app/scripts/vault/vault_apply.py",
                 "index-step", "--shelf", "/shelf", "--index", f"/index/{P.INDEX_NAME}", *tail,
                 *(["--embedder-url", self.embedder_url] if meaning else [])]
@@ -353,13 +399,16 @@ class DockerRunner:
             raise BackupError("index_runner_failed")
         return out
 
-    def index(self, build: Path, only: list | None, *, meaning: bool = False, update_all: bool = False) -> dict:
+    def index(self, build: Path, only: list | None, *, meaning: bool = False, update_all: bool = False, progress: Path | None = None) -> dict:
         if meaning and not self.meaning:
             raise BackupError("bad_arguments")
+        if meaning and progress is not None:
+            self.clear_leftovers()              # a killed run's container must never write the progress file beside this one (caller holds the lock)
         only_file = build.parent / "only.json"
         only_file.write_text(json.dumps(sorted(only or [])))
         try:
-            out = self._one_line(self.argv(build, only_file, only is None, meaning=meaning, update_all=update_all), 3600)
+            out = self._one_line(self.argv(build, only_file, only is None, meaning=meaning, update_all=update_all, progress=progress),
+                                 INDEX_TIMEOUT_S)
         finally:
             only_file.unlink(missing_ok=True)
         return _checked(out)
@@ -929,15 +978,28 @@ def _run_locked(d, lay, state, scratch, current, *, runner, identity_spec, age_b
     #    never blocks the rest or any later batch. A failure no version explains (the index runner, the disk) fails the run: no ack.
     serving, built = current, None
     build_rejects: dict = {}                    # record id -> (code, digest of the version the build refused)
+    progress = lay.work / PROGRESS_DIR
+    if progress.is_symlink() or (progress.exists() and not progress.is_dir()):
+        raise BackupError("progress_unsafe")
     if to_apply or seed_due or promote:
+        if build_meaning:
+            progress.mkdir(mode=0o700, exist_ok=True)
+        identity_before, saved_before = saved_state(progress)
         while True:
             try:
                 built = _build_and_switch(lay, scratch, base, mark, to_apply=to_apply, base_versions=base_versions,
                                           base_problems=base_problems, seed=seed_due,
                                           batches=[p["batch_id"] for p in processed if p["result"] == "applied"], runner=runner,
                                           cache=cache, owner_uid=owner_uid, reader_uid=reader_uid, reader_gid=reader_gid, usage=usage,
-                                          clock=clock, hook=hook, meaning=build_meaning, index_from=promote)
+                                          clock=clock, hook=hook, meaning=build_meaning, index_from=promote,
+                                          progress=progress if build_meaning else None)
                 break
+            except BackupError as exc:
+                identity_now, saved = saved_state(progress)
+                new = saved - (saved_before if identity_now == identity_before else 0)       # another embedder or chunker started the file afresh
+                if build_meaning and exc.code in UNFINISHED and new > 0:
+                    raise CatchingUp(new, saved, transient) from None
+                raise
             except _Rejected as r:
                 for rid, code in r.codes.items():
                     build_rejects[rid] = (code, to_apply.pop(rid)[0]["digest"])
@@ -1001,6 +1063,9 @@ def _run_locked(d, lay, state, scratch, current, *, runner, identity_spec, age_b
             raise BackupError("cleanup_failed")
         seed_removed = True
     hook("after_seed_cleanup", seed_removed)
+    # The saved vectors served their purpose: what they were for is switched, durable and acked (or no batch waits). Kept after a transient stop.
+    if transient is None and progress.exists() and not B.remove_tree(progress):
+        raise BackupError("cleanup_failed")
     return {"code": transient or ("ok" if (processed or built) else "noop"), "batches": len(processed),
             "index_kind": "meaning" if (built["meaning"] if built else kind == "meaning") else (kind or "none"),
             "seed_promoted": bool(promote is not None and built), "seed_removed": seed_removed,
@@ -1011,9 +1076,9 @@ def _run_locked(d, lay, state, scratch, current, *, runner, identity_spec, age_b
 
 
 def _build_and_switch(lay, scratch, base, mark, *, to_apply, base_versions, base_problems, seed, batches, runner, cache, owner_uid,
-                      reader_uid, reader_gid, usage, clock, hook, meaning: bool = False, index_from: Path | None = None) -> dict:
+                      reader_uid, reader_gid, usage, clock, hook, meaning: bool = False, index_from: Path | None = None, progress: Path | None = None) -> dict:
     """``meaning``: build a keyword-and-meaning index (#660). ``index_from``: the complete meaning seed to promote (copied, then brought up
-    to date with this build's whole shelf)."""
+    to date with this build's whole shelf). ``progress``: where a meaning build's embedded batches outlive this attempt."""
     uid, gid = owner_uid, reader_gid
     base_index = base / "index" / P.INDEX_NAME
     source_index = index_from or base_index
@@ -1040,7 +1105,7 @@ def _build_and_switch(lay, scratch, base, mark, *, to_apply, base_versions, base
         hook("placed", rid)
     source_doc = _rewrite_source_index(shelf, to_apply, uid, gid)
     rebuilt = seed
-    kw = {"meaning": True} if meaning else {}                           # a keyword runner call stays exactly as before #660
+    kw = {"meaning": True, "progress": progress} if meaning else {}                           # a keyword runner call stays exactly as before #660
     try:
         if index_from is not None:
             runner.index(build, None, update_all=True, **kw)
