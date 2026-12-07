@@ -20,6 +20,7 @@ from core.jobs import registry
 
 REPO = Path(__file__).resolve().parents[3]
 CONV = {"id": "c-592", "principal": "robert", "notes_floor": "floor-592", "record_mode": "on_record"}
+VOICE_HEAD = "What was just said in this conversation"                            # mc_voice_transcripts.block, unless a transcript is asked for
 CHECKIN_AT = datetime(2026, 11, 14, 9, 30, tzinfo=timezone.utc)
 AWARENESS = "[MiniMoi repository awareness: synthetic]\n" + "x" * 7600            # Step 0: 7.3 to 8.1k, every turn
 LESSONS = "[Owner lessons: synthetic]\n" + "L1: keep answers short.\n" * 50         # Step 0: about 1.4k
@@ -123,7 +124,7 @@ def test_a_two_word_message_carries_about_a_tenth_of_what_it_did(turn):
     assert len(after) < 2600, len(after)
     assert "[MiniMoi job health" in after and "[Owner lessons" in after and "[Build supervision" in after
     for gone in ("repository awareness", "[MiniMoi operating rules", "[Board conversational partnership",
-                 "CURRENT INPUT MODALITY", "Retained voice notes", "Agents' exchanges", "Daily note:"):
+                 "CURRENT INPUT MODALITY", VOICE_HEAD, "Agents' exchanges", "Daily note:"):
         assert gone not in after, gone
     assert "3 open PRs, 1 running, 1 sessions not done, 1 open items; 5 recent agent exchanges" in after
 
@@ -156,11 +157,11 @@ def test_decisions_waiting_stay_word_for_word(turn):
 
 def test_voice_notes_are_carried_once(turn):
     say, state = turn
-    assert "Retained voice notes" in say("hi there", trim=False)      # before: again on every turn
-    assert "Retained voice notes" not in say("hi there")              # the turn MC answered already carried 1 and 2
+    assert VOICE_HEAD in say("hi there", trim=False)                  # before: again on every turn
+    assert VOICE_HEAD not in say("hi there")                          # the turn MC answered already carried 1 and 2
     state["floor"].notes.append(voice(4))
     after = say("hi there")
-    assert "Spoken words number 4" in after and "Spoken words number 1" not in after
+    assert VOICE_HEAD in after and "Spoken words number 4" in after and "Spoken words number 1" not in after
     assert "Spoken words number 1" in say("print the voice transcript")   # asked for: all of them
 
 

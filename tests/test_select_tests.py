@@ -190,8 +190,8 @@ def test_the_workflow_runs_the_focused_set_only_when_told_and_the_whole_suite_ot
 
 def test_the_nightly_run_takes_the_whole_suite_on_main_and_deploys_nothing():
     nightly = (ROOT / ".github/workflows/nightly-tests.yml").read_text()
-    assert "schedule:" in nightly and "workflow_dispatch:" in nightly and "ref: main" in nightly
-    assert "pytest tests/ prototype-lab/projects/project-records-room-poc/tests/ -v" in nightly and "file_defect.py" in nightly
+    assert "schedule:" in nightly and "workflow_dispatch:" in nightly and "ref:" not in nightly   # a schedule runs on main
+    assert "pytest tests/ prototype-lab/projects/project-records-room-poc/tests/ -v" in nightly and "scripts/ci/nightly_report.py" in nightly
     for deploying in ("aws", "ssm", "docker", "secrets.EC2"):
         assert deploying not in nightly
 

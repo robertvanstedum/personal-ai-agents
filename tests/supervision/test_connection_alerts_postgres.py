@@ -119,7 +119,7 @@ class ConnectionAlerts(PostgresFixture, unittest.TestCase):
         (doc, ), = self.q("SELECT doc FROM guild.supervision_connections WHERE agent='claude-code'")
         assert doc["health"]["status"] == "failing" and doc["waiting"] == 1
         (channel, text), = self.q("SELECT channel, text FROM guild.supervision_outbox WHERE key=%s", tg)
-        assert channel == "connection" and text.startswith("MC: Claude Code is failing (signed_out:not_signed_in)")
+        assert channel == "connection" and text.startswith("MC: Claude Code is failing since ") and ": it is signed out. Done: " in text
         assert "Needed from you: sign in to Claude Code on the Mac." in text and "1 request to it is kept" in text
         (note,) = self.notes().values()
         assert note.startswith(CA.HEADING) and CA.PROVENANCE in note
@@ -184,7 +184,7 @@ class ConnectionAlerts(PostgresFixture, unittest.TestCase):
         from minimoi_portal.guild_ui import supervision
         block = supervision.context_block("owner", environ=self.env, store_factory=lambda: self.store)
         line = next(x for x in block.splitlines() if x.startswith("- Claude Code:"))
-        assert line.startswith("- Claude Code: failing (signed_out:not_signed_in) since ")
+        assert line.startswith("- Claude Code: failing (it is signed out; code signed_out) since ")
         assert "sign-in missing (not_signed_in); 1 request waiting; open alert" in line
         assert "note kept in Agent connections, Telegram sent" in line and "acknowledged by Master Craftsman at" in line
         assert "- Codex: unknown (no record from the Mac)." in block

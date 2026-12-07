@@ -2,14 +2,20 @@ name: Nightly full test suite
 
 # A push to main runs a focused test set chosen from the changed paths
 # (scripts/ci/select_tests.py). This runs the whole suite on main every night,
-# so anything a focused set missed surfaces within a day as a GitHub issue.
-# It runs on GitHub's runners and deploys nothing. Manual: Actions > Run workflow.
+# so anything a focused set missed surfaces within a day, in one GitHub issue that
+# each run updates and a passing run closes (scripts/ci/nightly_report.py).
+# It runs on GitHub's runners and deploys nothing. Manual: Actions > Run workflow;
+# on another branch it tests that branch and reports nothing.
 
 on:
   schedule:
     # 09:50 UTC: 04:50 America/Chicago in summer time, 03:50 in winter (the batch window).
     - cron: '50 9 * * *'
   workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write          # the one issue this run keeps
 
 jobs:
   test:
@@ -32,7 +38,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
       - uses: actions/setup-python@v5
@@ -50,15 +55,20 @@ jobs:
           pip install -r requirements.test.txt
           pip install -r scripts/docs/requirements.txt
 
-      - name: Verify maintained document PDFs are current
-        run: python3 scripts/docs/publish_key_docs.py --check
-
       - name: Run the whole regression suite
+        id: suite
         env:
           MC_BINDING_TEST_DSN: host=127.0.0.1 port=5432 dbname=mc12_test_ci user=postgres
         run: pytest tests/ prototype-lab/projects/project-records-room-poc/tests/ -v --junit-xml=data/reports/junit.xml --ignore=tests/smoke
 
+      # After the suite: an out-of-date PDF used to end the run before any test (2 and 6 Dec).
+      - name: Verify maintained document PDFs are current
+        id: pdfs
+        if: always()
+        run: python3 scripts/docs/publish_key_docs.py --check
+
       - name: Check docs/specs naming/duplicates/supersession
+        id: specs
         if: always()
         run: python3 scripts/check_spec_format.py
 
@@ -69,13 +79,11 @@ jobs:
           path: data/reports/junit.xml
         if: always()
 
-      - name: File GitHub issues for failures
-        if: failure()
+      - name: Keep the nightly issue current
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          pip install requests -q
-          python3 scripts/file_defect.py \
-            --junit data/reports/junit.xml \
-            --sha "$(git rev-parse HEAD)" \
-            --branch main
+          python3 scripts/ci/nightly_report.py --junit data/reports/junit.xml --result "${{ job.status }}" \
+            --suite "${{ steps.suite.outcome }}" --pdfs "${{ steps.pdfs.outcome }}" --specs "${{ steps.specs.outcome }}" \
+            --sha "$GITHUB_SHA" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

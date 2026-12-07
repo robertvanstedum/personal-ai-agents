@@ -1041,7 +1041,7 @@ def test_the_host_runtime_installer_redeploys_nothing_and_no_service_runs_it():
 
 
 def test_the_test_selector_and_nightly_workflow_redeploy_nothing():
-    assert classify(["scripts/ci/select_tests.py", ".github/workflows/nightly-tests.yml"]) == ("documents", ())
+    assert classify(["scripts/ci/select_tests.py", "scripts/ci/nightly_report.py", ".github/workflows/nightly-tests.yml"]) == ("documents", ())
     assert classify([".github/workflows/deploy-mc-agent.yml"]) == ("full", ALL_SERVICES)          # other workflows keep the fallback
 
 
