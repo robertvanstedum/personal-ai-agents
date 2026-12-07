@@ -12,6 +12,7 @@ before.
 import logging
 import threading
 import time
+from collections import deque
 
 log = logging.getLogger("cos.warm_up")
 
@@ -19,6 +20,7 @@ QUIET_S = 25 * 60           # the agent keeps its helpers for 30 minutes (docker
 START_LIMIT_S = 300         # a new process announces itself before it can answer
 CHECK_EVERY_S = 2
 PAUSE_AFTER_FAILURE_S = 300
+MOST_AN_HOUR = 6            # each is a paid model call: an agent that keeps restarting must not keep spending
 
 
 def _in_background(work):
@@ -32,13 +34,15 @@ class WarmUp:
         self._running = False
         self._restarted_at = None       # a restart nobody has warmed yet
         self._failed_at = None
+        self._cold = False              # a new process that has had no turn yet
+        self._sent = deque(maxlen=MOST_AN_HOUR)
 
     def restarted(self):
         """The agent announced a new process."""
         if self._able() is None:
             return
         with self._lock:
-            self._restarted_at = self._clock()
+            self._restarted_at, self._cold = self._clock(), True
             if self._running:
                 return                  # the one running takes this restart next
             self._running = True
@@ -51,7 +55,7 @@ class WarmUp:
             return
         with self._lock:
             now, used = self._clock(), backend.last_used
-            if (self._running or used is not None and now - used < QUIET_S
+            if (self._running or not self._cold and used is not None and now - used < QUIET_S
                     or self._failed_at is not None and now - self._failed_at < PAUSE_AFTER_FAILURE_S):
                 return
             self._running = True
@@ -77,6 +81,7 @@ class WarmUp:
             with self._lock:
                 self._failed_at = None if ok else self._clock()
                 if self._restarted_at is None:
+                    self._cold = self._cold and not ok
                     self._running = False
                     return
 
@@ -93,6 +98,10 @@ class WarmUp:
             if restarted_at is not None and used is not None and used > restarted_at:
                 return True             # the owner's own message came first
             sent = self._clock()
+            if len(self._sent) == MOST_AN_HOUR and sent - self._sent[0] < 3600:
+                log.warning("Chief of Staff's agent was not warmed up: %d times in the last hour already", MOST_AN_HOUR)
+                return False
+            self._sent.append(sent)
             backend.warm_up()
             log.info("Chief of Staff's agent warmed up after %s in %.1f s",
                      "a quiet spell" if restarted_at is None else "a restart", self._clock() - sent)
