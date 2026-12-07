@@ -29,12 +29,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 from core.canonical_json import digest
-from domains.cos.in_flight import _ITEM_ID, _event
+from domains.cos.in_flight import _ITEM_ID, _WITH, _event, rows_payload
 from domains.cos.store.writer import StoreRefused
 
 SCHEMA = "minimoi.cos.actions_tool/2"
 ARGS = {
-    "list": {"offset"},
+    "list": {"offset", "open_only"},
     "get": {"item_id"},
     "open": {"title", "kind", "priority", "status", "with", "due", "guildhall", "detail"},
     "update": {"item_id", "revision", "title", "kind", "priority", "status", "with", "due", "guildhall"},
@@ -126,6 +126,15 @@ def _list(writer, args: dict) -> dict:
     offset = args.get("offset", 0)
     if type(offset) is not int or offset < 0:
         return _refuse(400, "invalid_offset")
+    open_only = args.get("open_only", False)
+    if type(open_only) is not bool:
+        return _refuse(400, "invalid_open_only")
+    if open_only:
+        # "What is open, and how many?" in one call (#841): the Actions page's own rows, order and count.
+        rows = rows_payload(writer, datetime.now(timezone.utc))["open"]
+        return {"status": 200, "body": {"open": len(rows), "open_with": {w: sum(r["with"] == w for r in rows) for w in _WITH},
+                                        "items": [{k: r.get(k) for k in _ROW_FIELDS} for r in rows[offset:offset + _PAGE]],
+                                        "next_offset": offset + _PAGE if len(rows) > offset + _PAGE else None}}
     rows = sorted(writer.docs("cos.in_flight"), key=lambda r: r["item_id"])
     page = [{k: r.get(k) for k in _ROW_FIELDS} for r in rows[offset:offset + _PAGE]]
     return {"status": 200, "body": {"items": page,

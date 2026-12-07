@@ -152,3 +152,37 @@ def test_instance_announcement(rig):
     assert client.post("/internal/cos/v1/instance", json={"instance": "x"}, headers=auth()).status_code == 409
     assert json.loads(client.post("/internal/cos/v1/instance", json={"instance": INST, "x": 1},
                                   headers=auth()).data)["error"] == "tool_request_invalid"
+
+
+def test_open_only_answers_what_is_open_and_how_many_in_one_call(rig):
+    """#841: the plain list holds closed items too, 50 to a page, so counting the open ones could take several calls."""
+    client, bindings, writer = rig
+    live(bindings)
+    from datetime import datetime, timezone
+    from domains.cos.in_flight import rows_payload
+    items = [tool(client, {"operation": "open", "title": f"Item {n}", "priority": n % 3 + 1, "with": ("robert", "cos")[n % 2]},
+                  call=f"o{n}")["data"]["row"] for n in range(5)]
+    tool(client, {"operation": "close", "item_id": items[0]["item_id"], "revision": 1, "outcome": "done"}, call="c")
+    out = tool(client, {"operation": "list", "open_only": True}, call="l1")
+    assert out["status"] == "done" and out["data"]["open"] == 4 and out["data"]["next_offset"] is None
+    assert out["data"]["open_with"] == {"robert": 2, "cos": 2, "mc": 0}
+    page = rows_payload(writer, datetime.now(timezone.utc))["open"]
+    assert [i["item_id"] for i in out["data"]["items"]] == [r["item_id"] for r in page]
+    assert len(tool(client, {"operation": "list"}, call="l2")["data"]["items"]) == 5
+    assert tool(client, {"operation": "list", "open_only": "yes"}, call="l3")["code"] == "invalid_open_only"
+
+
+def test_an_accepted_write_is_reported_as_her_own_change(tmp_path):
+    """#841: what CoS changed itself is not told to CoS as news. Reads and refusals report nothing."""
+    bindings = BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
+    bindings.start_epoch("e1")
+    own = []
+    client = create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, own_action=own.append,
+                        token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
+    client.post("/internal/cos/v1/instance", json={"instance": INST}, headers=auth())
+    live(bindings)
+    item = tool(client, {"operation": "open", "title": "Deck", "detail": "Ten slides"}, call="c1")["data"]["row"]["item_id"]
+    tool(client, {"operation": "get", "item_id": item}, call="c2")
+    tool(client, {"operation": "update", "item_id": item, "revision": 99, "status": "doing"}, call="c3")
+    tool(client, {"operation": "close", "item_id": item, "revision": 2, "outcome": "dropped"}, call="c4")
+    assert [(r["item_id"], len(r["comments"]), r["outcome"]) for r in own] == [(item, 1, None), (item, 1, "dropped")]

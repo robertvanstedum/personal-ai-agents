@@ -199,8 +199,9 @@ def http_exchange(base_url: str):
 class CosBoardTool:
     def __init__(self, *, profile: BoardProfile | callable, exchange, clock=time.time, changed=None):
         """``profile`` is a BoardProfile or a callable returning one (read fresh, so a rotated key applies at once).
-        ``exchange(method, route, raw, headers) -> (status, body, signature)`` is the transport. ``changed()`` is called
-        before the agent is answered whenever the Board has changed or may have (#841: the turn's copy is then dropped)."""
+        ``exchange(method, route, raw, headers) -> (status, body, signature)`` is the transport. ``changed(note)`` is
+        called before the agent is answered whenever the Board has changed or may have (#841: the background copy is then
+        dropped), with the note as it now is, or None when that is not confirmed."""
         self._profile, self._exchange, self._clock, self._changed = profile, exchange, clock, changed
 
     def profile(self) -> BoardProfile:
@@ -234,7 +235,7 @@ class CosBoardTool:
         out = self._serve(call, op, args)
         # Unknown may have been saved, and ``result`` can be how a save is first confirmed: both count as a change.
         if self._changed is not None and op in MUTATIONS | {"result"} and out["outcome"] != "refused":
-            self._changed()
+            self._changed(out["body"].get("current") if out["outcome"] == "done" else None)
         return out
 
     def _serve(self, call, op: str, args: dict) -> dict:

@@ -118,7 +118,7 @@ def _actions_done(body: dict) -> str:
 
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
-               telegram_send=None, due_reminders=None, vault=None) -> Flask:
+               telegram_send=None, due_reminders=None, vault=None, own_action=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -383,6 +383,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("unknown", "tool_outcome_unconfirmed",
                            "CoS could not confirm what happened. Do not repeat it; tell Robert.")
         if out["status"] == 200:
+            if own_action is not None and op in actions_v2.WRITES:
+                own_action(out["body"].get("row"))          # CoS's own change is not news to CoS (#841)
             return _answer("done", "ok", _actions_done(out["body"]), out["body"])
         return _answer("refused", str(out["body"].get("error", "refused")), "Nothing was saved.", out["body"])
 

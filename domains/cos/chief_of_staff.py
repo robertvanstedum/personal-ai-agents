@@ -790,10 +790,31 @@ def _build_confer_context() -> dict:
     }
 
 
-def _current_records() -> str:
-    """#841: Actions, read now, and the Board's background copy, for the owner's own turns (confer_service)."""
-    from domains.cos import current_records
-    return current_records.block(_cos_store_writer, _board_copy)
+_catch_up_one = None
+
+
+def _catch_up():
+    """#841: what CoS has been told of Actions and the Board, kept beside the tool bindings. One per process."""
+    global _catch_up_one
+    if _catch_up_one is None:
+        from domains.cos.catch_up import CatchUp
+        bindings_file = os.environ.get("COS_TOOL_BINDINGS_FILE", "").strip()
+        _catch_up_one = CatchUp(writer=lambda: _cos_store_writer, board=lambda: _board_copy,
+                                path=Path(bindings_file).parent / "catch-up.json" if bindings_file else None)
+    return _catch_up_one
+
+
+def _catch_up_for(binding: dict):
+    """This message's catch-up, or None in a staging UAT chat: a test must not use up the owner's morning."""
+    ref = binding.get("history")
+    chat = ref.get("conversation_id") if isinstance(ref, dict) else None
+    if chat and _history is not None:
+        try:
+            if (_history.conversation(chat) or {}).get("uat"):
+                return None
+        except Exception:
+            log.warning("catch-up: the chat's record could not be read")
+    return _catch_up().turn()
 
 
 def _backend_metadata() -> tuple[str, str]:
@@ -870,7 +891,7 @@ def _process_confer_turn(
         get_routing_receipt=receipt_resolver,
         save_reminder=_save_reminder,
         workspace_note=_workspace_note(),
-        current_records=_current_records,
+        catch_up=_catch_up_for,
     )
     return service.handle(ConferTurnRequest(
         text=text,
@@ -1039,10 +1060,13 @@ def _board_tool():
         print(f"   ⚠️  CoS Board not connected: profile refused ({type(exc).__name__}: {exc})")
         return None
     from domains.cos.background_copy import BackgroundCopy
-    from domains.cos.current_records import SHOWN
-    _board_copy = BackgroundCopy("Board", lambda: tool.newest(SHOWN))
-    tool = CosBoardTool(profile=lambda: load_profile(profile_file), exchange=http_exchange(url),
-                        changed=_board_copy.discard)
+    from domains.cos.catch_up import SHOWN
+    copy = _board_copy = BackgroundCopy("Board", lambda: tool.newest(SHOWN))
+
+    def changed(note):
+        copy.discard()
+        _catch_up().own_note(note)
+    tool = CosBoardTool(profile=lambda: load_profile(profile_file), exchange=http_exchange(url), changed=changed)
     return tool
 
 
@@ -1074,7 +1098,7 @@ def _start_tool_listener():
                          _tools_app(bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
-                                    vault=_vault_tool()),
+                                    vault=_vault_tool(), own_action=_catch_up().own_action),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

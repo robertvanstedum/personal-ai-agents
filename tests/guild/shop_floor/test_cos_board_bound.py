@@ -273,7 +273,8 @@ def _watched(rig):
     """The rig's Board tool with the turn's copy beside it, wired as chief_of_staff._board_tool wires them."""
     from domains.cos.background_copy import BackgroundCopy
     copy = BackgroundCopy("Board", lambda: rig["tool"].newest(12))
-    rig["tool"]._changed = copy.discard
+    rig["own"] = []
+    rig["tool"]._changed = lambda note: (copy.discard(), rig["own"].append(note and (note["text"], note["state"])))
     live(rig["bindings"])
     return copy
 
@@ -303,6 +304,7 @@ def test_every_change_through_cos_board_drops_the_copy_and_reads_do_not(rig):
     assert not drops(dict(operation="list"), "c4")[0] and not drops(dict(operation="read", note_ref=note), "c5")[0]
     refused, out = drops(dict(operation="update", note_ref=note, expected_revision=1, changes={"text": "Stale"}), "c6")
     assert not refused and out["state"] == "not_applied"            # nothing changed, so the copy is still right
+    assert rig["own"] == [("One", "active"), ("One", "done"), ("One", "active")]      # each as CoS left it
 
 
 def test_a_save_whose_reply_was_lost_drops_the_copy_too(rig):
@@ -310,7 +312,7 @@ def test_a_save_whose_reply_was_lost_drops_the_copy_too(rig):
     assert copy.refresh()
     rig["faults"]["mode"] = "lost"
     lost = board(rig, dict(operation="save", text="Saved, reply lost"), "c1")["data"]
-    assert lost["state"] == "unknown" and copy.get() is None
+    assert lost["state"] == "unknown" and copy.get() is None and rig["own"] == [None]
     assert copy.refresh() is False and copy.get() is None           # the next read fails: the old copy does not return
     rig["faults"]["mode"] = None
     assert copy.refresh() and [n["text"] for n in copy.get().value["notes"]] == ["Saved, reply lost"]
