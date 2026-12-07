@@ -9,9 +9,7 @@
 #                                 responses only, a 30-day budget, rpm 60) and recreate only cos-agent-a, which then uses
 #                                 it instead of the master key. A re-run rotates (the old key is deleted).
 #   cos_prod.sh key off           back to the master key: the key file moves to /root, cos-agent-a is recreated
-#   cos_prod.sh vault on|off      Robert's Confer conversation asks the Vault too (on), or only Guild ones (off);
-#                                 recreates only cos-scheduler
-#   cos_prod.sh status            which key CoS uses (never the value), folders, health
+#   cos_prod.sh status            which key CoS uses (never the value), folders, health, whether the Vault is connected
 #   cos_prod.sh audit             from inside cos-agent-a, as CoS's own user: list every credential-like file it can read
 #                                 (names only, never contents); exit 1 if any
 #
@@ -137,24 +135,13 @@ key_off() {
   log "CoS uses the master key again (the retired key is in /root/cos-key-retired; it still exists in the gateway)"
 }
 
-vault() {
-  # Robert's Confer conversation ("owner") asks the Vault too (Robert, 26 Oct 2026), or back to Guild only.
-  case "${1:-}" in
-    on) set_env_line MINIMOI_COS_VAULT_CONVERSATIONS "guild-,owner" ;;
-    off) set_env_line MINIMOI_COS_VAULT_CONVERSATIONS --remove ;;
-    *) die "usage: cos_prod.sh vault on|off" ;;
-  esac
-  local tag; tag=$(docker inspect --format '{{.Config.Image}}' minimoi-cos-scheduler | sed 's/.*://')
-  "$ROOT/scripts/deploy_scoped_release.sh" "$tag" cos-scheduler
-  log "Vault conversations now: $(docker exec minimoi-cos-scheduler printenv MINIMOI_VAULT_ASK_CONVERSATIONS)"
-}
-
 status() {
   if [[ -s "$KEY_FILE" ]]; then echo "CoS key: its own capped key ($KEY_FILE)"; else echo "CoS key: the gateway's master key"; fi
   echo "running: $(docker logs "$AGENT" 2>&1 | grep -E 'cos-agent-a: gateway key' | tail -1 || echo unknown)"
   ls -ld "$COS" "$COS"/* 2>/dev/null
   echo "cos-agent-a: $(health "$AGENT")"
-  echo "Vault conversations: $(docker exec minimoi-cos-scheduler printenv MINIMOI_VAULT_ASK_CONVERSATIONS 2>/dev/null || echo unknown)"
+  # cos_vault (#841) is on when both are set; the values are never printed.
+  echo "Vault: $(docker exec minimoi-cos-scheduler sh -c '[ -n "$MINIMOI_VAULT_ASK_URL" ] && [ -n "$MINIMOI_VAULT_ASK_TOKEN" ] && echo connected || echo off' 2>/dev/null || echo unknown)"
 }
 
 audit() {
@@ -183,6 +170,5 @@ case "${1:-}" in
   key) if [[ "${2:-}" == off ]]; then key_off; else key_on "${2:-}"; fi ;;
   status) status ;;
   audit) audit ;;
-  vault) vault "${2:-}" ;;
-  *) die "usage: cos_prod.sh prepare | keep-planning | key <dollars> | key off | vault on|off | status | audit" ;;
+  *) die "usage: cos_prod.sh prepare | keep-planning | key <dollars> | key off | status | audit" ;;
 esac

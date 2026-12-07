@@ -142,7 +142,6 @@ assert not any(Path('/consumer').iterdir())
 for name in ('cos','mc'):
  token=add_agent(registry,name,tiers=('curated','all'),scopes=('robert',),entry_point='chat')
  text='MINIMOI_VAULT_ASK_URL=http://minimoi-dev-vault:8771\nMINIMOI_VAULT_ASK_INTERNAL_HOSTS=minimoi-dev-vault\nMINIMOI_VAULT_ASK_INCLUDE_RAW=1\nMINIMOI_VAULT_ASK_TOKEN='+token+'\n'
- if name=='cos': text+='MINIMOI_VAULT_ASK_CONVERSATIONS=cosc-,owner,guild-\n'
  path=Path('/consumer')/(name+'.env');path.write_text(text);path.chmod(0o600)
 '''
     owned_schedule = {}

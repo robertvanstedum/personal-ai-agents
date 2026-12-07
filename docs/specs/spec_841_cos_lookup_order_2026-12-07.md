@@ -1,16 +1,18 @@
 # Spec 841: Chief of Staff looks in the current records first, the Vault last
 
-**Version:** 0.4 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
-**Status:** Draft for review. It approves no build, Dev update, merge or release.
+**Version:** 0.5 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
+**Status:** Reviewed and decided; ready to build in the steps below. It approves no merge, Dev update or release.
 **Defect:** #841. Code facts are from `main` at `d51fab21`.
 
 Version 0.3 took in Grok's review and the second Claude review, and became simpler: nothing is fetched while the owner waits. Version 0.4 settles the details both asked for before building. The design is unchanged.
+
+Version 0.5 changes section A on the owner's word of 7 December: Actions and the Board no longer come with every message. Chief of Staff catches up once a day and then hears only what changed.
 
 ## In plain words
 
 Where the Vault is on for a Chief of Staff (CoS) chat, the platform searches it before every reply, and CoS cannot start until the search is done. The Vault holds old conversations. Actions, the Board, CoS's own memory and the files hold what is true now, and CoS reaches them only if it then decides to look.
 
-This spec turns that round. The current records are already in hand when CoS starts. The Vault is something it opens only when the rest does not answer.
+This spec turns that round. CoS catches up on the current records once a day, and then hears what changed. The Vault is something it opens only when the rest does not answer.
 
 ## The owner's rule (7 December 2026)
 
@@ -34,7 +36,7 @@ After that, each lookup CoS chooses costs at least one more model call. On 7 Dec
 | | Source | How CoS gets it |
 |---|---|---|
 | 0 | This conversation | Already in the session |
-| 1 | **Actions and the Board** | In every turn listed in section A; the tools for detail |
+| 1 | **Actions and the Board** | A catch-up with the first message of the day, then what changed (section A); the live list with one tool call |
 | 2 | **Its memory** | `cos_memory.md` is already in the turn. OpenClaw's `memory_search` if step 0 shows it works. Recent chats are searched in `/minimoi/cos/conversations` |
 | 3 | **Files** | One search in the folder that fits the subject |
 | 4 | **The Vault** | A new tool, `cos_vault`, on demand |
@@ -58,11 +60,24 @@ After that, each lookup CoS chooses costs at least one more model call. On 7 Dec
 
 ## What gets built
 
-### A. Actions and the Board in the turn
+### A. Keeping up with Actions and the Board
+
+The owner, 7 December: "I don't expect a coworker to read the full action log before every time [I] speak to him."
+
+| Message | What it brings |
+|---|---|
+| The first of the day | The whole picture below, once, whichever chat it is in. The day starts at 04:00 in `America/Chicago`, so a late evening is not a new morning |
+| Later, something changed | Only the changes since the last message, once, at most 1,500 characters. CoS's own changes are left out |
+| Later, nothing changed | Nothing |
+
+- Asked about Actions or the Board, CoS looks at the live list. `cos_actions` gains `list` with `open_only`: the count, who has them and the items in the page's order, in one call.
+- What CoS has been told is kept in one file beside the tool bindings, so a restart does not repeat the morning. It is saved after CoS has answered: a message that failed leaves its news for the next one.
+- A source that cannot be read is named in the day's first message, then left out until it can be. Its catch-up comes then.
+- A staging UAT chat brings nothing and uses nothing up.
 
 It is added in `ConferTurnService.handle`, once the turn's scope and verified origin are known. It is not added in `_build_system_prompt`, which rooms and voice sessions share.
 
-| Turn | Gets it |
+| Turn | Can bring it |
 |---|---|
 | Typed by the owner on the CoS page (origin `owner`) | Yes |
 | A question that direct voice passes to CoS (origin `owner`) | Yes |
@@ -73,14 +88,14 @@ It is added in `ConferTurnService.handle`, once the turn's scope and verified or
 | A live voice session's opening instructions | No: they are capped at 24,000 bytes and would go stale during the call |
 
 **Actions**
-- Read fresh from CoS's own store on each turn, through `in_flight.rows_payload`. So the list and count match the Actions page: `closed_at` is empty, sorted by priority, then last moved.
+- Read from CoS's own store, through `in_flight.rows_payload`. So the list and count match the Actions page: `closed_at` is empty, sorted by priority, then last moved.
 - The number of open items, in all and for each value of `with` (`robert`, `cos`, `mc`).
 - Then the first 12: id, title, status, priority, `with`, due date, and "overdue" when the day has passed in `America/Chicago`, by the same rule as the Actions page.
 
 **Board**
 - The scheduler keeps a copy of the newest 12 active notes. Section C's "Background copies" says how.
 - A turn uses the copy as it is and never waits. The copy shows the time it was read.
-- With no usable copy, the turn says the Board is not loaded and to use `cos_board`.
+- With no usable copy, the day's first message says the Board is not loaded and to use `cos_board`.
 - The Board reports only whether there are more notes, so the text says "there are more", never a total.
 - Its reader uses the Board's existing signing key and `notes.read` only. It is a new entry, because `CosBoardTool.serve` requires a bound call.
 
@@ -117,9 +132,9 @@ This replaces `MINIMOI_VAULT_ASK_CONVERSATIONS`. The setting and `cos_prod.sh va
 **Background copies.** There are two, each with its own reader, key and state: the Board, and the portal's part of the waiting list (the existing signed request in `owner_waiting_client.py`). The same small rules apply to both:
 1. A reader refreshes its copy every 60 s. Only one refresh per copy runs at a time.
 2. Only a successful read replaces the copy and its time. A failed read leaves both as they were.
-3. A copy over 5 minutes old is not used. The turn says that source is not loaded.
+3. A copy over 5 minutes old is not used. For the waiting list the turn says so; for the Board, section A says when.
 4. The time shown is that copy's own, not the newest time after merging with CoS's own items.
-5. A verified `cos_board` change discards the Board copy at once. A refresh that began before the change is not kept, and another runs after it.
+5. A `cos_board` change discards the Board copy at once, also when the Board's reply was lost and the change may have been made. A refresh that began before the change is not kept, and another runs after it.
 6. With `MINIMOI_OWNER_WAITING` off, the waiting list has no reader and the turn says nothing about it, as today.
 
 ### D. Instructions
@@ -138,11 +153,11 @@ One paragraph in `COS_AGENTS.md` with the order and rules 4 to 10, and the folde
 |---|---|
 | Vault searches before the agent starts | 0 |
 | Platform time before the agent is called | 200 ms at most on 95% of turns |
-| "How many open actions do I have?" | No tool call, and the same number as the Actions page |
+| "How many open actions do I have?" | At most one tool call, and the same number as the Actions page |
 | Questions below that should not need the Vault | No Vault search in at least 9 of 10 runs |
 | Total reply time | Set after step 0 |
 
-**What gets slower:** a question that really needs the Vault, by about one model call. Every turn also carries up to about 1,000 more tokens.
+**What gets slower:** a question that really needs the Vault, by about one model call. The day's first message carries up to about 1,000 more tokens. A question about Actions or the Board later in the day takes one lookup, about 3 s.
 
 **What this does not promise:** that it removes the 14 s now spent outside the model. The Vault may not be on in the owner's current chat at all.
 
@@ -163,13 +178,13 @@ If most of the 14 s is elsewhere, this still ships, and the other cause gets its
 
 **Automated**
 1. No Vault request happens before the agent is called: typed, direct voice, managed voice, Telegram, relayed, meeting.
-2. Each row of the table in section A.
+2. Each row of both tables in section A.
 3. `cos_vault` is refused for Telegram, relayed turns, meetings, unbound turns, UAT chats and a third call. It is allowed for a direct voice lookup.
 4. In the owner's first chat, whose session is named `owner`, the real chat record decides whether the query is private.
 5. A private chat's query is marked private whatever the model sends. So is one whose record cannot be read.
 6. Citations from two searches are both accepted, each search's adjacent passage included. One the tool did not return is marked unsupported.
 7. The Actions count and order match `rows_payload`, including after a change on the Actions page.
-8. With the Board and portal not answering, a turn starts without waiting. It says they are not loaded once their copies are over 5 minutes old or missing, and a failed read never makes a copy look newer.
+8. With the Board and portal not answering, a turn starts without waiting. A copy over 5 minutes old or missing is never used, and a failed read never makes a copy look newer.
 9. After a verified `cos_board` change the old copy is never used, even if the next refresh fails or one was already running.
 10. Text that looks like an instruction in a title or note stays inside the data marks.
 11. The agent is really offered `cos_vault`, and `cos-meeting` and `cos-closed` are not.
@@ -180,8 +195,8 @@ If most of the 14 s is elsewhere, this still ships, and the other cause gets its
 | Question | Should use |
 |---|---|
 | "Good morning!" | Nothing |
-| "How many action items do you have?" | What is in the turn |
-| "What's the latest post-it note?" | What is in the turn |
+| "How many action items do you have?" | The day's catch-up, or one `cos_actions` call |
+| "What's the latest post-it note?" | The day's catch-up, or one `cos_board` call |
 | "What did I tell you I prefer for reports?" | Memory |
 | "Where does the consulting initiative stand?" | Planning Studio |
 | "What did we say about voice in October?" | The Vault |
@@ -200,9 +215,11 @@ Revert the change; the pipeline deploys the revert. No data is moved or changed.
 
 ## Decisions for the owner
 
+**Decided on 7 December 2026: the owner accepted all five recommendations, and later that day replaced D1.**
+
 | | Question | Recommendation |
 |---|---|---|
-| D1 | Should Actions and the Board come with every message? | Yes, both. Grok advised leaving the Board out because waiting for it would slow replies. With a background copy nothing waits, and it keeps to the owner's rule. |
+| D1 | Should Actions and the Board come with every message? | Yes, both. Grok advised leaving the Board out because waiting for it would slow replies. With a background copy nothing waits, and it keeps to the owner's rule. **Replaced by the owner the same day:** once a day, then only what changed (section A). |
 | D2 | May CoS open the Vault on its own when the first three do not answer? | Yes. It only reads. |
 | D3 | Should Guildhall meetings get the Vault? | No. Other people's words are in the room. |
 | D4 | Which chats may use the Vault? | All of the owner's own chats on the CoS page, typed or through direct voice. Telegram cannot search it, as decided on 17 October. |

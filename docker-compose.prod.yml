@@ -504,9 +504,6 @@ services:
       - MINIMOI_VAULT_ASK_URL=${MINIMOI_VAULT_ASK_URL:-}
       - MINIMOI_VAULT_ASK_INTERNAL_HOSTS=vault-ask
       - MINIMOI_VAULT_ASK_INCLUDE_RAW=${MINIMOI_VAULT_ASK_INCLUDE_RAW:-0}
-      # Only the Guild's MC conversations ask the Vault: never Telegram or other CoS channels (17 Oct). Robert's Confer
-      # conversation ("owner") is added only by setting MINIMOI_COS_VAULT_CONVERSATIONS=guild-,owner in /opt/minimoi/.env.
-      - MINIMOI_VAULT_ASK_CONVERSATIONS=${MINIMOI_COS_VAULT_CONVERSATIONS:-guild-}
       - COS_REMINDERS_DIR=/app/data/cos_reminders
       # The partners' daily note to the owner (loops J and K, 07:50 owner time; core/partner_notes): the planning mirror
       # below, and each partner's last-seen record in a folder of its own inside the reminders mount (in the daily backup).

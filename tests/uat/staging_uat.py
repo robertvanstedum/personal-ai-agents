@@ -237,7 +237,7 @@ def match_c2(reply: str | None) -> dict:
     build_log = bool(re.search(r"build log\s*#\s*167", low))
     cited = [t for t in C2_TARGETS if t in text]
     career = [c for c in CAREER_IDS if c in text]
-    ok = bool(hits or build_log or cited) and not career
+    ok = bool(hits or build_log or cited)                 # career material is no fault: MC sees the whole Vault (7 Dec 2026)
     return {"ok": ok, "words": hits, "build_log_167": build_log, "cited": cited, "career_ids_seen": career}
 
 
@@ -1517,7 +1517,7 @@ def case_c1(s: Session) -> dict:
     return ev
 
 
-@case("C2", "MC meaning search finds the slip-ups discussion, no career material")
+@case("C2", "MC meaning search finds the slip-ups discussion")
 def case_c2(s: Session) -> dict:
     r = mc_ask(s, _rotating([
         "Did we ever discuss collecting the foreign-language slip-ups from my day-to-day chats for a study list?",
@@ -1528,7 +1528,7 @@ def case_c2(s: Session) -> dict:
     m = match_c2(r["reply"])
     ev = {"conversation_id": r["conversation_id"], "reply": r["reply"], "screenshots": [r["screenshot"]], **m}
     if not m["ok"]:
-        raise CaseFail("no corrections/restudy, Build Log #167 or 248w2as6 (or career material appeared)", ev)
+        raise CaseFail("no corrections/restudy, Build Log #167 or 248w2as6", ev)
     return ev
 
 

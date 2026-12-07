@@ -228,11 +228,11 @@ def test_unfinished_setup_refuses_before_anything_changes(host, source, args):
 
 # ── G1: the paths that restart one service ─────────────────────────────────────────────────────────────────────────────
 
-def test_cos_prod_key_and_vault_only_restart_through_the_scoped_script():
+def test_cos_prod_key_only_restarts_through_the_scoped_script():
     source = COS_PROD.read_text()
     assert "docker-compose" not in source and "docker compose" not in source
     assert '"$ROOT/scripts/deploy_scoped_release.sh" "$tag" cos-agent-a' in source
-    assert '"$ROOT/scripts/deploy_scoped_release.sh" "$tag" cos-scheduler' in source
+    assert "\nvault() {" not in source                      # #841: no Vault setting left to switch
 
 
 def test_the_mc_scripts_portal_switches_only_restart_through_the_scoped_script():
