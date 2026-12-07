@@ -306,8 +306,13 @@ class JournalDispatcherScope:
         need(len(rows)==1 and rows[0]['seat']==task[role],'dispatcher_assignment_stale')
         return rows[0]['seat']
 
-    def activate(self,connect):
-        """Operator-only explicit cutover; never called at startup or by worker API."""
+    def activate(self,connect,*,checked=None,keep=None):
+        """Operator-only explicit cutover; never called at startup or by worker API.
+
+        `checked(cur)` runs under the journal and the exclusive gate, before the marker
+        is written; `keep()` is the last thing before the commit. Either may raise,
+        and then nothing is kept.
+        """
         from core.minimoi_actions.installation import InstallationAuthority
         with self.guard():
             conn=connect()
@@ -323,7 +328,9 @@ class JournalDispatcherScope:
                     if old:
                         need(old[0]==self.pin.installation,'dispatcher_cutover_conflict')
                         return 'already_active'
+                    if checked is not None:checked(cur)
                     cur.execute('INSERT INTO guild.mc_dispatcher_cutovers(principal_id,environment,installation,activated_epoch) VALUES(%s,%s,%s,%s)',
                         (self.principal,self.pin.environment,self.pin.installation,self.pin.epoch))
+                    if keep is not None:keep()
                     return 'activated'
             finally:conn.close()

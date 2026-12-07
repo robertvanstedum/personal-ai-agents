@@ -17,7 +17,7 @@ step). The installer refuses with a fixed code and leaves what was there.
 | Docker | API 1.44 among the offered versions, BuildKit, systemd cgroups v2 | |
 | Database | The migrations `check` lists, on a PostgreSQL version this runtime was tested on (`TESTED` in `readiness.py`, now 16 and 18) | owner: adding the tables |
 | Journal | The board's existing task journal. Every folder above it belongs to root and only root can change it | who else uses those folders |
-| Database role | The connection the executor uses. `check` names tables it may not read; it does not test the rights to write, and no list of those exists yet | a decision on the role and its rights |
+| Database role | `minimoi_executor`, with exactly the rights in `database_role.py`. `check` names every right that is missing or too much, and refuses an administrator's connection | owner: the list, then a password |
 | Repository | A bare Git mirror holding the commit to read, on such a path too. Small: see below | |
 
 The same ownership rule holds for both code trees and for every path below. Root makes
@@ -29,11 +29,19 @@ files for the machine. On the development Mac the limit lies between 600 and 1,2
 depending on its load; staging is not measured. The main repository (over 5,000) does not
 fit. Stay well below the limit: a repository near it can pass here and fail in a run.
 
-Two things have no command yet, and `enroll` waits for both:
+## The database role
 
-- initializing and activating the installation in the database, and the two permanent
-  cutovers (`REVIEWER_SETUP.md` describes them and the admissions service they need);
-- the qualification evidence: an independent observer's check of exactly this runtime.
+`$PY -m services.agent_executor_runtime.database_role` prints the statements and connects
+to nothing. Run them as the database's administrator, after the migrations. The role then
+exists but cannot sign in. The owner gives it a password with `\password minimoi_executor`
+in `psql`, which sends only a hash, then runs `ALTER ROLE minimoi_executor LOGIN;` and
+types the same password into `database.dsn`.
+
+It reads and writes the board's work, issues the grant of an approved card and records an
+enrollment. It cannot switch the board, activate an installation, enable a disabled seat,
+lift a Stop, lengthen an existing session, revive a revoked credential, change the policy
+or delete anything. Whoever holds this file can still invent work, grants and enrollments
+and bring a revoked grant back, so it stays with root and never reaches a worker.
 
 ## Files the operator puts in place
 
@@ -41,11 +49,12 @@ All in `/etc/minimoi/executor` (folder 0700, files 0400, root).
 
 | File | Content |
 |---|---|
-| `executor.json` | From `executor.example.json`, every `null` filled in. `installation` and `restore_epoch` as in the database, `commit` the full commit to read, `mirror` and `journal` the paths above, `worker_identity_ref` a label for this sign-in |
+| `executor.json` | From `executor.example.json`, every `null` filled in. `installation` (a name) and `restore_epoch` (a new UUID) are chosen here on a first installation; if the database already has them, exactly those. `principal` is the partnership worker's own `MINIMOI_MC_DELEGATION_PRINCIPAL`. `commit` is the full commit to read, `mirror` and `journal` the paths above, `worker_identity_ref` a label for this sign-in |
 | `pins.json` | From `docker/agent-framework-pair/pins.required.json`: both base images as `name@sha256:...`, and the SHA-256 of the Claude binary and of each base's `/usr/local/bin/python3` |
 | `authority.json`, `policy.json`, `policy-authority.json` | Copies of the board's own |
 | `task-bindings.json` | Copy of the task service's bindings, with the admissions service's own (`REVIEWER_SETUP.md`) |
-| `database.dsn` | The executor's own database connection. The owner types the value |
+| `database.dsn` | The connection with the role above. The owner types the value |
+| `switch-over.dsn` | Only for the switch-over: a connection with the role that owns these tables. The owner types the value; remove the file afterwards |
 
 The base images must already be on the machine under exactly the pinned name, as
 `docker image ls --digests` shows it; one brought in with `docker load` has no such name
@@ -55,7 +64,7 @@ beyond `PATH`, `LANG`, `LC_ALL`, `PYTHON_VERSION` and `PYTHON_SHA256`; an image 
 
 ## Once
 
-Run as root in `/opt/minimoi/executor`, with
+Run as root in `/opt/minimoi/executor`, with `PY=/opt/minimoi/executor/venv/bin/python` and
 `I="/opt/minimoi/executor/venv/bin/python -B -m services.agent_executor_runtime.executor_install"`
 (`-B`: Python writes no cache files into the code tree).
 
@@ -83,17 +92,59 @@ host has no address. Whether the sign-in needs another host is not known until i
 tried: a refusal is a decision about that list, never a reason for a wider network.
 No credential is copied from anywhere, and the installer never opens the sign-in file.
 
+## Switching the board over, once
+
+`enroll` refuses until this is done. After it, only enrolled executors get work from this
+board: every other runner connected to it is refused for good, also for building. The last
+two steps cannot be undone.
+
+First, all of these:
+
+- `minimoi-portal`, `minimoi-supervisor` and `minimoi-partnership-worker` run a version
+  that knows both markers, and none is ever put back to an older one. Nothing in the
+  database stops a program that does not know them. The command looks inside each
+  container and refuses an older one; it cannot see a program on another machine.
+  `scripts/staging/beta_dev_deploy.py` does not bring the two files it looks for
+  (`core/mc_delegation_dispatcher/store.py`, `core/minimoi_actions/binding_store.py`) to the
+  supervisor or the partnership worker. Solve that before the deploy: a worker with the new
+  `services/partnership_tasks` over the old store admits no card at all, also before the switch.
+- Both database files, the journal, the principal and the environment are the ones the live
+  services use. The command asks the portal, `minimoi-partnership-worker` and
+  `minimoi-partnership-tasks`, inside their containers; the connection itself stays there.
+- `minimoi-executor-admissions.service` runs (`REVIEWER_SETUP.md`, point 2), and its token is the
+  drainer's in `task-bindings.json`. Nothing more of it can be tried before the first `enroll`.
+- `$I check` reports only `ok`, and `next` on the line `board`. `blocked` there is refused.
+- No work is open, and no approved card is on its way. The refusal names the card.
+
+With `S="/opt/minimoi/executor/venv/bin/python -B -m services.agent_executor_runtime.switch_over"`,
+in this order:
+
+| Step | What it does | Can be undone |
+|---|---|---|
+| `$S installation` | Names this installation and its epoch in the database, active | only by hand in the database, while nothing uses it |
+| `$S directory` | Every session needs a seat in the agent directory. Refuses while an old session is live | **no** |
+| `$S dispatcher` | Only this installation's executors get the board's work | **no** |
+
+Each is first a trial: it does everything in one transaction, takes it back and prints
+what it found. For the last one that includes `runners_that_stop`: every other runner this
+board has ever heard from. Show that to the owner. The same step with the printed code
+keeps it, and refuses if anything printed has changed since. A step waits only a second for
+a lock, so that the live services do not wait long behind it; on `LockNotAvailable` try again.
+
 ## For each task
 
 The enrollment lasts under an hour, so do these together.
 
 1. The task is a root task held by the seat in `executor.json` (`claude-code`).
-2. The independent observer writes the evidence file (private to root): `schema`
-   `executor-qualification-evidence/1`, `runtime_digest` as printed by `register`,
-   `observer`, `observed_at` with a time zone, `passed`. It may be at most 20 minutes
-   old. It must come from a real check, never be typed in to get past this step.
-3. `systemctl stop minimoi-executor-controller`
-4. `$I enroll <task> <evidence file>`
+2. `systemctl stop minimoi-executor-controller`
+3. The independent check: `/opt/minimoi/executor/venv/bin/python -B -m services.agent_executor_observer.check research`.
+   It starts both worker images as the runtime would, without the sign-in and without a
+   model call, looks at them from outside and inside, and prints every point. It also
+   compares the proxy and this host's code folders with what was registered, but not the
+   virtual environment, compiled files, files beside those folders or the unit files. Only when all
+   hold does it write `/etc/minimoi/executor/qualification-evidence.json`. That file is
+   good for 20 minutes. Never write or change it by hand to get past a point that fails.
+4. `$I enroll <task> /etc/minimoi/executor/qualification-evidence.json`
 5. `/opt/minimoi/executor/venv/bin/python -m services.agent_executor_runtime validate`
 6. `systemctl start minimoi-executor-controller` (starts the stream custodian and the
    watchdog too). Start, do not enable: after an hour there is nothing it may run.
@@ -104,5 +155,5 @@ The enrollment lasts under an hour, so do these together.
 Stop the controller first and leave the watchdog and stream custodian running until no
 worker container is left. After a reboot the controller puts the read-only mount of the
 checkout back when it starts. Never delete the ownership store: the installer refuses to
-recreate it, because it would forget launches still owed an end. The cutovers cannot be
-undone; everything before them can be left in place, stopped, without effect.
+recreate it, because it would forget launches still owed an end. The switch-over cannot be
+undone; everything before it can be left in place, stopped, without effect.

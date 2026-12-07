@@ -49,6 +49,8 @@ VERIFIED,LIMIT_S=7,.25
 # Copies of what the board itself uses, put here by the operator.
 INPUTS={'authority':'authority.json','policy':'policy.json','policy_authority':'policy-authority.json','task_bindings':'task-bindings.json'}
 DSN='database.dsn'
+# What the runtime imports and reads on the host; the images also come from `docker`.
+TREES=('core','services','domains','utils','contracts')
 # The host half of what runs; the image half is whatever the assembler copied.
 HOST_CODE=tuple('services/agent_executor_'+n for n in ('barrier','linux','operator','relay','runtime','streams'))
 INSPECT=('run','--rm','--pull=never','--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges:true','--memory=128m')
@@ -132,6 +134,8 @@ class Executor(Seat):
             context=work/'context';manifest=assembler.assemble(bundle,templates,pins,Path(claude),context);pinned=manifest['pins']
             sources={'image/'+n:(context/n).read_bytes() for n in manifest['files'] if n!='cli/retained/claude'}
             sources['image/SOURCE_MANIFEST.json']=r.canonical(manifest)
+            # Everything else the host imports, as one digest for each tree: the independent check compares them.
+            sources['host-trees.json']=r.canonical({n:host_module.tree_digest(bundle/n)[0] for n in TREES})
             for folder in HOST_CODE:
                 for path in sorted((bundle/folder).rglob('*')):
                     if path.is_file() and (path.suffix=='.py' or '.' not in path.name) and 'evidence' not in path.parts:

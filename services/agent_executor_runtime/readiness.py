@@ -15,7 +15,7 @@ import time
 from core.mc_delegation_runner import host as host_module
 from services.agent_executor_linux import registry as r
 from services.agent_executor_linux.physical import LinuxCgroups,parent_relative
-from . import executor_install as ei
+from . import database_role,executor_install as ei
 from .configuration import RuntimeRefused,directory,load,need,private_bytes
 from .factory import validate
 
@@ -24,8 +24,6 @@ MIB=1024*1024
 RUN_MIB,SPARE_MIB=1024,512
 # Two copies of the CLI while the images are built, the images, the checkout, and room for a month of records.
 DISK_MIB=3072
-# What the runtime imports and reads; the installer's images also come from `docker`.
-TREES=('core','services','domains','utils','contracts')
 # PostgreSQL major versions the migrations and this runtime's tests have actually run on.
 TESTED=(16,18)
 # The migrations this runtime needs, by what each leaves behind: a table, a column, or a word in a constraint.
@@ -81,7 +79,7 @@ class Check:
         trees=[]
         for path in (self.paths.bundle,self.paths.custodian):
             why=untrusted(path);need(why is None,why)
-            trees.append([host_module.tree_digest(Path(path)/n) for n in TREES])
+            trees.append([host_module.tree_digest(Path(path)/n) for n in ei.TREES])
         need(all(count for _,count in trees[0]) and (Path(self.paths.bundle)/'docker/agent-framework-pair/assemble.py').is_file(),'executor_code_missing');need(trees[0]==trees[1],'custodian_code_differs')
         return 'both trees are the same'
 
@@ -141,7 +139,7 @@ class Check:
 
     def database(self):
         def read(cur):
-            missing,closed=[],set()
+            missing=[]
             for name,mark in MIGRATIONS:
                 if ':' in mark:
                     constraint,word=mark.split(':')
@@ -150,18 +148,18 @@ class Check:
                 else:
                     table,_,column=mark.partition('.')
                     # Not information_schema: that hides a table this role has no rights on.
-                    cur.execute("SELECT has_schema_privilege(c.relnamespace,'USAGE') AND has_table_privilege(c.oid,'SELECT') FROM pg_class c "
+                    cur.execute("SELECT 1 FROM pg_class c "
                                 "JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped "
                                 "WHERE n.nspname='guild' AND c.relname=%s AND (%s='' OR a.attname=%s) LIMIT 1",(table,column,column))
-                row=cur.fetchone()
-                if row is None:missing.append(name)
-                elif row[0] is False:closed.add(table)
-            return cur.connection.server_version//10000,missing,closed
-        version,missing,closed=self._board(read);problems=[]
+                if cur.fetchone() is None:missing.append(name)
+            return cur.connection.server_version//10000,missing,*database_role.compare(cur)
+        version,missing,less,more=self._board(read);problems=[]
         if version not in TESTED:problems.append(f'PostgreSQL {version} is not among the tested versions ({", ".join(map(str,TESTED))})')
         if missing:problems.append('missing migrations: '+', '.join(missing))
-        if closed:problems.append('this role may not read: '+', '.join(sorted(closed)))
-        need(not problems,'; '.join(problems));return f'PostgreSQL {version}, all migrations present'
+        short=lambda names:', '.join(names[:8])+(f' and {len(names)-8} more' if len(names)>8 else '')
+        if less:problems.append('this role lacks: '+short(less))
+        if more:problems.append('this role has too much: '+short(more))
+        need(not problems,'; '.join(problems));return f'PostgreSQL {version}, all migrations present, the role as listed'
 
     def board(self):
         from core.mc_tools.policy import compile_policy

@@ -21,7 +21,7 @@ from tests.agent_executor_runtime import test_review_launch_postgres as launch
 from tests.agent_executor_runtime.test_reviewer_install import first_installation,signed_in,trusted_directory,write
 from tests.agent_executor_linux.test_build_registry import unseal
 from tests.partnership import synth as syn
-from postgres_fixture_support import DSN
+from tests.agent_executor_runtime.executor_role import executor_dsn
 from core.mc_delegation_runner import host as host_module
 from core.minimoi_actions.agent_directory import Card
 from services.agent_executor_linux import registry as r
@@ -48,7 +48,7 @@ class InstalledReviewerTests(launch.ReviewLaunchTests):
         self.flow.ok(syn.cmd('task.assign','task',self.tid,dict(role='holder',seat=self.seat,reason='The review seat.'),
                              expected=self.flow.rev('task',self.tid)),'tok-mc')
         with patch.object(syn,'Bindings',lambda records:records):bindings=syn.bindings('dev')
-        shared=dict(journal=Path(self.svc.journal.root),dsn=DSN,authority=self.authority_values(),task_bindings=bindings,
+        shared=dict(journal=Path(self.svc.journal.root),dsn=executor_dsn(),authority=self.authority_values(),task_bindings=bindings,
             policy=(self.secure/'policy.json').read_bytes(),policy_authority=(self.secure/'authority.json').read_bytes())
         self.paths,kernel,_=first_installation(self.work,self.mp,repository=launch.REPO,source=self.source,shared=shared,
             installation=self.pin.installation,restore_epoch=self.pin.epoch)

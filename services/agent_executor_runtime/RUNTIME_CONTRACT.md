@@ -81,6 +81,20 @@ commands and prerequisites: `EXECUTOR_SETUP.md`.
 - A reboot drops the checkout's read-only mount. The controller puts it back when it
   starts; every launch still verifies it.
 
+## Switching over, the independent check and the database role
+
+- `switch_over` is the only command that makes the installation and the two permanent
+  markers. Every check of the board runs under the locks that keep new work out, and a
+  step is kept only with the code of a trial that found the same facts. It has its own
+  database file: the executor's role cannot switch.
+- `agent_executor_observer.check` is a separate program that nothing in the runtime calls.
+  It takes the container settings from the runtime, because those are under test, and
+  judges the running container by its own list. A point that could not be tried counts as
+  failed. It removes the earlier evidence first, so a pass never outlives a later failure.
+  It runs as root on the same host: it is a second look, not a second party.
+- `database_role` lists what the one role of controller, admissions and `enroll` may do.
+  The Postgres tests run through that role with exactly those rights.
+
 ## Commands and supervision
 
 Run the fixed module as Linux root with exactly one of `validate`, `controller`,
@@ -149,8 +163,8 @@ store, evidence and stream state. `reviewer` selects its fixed configuration fil
   startup gate and stream-supervisor performance must be qualified together.
 - Dedicated worker subscription sign-in and the egress proxy have not been tried live;
   this package never reads/copies the owner's provider credentials.
-- Observed qualifications expire. A separately approved qualification lifecycle
-  must keep the installed identity current; expiry correctly blocks this runtime.
+- Observed qualifications expire within the hour; expiry correctly blocks this runtime.
+  The independent check has run only against a synthetic engine, never on Linux.
 - Source-only and synthetic physical tests do not claim a live provider run,
   a successful container stop, staging availability, or paid fallback execution.
 - Owner-question parking/resume is a dependent integration. Its separate proposal

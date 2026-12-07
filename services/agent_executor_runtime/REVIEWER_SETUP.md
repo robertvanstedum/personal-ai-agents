@@ -25,13 +25,9 @@ reads the board, images, network, relay and policy from that installation's file
    - the dispatcher's migration 005, which also lets the database role
      `partnership_worker` read the cutover marker. A worker with another role name
      needs that `SELECT` granted by hand, or every card operation of it fails.
-3. Two permanent cutovers: the dispatcher's (`JournalDispatcherScope.activate`) and
-   the agent directory's (`AgentDirectory.activate_cutover`). They stop every
-   ordinary dispatcher and unlinked session there, so running work must be finished
-   first. No command performs them yet. `enroll` refuses until both are active.
-   Settle approved cards and stop the partnership worker's container for the
-   dispatcher's, then start it again. A card caught in between is not lost, but the
-   owner must approve it again.
+3. The board is switched over (`EXECUTOR_SETUP.md`). Both last steps are permanent and
+   stop every ordinary dispatcher and unlinked session there. `enroll` refuses until
+   then.
 4. A way to issue the publisher's own credentials for the published task: author,
    test and `reviewer` role for the seat `claude-reviewer`. `enroll` issues only the
    credential that runs the review.
@@ -74,14 +70,11 @@ The enrollment lasts under an hour, so do these together.
    published task. The published task's verifier must also be `claude-reviewer`.
    For the task to move on the board, the partnership worker's runner seats file
    needs a `claude-reviewer` entry.
-2. An independent observer checks the installed runtime and writes the evidence file
-   (private to root): `schema` `reviewer-qualification-evidence/1`, `runtime_digest`
-   as printed by `register`, `observer`, `observed_at` with a time zone, `passed`.
-   It may be at most 20 minutes old at `enroll`.
-   Nothing produces this file yet. It must come from a real check, never be typed in
-   to get past this step.
-3. `systemctl stop minimoi-executor-reviewer-controller`
-4. `$PY -m services.agent_executor_runtime.reviewer_install enroll <task> <evidence file>`
+2. `systemctl stop minimoi-executor-reviewer-controller`
+3. The independent check: `$PY -B -m services.agent_executor_observer.check reviewer`. As for
+   the research executor (`EXECUTOR_SETUP.md`), with the research checkout in place of the
+   review's own, which often does not exist yet. The evidence is good for 20 minutes.
+4. `$PY -m services.agent_executor_runtime.reviewer_install enroll <task> /etc/minimoi/executor-reviewer/qualification-evidence.json`
 5. `$PY -m services.agent_executor_runtime validate reviewer`
 6. `systemctl start minimoi-executor-reviewer-controller` (starts the stream
    custodian and the watchdog too). Start, do not enable: after an hour there is

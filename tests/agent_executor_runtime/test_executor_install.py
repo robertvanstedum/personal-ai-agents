@@ -6,6 +6,7 @@ top of it. Synthetic: the container engine's answers, cgroups, mounts and the
 worker uid (no root, Linux or Docker here). Nothing signs in or starts.
 """
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -42,6 +44,7 @@ class Engine:
     """TEST ONLY: what `docker` prints. An image's id follows from its build context."""
     def __init__(self):
         self.calls,self.images,self.change=[],{},{};self.running=True;self.network_id='9'*64;self.bases={BASE:[BASE]};self.enterable=True
+        self.service_code,self.service_env={},{}
         self.python=PYTHON;self.environment=['PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','PYTHON_VERSION=3.14.1']
     def __call__(self,*args,timeout=30):
         self.calls.append(args);out=getattr(self,args[0])(*args[1:])
@@ -69,13 +72,24 @@ class Engine:
     def network(self,verb,name):
         if not self.running:raise subprocess.CalledProcessError(1,'docker')
         return [dict(dict(Id=self.network_id,Driver='bridge',Internal=True,EnableIPv6=False,Options={'com.docker.network.bridge.inhibit_ipv4':'true'}),**self.change.get('network',{}))]
-    def container(self,verb,name):
-        assert name==ei.PROXY
+    def container(self,verb,name,*to):
+        if verb=='cp':
+            service,path=name.split(':');out=io.BytesIO();data=self.service_code.get(service,{}).get(path)
+            if data is None:raise subprocess.CalledProcessError(1,'docker')
+            with tarfile.open(fileobj=out,mode='w') as tar:
+                info=tarfile.TarInfo(Path(path).name);info.size=len(data);tar.addfile(info,io.BytesIO(data))
+            return out.getvalue()
+        if name in self.service_code:return [dict(Image='sha256:'+hashlib.sha256(name.encode()).hexdigest(),Config={'WorkingDir':'/app'})]
+        if name!=ei.PROXY:raise subprocess.CalledProcessError(1,'docker')
         doc=dict(Image=PROXY_IMAGE,State={'Running':self.running},Mounts=[],HostConfig={'Privileged':False,'PortBindings':{}},
             NetworkSettings={'Networks':{ei.NETWORK:{'NetworkID':self.network_id},'minimoi-exec-egress-out':{}}},
             Config={'Entrypoint':ei.PROXY_COMMAND,'Cmd':None,'Env':['A=b','EGRESS_ALLOW='+','.join(ei.EGRESS_HOSTS)]})
         for key,value in self.change.get('proxy',{}).items():doc[key]=dict(doc[key],**value) if type(value) is dict else value
         return [doc]
+    def exec(self,service,program,flag,code):
+        # Really run, with the settings of that service and nothing else.
+        if service not in self.service_env:raise subprocess.CalledProcessError(1,'docker')
+        assert (program,flag)==('python','-c');return subprocess.run([sys.executable,'-c',code],env=self.service_env[service],capture_output=True,check=True).stdout
     def version(self,*a):return b'1.44 1.24\n'
     def info(self,*a):return b'systemd 2\n'
 
@@ -90,10 +104,20 @@ def policy():
     return raw,dict(schema='mc-policy-authority/1',revision=doc['revision'],digest=digest_of(doc),approved_by='fixture',approved_at='2026-01-01T00:00:00Z',ref='fixture')
 
 
+def digest_once(mp):
+    """This checkout does not change while a test runs; reading all of it at every step is only slow."""
+    real,kept=host_module.tree_digest,{}
+    def digest(top):
+        if Path(top).parent!=ROOT:return real(top)
+        if top not in kept:kept[top]=real(top)
+        return kept[top]
+    mp.setattr(host_module,'tree_digest',digest);return digest
+
+
 class Host:
     """An empty host with the code in place and the operator's files filled in."""
     def __init__(self,work,mp,*,repository='repo',source=None,journal_root=None,**given):
-        self.work,self.mp=work,mp;mp.setattr(ei,'LIMIT_S',60) # a busy test machine is not the subject; see the test of pace
+        self.work,self.mp=work,mp;self.digest=digest_once(mp);mp.setattr(ei,'LIMIT_S',60) # a busy test machine is not the subject; see the test of pace
         mp.setattr(r,'WORKER_UID',os.geteuid());mp.setenv('HOME',str(work/'home'))
         source=source or make_repo(work);_,self.repo,self.commit,_=source
         self.etc,self.files=work/'etc',work/'etc/executor'
@@ -429,7 +453,7 @@ def test_check_measures_memory_disk_engine_and_code(host):
     with patch.object(host.engine,'info',lambda *a:b'cgroupfs 2',create=True):assert host.check()['engine']==('blocked','docker_cgroup_systemd_v2_required')
     host.put('executor.json',dict(host.given,docker_api_version='1.45'));assert host.check()['engine']==('blocked','docker offers 1.24 to 1.44, executor.json names 1.45')
     other=host.work/'other-tree'
-    for name in readiness.TREES:(other/name).mkdir(parents=True);(other/name/'x.py').write_text('x')
+    for name in ei.TREES:(other/name).mkdir(parents=True);(other/name/'x.py').write_text('x')
     for p in (other,*other.iterdir()):p.chmod(0o755)
     assert readiness.Check(ei.Paths(**dict(vars(host.paths),custodian=str(other)))).report()[1]['detail']=='custodian_code_differs'
 
@@ -462,8 +486,8 @@ def test_every_entry_point_starts_from_exactly_the_folders_the_guide_names():
     """Run from the repository, a folder or package missing from the host's copy would never show."""
     work=trusted_directory()
     try:
-        tracked=subprocess.run(['git','-C',str(ROOT),'ls-files','-zco','--exclude-standard','--',*(t+'/*.py' for t in readiness.TREES),
-            *(t+'/*.json' for t in readiness.TREES)],capture_output=True,check=True).stdout.decode().split('\0')
+        tracked=subprocess.run(['git','-C',str(ROOT),'ls-files','-zco','--exclude-standard','--',*(t+'/*.py' for t in ei.TREES),
+            *(t+'/*.json' for t in ei.TREES)],capture_output=True,check=True).stdout.decode().split('\0')
         for name in filter(None,tracked):
             if (ROOT/name).is_file():(work/name).parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/name,work/name)
         out=subprocess.run([sys.executable,'-I','-c',ENTRY,str(work)],cwd=work,capture_output=True,text=True,timeout=60)
