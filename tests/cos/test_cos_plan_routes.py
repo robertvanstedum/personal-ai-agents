@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 
 from flask import Flask
 import pytest
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PLAN = ROOT / "docker/cos-agent-a/plan-access.cjs"
 CONFIG = ROOT / "docker/cos-agent-a/openclaw.json"
 ASTRA, SOL = "plan-openai-strong", "plan-openai-mid"
+REQUEST_OWNER = model_route._request_owner
 PLAN_ENV = {"COS_RUNTIME_MODEL_ACCESS": "plan", "COS_PLAN_MODEL": "openai/gpt-6-astra",
             "COS_PLAN_ROUTES": "openai/gpt-6-sol,openai/gpt-6-luna", "COS_PLAN_AUTH_PROFILE": "openai:robert"}
 
@@ -326,6 +328,39 @@ def test_a_page_turn_takes_the_owners_voice_model_and_the_next_turn_on_the_threa
     assert openclaw_backend.turn_model.get() is None                    # what a Telegram or MC-lane turn would see next
     assert model_route.last_turn(cos._history, cid)["route_id"] == SOL
     assert model_route.last_turn(cos._history, cid)["served"] is None
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_a_message_sent_by_the_page_takes_the_owners_voice_model(page, monkeypatch, background):
+    """The page sends in the background: the turn runs on a thread with no request, so the owner must travel with it."""
+    import time
+    cos, seen, _ = page
+    monkeypatch.setattr(model_route, "_request_owner", REQUEST_OWNER)       # the real one, not the fixture's stand-in
+    cid = cos._history.ensure_default()["conversation_id"]
+    _voice(cos._history, "xai", owner=7)
+    sent = cos.app.test_client().post("/ui/send", headers={"X-Minimoi-Auth-Id": "7"}, json={
+        "text": "hello", "request_id": "b" * 32, "conversation_id": cid, "background": background, "_owner": "someone-else"})
+    assert sent.status_code == (202 if background else 200), sent.get_json()
+    deadline = time.monotonic() + 5
+    while not model_route.last_turn(cos._history, cid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert seen == ["openai/gpt-6-sol"] and model_route.last_turn(cos._history, cid)["route_id"] == SOL
+
+
+def test_a_spoken_request_takes_the_owners_voice_model(page, monkeypatch):
+    """Her voice runs the turn on its own thread, through the function chief_of_staff hands it (direct_voice.typed_turn)."""
+    from domains.cos.direct_voice import ChiefOfStaff
+    cos, seen, _ = page
+    monkeypatch.setattr(model_route, "_request_owner", REQUEST_OWNER)
+    cid = cos._history.ensure_default()["conversation_id"]
+    _voice(cos._history, "xai", owner=7)
+    host = object.__new__(ChiefOfStaff)
+    host._files = lambda: None
+    host._request_binding = lambda: {"origin": "owner", "principal": "7", "owner_request_id": None}
+    host._owner_turn = lambda *a, **k: cos._voice_owner_turn(*a, **k)
+    host._result = lambda name, result, files, before: {"ok": True}
+    assert host.typed_turn(cid, "7", str(uuid.uuid4()), 1, "consult", "what is next", item="t1") == {"ok": True}
+    assert seen == ["openai/gpt-6-sol"] and model_route.last_turn(cos._history, cid)["route_id"] == SOL
 
 
 def test_a_page_turn_with_a_broken_catalogue_sends_nothing(page):
