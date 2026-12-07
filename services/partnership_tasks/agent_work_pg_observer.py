@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from core.minimoi_actions.grants import _decode
 from core.canonical_json import digest
+from core.mc_delegation_dispatcher.snapshot import OWNED,TERMINAL
 from .agent_work_journal import Unavailable
 from .agent_work_sources import Observation
 
@@ -43,7 +44,8 @@ class PostgresObserver:
         ), candidates AS (
             SELECT a.operation_id,a.task_id,a.card_id,a.bundle_digest,a.fence_generation,a.data_scope,
                 o.kind,o.applied,o.task_id AS actual_task,o.digest,o.card_id AS actual_card,o.fence,
-                d.request_id::text,d.generation,d.actor,d.state,d.started_at,d.heartbeat_at,d.progress_at,
+                d.request_id::text,d.generation,d.actor,d.state,d.cancel_requested,
+                COALESCE(d.lease_until<=clock_timestamp(),true) AS lease_over,d.started_at,d.heartbeat_at,d.progress_at,
                 g.grant_id::text,e.installation,e.environment,e.restore_epoch::text,
                 CASE WHEN octet_length(g.definition::text)<=65536 THEN g.definition END AS definition,
                 g.definition_digest,g.expires_at,g.max_operations
@@ -83,7 +85,10 @@ class PostgresObserver:
                     or grant.expires_at!=datetime.fromisoformat(r['expires_at']) or grant.max_operations!=r['max_operations']):
                 raise Unavailable('grant_binding_invalid')
             row={k:r[k] for k in ('operation_id','task_id','card_id','bundle_digest','fence_generation','data_scope')}
-            row.update(id=r['request_id'],generation=r['generation'],actor=r['actor'],state=r['state'],reason=r['state'],
+            # As the dispatcher's own board shows it: work whose lease is over is not running, whatever its row still says.
+            state='lapsed' if r['state'] in OWNED and r['lease_over'] else r['state']
+            row.update(id=r['request_id'],generation=r['generation'],actor=r['actor'],state=state,
+                reason='stop_requested' if r['cancel_requested'] and state not in TERMINAL else state,
                 generation_semantics='current_delegation_lease_generation',accepted_semantics='durable_admission',
                 observed_start=r['started_at'],heartbeat_at=r['heartbeat_at'],progress_at=r['progress_at'],accepted=True,
                 receipt_ref=dict(store='mc_task_operations',id=r['operation_id'],edition=None,digest=r['bundle_digest']))

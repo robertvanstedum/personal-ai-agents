@@ -101,6 +101,17 @@ def test_attempt_exact_state_current_generation(pg,state):
     assert 'SECRET' not in json.dumps(o.records)
 
 
+@pytest.mark.parametrize('state,lease,stop,shown,reason',[
+    ('running','1 minute',False,'running','running'),('running','-1 second',False,'lapsed','lapsed'),('claimed',None,False,'lapsed','lapsed'),
+    ('running','1 minute',True,'running','stop_requested'),('running','-1 second',True,'lapsed','stop_requested'),
+    ('cancelled','-1 second',True,'cancelled','cancelled'),('queued',None,False,'queued','queued')])
+def test_attempt_past_its_lease_or_asked_to_stop_is_not_shown_as_running(pg,state,lease,stop,shown,reason):
+    seed(pg)
+    with pg[0].cursor() as cur:
+        cur.execute('UPDATE guild.mc_delegations SET state=%s,lease_until=clock_timestamp()+%s::interval,cancel_requested=%s',(state,lease,stop))
+    r=observe(pg).records[0];assert (r['state'],r['reason'])==(shown,reason)
+
+
 @pytest.mark.parametrize('field',['epoch','principal','installation','digest','fence','missing_grant','missing_attempt'])
 def test_provenance_gap_never_hidden(pg,field):
     grant,ids=seed(pg);c=pg[0]
