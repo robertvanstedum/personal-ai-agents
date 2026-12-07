@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import sqlite3
+import time
 
 from core.mc_delegation_runner import container_backend as contracts
 from services.agent_executor_operator.core import Operator
@@ -104,6 +105,11 @@ def compose_controller(config):
          (d['host_id'],d['host_id']+':runner',d['principal'],d['environment']))
     need(set(host.roles)=={'worker'} and set(host.actors())=={'claude-code'} and set(host.scopes())=={'research'}
          and host.clock_check and host.effect_sink is None,'dedicated_root_controller_required')
+    need((contracts.REVIEW_CAPABILITY in host.capabilities)==(p.profile.profile_id==contracts.REVIEW_PROFILE),
+         'reviewer_seat_capability')
+    if p.profile.profile_id==contracts.REVIEW_PROFILE:
+        from services.agent_executor_linux.review_checkout import ReadOnlyBind,remount_editions
+        remount_editions(p.closure.registry_root,binds=ReadOnlyBind(),deadline=time.monotonic()+60)
     need(host.authority.transport=='dsn' and str(host.authority.dsn_file)==d['database_dsn_file']
          and str(host.authority.values)==config.path('authority'),'canonical_authority_configuration_required')
     for path in (host.artifact_root,host.workspace_root,host.bundle_root,*host.mirrors.values()):
@@ -133,7 +139,7 @@ def compose_controller(config):
         clock=p.clock,host_id=d['host_id'],output_limit_bytes=d['output_limit_bytes'],clock_bound_s=d['clock_bound_s'])
     operator=Operator(contracts=contracts,store=p.ownership,engine=p.engine,profiles=(p.profile,),
         qualification=launch.qualified,clock=p.clock,operator_id=d['operator_id'])
-    backend=contracts.Backend(operator,d['operator_id'],p.profile.digest)
+    backend=contracts.Backend(operator,d['operator_id'],p.profile.digest,p.profile.profile_id)
     def db_clock():
         conn=connect()
         try:

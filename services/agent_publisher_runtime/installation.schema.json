@@ -592,6 +592,124 @@
         "timeout_s",
         "memory_bytes"
       ]
+    },
+    "review_runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "registry_root": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "ownership_directory": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "base_snapshots": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "profile_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "author_worker_ref": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+        },
+        "repository_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_new_objects": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_new_raw_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_object_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_result_entries": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_result_path_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_result_depth": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_tree_walks": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_manifest_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_base_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_base_objects": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "max_new_objects",
+            "max_new_raw_bytes",
+            "max_object_bytes",
+            "max_result_entries",
+            "max_result_path_bytes",
+            "max_result_depth",
+            "max_tree_walks",
+            "max_manifest_bytes",
+            "max_base_bytes",
+            "max_base_objects"
+          ]
+        },
+        "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
+        "cost_cap_usd": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "step_deadline_s": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "registry_root",
+        "ownership_directory",
+        "base_snapshots",
+        "profile_digest",
+        "author_worker_ref",
+        "repository_id",
+        "limits",
+        "minutes",
+        "cost_cap_usd",
+        "step_deadline_s"
+      ]
     }
   },
   "required": [

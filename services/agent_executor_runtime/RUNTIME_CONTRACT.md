@@ -65,12 +65,38 @@ observed Linux/runtime qualification.
 ## Commands and supervision
 
 Run the fixed module as Linux root with exactly one of `validate`, `controller`,
-`watchdog`. `validate` is read-only and reports `qualified:false`: installed state
+`watchdog`, optionally followed by `reviewer` (see below). `validate` is read-only and reports `qualified:false`: installed state
 validation is not a live test. The supplied units are inert templates using the
 retained interpreter path. Installing or enabling them requires the deployment
 review and real qualification. The stream supervisor remains its own existing
 service. Do not change profile/configuration or prune physical records while
 any allocation remains unresolved.
+
+## The reviewer seat
+
+Independent review of a publication runs as a second installation of this same
+runtime on the same machine, with its own host identity, worker sign-in, ownership
+store, evidence and stream state. `reviewer` selects its fixed configuration files
+(`/etc/minimoi/executor-runtime-reviewer.json`, `/etc/minimoi/streams-reviewer.json`).
+
+- Its profile is `claude-subscription-review-v1`, qualified once. The profile and
+  its closure carry no commit and no checkout: each launch names the result commit,
+  and the registry resolves only the checkout registered for that repository and
+  commit (`install_review_edition`), verified against the launch.
+- LaunchAuthority requires that checkout to be installed and behind its read-only
+  mount before anything is allocated. A create that fails later stays an unresolved
+  allocation and holds the seat. A reboot drops the mounts; the reviewer controller
+  puts them back when it starts.
+- Its host must offer the capability `seat:independent-review`; a host with any
+  other profile must not. The dispatcher gives a host with a `seat:` capability only
+  items that require it. LaunchAuthority requires that capability on the card for
+  this profile and refuses it for every other one, and accepts only the `review`
+  step of an owner-approved card. A direct research grant never reaches this seat.
+- The publisher asks for the card (`services/agent_publisher_runtime/review_launch.py`)
+  and later records the verdict from the dispatcher's completed item and the
+  operator's retained launch, which must agree. It never approves or starts a card.
+- Review cards use their own root task, held by the published task's verifier seat.
+  That task needs an executor mapping and credential like any other enrolled task.
 
 ## Boundaries still requiring integration or staging proof
 

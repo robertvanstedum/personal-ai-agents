@@ -227,3 +227,21 @@ def test_container_check_runner_composes_from_approved_config(setup):
                 dict(workspace_root=str(setup.root / 'disposable'))):
         with pytest.raises(InstallationUnavailable):
             reload(setup, dict(doc, check_runner=dict(runner, **bad)))
+
+
+def test_review_runner_comes_from_approved_config_only(setup):
+    import json
+    doc = json.loads((setup.load() and (setup.root / 'publisher.json')).read_bytes())
+    for name in ('registry', 'ownership'):
+        (setup.root / name).mkdir(mode=0o700)
+    runner = dict(registry_root=str(setup.root / 'registry'), ownership_directory=str(setup.root / 'ownership'),
+                  base_snapshots=str(setup.root / 'snapshots'), profile_digest='sha256:' + 'a' * 64,
+                  author_worker_ref='author', repository_id='repo', limits=dict(LIMIT_FIELDS), minutes=15,
+                  cost_cap_usd=1, step_deadline_s=3600)
+    assert reload(setup, dict(doc, review_runner=runner)).config['review_runner'] == runner
+    for bad in (dict(registry_root=str(setup.root / 'missing')), dict(ownership_directory=doc['task_root']),
+                dict(registry_root=doc['retained_root']), dict(base_snapshots=str(setup.root)),
+                dict(profile_digest='latest'), dict(limits=dict(LIMIT_FIELDS, max_new_objects=10 ** 9)),
+                dict(minutes=31), dict(cost_cap_usd=3), dict(step_deadline_s=1), dict(extra=True)):
+        with pytest.raises(InstallationUnavailable):
+            reload(setup, dict(doc, review_runner=dict(runner, **bad)))

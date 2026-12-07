@@ -20,6 +20,10 @@ BUILD_PROFILE = 'claude-subscription-build-v1'
 # Independent review of one exact edition: research mechanics over the result
 # tree's retained read-only checkout, by a separately enrolled seat.
 REVIEW_PROFILE = 'claude-subscription-review-v1'
+# Required by every publication-review card and offered only by the reviewer
+# seat's host. The dispatcher gives a host with a seat: capability only items
+# that require it, so ordinary research never lands there, nor a review elsewhere.
+REVIEW_CAPABILITY = 'seat:independent-review'
 MAX_OUTPUT = 2 * 1024 * 1024
 
 
@@ -246,7 +250,8 @@ class Session:
         starts=[n['fields']['container_observation'] for n in self.journal.notes('usage') if 'container_observation' in n['fields']]
         boot_ok=all(n['operator_boot_id']==obs.operator_boot_id for n in starts)
         elapsed=None if not stopped or not boot_ok or obs.started_ns is None or obs.ended_ns is None else (obs.ended_ns-obs.started_ns+999999)//1000000
-        amount=None if elapsed is None else ((elapsed*1000000+59999)//60000)/1000000
+        # Minutes rounded up to the dispatcher's four decimals (store._amount); 0.0001 minute is 6 ms.
+        amount=None if elapsed is None else ((elapsed+5)//6)/10000
         status,answer='interrupted',None
         stop_requested=any('container_stop_reason' in n['fields'] for n in self.journal.notes('usage'))
         if stopped and not stop_requested and authority_valid is True and elapsed is not None and elapsed<=self.intent().cap_ms and obs.logs_complete and not obs.truncated:
@@ -266,7 +271,9 @@ class Backend:
     operator: Operator
     operator_id: str
     profile_digest: str
+    profile_id: str = PROFILE
 
     def session(self, journal, now):
+        need(self.profile_id in (PROFILE,REVIEW_PROFILE), 'profile_refused')
         need(type(self.profile_digest) is str and re.fullmatch(r'sha256:[0-9a-f]{64}', self.profile_digest), 'profile_digest_invalid')
         return Session(self.operator, self.operator_id, journal, now=now)

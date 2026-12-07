@@ -100,6 +100,16 @@ class PublisherInstallation:
             from core.agent_publisher.git_base import GitDeltaLimits
             try:GitDeltaLimits(**r['limits'])
             except Exception:need(False,'check_runner_limits')
+        if 'review_runner' in doc:
+            # The reviewer seat's executor state on this host, plus the packet's retained bases.
+            v=doc['review_runner']
+            for k in ('registry_root','ownership_directory','base_snapshots'):
+                p=existing_root(v[k])
+                need(all(not p.is_relative_to(Path(doc[o])) and not Path(doc[o]).is_relative_to(p)
+                         for o in ('identity_root','task_root','retained_root','disposable_root')),'review_runner_root')
+            from core.agent_publisher.git_base import GitDeltaLimits
+            try:GitDeltaLimits(**v['limits'])
+            except Exception:need(False,'review_runner_limits')
         parent=Path(doc['disposable_root'])
         for ident,target in doc['targets'].items():
             if target['kind']=='git_delta':

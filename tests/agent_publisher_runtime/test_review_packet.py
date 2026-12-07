@@ -1,12 +1,13 @@
 """Review packet from the exact edition; verdicts bound to that edition only."""
 from dataclasses import replace
+import hashlib
 import json
 from types import SimpleNamespace
 
 import pytest
 from core.minimoi_actions.context import ActionContractError
 from core.agent_publisher.retained import encoded
-from services.agent_publisher_runtime.review_packet import parse_verdict, record_review, review_packet, SCHEMA
+from services.agent_publisher_runtime.review_packet import parse_verdict, review_packet, SCHEMA
 from tests.agent_publisher_git.test_delta_artifact import LIMITS
 from tests.agent_publisher_git.test_delta_target import BASE_FILES, rig  # noqa: F401
 
@@ -26,7 +27,7 @@ def answer(pub, **changes):
 
 def test_packet_binds_the_edition_and_shows_the_real_change(rig):  # noqa: F811
     files = {**BASE_FILES, 'keep.txt': ('100644', b'keep\nadded line\n'), 'nested/run': ('100755', b'run'),
-             'new.txt': ('100644', b'brand new\n'), 'bin.dat': ('100644', b'\0\1\2')}
+             'new.txt': ('100644', b'brand new\n'), 'bin.dat': ('100644', b'\0\1\2'), 'late.dat': ('100644', b'text\n' * 2000 + b'\0')}
     files.pop('big.bin')
     pub, _, text = packet(rig, files)
     binding = json.loads(text.split('## Binding\n```json\n')[1].split('\n```')[0])
@@ -37,6 +38,7 @@ def test_packet_binds_the_edition_and_shows_the_real_change(rig):  # noqa: F811
     assert '`nested/run`: 100644' in text and '-> 100755' in text  # mode-only change listed
     assert '`big.bin`:' in text and '-> absent' in text
     assert '`bin.dat`: non-text' in text
+    assert '`late.dat`: non-text' in text and '\0' not in text
     assert text.count('```minimoi-review-verdict') == 1
 
 
@@ -69,23 +71,12 @@ def test_verdict_is_accepted_only_for_this_edition(rig):  # noqa: F811
             parse_verdict(output, pub)
 
 
-def test_record_review_uses_the_installed_session(rig):  # noqa: F811
-    pub, _, _ = packet(rig, None)
-    calls = []
-    session = SimpleNamespace(review=lambda **kw: calls.append(kw) or 'recorded')
-    out = answer(pub, verdict='rejected', blocking_findings=['missing test'])
-    assert record_review(session, pub, out) == 'recorded'
-    assert calls == [dict(verdict='rejected', blocking_findings=('missing test',), report=out)]
-    with pytest.raises(ActionContractError):
-        record_review(session, pub, answer(pub, result_revision='e' * 40))
-    assert len(calls) == 1
-
-
 def test_packet_always_fits_the_brief_bound(rig):  # noqa: F811
     from services.agent_publisher_runtime.review_packet import PACKET_LIMIT
     many = {**BASE_FILES, **{f'dir/{"p" * 120}{i}.txt': ('100644', f'{i}\n'.encode() * 50) for i in range(400)}}
     _, _, text = packet(rig, many)
-    assert len(text.encode()) <= PACKET_LIMIT <= 32768
+    from core.mc_delegation_dispatcher.cards import MAX_BRIEF
+    assert len(text.encode()) <= PACKET_LIMIT <= MAX_BRIEF
     assert 'more additions or modifications not listed' in text and text.count('```minimoi-review-verdict') == 1
     assert 'diffs omitted at the packet limit' in text and '## Binding' in text
 
@@ -110,18 +101,19 @@ def test_review_launch_is_accepted_only_from_the_reviewer_seat_at_this_edition(r
     from uuid import uuid4
     from core.mc_delegation_runner.container_backend import (LaunchIntent, Observation, ContainerState,
                                                               REVIEW_PROFILE)
-    from services.agent_executor_operator.profile import Profile
+    from core.mc_delegation_runner.commands import PREAMBLE
+    from services.agent_executor_operator.profile import EDITION_CHECKOUT, EDITION_COMMIT, Profile
     from services.agent_publisher_runtime.review_packet import record_review_launch
     pub, _, text = packet(rig, None)
     brief = text.encode()
-    seat = Profile('principal', 'repo', pub.result_revision, 'sha256:' + '1' * 64, 'sha256:' + '2' * 64,
-                   'sha256:' + '3' * 64, 'sha256:' + '4' * 64, 'sha256:' + '5' * 64, 'checkout', 'reviewer', 'relay',
+    seat = Profile('principal', 'repo', EDITION_COMMIT, 'sha256:' + '1' * 64, 'sha256:' + '2' * 64,
+                   'sha256:' + '3' * 64, 'sha256:' + '4' * 64, 'sha256:' + '5' * 64, EDITION_CHECKOUT, 'reviewer', 'relay',
                    profile_id=REVIEW_PROFILE)
     seats = {'author': 'author-account', 'reviewer': 'reviewer-account', 'twin': 'reviewer-account'}  # another seat on the reviewer's account
 
-    def launch(profile=seat, brief=text, stdout=None, **obs):
+    def launch(profile=seat, brief=text, stdout=None, commit=pub.result_revision, **obs):
         intent = LaunchIntent(str(uuid4()), str(uuid4()), 1, 'principal', 'dev', profile.profile_id, profile.digest,
-                              'repo', profile.commit, brief,
+                              'repo', commit, PREAMBLE + brief,
                               (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(), 60000, 1024)
         doc = dict(launch_id=intent.launch_id, intent_digest=intent.digest, operator_id='op', operator_boot_id='b',
                    sequence=3, state='terminated', containers=(ContainerState('cli', 'a' * 64, True, 0),
@@ -131,18 +123,21 @@ def test_review_launch_is_accepted_only_from_the_reviewer_seat_at_this_edition(r
         doc.update(obs)
         return intent, Observation(**doc)
 
-    def call(intent, obs, *, profile=seat, author='author', outcome=None, packet=brief):
+    def call(intent, obs, *, profile=seat, author='author', packet=brief, **item):
+        row = dict(request_id=intent.request_id, generation=intent.generation, state='completed',
+                   artifacts=[dict(kind='output', sha256=hashlib.sha256(answer(pub)).hexdigest())])
+        row.update(item)
         return record_review_launch(session, pub, packet=packet, repository_id='repo', intent=intent, observation=obs,
-                                    outcome=outcome or dict(status='completed', answer=answer(pub).decode()),
-                                    reviewer_profile=profile, author_auth_ref=author, seat_identity=seats.get)
+                                    item=row, reviewer_profile=profile, author_auth_ref=author, seat_identity=seats.get)
     calls = []
-    session = SimpleNamespace(review=lambda **kw: calls.append(kw) or 'recorded')
+    session = SimpleNamespace(_review_launched=lambda **kw: calls.append(kw) or 'recorded')
     intent, obs = launch()
     assert call(intent, obs) == 'recorded'
     assert calls[0]['verdict'] == 'approved' and calls[0]['report'] == answer(pub)
     other = replace(pub, operation_id=str(uuid4()))
     forged = text.replace(pub.operation_id, other.operation_id)
-    research = replace(seat, profile_id='claude-subscription-research-v1')
+    research = replace(seat, profile_id='claude-subscription-research-v1', commit=pub.result_revision,
+                       checkout_ref='checkout')
     bad = [dict(call=dict(author='reviewer')), dict(call=dict(author='twin')), dict(call=dict(author=None)),
            dict(observation=dict(state='unknown')),
            dict(observation=dict(logs_complete=False)), dict(observation=dict(truncated=True)),
@@ -152,8 +147,10 @@ def test_review_launch_is_accepted_only_from_the_reviewer_seat_at_this_edition(r
            dict(observation=dict(intent_digest='sha256:' + '0' * 64)),
            dict(observation=dict(stdout=answer(pub))),  # raw text is not the CLI's result envelope
            dict(observation=dict(stdout=envelope(answer(pub), is_error=True))),
-           dict(call=dict(outcome=dict(status='interrupted', answer=None))),
-           dict(call=dict(outcome=dict(status='completed', answer='something else'))),
+           dict(call=dict(state='interrupted')), dict(call=dict(artifacts=[])), dict(call=dict(generation=2)),
+           dict(call=dict(request_id=str(uuid4()))),
+           dict(call=dict(artifacts=[dict(kind='output', sha256='0' * 64)])),  # not what the runner recorded
+           dict(launch=dict(commit=pub.base_revision)),
            dict(launch=dict(brief=text + ' ')),  # brief differs from the packet
            dict(launch=dict(brief=forged), call=dict(packet=forged.encode())),
            dict(launch=dict(profile=research), call=dict(profile=research))]

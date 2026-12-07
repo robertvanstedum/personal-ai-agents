@@ -9,6 +9,8 @@ import stat
 from uuid import UUID
 
 CONFIG='/etc/minimoi/executor-runtime.json'
+# The reviewer seat's own controller, watchdog and state on the same host.
+REVIEWER_CONFIG='/etc/minimoi/executor-runtime-reviewer.json'
 SCHEMA='enrolled-executor-runtime/1'
 OPERATION='delegate.start_research'
 TRANSPORT='linux-docker-executor-v1'

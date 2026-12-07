@@ -2492,7 +2492,7 @@ class HostRuntime:
         return {"state":"owner_hold","request_id":claim["request_id"],"code":code,"answer":answer}
 
     def _run_container(self, claim, env, *, recovery=False):
-        from .container_backend import LaunchIntent, PROFILE, ContractRefused, OperatorUnavailable
+        from .container_backend import LaunchIntent, ContractRefused, OperatorUnavailable
         task=claim["task"]
         session=self.container_backend.session(self.journal(task),self._now)
         reason=None
@@ -2508,7 +2508,7 @@ class HostRuntime:
                 if not 0<cap<=30:
                     return self._refuse(claim,"subscription_limit_invalid")
                 intent=LaunchIntent(str(uuid.uuid4()),claim["request_id"],claim["generation"],
-                    self.host.principal,self.host.environment,PROFILE,self.container_backend.profile_digest,
+                    self.host.principal,self.host.environment,self.container_backend.profile_id,self.container_backend.profile_digest,
                     env.repository,env.ref,commands.PREAMBLE+env.brief,env.deadline.isoformat(),
                     int(cap*60000),min(self.cfg.max_output_bytes,2*1024*1024))
                 permit=self._container_permit(claim,intent)

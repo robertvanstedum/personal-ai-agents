@@ -11,6 +11,7 @@ cannot alter the edition it judges. The broker records it with the
 reviewer's own token (EvidenceBroker.review), never the author's.
 """
 import difflib
+import hashlib
 import json
 import re
 
@@ -20,15 +21,16 @@ from core.agent_publisher.git_delta_artifact import GitDeltaArtifact
 from core.agent_publisher.retained import encoded
 
 SCHEMA = 'minimoi.review-verdict/1'
-# The packet is the reviewer's brief, so it stays inside the executor's 32 KiB
-# brief bound; anything larger is read from the read-only result tree.
+# The packet is the review card's brief, so it stays inside the board's 16,000
+# character brief bound (cards.MAX_BRIEF, envelope.MAX_BRIEF_CHARS); anything
+# larger is read from the read-only result tree.
 FILE_DIFF_LIMIT = 8 * 1024
-PACKET_LIMIT = 32 * 1024
+PACKET_LIMIT = 15 * 1024
 VERDICT_BLOCK = re.compile(r'```minimoi-review-verdict\n(.*?)\n```', re.S)
 
 
 def _text(data):
-    if b'\0' in data[:8192]:
+    if b'\0' in data:  # the board and the launch refuse a brief with NUL
         return None
     try:
         return data.decode('utf-8')
@@ -155,31 +157,27 @@ def parse_verdict(output, pub):
     return doc['verdict'], tuple(f.strip() for f in findings)
 
 
-def record_review(session, pub, output):
-    """Record through the installed candidate session (reviewer token bound there)."""
-    verdict, findings = parse_verdict(output, pub)
-    return session.review(verdict=verdict, blocking_findings=findings, report=output)
-
-
-def record_review_launch(session, pub, *, packet, repository_id, intent, observation, outcome, reviewer_profile,
+def record_review_launch(session, pub, *, packet, repository_id, intent, observation, item, reviewer_profile,
                          author_auth_ref, seat_identity):
     """Record the verdict of one finished reviewer-seat launch for this edition.
 
     Accepted only when the launch ran the review profile at the edition's
     result commit with a packet bound to this edition as its brief, under a
-    seat whose enrolled identity differs from the author's, and the recorded
-    session outcome is completed. ``outcome`` is Session.outcome(...) for this
-    observation (journal-recorded, no stop requested, within cap, complete
-    logs); the answer is re-read here from the CLI's own result envelope and
-    must agree. ``seat_identity`` maps a worker auth_ref to its registered
+    seat whose enrolled identity differs from the author's, and the dispatcher
+    recorded the item completed. ``item`` is that dispatcher row: the runner
+    reports completed only for a launch that kept its authority, was never
+    asked to stop, stayed within its cap and has complete logs. The answer is
+    re-read here from the CLI's own result envelope in the operator's retained
+    observation and must be the output the runner recorded. ``seat_identity`` maps a worker auth_ref to its registered
     identity_ref (trusted wiring over the executor registry). The verdict text
     is the only thing taken from the model's output.
     """
+    from core.mc_delegation_runner.commands import PREAMBLE
     from core.mc_delegation_runner.container_backend import LaunchIntent, Observation, REVIEW_PROFILE
     from core.mc_delegation_runner.subscription import terminal
     from services.agent_executor_operator.profile import Profile
     require(type(intent) is LaunchIntent and type(observation) is Observation and type(reviewer_profile) is Profile
-            and type(outcome) is dict and callable(seat_identity), 'review_launch')
+            and isinstance(item, dict) and callable(seat_identity), 'review_launch')
     require(intent.profile_id == REVIEW_PROFILE and reviewer_profile.profile_id == REVIEW_PROFILE
             and reviewer_profile.matches(intent), 'review_launch_profile')
     seats = (author_auth_ref, reviewer_profile.worker_auth_ref)
@@ -187,8 +185,10 @@ def record_review_launch(session, pub, *, packet, repository_id, intent, observa
             and seats[0] != seats[1], 'review_same_seat')
     identities = tuple(seat_identity(x) for x in seats)
     require(all(type(x) is str and x for x in identities) and identities[0] != identities[1], 'review_same_seat')
-    require(intent.commit == pub.result_revision and type(packet) is bytes and intent.brief.encode() == packet,
-            'review_launch_edition')
+    require(intent.commit == pub.result_revision and type(packet) is bytes
+            and intent.brief.encode() == PREAMBLE.encode() + packet, 'review_launch_edition')
+    require((intent.request_id, intent.generation) == (str(item['request_id']), item['generation']),
+            'review_launch_item')
     shown = packet.decode().split('## Binding\n```json\n', 1)
     require(len(shown) == 2 and shown[1].split('\n', 1)[0] == encoded(_binding(pub, repository_id)).decode(),
             'review_launch_edition')
@@ -202,6 +202,9 @@ def record_review_launch(session, pub, *, packet, repository_id, intent, observa
         parsed = terminal(observation.stdout, cli[0].exit_code)
     except (ValueError, UnicodeError):
         parsed = {'status': 'failed', 'answer': None}
-    require(parsed['status'] == 'completed' and outcome.get('status') == 'completed'
-            and outcome.get('answer') == parsed['answer'], 'review_launch_failed')
-    return record_review(session, pub, parsed['answer'].encode())
+    require(parsed['status'] == 'completed' and item['state'] == 'completed', 'review_launch_failed')
+    recorded = [a['sha256'] for a in item['artifacts'] or [] if a.get('kind') == 'output']
+    require(recorded == [hashlib.sha256(parsed['answer'].encode()).hexdigest()], 'review_launch_output')
+    output = parsed['answer'].encode()
+    verdict, findings = parse_verdict(output, pub)
+    return session._review_launched(verdict=verdict, blocking_findings=findings, report=output)

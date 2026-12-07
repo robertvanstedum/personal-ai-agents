@@ -10,6 +10,7 @@ from .service import Service
 from .wire import Attach,need,directory,private_directory,decode
 
 CONFIG='/etc/minimoi/streams.json'
+REVIEWER_CONFIG='/etc/minimoi/streams-reviewer.json'
 KEYS={'ownership_directory','registry_directory','evidence_directory','state_directory','docker_socket','docker_api_version'}
 
 def configuration(path):
@@ -41,8 +42,8 @@ def compose(values):
     return Server(service,os.path.join(root,'control.sock'),0)
 
 def main():
-    need(sys.platform=='linux' and os.geteuid()==0 and len(sys.argv)==1)
-    server=compose(configuration(CONFIG))
+    need(sys.platform=='linux' and os.geteuid()==0 and sys.argv[1:] in ([],['reviewer']))
+    server=compose(configuration(REVIEWER_CONFIG if sys.argv[1:] else CONFIG))
     for sig in (signal.SIGTERM,signal.SIGINT):signal.signal(sig,lambda *_:server.close())
     try:server.serve()
     finally:server.drain();server.service.close()

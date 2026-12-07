@@ -81,9 +81,9 @@ class Engine:
         with sqlite3.connect(self.path,timeout=1) as c:return [json.loads(r[0]) for r in c.execute('SELECT body FROM containers')]
 
 
-def monitor(root,engine_path,profile,boot,stop):
+def monitor(root,engine_path,profile,boot,stop,operator_id='synthetic-operator'):
     op=Operator(contracts=contracts(),store=Store(root),engine=Engine(engine_path),profiles=(profile,),
-        qualification=qualified,clock=Clock(boot),operator_id='synthetic-operator')
+        qualification=qualified,clock=Clock(boot),operator_id=operator_id)
     run(op,stop)
 
 

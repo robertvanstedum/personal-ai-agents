@@ -24,7 +24,7 @@ class RuntimeClosure:
         for key in ('code_manifest','config_manifest','relay_manifest'):
             retained._source_closure(root,doc[key],end)
         retained._build_receipt(root,doc['build_manifest'],self.profile,doc['code_manifest'],doc['config_manifest'],
-            doc['relay_manifest'],doc['checkout']['projection_sha256'],end)
+            doc['relay_manifest'],retained.checkout_projection(doc),end)
         need(doc['code_manifest']==self.profile.code_digest and doc['config_manifest']==self.profile.config_digest)
         manifest=retained._json(root/'closures'/(self.profile.config_digest[7:]+'.json'),end)
         need(QUALIFICATION_FILE in manifest['files'],'runtime_qualification_configuration_missing')
@@ -33,11 +33,17 @@ class RuntimeClosure:
         facts=json.loads(raw);profile=asdict(self.profile);profile.pop('config_digest') # no hash cycle
         need(facts=={'schema':'executor-qualification-configuration/1','profile':profile,
             'host_id':self.host_id,'operator_id':self.operator_id,'transport_ref':TRANSPORT,
-            'work_kind':'task','operation':OPERATION,'checkout_projection_sha256':doc['checkout']['projection_sha256'],
+            'work_kind':'task','operation':OPERATION,'checkout_projection_sha256':retained.checkout_projection(doc),
             'network_id':doc['network_id'],'cgroup_parents':doc['cgroup_parents'],
             'image_environments':doc['image_environments'],'relay_manifest':doc['relay_manifest']},
             'runtime_qualification_configuration_mismatch')
         return self
+    def edition(self,intent):
+        """Before anything is allocated: an engine create that fails for a missing
+        tree or mount stays an unresolved allocation and holds the seat."""
+        if self.profile.profile_id==retained.REVIEW:
+            retained.edition_ready(self.registry_root,intent.repository_id,intent.commit,
+                mounts=retained.ReadOnlyCheckoutMount(),deadline=time.monotonic()+1)
     def requirement(self,requirement):
         need(requirement.profile==self.profile.profile_id
              and requirement.image_sha256==self.profile.cli_image[7:]

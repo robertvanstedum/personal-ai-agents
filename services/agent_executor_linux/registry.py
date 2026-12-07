@@ -20,7 +20,7 @@ import tarfile
 import time
 from uuid import UUID,uuid4
 
-from services.agent_executor_operator.profile import Profile
+from services.agent_executor_operator.profile import Profile,REVIEW
 from services.agent_executor_operator.store import Store
 from .adapter import Registry
 from .config import CID,DIGEST,NAME,ResolvedLaunch,approved_environment,gate_identity,need,plan_copy
@@ -37,6 +37,9 @@ WORKER_UID=65531
 
 def canonical(value):return json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 def sha(data):return 'sha256:'+hashlib.sha256(data).hexdigest()
+# What a review profile's build receipt and qualification facts bind in place of
+# one checkout's projection: the checkout comes from the edition registry.
+EDITION_PROJECTION=sha(canonical({'schema':'review-edition/1','checkout':'registered-per-launch'}))
 def check_time(deadline):need(type(deadline) in (float,int) and time.monotonic()<deadline)
 
 
@@ -145,7 +148,7 @@ def _immutable(path,value):_immutable_bytes(path,canonical(value))
 def initialize(root):
     """Explicit installer preparation; root must already be private and trusted."""
     root=_root(root)
-    for name in ('profiles','checkouts','closures','workers','launches','bases'):
+    for name in ('profiles','checkouts','closures','workers','launches','bases','editions'):
         path=root/name
         if path.exists():_directory(path,os.geteuid(),0o700)
         else:_mkdir(path)
@@ -353,12 +356,14 @@ def register_profile(root,profile,*,checkout,code_manifest,config_manifest,relay
     need(code_manifest==profile.code_digest and config_manifest==profile.config_digest)
     for d in (code_manifest,config_manifest,relay_manifest):
         _source_closure(root,d,deadline)
-    _build_receipt(root,build_manifest,profile,code_manifest,config_manifest,relay_manifest,checkout['projection_sha256'],deadline)
-    need(type(checkout) is dict and 'readonly_mount' in checkout and DIGEST.fullmatch(checkout['archive_sha256'])
-         and DIGEST.fullmatch(checkout['manifest_sha256']))
-    manifest=root/'checkouts'/checkout['archive_sha256'][7:]/'manifest.json'
-    raw=_read(manifest,deadline=deadline);need(sha(raw)==checkout['manifest_sha256'])
-    doc=json.loads(raw);need(doc['commit']==profile.commit)
+    if profile.profile_id==REVIEW:need(checkout is None) # each launch resolves its registered edition
+    else:
+        need(type(checkout) is dict and 'readonly_mount' in checkout and DIGEST.fullmatch(checkout['archive_sha256'])
+             and DIGEST.fullmatch(checkout['manifest_sha256']))
+        raw=_read(root/'checkouts'/checkout['archive_sha256'][7:]/'manifest.json',deadline=deadline)
+        need(sha(raw)==checkout['manifest_sha256'] and json.loads(raw)['commit']==profile.commit)
+    _build_receipt(root,build_manifest,profile,code_manifest,config_manifest,relay_manifest,
+        checkout_projection({'checkout':checkout}),deadline)
     _worker(root,profile.worker_auth_ref,deadline)
     for role in ('cli','tools'):
         approved_environment(tuple(image_environments[role]),role)
@@ -374,6 +379,53 @@ def register_profile(root,profile,*,checkout,code_manifest,config_manifest,relay
     if build is not None:doc['build']=build
     _immutable(root/'profiles'/(profile.digest[7:]+'.json'),doc)
     return profile.digest
+
+
+def checkout_projection(doc):
+    """Checkout binding of one registered profile document."""
+    return EDITION_PROJECTION if doc['checkout'] is None else doc['checkout']['projection_sha256']
+
+
+def _edition_path(root,repository_id,commit):
+    reference(repository_id);need(type(commit) is str and re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})',commit))
+    return root/'editions'/(hashlib.sha256(canonical([repository_id,commit])).hexdigest()+'.json')
+
+
+def register_edition(root,*,repository_id,commit,checkout,mounts,deadline):
+    """Installer only: one sealed checkout as the review tree of (repository, commit).
+
+    Create-only. Every file is verified again here, through the host readonly
+    mount, before the record exists. The tree is a function of the commit alone;
+    which artifact and operation are under review is bound by the packet.
+    """
+    root=_root(root);initialize(root);path=_edition_path(root,repository_id,commit)
+    need(type(checkout) is dict and 'readonly_mount' in checkout)
+    _verify_checkout(root,checkout,commit,deadline,mounts=mounts,content=True)
+    doc={'schema':'review-edition/1','repository_id':repository_id,'commit':commit,'checkout':checkout}
+    # Whole or absent: a crash here must leave something a repeated install can finish.
+    need(not path.exists());draft=path.with_name('.'+path.name);draft.unlink(missing_ok=True)
+    _immutable(draft,doc);os.rename(draft,path)
+    fd=_open_directory(str(path.parent))
+    try:os.fsync(fd)
+    finally:os.close(fd)
+    return doc
+
+
+def review_edition(root,repository_id,commit,*,deadline):
+    """The registered edition checkout, or None when this commit was never installed."""
+    path=_edition_path(root,repository_id,commit)
+    if not path.exists():return None
+    doc=_json(path,deadline)
+    need(set(doc)=={'schema','repository_id','commit','checkout'} and
+         (doc['schema'],doc['repository_id'],doc['commit'])==('review-edition/1',repository_id,commit))
+    return doc['checkout']
+
+
+def edition_ready(root,repository_id,commit,*,mounts,deadline):
+    """Installed and behind its readonly mount right now; resolve() verifies the files."""
+    root=_root(root);checkout=review_edition(root,repository_id,commit,deadline=deadline);need(checkout is not None)
+    proof=mounts.proof(root/'checkouts'/checkout['archive_sha256'][7:]/'tree',deadline)
+    need(_stable_mount(proof)==checkout['readonly_mount'])
 
 
 def _build_receipt(root,receipt_digest,profile,code,config,relay,projection,deadline):
@@ -628,8 +680,11 @@ class FilesystemRegistry(Registry):
         for key,expected in (('code_manifest',profile.code_digest),('config_manifest',profile.config_digest),('relay_manifest',doc['relay_manifest'])):
             d=doc[key];need(d==expected and DIGEST.fullmatch(d))
             _source_closure(self.root,d,deadline)
-        _build_receipt(self.root,doc['build_manifest'],profile,profile.code_digest,profile.config_digest,doc['relay_manifest'],doc['checkout']['projection_sha256'],deadline)
-        tree,_=_verify_checkout(self.root,doc['checkout'],profile.commit,deadline,mounts=self.mounts)
+        _build_receipt(self.root,doc['build_manifest'],profile,profile.code_digest,profile.config_digest,doc['relay_manifest'],checkout_projection(doc),deadline)
+        review=profile.profile_id==REVIEW;need((doc['checkout'] is None)==review)
+        checkout=review_edition(self.root,intent.repository_id,intent.commit,deadline=deadline) if review else doc['checkout']
+        need(checkout is not None) # an edition that was never installed cannot be launched
+        tree,_=_verify_checkout(self.root,checkout,intent.commit,deadline,mounts=self.mounts)
         home,worker=_worker(self.root,profile.worker_auth_ref,deadline)
         _exclusive_auth(self.ownership,row,launch_id,profile.worker_auth_ref)
         marker=_json(self.root/'launches'/('.prepare-'+launch_id+'.json'),deadline)

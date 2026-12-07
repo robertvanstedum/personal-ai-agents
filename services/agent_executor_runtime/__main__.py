@@ -4,14 +4,14 @@ import os
 import signal
 import sys
 import threading
-from .configuration import load,need
+from .configuration import load,need,CONFIG,REVIEWER_CONFIG
 from .factory import compose_controller,compose_watchdog,validate
 
 
 def main():
-    need(sys.platform=='linux' and os.geteuid()==0 and len(sys.argv)==2
-         and sys.argv[1] in ('controller','watchdog','validate'))
-    config=load();mode=sys.argv[1]
+    need(sys.platform=='linux' and os.geteuid()==0 and len(sys.argv) in (2,3)
+         and sys.argv[1] in ('controller','watchdog','validate') and sys.argv[2:] in ([],['reviewer']))
+    config=load(REVIEWER_CONFIG if sys.argv[2:] else CONFIG);mode=sys.argv[1]
     if mode=='validate':
         validate(config);print(json.dumps({'state':'installed_configuration_valid','qualified':False}));return 0
     if mode=='watchdog':

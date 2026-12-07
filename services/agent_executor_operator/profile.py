@@ -5,6 +5,13 @@ import json
 import re
 
 
+REVIEW='claude-subscription-review-v1'
+# A review profile is qualified once and names no commit of its own. Each launch
+# names the edition's result commit; the registry resolves only the checkout
+# registered for exactly that repository and commit.
+EDITION_COMMIT='0'*40
+EDITION_CHECKOUT='registered-edition'
+
 # Each retained profile's fixed tools command profile. Review uses the research
 # entrypoints over a readonly checkout of the edition's result commit.
 TOOLS_PROFILES={'claude-subscription-research-v1':'research-tools-v1',
@@ -36,14 +43,17 @@ class Profile:
         for value in (self.principal,self.repository_id,self.checkout_ref,self.worker_auth_ref,self.relay_ref):
             if not re.fullmatch('[A-Za-z0-9_.:-]{1,128}',value):raise ValueError('registered_reference_required')
         if not re.fullmatch('(?:[0-9a-f]{40}|[0-9a-f]{64})',self.commit):raise ValueError('retained_commit_required')
+        if (self.profile_id==REVIEW)!=(self.commit==EDITION_COMMIT) or (self.profile_id==REVIEW)!=(self.checkout_ref==EDITION_CHECKOUT):
+            raise ValueError('review_edition_per_launch')
 
     @property
     def digest(self):
         return 'sha256:'+hashlib.sha256(json.dumps(asdict(self),sort_keys=True,separators=(',',':')).encode()).hexdigest()
 
     def matches(self,intent):
-        return all(getattr(self,k)==getattr(intent,k) for k in
-                   ('principal','repository_id','commit','profile_id','environment')) and self.digest==intent.profile_digest
+        commit=intent.commit!=EDITION_COMMIT if self.profile_id==REVIEW else intent.commit==self.commit
+        return commit and all(getattr(self,k)==getattr(intent,k) for k in
+                   ('principal','repository_id','profile_id','environment')) and self.digest==intent.profile_digest
 
     def spec(self,intent,operator_id,role):
         """Immutable engine plan. References resolve only in privileged adapter.
@@ -53,7 +63,7 @@ class Profile:
         """
         labels={'operator':operator_id,'launch':intent.launch_id,'intent':intent.digest,
                 'profile':self.digest,'principal':self.principal,'environment':self.environment,
-                'repository':self.repository_id,'commit':self.commit,'role':role}
+                'repository':self.repository_id,'commit':intent.commit if self.profile_id==REVIEW else self.commit,'role':role}
         common=dict(name='minimoi-exec-'+intent.launch_id+'-'+role,role=role,labels=labels,
             image=self.cli_image if role=='cli' else self.tools_image,
             uid=65531 if role=='cli' else 65532,readonly_root=True,privileged=False,

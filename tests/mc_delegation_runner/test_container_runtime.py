@@ -37,7 +37,7 @@ def test_real_runtime_completes_only_from_operator_evidence(tmp_path,mirror,monk
     out=run_pass(rt)
     assert out['state']=='completed',out
     result=fake.items[rid]['result']
-    assert result['usage']=={'amount':0.016667,'unit':'minutes','children_stopped':True}
+    assert result['usage']=={'amount':0.0167,'unit':'minutes','children_stopped':True}
     assert rt.journal(rid+'-g1').calls()[-1]['args']['output_text']=='synthetic answer'
     assert len(op.launches)==1 and op.launches[0].request_id==rid
     assert C.timestamp(op.reads[0][1].lease_until)>=C.timestamp(rt._claim(rid+'-g1')['lease_until'])

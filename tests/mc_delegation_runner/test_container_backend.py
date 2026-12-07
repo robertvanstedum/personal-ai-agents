@@ -109,7 +109,7 @@ def test_only_confirmed_both_stopped_can_complete(tmp_path):
     done=s.accept(observation(i,sequence=2,state='terminated'))
     out=s.outcome(done,authority_valid=True)
     assert out['status']=='completed' and out['answer']=='synthetic answer'
-    assert out['usage']=={'amount':0.016667,'unit':'minutes','children_stopped':True}
+    assert out['usage']=={'amount':0.0167,'unit':'minutes','children_stopped':True}
     with pytest.raises(C.ContractRefused):s.accept(observation(i,sequence=3))
     with pytest.raises(C.ContractRefused):s.accept(replace(done,sequence=3,ended_ns=done.ended_ns+1))
 
@@ -152,7 +152,7 @@ def test_minutes_rounding_does_not_depend_on_decimal_context(tmp_path,precision)
         ctx.prec=precision
         for signal in (InvalidOperation,Inexact,Rounded):ctx.traps[signal]=True
         out=s.outcome(obs,authority_valid=True)
-    assert out['usage']['amount']==10.000017
+    assert out['usage']['amount']==10.0001
     assert out['status']=='interrupted' # observed overrun is never discounted
 
 

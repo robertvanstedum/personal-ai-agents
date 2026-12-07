@@ -717,6 +717,11 @@ UPDATE guild.mc_delegations d SET reservation = CASE WHEN chg.wait IS NULL THEN 
                                                 ELSE d.reservation || jsonb_build_object('held', chg.wait) END
 FROM chg WHERE d.request_id = chg.request_id
 RETURNING d.request_id, d.generation, d.route, chg.wait"""
+def _seats(caps) -> list:
+    """A ``seat:`` capability is exclusive: a host that offers one takes only items that require it."""
+    return [c for c in caps if c.startswith("seat:")]
+
+
 # The oldest item this host can run that doesn't wait. state is checked again here, on the row as locked. Oldest is
 # the order the rows were written in (queue_seq, migration 002), never created_at: the database's wall clock can step
 # back, and a row written after that step would read older than one written before it.
@@ -727,6 +732,7 @@ WHERE w.wait IS NULL AND d.state = 'queued' AND d.route IS NOT NULL AND NOT d.ca
   AND NOT (d.request_id = ANY(%(seen)s::uuid[]))
   AND (d.required_capabilities || jsonb_build_array('actor:' || d.actor, 'scope:' || d.scope,
                                                     'repo:' || d.repository)) <@ %(caps)s::jsonb
+  AND d.required_capabilities @> %(seats)s::jsonb
 ORDER BY d.queue_seq LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
 
 
@@ -1564,7 +1570,7 @@ class DispatcherStore:
                         return None
                     cur.execute(_WAITING_SQL + _CANDIDATE_SQL, {
                         "pairs": open_pairs, "env": self.environment, "principal": self.principal, "seen": seen,
-                        "caps": json.dumps(caps), "after_seq": after_seq})
+                        "caps": json.dumps(caps), "seats": json.dumps(_seats(caps)), "after_seq": after_seq})
                     row = cur.fetchone()
                     if row is None:
                         if self._scope_adapter and after_seq and not wrapped:
@@ -1890,7 +1896,7 @@ class DispatcherStore:
         (R8.3-c). Its one reservation is kept as it is, never charged again."""
         needs = {f"actor:{row['actor']}", f"scope:{row['scope']}", f"repo:{row['repository']}",
                  *(row["required_capabilities"] or [])}
-        if not needs <= set(caps):
+        if not set(_seats(caps)) <= needs <= set(caps):
             return "capability_missing"
         gate = route_refusal(self.authority, row["route"], row["actor"])
         if gate is not None:

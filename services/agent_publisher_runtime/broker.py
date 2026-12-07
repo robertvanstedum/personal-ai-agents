@@ -105,6 +105,12 @@ class CandidateSession:
         self._gate();result=self._owner._broker.tests(self._test,self._pub);self._gate();return result
 
     def review(self,*,verdict,blocking_findings,report):
+        # With a reviewer seat installed, only its retained launch gives a verdict.
+        need('review_runner' not in self._owner._installation.config,'review_launch_required')
+        return self._review_launched(verdict=verdict,blocking_findings=blocking_findings,report=report)
+
+    def _review_launched(self,*,verdict,blocking_findings,report):
+        """record_review_launch only."""
         self._gate()
         result=self._owner._broker.review(self._reviews[0],self._pub,verdict=verdict,blocking_findings=blocking_findings,report=report)
         self._gate();return result

@@ -8,7 +8,7 @@ import time
 
 from core.mc_delegation_dispatcher.store import DispatcherStore,_row_subject
 from core.mc_delegation_runner import commands
-from core.mc_delegation_runner.container_backend import Backend,LaunchIntent,Permit,OperatorUnavailable,timestamp
+from core.mc_delegation_runner.container_backend import Backend,LaunchIntent,Permit,OperatorUnavailable,REVIEW_CAPABILITY,REVIEW_PROFILE,timestamp
 from services.agent_coordinator.executor_admission import ExecutorAdmissions
 from core.minimoi_actions.agent_directory import AgentDirectory
 from services.agent_executor_operator.profile import Profile
@@ -51,7 +51,7 @@ class LaunchAuthority:
         from services.agent_executor_operator.core import Operator
         return (type(backend) is Backend and type(backend.operator) is Operator
             and backend.operator.store is self.ownership and backend.operator.clock is self.clock
-            and backend.profile_digest==self.profile.digest and backend.operator_id==self.closure.operator_id
+            and backend.profile_digest==self.profile.digest and backend.profile_id==self.profile.profile_id and backend.operator_id==self.closure.operator_id
             and backend.operator.qualification==self.qualified and tuple(backend.operator.profiles)==(self.profile,)
             and (host.host_id,host.runner_id,host.principal,host.environment)==
                 (self.host_id,self.runner_id,self.profile.principal,self.profile.environment))
@@ -97,6 +97,11 @@ class LaunchAuthority:
             need(bool(row.get('card_id')) and bool((row.get('facts') or {}).get('card')) and row.get('step') is not None)
             need(self.store._card_refusal(cur,row) is None,'runtime_card_step_mismatch')
         need(_row_subject(row) in grant.argument_digests,'runtime_grant_subject_mismatch')
+        # The reviewer seat runs publication-review card steps and nothing else;
+        # no other seat runs them.
+        review=self.profile.profile_id==REVIEW_PROFILE
+        need((REVIEW_CAPABILITY in (row['required_capabilities'] or []))==review,'runtime_review_seat_mismatch')
+        if review:need(grant.capability=='delegate.card' and row['step']=='review','runtime_review_card_required')
         reservation=row['reservation'] or {}
         need(reservation.get('unit')=='minutes' and reservation.get('state') is None and not reservation.get('held'))
         cap=Decimal(str(reservation.get('reserved')))-self._prior_usage(row,intent)
@@ -117,7 +122,7 @@ class LaunchAuthority:
 
     def check(self,intent,*,renew):
         need(type(intent) is LaunchIntent and self.profile.matches(intent) and type(renew) is bool)
-        began=time.monotonic();local_before=self.clock.now();self.closure.verify()
+        began=time.monotonic();local_before=self.clock.now();self.closure.verify();self.closure.edition(intent)
         if renew:need(self.store.renew(intent.request_id,intent.generation,protocol=2,runner_id=self.runner_id) is True,'runtime_renew_refused')
         result=None
         with self.store._tx() as cur:
@@ -154,7 +159,8 @@ class LaunchAuthority:
     def permit(self,intent):
         try:
             checked=self.check(intent,renew=True)
-            return Permit(intent.request_id,intent.generation,checked.valid_until.isoformat(),checked.verified_at.isoformat())
+            return Permit(intent.request_id,intent.generation,checked.valid_until.astimezone(timezone.utc).isoformat(),  # the database may not run in UTC
+                          checked.verified_at.astimezone(timezone.utc).isoformat())
         except Exception:raise OperatorUnavailable('enrolled_launch_authority_unavailable') from None
 
     def qualified(self,profile,intent):

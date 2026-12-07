@@ -160,6 +160,29 @@ def test_runtime_publish_requires_own_candidate_and_retained_approval(installed)
     with pytest.raises(SourceRefused):r.runtime.publish(s)
 
 
+def test_review_entry_points_need_the_installed_runner_and_a_current_candidate(installed):
+    r=installed;s=candidate(r);calls=[]
+    for call in (lambda x:r.runtime.request_review(x,'TK-review','lead-client'),lambda x:r.runtime.record_review(x,'TK-review')):
+        r.runtime._reviews=None
+        with pytest.raises(ValueError,match='review_runner_unavailable'):call(s)
+        r.runtime._reviews=SimpleNamespace(request=lambda *a:calls.append(a) or 'asked',record=lambda *a:calls.append(a) or 'recorded')
+        with pytest.raises(ValueError,match='installed_candidate_required'):call(object())
+        assert call(s) in ('asked','recorded')
+    assert calls==[(r.pub,'TK-review','lead-client'),(s,r.pub,'TK-review')]
+    stop(r,Target('task',r.pub.task_id))
+    with pytest.raises(ValueError):r.runtime.request_review(s,'TK-review','lead-client')
+    with pytest.raises(ValueError):r.runtime.record_review(s,'TK-review')
+    assert len(calls)==2
+
+
+def test_installed_reviewer_seat_is_the_only_source_of_a_verdict(installed,monkeypatch):
+    r=installed;s=candidate(r);config=dict(r.broker._installation.config,review_runner={})
+    monkeypatch.setattr(PublisherInstallation,'config',property(lambda self:config))
+    monkeypatch.setattr(PublisherInstallation,'unchanged',lambda self:self) # changed configuration is refused elsewhere
+    with pytest.raises(ValueError,match='review_launch_required'):s.review(verdict='approved',blocking_findings=(),report=b'typed in')
+    s.tests();s._review_launched(verdict='approved',blocking_findings=(),report=b'from the launch');assert s.seal()
+
+
 def test_timed_out_check_prohibits_seal(installed):
     r=installed;s=candidate(r)
     r.broker._broker.test_runner=LocalChecks({'unit':('/bin/sleep','1')},timeout=.02)

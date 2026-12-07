@@ -12,7 +12,11 @@ class Runtime:
         self.broker=InstalledBroker(installation,service,authority,checks,
             broker_token=installation.token_file('broker'),broker_binding_id=installation.config['broker_binding_id'])
         self.policy_projection=BoardPolicyProjection(installation,connect)
-        self._installation=installation;self._repository=repository
+        self._installation=installation;self._repository=repository;self._reviews=None
+        if 'review_runner' in installation.config:
+            from .review_launch import ReviewLaunches
+            self._reviews=ReviewLaunches(installation.config['review_runner'],data_scope=installation.config['data_scope'],
+                kept=repository.kept,service=service,connect=connect)
         self._publishers={key:Publisher(connect,repository,target,worker_id=installation.config['worker_id']) for key,target in targets.items()}
 
     def _session(self,session):
@@ -24,6 +28,16 @@ class Runtime:
         """Bind existing caller-approved authority; never issue or approve a grant."""
         pub=self._session(session)
         self._repository.retain_operation(pub,context,intent)
+
+    def request_review(self,session,review_task_id,lead_client):
+        """Put this edition's review card on the board. The owner's approval starts it."""
+        pub=self._session(session);need(self._reviews is not None,'review_runner_unavailable')
+        return self._reviews.request(pub,review_task_id,lead_client)
+
+    def record_review(self,session,review_task_id):
+        """Verdict of the finished review card, from retained records only."""
+        pub=self._session(session);need(self._reviews is not None,'review_runner_unavailable')
+        return self._reviews.record(session,pub,review_task_id)
 
     def publish(self,session):
         pub=self._session(session)

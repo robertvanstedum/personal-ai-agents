@@ -10,28 +10,37 @@ from those objects (no git archive, so no .gitattributes export rules,
 filters or line-ending conversion can change it); the ordinary
 install_checkout then verifies every member against the commit's tree as Git
 lists it before anything is retained. The scratch store is always removed;
-if removal fails the call fails. An edition already installed is refused
-(create-only): reuse its checkout.
+if removal fails the call fails. The archive is a function of the result tree,
+so a repeated install finds the checkout it already made and reuses it.
 
-The returned checkout is then sealed after the host readonly bind mount
-(seal_checkout) and named by a review profile whose commit is the result
-commit, so register_profile binds the profile to this edition and no other.
+install_review_edition then adds the host readonly bind mount, seals the
+checkout (every file verified again through that mount) and registers it as
+the one tree a review launch at this repository and commit can read. It is
+repeatable after a crash at any step and after a host reboot. The reviewer
+seat itself is qualified once; nothing about it changes per edition.
 No container start, no qualification, no task authority.
 """
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import tarfile
 import tempfile
+import time
 
 from core.agent_publisher.git_base import BaseSnapshot, BaseSnapshotRef, walk_tree
 from core.agent_publisher.git_delta_artifact import GitDeltaArtifact
 from core.agent_publisher.git_delta_target import _loose
 from . import build_workspace as bw
 from .config import need
-from .registry import _root, check_time, git_tree, initialize, install_checkout
+from .registry import (_directory, _json, _read, _root, _verify_checkout, canonical, check_time, git_tree, initialize,
+                       install_checkout, register_edition, review_edition, seal_checkout, sha)
 
 
 def install_review_checkout(root, raw, *, artifact_sha256, result_revision, git='/usr/bin/git', deadline):
@@ -96,7 +105,104 @@ def install_review_checkout(root, raw, *, artifact_sha256, result_revision, git=
                     info.size, info.mode = len(data), 0o755 if mode == '100755' else 0o644
                     tar.addfile(info, io.BytesIO(data))
         archive.chmod(0o600)
+        with open(archive, 'rb') as stream:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1 << 20), b''):
+                check_time(deadline)
+                digest.update(chunk)
+        kept = root / 'checkouts' / digest.hexdigest()
+        if kept.exists():  # made by an earlier run; sealing verifies every file again
+            raw_manifest = _read(kept / 'manifest.json', deadline=deadline)
+            manifest = json.loads(raw_manifest)
+            need(manifest['commit'] == result_revision)
+            return {'archive_sha256': 'sha256:' + digest.hexdigest(), 'manifest_sha256': sha(raw_manifest),
+                    'tree_identity': _directory(kept / 'tree', os.geteuid(), 0o555),
+                    'projection_sha256': sha(canonical(manifest['projection']))}
         return install_checkout(root, repo, result_revision, archive, git=git, deadline=deadline,
                                 omit_symlinks=links)
     finally:
         shutil.rmtree(scratch)
+
+
+class ReadOnlyBind:
+    """Fixed-argv host bind mount of one retained tree onto itself; root only."""
+    MOUNT, TABLE = '/usr/bin/mount', '/proc/self/mountinfo'
+
+    def _readonly(self, tree):
+        """One entry per mount at exactly this tree: whether it is read-only."""
+        with open(self.TABLE, 'rb') as stream:
+            data = stream.read(1024 * 1024 + 1)
+        need(len(data) <= 1024 * 1024)
+        rows = [line.split() for line in data.decode('ascii').splitlines()]
+        return ['ro' in row[5].split(',') for row in rows
+                if re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), row[4]) == str(tree)]
+
+    def _mount(self, options, *paths, deadline):
+        subprocess.run([self.MOUNT, '-o', options, *paths],
+                       env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'}, stdin=subprocess.DEVNULL,
+                       capture_output=True, check=True, timeout=max(.1, deadline - time.monotonic()))
+
+    def ensure(self, tree, *, deadline):
+        check_time(deadline)
+        now = self._readonly(tree)
+        if not now:  # first install, or gone after a reboot
+            self._mount('bind,ro,nodev,nosuid', str(tree), str(tree), deadline=deadline)
+        elif now == [False]:  # mount(8) binds first and sets read-only second; it was stopped in between
+            self._mount('remount,bind,ro,nodev,nosuid', str(tree), deadline=deadline)
+        need(self._readonly(tree) == [True])
+
+
+@contextmanager
+def _installing(root, deadline):
+    """One edition install or remount at a time on this host."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        while True:
+            check_time(deadline)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _tree(root, checkout):
+    return root / 'checkouts' / checkout['archive_sha256'][7:] / 'tree'
+
+
+def install_review_edition(root, raw, *, repository_id, artifact_sha256, result_revision, binds, mounts,
+                           git='/usr/bin/git', deadline):
+    """The registered review checkout of this result commit, installing what is missing."""
+    root = _root(root)
+    with _installing(root, deadline):
+        initialize(root)
+        checkout = review_edition(root, repository_id, result_revision, deadline=deadline)
+        if checkout is not None:
+            binds.ensure(_tree(root, checkout), deadline=deadline)
+            _verify_checkout(root, checkout, result_revision, deadline, mounts=mounts, content=True)
+            return checkout
+        need(type(raw) is bytes and json.loads(raw)['base']['repository_id'] == repository_id)
+        checkout = install_review_checkout(root, raw, artifact_sha256=artifact_sha256,
+                                           result_revision=result_revision, git=git, deadline=deadline)
+        binds.ensure(_tree(root, checkout), deadline=deadline)
+        sealed = seal_checkout(root, checkout, mounts=mounts, deadline=deadline)
+        register_edition(root, repository_id=repository_id, commit=result_revision, checkout=sealed, mounts=mounts,
+                         deadline=deadline)
+        return sealed
+
+
+def remount_editions(root, *, binds, deadline):
+    """Reviewer controller start: a reboot dropped every bind mount. An edition
+    that cannot be mounted stays unready, and its launch is refused; it must not
+    keep the others from being reviewed."""
+    root = _root(root)
+    with _installing(root, deadline):
+        initialize(root)
+        for path in sorted((root / 'editions').glob('[0-9a-f]*.json')):
+            try:
+                binds.ensure(_tree(root, _json(path, deadline)['checkout']), deadline=deadline)
+            except Exception:
+                check_time(deadline)
