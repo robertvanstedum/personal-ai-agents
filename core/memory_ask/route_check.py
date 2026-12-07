@@ -12,10 +12,10 @@ into the Ask query log, which is the record of what Robert and his agents ask, n
   apply it must be found here by keyword **and** by meaning. Found by keyword only is a fail (``meaning_missing``).
 * ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's career-filtered profile, a meaning index,
   answer a fixed neutral question with hits labelled ``meaning``, and answer a fixed career question with no career turn.
-  A career turn is one the public career filter rules match (``career_filter.load()``), the same rules the index is built
-  with, so "resume the build" is not one. The index drops a turn when any part of it matches, so a served passage that
-  matches means the filter was not applied. The private rules are not in this container; ``--expect-digest`` covers them.
-  The probe reads hit passages in this process only to count matches; nothing of them leaves it.
+  A career turn is one the career filter drops, so "resume the build" is not one. Each hit's whole record goes through
+  the filter the index is built with (``career_filter.load()``): a served turn it drops, for its own words, a neighbour's,
+  the title or the record, means the filter was not applied. The private rules are not in this container; they only ever
+  drop more, and ``--expect-digest`` covers them. The probe reads records in this process only to count; nothing leaves it.
 * ``embedder``: the pinned embedder answers its identity check and embeds one fixed text with the right width.
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 NEUTRAL_QUERY = "how do we index and search the vault"                 # fixed; never Robert's words
@@ -55,6 +56,17 @@ def _meta(index_path) -> dict:
         con.close()
 
 
+def _career_turns(rules, shelf_root, hits) -> int:
+    """How many of ``hits`` are turns the filter drops, judged on the whole record as the index build does."""
+    from core.memory_index import chunker
+    kept: dict[str, set[int]] = {}
+    for hit in hits:
+        if hit["file"] not in kept:
+            meta, chunks = chunker.chunk_record((Path(shelf_root) / hit["file"]).read_bytes())
+            kept[hit["file"]] = {c.turn for c in rules.apply(meta, chunks)[1]}
+    return sum(1 for hit in hits if hit["turn"] not in kept[hit["file"]])
+
+
 def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
     from core.memory_index import career_filter, policy, search, store
     try:
@@ -85,7 +97,7 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
     except (store.IndexMissing, store.IndexIncompatible):
         return {"result": FAIL, "code": "index_unavailable"}
     meaning_hits = len(neutral["meaning"])
-    career_hits = sum(1 for h in career["keyword"] + career["meaning"] if rules.matches(str(h.get("passage", ""))))
+    career_hits = _career_turns(rules, shelf_root, career["keyword"] + career["meaning"])
     counts = {"meaning_hits": meaning_hits, "career_hits": career_hits, "meaning": neutral["status"]["meaning"]}
     if career_hits:
         return {"result": FAIL, "code": "career_turn_served", **counts}

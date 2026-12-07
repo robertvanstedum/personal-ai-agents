@@ -193,6 +193,33 @@ def test_a_career_turn_in_an_index_that_claims_the_filter_is_caught(tmp_path):
     assert out["code"] == "career_turn_served" and out["career_hits"] > 0
 
 
+LOOKS_NEUTRAL = "Resume the build and search for the job that stopped."
+LONG_TURN = "\n".join([LOOKS_NEUTRAL] * 20 + [f"Line {n} of the container log." for n in range(80)] + ["Talent acquisition wrote back."])
+
+
+@pytest.mark.parametrize("turns", [
+    [("human", LONG_TURN)],                                                                   # the career words are in another part of the turn
+    [("human", LOOKS_NEUTRAL), ("assistant", "Talent acquisition wrote back.")],              # ... or in the turn next to it
+], ids=["same-turn", "neighbour"])
+def test_a_served_turn_the_filter_drops_is_caught_even_when_its_passage_reads_neutral(tmp_path, turns):
+    shelf, full, rules = make_shelf(tmp_path), tmp_path / "full.sqlite", career_filter.load()
+    add_record(shelf, "codex", "c-mixed", turns, normalizer=5)
+    for n in range(12):
+        add_record(shelf, "codex", f"c-other-{n}", [("human", f"Note {n} on the database container."),
+                                                    ("assistant", f"Container {n} restarted cleanly.")], normalizer=5)
+    assert indexer.update(shelf.root, pinned(), index_path=full, min_free_bytes=0)["code"] == "ok"
+    con = store.connect(full)
+    store.set_meta(con, **indexer.career_meta(rules))                          # claims the filter, never had it
+    con.commit()
+    con.close()
+    served = search.search(route_check.CAREER_QUERY, shelf_root=shelf.root, embedder=pinned(), index_path=full,
+                           caller=policy.Caller(tier="all", scopes=("robert",)), k=5)
+    neutral = [h for h in served["keyword"] if not rules.matches(h["passage"])]
+    assert neutral and route_check._career_turns(rules, shelf.root, neutral) == len(neutral)
+    out = route_check.mc(shelf_root=shelf.root, embedder=pinned(), index_path=full)
+    assert out["code"] == "career_turn_served" and out["career_hits"] > 0
+
+
 def test_career_rules_that_match_nothing_never_pass_the_mc_check(tmp_path, monkeypatch):
     shelf, full = mc_world(tmp_path)
     mc = tmp_path / "mc.sqlite"
