@@ -368,7 +368,7 @@ class ChiefOfStaff(DirectVoiceAdapter):
         """§6.3, in Spec 164 §7's order: the core's direct rules and her rules, her card, then as DATA her briefing and
         bounded continuity, within INSTRUCTIONS_MAX_BYTES. ``page_asks``: OpenAI's page asks (review v3 S6)."""
         token = "\x00cos-voice-memory\x00"
-        built = self._briefing(token)                     # once: it reads files and asks for live status
+        built = self._briefing(token)                     # once: it reads files
         # #542: deployments, production and job health are MC's, not hers: no status digest, and she defers to MC.
         from core.realtime_voice.direct_host import call_identity
         rules = (call_identity(PERSON["name"], PERSON["short"], provider, voice) + "\n\n"

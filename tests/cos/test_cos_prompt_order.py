@@ -31,34 +31,38 @@ def C(monkeypatch, tmp_path):
 @pytest.fixture
 def live(monkeypatch, C):
     """What can differ between two turns, set by the test."""
-    state = {"ops": "ops 1", "build": "build 1", "waiting": "waiting 1", "now": datetime(2026, 12, 6, 10, 0)}
-
-    class _Reply:
-        def json(self):
-            return {"status": state["ops"]}
+    state = {"waiting": "waiting 1", "now": datetime(2026, 12, 6, 10, 0)}
 
     class _Clock(datetime):
         @classmethod
         def now(cls, tz=None):
             return state["now"]
-    monkeypatch.setattr(C.requests, "get", lambda *a, **k: _Reply())
-    monkeypatch.setattr(C, "_read_build_state", lambda: state["build"])
     monkeypatch.setattr(C, "_read_memory", lambda: "MEMORY TEXT")
     monkeypatch.setattr(C, "datetime", _Clock)
     import domains.cos.owner_waiting_client as W
-    monkeypatch.setattr(W, "block", lambda: state["waiting"])
+    monkeypatch.setattr(W, "block", lambda portal=None: state["waiting"])
     return state
 
 
 def test_two_turns_share_everything_before_the_mark(C, live):
     first = C._build_confer_context()["system_prompt"]
-    live.update(ops="ops 2", build="build 2", waiting="waiting 2", now=datetime(2026, 12, 6, 10, 1))
+    live.update(waiting="waiting 2", now=datetime(2026, 12, 6, 10, 1))
     second = C._build_confer_context()["system_prompt"]
     stable, changing = first.split(C.CACHE_STABLE_END)
     assert second.split(C.CACHE_STABLE_END)[0] == stable and second != first
     assert "Working authority:" in stable and "MEMORY TEXT" in stable and "--- CONTEXT FILE ---" in stable
-    for text in ("ops 1", "build 1", "waiting 1", "10:00"):
+    for text in ("waiting 1", "10:00"):
         assert text in changing and text not in stable
+
+
+def test_building_it_asks_no_other_service_and_no_database(C, live, monkeypatch):
+    """#841: the operations status and the old build log are no longer read before a turn."""
+    monkeypatch.setattr(C.requests, "get", lambda *a, **k: pytest.fail("asked another service"))
+    monkeypatch.setattr(C, "_db", lambda: pytest.fail("asked the database"))
+    text = C._build_confer_context()["system_prompt"]
+    for gone in ("OPERATIONS STATUS", "BUILD STATE", "build-state snapshot"):
+        assert gone not in text
+    assert "The current Build Log is /minimoi/data/guild/build_queue.json." in text
 
 
 def test_the_voice_briefing_has_the_same_text_without_the_mark(C, live):
