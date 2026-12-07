@@ -244,7 +244,8 @@ class ScopedDispatcherTests(PostgresFixture,unittest.TestCase):
         with self.assertRaises((AuthorityRefused,ActionContractError)):call({**e,'op':'dispatch','lease':lease})
         self.sql('UPDATE guild.mc_installations SET active=false WHERE installation=%s',(self.pin.installation,))
         self.assertEqual(call({**e,'op':'finish','lease':lease,'state':'unknown','evidence':None})['state'],'ok')
-        self.assertEqual(call({**e,'op':'reconcile'},self.legacy)['state'],'ok')
+        self.assertEqual(call({**e,'op':'reconcile'},self.legacy)['code'],'dispatcher_enrollment_required')
+        self.assertEqual(call({**e,'op':'reconcile'})['state'],'ok')
 
     def test_changed_actual_holder_invalidates_existing_enrollment(self):
         from tests.partnership.synth import cmd

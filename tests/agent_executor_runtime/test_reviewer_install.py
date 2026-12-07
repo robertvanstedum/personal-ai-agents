@@ -213,7 +213,7 @@ def test_runtime_refuses_two_installations_that_share_anything(installation):
         with pytest.raises(RuntimeRefused,match=code):factory.separate(first,config)
     with pytest.raises(RuntimeRefused,match='reviewer_profile'):factory.separate(first,first)
     for change,code in ((dict(host_id='first-host'),'reviewer_shares_identity'),(dict(operator_id='first-operator'),'reviewer_shares_identity'),
-                        (dict(installation='other'),'reviewer_other_installation'),(dict(restore_epoch=str(uuid4())),'reviewer_other_installation')):
+                        (dict(installation='other'),'reviewer_other_installation'),(dict(database_dsn_file='/other'),'reviewer_other_installation'),(dict(restore_epoch=str(uuid4())),'reviewer_other_installation')):
         with pytest.raises(RuntimeRefused,match=code):factory.separate(first,replace(good,document=dict(good.document,**change)))
 
 

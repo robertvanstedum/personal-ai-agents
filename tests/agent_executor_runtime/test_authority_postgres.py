@@ -174,6 +174,8 @@ class RuntimeAuthorityTests(linked.DirectoryExecutorTests):
                      'lease':{'receipt_generation':1,'token':'t'*43,'mode':'execute'}}):
             self.assertEqual(old.effect('host-a:runner',rid,gen,{'key':'k','grant_id':str(uuid4()),
                 'request':{'operation':'fixture.write','operation_version':1,'arguments':{}},**step})['code'],refused)
+        old.heartbeat('host-a:runner','stopped',['actor:claude-code'],protocol=2,
+                      facts=cards_fixture.facts('host-a',announced='stopped'))            # nor pause it by saying goodbye for it
         self.assertEqual(read(),before)
         eid=str(uuid4());self.assertEqual(report(self.store,eid)['state'],'accepted')     # the executor itself still can
         self.assertEqual(report(old,str(uuid4()))['code'],'different_result_already_recorded')

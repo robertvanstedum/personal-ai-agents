@@ -117,7 +117,7 @@ def separate(first,reviewer):
     """The reviewer is a second installation beside the first: same board and
     registry, nothing else in common. Not a proof of two provider accounts."""
     a,b=first.document,reviewer.document
-    need(all(a[k]==b[k] for k in ('installation','environment','restore_epoch','principal','data_scope','journal')),
+    need(all(a[k]==b[k] for k in ('installation','environment','restore_epoch','principal','data_scope','journal','database_dsn_file')),
          'reviewer_other_installation')
     p,q=(Profile(**c.json('profile')) for c in (first,reviewer))
     need(p.profile_id!=contracts.REVIEW_PROFILE and q.profile_id==contracts.REVIEW_PROFILE,'reviewer_profile')

@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 
+from core.mc_delegation_runner.container_backend import REVIEW_PROFILE
 from services.agent_executor_operator.profile import Profile
 from services.partnership_tasks.harness_port import HarnessDispatcher
 from services.partnership_tasks.outbox import HarnessRefused,drain_once
@@ -49,7 +50,7 @@ class Installed:
         from core.mc_delegation_dispatcher.store import Authority,DispatcherStore
         d=config.document;authority=Authority.parse(config.json('authority'));need(authority.speaks_v2)
         self.config,self.tasks=config,{m['task_id'] for m in config.json('executor_mappings')}
-        self.admissions,_=enrolled_admissions(config,Profile(**config.json('profile')))
+        self.profile=Profile(**config.json('profile'));self.admissions,_=enrolled_admissions(config,self.profile)
         connect=connector(config,statement_ms=5000,lock_ms=3000)     # as the container's worker: a timeout costs an approval
         self.service=self.admissions.scope.service
         self.store=DispatcherStore.enrolled(connect,scope_adapter=self.admissions.scope,principal=d['principal'],
@@ -61,13 +62,16 @@ class Installed:
         """What the admission itself checks, before the approval is spent. Grants nothing. Whatever is wrong with
         the card, not with this host, passes here and is refused by the admission, where the board shows it."""
         entry=self.harness.read_outbox(op);need(entry is not None,'lineage_drainer_not_authenticated')
+        # Its checkout is of one commit. A card for another one could only be refused at its launch, its approval gone.
+        need(self.profile.profile_id==REVIEW_PROFILE or entry['packet'].get('ref')==self.profile.commit,'executor_other_commit')
         try:self.harness.catalogue.compile(entry['packet'])
         except ValueError as exc:need(str(exc)!='card_class_unknown','card_class_unknown')
         try:self.harness.root_admission.check(self.store,op,entry['bundle_digest'],entry['task_id'],entry['fence_generation'])
         except HarnessRefused as exc:need(exc.code not in BEHIND,exc.code)
         with self.store._tx() as cur:
             task,_=self.admissions.scope.task(entry['task_id']);mapping=self.admissions._mappings[entry['task_id']]
-            found=self.admissions.checked_snapshot(cur.connection,task,None,work_kind=mapping.work_kind,operation=mapping.operation)
+            found=self.admissions.checked_snapshot(cur.connection,task,self.config.document['host_id']+':runner',
+                work_kind=mapping.work_kind,operation=mapping.operation)
             left=(found.expires_at-found.checked_at).total_seconds()
             need(left>=min(entry['packet'].get('step_deadline_s',LONGEST_S),LONGEST_S),'executor_authority_too_short')
 

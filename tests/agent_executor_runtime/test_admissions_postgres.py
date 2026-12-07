@@ -77,6 +77,19 @@ class AdmissionTests(installed.InstalledReviewerTests):
         path.write_bytes(kept);self.held(op,'executor_credential_changed')  # put right: read afresh, without a restart
         self.assertEqual(self.host.pass_once()['drained'],[(op,'acknowledged')])
 
+    def test_a_card_for_another_commit_or_another_host_waits_with_its_approval(self):
+        op=self.approved();real=admissions.Installed;ref=self.entry(op)['packet']['ref']
+        def seat(commit,host=None):
+            def build(config,token):
+                s=real(config,token)
+                if commit:s.profile=SimpleNamespace(profile_id='claude-subscription-research-v1',commit=commit)
+                if host:s.config=SimpleNamespace(digest=config.digest,document=dict(config.document,host_id=host))
+                return s
+            self.host._kept.clear();return patch.object(admissions,'Installed',build)
+        with seat('f'*40):self.held(op,'executor_other_commit')
+        with seat(None,'other-host'):self.held(op,'executor_runner_mismatch')
+        with seat(ref):self.assertEqual(self.host.pass_once()['drained'],[(op,'acknowledged')])
+
     def test_a_task_no_installation_or_two_installations_claim_waits(self):
         op=self.approved();copy=str(write(Path(self.paths.config).with_name('copy.json'),Path(self.paths.config).read_bytes()))
         self.host.paths=(self.paths.config,copy);self.held(op,'executor_mapping_ambiguous')

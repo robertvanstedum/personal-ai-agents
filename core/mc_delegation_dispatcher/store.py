@@ -941,8 +941,10 @@ class DispatcherStore:
         """After the permanent cutover only an enrolled store may report on an item that is still open. The switch waits
         until no item is open, so every open item is the enrolled executor's; on an ended one a late report is still
         answered as before."""
-        return (self._scope_adapter is None and row["state"] not in TERMINAL
-                and self._cutover(cur, self.principal, self.environment) is not None)
+        return row["state"] not in TERMINAL and self._outside(cur)
+
+    def _outside(self, cur) -> bool:
+        return self._scope_adapter is None and self._cutover(cur, self.principal, self.environment) is not None
 
     @contextmanager
     def _tx(self):
@@ -1378,7 +1380,7 @@ class DispatcherStore:
             if changed or old is None or old["protocol"] != 2:
                 self._event(cur, "host.facts", host_id=facts["host_id"], source="host",
                             body={"runner_id": runner_id, "changed": changed, **facts})
-            if facts["announced"] == "stopped":
+            if facts["announced"] == "stopped" and not self._outside(cur):      # as in _vacated
                 # The owner stopped its children at a checkpoint and said so (G4; E2, E9, E14): each item it holds is
                 # paused, owner unchanged, its lease ended now, and it reconciles on its return. Said here, not at a
                 # sweep, so a restart quicker than a sweep still shows it.
