@@ -64,6 +64,24 @@ def test_real_socketpair_half_close_preserves_response_drain():
     assert json.loads(answer)['result']=={}
 
 
+def test_a_silent_half_hour_does_not_end_the_relay_and_its_lifetime_does(monkeypatch):
+    import time
+    ahead=[0];monkeypatch.setattr(relay,'time',SimpleNamespace(monotonic=lambda:time.monotonic()+ahead[0]))
+    helper,host=socket.socketpair();stdin_r,stdin_w=os.pipe();stdout_r,stdout_w=os.pipe();ended=[];host.settimeout(3)
+    def run():
+        try:relay.pump(helper,stdin_r,stdout_w);ended.append('closed')
+        except relay.RelayFailure:ended.append('failed')
+    thread=threading.Thread(target=run);thread.start()
+    try:
+        for minutes in (1,10,30):
+            ahead[0]=60*minutes;time.sleep(.25);assert not ended
+            os.write(stdin_w,frame(minutes));assert host.recv(4096)==frame(minutes)
+        ahead[0]=relay.LIFETIME_S;thread.join(3);assert ended==['failed']
+    finally:
+        host.close();thread.join(3);helper.close()
+        for fd in (stdin_r,stdin_w,stdout_r,stdout_w):os.close(fd)
+
+
 def test_unix_path_single_connection_no_reconnect(tmp_path,monkeypatch,capsys):
     path=str(tmp_path/'bridge.sock');server=socket.socket(socket.AF_UNIX);server.bind(path);server.listen(1)
     calls=[]

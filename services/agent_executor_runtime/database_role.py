@@ -11,7 +11,9 @@ gets it. Each right below is there because a test fails without it; `readiness`
 reports a role that has less, or more.
 
 It can write the board's work, its grants and new enrollments, so whoever holds it can
-also invent them or bring a revoked grant back. It cannot switch a board, activate an
+also invent them, change any existing grant (what it allows, how often, until when) and
+bring a revoked one back. PostgreSQL has no narrower right for the table lock that issuing
+a grant takes. It cannot switch a board, activate an
 installation or change its epoch, enable a disabled seat, lift a Stop, lengthen an
 existing session, revive a revoked credential or qualification, change the policy, or
 remove anything.

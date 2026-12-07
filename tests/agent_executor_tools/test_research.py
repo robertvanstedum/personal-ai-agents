@@ -253,3 +253,26 @@ def test_search_does_not_swallow_deadline_during_file_read(checkout,monkeypatch)
         'params':{'name':'research_search','arguments':{'query':'absent'}}})['result']
     assert result['isError'] and result['content'][0]['text']=='time_limit'
     assert time.monotonic()-start<3
+
+
+@pytest.mark.parametrize('kind',['research','build'])
+def test_the_tools_wait_while_the_model_thinks(kind,monkeypatch):
+    """Between two calls only the lifetime counts; a started frame still has 5 seconds. The clock moves by what is waited."""
+    import importlib
+    from types import SimpleNamespace
+    server=importlib.import_module('services.agent_executor_tools.__main__' if kind=='research' else 'services.agent_executor_build.server')
+    now=[0.];take,give=os.pipe();out,answer=os.pipe();os.set_blocking(out,False)
+    script=[(1800,b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'),(1900,b'{"half')]
+    def select(r,w,x,timeout):
+        if w:return r,w,[]
+        if script and now[0]+timeout>=script[0][0]:
+            now[0],data=script.pop(0);os.write(give,data);return r,[],[]
+        now[0]+=timeout;return [],[],[]
+    monkeypatch.setattr(server,'time',SimpleNamespace(monotonic=lambda:now[0]));monkeypatch.setattr(server,'select',SimpleNamespace(select=select))
+    monkeypatch.setattr(server,'Session',lambda c:SimpleNamespace(handle=lambda m:{'jsonrpc':'2.0','id':m['id'],'result':{}}))
+    try:
+        server.serve(SimpleNamespace(tests=SimpleNamespace(tick=lambda:None)),take,answer)
+        assert now[0]>=1800,'ended while the model was thinking'
+        assert json.loads(os.read(out,4096))['id']==1 and 1904.9<now[0]<1905.2
+    finally:
+        for fd in (take,give,out,answer):os.close(fd)

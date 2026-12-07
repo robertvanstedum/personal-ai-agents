@@ -17,8 +17,9 @@ def serve(checkout,input_fd=0,output_fd=1):
     # Nonblocking transport prevents a peer withholding newline or consuming no
     # output from pinning the service indefinitely. EOF ends this session only.
     os.set_blocking(input_fd,False);os.set_blocking(output_fd,False)
-    lifetime=time.monotonic()+300
-    end=min(lifetime,time.monotonic()+30)
+    # Between two calls a model may think for minutes: only a started frame has 5 s. The operator ends the job at its
+    # cap, 30 minutes at most; this is the backstop behind it.
+    end=lifetime=time.monotonic()+2100
     while frames<512:
         if b'\n' not in buffer:
             remaining=end-time.monotonic()
@@ -47,7 +48,7 @@ def serve(checkout,input_fd=0,output_fd=1):
                 try:written=os.write(output_fd,data)
                 except BlockingIOError:continue
                 data=data[written:]
-        end=min(lifetime,time.monotonic()+(5 if buffer else 30))
+        end=min(lifetime,time.monotonic()+5) if buffer else lifetime
 
 
 def main(argv=None):

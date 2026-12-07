@@ -54,6 +54,10 @@ BEGIN
       AND q->>'phase' NOT IN ('consumed','closed') THEN
      RAISE EXCEPTION 'question_hold_downgrade';
    END IF;
+   -- An activated resume is never taken back: it is consumed or closed.
+   IF oldq IS NOT NULL AND oldq->>'phase'='resume_ready' AND q->>'phase' NOT IN ('resume_ready','consumed','closed') THEN
+     RAISE EXCEPTION 'question_hold_downgrade';
+   END IF;
    IF oldq IS NOT NULL AND q->>'phase'='resume_ready' AND oldq->>'phase'<>'resume_ready' THEN
      IF oldq->>'phase'<>'resume_pending' OR NEW.generation<>OLD.generation+1
         OR NEW.state<>'queued' OR NEW.lease_until IS NOT NULL

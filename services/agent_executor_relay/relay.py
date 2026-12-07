@@ -9,6 +9,9 @@ import time
 
 SOCKET_PATH='/run/research/bridge.sock'
 CAPACITY=65536
+# The operator ends a job at its own cap, 30 minutes at most, after up to a minute of preparation. This is only the
+# backstop behind it. Silence is no fault: a model can think for minutes between two calls.
+LIFETIME_S=2100
 
 
 class RelayFailure(Exception):pass
@@ -51,10 +54,10 @@ def pump(peer,input_fd=0,output_fd=1):
     peer.setblocking(False);os.set_blocking(input_fd,False);os.set_blocking(output_fd,False)
     request=Direction(16384);response=Direction(65536)
     source_open=peer_open=True;half_closed=False
-    start=last=time.monotonic()
+    start=time.monotonic()
     while True:
         now=time.monotonic();request.check(now);response.check(now)
-        if now-start>=300 or now-last>=30:raise RelayFailure()
+        if now-start>=LIFETIME_S:raise RelayFailure()
         if not source_open and peer_open and not request.frames and not half_closed:
             peer.shutdown(socket.SHUT_WR);half_closed=True
         if not peer_open and not response.frames:return
@@ -65,12 +68,12 @@ def pump(peer,input_fd=0,output_fd=1):
         if response.frames:writes.append(output_fd)
         ready_r,ready_w,_=select.select(reads,writes,[],.1)
         now=time.monotonic();request.check(now);response.check(now)
-        if now-start>=300 or now-last>=30:raise RelayFailure()
+        if now-start>=LIFETIME_S:raise RelayFailure()
         for fd in ready_r:
             channel=request if fd==input_fd else response
             try:data=os.read(fd,min(4096,CAPACITY-channel.size))
             except BlockingIOError:continue
-            if data:channel.feed(data,time.monotonic());last=time.monotonic()
+            if data:channel.feed(data,time.monotonic())
             elif fd==input_fd:request.eof();source_open=False
             else:
                 response.eof()
@@ -78,7 +81,7 @@ def pump(peer,input_fd=0,output_fd=1):
                 peer_open=False;source_open=False
         for fd in ready_w:
             channel=request if fd==peer.fileno() else response
-            if channel.frames and channel.write(fd):last=time.monotonic()
+            if channel.frames:channel.write(fd)
 
 
 def main():

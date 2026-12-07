@@ -92,6 +92,11 @@ class SwitchOver:
             finally:conn.close()
         need(found[0]==found[1]==found[2],'switch_other_database')
         journal=self.document['journal'];need(self.inside(TASKS,LIVE_JOURNAL)==[journal['device'],journal['inode']],'switch_other_journal')
+        return dict(zip(('system','name','started'),found[0]))
+
+    def image(self,name):
+        try:return json.loads(self.executor.docker('container','inspect',name))[0]['Image']
+        except subprocess.CalledProcessError:need(False,'switch_service_missing')
 
     def services(self):
         """The image of every service that hands out work, once each knows both markers."""
@@ -198,10 +203,12 @@ class SwitchOver:
         return ('already',{}) if state=='already_active' else ('done',facts)
 
     def run(self,step,given=None):
-        need(step in STEPS,'installer_step');self.same_board();seen={}
+        need(step in STEPS,'installer_step');database=self.same_board();seen={}
         def keep(facts):
             """The last thing inside the transaction: raises unless the operator has seen exactly these facts."""
-            seen['facts']=dict(facts,step=step,installation=self.pin.installation,environment=self.pin.environment,
+            # A service replaced since it was read, while this step waited for its locks, may not know the marker.
+            need(all(self.image(name)==image for name,image in facts.get('services',{}).items()),'switch_services_changed')
+            seen['facts']=dict(facts,step=step,database=database,installation=self.pin.installation,environment=self.pin.environment,
                 restore_epoch=self.pin.epoch,principal=self.principal,board=self.document['journal']['path'])
             seen['code']=hashlib.sha256(json.dumps(seen['facts'],sort_keys=True).encode()).hexdigest()[:16]
             if given is None:raise Undone

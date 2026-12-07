@@ -290,8 +290,19 @@ class QuestionParking:
                 blockers.append('question_usage_unsettled')
                 # Paid amounts remain exclusively broker owned; no minute-to-USD conversion.
                 if res.get('unit') == 'minutes':
-                    cur.execute("""UPDATE guild.mc_delegation_reservations SET usage_hold='owner_question_usage_unknown'
-                        WHERE environment=%s AND route=%s AND day=%s""", (s.environment, row['route'], res['day']))
+                    # Closes the route as any unknown usage does (store._settle), until resolve_usage_hold.
+                    where = (s.environment, row['route'], res['day'])
+                    cur.execute("""SELECT usage_hold FROM guild.mc_delegation_reservations
+                        WHERE environment=%s AND route=%s AND day=%s FOR UPDATE""", where)
+                    kept = cur.fetchone()
+                    need(kept is not None, 'question_reservation_missing')
+                    hold = dict(kept['usage_hold'] or {'since': row['now'].isoformat(), 'items': []})
+                    hold['items'] = [*hold['items'], {'item_id': str(row['request_id']), 'generation': row['generation'],
+                                                      'event_id': operation}]
+                    cur.execute("""UPDATE guild.mc_delegation_reservations SET usage_hold=%s::jsonb,
+                        updated_at=clock_timestamp() WHERE environment=%s AND route=%s AND day=%s""", (json.dumps(hold), *where))
+                    res.pop('accounted', None)                 # an earlier round's usage was known; this one's is not
+                    res.update(state='usage_unknown', observed=None)
             q = dict(schema='dispatcher.owner_question/1', phase='parked', question_id=b.question['question_id'],
                 task_id=b.task['task_id'], park_operation_id=operation, source_task_fence=mapping['effective_fence'],
                 waiting_task_fence=b.question['waiting_anchor']['fence'], item_generation=row['generation'],

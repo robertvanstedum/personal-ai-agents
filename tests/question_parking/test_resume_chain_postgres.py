@@ -511,6 +511,14 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
         self.assertEqual(consume[0]['digest'], self.question()['resume_consumed']['consume_receipt_digest'])
         self.assertEqual(self.item(rid)['facts']['owner_question']['phase'], 'consumed')
 
+    def test_an_activated_resume_is_never_taken_back(self):
+        rid, op, activation = self.activated()
+        for phase in ('parking', 'parked', 'resume_pending'):
+            with self.assertRaisesRegex(Exception, 'question_hold_downgrade'):
+                self.sql("UPDATE guild.mc_delegations SET state='paused',lease_until=NULL,"
+                         "facts=jsonb_set(facts,'{owner_question,phase}',to_jsonb(%s::text)) WHERE request_id=%s", (phase, rid))
+        self.assertEqual(self.item(rid)['facts']['owner_question']['phase'], 'resume_ready')
+
     def test_conflicting_answer_after_handover_blocks_consumption(self):
         rid, op, activation = self.activated()
         self.fresh_claim()

@@ -113,6 +113,14 @@ def recover_once(handler, proposal_id, *, fence=None):
         cur.execute('''SELECT * FROM guild.mc_action_receipts WHERE principal_id=%s AND environment=%s
             AND operation_id=%s''', (handler.principal, handler.environment, intent.operation_id))
         receipt = cur.fetchone()
+        if receipt is not None and admission is None:
+            # Approved before this module existed: its receipt binds the payload alone and its job has another id. It was
+            # dispatched with its approval, so there is nothing to resume: the same yes is told its outcome, as it was then.
+            earlier = EffectIntent(intent.operation_id, effects.request(KINDS[p['kind']], p['payload']),
+                                   grant_id=grant_id, proposal_id=intent.proposal_id)
+            if receipt['intent_digest'] == earlier.digest and receipt['state'] != 'prepared':
+                return _reply('That was already handled; nothing new was done (its outcome is '
+                              f"{receipt['state']}).", receipt['state'], repeated=True)
         if (receipt is None or receipt['intent_digest'] != intent.digest
                 or receipt['conversation_id'] != p['conversation_id']
                 or receipt['turn_id'] != p['confirm_turn_id'] or receipt['policy_version'] != p['policy_version']):

@@ -94,7 +94,7 @@ class CanonicalParkingTests(fixture.OwnerQuestionTests):
         self.assertEqual(self.store.stop(row['job_id']),'requested')
         with self.store._tx() as cur:self.assertTrue(self.store._item(cur,row['request_id'])['cancel_requested'])
 
-    def park_actual(self,before_containment=None):
+    def park_actual(self,before_containment=None,minutes_known=True):
         from dataclasses import replace
         from datetime import timedelta
         from uuid import uuid4
@@ -128,6 +128,7 @@ class CanonicalParkingTests(fixture.OwnerQuestionTests):
         self.assertEqual(self.store.begin_question_park(operation)['state'],'parking')
         if before_containment is not None:before_containment(row)
         op.terminate(intent,'authority');proof=observer.read(intent)
+        if not minutes_known:proof=replace(proof,minutes=None)
         receipt=self.store.park_question(operation,proof)
         return row,receipt,proof
 
@@ -154,6 +155,24 @@ class CanonicalParkingTests(fixture.OwnerQuestionTests):
             ended=self.store._item(cur,row['request_id'])
             self.assertEqual(ended['state'],'cancelled');self.assertEqual(ended['reservation']['state'],'settled')
             self.assertEqual(self.store._sweep_row(cur,ended),[])
+
+    def test_park_without_a_clock_witness_holds_the_route_and_can_still_be_stopped(self):
+        row,receipt,proof=self.park_actual(minutes_known=False)
+        self.assertEqual(self.store.park_question(receipt['operation_id'],proof),receipt)
+        where=(row['route'],row['reservation']['day'])
+        read='SELECT usage_hold,reserved FROM guild.mc_delegation_reservations WHERE route=%s AND day=%s'
+        with self.store._tx() as cur:
+            parked=self.store._item(cur,row['request_id']);self.assertEqual(parked['state'],'paused')
+            self.assertEqual(parked['facts']['owner_question']['blockers'],['question_usage_unsettled'])
+            cur.execute(read,where);kept=cur.fetchone()
+            self.assertEqual([i['item_id'] for i in kept['usage_hold']['items']],[str(row['request_id'])])
+        self.assertTrue(self.store.resolve_usage_hold(row['route'],note='read from the host log',by='owner'))
+        self.store.stop(row['job_id'])
+        with self.store._tx() as cur:
+            self.store._sweep_row(cur,self.store._item(cur,row['request_id']))
+            ended=self.store._item(cur,row['request_id'])
+            self.assertEqual((ended['state'],ended['reservation']['state']),('cancelled','usage_unknown'))
+            cur.execute(read,where);self.assertEqual(cur.fetchone()['reserved'],kept['reserved'])      # never counted as zero
 
     def test_resume_without_real_pending_qualification_stays_parked(self):
         row,_,_=self.park_actual();self.answer();r=self.post('resume',self.body('resume'))

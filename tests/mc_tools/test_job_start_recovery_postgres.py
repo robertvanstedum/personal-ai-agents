@@ -70,6 +70,14 @@ class JobStartRecovery(Base, unittest.TestCase):
         self.assertEqual(len(self.starts), 1)
         self.assertTrue(props._confirm(CONV, 'confirm')['operation']['repeated'])
 
+    def test_the_same_yes_to_a_start_made_before_this_module_reports_it(self):
+        self.offer()
+        earlier = self.props(lookup_job=None, start_research=lambda p: ('started', 'j-earlier'))   # main's own path
+        self.assertEqual(self.say(earlier, 'yes', 'confirm')['operation']['state'], 'verified')
+        again = self.props()._confirm(CONV, 'confirm')['operation']
+        self.assertEqual((again['state'], again['repeated'], again.get('code')), ('verified', True, None))
+        self.assertEqual(self.starts, [])
+
     def test_concurrent_recovery_enqueues_once(self):
         props = self.props()
         pid = self.prepare(props)

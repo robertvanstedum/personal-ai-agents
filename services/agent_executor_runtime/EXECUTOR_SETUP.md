@@ -40,8 +40,9 @@ types the same password into `database.dsn`.
 It reads and writes the board's work, issues the grant of an approved card and records an
 enrollment. It cannot switch the board, activate an installation, enable a disabled seat,
 lift a Stop, lengthen an existing session, revive a revoked credential, change the policy
-or delete anything. Whoever holds this file can still invent work, grants and enrollments
-and bring a revoked grant back, so it stays with root and never reaches a worker.
+or delete anything. Whoever holds this file can still invent work, grants and enrollments,
+change any existing grant (what it allows, how often, until when) and bring a revoked one
+back, so it stays with root and never reaches a worker.
 
 ## Files the operator puts in place
 

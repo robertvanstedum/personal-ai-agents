@@ -5,8 +5,11 @@ import socket
 import stat
 import threading
 import time
-from services.agent_executor_relay.relay import Direction,CAPACITY
+from services.agent_executor_relay.relay import Direction,CAPACITY,LIFETIME_S
 from .wire import Multiplex,need,remaining,directory,OUTPUT,guarded
+
+# One pass may wait for a peer, an authority and a container's exit (0.8 s together) and write the journal.
+HEARTBEAT_S=1.5
 
 class Session:
     def __init__(self,service,state,resolved,sock,tail):
@@ -62,14 +65,14 @@ class Session:
                 self.request.eof();self.sock.shutdown(socket.SHUT_WR)
                 self.state['closed']=True;self.service.journal.save(self.state);self.closed.set()
     def run(self):
-        born=last=time.monotonic();eof=False;bridge_read=True
+        born=time.monotonic();eof=False;bridge_read=True
         try:
             self.parser.feed(self.tail);self.tail=b''
             with guarded(self.mu):
                 self.state.update(prepared=True,from_start=True);self.service.journal.save(self.state)
             self.ready.set()
             while not self.halt.is_set():
-                self.tick=time.monotonic();need(self.tick-born<300 and self.tick-last<30)
+                self.tick=time.monotonic();need(self.tick-born<LIFETIME_S)     # the CLI prints once, at its end
                 with guarded(self.mu):
                     self.request.check(self.tick);self.response.check(self.tick)
                     reads=[] if eof else [self.sock]
@@ -87,11 +90,10 @@ class Session:
                             peer.setblocking(False)
                         except BaseException:peer.close();raise
                         with guarded(self.mu):self.bridge=peer;self.listener.close();self.listener=None
-                        last=time.monotonic()
                     elif source is self.sock:
                         try:data=source.recv(4096)
                         except BlockingIOError:continue
-                        if data:self.parser.feed(data);last=time.monotonic()
+                        if data:self.parser.feed(data)
                         else:
                             self.parser.eof();self.response.eof();need(not self.request.size);eof=True
                             # Socket EOF alone could be daemon/attach loss. Require
@@ -101,7 +103,7 @@ class Session:
                         try:data=source.recv(min(4096,CAPACITY-self.request.size))
                         except BlockingIOError:continue
                         if data:
-                            self.request.feed(data,time.monotonic());last=time.monotonic()
+                            self.request.feed(data,time.monotonic())
                         else:
                             self.request.eof();bridge_read=False
                             with guarded(self.mu):
@@ -113,7 +115,7 @@ class Session:
                         if target is self.sock:
                             need(self.cli_binding is not None)
                             self.service.authority.resolve(*self.cli_binding,time.monotonic()+.2,True)
-                        if direction.write(target.fileno()):last=time.monotonic()
+                        direction.write(target.fileno())
                 if not eof:self._halfclose()
                 if eof and not self.response.frames:
                     if self.bridge:self.bridge.shutdown(socket.SHUT_WR)
@@ -133,6 +135,6 @@ class Session:
     def status(self):
         with guarded(self.mu):
             state=dict(self.state)
-            if not state['complete'] and (not self.thread.is_alive() or time.monotonic()-self.tick>.5):
+            if not state['complete'] and (not self.thread.is_alive() or time.monotonic()-self.tick>HEARTBEAT_S):
                 state.update(healthy=False,complete=False)
             return state

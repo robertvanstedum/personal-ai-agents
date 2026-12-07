@@ -2237,6 +2237,9 @@ class HostRuntime:
 
     def _refuse(self, claim, code, detail=None) -> dict:
         """A refusal before any spawn: reported as the item's result, with no usage."""
+        journal = self.journal(claim["task"])
+        if claim["envelope"].get("actor") != "fakework" and not journal.notes("usage"):
+            journal.note("usage", self.at(), amount=0, phase="not_started")     # known to be nothing, not unknown
         return self._result(claim, "refused", [], {"code": code, **(detail or {})})
 
     def _record_result(self, claim, status, artifacts, detail, *, send=False):

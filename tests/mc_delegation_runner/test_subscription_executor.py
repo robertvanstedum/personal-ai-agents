@@ -134,3 +134,17 @@ def test_result_ack_cannot_settle_unknown_real_usage(actor,usage,settled):
         _launch_usage=lambda task:usage,
         journal=lambda task:SimpleNamespace(calls=lambda:[{'kind':'result','mark':'applied','answer':{'state':'accepted'}}]))
     assert runner.HostRuntime._settled(rt,'task') is settled
+
+
+@pytest.mark.parametrize('actor,change,code',[('codex',{},'cost_limit_unenforceable'),('codex',{'scope':'build'},'runner_not_capable'),
+                                              ('claude-code',{'scope':'build'},'runner_not_capable')])
+def test_a_refusal_before_any_start_reports_no_use(tmp_path,mirror,monkeypatch,actor,change,code):
+    """Unknown use would hold the whole route until the owner lifts it."""
+    fake=FakeAuthority(mirror[1]);rid=fake.add('inspect',route=subscription.ROUTE,unit='minutes')
+    fake.items[rid]['env'].update(actor=actor,scope='research')
+    rt=make_rt(tmp_path,mirror[0],fake,roles=['worker'],capabilities=['repo:personal-ai-agents','scope:research','scope:build','actor:'+actor])
+    monkeypatch.setattr(runner.subprocess,'Popen',lambda *a,**k:(_ for _ in ()).throw(AssertionError('started')))
+    if change:monkeypatch.setattr(type(rt.host),'scopes',lambda self:('other',))
+    out=run_pass(rt)
+    assert out['code']==code,out
+    assert fake.items[rid]['result']['usage']=={'amount':0.0,'unit':'minutes','children_stopped':True}

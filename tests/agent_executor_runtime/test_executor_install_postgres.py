@@ -251,6 +251,8 @@ class SwitchOverTests(InstalledExecutorTests):
         code_now=self.switch('directory')['to_keep_it'].split()[1];self.assertEqual(self.markers(),())
         with self.connect() as c,c.cursor() as cur:                                                # what a trial takes is given back
             cur.execute("SET lock_timeout='1s'");cur.execute('LOCK TABLE guild.mc_runtime_sessions IN EXCLUSIVE MODE')
+        for step,given in (('directory',code_now),('directory',None)):                             # replaced while the step waited for its locks
+            with patch.object(so.SwitchOver,'image',lambda self,name:'sha256:'+'9'*64):self.refused('switch_services_changed',step,given)
         self.switch('directory',code_now)
 
         self.admissions_run=False;self.refused('switch_admissions_not_running');self.admissions_run=True
@@ -317,6 +319,10 @@ class FirstInstallationTests(unittest.TestCase):
         trial=self.switch.run('installation');self.assertEqual((self.rows(),trial['permanent']),([],False))
         with self.assertRaisesRegex(RuntimeRefused,'switch_facts_changed'):self.switch.run('installation','0'*16)
         self.assertEqual(self.rows(),[]);code=trial['to_keep_it'].split()[1]
+        board=list(self.rows(so.WHICH)[0]);moved=[*board[:2],'1.0']       # the same database, started again or restored
+        with patch.object(so.SwitchOver,'same_board',lambda self:dict(zip(('system','name','started'),moved))):
+            with self.assertRaisesRegex(RuntimeRefused,'switch_facts_changed'):self.switch.run('installation',code)
+        self.assertEqual((self.rows(),trial['database']['name']),([],self.name))
         self.assertEqual(self.switch.run('installation',code)['state'],'done');self.assertEqual(self.rows(),[('home',self.switch.pin.epoch,True)])
         self.assertEqual(self.switch.run('installation',code)['state'],'already')
         self.rows('UPDATE guild.mc_installations SET active=false')                              # as after a restore

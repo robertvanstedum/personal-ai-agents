@@ -154,7 +154,7 @@ class RuntimeAuthorityTests(linked.DirectoryExecutorTests):
         def report(store,eid):
             return store.result(rid,gen,event_id=eid,status='completed',artifacts=[],detail={},output_text='forged',protocol=2,
                 runner_id='host-a:runner',at=datetime.now(timezone.utc).isoformat(),route='claude-code.subscription',
-                usage={'amount':'1','unit':'minutes','children_stopped':True})
+                usage={'amount':1,'unit':'minutes','children_stopped':True})
         read=lambda:(self.sql('SELECT * FROM guild.mc_delegations WHERE request_id=%s',(rid,)),
                      self.sql('SELECT count(*) AS n FROM guild.mc_delegation_events WHERE item_id=%s',(rid,)))
         before=read();refused='dispatcher_enrollment_required'

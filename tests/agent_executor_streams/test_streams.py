@@ -144,6 +144,28 @@ def test_full_two_mebibyte_capture_and_separate_tools_stderr(service):
     wait_for(lambda:service.sessions[TOOLS].stderr==b'tools-only')
     assert base64.b64decode(call(service,'snapshot',CLI,limit=wire.OUTPUT)['stderr_b64'])==b'err'
 
+class Clock:
+    """The real clock, moved on by a jump: minutes of a job without waiting for them."""
+    def __init__(self,monkeypatch,*modules):
+        self.ahead=0
+        for m in modules:monkeypatch.setattr(m,'time',SimpleNamespace(**{**vars(time),'monotonic':lambda:time.monotonic()+self.ahead}))
+
+def test_a_worker_silent_for_half_an_hour_keeps_its_output(service,monkeypatch):
+    """The CLI prints one document at its end; the tools wait while the model thinks."""
+    from services.agent_executor_streams import custody
+    clock=Clock(monkeypatch,custody);prepared_pair(service);path=service.authority.resolved[CLI].relay_directory+'/bridge.sock'
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+        client.settimeout(2);client.connect(path);wait_for(lambda:service.sessions[TOOLS].bridge is not None)
+        for minutes in (1,10,30):
+            clock.ahead=60*minutes;time.sleep(.1)
+            for cid in (CLI,TOOLS):wait_for(lambda:call(service,'status',cid)['healthy'])
+            data=b'{"jsonrpc":"2.0","id":1}\n';client.sendall(data);assert service.attach.peers[TOOLS].recv(4096)==data
+        peer=service.attach.peers[CLI];peer.sendall(frame(1,b'answer'));peer.shutdown(socket.SHUT_WR)
+        wait_for(lambda:call(service,'status',CLI)['complete'])
+        assert base64.b64decode(call(service,'snapshot',CLI,limit=wire.OUTPUT)['stdout_b64'])==b'answer'
+    clock.ahead=custody.LIFETIME_S;wait_for(lambda:not service.sessions[TOOLS].thread.is_alive())
+    assert not call(service,'status')['complete']
+
 def test_overflow_permanently_invalidates_capture(service):
     service.authority.row['intent']['output_limit_bytes']=4;prepared_pair(service)
     service.attach.peers[CLI].sendall(frame(1,b'12345'))
