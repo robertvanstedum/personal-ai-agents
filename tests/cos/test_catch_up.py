@@ -464,6 +464,61 @@ def test_a_board_that_loads_later_is_told_then_and_an_unread_source_is_named_onc
     assert day.message() == ""                                               # unread is not "everything closed"
 
 
+def test_two_turns_at_once_never_lose_a_change(writer, page):
+    """Grok's review: a spoken lookup can still be running when the next typed message starts."""
+    day = Day(writer, notes("Book the dentist"))
+    day.message()
+    for first_arrives, second_arrives in ((False, True), (True, False), (True, True), (False, False)):
+        for older_settles_first in (True, False):
+            page("open", title="Before both", priority=1)
+            one = day.it.turn()
+            page("open", title="Between them", priority=1)
+            two = day.it.turn()
+            assert "Before both" in one.text and "Before both" in two.text and "Between them" in two.text
+            ends = [(one, first_arrives), (two, second_arrives)]
+            for told, arrived in ends if older_settles_first else ends[::-1]:
+                told.settle(arrived)
+            after = day.message()
+            assert ("Before both" in after) is not (first_arrives or second_arrives)
+            assert ("Between them" in after) is not second_arrives
+            assert day.message() == ""
+
+
+def test_her_own_change_in_one_turn_stays_known_when_an_overlapping_turn_arrives(writer, page):
+    item = page("open", title="Supplier", priority=2)["item_id"]
+    day = Day(writer, notes("Book the dentist"))
+    day.message()
+    voice, typed = day.it.turn(), day.it.turn()
+    day.it.own_action(page("update", item_id=item, status="doing"))
+    day.it.own_note({"id": "101", "text": "Saved", "label": None, "state": "active"})
+    typed.settle(True)                                                       # it looked before the change
+    voice.settle(True)
+    day.board = {"notes": [{"id": "101", "text": "Saved", "label": None}, *notes("Book the dentist")["notes"]], "more": False}
+    assert day.message() == ""
+
+
+def test_every_new_comment_counts_and_an_item_opened_and_closed_in_between_is_told(writer, page):
+    item = page("open", title="Supplier", priority=2)["item_id"]
+    day = Day(writer, notes())
+    day.message()
+    for n in range(4):
+        page("comment", item_id=item, text=f"Comment {n}")
+    short = page("open", title="Quick one", priority=1)["item_id"]
+    page("close", item_id=short, outcome="dropped")
+    text = day.message()
+    assert "2 more new comments; comment from robert: “Comment 2”; comment from robert: “Comment 3”" in text
+    assert f"- {short} “Quick one”: opened and closed, dropped" in text and day.message() == ""
+
+
+@pytest.mark.parametrize("before, after", [
+    ("2026-12-08T09:59:00+00:00", "2026-12-08T10:00:00+00:00"),              # winter
+    ("2027-03-14T08:59:00+00:00", "2027-03-14T09:00:00+00:00"),              # the Sunday the clock goes forward
+    ("2026-11-01T09:59:00+00:00", "2026-11-01T10:00:00+00:00")])             # the Sunday it goes back
+def test_the_day_starts_at_four_by_the_clock_on_the_wall(before, after):
+    a, b = (R._day(datetime.fromisoformat(t)) for t in (before, after))
+    assert b == after[:10] and a < b
+
+
 def test_many_changes_stay_short_and_the_rest_are_counted(writer, page):
     day = Day(writer, notes())
     day.message()
@@ -477,11 +532,13 @@ def test_many_changes_stay_short_and_the_rest_are_counted(writer, page):
 def test_a_uat_chat_does_not_use_up_the_morning_and_a_failed_turn_does_not_either(cos, monkeypatch, writer, page):
     page("open", title="Invoice", priority=1)
     monkeypatch.setattr(cos, "_cos_store_writer", writer)
-    monkeypatch.setattr(cos, "_history", SimpleNamespace(conversation=lambda chat: {"uat": chat == "cosc-uat"}))
+    records = {"cosc-uat": {"uat": True}, "cosc-one": {}, "cosc-two": {}}              # any other: not readable
+    monkeypatch.setattr(cos, "_history", SimpleNamespace(conversation=lambda chat: records[chat]))
 
     def turn(chat):
         return dict(channel="html_text", binding={**OWNER, "history": {"conversation_id": chat, "turn_id": "t"}})
-    assert R.FIRST not in ask(cos, monkeypatch, **turn("cosc-uat"))
+    for chat in ("cosc-uat", "cosc-unreadable"):
+        assert R.FIRST not in ask(cos, monkeypatch, **turn(chat))
     monkeypatch.setattr(cos, "_backend", SimpleNamespace(call_backend=lambda *a: 1 / 0, backend_label="b", model_label="m"))
     with pytest.raises(ZeroDivisionError):
         cos._process_confer_turn("Good morning", **turn("cosc-one"))

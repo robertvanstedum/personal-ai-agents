@@ -805,15 +805,17 @@ def _catch_up():
 
 
 def _catch_up_for(binding: dict):
-    """This message's catch-up, or None in a staging UAT chat: a test must not use up the owner's morning."""
+    """This message's catch-up, or None in a staging UAT chat: a test must not use up the owner's morning. A chat whose record
+    cannot be read brings nothing either; the catch-up then waits for the next message."""
     ref = binding.get("history")
     chat = ref.get("conversation_id") if isinstance(ref, dict) else None
     if chat and _history is not None:
         try:
-            if (_history.conversation(chat) or {}).get("uat"):
-                return None
+            record = _history.conversation(chat)
         except Exception:
-            log.warning("catch-up: the chat's record could not be read")
+            record = None
+        if not isinstance(record, dict) or record.get("uat"):
+            return None
     return _catch_up().turn()
 
 
