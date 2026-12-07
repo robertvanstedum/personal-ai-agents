@@ -25,6 +25,13 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "The managed helper cannot do that. It needs a host. Nothing was sent."
 
 
+@pytest.fixture(autouse=True)
+def no_database(monkeypatch):
+    """No connection mirror here. Other tests leave DATABASE_URL=postgresql://unused behind in a full run, and a mirror
+    that can't be read counts as managed."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 @pytest.fixture
 def stores(tmp_path):
     return {

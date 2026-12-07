@@ -43,7 +43,7 @@ def problems(tests: list[str] | None, outcomes: dict[str, str]) -> list[str]:
     # One line of plain characters each: a parametrised test's name can hold anything.
     out = ["`" + re.sub(r"[`\s]+", " ", t)[:300] + "`" for t in tests or []]
     for key, name in CHECKS.items():
-        if outcomes.get(key) == "success" or (key == "suite" and tests):
+        if outcomes.get(key) == "success" or (key == "suite" and tests and outcomes.get(key) == "failure"):
             continue
         out.append(f"{name} did not finish" if key == "suite" else f"{name} did not pass")
     return out or ["The run failed before or after the checks"]

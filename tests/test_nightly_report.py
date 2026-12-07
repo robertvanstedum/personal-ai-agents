@@ -71,6 +71,9 @@ def test_a_run_that_never_reached_the_tests_says_so(tmp_path):
     night(gh, "failure", None, {"suite": "skipped", "pdfs": "failure", "specs": "success"})
     assert nr.listed(gh.issues[0]["body"]) == ["- The test suite did not finish",
                                               "- The README, ARCHITECTURE and ROADMAP PDF check did not pass"]
+    # Cancelled or out of time part way: the list is not presented as complete.
+    assert nr.problems(["tests.a.test_one"], {**OK, "suite": "cancelled"}) == ["`tests.a.test_one`", "The test suite did not finish"]
+    assert nr.problems(["tests.a.test_one"], RED) == ["`tests.a.test_one`"]
     assert nr.problems([], OK) == ["The run failed before or after the checks"]
 
 
@@ -101,4 +104,6 @@ def test_the_workflow_may_write_issues_and_nothing_stops_the_suite_or_the_report
     assert at["suite"] < at["pdfs"] and at["suite"] < at["specs"]
     assert steps[at["pdfs"]]["if"] == steps[at["specs"]]["if"] == "always()"
     last = steps[-1]
-    assert "nightly_report.py" in last["run"] and last["if"] == "always() && github.ref == 'refs/heads/main'"
+    assert "nightly_report.py" in last["run"] and last["if"] == "always() && github.ref == 'refs/heads/main' && github.run_attempt == 1"
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    assert steps[0]["with"]["persist-credentials"] is False

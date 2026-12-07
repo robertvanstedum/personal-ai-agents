@@ -17,6 +17,11 @@ permissions:
   contents: read
   issues: write          # the one issue this run keeps
 
+# One at a time per branch, so two runs never both open the issue.
+concurrency:
+  group: nightly-tests-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -39,6 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false       # the tests never need the token that may write issues
 
       - uses: actions/setup-python@v5
         with:
@@ -79,8 +85,9 @@ jobs:
           path: data/reports/junit.xml
         if: always()
 
+      # Not for a re-run: it keeps its old commit, and a pass there must not close the issue for today's main.
       - name: Keep the nightly issue current
-        if: always() && github.ref == 'refs/heads/main'
+        if: always() && github.ref == 'refs/heads/main' && github.run_attempt == 1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
