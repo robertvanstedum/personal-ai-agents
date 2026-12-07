@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.agent_provider_broker.test_profile import profile
+from tests.agent_provider_broker.test_provider_broker_profile import profile
 from services.agent_provider_broker.response import interpret, ResponseUnknown, MAX_RESPONSE_BYTES
 from core.mc_delegation_dispatcher.paid_invocation import ledger_usd
 

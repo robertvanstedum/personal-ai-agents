@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.agent_provider_broker.test_authority_postgres import paid, dispatch, schema, case
+from tests.agent_provider_broker.test_provider_broker_authority_postgres import paid, dispatch, schema, case
 from core.mc_delegation_dispatcher.paid_completion import PaidCompletionAuthority
 from core.mc_delegation_dispatcher.store import PAID_FALLBACK_ROUTE
 from core.minimoi_actions.context import ActionContractError
