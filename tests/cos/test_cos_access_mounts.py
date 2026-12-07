@@ -55,7 +55,6 @@ def test_scheduler_writes_inbox_and_only_reads_the_outbox():
     assert m["/app/data/cos-files/outbox"] == ("/opt/minimoi/cos/outbox", True)
     env = COMPOSE["services"]["cos-scheduler"]["environment"]
     assert "COS_AGENT_INBOX=/home/node/.openclaw/workspace-cos-agent-a/cos-inbox" in env and "COS_AGENT_OUTBOX=/minimoi/cos/outbox" in env
-    assert "MINIMOI_VAULT_ASK_CONVERSATIONS=${MINIMOI_COS_VAULT_CONVERSATIONS:-guild-}" in env
 
 
 def test_keep_planning_copies_only_what_the_live_mirror_lacks(tmp_path):

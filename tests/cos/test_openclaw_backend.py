@@ -307,3 +307,15 @@ def test_guildhall_transcript_is_separate_from_system_and_owner_message():
     assert 'MC said' not in messages[0]['content']
     assert messages[1]['role']=='user' and messages[1]['content'].startswith('Quoted Guildhall context')
     assert messages[2]=={'role':'user','content':'Robert asks a question'}
+
+
+def test_the_catch_up_goes_with_the_owners_words_where_the_session_keeps_it():
+    """#841: the runtime keeps user messages in its session and drops system text after the turn."""
+    sent = []
+    reply = {"id": "r", "choices": [{"message": {"role": "assistant", "content": "Morning."}, "finish_reason": "stop"}]}
+    backend = _backend(lambda url, **kw: sent.append(kw["json"]["messages"]) or StubResponse(payload=reply))
+    backend.call_backend("Good morning!", {**_context(), "catch_up": "[Catch-up]\n- one\n[End]"}, {})
+    backend.call_backend("Thanks.", _context(), {})
+    assert [m["role"] for m in sent[0]] == ["system", "user"] and "Catch-up" not in sent[0][0]["content"]
+    assert sent[0][1]["content"] == "[Catch-up]\n- one\n[End]\n\nGood morning!"
+    assert sent[1][1]["content"] == "Thanks."

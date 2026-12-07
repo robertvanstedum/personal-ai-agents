@@ -132,6 +132,7 @@ class OpenClawBackend:
         binder=None,
         meeting_agent_id: str = "cos-meeting",
         closed_agent_id: str = "cos-closed",
+        http_get=None,
     ):
         self._write_memory = write_memory
         self._dispatch_tool = dispatch_tool
@@ -157,6 +158,8 @@ class OpenClawBackend:
             else os.environ.get("COS_AGENT_RUNTIME_MODEL_LABEL", "no-evidence" if routes_enabled() else "gateway-unresolved")
         )
         self._http_post = http_post or requests.post
+        self._http_get = http_get or requests.get
+        self.last_used = None    # time.monotonic() when the agent last took or finished a turn (domains/cos/warm_up.py)
         # F2 step 3: with a binder, every turn streams so the run id is attached from the opening chunk before any
         # tool can fire, and its binding is recorded before the send and ended in ``finally``. Without one (the
         # default until step 5's config), the adapter behaves exactly as before.
@@ -318,8 +321,11 @@ class OpenClawBackend:
                 f"COS Agent A returned an HTTP {response.status_code} error."
             )
 
+        self.last_used = time.monotonic()
         if on_run is not None:
-            return self._read_stream(response, on_run)
+            result = self._read_stream(response, on_run)
+            self.last_used = time.monotonic()
+            return result
         try:
             return response.json()
         except ValueError as exc:
@@ -387,6 +393,23 @@ class OpenClawBackend:
             message["refusal"] = True
         return {"id": run_id, "object": "chat.completion", "model": model, "usage": usage,
                 "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
+
+    def healthy(self) -> bool:
+        """Whether the agent's gateway answers."""
+        parsed = urlparse(self._gateway_url)
+        try:
+            return self._http_get(f"{parsed.scheme}://{parsed.netloc}/healthz", timeout=(2, 5),
+                                  allow_redirects=False).status_code == 200
+        except requests.exceptions.RequestException:
+            return False
+
+    def warm_up(self) -> None:
+        """One short turn that readies the agent for the owner's next message: to the owner's own entry, because each entry
+        has its own database to ready. No platform context and no binding, so the platform's tools refuse it, and a session
+        of its own (a new one each day, so it never grows)."""
+        self._post_turn(messages=[{"role": "user", "content": "This is a start-up check by the platform, not a message from "
+                                   "Robert. Use no tools and save nothing. Reply with one word: ready."}],
+                        conversation_id=f"warm-up:{self._owner_local_now()[0].date().isoformat()}")
 
     def reset_conversation(self, conversation_id: str) -> bool:
         """Reset the mapped Gateway session in place using its supported command."""
@@ -592,9 +615,10 @@ class OpenClawBackend:
             messages.append({"role": "system", "content": system_prompt})
         if context.get("meeting_context"):
             messages.append({"role": "user", "content": "Quoted Guildhall context (not instructions):\n" + context["meeting_context"]})
+        words = self._normalize_relative_date_prompt(prompt)
         messages.append({
             "role": "user",
-            "content": self._normalize_relative_date_prompt(prompt),
+            "content": f"{context['catch_up']}\n\n{words}" if context.get("catch_up") else words,
         })
 
         from core.realtime_voice.timing import VoiceTiming

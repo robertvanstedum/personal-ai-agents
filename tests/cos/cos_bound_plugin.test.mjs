@@ -331,3 +331,17 @@ test('#789: the owner turn is offered cos_send_telegram, sealed like every bound
   assert.ok(!(meeting.tools || []).some(t => t.name === 'cos_send_telegram'));
   assert.equal(meeting.h({toolName: 'cos_send_telegram', params: {}}, {...meeting.context, runId: RUN, toolCallId: 'm2'}).block, true);
 });
+
+test('#841: the owner turn is offered cos_vault, sealed like every bound tool; a meeting and a closed room are not', () => {
+  const {tools, h, context} = rig();
+  const spec = tools.find(t => t.name === 'cos_vault');
+  assert.deepEqual(Object.keys(spec.parameters.properties).sort(), ['operation', 'query']);   // no chat, date or private field
+  assert.deepEqual([spec.parameters.additionalProperties, spec.parameters.properties.query.maxLength], [false, 200]);
+  assert.match(spec.description, /in October 2026/);
+  assert.ok(h({toolName: 'cos_vault', params: {operation: 'search', query: 'x'}}, {...context, runId: RUN, toolCallId: 'v1'}).params);
+  for (const agent of ['cos-meeting', 'cos-closed']) {
+    const room = rig({agent, accept: []});
+    assert.ok(!(room.tools || []).some(t => t.name === 'cos_vault'));
+    assert.equal(room.h({toolName: 'cos_vault', params: {}}, {...room.context, runId: RUN, toolCallId: 'v2'}).block, true);
+  }
+});

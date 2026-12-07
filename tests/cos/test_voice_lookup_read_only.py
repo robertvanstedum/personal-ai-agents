@@ -70,4 +70,4 @@ def test_only_reading_operations_pass_on_a_lookup():
     # writes (repository_save, planning_write) stay out: a spoken lookup changes nothing.
     assert tool_listener.READ_OPERATIONS == {"cos_tasks": {"status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read",
                                                            "repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt"},
-                                             "cos_actions": {"list", "get"}, "cos_board": {"read", "list", "result"}}
+                                             "cos_actions": {"list", "get"}, "cos_board": {"read", "list", "result"}, "cos_vault": {"search"}}

@@ -111,6 +111,11 @@ CLOSED_ROOM_PROMPT = ("You are Chief of Staff (CoS) to Robert, taking part in a 
                       "records and memory are not loaded for this room.")
 
 
+# #841: the turns that can bring CoS's catch-up on Actions and the Board (domains/cos/catch_up.py): the owner's own, typed, by
+# direct voice or on Telegram. Never a relay from MC, a meeting, or a turn nobody verified (managed voice sends no binding).
+CATCH_UP_ORIGINS = frozenset({"owner", "service:telegram"})
+
+
 @dataclass(frozen=True)
 class ConferTurnRequest:
     text: str
@@ -327,6 +332,7 @@ class ConferTurnService:
         get_routing_receipt: Callable[[str], dict | None] | None = None,
         save_reminder: Callable[[datetime, str, str], dict] | None = None,
         workspace_note: str | None = None,
+        catch_up: Callable[[dict], object] | None = None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -339,6 +345,8 @@ class ConferTurnService:
         # With Confer's folders on (domains/cos/files.py, conversation_log.py) CoS is told where attachments and its
         # past conversations are and how a file becomes a download; without them, files it writes stay its own.
         self._workspace_note = workspace_note
+        # #841: catch_up(binding) gives what this message brings (catch_up.Told), or None for a chat that brings nothing.
+        self._catch_up = catch_up
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -459,6 +467,13 @@ class ConferTurnService:
             # A closed room never receives the owner's memory or standing prompt (F2 D8).
             context = ({"recent_memory": "", "system_prompt": CLOSED_ROOM_PROMPT} if scope == "closed"
                        else dict(self._build_context()))
+            origin = request.binding.get("origin") if isinstance(request.binding, dict) else None
+            told = (self._catch_up(request.binding) if self._catch_up is not None and scope is None
+                    and origin in CATCH_UP_ORIGINS else None)
+            if told is not None and told.text:
+                # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
+                # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).
+                context["catch_up"] = told.text
         except Exception:
             timing.emit("context_failed")
             raise
@@ -514,12 +529,18 @@ class ConferTurnService:
             context["meeting_scope"] = scope
             tool_policy = {"observation": scope == "owner_private", "mutation": False, "meeting_scope": scope}
         timing.emit("native_start")
-        crossing("runtime")
+        arrived = False
         try:
-            reply = self._call_backend(text, context, tool_policy)
-        except Exception:
-            timing.emit("native_failed")
-            raise
+            crossing("runtime")
+            try:
+                reply = self._call_backend(text, context, tool_policy)
+            except Exception:
+                timing.emit("native_failed")
+                raise
+            arrived = True
+        finally:
+            if told is not None:
+                told.settle(arrived)            # not answered: its news waits for the next message
         timing.emit("native_end")
         # A model reply has no write or scheduling authority: only the deterministic
         # operations above keep notes or set reminders, with their own receipts. Any

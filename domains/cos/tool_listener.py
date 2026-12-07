@@ -33,6 +33,7 @@ import json
 import logging
 import re
 import secrets
+import time
 
 from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -52,11 +53,12 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # cos_tasks was 5 until #692: starting an initiative in one turn is find, list, file, sources, brief, status page and
 # state, about nine calls, and the sixth was refused on its first live run (Dev, 27 Nov 2026).
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
-LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3}
+LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
+          "cos_vault": 2}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
 # such a turn is refused before admission, so nothing changes and no quota is spent.
-READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"})}
+READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"})}
 READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                      "and tell him that a change needs him to ask for it, so he can confirm it.")
 _log = logging.getLogger("cos_tools")
@@ -116,12 +118,13 @@ def _actions_done(body: dict) -> str:
 
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
-               telegram_send=None, due_reminders=None) -> Flask:
+               telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
     (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
-    item's one reminder (#664); None: no reminders are kept."""
+    item's one reminder (#664); None: no reminders are kept. ``vault`` (``domains.cos.vault_context.CosVault``) serves
+    ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851)."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -181,9 +184,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         if set(body) - {"instance", "public_key"} or type(body.get("instance")) is not str:
             return jsonify(error="tool_request_invalid"), 400
         try:
-            bindings.register_instance(body["instance"], **({"public_key": body["public_key"]} if "public_key" in body else {}))
+            new = bindings.register_instance(body["instance"], **({"public_key": body["public_key"]} if "public_key" in body else {}))
         except NotBound as exc:
             return jsonify(error=exc.code), 409
+        if new and restarted is not None:
+            restarted()
         return jsonify(status="recorded")
 
     @app.post(PREFIX + "/terminal")
@@ -268,6 +273,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("refused", "tool_unavailable", "Sending to MC is switched off here, so nothing was sent.")
         if name == "cos_send_telegram" and telegram_send is None:
             return _answer("refused", "tool_unavailable", "Not sent: Telegram is not set up on this host.")
+        if name == "cos_vault" and vault is None:
+            return _answer("refused", "tool_unavailable", "The Vault is not connected here, so nothing was searched.")
         ids = sealed()
         try:
             user = session_user(ids["session_key"], ids["agent_id"], allowed)
@@ -336,6 +343,17 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             line = receipt["message"] + " Tell Robert this line as it is."
             return _answer({"sent": "done"}.get(out["status"], out["status"]), str(receipt.get("code", "refused")),
                            line, receipt)
+        if name == "cos_vault":
+            started = time.monotonic()
+            try:
+                out = vault.serve(binding, op, args, call_id=bound_call.call_id)
+            except Exception as exc:
+                _log.error("cos tool cos_vault failed: %s", type(exc).__name__)     # never the error's words
+                out = {"status": "refused", "code": "vault_unavailable", "data": {},
+                       "message": "The Vault could not be read. Say that; do not say that nothing was found."}
+            _log.info("cos_vault turn=%s code=%s ms=%d", binding.turn_id, out["code"],
+                      round((time.monotonic() - started) * 1000))
+            return _answer(out["status"], out["code"], out["message"], out["data"])
         if name == "cos_board":
             try:
                 out = board_tool.serve(bound_call, op, args)
@@ -367,6 +385,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("unknown", "tool_outcome_unconfirmed",
                            "CoS could not confirm what happened. Do not repeat it; tell Robert.")
         if out["status"] == 200:
+            if own_action is not None and op in actions_v2.WRITES:
+                own_action(op, args, out["body"].get("row"))          # CoS's own change is not news to CoS (#841)
             return _answer("done", "ok", _actions_done(out["body"]), out["body"])
         return _answer("refused", str(out["body"].get("error", "refused")), "Nothing was saved.", out["body"])
 

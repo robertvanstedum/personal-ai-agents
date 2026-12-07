@@ -1,6 +1,6 @@
 /** CoS bound tools (F2 design v0.3, step 2). The CoS counterpart of MC's minimoi-tools.
  *
- * Every bound call (cos_actions, cos_tasks, cos_board, cos_send_to_mc, cos_send_telegram) carries only host context (ctx.sessionKey, ctx.agentId, and the run and tool-call ids sealed
+ * Every bound call (cos_actions, cos_tasks, cos_board, cos_send_to_mc, cos_send_telegram, cos_vault) carries only host context (ctx.sessionKey, ctx.agentId, and the run and tool-call ids sealed
  * by this plugin's before_tool_call hook) plus the model's arguments. cos-scheduler's listener resolves the sealed run
  * to the live turn's binding and refuses otherwise; who, why, where and when come from that binding, never the model.
  *
@@ -20,7 +20,7 @@ export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process'
 // Meeting entries (review S2/S3): the hook is the second gate behind the config deny list. cos-meeting may call only
 // the bound tool and bounded search; cos-closed (a room with anyone outside Robert's team) may call nothing.
 export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'web_search']), 'cos-closed': new Set()});
-export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram']);
+export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault']);
 const STATE = Symbol.for('cos-bound/process-state/v1');
 globalThis[STATE] ??= Object.freeze({instance: randomBytes(16).toString('hex'), sealKey: randomBytes(32)});
 export const INSTANCE = globalThis[STATE].instance;
@@ -35,10 +35,10 @@ const str = {type: 'string'};
 
 export const ACTIONS_SPEC = {
   name: 'cos_actions', label: 'CoS Actions',
-  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
+  description: 'Use Robert’s Actions workspace to keep agreed work and archive briefings. Types and priorities are independent of status. This records work; it does not perform external actions. For what is open, or how many, list with open_only true: one call gives the count, who has them and the items in the Actions page’s order. List/get before changing an existing item; pass its current revision. Use open for a new record (default assigned to CoS): title is a short summary (up to 200 characters) and detail holds the rest (up to 4000), kept as its first comment in the same call. When Robert names a time ("next week", "Friday"), set due to that day (YYYY-MM-DD, his time zone); the host then keeps one reminder for that morning. Set guildhall true when he wants the three of you (Robert, CoS, MC) to discuss it; nothing is sent to MC. Use comment for further details or briefing content (up to 4000 characters; split longer content into ordered comments), update for progress, close with done or dropped for completed or cancelled. Only say saved when the status is done. On failure or timeout, do not recreate or blindly retry: list/get to reconcile first. Never claim an action was performed just because it was recorded. In a meeting you can read but not change records.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation'], properties: {
     operation: {type: 'string', enum: ['list', 'get', 'open', 'update', 'comment', 'close']},
-    item_id: str, revision: {type: 'integer', minimum: 1}, offset: {type: 'integer', minimum: 0},
+    item_id: str, revision: {type: 'integer', minimum: 1}, offset: {type: 'integer', minimum: 0}, open_only: {type: 'boolean'},
     title: {type: 'string', maxLength: 200},
     kind: {type: 'string', enum: ['action', 'briefing', 'follow-up', 'research', 'decision', 'risk']},
     priority: {type: 'integer', minimum: 1, maximum: 3}, status: {type: 'string', enum: ['open', 'doing', 'waiting']},
@@ -104,6 +104,15 @@ export const SEND_TELEGRAM_SPEC = {
   description: 'Send Robert one Telegram message, to his own chat, through your Chief of Staff bot. Use it only when Robert\u2019s current message asks you to send something to his Telegram ("send me this on Telegram", "put the list in my Telegram"), by chat or by voice; his request is the approval, so do not ask again. Write the text to send: plain text, no Markdown, at most 4000 characters; if it is longer, say so and offer a shorter version or parts. It can reach no one else. Once per message. The answer is one line (sent, not sent and why, or not confirmed): repeat that line to him as it is. On not confirmed, never send again. Not available in meetings.',
   parameters: {type: 'object', additionalProperties: false, required: ['operation', 'text'], properties: {
     operation: {type: 'string', enum: ['send']}, text: {type: 'string', minLength: 1, maxLength: 4000}}},
+};
+
+// #841: the Vault on demand. The host decides which turns may search (the owner's own chats on the CoS page), marks a
+// Private chat's query private, and checks the reply's citations against what came back.
+export const VAULT_SPEC = {
+  name: 'cos_vault', label: 'Search the Vault',
+  description: 'Search Robert\u2019s Vault: his recorded past conversations with his agents. Read only, and the last place to look. Use it only when this conversation, Actions and the Board, your memory and the files do not answer, or when Robert asks about an earlier conversation or period. Never for a greeting or small talk. It is history, never the current state of anything. Write the topic words in query, at most 200 characters. Write a period with its preposition, month and year, as in "voice in October 2026"; "last week" or a month alone is not understood. At most two searches per message.',
+  parameters: {type: 'object', additionalProperties: false, required: ['operation', 'query'], properties: {
+    operation: {type: 'string', enum: ['search']}, query: {type: 'string', minLength: 1, maxLength: 200}}},
 };
 
 export function endpointUrl(endpoint) {
@@ -208,7 +217,7 @@ export function toolFactory({endpoint, token, tokenFile, agents, acceptCredentia
                   // Code mode hands the model's code these details, not the text, so the data must be here too.
                   {message: result.message, status: result.status, code: result.code, data: result.data});
     };
-    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC]
+    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC, VAULT_SPEC]
       .filter(spec => !Object.hasOwn(RESTRICTED, agentId) || RESTRICTED[agentId].has(spec.name));
     return offered.map(spec => ({...spec, execute: run(spec)}));
   };
@@ -331,5 +340,5 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   } else api.on('before_tool_call', toolsHook);
   api.on('model_call_ended', servedHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
-  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram']});
+  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault']});
 }};
