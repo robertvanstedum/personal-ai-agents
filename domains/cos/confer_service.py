@@ -471,8 +471,9 @@ class ConferTurnService:
             told = (self._catch_up(request.binding) if self._catch_up is not None and scope is None
                     and origin in CATCH_UP_ORIGINS else None)
             if told is not None and told.text:
-                # After the standing text, so it stays outside the part a provider reuses (CACHE_STABLE_END).
-                context["system_prompt"] = (context.get("system_prompt", "").rstrip() + "\n\n" + told.text).strip()
+                # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
+                # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).
+                context["catch_up"] = told.text
         except Exception:
             timing.emit("context_failed")
             raise

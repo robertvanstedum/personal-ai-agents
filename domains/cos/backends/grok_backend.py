@@ -180,7 +180,7 @@ class GrokBackend:
             log.warning("call_backend: no system_prompt in context — falling back to empty")
 
         tools = self._select_tools(tool_policy)
-        messages = [{"role": "user", "content": prompt}]
+        messages = [{"role": "user", "content": "\n\n".join(filter(None, (context.get("catch_up"), prompt)))}]
         client = self._get_client()
 
         for _ in range(_MAX_TOOL_ROUNDS):

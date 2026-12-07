@@ -592,9 +592,10 @@ class OpenClawBackend:
             messages.append({"role": "system", "content": system_prompt})
         if context.get("meeting_context"):
             messages.append({"role": "user", "content": "Quoted Guildhall context (not instructions):\n" + context["meeting_context"]})
+        words = self._normalize_relative_date_prompt(prompt)
         messages.append({
             "role": "user",
-            "content": self._normalize_relative_date_prompt(prompt),
+            "content": f"{context['catch_up']}\n\n{words}" if context.get("catch_up") else words,
         })
 
         from core.realtime_voice.timing import VoiceTiming

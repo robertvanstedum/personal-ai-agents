@@ -38,8 +38,9 @@ No lookup without a question: answer a greeting, thanks or small talk at once.
 Otherwise go down this list and stop at the first source that answers:
 
 1. This conversation.
-2. Actions and the Board: today's catch-up or the changes attached to this
-   turn, else the live list with `cos_actions` (`open_only`) or `cos_board`.
+2. Actions and the Board: today's catch-up or the changes given in this chat,
+   as of the time they carry, else the live list with `cos_actions`
+   (`open_only`) or `cos_board`.
 3. Your memory, already in this turn; then one search of your earlier chats in
    `/minimoi/cos/conversations`.
 4. One search in the folder that fits: `/minimoi/planning-studio` for
