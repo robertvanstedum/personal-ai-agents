@@ -168,6 +168,43 @@ def test_plan_md_can_be_created_and_kept_current(setup, seat):
     assert ok.status_code==200,ok.json
 
 
+@pytest.mark.parametrize('seat',['cos','mc'])
+def test_a_new_document_takes_the_readme_revision_and_an_existing_one_does_not(setup,seat):
+    """Production, 7 Dec: create, then "save PLAN.md and archive it", was refused as a conflict with nothing changed."""
+    _,_,call,remote,_=setup
+    plan='main:initiatives/INIT-2026-0001-existing/PLAN.md'
+    def save(content,revision,**more):
+        return call(seat,'update',{'initiative_id':'INIT-2026-0001','document':'PLAN.md','content':content,
+                                   'expected_revision':revision,'source_event_id':'SE-owner-'+seat,**more})
+    readme=call(seat,'read',{'initiative_id':'INIT-2026-0001'}).json['revision']
+    first=save('v1',readme,status='archived')
+    assert first.status_code==200 and git(remote,'show',plan)=='v1'
+    read=call(seat,'read',{'initiative_id':'INIT-2026-0001','document':'PLAN.md'}).json
+    assert read['metadata']['status']=='archived' and read['revision']==first.json['revision']
+    old=save('v2',readme)                                              # the metadata has changed since
+    assert old.status_code==422 and old.json['error']=='planning_revision_conflict'
+    now=call(seat,'read',{'initiative_id':'INIT-2026-0001'}).json['revision']
+    other=save('v3',now)                                               # current, but not this document's: its text was not read
+    assert other.status_code==422 and other.json['error']=='planning_revision_is_for_readme_read_this_document'
+    assert git(remote,'show',plan)=='v1'
+    assert save('v4',read['revision']).status_code==200 and git(remote,'show',plan)=='v4'
+
+
+@pytest.mark.parametrize('seat',['cos','mc'])
+def test_a_new_document_with_an_old_readme_revision_cannot_undo_newer_metadata(setup,seat):
+    _,_,call,remote,_=setup
+    def update(**more):
+        return call(seat,'update',{'initiative_id':'INIT-2026-0001','source_event_id':'SE-owner-'+seat,**more})
+    old=call(seat,'read',{'initiative_id':'INIT-2026-0001'}).json['revision']
+    assert update(expected_revision=old,status='active').status_code==200
+    head=git(remote,'rev-parse','main')
+    late=update(document='PLAN.md',content='v1',expected_revision=old,status='archived')
+    assert late.status_code==422 and late.json['error']=='planning_revision_conflict'
+    assert git(remote,'rev-parse','main')==head                        # no PLAN.md, and the status is still active
+    read=call(seat,'read',{'initiative_id':'INIT-2026-0001','document':'PLAN.md'}).json
+    assert read['content'] is None and read['metadata']['status']=='active'
+
+
 @pytest.mark.parametrize('document',['plan.md','sub/PLAN.md','PLAN.md/x','../PLAN.md'])
 def test_only_the_root_plan_md_is_allowed(setup,document):
     _,_,call,remote,_=setup
