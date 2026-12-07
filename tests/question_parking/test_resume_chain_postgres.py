@@ -129,7 +129,7 @@ class QuestionResumeChainTests(PostgresFixture, unittest.TestCase):
         return rid
 
     def parked(self):
-        from test_operator import Operator, Store, Engine, Clock, Profile, contracts, qualified
+        from tests.agent_executor_operator.test_operator import Operator, Store, Engine, Clock, Profile, contracts, qualified
         from services.agent_executor_operator.question_parking import ParkingObserver
         rid = self.claimed_item()
         with self.store._tx() as cur:row = self.store._item(cur, rid)

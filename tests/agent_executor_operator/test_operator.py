@@ -3,13 +3,10 @@ import base64
 from dataclasses import replace
 from datetime import datetime,timedelta,timezone
 import hashlib
-import importlib.util
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import sqlite3
-import sys
 import time
 from uuid import uuid4
 
@@ -434,16 +431,6 @@ def natural_cli_exit(op,code=0):
 
 
 def outcome_session(op,i,tmp_path,monkeypatch):
-    # Root integration imports current package normally. Only the lane's pinned
-    # standalone contract requires a package for its actual subscription parser.
-    if not getattr(op.c,'__package__',None):
-        from types import ModuleType
-        package=ModuleType('_operator_outcome_fixture');package.__path__=[]
-        monkeypatch.setitem(sys.modules,package.__name__,package)
-        path=Path('/Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev/core/mc_delegation_runner/subscription.py')
-        spec=importlib.util.spec_from_file_location(package.__name__+'.subscription',path)
-        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        monkeypatch.setitem(sys.modules,spec.name,module);monkeypatch.setattr(op.c,'__package__',package.__name__)
     class Journal:
         path=tmp_path/'outcome-journal'
         def __init__(self):self.rows=[]

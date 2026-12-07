@@ -1,11 +1,8 @@
 """Actual root Operator/ownership store; synthetic engine only, no Docker proof."""
 from dataclasses import replace
 from decimal import Decimal
-from pathlib import Path
-import sys
 import pytest
-sys.path.insert(0,str(Path('/Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev/tests/agent_executor_operator')))
-from test_operator import rig
+from tests.agent_executor_operator.test_operator import rig
 from services.agent_executor_operator.question_parking import ParkingObserver
 
 

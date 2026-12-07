@@ -1,15 +1,10 @@
 """Actual canonical Store/ResolvedLaunch, synthetic API/peer/kernel observations."""
 from dataclasses import replace
 import json
-from pathlib import Path
 import time
 from types import SimpleNamespace
 from uuid import uuid4
 import pytest
-import services
-# Read-only root-owned integration dependency; never copy/edit Linux package.
-ROOT=Path('/Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev')
-if not (Path(services.__file__).parent/'agent_executor_linux').exists():services.__path__.append(str(ROOT/'services'))
 from services.agent_executor_operator.profile import Profile
 from services.agent_executor_operator.store import Store
 from services.agent_executor_linux.config import ResolvedLaunch

@@ -98,7 +98,7 @@ class CanonicalParkingTests(fixture.OwnerQuestionTests):
         from dataclasses import replace
         from datetime import timedelta
         from uuid import uuid4
-        from test_operator import Operator,Store,Engine,Clock,Profile,contracts,qualified
+        from tests.agent_executor_operator.test_operator import Operator,Store,Engine,Clock,Profile,contracts,qualified
         from services.agent_executor_operator.question_parking import ParkingObserver
         from core.mc_delegation_dispatcher.store import DispatcherStore
         row=self.admitted_item()
@@ -127,8 +127,9 @@ class CanonicalParkingTests(fixture.OwnerQuestionTests):
         self.open();operation=self.question()['park_operation_id']
         self.assertEqual(self.store.begin_question_park(operation)['state'],'parking')
         if before_containment is not None:before_containment(row)
-        op.terminate(intent,'authority');proof=observer.read(intent)
-        if not minutes_known:proof=replace(proof,minutes=None)
+        op.terminate(intent,'authority')
+        if not minutes_known:clock.offset-=3600      # the host clock no longer vouches for the recorded end
+        proof=observer.read(intent);self.assertEqual(proof.minutes is not None,minutes_known)
         receipt=self.store.park_question(operation,proof)
         return row,receipt,proof
 

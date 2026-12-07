@@ -1,10 +1,6 @@
 """Concrete registry constructor wiring; never invokes mount/Docker/provider IO."""
-from pathlib import Path
-import services
 import pytest
 
-ROOT=Path('/Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev')
-if not (Path(services.__file__).parent/'agent_executor_linux').exists():services.__path__.append(str(ROOT/'services'))
 from services.agent_executor_streams.__main__ import compose
 from services.agent_executor_linux.physical import LinuxCgroups
 from services.agent_executor_linux.registry import FilesystemRegistry,ReadOnlyCheckoutMount

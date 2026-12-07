@@ -14,7 +14,6 @@ from services.partnership_tasks.agent_work_sources import Scope,TaskAnchor,Admis
 from services.partnership_tasks.agent_work_journal import Unavailable
 
 BASE=Path(__file__).resolve().parents[2]
-ROOT=Path('/Users/vanstedum/Projects/personal-ai-agents/_working/init0024-foundation-dev')
 DSN=os.environ.get('AGENT_WORK_TEST_DSN','')
 pytestmark=pytest.mark.skipif(not DSN,reason='requires guarded disposable PG fixture')
 
@@ -31,7 +30,7 @@ def pg():
                     'core/mc_delegation_dispatcher/sql/001_delegations.sql','core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql',
                     'core/mc_delegation_dispatcher/sql/003_task_fences.sql']:
             cur.execute((BASE/rel).read_text())
-        cur.execute((ROOT/'core/minimoi_actions/sql/010_scoped_controls.sql').read_text())
+        cur.execute((BASE/'core/minimoi_actions/sql/010_scoped_controls.sql').read_text())
     epoch=str(uuid4());scope=Scope('fixture','dev',epoch,'principal',('personal',))
     pin=CurrentPin(lambda:psycopg2.connect(DSN),installation=scope.installation,environment=scope.environment,epoch=epoch,principal=scope.principal)
     with c.cursor() as cur:
