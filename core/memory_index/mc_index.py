@@ -1,9 +1,9 @@
-"""Master Craftsman's Vault index: the shelf, keyword-only, career material filtered out at index time (#594).
+"""Master Craftsman's Vault index: the shelf under the owner's access rules, applied at index time (#594).
 
     python -m core.memory_index.mc_index build --shelf SHELF --out INDEX [--rules DEFAULT] [--private PRIVATE]
                                                [--require-private] [--release-from CURRENT]
 
-One run brings ``INDEX`` up to date with ``SHELF`` under the career filter (``career_filter.py``) and publishes it atomically:
+One run brings ``INDEX`` up to date with ``SHELF`` under the access rules (``career_filter.py``; the default rules limit nothing) and publishes it atomically:
 
 1. The rules load first. ``--require-private`` (production) refuses without the host's private rules file: the build stops
    (``filter_missing``) and the previous index, if any, stays as it was. A first run then leaves no index, and MC's search

@@ -652,7 +652,7 @@ class ToolService:
         return result("done" if state == "ok" else "refused", "read" if state == "ok" else state, message, data)
 
     def _vault_search(self, args, caller, observation):
-        """#594: one keyword search of MC's career-filtered Vault index through vault-ask-mc (core.mc_tools.vault_search).
+        """#594: one keyword search of MC's own Vault index through vault-ask-mc (core.mc_tools.vault_search).
         Recorded conversations include other people's words and pasted pages: the turn and conversation are tainted."""
         if self.vault_search is None:
             return refused("tool_unavailable")

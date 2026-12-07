@@ -69,9 +69,12 @@ def keyword(shelf, index, q):
     return search.search(q, shelf_root=shelf.root, embedder=NoModel(), index_path=index, caller=RAW, k=5)["keyword"]
 
 
+RESTRICTED = career_filter.DEFAULT_RULES.with_name("career_filter.restricted.json")
+
+
 # ── the rules ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_generic_rules_load_and_match_career_words_not_engineering_ones():
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     for text in ("Talked to a recruiter", "updated my resume for them", "the CV is ready", "job applications", "cover letter"):
         assert f.matches(text), text
     # Shapes that reached MC's index on Dev, 14 Nov (synthetic paraphrases): a resume named or qualified, not the verb.
@@ -85,9 +88,42 @@ def test_generic_rules_load_and_match_career_words_not_engineering_ones():
         assert not f.matches(text), text
 
 
-def test_the_default_rules_keep_cos_conversations_out_of_mc_s_index():
-    """Robert, 14 Nov: restrict now, open later. One value in the rules file, no code."""
+def test_the_default_rules_limit_nothing(tmp_path):
+    """The owner, 7 Dec 2026: on this instance both partners see everything in the Vault."""
     f = career_filter.load()
+    assert not f.terms and not f.exclude_providers and not f.exclude_records
+    assert f.record_reason({"id": "X", "source": "minimoi-cos:prod:cosc-1", "normalized": {"title": "My resume"}}) is None
+    # production's own rules file names no thresholds and its private file is empty: the same rules, so the same digest
+    host = career_filter.load(rules(tmp_path, "host.json", terms=[], exclude_providers=[], exclude_records=[]),
+                              rules(tmp_path, "private.json", terms=[], exclude_providers=[], exclude_records=[]))
+    assert host.digest == f.digest
+
+
+def test_the_weekly_check_expects_the_default_rules():
+    """Changing the rules without the check (or the other way round) fails here, not on a Monday in production."""
+    routes = json.loads((career_filter.DEFAULT_RULES.parents[1] / "services.json").read_text())["routes"]
+    expected = next(r for r in routes if r["id"] == "mc-vault")["args"]["expect_digest"]
+    assert career_filter.load().digest.startswith(expected) and len(expected) == 12
+
+
+def test_mc_s_index_under_the_default_rules_finds_everything(tmp_path, no_vec):
+    shelf, _ = shelf_world(tmp_path)
+    cos = add_record(shelf, "minimoi-cos", "prod:cosc-0123456789ab", [("human", "Plan the walnut offsite."),
+                                                                    ("assistant", "The walnut offsite is on Friday.")])
+    full, mc = tmp_path / "full.sqlite", tmp_path / "mc.sqlite"
+    assert indexer.update(shelf.root, None, index_path=full, keyword_only=True, min_free_bytes=0)["code"] == "ok"
+    assert mc_index.build(shelf.root, mc, career_filter.load(), release="r1")["code"] == "ok"
+    assert [h["record_id"] for h in keyword(shelf, mc, "walnut offsite")][:1] == [cos]
+    for q in ("cover letter", "recruiter", "walnut offsite", "quartz telemetry probe"):
+        assert [h["chunk_id"] for h in keyword(shelf, mc, q)] == [h["chunk_id"] for h in keyword(shelf, full, q)], q
+    mc_index.build(shelf.root, mc, career_filter.load(RESTRICTED), release="r1")      # tuned back: the same index path, rebuilt
+    assert keyword(shelf, mc, "walnut offsite") == [] and keyword(shelf, mc, "recruiter") == []
+    assert keyword(shelf, mc, "quartz telemetry probe")
+
+
+def test_the_restricted_rules_keep_cos_conversations_out_of_mc_s_index():
+    """The limits of 14 Nov 2026, kept for an instance that wants its partners separated."""
+    f = career_filter.load(RESTRICTED)
     assert f.exclude_providers == {"minimoi-cos"} and f.record_threshold == 3
     assert f.record_reason({"id": "X", "source": "minimoi-cos:prod:cosc-1"}) == career_filter.CAREER_EXCLUDED
     assert f.record_reason({"id": "X", "source": "minimoi-mc:production:c-1"}) is None
@@ -127,7 +163,7 @@ def test_production_refuses_without_the_private_rules(tmp_path):
 # ── index time ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_mc_index_never_holds_career_turns_but_keeps_the_rest(tmp_path, no_vec):
     shelf, ids = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     full, mc = tmp_path / "full.sqlite", tmp_path / "mc.sqlite"
     assert indexer.update(shelf.root, None, index_path=full, keyword_only=True, min_free_bytes=0)["code"] == "ok"
     out = indexer.update(shelf.root, None, index_path=mc, keyword_only=True, min_free_bytes=0, career=f)
@@ -151,7 +187,7 @@ def test_mc_index_never_holds_career_turns_but_keeps_the_rest(tmp_path, no_vec):
 
 def test_a_filtered_index_is_never_patched_unfiltered_or_with_other_rules(tmp_path, no_vec):
     shelf, _ = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     mc, full = tmp_path / "mc.sqlite", tmp_path / "full.sqlite"
     indexer.update(shelf.root, None, index_path=mc, keyword_only=True, min_free_bytes=0, career=f)
     indexer.update(shelf.root, None, index_path=full, keyword_only=True, min_free_bytes=0)
@@ -189,7 +225,7 @@ def test_a_record_held_for_an_unknown_provider_heals_when_the_code_learns_it(tmp
 # ── the builder ────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_build_publishes_then_is_a_noop_for_the_same_release_and_rules(tmp_path, no_vec):
     shelf, _ = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     out = tmp_path / "vault-mc" / "memory-mc.sqlite"
     first = mc_index.build(shelf.root, out, f, release="r1")
     assert first["code"] == "ok" and first["swapped"] and mc_index.verify(out, f) is None
@@ -212,7 +248,7 @@ def test_cli_refuses_without_private_rules_in_production(tmp_path, capsys):
 # ── the Ask service ────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_the_mc_service_refuses_an_unfiltered_index_and_serves_the_filtered_one(tmp_path, no_vec):
     shelf, _ = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     full, mc = tmp_path / "full.sqlite", tmp_path / "mc.sqlite"
     indexer.update(shelf.root, None, index_path=full, keyword_only=True, min_free_bytes=0)
     indexer.update(shelf.root, None, index_path=mc, keyword_only=True, min_free_bytes=0, career=f)
@@ -294,7 +330,7 @@ def career_hashes(shelf):
 
 def test_mc_stays_keyword_while_the_full_index_is_keyword(tmp_path):
     shelf, _ = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     full = tmp_path / "full.sqlite"
     assert indexer.update(shelf.root, None, index_path=full, keyword_only=True, min_free_bytes=0)["code"] == "ok"
     emb = Recording()
@@ -305,7 +341,7 @@ def test_mc_stays_keyword_while_the_full_index_is_keyword(tmp_path):
 
 def test_mc_turns_meaning_from_the_donor_and_never_embeds_or_holds_a_career_turn(tmp_path):
     shelf, ids = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     full, mc = tmp_path / "full.sqlite", tmp_path / "mc.sqlite"
     assert indexer.update(shelf.root, Recording(), index_path=full, min_free_bytes=0)["code"] == "ok"      # CoS's index: everything
     assert mc_index.build(shelf.root, mc, f, release="r1")["code"] == "ok"                                  # keyword, published
@@ -324,7 +360,7 @@ def test_mc_turns_meaning_from_the_donor_and_never_embeds_or_holds_a_career_turn
 
 def test_new_kept_text_the_donor_lacks_is_embedded_but_career_text_never_is(tmp_path):
     shelf, ids = shelf_world(tmp_path)
-    f = career_filter.load()
+    f = career_filter.load(RESTRICTED)
     full, mc = tmp_path / "full.sqlite", tmp_path / "mc.sqlite"
     assert indexer.update(shelf.root, Recording(), index_path=full, min_free_bytes=0)["code"] == "ok"
     # The donor is a release behind: a new edition with one more engineering turn and one more career turn.

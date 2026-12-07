@@ -142,7 +142,7 @@ def check_vault_canary(ctx, args) -> tuple[str, str]:
 
 
 def check_mc_vault(ctx, args) -> tuple[str, str]:
-    """MC's minimoi_vault_search index: meaning-labelled hits, career filter in force."""
+    """MC's minimoi_vault_search index: meaning-labelled hits, built with the expected access rules."""
     argv = ["python", "-m", "core.memory_ask.route_check", "mc", "--shelf-root", "/vault/current/shelf",
             "--index", args.get("index", "/vault-mc/index/memory-mc.sqlite")]
     if args.get("expect_digest"):
