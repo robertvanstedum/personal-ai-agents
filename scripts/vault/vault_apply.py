@@ -52,7 +52,10 @@ Cron (root, with the meaning embedder; the seed offset from apply, only in the b
   7-59/15 0-5 * * * ... vault_apply.py --index-runner docker-container:minimoi-portal --meaning-embedder http://vault-embedder:11434 \
                        --embed-network minimoi-vault-embed seed --execute     (cron runs in the host's zone: write it for Chicago time)
 
-Exit codes: 0 ok/noop, 1 failed, 2 refused (fixed reason on stderr). Job id: vault-apply. Runbook and cron entry: core/memory_sync/apply.py.
+A batch that needs more embedding than one run allows finishes over several: each run stops itself in time, saves its vectors, reports
+"catching up" (warn, exit 0, not a success) and the next one continues (core/memory_sync/apply.py, "Progress that survives an attempt").
+
+Exit codes: 0 ok/noop/catching up, 1 failed, 2 refused (fixed reason on stderr). Job id: vault-apply. Runbook and cron entry: core/memory_sync/apply.py.
 """
 from __future__ import annotations
 
@@ -141,7 +144,7 @@ def cmd_plan(a) -> int:
     return EXIT_OK
 
 
-def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None) -> None:
+def _finish(s, job, running, state, code, summary, results, run_id, alert_code=None, success=None) -> None:
     finished = datetime.now(timezone.utc)
     try:
         next_due = schedule.next_fire(job.schedule, finished)
@@ -157,7 +160,7 @@ def _finish(s, job, running, state, code, summary, results, run_id, alert_code=N
         if alert_result not in status.ALERT_VALUES:
             alert_result = alert.NOT_SENT
     status.finish_run(s["jobs_root"], job, running, state=state, now=finished, exit_code=code, summary=summary[: status.SUMMARY_MAX],
-                      results=results, next_due_by=next_due, alert=alert_result)
+                      results=results, next_due_by=next_due, alert=alert_result, success=success)
 
 
 def cmd_run(a) -> int:
@@ -192,7 +195,7 @@ def cmd_run(a) -> int:
             running = status.start_run(s["jobs_root"], job, run_id, started)
         except Exception:                                                       # noqa: BLE001
             return refuse("status_file_not_writable")
-        results, state, code, summary = {}, "failed", EXIT_FAIL, "apply failed"
+        results, state, code, summary, success = {}, "failed", EXIT_FAIL, "apply failed", None
         try:
             out = apply.run_apply(dest=s["dest"], vault_root=s["vault_root"], identity_spec=s["identity"], index_runner=runner,
                                   age_bin=s["age_bin"], expect_age=s["expect_age"], owner_uid=os.geteuid() if a._allow_non_root else 0,
@@ -210,6 +213,12 @@ def cmd_run(a) -> int:
                            f"{', meaning seed promoted' if out.get('seed_promoted') else ''}, release {out['release']}")
             else:                                                               # a transient stop: processed batches completed, the rest retries
                 summary = f"failed: {out['code']} after {out['batches']} batches"
+        except apply.CatchingUp as exc:
+            # Out of time with progress saved: not a failure, and not a success either. ``last_success_at`` stays, so the watchdog's
+            # ``missed`` alert goes out once the Vault is more than the job's ``missed_after_s`` behind.
+            results = {"apply": exc.code, "embedded_chunks": str(exc.embedded), "saved_chunks": str(exc.saved)}
+            state, code, success = "warn", EXIT_OK, False
+            summary = f"catching up: {exc.embedded} chunks embedded this run, {exc.saved} saved; the next run continues"
         except backup.BackupError as exc:
             results["apply"] = exc.code[:40]
             summary = f"{'refused' if exc.code in REFUSALS else 'failed'}: {exc.code}"
@@ -219,7 +228,7 @@ def cmd_run(a) -> int:
         except Exception as exc:                                                # noqa: BLE001
             results["apply"] = f"exception_{type(exc).__name__.lower()}"[:40]
             summary = "failed: unexpected error"
-        _finish(s, job, running, state, code, summary, results, run_id)
+        _finish(s, job, running, state, code, summary, results, run_id, success=success)
         print(summary)
         return code
     finally:
@@ -352,8 +361,11 @@ def cmd_index_step(a) -> int:
             raise ValueError("update_all_needs_embedder")
         if a.donor and not a.update_all:
             raise ValueError("donor_needs_update_all")
-        out = apply.index_step(shelf, index, only, embedder=embedder, update_all=a.update_all, budget_s=a.budget_s,
-                               donor_path=Path(a.donor) if a.donor else None)
+        # Apply's meaning builds name the progress file and the budget in the environment (an older image ignores them); the seed has neither.
+        saved = os.environ.get(apply.PROGRESS_ENV) if embedder is not None else None
+        budget_s = float(os.environ[apply.BUDGET_ENV]) if saved and a.budget_s is None and os.environ.get(apply.BUDGET_ENV) else a.budget_s
+        out = apply.index_step(shelf, index, only, embedder=embedder, update_all=a.update_all, budget_s=budget_s,
+                               donor_path=Path(a.donor) if a.donor else None, saved_path=Path(saved) if saved else None)
     except Exception as exc:                                                # noqa: BLE001
         out = {"protocol": apply.INDEX_PROTOCOL, "code": f"exception_{type(exc).__name__.lower()}"[:40]}
     print(json.dumps(out, sort_keys=True))
