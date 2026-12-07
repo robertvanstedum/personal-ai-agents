@@ -455,6 +455,10 @@ def test_staging_override_holds_no_production_path_or_secret():
     body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     assert "/opt/minimoi" not in body
     assert "env_file" not in body
+    # Two switches that only have "PRODUCTION" in their names: Dev's direct voice path (2e4e5289). No path, no secret.
+    for switch in ("MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION=1", "MINIMOI_COS_DIRECT_VOICE_PRODUCTION=1"):
+        assert body.count(switch) == 1, switch
+        body = body.replace(switch, "")
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_POLLING_BOT_TOKEN", "AWS_", "_PROD", "iotconnect:"):
         assert name not in body, name
     gateway = _load(STAGING)["services"]["model-gateway"]
@@ -526,11 +530,12 @@ def test_staging_gateway_keeps_production_names_and_settings():
     assert staged == {k: v for k, v in prod["litellm_settings"].items() if k != "callbacks"}
 
 
-def test_staging_cos_agent_route_matches_production_and_other_routes_stay_stable():
+def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
     staging, prod, dev = _routes(GATEWAY_STAGING), _routes(GATEWAY_PROD), _routes(GATEWAY_DEV)
     agent = staging["minimoi-cos-agent"]
-    # All xAI on Dev and production alike (#466).
-    assert agent["litellm_params"]["model"] == prod["minimoi-cos-agent"]["litellm_params"]["model"] == "xai/grok-4.7"
+    # Dev's Chief of Staff runs on Sonnet 5.5 (87c5e8a7); production stays on xAI (#466) until its own switch.
+    assert agent["litellm_params"]["model"] == "anthropic/claude-sonnet-5-5"
+    assert prod["minimoi-cos-agent"]["litellm_params"]["model"] == "xai/grok-4.7"
     # Gateway-only provider key names on staging (the pass-through gap; MC stage C).
     assert agent["litellm_params"]["api_key"].startswith("os.environ/GATEWAY_")
     assert agent["model_info"]["id"] == "cos-xai-grok43-primary"
@@ -546,6 +551,10 @@ def test_staging_cos_agent_route_matches_production_and_other_routes_stay_stable
         route = __import__("copy").deepcopy(staging[name])
         if name != "minimoi-cos-agent-local":
             route["litellm_params"]["api_key"] = renamed[route["litellm_params"]["api_key"]]
+        # Claude's cache marks (#824) are on Dev and production, not in the local config; their value is checked in
+        # tests/model_gateway/test_litellm_gateway_config.py. No other provider's route may carry them.
+        if route["litellm_params"].get("model", "").startswith("anthropic/"):
+            route["litellm_params"].pop("cache_control_injection_points", None)
         assert route == dev[name], name
 
 
