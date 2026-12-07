@@ -95,6 +95,8 @@ rsync_path "/opt/minimoi/cos_reminders/"        "cos_reminders/"
 # Chief of Staff's voice records (Spec 165 §6.5; domains/cos/voice_store.py), beside cos_memory.md for the same
 # reason: cos-agent-a mounts data/ read-write and must not reach them.
 rsync_path "/opt/minimoi/cos_voice/"            "cos_voice/"
+# Her items saved for the owner's approval (#770), beside cos_voice for the same reason.
+rsync_path "/opt/minimoi/cos_pending_actions/"  "cos_pending_actions/"
 # CoS 1.2 (spec v0.3 section 4.21): the CoS store and the canonical conversation history, both written only by
 # cos-scheduler outside data/. The history's torn last line is quarantined on start. The store is copied under its
 # writer's own lock, so the copy's journal never runs ahead of its records; a backup must still happen, so a lock not
@@ -127,7 +129,7 @@ python3 -I -B "$SEAL" capture-volumes --dest "$LOCAL_BACKUP" --volume cos-agent-
 # (Sundays) copy it. On any failure the helper moves the plaintext out of the dated folder and exits 3 (ERR alert).
 log "Sealing personal stores"
 python3 -I -B "$SEAL" seal --dir "$LOCAL_BACKUP" --recipients /opt/minimoi/backup.recipients \
-    --item auth --item cos_memory.md --item cos_reminders --item cos_voice --item cos-store --item cos-conversations \
+    --item auth --item cos_memory.md --item cos_reminders --item cos_voice --item cos_pending_actions --item cos-store --item cos-conversations \
     --item cos-inbox --item cos-outbox --item vol-cos-agent-a-state --item vol-cos-agent-a-auth | tee -a "$LOG_FILE"
 
 # Records and Master Craftsman, daily. Until now they were only in the manual minimoi_1_2_backup.sh, so a loss between

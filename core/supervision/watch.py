@@ -293,7 +293,128 @@ def outbox_message(channel, rows) -> str:
     if channel == "runtime_link":
         return (f"MC: the runtime link failed ({', '.join(r['text'] for r in rows)}). Today's approvals and check-ins "
                 "go on; the runtime's decisions and notices wait until it works again.")
+    if channel == "connection":
+        return "\n\n".join(r["text"] for r in rows)        # each already starts "MC:" (connection_telegram)
     return notices_message(rows, WATCH_TITLE)
+
+
+# ---- #778: an agent connection's failure and recovery, in Master Craftsman's words, from the records only ----------
+OWNER_TZ = "America/Chicago"            # the owner's clock (#778 wording, 4 Dec): his notes and Telegrams read local time
+
+
+def _hm(value) -> str:
+    """A record's time in the owner's local time, as HH:MM with its zone (13:22 CST): a datetime, or the managers' ISO
+    stamp (2026-12-04T14:02:00Z). A host with no zone database falls back to UTC, named as such."""
+    if isinstance(value, str) and len(value) >= 16 and value[10] == "T":
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value[11:16] + " UTC"
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, datetime):
+        return "an unrecorded time"
+    try:
+        from zoneinfo import ZoneInfo
+        local = value.astimezone(ZoneInfo(OWNER_TZ))
+    except Exception:  # noqa: BLE001 - no zone database here: UTC, said plainly
+        return value.astimezone(timezone.utc).strftime("%H:%M UTC")
+    return f"{local:%H:%M} {local.tzname()}"
+
+
+# What a connection manager's recorded reason means, in plain words (#778 wording, 4 Dec: "LaunchRefused:
+# binary_unpinned: reason=no_pin" read as noise). The class before the first ":" is the manager's; a launch refusal's
+# code comes from core/mc_delegation_runner/launch.py.
+_LAUNCH_WORDS = {
+    "no_pin": "the program it launches isn't approved",
+    "digest_mismatch": "the program it launches has changed since it was approved (an app update?)",
+    "binary_missing": "the program it launches is missing",
+    "binary_unreadable": "the program it launches can't be read",
+    "signin_missing": "it isn't signed in",
+    "key_config_present": "a settings file holds an API key, which isn't allowed",
+    "key_config_unreadable": "a settings file can't be read",
+}
+_CLASS_WORDS = {
+    "signed_out": "it is signed out",
+    "identity_mismatch": "the session on the Mac isn't the one it expects",
+    "transport_closed": "the connection to it closed",
+    "recycle_failed": "a fresh session could not be started",
+    "turn_failed": "its turns are failing",
+}
+
+
+def plain_reason(reason) -> str:
+    """The owner's words for a recorded failure reason. Counts inside the reason are left out: the restart count is
+    said once, from the manager's own counter."""
+    import re
+    text = str(reason or "").strip()
+    if not text:
+        return "no reason was recorded"
+    cls, _, rest = text.partition(":")
+    if cls == "restart_failing":
+        launch = re.search(r"LaunchRefused:\s*(\w+)(?::\s*reason=(\w+))?", rest)
+        if launch:
+            code, why = launch.group(1), launch.group(2)
+            words = _LAUNCH_WORDS.get(why or "") or _LAUNCH_WORDS.get(code) or "a launch check refused it"
+            return f"it wouldn't start: {words}"
+        return "it keeps stopping and could not be restarted"
+    if cls == "blocked":
+        return ("its connection file on the Mac can't be read" if ".json" in rest else
+                "a check on the Mac could not finish")
+    turns = re.search(r"\((\d+) turns in a row\)", text)
+    base = _CLASS_WORDS.get(cls) or _CLASS_WORDS.get(text.split(" ")[0])
+    if base:
+        return base + (f" ({turns.group(1)} in a row)" if turns and base.startswith("its turns") else "")
+    return f"an unrecognised failure (recorded as {cls[:40]})"
+
+
+def connection_owner_action(agent: str, reason: str) -> str:
+    """What only the owner can do about this failure, from its recorded reason; "" when there is nothing only he can
+    do (the manager restarts the process and keeps the requests by itself)."""
+    who, cls = name(agent), (reason or "").split(":")[0]
+    if cls == "signed_out":
+        return f"sign in to {who} on the Mac"
+    if cls == "identity_mismatch":
+        return f"confirm on the Mac which {who} session is the right one (the manager never adopts another by itself)"
+    if cls == "blocked" and (".json" in reason):
+        return f"repair or archive the {who} connection file the reason names, on the Mac"
+    return ""
+
+
+def _waiting_words(n, *, recovered: bool) -> str:
+    if n is None:
+        return ("requests kept while it failed now go out, one per turn, none sent twice" if recovered else
+                "requests to it are kept and go out when it is back, none sent twice")
+    if n == 0:
+        return "no request was waiting" if recovered else "no request is waiting for it"
+    s = "" if n == 1 else "s"
+    return (f"{n} kept request{s} now go{'es' if n == 1 else ''} out, one per turn, none sent twice" if recovered else
+            f"{n} request{s} to it {'is' if n == 1 else 'are'} kept and go{'es' if n == 1 else ''} out when it is back, "
+            "none sent twice")
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def connection_telegram(row) -> str:
+    """Master Craftsman's Telegram for one alert row (agent, status, reason, at, detail): what failed, what was done
+    (the note in its chat, the manager's restarts, the kept requests) and what the owner must do, only if only he can.
+    Plain words and the owner's local time; the alert id names the record."""
+    who, detail = name(row["agent"]), row.get("detail") or {}
+    ref = f" (alert {row['alert_id']})" if row.get("alert_id") else ""
+    if row["status"] == "recovered":
+        return (f"MC: {who} is working again ({_hm(row['at'])}) after failing: {plain_reason(row['reason'])}. "
+                f"{_sentence(_waiting_words(detail.get('waiting'), recovered=True))}.{ref}")
+    done = ["noted in Master Craftsman's Agent connections chat"]
+    if detail.get("restart_attempts"):
+        n = detail["restart_attempts"]
+        done.append(f"the connection manager has tried {n} restart{'' if n == 1 else 's'}")
+    done.append(_waiting_words(detail.get("waiting"), recovered=False))
+    action = connection_owner_action(row["agent"], row["reason"])
+    return (f"MC: {who} is failing since {_hm(detail.get('since') or row['at'])}: {plain_reason(row['reason'])}. "
+            f"Done: {'; '.join(done)}. " + (f"Needed from you: {action}." if action else "Nothing is needed from you now.")
+            + ref)
 
 
 LABEL = {"waiting_on_robert": "Waiting on you", "error": "Error", "blocked": "Blocked", "stalled": "Stalled"}

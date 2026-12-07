@@ -60,6 +60,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-agent-a", "/opt/minimoi/agent_logs", "/minimoi/agent_logs"),
     # CoS gets MC's skills (26 Oct 2026; docs/runbooks/cos_prod.md).
     ("cos-agent-a", "/opt/minimoi/cos/inbox", "/minimoi/cos/inbox"),
+    # #757: the same inbox inside her workspace, where her image tool may open a picture.
+    ("cos-agent-a", "/opt/minimoi/cos/inbox", "/home/node/.openclaw/workspace-cos-agent-a/cos-inbox"),
     ("cos-agent-a", "/opt/minimoi/cos/outbox", "/minimoi/cos/outbox"),
     ("cos-agent-a", "/opt/minimoi/cos/conversations", "/minimoi/cos/conversations"),
     ("cos-agent-a", "/opt/minimoi/planning/tree", "/minimoi/planning-studio"),
@@ -77,6 +79,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-scheduler", "/opt/minimoi/data/guild/limits", "/app/runtime/guild/limits"),
     # Chief of Staff's voice records (Spec 165 §6.5): cos-scheduler only, never cos-agent-a; in the daily backup.
     ("cos-scheduler", "/opt/minimoi/cos_voice", "/app/data/cos-voice"),
+    # Her items saved for approval (#770): beside cos_voice, cos-scheduler only; in the daily backup.
+    ("cos-scheduler", "/opt/minimoi/cos_pending_actions", "/app/data/pending-actions"),
     ("cos-scheduler", "/opt/minimoi/private/professional", "/minimoi/private/professional"),
     ("cos-scheduler", "/opt/minimoi/cos_memory.md", "/app/data/cos_memory.md"),
     ("cos-scheduler", "/opt/minimoi/cos_reminders", "/app/data/cos_reminders"),
@@ -86,6 +90,8 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-scheduler", "/opt/minimoi/cos/inbox", "/app/data/cos-files/inbox"),
     ("cos-scheduler", "/opt/minimoi/cos/outbox", "/app/data/cos-files/outbox"),
     ("cos-scheduler", "/opt/minimoi/cos/conversations", "/app/data/cos-conversations"),
+    # Phone push (#787): Chief of Staff's raise token for the portal's door (read-only; cos-scheduler only).
+    ("cos-scheduler", "/opt/minimoi/push-raise", "/run/secrets/push-raise"),
     ("curator", "/opt/minimoi/data/curator", "/app/data/curator"),
     ("curator", "/opt/minimoi/data/curator_archive", "/app/curator_archive"),
     ("curator", "/opt/minimoi/data/curator_history.json", "/app/curator_history.json"),
@@ -109,6 +115,8 @@ EXPECTED_PROD_MOUNTS = [
     ("portal", "/opt/minimoi/auth/pending.json", "/app/minimoi_portal/auth/pending.json"),
     ("portal", "/opt/minimoi/auth/reset_requests.json", "/app/minimoi_portal/auth/reset_requests.json"),
     ("portal", "/opt/minimoi/notices", "/run/secrets/notices"),
+    # Phone push (#787): the VAPID private key's folder (read-only); the subscriptions are inside data/guild above.
+    ("portal", "/opt/minimoi/push", "/run/secrets/push"),
     ("portal", "/opt/minimoi/agent_logs", "/app/agent_logs"),
     # Master Craftsman's own container (docs/runbooks/mc_container_prod.md): its protected files and lesson store.
     ("portal", "/opt/minimoi/mc/portal", "/run/secrets/mc"),
@@ -447,6 +455,10 @@ def test_staging_override_holds_no_production_path_or_secret():
     body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     assert "/opt/minimoi" not in body
     assert "env_file" not in body
+    # Two switches that only have "PRODUCTION" in their names: Dev's direct voice path (2e4e5289). No path, no secret.
+    for switch in ("MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION=1", "MINIMOI_COS_DIRECT_VOICE_PRODUCTION=1"):
+        assert body.count(switch) == 1, switch
+        body = body.replace(switch, "")
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_POLLING_BOT_TOKEN", "AWS_", "_PROD", "iotconnect:"):
         assert name not in body, name
     gateway = _load(STAGING)["services"]["model-gateway"]
@@ -518,11 +530,12 @@ def test_staging_gateway_keeps_production_names_and_settings():
     assert staged == {k: v for k, v in prod["litellm_settings"].items() if k != "callbacks"}
 
 
-def test_staging_cos_agent_route_matches_production_and_other_routes_stay_stable():
+def test_staging_cos_agent_route_is_sonnet_and_other_routes_stay_stable():
     staging, prod, dev = _routes(GATEWAY_STAGING), _routes(GATEWAY_PROD), _routes(GATEWAY_DEV)
     agent = staging["minimoi-cos-agent"]
-    # All xAI on Dev and production alike (#466).
-    assert agent["litellm_params"]["model"] == prod["minimoi-cos-agent"]["litellm_params"]["model"] == "xai/grok-4.7"
+    # Dev's Chief of Staff runs on Sonnet 5.5 (87c5e8a7); production stays on xAI (#466) until its own switch.
+    assert agent["litellm_params"]["model"] == "anthropic/claude-sonnet-5-5"
+    assert prod["minimoi-cos-agent"]["litellm_params"]["model"] == "xai/grok-4.7"
     # Gateway-only provider key names on staging (the pass-through gap; MC stage C).
     assert agent["litellm_params"]["api_key"].startswith("os.environ/GATEWAY_")
     assert agent["model_info"]["id"] == "cos-xai-grok43-primary"
@@ -538,6 +551,10 @@ def test_staging_cos_agent_route_matches_production_and_other_routes_stay_stable
         route = __import__("copy").deepcopy(staging[name])
         if name != "minimoi-cos-agent-local":
             route["litellm_params"]["api_key"] = renamed[route["litellm_params"]["api_key"]]
+        # Claude's cache marks (#824) are on Dev and production, not in the local config; their value is checked in
+        # tests/model_gateway/test_litellm_gateway_config.py. No other provider's route may carry them.
+        if route["litellm_params"].get("model", "").startswith("anthropic/"):
+            route["litellm_params"].pop("cache_control_injection_points", None)
         assert route == dev[name], name
 
 

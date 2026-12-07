@@ -141,6 +141,11 @@ services:
       # Streaming (streaming spec v0.2 §5): on for staging; the code default
       # is off, and /guild-next never mounts in production.
       - MINIMOI_GUILD_MC_STREAM=${MINIMOI_GUILD_MC_STREAM:-on}
+      # Dev (issue 770). The default stays the direct path; production keeps the walk (4 Dec 2026).
+      # Set MINIMOI_MC_VOICE_PATH=realtime to start the walk for a check.
+      - MINIMOI_MC_VOICE_PATH=${MINIMOI_MC_VOICE_PATH:-direct}
+      - MINIMOI_MC_VOICE_DIRECT=1
+      - MINIMOI_GUILD_DIRECT_VOICE_PRODUCTION=1
       - MC_RUNTIME_URL=http://mc-relay:8790/v1
       - MC_RUNTIME_TOKEN=${MC_RELAY_TOKEN:-}
       # The usage store, read-only (usage-record U3): the Shop floor footer's
@@ -213,6 +218,9 @@ services:
       - MINIMOI_USAGE_DIR=/app/data/usage
       - MINIMOI_USAGE_WRITER=cos-scheduler
       - MINIMOI_ENV=staging
+      # Dev only, with Master Craftsman's direct path on the portal. Production's 1.2 layer already admits hers.
+      - MINIMOI_COS_VOICE_DIRECT=1
+      - MINIMOI_COS_DIRECT_VOICE_PRODUCTION=1
     volumes:
       - ${MINIMOI_ROOT}/data/usage:/app/data/usage:ro
       - ${MINIMOI_ROOT}/data/usage/cos-scheduler:/app/data/usage/cos-scheduler

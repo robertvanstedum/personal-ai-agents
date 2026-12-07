@@ -20,12 +20,15 @@
 #                                    rewrite of guild.mc_delegations (queue_seq) on its first run: the rehearsal prints how
 #                                    long the whole apply took on the production-shaped copy.
 #
-#   ... rehearse|apply --host-runtime   the same, with supervision 003 (runtime decisions, contacts, watch, outbox) added
-#                                    LAST. Only by this explicit opt-in (host runtime P1-a, on Robert's word). After such a
-#                                    run the script also checks that every supervision 003 object exists.
+#   ... rehearse|apply --host-runtime   the same, with supervision 003 (runtime decisions, contacts, watch, outbox) and
+#                                    then supervision 004 (#778: connection alerts, the health mirror, the outbox's
+#                                    'connection' channel) added LAST. Only by this explicit opt-in (host runtime P1-a, on
+#                                    the owner's word). After such a run the script also checks that every supervision
+#                                    003 and 004 object exists.
 #   mc_prod_db_migrate.sh version     prints this script's version; a copy older than P1-a has no `version` and prints
 #                                    its usage instead (it would ignore --host-runtime: never run that copy with it). A copy
-#                                    that doesn't print partnership-1 leaves out task fences. The
+#                                    that doesn't print partnership-1 leaves out task fences; one that doesn't print
+#                                    connection-alerts-1 leaves out supervision 004. The
 #                                    script and the SQL reach /opt/minimoi only through an MC image release (mc-agent-v*,
 #                                    deploy-mc-agent.yml installs /opt/minimoi/scripts/ and /opt/minimoi/mc-migrations).
 #
@@ -82,12 +85,14 @@ MIGRATIONS=(
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql
 )
-# The host runtime's migration (P1-a): never in the list above; added last, only by --host-runtime.
-# It must stay last (S1-G closure C-N7).
+# The host runtime's migrations (P1-a, then #778): never in the list above; added last, only by --host-runtime.
+# They must stay last (S1-G closure C-N7), 003 before 004.
 HOST_RUNTIME_MIGRATIONS=(
   core/supervision/sql/003_runtime_decisions_and_watch.sql
+  # #778: connection alerts and the health mirror; needs 003's outbox, so it comes after it.
+  core/supervision/sql/004_connection_alerts.sql
 )
-VERSION="mc-migrate partnership-1"
+VERSION="mc-migrate partnership-1 connection-alerts-1"
 if [[ "${1:-}" == version && $# -eq 1 ]]; then echo "$VERSION"; exit 0; fi
 HOST_RUNTIME=0
 case "${2:-}" in
@@ -151,18 +156,21 @@ verify_partnership() {  # container $1: every dispatcher 002 and 003 object is t
     "select count(*) from guild.mc_delegations") rows)"
 }
 
-verify_host_runtime() {  # container $1: after --host-runtime, every supervision 003 object is there, or the run is refused
+verify_host_runtime() {  # container $1: after --host-runtime, every supervision 003 and 004 object is there, or the run is refused
   local c="$1" q
   q="select to_regclass('guild.supervision_decision_messages') is not null and to_regclass('guild.supervision_contacts') is not null
-     and to_regclass('guild.supervision_watch') is not null and to_regclass('guild.supervision_outbox') is not null"
+     and to_regclass('guild.supervision_watch') is not null and to_regclass('guild.supervision_outbox') is not null
+     and to_regclass('guild.supervision_connection_alerts') is not null and to_regclass('guild.supervision_connections') is not null
+     and (select count(*) from pg_constraint where conrelid = 'guild.supervision_outbox'::regclass
+          and conname = 'supervision_outbox_channel_check' and pg_get_constraintdef(oid) like '%''connection''%') = 1"
   [[ "$(docker exec "$c" psql -U postgres -d "$DB" -Atc "$q")" == "t" ]] || die "host runtime objects missing after apply"
-  log "host runtime: supervision 003 objects present"
+  log "host runtime: supervision 003 and 004 objects present"
 }
 
 timed_apply() {  # container $1: apply_all, timed (the rehearsal's measure of 002's rewrite on a production-shaped copy)
   local start=$SECONDS
   if [[ "$HOST_RUNTIME" == "1" ]]; then
-    log "host runtime opt-in: ${#MIGRATIONS[@]} migrations, the last one supervision 003"
+    log "host runtime opt-in: ${#MIGRATIONS[@]} migrations, the last two supervision 003 and 004"
   fi
   apply_all "$1"
   log "the one transaction took $((SECONDS - start)) s"

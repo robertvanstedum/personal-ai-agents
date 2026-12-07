@@ -11,6 +11,10 @@ Host runtime S1-G (sql/003, spec v0.5 R3.2-b, R4.6-b, R5.6-b, R7.4-c), each used
 * Runtime decisions: an authority decision (core/mc_delegation_dispatcher) gets a D-code as a row here, request key
   ``rt-<decision id>``, requester ``{"agent": "runtime", ...}``, in the authority's own words (``runtime_decision``).
   The Mac sync never pulls one; a batched notice maps one message to its decisions (``add_batch``, ``by_batch``).
+
+#778 (sql/004): the Mac sync also reports its connection managers' alerts and health (``connection_alerts``,
+``connection_status``). Each alert is stored once with its Telegram in the outbox (one transaction); the pull offers
+an acknowledgement (``connection_acks``) only once Master Craftsman's note is kept and that Telegram went out.
 """
 from __future__ import annotations
 
@@ -117,6 +121,86 @@ def clean_ask(a):
             "requester": {"agent": a["agent"], "session": a["session"], "branch": _text(a.get("branch", ""), 200)}}
 
 
+# ---- #778: connection alerts and health from the Mac's connection managers (sql/004) ------------------------------
+CONNECTED = ("claude-code", "codex")
+CONNECTION_STATES = ("offline", "idle", "busy", "unknown", "failing")
+HEALTH_STATES = ("ok", "busy", "failing", "held", "attention", "offline", "unknown")
+MAX_CONNECTION_ALERTS, MAX_CONNECTION_ACKS = 20, 50
+ALERT_ID = re.compile(r"^[0-9a-f]{12}$")
+ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+MAC_SENT = re.compile(r"^[a-z_]{0,20}$")
+
+
+def _iso(value):
+    need(value is None or (type(value) is str and bool(ISO.match(value))))
+    return value
+
+
+def _count(value, default=None):
+    value = default if value is None else value
+    need(value is None or (type(value) is int and 0 <= value <= 999999))
+    return value
+
+
+def connection_key(agent, alert_id, status):
+    return f"{agent}:{alert_id}:{status}"
+
+
+def note_key(agent, alert_id, status):
+    return f"mc-conn-{agent}-{alert_id}-{status}"
+
+
+def telegram_key(agent, alert_id, status):
+    return f"conn:{agent}:{alert_id}:{status}"
+
+
+def clean_connection_alert(a):
+    """One change to or from failing, as a Mac connection manager recorded it (alerts.jsonl): known keys, the alert's
+    own id shape, bounded single-line text, a time in range. The reason and text are the manager's, kept as data."""
+    need(type(a) is dict and set(a) <= {"agent", "alert_id", "status", "reason", "text", "at", "since", "sent"})
+    need(a.get("agent") in CONNECTED and type(a.get("alert_id")) is str and bool(ALERT_ID.match(a["alert_id"])))
+    need(a.get("status") in ("failing", "recovered"))
+    need(type(a.get("at")) in (int, float) and 1.6e9 < a["at"] < 4e9)
+    sent = a.get("sent", "")
+    need(type(sent) is str and bool(MAC_SENT.match(sent)))
+    return {"agent": a["agent"], "alert_id": a["alert_id"], "status": a["status"],
+            "reason": _text(a.get("reason", ""), 600), "text": _text(a.get("text", ""), 600),
+            "at": datetime.fromtimestamp(a["at"], timezone.utc), "since": _iso(a.get("since")), "sent": sent}
+
+
+def clean_connection_status(value):
+    """{agent: its latest status} as the Mac read each status.json: the state, the health block (#784), restarts and
+    how many requests wait. Everything bounded; anything else refused."""
+    need(type(value) is dict and set(value) <= set(CONNECTED))
+    out = {}
+    for agent, d in value.items():
+        need(type(d) is dict and set(d) <= {"state", "probe_state", "updated_at", "health", "restart_attempts",
+                                            "last_restart_error", "waiting"})
+        need(d.get("state") in CONNECTION_STATES and d.get("probe_state", "unknown") in CONNECTION_STATES)
+        h, health = d.get("health"), None
+        if h is not None:
+            need(type(h) is dict and set(h) <= {"status", "reason", "since", "failed_turns", "sign_in"}
+                 and h.get("status") in HEALTH_STATES)
+            s, sign_in = h.get("sign_in"), None
+            if s is not None:
+                need(type(s) is dict and set(s) <= {"ok", "reason", "at"} and type(s.get("ok")) is bool)
+                sign_in = {"ok": s["ok"], "reason": _text(s.get("reason", ""), 60), "at": _iso(s.get("at"))}
+            health = {"status": h["status"], "reason": _text(h.get("reason", ""), 600), "since": _iso(h.get("since")),
+                      "failed_turns": _count(h.get("failed_turns")), "sign_in": sign_in}
+        out[agent] = {"state": d["state"], "probe_state": d.get("probe_state", "unknown"),
+                      "updated_at": _iso(d.get("updated_at")), "health": health,
+                      "restart_attempts": _count(d.get("restart_attempts"), 0),
+                      "last_restart_error": _text(d.get("last_restart_error", ""), 160),
+                      "waiting": _count(d.get("waiting"))}
+    return out
+
+
+def clean_connection_ack(a):
+    need(type(a) is dict and set(a) == {"agent", "alert_id"} and a["agent"] in CONNECTED
+         and type(a["alert_id"]) is str and bool(ALERT_ID.match(a["alert_id"])))
+    return a["agent"], a["alert_id"]
+
+
 def clean_exchange(e):
     """One entry from the agents' request ledger on the Mac (core/agent_requests): an ask or a reply. The words are
     an agent's, kept as data for MC and Robert to read; they never become an instruction or an answer."""
@@ -168,22 +252,29 @@ class Store:
         if phase == "heartbeat":
             return self._run(lambda cur: self._heartbeat(cur, WATCH.match(credential).group(1), body))
         if phase == "report":
-            need(set(body) <= {"phase", "stops", "asks", "exchanges", "relay_events", "listeners"})
+            need(set(body) <= {"phase", "stops", "asks", "exchanges", "relay_events", "listeners",
+                               "connection_alerts", "connection_status"})
             stops = body.get("stops", [])
             asks = body.get("asks", [])
             exchanges = body.get("exchanges", [])
             events = body.get("relay_events", [])
+            alerts = body.get("connection_alerts", [])
             need(type(stops) is list and len(stops) <= MAX_STOPS and type(asks) is list and len(asks) <= MAX_ASKS)
             need(type(exchanges) is list and len(exchanges) <= MAX_EXCHANGES)
             need(type(events) is list and len(events) <= R.MAX_EVENTS)
+            need(type(alerts) is list and len(alerts) <= MAX_CONNECTION_ALERTS)
             stops, asks = [clean_stop(s) for s in stops], [clean_ask(a) for a in asks]
             exchanges = [clean_exchange(e) for e in exchanges]
+            alerts = [clean_connection_alert(a) for a in alerts]
+            status = clean_connection_status(body.get("connection_status", {}))
             try:
                 events = [R.clean_event(e) for e in events]
                 listeners = R.clean_listeners(body.get("listeners", {}))
             except R.Refused:
                 raise Refused("supervision_request_invalid") from None
             out = self._run(lambda cur: self._report(cur, stops, asks, exchanges))
+            if alerts or status:      # its own transaction: each alert with its Telegram, together or not at all (#778)
+                out["connection_alerts"] = self._run(lambda cur: self._connection_report(cur, alerts, status))
             if events:
                 out["relay_events"] = (relay.apply(events) if relay is not None else
                                        [{"key": f"{e['request_id']}:{e['event_id']}", "state": "refused",
@@ -194,17 +285,25 @@ class Store:
         if phase == "pull":
             need(set(body) == {"phase"})
             out = self._run(self._pull)
+            acks = self._run(self._connection_acks)            # before ``fill``: the answer's size counts them (#778)
+            if acks:
+                out["connection_acks"] = acks
             return R.fill(out, relay.pull()) if relay is not None else out
-        need(set(body) <= {"phase", "decisions", "nudges", "requests"})
+        need(set(body) <= {"phase", "decisions", "nudges", "requests", "connection_acks"})
         decisions, nudges = body.get("decisions", []), body.get("nudges", [])
         requests = body.get("requests", [])
+        conn = body.get("connection_acks", [])
         need(type(decisions) is list and len(decisions) <= 50 and all(type(k) is str and KEY.match(k) for k in decisions))
         need(type(nudges) is list and len(nudges) <= 50 and all(type(i) is int and i > 0 for i in nudges))
         need(type(requests) is list and len(requests) <= R.MAX_PULL
              and all(type(r) is str and REQUEST_ID.match(r) for r in requests))
+        need(type(conn) is list and len(conn) <= MAX_CONNECTION_ACKS)
+        conn = [clean_connection_ack(a) for a in conn]
         out = self._run(lambda cur: self._ack(cur, decisions, nudges))
         if requests:
             out["requests"] = relay.ack(requests) if relay is not None else []
+        if conn:
+            out["connection_acks"] = self._run(lambda cur: self._connection_ack(cur, conn))
         return out
 
     @staticmethod
@@ -303,6 +402,116 @@ class Store:
             cur.execute("""UPDATE guild.supervision_nudges SET delivered_at=clock_timestamp()
                 WHERE id = ANY(%s) AND delivered_at IS NULL""", (nudges,))
         return {"acked": True}
+
+    # ---- #778: connection alerts (sql/004) -------------------------------------------------------------------------
+    @staticmethod
+    def _connection_report(cur, alerts, status):
+        """Each agent's health into the mirror (with when it arrived), then each alert once, with its Telegram queued
+        in the outbox in this same transaction: a repeat of the Mac's post inserts neither again. A failure the Mac
+        marked a repeat (the same failure within its quiet window) gets no Telegram, as the Mac sends none; a recovery
+        gets one when the failure it ends got one. -> the keys taken (new or already here), which the Mac marks sent."""
+        from . import watch
+        for agent, doc in sorted(status.items()):
+            cur.execute("""INSERT INTO guild.supervision_connections (agent, doc) VALUES (%s, %s::jsonb)
+                ON CONFLICT (agent) DO UPDATE SET doc=EXCLUDED.doc, received_at=clock_timestamp()""",
+                        (agent, json.dumps(doc, sort_keys=True)))
+        took = []
+        for a in alerts:
+            agent, alert_id, st = a["agent"], a["alert_id"], a["status"]
+            health = (status.get(agent) or {}).get("health") or {}
+            mirror = status.get(agent) or {}
+            detail = {"since": a["since"], "waiting": mirror.get("waiting"), "restart_attempts": mirror.get("restart_attempts"),
+                      "failed_turns": health.get("failed_turns"), "sign_in": health.get("sign_in")}
+            if st == "failing":
+                tg = None if a["sent"] == "repeat_not_sent" else telegram_key(agent, alert_id, st)
+            else:
+                cur.execute("""SELECT reason, telegram_key FROM guild.supervision_connection_alerts
+                    WHERE agent=%s AND status='failing' AND at <= %s ORDER BY at DESC LIMIT 1""", (agent, a["at"]))
+                before = cur.fetchone()
+                tg = telegram_key(agent, alert_id, st) if before and before["telegram_key"] else None
+            cur.execute("""INSERT INTO guild.supervision_connection_alerts (agent, alert_id, status, reason, text, at,
+                    mac_sent, detail, note_key, telegram_key)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                ON CONFLICT (agent, alert_id, status) DO NOTHING RETURNING alert_id""",
+                        (agent, alert_id, st, a["reason"], a["text"], a["at"], a["sent"],
+                         json.dumps(detail, sort_keys=True), note_key(agent, alert_id, st), tg))
+            if cur.fetchone() is not None and tg:
+                row = {"agent": agent, "status": st, "reason": a["reason"], "at": a["at"], "detail": detail}
+                Store._queue(cur, "connection", {"key": tg, "kind": "error", "text": watch.connection_telegram(row)[:2000]})
+            took.append(connection_key(agent, alert_id, st))
+        return took
+
+    @staticmethod
+    def _present(cur, table):
+        cur.execute("SELECT to_regclass(%s) IS NOT NULL AS present", (table,))
+        row = cur.fetchone()
+        return bool(row and row["present"])
+
+    @staticmethod
+    def _connection_acks(cur):
+        """Alerts Master Craftsman has fully taken: its note is kept in its chat AND its Telegram went out (or it had
+        none to send). Only these go down; until then the Mac's own 5-minute Telegram stays armed."""
+        if not Store._present(cur, "guild.supervision_connection_alerts"):
+            return []
+        cur.execute("""SELECT a.agent, a.alert_id FROM guild.supervision_connection_alerts a
+            LEFT JOIN guild.supervision_outbox o ON o.key = a.telegram_key
+            WHERE a.acked_to_mac_at IS NULL AND a.note_kept_at IS NOT NULL
+              AND (a.telegram_key IS NULL OR o.sent_at IS NOT NULL)
+            ORDER BY a.received_at, a.at LIMIT %s""", (MAX_CONNECTION_ACKS,))
+        return [{"agent": r["agent"], "alert_id": r["alert_id"]} for r in cur.fetchall()]
+
+    @staticmethod
+    def _connection_ack(cur, items):
+        """The Mac wrote these acknowledgements into alerts-ack.jsonl: recorded once, only for alerts that were
+        offered (note kept, Telegram sent). -> the keys newly recorded."""
+        done = []
+        for agent, alert_id in items:
+            cur.execute("""UPDATE guild.supervision_connection_alerts a SET acked_to_mac_at=clock_timestamp()
+                WHERE a.agent=%s AND a.alert_id=%s AND a.acked_to_mac_at IS NULL AND a.note_kept_at IS NOT NULL
+                  AND (a.telegram_key IS NULL OR EXISTS (SELECT 1 FROM guild.supervision_outbox o
+                       WHERE o.key = a.telegram_key AND o.sent_at IS NOT NULL))
+                RETURNING a.alert_id""", (agent, alert_id))
+            if cur.fetchone() is not None:
+                done.append(f"{agent}:{alert_id}")
+        return done
+
+    def connection_unkept(self, limit=20):
+        """Alerts of the last day whose note is not kept in Master Craftsman's chat yet, oldest first; [] before
+        migration 004."""
+        def q(cur):
+            if not self._present(cur, "guild.supervision_connection_alerts"):
+                return []
+            cur.execute("""SELECT agent, alert_id, status, reason, text, at, mac_sent, detail, note_key, telegram_key,
+                    received_at FROM guild.supervision_connection_alerts
+                WHERE note_kept_at IS NULL AND received_at > clock_timestamp() - interval '1 day'
+                ORDER BY at, received_at LIMIT %s""", (limit,))
+            return cur.fetchall()
+        return self._run(q)
+
+    def connection_note_kept(self, agent, alert_id, status, conversation_id):
+        """The note was read back from the chat: recorded once. True when this call recorded it."""
+        def q(cur):
+            cur.execute("""UPDATE guild.supervision_connection_alerts SET note_kept_at=clock_timestamp(),
+                    note_conversation=%s
+                WHERE agent=%s AND alert_id=%s AND status=%s AND note_kept_at IS NULL RETURNING alert_id""",
+                        (str(conversation_id)[:64], agent, alert_id, status))
+            return cur.fetchone() is not None
+        return self._run(q)
+
+    def connection_view(self):
+        """For Master Craftsman's context: {"agents": {agent: mirror row + now}, "alerts": {agent: its latest alert,
+        with when its Telegram went out}}; empty before migration 004."""
+        def q(cur):
+            if not self._present(cur, "guild.supervision_connections"):
+                return {"agents": {}, "alerts": {}}
+            cur.execute("SELECT agent, doc, received_at, clock_timestamp() AS now FROM guild.supervision_connections")
+            agents = {r["agent"]: dict(r) for r in cur.fetchall()}
+            cur.execute("""SELECT DISTINCT ON (a.agent) a.agent, a.alert_id, a.status, a.reason, a.at, a.note_kept_at,
+                    a.telegram_key, a.acked_to_mac_at, o.sent_at AS telegram_sent_at, clock_timestamp() AS now
+                FROM guild.supervision_connection_alerts a LEFT JOIN guild.supervision_outbox o ON o.key = a.telegram_key
+                ORDER BY a.agent, a.at DESC, a.received_at DESC""")
+            return {"agents": agents, "alerts": {r["agent"]: dict(r) for r in cur.fetchall()}}
+        return self._run(q)
 
     # ---- decisions -------------------------------------------------------------------------------------------------
     def pending(self):
@@ -647,10 +856,13 @@ class Store:
         return self._run(q)
 
     def outbox_unsent(self, limit=50) -> list:
-        """Notices queued and not yet sent, oldest first."""
+        """Notices queued and not yet sent, oldest first. A connection alert's Telegram (#778) waits until its note is
+        kept in Master Craftsman's chat, because its words say the note is there."""
         def q(cur):
-            cur.execute("""SELECT key, channel, kind, text, attempts, last_error FROM guild.supervision_outbox
-                WHERE sent_at IS NULL ORDER BY queued_at, key LIMIT %s""", (limit,))
+            held = ("AND NOT EXISTS (SELECT 1 FROM guild.supervision_connection_alerts a WHERE a.telegram_key = o.key "
+                    "AND a.note_kept_at IS NULL)" if self._present(cur, "guild.supervision_connection_alerts") else "")
+            cur.execute(f"""SELECT o.key, o.channel, o.kind, o.text, o.attempts, o.last_error FROM guild.supervision_outbox o
+                WHERE o.sent_at IS NULL {held} ORDER BY o.queued_at, o.key LIMIT %s""", (limit,))
             return cur.fetchall()
         return self._run(q)
 
@@ -665,7 +877,7 @@ class Store:
             last_error=%s WHERE key = ANY(%s) AND sent_at IS NULL""", (str(code)[:64], list(keys))))
 
 
-OUTBOX_CHANNELS = ("staging_watch", "runtime_link")
+OUTBOX_CHANNELS = ("staging_watch", "runtime_link", "connection")
 OUTBOX_KINDS = ("waiting_on_robert", "error", "blocked", "stalled")
 
 

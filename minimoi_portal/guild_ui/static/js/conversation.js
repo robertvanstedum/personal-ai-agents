@@ -1193,6 +1193,7 @@ async function sendNote(input, send) {
     const r2 = $('[data-mc-refusal]');
     if (!live.off) { r2.hidden = true; r2.textContent = ''; }
     announce(body.message);
+    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text } }));
     if (body.repeated) { restoreTray(files); restoreTopicContext(ctx); }
     else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target);
     else await askMasterCraftsman(body.note, files, undefined, ctx, target);
@@ -1317,9 +1318,11 @@ async function paintPending() {
   box.hidden = false;
   for (const item of items) {
     const row = el('div', { 'data-pending-id': item.id, 'data-created': item.created || '' });
-    const title = item.addressee ? `${item.title || 'Waiting for your approval'} — ${item.addressee}` : (item.title || 'Waiting for your approval');
+    const who = item.receiver || item.addressee;
+    const title = who ? `${item.title || 'Waiting for your approval'} — ${who}` : (item.title || 'Waiting for your approval');
     row.append(el('p', {}, title));
     if (item.runs_next) row.append(el('p', {}, 'Approved. It runs next.'));
+    if (item.held) row.append(el('p', {}, item.held));
     if (item.outline) row.append(el('pre', {}, item.outline));
     else if (item.text) row.append(el('pre', {}, item.text));
     if (item.long) {
@@ -1328,7 +1331,10 @@ async function paintPending() {
     const approve = el('button', { type: 'button', class: 'btn-mini' }, 'Approve');
     const edit = el('button', { type: 'button', class: 'btn-mini' }, 'Edit');
     const drop = el('button', { type: 'button', class: 'btn-mini' }, 'Drop');
-    approve.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/approve`, { text_hash: item.text_hash }).then(paintPending));
+    approve.addEventListener('click', () => apiPost(`/conversations/${encodeURIComponent(cid)}/pending/${encodeURIComponent(item.id)}/approve`, { text_hash: item.text_hash }).then((res) => {
+      if (res.body?.sent) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'receipt' } }));
+      return paintPending();
+    }));
     edit.addEventListener('click', () => {
       const input = $('[data-mc-input]');
       if (input) { input.value = 'change it: '; input.focus(); }
@@ -1357,6 +1363,7 @@ function pendingReply(text, input) {
       return;
     }
     input.value = '';
+    if (body.sent) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'receipt' } }));
     paintPending();
   });
   return true;
@@ -1445,6 +1452,22 @@ export function initConversation(p) {
         if (opts) opts.addEventListener('toggle', () => { if (opts.open) partnerMenu.load(); });
         partnerMenu.load();
       }
+    }).catch(() => {});
+  }
+  // Phone notifications (#787), Chief of Staff's twin: the same shared module, the ⋯ menu's control, a re-sync of this
+  // device on every open, and the 30 s report while this chat is open and visible (no push for a chat being read).
+  if (document.querySelector('meta[name="minimoi-push"]')) {
+    const revision = document.body.dataset.foundersUi;
+    import(`/founders-ui/phone-push.js${revision ? `?v=${encodeURIComponent(revision)}` : ''}`).then(({ initPhonePush }) => {
+      initPhonePush({ partner: 'mc', root: $('[data-push-control]'), csrfToken: () => page.csrf_token,
+        conversationId: () => {
+          const asked = new URLSearchParams(location.search).get('c');
+          return /^(shop-floor-thread|c-[0-9a-f]{12})$/.test(asked || '') ? asked : page?.conversation?.id;
+        },
+        // Inside Chief of Staff's side-by-side frame, a closed companion is only hidden: it is not on screen.
+        chatOpen: () => Boolean(panel) && panel.dataset.mode !== 'pill'
+          && !(window.frameElement && !window.frameElement.getClientRects().length),
+        frame: window.top !== window });
     }).catch(() => {});
   }
   const typeBtn = $('[data-mc-type]');

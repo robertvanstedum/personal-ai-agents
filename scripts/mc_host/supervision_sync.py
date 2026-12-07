@@ -6,9 +6,11 @@
         and the agents' exchanges in the request ledgers (asks and replies between MC, Claude Code, Codex and Grok),
         so MC on production can read them; each ledger entry is sent once. Then the relay (OPS-2026-10-27): the agents'
         replies to the requests Robert put to them through MC on production, each once, and which agents are listening.
+        Then (#778, production's sync only) each connection manager's new alerts and its current health.
   down: Robert's answers to those decisions (with their receipts) and MC's fixed nudges, into each session's inbox,
         where a waiting `stop.py wait` picks them up and wakes its agent; and Robert's requests to the agents from
-        production, each created in the shared ledger with the same id and content; then acknowledged.
+        production, each created in the shared ledger with the same id and content; and Master Craftsman's
+        acknowledgements of connection alerts, into alerts-ack.jsonl (#778); then acknowledged.
 
 Its token is in the login Keychain (service minimoi_supervision, account sync_token); production keeps only its
 SHA-256. The token can report, ask and relay, never answer. Stdlib only (it runs outside any checkout, so the ledger's
@@ -16,6 +18,8 @@ own create is mirrored here, byte for byte); never prints the token.
 """
 from datetime import datetime, timezone
 import fcntl
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -33,6 +37,9 @@ ACCOUNT = os.environ.get("MINIMOI_SUPERVISION_KEYCHAIN_ACCOUNT", "sync_token")  
 # Dev's sync (install_supervision_sync_dev.sh) relays only Robert's requests and their replies: stop lines, decision asks
 # and the agents' other exchanges stay with production.
 RELAY_ONLY = os.environ.get("MINIMOI_SUPERVISION_RELAY_ONLY") == "1"
+# #778 on staging: a relay-only sync may still carry the connection managers' alerts and health up and Master
+# Craftsman's acknowledgements down, so the first-line path can be tried before production (the owner, 4 Dec).
+CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
@@ -47,6 +54,9 @@ RELAY_ACTORS = ("mc", "claude-code", "codex", "grok")
 TEXT_KINDS = ("progress", "result", "needs_you")
 TEXT_MAX = 16 * 1024
 ACTION_MAX = 4000
+ATTACHMENT_MAX = 64 * 1024    # #756: one attached text, as core/agent_requests/ledger.ATTACHMENT_MAX; kept in attachment.txt beside request.json
+ATTACHMENT_FILE = "attachment.txt"
+_ATTACH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()\-]{0,119}$")
 MAX_RELAY_EVENTS, MAX_PULL = 20, 20
 READ_MAX = 262144             # one answer read from production; its pull stays under core/supervision/relay.PULL_BYTES
 LISTENING_S = 120
@@ -55,6 +65,19 @@ _RID = re.compile(r"^r-[0-9a-f]{20,40}$")
 _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _EID = re.compile(r"^[0-9a-f]{8,40}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
+# production, which tells the owner first; its acknowledgement comes down into alerts-ack.jsonl, so the Mac's own
+# 5-minute Telegram stands down. As production checks them (core/supervision/store.py, clean_connection_*).
+CONNECTED = ("claude-code", "codex")          # the agents with a connection manager (core/agent_requests/ledger.CONNECTED)
+CONNECTION_STATES = ("offline", "idle", "busy", "unknown", "failing")
+HEALTH_STATES = ("ok", "busy", "failing", "held", "attention", "offline", "unknown")
+MAX_CONNECTION_ALERTS = 20
+MAX_CONNECTION_ACKS = 50
+CONNECTION_TEXT_MAX = 600
+CONNECTION_WINDOW_S = 3600    # an alert older than this is not sent up: the Mac's own backstop has long had it
+ALERTS_TAIL = 256 * 1024      # as the manager reads its own alerts.jsonl
+_ALERT_ID = re.compile(r"^[0-9a-f]{12}$")
+_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -239,6 +262,25 @@ def create_relayed(root, r):
                 or not isinstance(envelope.get("authorization"), dict) or envelope["authorization"].get("kind") != "standing_review"):
             return False
         body["envelope"] = envelope
+    data = None
+    meta = r.get("attachment")
+    if meta is not None:                                      # #756: the attached text, checked against its size and SHA-256 before anything is written
+        if (type(meta) is not dict or set(meta) != {"name", "bytes", "sha256"} or type(meta["name"]) is not str
+                or not _ATTACH_NAME.match(meta["name"]) or ".." in meta["name"] or type(meta["bytes"]) is not int
+                or not 0 < meta["bytes"] <= ATTACHMENT_MAX or type(meta["sha256"]) is not str or not re.fullmatch(r"[0-9a-f]{64}", meta["sha256"])
+                or type(r.get("attachment_b64")) is not str):
+            return False
+        try:
+            data = base64.b64decode(r["attachment_b64"], validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        if len(data) != meta["bytes"] or hashlib.sha256(data).hexdigest() != meta["sha256"]:
+            return False
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        body["attachment"] = meta
     if hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest() != digest:
         return False
     try:
@@ -249,6 +291,14 @@ def create_relayed(root, r):
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)
+    if data is not None:                                      # the text first: a request never names an attachment that is not there
+        apath = folder / ATTACHMENT_FILE
+        if not _write_new(apath, data):
+            try:
+                if apath.is_symlink() or apath.read_bytes() != data:
+                    return False
+            except OSError:
+                return False
     path = folder / "request.json"
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         try:
@@ -327,6 +377,162 @@ def relay_up(secret, now):
     return {"relay_events": answer.get("relay_events", []), "listeners": answer.get("listeners", [])}
 
 
+# ── connection health (#778) ──────────────────────────────────────────────────────────────────────────────────────
+def _line(value, n=CONNECTION_TEXT_MAX):
+    """One line of plain text as production takes it: control characters and runs of space become one space."""
+    return " ".join(_CTRL.sub(" ", value).split())[:n] if isinstance(value, str) else ""
+
+
+def _iso(value):
+    return value if isinstance(value, str) and _ISO.match(value) else None
+
+
+def _count(value, top=999999):
+    return value if type(value) is int and 0 <= value <= top else None
+
+
+def waiting(agent, now):
+    """Requests to ``agent`` in the shared ledger that it has not acknowledged and that are not closed (the ledger's
+    own ``pending``), among those touched in the last week, as the exchanges mirror reads them."""
+    folder, n = LEDGER / "requests", 0
+    if not folder.is_dir():
+        return 0
+    for req_dir in folder.iterdir():
+        try:
+            if req_dir.is_symlink() or not req_dir.is_dir() or now - req_dir.stat().st_mtime > WINDOW_S:
+                continue
+            if json.loads((req_dir / "request.json").read_text()).get("to") != agent:
+                continue
+            if not {e.get("kind") for e in _events(req_dir)} & {"receipt", "progress", "result", "cancel"}:
+                n += 1
+        except (OSError, ValueError, AttributeError):
+            continue
+    return n
+
+
+def connection_status(agent, now):
+    """The agent's status.json, as much of it as production mirrors (its state, health, restarts) and how many
+    requests wait for it; None when there is none or it cannot be read."""
+    path = LEDGER / "connection" / agent / "status.json"
+    try:
+        if path.is_symlink():
+            return None
+        with open(path, "rb") as fh:
+            raw = fh.read(64 * 1024 + 1)
+        doc = json.loads(raw.decode("utf-8")) if len(raw) <= 64 * 1024 else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    h = doc.get("health") if isinstance(doc.get("health"), dict) else None
+    health = None
+    if h is not None and h.get("status") in HEALTH_STATES:
+        s = h.get("sign_in") if isinstance(h.get("sign_in"), dict) else None
+        health = {"status": h["status"], "reason": _line(h.get("reason")), "since": _iso(h.get("since")),
+                  "failed_turns": _count(h.get("failed_turns")),
+                  "sign_in": None if s is None or type(s.get("ok")) is not bool else
+                  {"ok": s["ok"], "reason": _line(s.get("reason"), 60), "at": _iso(s.get("at"))}}
+    return {"state": doc.get("state") if doc.get("state") in CONNECTION_STATES else "unknown",
+            "probe_state": doc.get("probe_state") if doc.get("probe_state") in CONNECTION_STATES else "unknown",
+            "updated_at": _iso(doc.get("updated_at")), "health": health,
+            "restart_attempts": _count(doc.get("restart_attempts")) or 0,
+            "last_restart_error": _line(doc.get("last_restart_error"), 160), "waiting": waiting(agent, now)}
+
+
+def connection_alerts(agent, sent, now):
+    """The agent's alerts (a change to or from failing) not yet sent, from the end of its alerts.jsonl, within the last
+    CONNECTION_WINDOW_S. A damaged line is skipped, never guessed at."""
+    path = LEDGER / "connection" / agent / "alerts.jsonl"
+    try:
+        if path.is_symlink():
+            return []
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.fstat(fh.fileno()).st_size - ALERTS_TAIL))
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for raw in lines:
+        try:
+            rec = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if (not isinstance(rec, dict) or rec.get("status") not in ("failing", "recovered")
+                or type(rec.get("alert_id")) is not str or not _ALERT_ID.match(rec["alert_id"])
+                or type(rec.get("at")) not in (int, float) or not 1.6e9 < rec["at"] < 4e9 or now - rec["at"] > CONNECTION_WINDOW_S
+                or f"{agent}:{rec['alert_id']}:{rec['status']}" in sent):
+            continue
+        out.append({"agent": agent, "alert_id": rec["alert_id"], "status": rec["status"], "reason": _line(rec.get("reason")),
+                    "text": _line(rec.get("text")), "at": float(rec["at"]), "since": _iso(rec.get("since")),
+                    "sent": rec["sent"] if isinstance(rec.get("sent"), str) and re.fullmatch(r"[a-z_]{1,20}", rec["sent"]) else ""})
+    return out
+
+
+def connection_up(secret, now):
+    """Each connected agent's new alerts and its current health, up to production: its own call, its own sent keys
+    (connection-sent.json, marked only for the alerts the answer took), packed under RELAY_BYTES. Production's sync
+    only, unless a relay-only (staging) sync is given MINIMOI_SUPERVISION_CONNECTIONS=1."""
+    if not CONNECTIONS:
+        return {}
+    sent = _keys("connection-sent.json")
+    alerts, status = [], {}
+    for agent in CONNECTED:
+        folder = LEDGER / "connection" / agent
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        doc = connection_status(agent, now)
+        if doc is not None:
+            status[agent] = doc
+        alerts += connection_alerts(agent, sent, now)
+    if not alerts and not status:
+        return {}
+    alerts.sort(key=lambda a: a["at"])                     # a failure before its recovery
+    body = {"phase": "report", "connection_alerts": [], "connection_status": status}
+    for a in alerts[:MAX_CONNECTION_ALERTS]:
+        if body["connection_alerts"] and len(_body(body)) + len(_body(a)) + 2 > RELAY_BYTES:
+            break
+        body["connection_alerts"].append(a)
+    answer = call(body, secret)
+    offered = {f"{a['agent']}:{a['alert_id']}:{a['status']}" for a in body["connection_alerts"]}
+    took = {k for k in answer.get("connection_alerts", []) if isinstance(k, str)} & offered
+    _remember("connection-sent.json", sent, took, keep=2000)
+    return {"connection_alerts": sorted(took)} if took else {}
+
+
+def acknowledge_alert(root, agent, alert_id, by="mc"):
+    """core/agent_requests/connection.acknowledge_alert, mirrored byte for byte (this script cannot import it): one
+    line in connection/<agent>/alerts-ack.jsonl, fsynced; the manager's backstop then never sends that alert."""
+    if agent not in CONNECTED or not isinstance(alert_id, str) or not re.fullmatch(r"[0-9a-f]{12}", alert_id) or by not in ("mc", "owner"):
+        raise ValueError("an alert is acknowledged by its id, for claude-code or codex, by mc or the owner")
+    folder = os.path.join(root, "connection", agent)
+    line = json.dumps({"alert_id": alert_id, "by": by, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, sort_keys=True)
+    fd = os.open(os.path.join(folder, "alerts-ack.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, (line + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def connection_acks(items):
+    """Master Craftsman's acknowledgements from the pull, each written once into its agent's alerts-ack.jsonl and
+    recorded as "ack pending" (connection-ack-pending.json) BEFORE production is told. -> the keys to acknowledge."""
+    pending, done, made = _keys("connection-ack-pending.json"), _keys("connection-acked.json"), set()
+    for a in (items if isinstance(items, list) else [])[:MAX_CONNECTION_ACKS]:
+        if not (isinstance(a, dict) and a.get("agent") in CONNECTED and type(a.get("alert_id")) is str
+                and _ALERT_ID.match(a["alert_id"])):
+            continue
+        key = f"{a['agent']}:{a['alert_id']}"
+        if key not in pending and key not in done:
+            try:
+                acknowledge_alert(LEDGER, a["agent"], a["alert_id"], by="mc")
+            except OSError:
+                continue                                   # not written, so not acked: production offers it again
+        made.add(key)
+    _remember("connection-ack-pending.json", pending, made, keep=2000)
+    return sorted((made | pending) - done)[:MAX_CONNECTION_ACKS]
+
+
 def up(secret, now=None):
     now = now or time.time()
     stops, asks = ([], []) if RELAY_ONLY else (_pending("stops", 20), _pending("asks", 5))
@@ -350,6 +556,10 @@ def up(secret, now=None):
         answer.update(relay_up(secret, now))
     except Exception as exc:                           # e.g. a production without the relay yet: decisions still go down
         print(f"supervision sync: relay up failed: {type(exc).__name__}", file=sys.stderr)
+    try:
+        answer.update(connection_up(secret, now))
+    except Exception as exc:                           # e.g. a production without #778 yet: everything else still syncs
+        print(f"supervision sync: connection up failed: {type(exc).__name__}", file=sys.stderr)
     return answer
 
 
@@ -377,13 +587,20 @@ def down(secret):
     pending = (_keys("relay-pending.json") | set(made)) - confirmed
     _remember("relay-pending.json", _keys("relay-pending.json"), set(made), keep=2000)
     to_ack = (made + sorted(pending - set(made)))[:MAX_PULL]
-    if acked["decisions"] or acked["nudges"] or to_ack:
-        answer = call({"phase": "ack", **acked, **({"requests": to_ack} if to_ack else {})}, secret)
+    # #778: Master Craftsman's acknowledgements, into alerts-ack.jsonl before production hears they arrived.
+    conn = connection_acks(got.get("connection_acks")) if CONNECTIONS else []
+    if acked["decisions"] or acked["nudges"] or to_ack or conn:
+        answer = call({"phase": "ack", **acked, **({"requests": to_ack} if to_ack else {}),
+                       **({"connection_acks": [dict(zip(("agent", "alert_id"), k.split(":"))) for k in conn]} if conn else {})},
+                      secret)
         ok = {rid for rid in answer.get("requests", []) if isinstance(rid, str) and rid in to_ack}
         _remember("relayed.json", confirmed, ok, keep=2000)
         # An answer settles every id it was asked about: confirmed, or refused by production for good.
         _publish(ROOT / "relay-pending.json", sorted(_keys("relay-pending.json") - set(to_ack)))
-    return dict(acked, requests=made)
+        if conn:
+            _remember("connection-acked.json", _keys("connection-acked.json"), set(conn), keep=2000)
+            _publish(ROOT / "connection-ack-pending.json", sorted(_keys("connection-ack-pending.json") - set(conn)))
+    return dict(acked, requests=made, **({"connection_acks": conn} if conn else {}))
 
 
 def main():

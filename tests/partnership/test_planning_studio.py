@@ -19,7 +19,7 @@ def git(p, *args):
 
 def commit(p):
     git(p, 'add', '.')
-    git(p, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'fixture')
+    git(p, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '--no-verify', '-qm', 'fixture')  # fixture shortcut past the writer-checkout guard
 
 
 @pytest.fixture
@@ -146,6 +146,35 @@ def test_disabled_binding_and_wrong_owner_environment(setup):
     repo.environment=svc.environment
     svc.bindings._by_hash={k:replace(b, planning_initiatives=frozenset()) for k,b in svc.bindings._by_hash.items()}
     assert call('cos','create',args).status_code==403
+
+
+@pytest.mark.parametrize('seat', ['cos','mc'])
+def test_plan_md_can_be_created_and_kept_current(setup, seat):
+    # INIT-2026-0026 plan need 3: the one-page plan at an initiative's root, owner-requested like any other write.
+    _,_,call,remote,_=setup
+    read=call(seat,'read',{'initiative_id':'INIT-2026-0001','document':'PLAN.md'}).json
+    assert read['content'] is None
+    r=call(seat,'update',{'initiative_id':'INIT-2026-0001','document':'PLAN.md','content':'# Plan\nv1',
+                          'expected_revision':read['revision'],'source_event_id':'SE-owner-'+seat})
+    assert r.status_code==200,r.json
+    assert git(remote,'show','main:initiatives/INIT-2026-0001-existing/PLAN.md')=='# Plan\nv1'
+    again=call(seat,'read',{'initiative_id':'INIT-2026-0001','document':'PLAN.md'}).json
+    assert again['content']=='# Plan\nv1'
+    stale=call(seat,'update',{'initiative_id':'INIT-2026-0001','document':'PLAN.md','content':'# Plan\nv2',
+                              'expected_revision':read['revision'],'source_event_id':'SE-owner-'+seat})
+    assert stale.status_code!=200
+    ok=call(seat,'update',{'initiative_id':'INIT-2026-0001','document':'PLAN.md','content':'# Plan\nv2',
+                           'expected_revision':again['revision'],'source_event_id':'SE-owner-'+seat})
+    assert ok.status_code==200,ok.json
+
+
+@pytest.mark.parametrize('document',['plan.md','sub/PLAN.md','PLAN.md/x','../PLAN.md'])
+def test_only_the_root_plan_md_is_allowed(setup,document):
+    _,_,call,remote,_=setup
+    r=call('cos','update',{'initiative_id':'INIT-2026-0001','document':document,'content':'bad',
+                          'expected_revision':'anything','source_event_id':'SE-owner-cos'})
+    assert r.status_code==422
+    assert git(remote,'rev-list','--count','main')=='1'
 
 
 @pytest.mark.parametrize('document',['../README.md','documents/../../notes.txt','initiative.json','/tmp/x','sources/a.md','documents/../a.md'])
@@ -419,6 +448,36 @@ def test_health_keeps_unconfirmed_filing_red(setup,monkeypatch):
     monkeypatch.setattr(repo,'_git',no_push)
     r=call('mc','create',{'title':'Unconfirmed','content':'dummy','source_event_id':'SE-owner-mc'})
     assert r.status_code==503
+    assert repo.reconcile()=={'writer':'failed','reconciliation':'failed','unresolved':1}
+
+
+def _refuse(repo,call):
+    r=call('mc','update',{'initiative_id':'INIT-2026-9999','expected_revision':'0'*64,'content':'dummy','source_event_id':'SE-owner-mc'})
+    assert 400<=r.status_code<500
+    last=max(repo._outcomes().values(),key=lambda v:v['sequence'])
+    assert last['state']=='refused'
+
+
+def test_health_stays_green_after_a_refused_filing(setup):
+    """Production, 3 to 7 Dec: one refused create kept the writer red until the next save."""
+    repo,_,call,_,_=setup
+    healthy={'writer':'ok','reconciliation':'ok','unresolved':0}
+    _refuse(repo,call)                                      # the only outcome on record
+    assert repo.reconcile()==healthy
+    assert call('mc','create',{'title':'Saved','content':'dummy','source_event_id':'SE-owner-mc'}).status_code==200
+    _refuse(repo,call)                                      # after a save
+    assert repo.reconcile()==healthy
+
+
+def test_a_refusal_does_not_hide_an_unconfirmed_filing(setup,monkeypatch):
+    repo,_,call,_,_=setup
+    real=repo._git
+    def no_push(*a,**kw):
+        if a[0]=='push':raise PS.Unavailable('unreachable')
+        return real(*a,**kw)
+    monkeypatch.setattr(repo,'_git',no_push)
+    assert call('mc','create',{'title':'Unconfirmed','content':'dummy','source_event_id':'SE-owner-mc'}).status_code==503
+    _refuse(repo,call)
     assert repo.reconcile()=={'writer':'failed','reconciliation':'failed','unresolved':1}
 
 

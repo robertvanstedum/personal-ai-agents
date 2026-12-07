@@ -20,7 +20,9 @@ import re
 from flask import Response, jsonify, request, send_from_directory, stream_with_context
 
 from core.realtime_voice import budget
+from core.realtime_voice.client_diagnostics import MAX_BYTES as CLIENT_DIAGNOSTIC_MAX_BYTES, client_line
 from core.realtime_voice.duration_guard import DurationGuard
+from core.realtime_voice.quiet import quiet_check
 # MC's reply as plain speech, cut at SPEECH_MAX_CHARS with a spoken pointer to the chat: the direct path's too (Spec 165 §4.2).
 from core.realtime_voice.direct_host import SPEECH_MAX_CHARS, speakable as _speakable  # noqa: F401
 
@@ -96,6 +98,7 @@ def capabilities():
     # voice_path is chained unless the host env names direct or realtime. The page uses it to choose the walk.
     return jsonify({"ok": True, "mode": mode, "default_provider": default.provider, "providers": [p.public_dict() for p in listed], "budget": budget.public_status(), "managed_realtime": cfg().get("mc_managed_realtime"),
                     "voice_path": voice_path(os.environ),
+                    "quiet_check": quiet_check(os.environ),          # #799: the walk asks after a long quiet, then ends
                     "direct_voice": direct, **({"direct_records": records} if records and not direct else {})})
 
 
@@ -210,6 +213,7 @@ def _bootstrap_walk(principal, guard, device):
     from .mc.voice_calls import call_record_folder
     from .mc.voice_walk import instructions, open_call, open_session, read_tools, recent_talk, talking_reservation
     from core.realtime_voice.direct_host import clock_line
+    from core.realtime_voice.standards import BILINGUAL_TRANSCRIPTION_HINT, TRANSCRIPTION_VOCABULARY
     body = request.get_json(silent=True) or {}
     asked = body.get("provider") or "openai"
     if asked != "openai":
@@ -236,7 +240,12 @@ def _bootstrap_walk(principal, guard, device):
                                           recent=recent_talk(folder, principal, conversation=conversation, session=session)),
                 voice=voice,
                 turn_detection=conversation_turn_detection("openai"),
-                transcription_language="en",
+                # 4 Dec walk test: pinned to English, the owner's German came out as nonsense ("Wie buchstabiert man passt"
+                # as "They ambushed a bearded man"). Bilingual as on the direct path (Spec 165 D19), with MiniMoi's names
+                # and command words so English commands stay English (A4-2).
+                transcription_language=None,
+                transcription_prompt=BILINGUAL_TRANSCRIPTION_HINT,
+                transcription_vocabulary=TRANSCRIPTION_VOCABULARY,
                 user_id_for_safety_identifier=principal,
                 tools=read_tools(),
             )
@@ -266,6 +275,16 @@ def walk_hold():
     return jsonify(hold(str(body.get("session") or ""), str(body.get("sentence") or ""), _principal()))
 
 
+def _walk_store():
+    from .pending_api import _store
+    return _store()
+
+
+def _walk_sender():
+    from .pending_api import platform_sender
+    return platform_sender()
+
+
 def walk_utterance():
     if not enabled():
         return _off()
@@ -273,11 +292,29 @@ def walk_utterance():
     if refusal is not None:
         return refusal
     from .api import _principal
-    from .mc.voice_walk import confirm
+    from .mc.voice_walk import hear
     body = request.get_json(force=True, silent=True) or {}
-    return jsonify(confirm(
+    return jsonify(hear(
         str(body.get("session") or ""), str(body.get("text") or ""),
         hold_id=str(body.get("hold") or ""), principal=_principal(), notes_add=_notes_add,
+        store=_walk_store(), conversation=_walk_conversation(body.get("conversation")),
+        sender=_walk_sender(),
+    ))
+
+
+def walk_note():
+    """A typed line or a receipt, as data for the open walk. The session is not ended."""
+    if not enabled():
+        return _off()
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    from .api import _principal
+    from .mc.voice_walk import deliver_note
+    body = request.get_json(force=True, silent=True) or {}
+    return jsonify(deliver_note(
+        str(body.get("session") or ""), _principal(), str(body.get("kind") or ""),
+        str(body.get("text") or ""),
     ))
 
 
@@ -333,6 +370,26 @@ def walk_checkpoint():
     out = save_call(session, turns, principal=_principal(), folder=folder,
                     conversation=_walk_conversation(body.get("conversation")))
     return jsonify(out)
+
+
+def walk_client():
+    """#799: one of the walk's line, microphone or audio changes, logged for field tests (state, never content).
+    Nothing is kept; a body that is not a diagnostic is refused."""
+    if not enabled():
+        return _off()
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    if request.content_length is None or request.content_length > CLIENT_DIAGNOSTIC_MAX_BYTES:
+        return json_error("too_large", "A diagnostic is at most 2 KB.", 413)
+    body = request.get_json(force=True, silent=True) or {}
+    line = client_line(body)
+    if line is None:
+        return json_error("invalid_diagnostic", "That diagnostic is not valid.", 422)
+    session = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("session") or ""))[:64] or "-"
+    # Printed, as the bootstrap's outcome is: the portal configures no logging, so an INFO record would be dropped.
+    print(f"[realtime_voice] mc walk voice client session={session} {line}", flush=True)
+    return jsonify({"ok": True})
 
 
 def walk_end():
@@ -539,8 +596,10 @@ RULES = [
     ("/mc/voice/static/<path:name>", "api_mc_voice_static", static_file, ["GET"]),
     ("/mc/voice/walk/hold", "api_mc_voice_walk_hold", walk_hold, ["POST"]),
     ("/mc/voice/walk/utterance", "api_mc_voice_walk_utterance", walk_utterance, ["POST"]),
+    ("/mc/voice/walk/note", "api_mc_voice_walk_note", walk_note, ["POST"]),
     ("/mc/voice/walk/tool", "api_mc_voice_walk_tool", walk_tool, ["POST"]),
     ("/mc/voice/walk/checkpoint", "api_mc_voice_walk_checkpoint", walk_checkpoint, ["POST"]),
     ("/mc/voice/walk/end", "api_mc_voice_walk_end", walk_end, ["POST"]),
+    ("/mc/voice/walk/client", "api_mc_voice_walk_client", walk_client, ["POST"]),
     ("/mc/voice/walk/transcript/<session>", "api_mc_voice_walk_transcript", walk_transcript, ["GET"]),
 ]

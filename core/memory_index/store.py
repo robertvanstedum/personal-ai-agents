@@ -166,5 +166,69 @@ def clear_pending(con: sqlite3.Connection, record_id: str | None = None) -> None
         con.execute("DELETE FROM pending_vectors WHERE record_id=?", (record_id,))
 
 
-__all__ = ["connect", "pending_vectors", "save_pending", "clear_pending", "is_keyword_only", "get_meta", "set_meta", "delete_record_chunks", "old_vectors", "IndexMissing",
+class SavedVectors:
+    """Vectors kept OUTSIDE the index being built (vault-apply, 7 Dec 2026): apply builds a new index per attempt and discards it when the
+    attempt does not finish, ``pending_vectors`` with it. This small file, one row per chunk text, outlives the attempt, so the next one embeds
+    only what is left. It is a cache: made by another ``identity`` (embedder, chunker) or unreadable, it starts empty; a failed write turns it
+    off for the run. It never blocks indexing. Plain SQLite, no extension."""
+
+    def __init__(self, path: str | Path, identity: str):
+        self.path, self.identity, self.con = Path(path), identity, None
+        for attempt in (1, 2):
+            try:
+                self._open()
+                return
+            except (sqlite3.Error, OSError):
+                self.close()
+                if attempt == 1:
+                    try:
+                        for name in (self.path.name, f"{self.path.name}-journal"):
+                            (self.path.parent / name).unlink(missing_ok=True)
+                    except OSError:
+                        return
+
+    def _open(self) -> None:
+        self.con = sqlite3.connect(self.path, timeout=30)
+        os.chmod(self.path, 0o600)
+        self.con.execute("CREATE TABLE IF NOT EXISTS identity(value TEXT NOT NULL)")
+        self.con.execute("CREATE TABLE IF NOT EXISTS vectors(text_hash TEXT PRIMARY KEY, embedding BLOB NOT NULL)")
+        if [r[0] for r in self.con.execute("SELECT value FROM identity")] != [self.identity]:
+            self.con.execute("DELETE FROM vectors")
+            self.con.execute("DELETE FROM identity")
+            self.con.execute("INSERT INTO identity VALUES(?)", (self.identity,))
+        if self.con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("saved vectors damaged")
+        self.con.commit()
+
+    def get(self, hashes) -> dict[str, bytes]:
+        out: dict[str, bytes] = {}
+        try:
+            for h in hashes if self.con is not None else ():
+                row = self.con.execute("SELECT embedding FROM vectors WHERE text_hash=?", (h,)).fetchone()
+                if row and isinstance(row[0], bytes) and len(row[0]) == 4 * DIMS:
+                    out[h] = row[0]
+        except sqlite3.Error:
+            self.close()
+        return out
+
+    def put(self, vectors: dict[str, bytes]) -> None:
+        """Save one embedded batch, durably, before the next starts."""
+        if self.con is None:
+            return
+        try:
+            self.con.executemany("INSERT OR REPLACE INTO vectors VALUES(?, ?)", list(vectors.items()))
+            self.con.commit()
+        except sqlite3.Error:
+            self.close()
+
+    def close(self) -> None:
+        con, self.con = self.con, None
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+
+__all__ = ["SavedVectors", "connect", "pending_vectors", "save_pending", "clear_pending", "is_keyword_only", "get_meta", "set_meta", "delete_record_chunks", "old_vectors", "IndexMissing",
            "IndexIncompatible", "SCHEMA_VERSION"]

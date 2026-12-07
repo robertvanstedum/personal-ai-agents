@@ -214,3 +214,29 @@ def test_bare_addresses_in_code_and_existing_links_are_left_alone():
     assert "<a" not in render_markdown("`https://code.example` and\n```\nhttps://fenced.example\n```")
     html = render_markdown("[Jobs](https://a.example) javascript:alert(1)")
     assert html.count("<a ") == 1 and 'href="https://a.example"' in html
+
+
+# ---- the platform's own read-only pages: a [words](path) link, the same list as Chief of Staff's message-text.js ----
+@pytest.mark.parametrize("href", ["/guild-next/guild/build?c=c-1de24f3aad6d", "/guild-next/guild/build", "/app/cos"])
+def test_the_platforms_own_pages_are_links_as_in_chief_of_staffs_replies(href):
+    html = render_markdown(f"| Where | Link |\n|---|---|\n| chat | [MC chat]({href}) |")
+    assert f'href="{href}"' in html and 'target="_blank"' in html and 'rel="noopener noreferrer"' in html
+
+
+@pytest.mark.parametrize("href", ["/x", "/logout", "/guild-next/guild/build?c=x&delete=1", "/guild-next/guild/build/queue",
+                                  "/guild-next/guild/build?paused=1", "/guild-next/guild/build?c=a%0A", "/app/cos/api",
+                                  "/app/cos#x", "/APP/COS", "//app/cos", "/app/cos?x=1", "/guild-next/guild/build?c=" + "a" * 97])
+def test_no_other_site_path_becomes_a_link(href):
+    html = render_markdown(f"[words]({href})")
+    assert "href=" not in html and "words" in html, html
+
+
+def test_the_twins_keep_the_same_page_list():
+    """markdown_render.py and message-text.js must admit the same pages (Master Craftsman and Chief of Staff are twins)."""
+    from pathlib import Path
+    from minimoi_portal.guild_ui.markdown_render import _BOARD_NOTE_HREF, _SITE_PAGE_HREF
+    js = (Path(__file__).resolve().parents[3] / "core/founders_ui/static/message-text.js").read_text()
+    for page in (r"/guild-next/guild/build(?:\?c=[A-Za-z0-9._:-]{1,96})?", r"/guild-next/guild/board\?note=[1-9][0-9]{0,18}",
+                 "/app/cos"):
+        assert page in _SITE_PAGE_HREF.pattern + _BOARD_NOTE_HREF.pattern
+        assert page.replace("/", r"\/") in js, page

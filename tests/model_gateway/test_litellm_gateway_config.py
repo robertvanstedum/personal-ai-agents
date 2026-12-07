@@ -239,3 +239,14 @@ def test_role_routes_switch_by_their_merge_line():
         for line in text.splitlines():
             if line.strip().startswith("litellm_params: {"):
                 assert "<<: *" in line, (path.name, line)
+
+
+def test_claude_tiers_ask_for_prompt_caching_on_dev_and_production():
+    """Anthropic caches only what a request marks, and the partners' runtimes send no mark (#824)."""
+    marks = [{"location": "message", "role": "system"}, {"location": "message", "index": -1}]
+    folder = REPO_ROOT / "services" / "model_gateway"
+    for name in ("litellm.prod.yaml", "litellm.staging.yaml"):
+        config = yaml.safe_load((folder / name).read_text(encoding="utf-8"))
+        tiers = {m["model_name"]: m["litellm_params"] for m in config["model_list"]}
+        for tier in ("strong", "mid", "low"):
+            assert tiers[f"minimoi-anthropic-{tier}"].get("cache_control_injection_points") == marks, (name, tier)

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Guild{% endblock %} — mini-moi</title>
   <link rel="icon" href="data:,">
+  {% if push_head is defined %}{{ push_head() }}{% endif %}{# phone push (#787): manifest, Home Screen app and icon tags; nothing while push is off #}
   <link rel="stylesheet" href="{{ url_for('.asset', filename='tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('.asset', filename='components.css') }}">
   {% for href in module_preloads or [] %}<link rel="modulepreload" href="{{ href }}">

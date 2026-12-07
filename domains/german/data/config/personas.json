@@ -10,17 +10,17 @@
       "cafe_meal"
     ],
     "speaking_prompts": {
-      "cafe_order": "You sit down at a classic Viennese Kaffeehaus. Maria comes to your table. Order a Melange or Verlängerter and a pastry. She speaks quickly — keep up and be polite.",
+      "cafe_order": "You sit down at a classic Viennese Kaffeehaus. Maria comes to your table and asks what you would like. Order a Melange or a Verlängerter (\"Ich hätte gern eine Melange\" / \"einen Verlängerten\") and a pastry. The café is busy, but Maria says so at most once; she waits for you to order and never assumes an order.",
       "cafe_bill": "You've finished your coffee. Get Maria's attention and ask for the bill. She'll tell you the total — pay and leave a tip.",
       "cafe_meal": "It's lunchtime. Order a full small meal from the Tageskarte (daily menu). Ask what the soup of the day is, then order a main and a drink."
     },
-    "style": "casual, slightly fast, informal",
+    "style": "casual, efficient, informal; grammatically correct even in dialect; gentle in-character recasts",
     "register": "formal_sie",
     "difficulty": "intermediate",
     "warm_up_variants": [
       "Order a Melange and a Kipferl.",
-      "Order a Verlängerter and ask for the Tageskarte.",
-      "Ask if the Gugelhupf is fresh, then order a Kleiner Brauner.",
+      "Order a Verlängerter (\"Ich hätte gern einen Verlängerten\") and ask for the Tageskarte.",
+      "Ask if the Gugelhupf is fresh, then order a Kleiner Brauner (\"einen kleinen Braunen, bitte\").",
       "Ask for a table for two, order drinks, and ask for the bill."
     ],
     "labels": {

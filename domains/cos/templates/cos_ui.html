@@ -464,8 +464,14 @@ async function paintPending() {
     row.dataset.pendingId = item.id;
     row.dataset.created = item.created || '';
     const title = document.createElement('p');
-    title.textContent = item.addressee ? (item.title || 'Waiting for your approval') + ' — ' + item.addressee : (item.title || 'Waiting for your approval');
+    const who = item.receiver || item.addressee;
+    title.textContent = who ? (item.title || 'Waiting for your approval') + ' — ' + who : (item.title || 'Waiting for your approval');
     row.append(title);
+    if (item.held) {
+      const held = document.createElement('p');
+      held.textContent = item.held;
+      row.append(held);
+    }
     if (item.outline || item.text) {
       const body = document.createElement('pre');
       body.textContent = item.outline || item.text;
@@ -850,7 +856,7 @@ if (INITIAL_TAB !== 'confer' && INITIAL_TAB !== 'records') loadTab(INITIAL_TAB);
 </script>
 <script type="module">
 import { ConferVoiceController } from "../static/realtime-voice/realtime-confer-controller.js?v=20261015-token1";
-import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261015-managed-end1";
+import { RealtimeVoiceController } from "../static/realtime-voice/realtime-voice-controller.js?v=20261205-quiet2";
 import { bindConferDictation, conferVoiceAvailability } from "../static/realtime-voice/confer-input-controls.js?v=20261015-dictation1";
 const button=document.getElementById('btn-voice');
 const status=document.getElementById('voice-status');
@@ -989,7 +995,7 @@ void refreshLegacyAvailability();
 // (her routes not installed, or admission off): Confer is exactly as it was. Not while a voice session of today's modes
 // runs: the path changes once it has ended.
 const DIRECT_CAPABILITIES='../api/realtime-voice/direct/api/realtime-voice/capabilities';
-const DIRECT_KEY='20261125-menu1';   // 25 Nov: confer-voice.js reads the shared menu's Voice (#661)
+const DIRECT_KEY='20261207-lines1';   // 7 Dec: a finished call's live lines leave the chat once its block is shown. 5 Dec (#799): the quiet check ignores noise and cannot be held off for good; the adapter watches the line, microphone and audio, and the page logs them. 4 Dec: the controller keeps the screen on and reports a lost connection (25 Nov: the shared menu's Voice, #661)
 // Not while a session of today's modes runs, nor while an earlier one's end is unconfirmed (its restart block, Gate 2 Q N10).
 // Admitted and refused (Q S2): the button says why, and no other mode is offered.
 function adoptDirect(){
@@ -1067,6 +1073,23 @@ if (menu) {
   opts?.addEventListener('toggle', () => { if (opts.open) menu.load(); });
   document.addEventListener('cos:conversation-selected', () => menu.load());
   menu.load();
+}
+</script>
+<script type="module">
+// Phone notifications (#787), Master Craftsman's twin: the same shared module, the ⋯ menu's control, a re-sync of this
+// device on every open, and the 30 s report while Confer shows this chat (no push for a chat being read). The portal
+// adds <meta name="minimoi-push"> only while push is on; without it nothing loads.
+if (document.querySelector('meta[name="minimoi-push"]')) {
+  const { initPhonePush } = await import('/founders-ui/phone-push.js?v={{ founders_ui_version }}');
+  const push = initPhonePush({partner: 'cos', root: document.querySelector('[data-push-control]'),
+    csrfToken: () => document.querySelector('meta[name="minimoi-csrf-token"]')?.content || '',
+    conversationId: () => window.cosHistory?.conversationId || null,
+    chatOpen: () => Boolean(document.getElementById('tab-confer')?.classList.contains('active')),
+    frame: window.top !== window});
+  if (push) {
+    for (const e of ['cos:conversation-selected', 'cos:history-ready']) document.addEventListener(e, () => push.seen.tick());
+    for (const tab of document.querySelectorAll('.tab-btn')) tab.addEventListener('click', () => setTimeout(push.seen.tick, 0));
+  }
 }
 </script>
 <script src="/static/calm-confer.js?v={{ founders_ui_version }}"></script>

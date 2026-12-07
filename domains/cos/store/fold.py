@@ -172,10 +172,10 @@ def apply_in_flight(row: dict | None, kind: str, event: dict) -> dict:
                 "title": event["title"], "title_provenance": event["provenance"], "priority": event["priority"],
                 "status": event["status"], "with": event["with"], "opened_at": at, "last_moved_at": at,
                 "closed_at": None, "outcome": None, "source": event.get("source"), "comments": [],
-                "opened_by": event["by"]}
+                "opened_by": event["by"], **{k: event[k] for k in ("due", "guildhall") if k in event}}
     out = dict(row, comments=list(row["comments"]))
     if kind == "in_flight.update":
-        for key in ("title", "kind", "priority", "status", "with"):
+        for key in ("title", "kind", "priority", "status", "with", "due", "guildhall"):
             if key in event:
                 out[key] = event[key]
         if "title" in event:

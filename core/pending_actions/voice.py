@@ -1,8 +1,7 @@
 """How the direct path parks changing work. The ledger writes the slot. This does not run it.
 
 A saved message waits, and a bare yes is armed only when it is the only one waiting.
-A draft is confirmed at once so the turn can write the proposal. The turn is marked
-draft. Nothing is saved or sent until ``flow.approve``.
+Nothing is saved or sent until ``flow.approve``.
 """
 from __future__ import annotations
 
@@ -35,11 +34,6 @@ def park(work, *, item, now, answer_s):
         "asked_at": None,
         "expires": None,
     }
-    if outcome == "draft":
-        slot.update(tool="consult", draft=True, state="confirmed", confirm_item=item, confirmed_at=now)
-        decision = {"decision": "confirm", "draft": True, "action_id": slot["action_id"], "kind": "consult",
-                    "confirm_item_id": item, "owner_item_id": item, "text_sha256": digest}
-        return decision, slot, True
     if outcome != "saved":
         return None, None, False
     armed = work.get("pending_count", 1) == 1
@@ -47,5 +41,6 @@ def park(work, *, item, now, answer_s):
                 asked_at=now if armed else None, expires=(now + answer_s) if armed else None,
                 screen=not armed)
     decision = {"decision": "ask", "saved": True, "action_id": slot["action_id"], "kind": "consult",
-                "owner_item_id": item, "text_sha256": digest}
+                "owner_item_id": item, "text_sha256": digest,
+                "line": work.get("spoken") or "Saved for your approval."}
     return decision, slot, False

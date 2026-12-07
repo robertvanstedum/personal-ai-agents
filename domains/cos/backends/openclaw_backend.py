@@ -476,9 +476,11 @@ class OpenClawBackend:
             served = self._binder.served(receipt)
         return served
 
-    def _fail_over(self, down: PlanUnavailable, *, messages, conversation_id, agent, bound, attached, context) -> dict:
+    def _fail_over(self, down: PlanUnavailable, *, messages, conversation_id, agent, bound, attached, context,
+                   on_switch=lambda moved: None) -> dict:
         """The plan said it cannot serve. Move to the declared API route once, or say why not. Nothing retries a run that
-        may have acted: every doubt about tools stops the turn."""
+        may have acted: every doubt about tools stops the turn. ``on_switch`` opens the second run's attempt record before
+        it is sent, so a second run that fails is on the record too."""
         state = turn_route.get()
         route = state.get("route") if state else None
         target = route.get("failover") if route and agent == self._agent_id else None
@@ -490,8 +492,11 @@ class OpenClawBackend:
                                     "was sent again. Check what happened before asking again.") from down
         moved = switched_route(route, down.signal)
         state["switched"] = moved
+        attempt = on_switch(moved)
 
         def on_run(run_id):
+            if attempt is not None:
+                attempt["run_id"] = run_id
             if not self._binder.move(bound, attached["run"], run_id):
                 context["tool_binding"] = "attach_refused"
             attached["run"] = run_id
@@ -653,15 +658,25 @@ class OpenClawBackend:
                 active_attempt["run_id"] = run_id
             if bound and not self._binder.attach(bound, run_id):
                 context["tool_binding"] = "attach_refused"
+
+        def on_switch(moved):
+            nonlocal active_attempt
+            if active_attempt is not None:
+                active_attempt["outcome"] = "unavailable"
+                active_attempt = {"route_id": moved["route_id"], "run_id": None, "outcome": "started"}
+                attempts.append(active_attempt)
+            return active_attempt
         try:
             try:
                 result = self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent,
                                          on_run=on_run)
             except PlanUnavailable as down:
-                if depth:
+                # A turn keeps its route's declared failover, as MC's does (#586, #593); the Grok deep route declares none.
+                # Only a turn that could still ask to go deeper stops here.
+                if depth.get("allow_continuation"):
                     raise AgentRuntimeError("The selected reasoning route is unavailable. No automatic retry was made.") from down
                 result = self._fail_over(down, messages=messages, conversation_id=conversation_id, agent=agent,
-                                         bound=bound, attached=attached, context=context)
+                                         bound=bound, attached=attached, context=context, on_switch=on_switch)
             record_result(result)
             if automatic:
                 from core.model_routes.depth_control import ControlBuffer, InvalidDepthControl

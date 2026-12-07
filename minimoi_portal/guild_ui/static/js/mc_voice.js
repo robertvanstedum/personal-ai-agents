@@ -122,6 +122,7 @@ export function initMcVoice(page) {
 
   // `session` numbers the attempt: stop() moves it on, and every callback of an older attempt (a late transcript, error, state change or answer) is then ignored.
   let controller = null, starting = false, session = 0, provider = null, showingError = false, managed = null, direct = null, walk = false, directMod = null, sessionMod = null, directSession = null, directThread = null, transcriptEnding = null, endedAttempt = null, restartBlocked = false, ending = null, transcriptPaint = null, transcriptReveal = null, transcriptCancel = null, transcriptEpoch = 0;
+  let quietCheck = null;                     // #799: the server's quiet-check times for the walk, or none
 
   let visualState = 'idle', pressed = false;
   const draw = () => {
@@ -148,6 +149,12 @@ export function initMcVoice(page) {
   const paint = (on) => { pressed=on;button.setAttribute('aria-pressed', String(on));draw();button.disabled=restartBlocked||Boolean(ending); };
   const headers = () => ({ 'Content-Type':'application/json', 'X-CSRF-Token': page.csrf_token, 'X-Record-Mode': recordMode() });
   const busy = () => Boolean(controller || starting || ending);
+  // A note the chat just showed, while this direct call is open. The walk listens for the same event itself.
+  document.addEventListener('guild:call-news', (event) => {
+    const key = event.detail?.key;
+    const instruction = event.detail?.instruction;
+    if (key && instruction) directSession?.news?.(key, instruction);
+  });
 
   // The Voice choice is the shared ⋯ menu's (core/founders_ui/static/partner-menu.js): the owner's, kept by MiniMoi for
   // every device (#659), and the server binds a call to it. Here it is only read at start and held while a call is live.
@@ -156,6 +163,7 @@ export function initMcVoice(page) {
       const r = await fetch(`${api}/mc/voice/capabilities`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
       const body = await r.json().catch(() => ({}));
       walk = body.voice_path === 'realtime';                              // the walk: OpenAI only (owner, 26 Nov: "keep the walk")
+      quietCheck = body.quiet_check && typeof body.quiet_check === 'object' ? body.quiet_check : null;   // #799
       direct = !walk && body.direct_voice && typeof body.direct_voice === 'object' && (body.direct_voice.providers || []).length ? body.direct_voice : null;
       paintWalkNote();
       const records = !direct && body.direct_records && typeof body.direct_records === 'object' ? body.direct_records : null;
@@ -313,6 +321,8 @@ export function initMcVoice(page) {
         saved: showWalkTranscript,
         conversationId: () => page.conversation?.id,
         paint: (role, text) => { if (current()) paintSpoken(role, text); },
+        onLost: () => { if (current()) stop('connection_lost', { quiet: true }); },   // 4 Dec: gave up reconnecting
+        quiet: quietCheck,                                                         // #799: asks after a long quiet, then ends
       });
     } catch (e) {
       if (current()) { stop('failed', { quiet: true }); say(`Voice could not start${e && e.message ? `: ${e.message}` : ''}. Typing still works.`, { loud: true, error: true }); }

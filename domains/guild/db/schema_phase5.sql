@@ -1,5 +1,5 @@
 -- Guild Phase 5 schema additions — Design/Dev agent
--- Apply: psql "postgresql://minimoi:simple123@localhost:5432/personal_agents" -f domains/guild/db/schema_phase5.sql
+-- Apply: psql "postgresql://minimoi:${MINIMOI_PASSWORD}@localhost:5432/personal_agents" -f domains/guild/db/schema_phase5.sql
 
 CREATE TABLE IF NOT EXISTS guild.design_log (
     id           SERIAL PRIMARY KEY,

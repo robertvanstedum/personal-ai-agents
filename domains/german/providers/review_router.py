@@ -183,7 +183,9 @@ def build_chat_system_prompt(
         f"Bleib die gesamte Sitzung in der Rolle von {persona_name}. "
         f"Antworte ausschließlich auf Deutsch. "
         f"Wenn {learner_name} einen Grammatikfehler macht, verwende natürlich die korrekte Form — "
-        f"verlasse nicht die Rolle. Schreibe keine Namenspräfixe vor deinen Antworten.",
+        f"verlasse nicht die Rolle. Schreibe keine Namenspräfixe vor deinen Antworten. "
+        f"Sprich den Lernenden nicht mit Namen an und frag nicht nach dem Namen, "
+        f"außer er nennt ihn selbst in diesem Gespräch.",
         persona_txt,
     ]
     if scene_text:

@@ -828,6 +828,30 @@ def _tools_own_actions(principal) -> bool:
         return False
 
 
+_BARE_CARD_REPLY = re.compile(r"^(?:(?:ok|okay|no|yes)[,.!]?\s+)?(?P<word>cancel|confirm)(?:\s+(?:it|that|the(?:\s+send)?\s+card))?"
+                              r"(?:,?\s+please)?\s*[.!]?$", re.I)
+
+
+def _send_card_routing(drafts, issued, svc) -> str:
+    """#780: what the owner should know before saying yes: a card Master Craftsman sends to another agent himself, and a
+    card the managed Claude Code could only decline."""
+    from .agent_ask import NAMES, _Once, held_for_hands, managed_claude_code
+    lines = []
+    managed = None
+    for draft, card in zip(drafts, issued):
+        frm = draft.get("routed_from")
+        if frm:
+            lines.append(f"{card['id']} goes to {NAMES.get(card['to'], card['to'])} from Master Craftsman, not through "
+                         f"{NAMES.get(frm, frm)}: agents don't pass requests to each other.")
+        if managed is None:
+            root = getattr(svc, "root", None)
+            managed = _Once(lambda: managed_claude_code(root))
+        held = held_for_hands(card["text"], card["to"], managed)
+        if held:
+            lines.append(f"{card['id']}: {held}")
+    return ("\n" + "\n".join(lines)) if lines else ""
+
+
 def _owner_send_card_command(found):
     """#618: a tell/ask for an agent becomes a send card. yes S-n sends that card's exact text. edit S-n: words
     reissues the card. The model is not asked, so it cannot claim a send that did not happen. CoS has no agent-ask
@@ -858,6 +882,20 @@ def _owner_send_card_command(found):
             return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
         return None
     store = Store(svc.root)
+    bare = _BARE_CARD_REPLY.match(text.strip())
+    if bare:
+        # Staging E2E, 4 Dec: a bare "Cancel" after a card reached the model, which could not cancel it. The newest card
+        # of the last hour in this chat is cancelled; a bare "Confirm" is told the exact reply, and sends nothing.
+        card = store.newest_pending(conv["id"])
+        if card is not None:
+            if bare["word"].lower() == "cancel":
+                store.mark(conv["id"], card["id"], "cancelled")
+                result = {"reply": f"Send card {card['id']} is cancelled. Nothing was sent.",
+                          "operation": {"type": "send_card", "state": "cancelled", "card": card["id"]}}
+            else:
+                result = {"reply": f"Not sent. To send card {card['id']}, reply yes {card['id']}.",
+                          "operation": {"type": "send_card", "state": "unclear", "card": card["id"]}}
+            return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
     parsed = parse_reply(text)
     if parsed:
         kind, code, body = parsed
@@ -876,12 +914,16 @@ def _owner_send_card_command(found):
             new = store.replace(conv["id"], code, body)
             result = {"reply": render([new]) if new else f"Send card {code} can no longer be edited. Nothing was sent.",
                       "operation": {"type": "send_card", "state": "edited" if new else "nothing_pending",
-                                    "card": None if new is None else new["id"]}}
+                                    "card": None if new is None else new["id"],
+                                    **({"cards": [new["id"]]} if new else {})}}
         else:
             made = svc.ask(conv, {"text": card["text"]}, f"{note_id}:{code}", [card["to"]])
             if made and made[0].get("ok") is True:
                 store.mark(conv["id"], code, "sent")
                 result = {"reply": svc.words(made), "operation": {"type": "send_card", "state": "sent", "card": code}}
+            elif made and made[0].get("held"):              # #780: the managed helper can't do it; the card keeps waiting
+                result = {"reply": f"{made[0]['error']} Send card {code} stays waiting.",
+                          "operation": {"type": "send_card", "state": "held", "card": code}}
             else:
                 result = {"reply": "The send card was not sent. Nothing was delivered.",
                           "operation": {"type": "send_card", "state": "not_sent", "card": code}}
@@ -904,8 +946,9 @@ def _owner_send_card_command(found):
     if (page != "voice" and len(drafts) == len(recipients)
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
-    result = {"reply": render(store.issue(conv["id"], drafts)),
-              "operation": {"type": "send_card", "state": "proposed"}}
+    issued = store.issue(conv["id"], drafts)
+    result = {"reply": render(issued) + _send_card_routing(drafts, issued, svc),
+              "operation": {"type": "send_card", "state": "proposed", "cards": [c["id"] for c in issued]}}
     return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
 
 
@@ -1261,9 +1304,22 @@ class PlatformOutcome:
 
     DONE = frozenset({"verified", "revoked", "listed", "already_adopted"})
     WAITING = frozenset({"proposed", "clarify"})
+    # A send card (#618) is answered by its id, never by a bare Confirm or Cancel (staging E2E, 4 Dec: MC told the owner
+    # "Reply Confirm or Cancel" and dropped the card id, so his "Cancel" reached nothing).
+    SEND_CARD_RULE = ("Show each send card exactly as the details below give it: its id and its exact words, in quotes. "
+                      "Say nothing has been sent. He sends a card by replying yes and its id (for example \"yes S-AB2C\"), "
+                      "cancels it with no and its id, or changes it with edit, the id, a colon and new words. Never ask "
+                      "him to reply Confirm or Cancel.")
+
+    def _cards(self) -> list:
+        op = self.result.get("operation") or {}
+        cards = op.get("cards") if op.get("type") == "send_card" and op.get("state") in ("proposed", "edited") else None
+        return [c for c in cards or [] if isinstance(c, str)]
 
     def verdict(self) -> str:
         state = (self.result.get("operation") or {}).get("state")
+        if self._cards():
+            return "WAITING FOR THE OWNER"
         return "DONE" if state in self.DONE else "WAITING FOR THE OWNER" if state in self.WAITING else "NOTHING WAS DONE"
 
     def context(self) -> str:
@@ -1277,6 +1333,8 @@ class PlatformOutcome:
                                          "is kept, done or in effect.",
                 "NOTHING WAS DONE": "Say plainly that nothing was done or kept, and why, from the details below. "
                                     "Never say it succeeded."}[verdict]
+        if self._cards():
+            rule = self.SEND_CARD_RULE
         # The details may hold text typed by outside people (a guest's name or email): flattened, stripped of
         # markup, capped, and labelled as data, outside the trusted header (review P2-2).
         details = _UNTRUSTED_CHARS.sub(" ", self.result["reply"])[:700]
@@ -1291,7 +1349,10 @@ class PlatformOutcome:
                          r"will follow|have recorded|now (?:a|kept|in))\b", re.I)
 
     def contradicts(self, text: str) -> bool:
-        """MC's words claim an effect that the platform did not perform (checked on every voiced reply)."""
+        """MC's words claim an effect that the platform did not perform, or leave out a waiting send card's id, without
+        which the owner cannot answer it (checked on every voiced reply). Either way the platform's exact words go beside."""
+        if any(code not in (text or "") for code in self._cards()):
+            return True
         return self.verdict() != "DONE" and bool(self._CLAIMS.search(text or ""))
 
 
@@ -1342,7 +1403,8 @@ def _voiced_turn(found, turn, outcome):
         said = (answer.get("reply_note") or {}).get("text") or ""
         if outcome.contradicts(said):
             # MC overstated the outcome: the platform's verified words go beside it, never a false claim alone.
-            _mc_log().warning("voiced platform outcome: MC claimed more than the platform did; correction kept")
+            _mc_log().warning("voiced platform outcome: MC claimed more than the platform did, or left out a "
+                              "send card's id; correction kept")
             corrected = outcome.respond()
             body = _json_body(corrected)
             answer["correction_note"] = body.get("reply_note")
@@ -2903,6 +2965,15 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             DISPATCHED.finish(request_id, refused)
             return refused, 200
         answer["reply_note"] = kept.value
+        if (kept.value or {}).get("author_kind") == "agent":
+            # A later bare "yes" is answering this line, not approving an older action.
+            try:
+                from .pending_api import _store
+                pending = _store()
+                if pending is not None:
+                    pending.mark_partner_line(conv["id"])
+            except Exception:
+                pass
         if board_plan is not None:
             try:
                 receipt = board_outcomes.commit(board_plan, board_proposal, _floor(),
@@ -3101,6 +3172,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             notice_plan=notice_plan)
         if block:
             extra.append(block)
+    except Exception:
+        pass
+    # #788: one view of everything waiting on Robert, from the records (Chief of Staff answers from the same view).
+    try:
+        from . import owner_waiting
+        waiting_view = owner_waiting.context_block(principal, feature_environ(), prefix=cfg().get("url_prefix", ""))
+        if waiting_view:
+            extra.append(waiting_view)
     except Exception:
         pass
     if notice_plan is not None and notice_plan.offers:

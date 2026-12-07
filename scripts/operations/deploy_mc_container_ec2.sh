@@ -9,6 +9,7 @@
 #   deploy_mc_container_ec2.sh issues on|off                  MC's GitHub issue writes (comments, tickets) on or off
 #   deploy_mc_container_ec2.sh notices prepare                host files for the notices release (run BEFORE merging it)
 #   deploy_mc_container_ec2.sh notices on [<agent hashes>]|off|status   action-waiting notices on or off
+#   deploy_mc_container_ec2.sh push on|off|status                       phone push (#787) on or off
 #
 # The MC project is its own compose project (minimoi-mc). Tokens are generated on the host into /opt/minimoi/mc/mc.env
 # (root, 0600) and never printed. The portal's caller token is the same relay caller token, written into
@@ -44,6 +45,13 @@ SUPERVISOR_DIR=$ROOT/supervisor
 NOTICES_TOKEN_PARAM=/minimoi/production/telegram_notices_bot_token
 NOTICES_DIR=$ROOT/notices
 NOTICES_DATA=$ROOT/data/guild/notices          # inside the portal's guild mount and its daily backup
+# Phone push (#787; docs/runbooks/push_notifications.md): the VAPID private key (the owner makes it and stores it in
+# Parameter Store; runbook), its root-only copy, Chief of Staff's raise token for the portal's door (generated here,
+# never printed; only its hash goes into .env) and the subscriptions folder (inside the guild mount and its backup).
+PUSH_KEY_PARAM=/minimoi/production/push_vapid_private_key
+PUSH_DIR=$ROOT/push
+PUSH_RAISE_DIR=$ROOT/push-raise
+PUSH_DATA=$ROOT/data/guild/push
 TAG_ERE='^mc-agent-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$'
 
 log() { echo "mc-container: $*"; }
@@ -490,6 +498,63 @@ collect() {
   python3 "$JUDGMENT_TOOL" --store "$JUDGMENT" --db "$copy/openclaw-agent.sqlite" collect --apply
 }
 
+push() {
+  # `on`: project the VAPID private key from Parameter Store (root 0600, read-only in the portal, never printed), derive
+  # its public key, make Chief of Staff's raise token once (root 0600, read-only in cos-scheduler), set the switch, the
+  # public key, the token's HASH and the raise URL in .env, then redeploy the portal and cos-scheduler, each at the tag
+  # it runs now. `off`: switch off, raise URL emptied, key copy removed, both redeployed; the owner's devices are kept,
+  # so `on` again needs no re-subscribe (same key). `status`.
+  local to="${1:-}" portal_tag cos_tag
+  case "$to" in
+    status) ;;
+    on|off)
+      portal_tag=$(docker inspect --format '{{.Config.Image}}' minimoi-portal | sed 's/.*://')
+      cos_tag=$(docker inspect --format '{{.Config.Image}}' minimoi-cos-scheduler | sed 's/.*://')
+      [[ -n "$portal_tag" && -n "$cos_tag" ]] || die "cannot read the running portal and cos-scheduler tags"
+      ;;
+    *) die "push on|off|status";;
+  esac
+  case "$to" in
+    on)
+      install -d -m 0700 -o root -g root "$PUSH_DIR" "$PUSH_RAISE_DIR" "$PUSH_DATA"
+      local tmp; tmp=$(mktemp "$PUSH_DIR/.key.XXXXXX")
+      aws ssm get-parameter --region us-east-1 --name "$PUSH_KEY_PARAM" --with-decryption \
+        --query Parameter.Value --output text > "$tmp" 2>/dev/null \
+        || { rm -f "$tmp"; die "cannot read $PUSH_KEY_PARAM from Parameter Store"; }
+      openssl ec -in "$tmp" -noout -text 2>/dev/null | grep -qE 'prime256v1|P-256' \
+        || { rm -f "$tmp"; die "$PUSH_KEY_PARAM is not a P-256 private key"; }
+      chown root:root "$tmp"; chmod 0600 "$tmp"; mv -f "$tmp" "$PUSH_DIR/vapid-private.pem"
+      local public
+      public=$(openssl ec -in "$PUSH_DIR/vapid-private.pem" -pubout -outform DER 2>/dev/null | tail -c 65 \
+        | base64 -w0 | tr '+/' '-_' | tr -d '=')
+      [[ "$public" =~ ^[A-Za-z0-9_-]{87}$ ]] || die "could not derive the VAPID public key"
+      log "projected the VAPID private key into $PUSH_DIR (not printed); public key $public"
+      if [[ ! -s "$PUSH_RAISE_DIR/token" ]]; then
+        tmp=$(mktemp "$PUSH_RAISE_DIR/.token.XXXXXX")
+        openssl rand -hex 32 > "$tmp"
+        chown root:root "$tmp"; chmod 0600 "$tmp"; mv -f "$tmp" "$PUSH_RAISE_DIR/token"
+        log "made Chief of Staff's raise token in $PUSH_RAISE_DIR (not printed)"
+      fi
+      local digest; digest=$(tr -d '\n' < "$PUSH_RAISE_DIR/token" | sha256sum | cut -d' ' -f1)
+      set_env_keys MINIMOI_PUSH on MINIMOI_PUSH_VAPID_PUBLIC "$public" \
+        MINIMOI_PUSH_RAISE_TOKENS "chief-of-staff:$digest" MINIMOI_PUSH_RAISE_URL http://portal:5001
+      "$ROOT/scripts/deploy_scoped_release.sh" "$portal_tag" portal
+      "$ROOT/scripts/deploy_scoped_release.sh" "$cos_tag" cos-scheduler
+      ;;
+    off)
+      set_env_keys MINIMOI_PUSH off MINIMOI_PUSH_RAISE_URL ""
+      rm -f "$PUSH_DIR/vapid-private.pem"
+      "$ROOT/scripts/deploy_scoped_release.sh" "$portal_tag" portal
+      "$ROOT/scripts/deploy_scoped_release.sh" "$cos_tag" cos-scheduler
+      ;;
+  esac
+  echo "push (.env): $(env_value "$MAIN_ENV" MINIMOI_PUSH)"
+  echo "push (running): $(docker exec minimoi-portal printenv MINIMOI_PUSH 2>/dev/null || echo unknown)"
+  echo "key file: $([[ -f "$PUSH_DIR/vapid-private.pem" ]] && echo present || echo absent)"
+  echo "raise token: $([[ -s "$PUSH_RAISE_DIR/token" ]] && echo present || echo absent)"
+  echo "raise URL (cos-scheduler): $(docker exec minimoi-cos-scheduler printenv MINIMOI_PUSH_RAISE_URL 2>/dev/null || echo unknown)"
+}
+
 case "${1:-}" in
   deploy) deploy "${2:-}";;
   status) status;;
@@ -500,5 +565,6 @@ case "${1:-}" in
   supervision) supervision "${2:-}" "${3:-}";;
   runner) runner "${2:-}" "${3:-}";;
   notices) notices "${2:-}" "${3:-}";;
-  *) echo "usage: $0 deploy <mc-agent-vX.Y.Z> | status | switch mc|cos | collect | approve-policy \"<words>\" | issues on|off | supervision on <sha256>|off|status | runner on <sha256>|off | notices prepare|on [<hashes>]|off|status" >&2; exit 2;;
+  push) push "${2:-}";;
+  *) echo "usage: $0 deploy <mc-agent-vX.Y.Z> | status | switch mc|cos | collect | approve-policy \"<words>\" | issues on|off | supervision on <sha256>|off|status | runner on <sha256>|off | notices prepare|on [<hashes>]|off|status | push on|off|status" >&2; exit 2;;
 esac

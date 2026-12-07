@@ -182,6 +182,12 @@ const START_END_MS = 15000;               // End pressed while still connecting 
 const CAPTURE_POST_MS = 15000;            // a transcript post or heartbeat: past it, that attempt has no answer (one of its two)
 const CONSULT_POST_MS = 35000;            // above the server's 25 s wait (it answers pending then): past it, unknown
 const CONTROL_POST_MS = 10000;            // one Keep talking request
+const DIAG_MAX = 60;                      // #799: the line's diagnostics a session sends the server's log, at most
+// #799 (the owner's design, 5 Dec 2026): after a long quiet the voice asks whether he is still there; with no word after
+// that the call ends, and the page says so. The times are the server's (capabilities quiet_check); none: no quiet check.
+const QUIET_END = 'Voice stopped: no answer for a while. What was said is kept; typing still works.';
+const quietCheckOf = (q) => (q && typeof q === 'object'
+  ? { askAfterMs: Number(q.ask_seconds) * 1000, endAfterMs: Number(q.end_seconds) * 1000 } : null);
 // The bootstrap POST and the reading of its answer (review W N3; the controller's opt-in bootstrapTimeoutMs): above the
 // portal's generic bound (5 s to connect, 30 s to read), so the server's own answer or refusal always comes first. Past it
 // the start fails as "the server did not answer"; End pressed while connecting still ends it sooner (START_END_MS).
@@ -332,11 +338,13 @@ export function createCapture({ send, clock = Date.now, onAnswer = () => {}, war
       const it = items[i] || (items[i] = { speaker: t.speaker, text: '', completed: false, started: now, ended: null, posted: false });
       it.speaker = t.speaker === 'user' ? 'user' : 'assistant';
       if (!it.completed) it.text = typeof t.text === 'string' ? t.text : '';   // frozen at its first completion (L N6)
+      if (!it.completed && typeof t.confidence === 'number' && t.confidence >= 0 && t.confidence <= 1) it.confidence = t.confidence;
       if (t.completed && !it.completed) {
         it.completed = true; it.ended = now;
         if (it.speaker === 'user' && it.text.trim()) {
           ownerAt = i;                                                     // the owner turn that just completed
-          if (onOwner) { try { onOwner(i, it.text.trim()); } catch (e) { warn('voice owner item not heard', e); } }   // v3
+          const score = typeof it.confidence === 'number' ? it.confidence : undefined;
+          if (onOwner) { try { onOwner(i, it.text.trim(), score); } catch (e) { warn('voice owner item not heard', e); } }   // v3
         }
       }
     });
@@ -642,6 +650,18 @@ export function directVoice(d) {
   // Finished results the server reports (Spec 165 §5.1: a turn answered pending): said once each, at a pause. The server
   // repeats each until a post acknowledges it in `told`, so an answer lost on the way is not a result never said (FR N7).
   const told = new Set();
+  // A chat note that arrived while this call is open (a receipt, a question, a report). Said once, at a pause,
+  // and the call stays open. The same key is not said again.
+  const announced = new Set();
+  function news(key, instruction) {
+    if (lifecycle !== 'live' || finalized || summary) return false;
+    if (typeof key !== 'string' || !key || announced.has(key)) return false;
+    const line = String(instruction || '').trim();
+    if (!line) return false;
+    announced.add(key);
+    sayAtPause(line);
+    return true;
+  }
   function tell(completed) {
     for (const done of Array.isArray(completed) ? completed : []) {
       const key = done && typeof done.owner_item_id === 'string' ? done.owner_item_id : null;
@@ -751,7 +771,11 @@ export function directVoice(d) {
     const outcome = body && body.outcome;
     const own = typeof body?.spoken === 'string' && body.spoken.trim() ? body.spoken.trim() : null;
     const note = kind === 'note' || kind === 'postit';
-    if (outcome === 'done' && note && body.saved === true) return kind === 'postit' ? POSTED : SAVED;
+    if (outcome === 'done' && note && body.saved === true) {
+      const words = typeof body.saved_words === 'string' ? body.saved_words.trim() : '';
+      if (words) return kind === 'postit' ? `Post-it added: ${words}.` : `Saved: ${words}.`;
+      return kind === 'postit' ? POSTED : SAVED;
+    }
     if (outcome === 'done' && note && body.saved === false) return NOT_SAVED;
     if (outcome === 'done') return own || 'It is done.';
     if (outcome === 'pending') return body.same_turn ? HANDLING : body.queued ? QUEUED : PENDING;
@@ -783,15 +807,17 @@ export function directVoice(d) {
   const DECIDED = ['ask', 'confirm', 'dropped', 'read_back', 'nothing_waiting', 'summary_later', 'summary_now', 'chat'];
   const askedUrl = (aid) => at(direct.asked_url || '').split('{action_id}').join(encodeURIComponent(aid));
 
-  function hear(i, text) {
+  function hear(i, text, confidence) {
     if (!direct.utterance_url || lifecycle !== 'live' || finalized) return;
     speechAt.set(i, speeches);
-    const decided = hearing.then(() => decide(i, text));
+    const decided = hearing.then(() => decide(i, text, confidence));
     decisions.set(i, decided);
     hearing = decided.then((x) => follow(x, i)).catch((e) => (d.warn || (() => {}))('voice utterance not followed', e));
   }
-  async function decide(i, text) {
+  async function decide(i, text, confidence) {
     const body = { conversation_id: cid, owner_item_id: `t${i}`, text };
+    // Omit the score when the transcriber sent none. A missing score is not 1.
+    if (typeof confidence === 'number' && confidence >= 0 && confidence <= 1) body.confidence = confidence;
     let r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     if (r.status === 0 || r.status >= 500) r = await postJson(at(direct.utterance_url), body, { timeoutMs: UTTERANCE_POST_MS });
     const x = r.status === 200 && DECIDED.includes(r.body.decision) ? { ...r.body } : { decision: 'chat', lost: true };
@@ -802,7 +828,7 @@ export function directVoice(d) {
   function wordFor(x) {
     if (lifecycle !== 'live') return { skip: true };
     switch (x.decision) {
-      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : x.saved ? (SAY + 'Saved for your approval.') : ASK_LINE };
+      case 'ask': return { instruction: x.goodbye ? GOODBYE_LINE : x.kind === 'end' ? END_LINE : x.saved ? (SAY + (x.line || 'Saved for your approval.')) : ASK_LINE };
       // No reply follows his yes: the outcome is said when it answers. A lookup (no yes) says once that it is checking (#561).
       case 'confirm': return x.lookup ? { instruction: SAY + CHECKING } : { skip: true, quiet: true };
       case 'read_back': return { instruction: readBackLine(x.text) };
@@ -1099,9 +1125,11 @@ export function directVoice(d) {
     const kind = x.kind;
     if (waiting && waiting.action_id === x.action_id) clearWaiting();
     kinds.set(x.owner_item_id, kind);
+    // A note or a post-it stays quiet until it is saved. No "still checking", and no "still running".
+    const note = kind === 'note' || kind === 'postit';
     const body = await post({ session_id: sessionId(), call_id: `confirm-${x.action_id}`, action_id: x.action_id,
       confirm_item_id: x.confirm_item_id, owner_item_id: x.owner_item_id, text_sha256: x.text_sha256 }, x.owner_item_id,
-      x.lookup ? holding(LOOKUP_HOLDING) : null, x.lookup ? LOOKUP_POST_MS : CONSULT_POST_MS);
+      x.lookup ? holding(LOOKUP_HOLDING) : (note ? (() => {}) : null), x.lookup ? LOOKUP_POST_MS : CONSULT_POST_MS);
     if (finalized) return;
     sayResult(x.owner_item_id, kind, body);
   }
@@ -1121,6 +1149,8 @@ export function directVoice(d) {
       told.add(item);
     }
     const pending = Boolean(body) && body.outcome === 'pending';
+    // A note is not announced while it is still being saved. The saved line comes with the result.
+    if ((kind === 'note' || kind === 'postit') && pending) return null;
     if (typeof item === 'string' && !pending) {
       awaiting.delete(item);
       const waitingLine = pendingLines.get(item);
@@ -1353,6 +1383,16 @@ export function directVoice(d) {
     });
   }
 
+  // #799: the call's line, microphone and audio changes (the adapter's diagnostics: state, never content) go to the
+  // server's log with this browser's name, so a field test can be read from the logs. At most DIAG_MAX a session.
+  let diagSent = 0;
+  function diagnose(diag) {
+    if (!sid || !direct.client_url || diagSent >= DIAG_MAX) return;
+    diagSent += 1;
+    const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '').slice(0, 300) : '';
+    Promise.resolve(postJson(at(direct.client_url), { ...diag, ua }, { timeoutMs: CONTROL_POST_MS })).catch(() => {});
+  }
+
   async function start(chosen) {
     cid = page.conversation?.id || null;
     provider = chosen || direct.default_provider;
@@ -1379,6 +1419,16 @@ export function directVoice(d) {
         if (d.warn) d.warn('voice response bound to nothing', info);
       },
       openingInstruction: null,                   // the server composes the session's instructions; the page sends none
+      onDiagnostic: diagnose,
+      // A check still out, the voice answering or speaking, or a summary under way is not quiet.
+      quietCheck: quietCheckOf(direct.quiet_check),
+      // #799: why the quiet check waits, by name, for the server's log (the controller caps how long any of these holds).
+      quietBusy: () => (checking ? 'checking' : awaiting.size > 0 ? 'awaiting' : responding ? 'responding'
+        : speaking ? 'speaking' : lifecycle !== 'live' ? `lifecycle:${lifecycle}` : false),
+      onQuiet: (stage) => {
+        diagnose({ kind: 'client', state: `quiet_${stage}` });
+        if (stage === 'ending' && !finalized) endedWords = [QUIET_END, false];
+      },
       onSessionInfo: (info) => {
         if (typeof info?.voice_session_id === 'string') sid = info.voice_session_id;
         // Ended while the server was still starting it: that session is ended on the server too, never left open. The
@@ -1396,6 +1446,7 @@ export function directVoice(d) {
         if (state === 'connecting') ui.phase('connecting');
         if (state === 'active' && !finalized) {
           connected = true; started = clock(); become('live');
+          diagnose({ kind: 'client', state: 'live', visibility: typeof document !== 'undefined' ? document.visibilityState : '' });
           ui.live(true); ui.elapsed(clockWords(0)); ui.phase('listening'); ui.say('');
           ticker = every(() => ui.elapsed(clockWords(Math.floor((clock() - started) / 1000))), 1000);
           beat = every(() => capture.heartbeat(), Math.max(5, Number(direct.heartbeat_seconds) || 20) * 1000);
@@ -1451,6 +1502,8 @@ export function directVoice(d) {
     sumUp,
     keepTalking,
     proposing: () => proposing,
+    // The same words as a chat note that just arrived. One say per key. Refused once the call is no longer live.
+    news,
     // A line the call can see and need not answer: the page's own data, no response asked for.
     context(line) {
       if (lifecycle !== 'live' || !connected || finalized) return false;

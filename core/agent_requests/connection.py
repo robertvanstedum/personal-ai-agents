@@ -41,6 +41,13 @@ USAGE_LOG_MAX = 4 * 1024 * 1024            # a day's usage file; larger fails cl
 MAX_HISTORY_BYTES = 64 * 1024 * 1024        # the complete attempt history is always read; beyond this the manager says "too large" and stops, it never reads a prefix
 GAP_NOTICE_S = 120          # a pass this long after the last one means the host slept or the process was suspended
 PROBE_STATES = ("offline", "idle", "busy", "unknown")
+# Health (#784): what the owner is told. "failing" is never shown as idle: status.json's ``state`` says failing, the probe's own state is kept as ``probe_state``.
+FAILING_CLASSES = ("signed_out", "turn_failed", "transport_closed", "identity_mismatch", "recycle_failed", "restart_failing", "blocked")
+SIGNIN_CHECK_S = 600        # the sign-in is checked at start and this often while it is present
+SIGNIN_RECHECK_S = 60       # and this often while it is missing
+REALERT_S = 900             # the same failure, again within this long after an alert, is recorded but not sent again (a flapping connection never floods Telegram)
+MC_GRACE_S = 300            # Master Craftsman has this long to acknowledge a failure before it goes to the owner on Telegram (owner, 4 Dec 2026)
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{7,99}$")       # any provider's plain session/thread id (Claude: a UUID; Codex: its thread id)
 
@@ -85,6 +92,15 @@ class Provider:
         raise NotImplementedError
 
     def close(self) -> None:
+        return None
+
+    def last_turn(self) -> dict | None:
+        """The newest finished turn, or None: ``{"n": a number that changes with each turn, "ok": the turn did its work, "reason": a fixed code when not}``.
+        The manager reads it each pass, so a failure stays reported after the next notice clears the probe's attention (#784)."""
+        return None
+
+    def sign_in_check(self) -> tuple[bool, str] | None:
+        """Whether the session's sign-in is present, without calling a model: (True, ""), (False, a fixed code), or None when it could not be checked."""
         return None
 
     # The launch record (host runtime spec v0.5 R6.7-d step 4): a provider that starts its own process hands each
@@ -160,7 +176,7 @@ def _safe_dir(path: str) -> None:
 
 class ConnectionManager:
     def __init__(self, root: str, agent: str, provider: Provider, *, session_id: str, clock=time.time, helper: str = DEFAULT_HELPER, python: str = sys.executable,
-                 adopt_identity: bool = False, limits=None, census_dir: str | None = None):
+                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None):
         if agent not in L.CONNECTED:
             raise L.Refused("invalid", "A connection is for claude-code or codex.")
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
@@ -178,9 +194,18 @@ class ConnectionManager:
         self._census_gap = None                                 # {status, reason, since} while the census cannot be written: shown in status.json
         self.instance = secrets.token_hex(6)
         self._last_pass, self._last_error, self._anchors, self._restart_info = None, "", {}, {}
+        # Health (#784): a failed turn stays reported until a turn succeeds; the sign-in is checked on a schedule; each change to or from failing is
+        # written to alerts.jsonl, which Master Craftsman reads first and tells the owner (#778; owner, 4 Dec 2026). ``alert`` is the Telegram backstop
+        # (a callable taking plain text, answering "sent"/"not_sent", e.g. core.jobs.alert.send): used only when Master Craftsman has not acknowledged a
+        # failure within MC_GRACE_S.
+        self.alert = alert
+        self._turn_seen, self._turn_fail = None, None             # the newest turn number seen; {"reason", "since", "count"} while turns fail
+        self._signin, self._signin_next = None, 0.0               # {"ok", "reason", "at"} from the last check; when the next check is due
+        self._failing_since = None
         self.dir = os.path.join(root, "connection", agent)
         _safe_dir(os.path.join(root, "connection"))
         _safe_dir(self.dir)
+        self._alerted = self._last_alerts()                      # survives a manager restart: the same failure is not announced twice
         self._lock_fd = os.open(os.path.join(self.dir, "lease.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         for attempt in range(4):                                # a watcher's ownership probe holds the lock for an instant: retry before concluding someone else owns it
             try:
@@ -645,6 +670,11 @@ class ConnectionManager:
         except StateUnreadable:
             doc = {}
         doc.update(self._restart_info)
+        if attempts and error:                                  # a refused or failed start is failing now, not at the next pass (#784)
+            status, reason = self._health("offline", "", "")    # a start just failed: no process serves the session
+            if status == "failing":
+                doc["state"], doc["health"] = "failing", self._health_doc(status, reason)
+                self._announce(status, reason)
         self._write_json("status.json", doc)
 
     def mark_created(self) -> None:
@@ -652,6 +682,195 @@ class ConnectionManager:
         ident = self.identity()
         ident["created"] = True
         self._write_json("identity.json", ident)
+
+    # ── health and alerts (#784) ──
+    def _alerts_path(self) -> str:
+        return os.path.join(self.dir, "alerts.jsonl")
+
+    def _last_alerts(self) -> dict:
+        """What was last announced, from alerts.jsonl (its last 256 KB): the last status and class, when each class was last announced as failing, a
+        failure still waiting for Master Craftsman (its Telegram backstop not yet due or sent), and whether this failure already went to Telegram.
+        A missing or damaged file means nothing was announced; it never stops the manager."""
+        out = {"status": "", "class": "", "fail_at": {}, "pending": None, "telegram": False}
+        try:
+            with open(self._alerts_path(), "rb") as fh:
+                fh.seek(max(0, os.fstat(fh.fileno()).st_size - 256 * 1024))
+                lines = fh.read().splitlines()
+        except OSError:
+            return out
+        for raw in lines:
+            try:
+                rec = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("status") == "telegram":
+                if out["pending"] and rec.get("alert_id") == out["pending"]["alert_id"]:
+                    out["pending"], out["telegram"] = None, rec.get("sent") == "sent"
+                continue
+            if rec.get("status") not in ("failing", "recovered"):
+                continue
+            cls = str(rec.get("reason") or "").split(":")[0]
+            out["status"], out["class"] = rec["status"], cls
+            if rec["status"] == "failing":
+                out["telegram"] = False
+                if isinstance(rec.get("at"), (int, float)) and rec.get("sent") != "repeat_not_sent":
+                    out["fail_at"][cls] = float(rec["at"])
+                out["pending"] = ({"alert_id": rec.get("alert_id"), "at": float(rec["at"]), "text": str(rec.get("text") or "")}
+                                  if rec.get("sent") == "awaiting_mc" and rec.get("alert_id") and isinstance(rec.get("at"), (int, float)) else None)
+            else:
+                out["pending"], out["telegram"] = None, False
+        return out
+
+    def _acknowledged(self, alert_id: str) -> bool:
+        """True when Master Craftsman has acknowledged this alert (connection/<agent>/alerts-ack.jsonl, written by acknowledge_alert)."""
+        try:
+            with open(os.path.join(self.dir, "alerts-ack.jsonl"), "rb") as fh:
+                fh.seek(max(0, os.fstat(fh.fileno()).st_size - 64 * 1024))
+                lines = fh.read().splitlines()
+        except OSError:
+            return False
+        for raw in lines:
+            try:
+                rec = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(rec, dict) and rec.get("alert_id") == alert_id:
+                return True
+        return False
+
+    def _append_alert(self, rec: dict) -> None:
+        try:
+            fd = os.open(self._alerts_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+    def _send(self, text: str) -> str:
+        if self.alert is None:
+            return "no_channel"
+        try:
+            return str(self.alert(text))[:20]
+        except Exception:
+            return "not_sent"
+
+    def _observe_turn(self) -> None:
+        """A finished turn the provider reports: a failure is kept (with its count and since when) until a later turn succeeds."""
+        try:
+            turn = self.provider.last_turn()
+        except Exception:
+            return
+        if not isinstance(turn, dict) or turn.get("n") is None or turn.get("n") == self._turn_seen:
+            return
+        self._turn_seen = turn.get("n")
+        if turn.get("ok"):
+            self._turn_fail = None
+            return
+        was = self._turn_fail or {"since": self._now(), "count": 0}
+        self._turn_fail = {"reason": re.sub(r"[^\w:.\-]", "", str(turn.get("reason") or "turn_failed"))[:80] or "turn_failed", "since": was["since"], "count": was["count"] + 1}
+
+    def _check_signin(self) -> None:
+        """The provider's own sign-in check, at the first pass and then on a schedule (more often while it is missing). It never calls a model."""
+        now = self.clock()
+        if now < self._signin_next:
+            return
+        try:
+            got = self.provider.sign_in_check()
+        except Exception:
+            got = None
+        if got is None:
+            self._signin_next = now + SIGNIN_RECHECK_S if (self._signin and not self._signin["ok"]) else now + SIGNIN_CHECK_S
+            return                                              # could not check: the last answer stands (nothing invented either way)
+        ok, reason = bool(got[0]), re.sub(r"[^\w:.\-]", "", str(got[1] or ""))[:60]
+        self._signin = {"ok": ok, "reason": "" if ok else (reason or "not_signed_in"), "at": self._now()}
+        self._signin_next = now + (SIGNIN_CHECK_S if ok else SIGNIN_RECHECK_S)
+
+    def signed_out(self) -> bool:
+        return bool(self._signin) and not self._signin["ok"]
+
+    def _health(self, state: str, attention: str, hold: str) -> tuple[str, str]:
+        """(status, reason) for the owner: ok, busy, failing, held, attention, offline or unknown. Failing comes first: a session that is reachable but
+        cannot do work (signed out, failing its turns, restarting in a loop, refused by its pin) is failing, never idle."""
+        if self._last_error:                                    # the last pass could not finish: still failing until a pass does (never flips to ok mid-pass)
+            return "failing", "blocked:" + self._last_error.removeprefix("blocked:")
+        if self.signed_out():
+            return "failing", f"signed_out:{self._signin['reason']}"
+        restart = self._restart_info
+        if state == "offline" and restart.get("restart_attempts"):
+            err = re.sub(r"[^\w :.,=\-]", "", str(restart.get("last_restart_error") or ""))[:120]
+            return "failing", f"restart_failing:{restart['restart_attempts']} tries" + (f", {err}" if err else "")
+        if self._turn_fail is not None:
+            n = self._turn_fail["count"]
+            return "failing", self._turn_fail["reason"] + ("" if n == 1 else f" ({n} turns in a row)")
+        if attention and attention.split(":")[0] in FAILING_CLASSES:
+            return "failing", attention
+        if hold:
+            return "held", hold
+        if attention:
+            return "attention", attention
+        return ("ok" if state == "idle" else state), ""
+
+    def _announce(self, status: str, reason: str) -> None:
+        """One alert for each change to or from failing, appended to alerts.jsonl. Master Craftsman reads it first and tells the owner (owner, 4 Dec 2026).
+        Telegram is the backstop: a failure Master Craftsman has not acknowledged within MC_GRACE_S goes to Telegram (``_backstop``), and the recovery of a
+        failure that went to Telegram goes there too. The same failure within REALERT_S is recorded but never sent again. Never raises."""
+        cls = reason.split(":")[0] if reason else ""
+        last = self._alerted
+        name = AGENT_NAMES.get(self.agent, self.agent)
+        alert_id = secrets.token_hex(6)
+        if status == "failing":
+            if last["status"] == "failing" and last["class"] == cls:
+                return                                          # already announced; it is still failing for the same reason
+            repeat = self.clock() - last["fail_at"].get(cls, -1e18) < REALERT_S
+            text = (f"MC: {name} connection is failing ({reason}) since {self._failing_since or self._now()}. Requests to {name} wait or fail until this is "
+                    f"fixed. Master Craftsman has not acknowledged it after {MC_GRACE_S // 60} min.")
+            sent = "repeat_not_sent" if repeat else ("awaiting_mc" if self.alert is not None else "mc_only")
+            rec = {"alert_id": alert_id, "status": "failing", "reason": reason, "text": text}
+            last["pending"] = {"alert_id": alert_id, "at": self.clock(), "text": text} if sent == "awaiting_mc" else None
+            last["telegram"] = False
+            if not repeat:
+                last["fail_at"][cls] = self.clock()
+        elif last["status"] == "failing":
+            text = f"MC: {name} connection recovered ({status}) after failing ({last['class']})."
+            sent = self._send(text) if last.get("telegram") else "mc_only"     # he heard of the failure on Telegram, so he hears of the recovery there
+            rec = {"alert_id": alert_id, "status": "recovered", "reason": last["class"], "text": text}
+            last["pending"], last["telegram"] = None, False
+        else:
+            return
+        self._append_alert({**rec, "at": self.clock(), "at_iso": self._now(), "agent": self.agent, "health": status, "since": self._failing_since,
+                            "sent": sent, "instance": self.instance})
+        last["status"], last["class"] = rec["status"], (cls if rec["status"] == "failing" else "")
+
+    def _backstop(self) -> None:
+        """A failure still waiting for Master Craftsman after MC_GRACE_S, and not acknowledged, goes to Telegram once (owner, 4 Dec 2026: "5 minutes and
+        then Telegram"). An acknowledged one never does."""
+        pending = self._alerted.get("pending")
+        if not pending or self.clock() - pending["at"] < MC_GRACE_S:
+            return
+        self._alerted["pending"] = None
+        if self._acknowledged(pending["alert_id"]):
+            return
+        sent = self._send(pending["text"])
+        self._alerted["telegram"] = sent == "sent"
+        self._append_alert({"alert_id": pending["alert_id"], "status": "telegram", "at": self.clock(), "at_iso": self._now(), "agent": self.agent,
+                            "sent": sent, "instance": self.instance})
+
+    def _health_doc(self, status: str, reason: str) -> dict:
+        if status == "failing":
+            self._failing_since = self._failing_since or (self._turn_fail or {}).get("since") or self._now()
+        else:
+            self._failing_since = None
+        doc = {"status": status, "reason": reason, "since": self._failing_since}
+        if self._turn_fail is not None:
+            doc["failed_turns"] = self._turn_fail["count"]
+        if self._signin is not None:
+            doc["sign_in"] = dict(self._signin)
+        return doc
 
     # ── one pass ──
     def step(self) -> dict:
@@ -673,12 +892,22 @@ class ConnectionManager:
                 L.unarm(self.root, self.agent)                  # a manager that cannot do its job never advertises a listener
             except Exception:
                 pass
+            reason = "blocked:" + self._last_error.removeprefix("blocked:")
+            health = {}
             try:
-                self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name, "state": "unknown", "session_ref": "",
-                                                 "attention": "", "error": self._last_error, "updated_at": self._now(), "instance": self.instance})
+                health = self._health_doc("failing", reason)
+                self._announce("failing", reason)
+                self._backstop()
             except Exception:
                 pass
-            return {"state": "unknown", "delivered": None, "held": {}, "attention": "", "gap_s": int(gap) if gap > GAP_NOTICE_S else 0, "error": self._last_error}
+            try:
+                self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name, "state": "failing", "probe_state": "unknown",
+                                                 "session_ref": "", "attention": "", "error": self._last_error, "updated_at": self._now(), "instance": self.instance,
+                                                 "health": health})
+            except Exception:
+                pass
+            return {"state": "unknown", "delivered": None, "held": {}, "attention": "", "gap_s": int(gap) if gap > GAP_NOTICE_S else 0, "error": self._last_error,
+                    "health": "failing"}
 
     def _step(self) -> dict:
         try:
@@ -695,18 +924,28 @@ class ConnectionManager:
         attention = probe.attention
         if hold and not attention:
             attention = hold                                    # shown to the owner; requests wait and are not lost
-        self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name, "state": state,
-                                          "session_ref": ref, "attention": attention, "error": "", "updated_at": self._now(), "instance": self.instance,
-                                          "usage": usage, **self._restart_info,
-                                          **({} if self.census is None else {"census": self._census_gap or {"status": "ok"}})})
         attempts = self._attempts()                            # read and VALIDATE the history first: a damaged one raises here, before anything advertises availability
-        if state in ("idle", "busy"):
+        self._last_error = ""                                  # the history reads again: a block that was is over (health is judged on this pass)
+        self._observe_turn()
+        self._check_signin()
+        if self.signed_out() and not hold:
+            hold = "signed_out"                                 # a missing sign-in is certain: nothing is handed over until it is back (requests wait, not lost)
+        status, reason = self._health(state, probe.attention, hold)
+        health = self._health_doc(status, reason)
+        self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name,
+                                          "state": "failing" if status == "failing" else state, "probe_state": state,
+                                          "session_ref": ref, "attention": attention, "error": "", "updated_at": self._now(), "instance": self.instance,
+                                          "usage": usage, "health": health, **self._restart_info,
+                                          **({} if self.census is None else {"census": self._census_gap or {"status": "ok"}})})
+        self._announce(status, reason)
+        self._backstop()
+        if state in ("idle", "busy") and status != "failing":
             L.arm(self.root, self.agent)                       # listening means a live session, nothing else, and only the CONFIGURED one
         else:
             L.unarm(self.root, self.agent)                     # not reachable now: the marker must not keep saying "listening"
         self._recover(attempts)
         self._surface_attention(attempts, state, probe.attention)
-        summary = {"state": state, "delivered": None, "held": {}, "attention": attention}
+        summary = {"state": state, "delivered": None, "held": {}, "attention": attention, "health": status}
         if state != "idle":
             return summary                                      # offline, unknown or busy: the requests stay queued; nothing is interrupted
         if getattr(self.provider, "recycle_due", lambda: False)():
@@ -842,3 +1081,18 @@ def resolve_usage_hold(root: str, agent: str, note: str, by: str = "owner") -> b
         except FileNotFoundError:
             pass
     return True
+
+
+def acknowledge_alert(root: str, agent: str, alert_id: str, by: str = "mc") -> None:
+    """Master Craftsman has taken this failure and will tell the owner (#778): its Telegram backstop is not sent. Appended to
+    connection/<agent>/alerts-ack.jsonl, fsynced; acknowledging twice is harmless."""
+    if agent not in L.CONNECTED or not isinstance(alert_id, str) or not re.fullmatch(r"[0-9a-f]{12}", alert_id) or by not in ("mc", "owner"):
+        raise ValueError("an alert is acknowledged by its id, for claude-code or codex, by mc or the owner")
+    folder = os.path.join(root, "connection", agent)
+    line = json.dumps({"alert_id": alert_id, "by": by, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, sort_keys=True)
+    fd = os.open(os.path.join(folder, "alerts-ack.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, (line + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)

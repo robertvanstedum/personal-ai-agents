@@ -128,6 +128,10 @@ HANDLERS = {
     # #693: the state and result of a delegated job of this conversation, read-only. Named "delegation." so the
     # "delegate." floor (starting paid work, tier 3 only) stays what it is; a read starts nothing.
     "delegate_result_v1": Handler("minimoi_delegate_result", "delegation.result.read", frozenset({1}), None, "none"),
+    # #789: one Telegram to Robert's own chat, on his request in this note (Chief of Staff's twin, cos_send_telegram).
+    # His words are the approval (tier 2); the text is MC's, plain and capped; read back from Telegram's own receipt.
+    "owner_telegram_v1": Handler("minimoi_owner_telegram", "owner.telegram.send", frozenset({2}), "telegram_receipt_v1",
+                                 "telegram_owner"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }
@@ -260,7 +264,8 @@ def compile_policy(policy_raw: bytes, authority_raw: bytes) -> CompiledPolicy:
         raise PolicyInvalid("policy_schema")
     if type(doc["revision"]) is not str or not _REVISION.fullmatch(doc["revision"]):
         raise PolicyInvalid("policy_revision_invalid")
-    if type(doc["rules"]) is not list or not 1 <= len(doc["rules"]) <= 64:
+    # 96 (was 64 until #789 filled the example policy, which names every code-owned handler, to the cap).
+    if type(doc["rules"]) is not list or not 1 <= len(doc["rules"]) <= 96:
         raise PolicyInvalid("policy_rules_invalid")
     rules = {}
     for row in doc["rules"]:

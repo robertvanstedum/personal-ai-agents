@@ -271,7 +271,8 @@ def proxy_to(backend_url: str, path: str, portal_prefix: str,
              strip_header_prefixes: tuple[str, ...] = (),
              forward_prefix: bool = False,
              head_meta: dict[str, str] | None = None,
-             verified_cos_voice_write: bool = False) -> Response:
+             verified_cos_voice_write: bool = False,
+             head_tags: list[tuple[str, dict[str, str]]] | None = None) -> Response:
     """
     Forward the current Flask request to backend_url/path.
     Rewrites URLs in HTML, CSS, and JS responses so they resolve
@@ -290,6 +291,9 @@ def proxy_to(backend_url: str, path: str, portal_prefix: str,
                    form but serves mounted static files only under the prefix.
     head_meta:     <meta name=… content=…> tags the portal adds to an HTML
                    page's <head> (for example the page's write-guard token).
+    head_tags:     other (tag, attributes) the portal adds to an HTML page's <head> after the URL rewrite, so their
+                   site-root URLs stay as given (the phone push manifest and icons, #787). A backend tag of the same
+                   name or rel is dropped first.
     """
     if _internal_domain_api_path(path):
         return Response(status=404)
@@ -400,6 +404,16 @@ def proxy_to(backend_url: str, path: str, portal_prefix: str,
                 for old in head.find_all("meta", attrs={"name": name}):
                     old.decompose()                  # the backend can never supply its own
                 head.append(soup.new_tag("meta", attrs={"name": name, "content": content}))
+        if head_tags:
+            head = soup.find("head")
+            if head is None:
+                head = soup.new_tag("head")
+                (soup.html or soup).insert(0, head)
+            for tag, attrs in head_tags:
+                same = {k: attrs[k] for k in ("name", "rel") if k in attrs}
+                for old in head.find_all(tag, attrs=same):
+                    old.decompose()
+                head.append(soup.new_tag(tag, attrs=dict(attrs)))
 
         # Inject portal nav bar + any guest-specific overrides right after <body>
         body = soup.find("body")

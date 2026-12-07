@@ -1,0 +1,28 @@
+# Prototype Lab project manifest (spec 153 section 10 shape; schema not yet reviewed).
+# The id is permanent. The display name was confirmed by the owner on 5 Dec 2026; a rename changes only display_name.
+id: prl-rvs-skeleton
+display_name: Mini-Moi LLC
+status: placeholder          # placeholder -> active (after S7's launch gate) -> maintain/promote/mothball/archive/discard
+owner: the-owner
+initiative: INIT-2026-0026
+real_instance: RVS Associates (separate instance; not this project)
+
+purpose:
+  business_question: Can one realistic thread (retail order to cash, then consulting lead to cash) run end to end across
+    every function it touches, with agents under function directors and people at the named decision points?
+  design: planning repository minimoi-planning, initiatives/INIT-2026-0026-minimoi-1-3/specs (S3, S4, S7, S8)
+
+guards:                       # the owner, 5 Dec 2026: realistic connections, with these three guards
+  spend_cap: not set yet      # daily and monthly model amounts plus an infrastructure ceiling; the owner's to set
+  stop: required from the first run
+  sign_off: the owner's sign-off for each effect that moves money, publishes outside, or writes to a system of record
+
+data_policy:
+  classification: test-mode   # realistic tools in test or sandbox mode; no live credential until the owner approves
+  environment_class: lab      # S8 section 4: never labelled dev or prod
+
+connections: []               # none until S7's launch gate; vendor accounts need the owner's approval
+
+placement:
+  now: AWS staging host, placeholder only (compose/docker-compose.placeholder.yml)
+  before_first_live_credential: own AWS account (proposed; the owner decides)

@@ -1,4 +1,4 @@
-"""Keep one conversation on one warm xAI cache (#553).
+"""Keep one conversation on one warm xAI cache (#553), and cache a prompt's stable beginning on Claude (#824).
 
 xAI caches a prompt prefix per server, and keeps a conversation on the server that holds its prefix only when each
 request carries the same ``x-grok-conv-id`` header (Chat Completions; docs.x.ai, "Maximizing cache hits"). Without it,
@@ -17,6 +17,14 @@ So this hook, after the router has picked a deployment and only when that deploy
 ``prompt_cache_key`` into ``x-grok-conv-id``. The value sent is a digest, not OpenClaw's session id: the same key gives
 the same id, and nothing internal leaves the gateway. Any other provider is untouched (OpenAI keeps ``prompt_cache_key``,
 which its adapter supports). A request without a key is untouched. The hook never raises into LiteLLM.
+
+Claude caches only up to a mark, and a mark at the end of a system message is useless from one turn to the next when that
+message ends in the time, live status and passages found for the question. A caller whose system text has a stable
+beginning puts ``STABLE_END`` after it (Chief of Staff: domains/cos/chief_of_staff.py). When the deployment is Anthropic,
+the hook splits the system message there and marks the first part, so the tools and everything before the split are
+reused. The config's own marks (``cache_control_injection_points``) are added later: LiteLLM leaves a system message that
+already has one, and marks the newest message, which keeps the whole prompt cached within a turn. Other providers get the
+text as sent; the mark is an HTML comment.
 """
 from __future__ import annotations
 
@@ -42,15 +50,20 @@ HEADER = "x-grok-conv-id"
 COUNTS = {"with": 0, "without": 0}
 PREFIX = "minimoi-"
 MAX_KEY = 1024
+STABLE_END = "<!-- minimoi-cache-stable-end -->"
 
 
-def _is_xai(kwargs: dict) -> bool:
+def _is_provider(kwargs: dict, name: str) -> bool:
     params = kwargs.get("litellm_params") if isinstance(kwargs.get("litellm_params"), dict) else {}
     provider = kwargs.get("custom_llm_provider") or params.get("custom_llm_provider")
     if isinstance(provider, str) and provider:
-        return provider == "xai"
+        return provider == name
     model = kwargs.get("model")
-    return isinstance(model, str) and model.startswith("xai/")
+    return isinstance(model, str) and model.startswith(name + "/")
+
+
+def _is_xai(kwargs: dict) -> bool:
+    return _is_provider(kwargs, "xai")
 
 
 def conversation_id(cache_key: object) -> str | None:
@@ -77,6 +90,39 @@ def with_conversation_id(kwargs: dict) -> dict | None:
     return out
 
 
+def _split_stable(content: object) -> list | None:
+    """System content as blocks, split at the first STABLE_END with the part before it marked; None when there is none."""
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    if not isinstance(blocks, list):
+        return None
+    for i, block in enumerate(blocks):
+        text = block.get("text") if isinstance(block, dict) else None
+        if not isinstance(text, str) or STABLE_END not in text:
+            continue
+        before, after = (part.strip("\n") for part in text.split(STABLE_END, 1))
+        if not before.strip():
+            return None
+        rest = [{**block, "text": after}] if after.strip() else []
+        return [*blocks[:i], {**block, "text": before, "cache_control": {"type": "ephemeral"}}, *rest, *blocks[i + 1:]]
+    return None
+
+
+def with_stable_prefix(kwargs: dict) -> dict | None:
+    """An Anthropic call's kwargs with its system text split and marked at STABLE_END, or None when nothing changes. The
+    caller's messages are not edited: a fallback to another provider sends them as they came."""
+    if not isinstance(kwargs, dict) or not _is_provider(kwargs, "anthropic") or not isinstance(kwargs.get("messages"), list):
+        return None
+    for i, message in enumerate(kwargs["messages"]):
+        if not isinstance(message, dict) or message.get("role") not in ("system", "developer"):
+            continue
+        blocks = _split_stable(message.get("content"))
+        if blocks is not None:
+            messages = list(kwargs["messages"])
+            messages[i] = {**message, "content": blocks}
+            return {**kwargs, "messages": messages}
+    return None
+
+
 def _count(kwargs, out) -> None:
     if not isinstance(kwargs, dict) or not _is_xai(kwargs):
         return
@@ -91,7 +137,7 @@ class CacheAffinity(CustomLogger):
         try:
             out = with_conversation_id(kwargs)
             _count(kwargs, out)
-            return out
+            return out if out is not None else with_stable_prefix(kwargs)
         except Exception:                        # never fail a call over a cache hint
             _log.debug("cache affinity skipped", exc_info=True)
             return None

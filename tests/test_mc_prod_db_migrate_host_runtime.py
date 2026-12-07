@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "operations" / "mc_prod_db_migrate.sh"
 PARTNERSHIP = ["core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql",
                "core/mc_delegation_dispatcher/sql/003_task_fences.sql"]
-HOST_RUNTIME = ["core/supervision/sql/003_runtime_decisions_and_watch.sql"]
+HOST_RUNTIME = ["core/supervision/sql/003_runtime_decisions_and_watch.sql", "core/supervision/sql/004_connection_alerts.sql"]
 
 DOCKER = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -144,11 +144,12 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
     proc, calls = _run(sandbox, "rehearse", "--host-runtime")
     assert proc.returncode == 0, proc.stderr
     applied = _applied(calls)
-    assert applied[-3:] == [*PARTNERSHIP, *HOST_RUNTIME]                                # supervision 003 last (C-N7)
+    assert applied[-4:] == [*PARTNERSHIP, *HOST_RUNTIME]                                # supervision 003 then 004 last (C-N7)
     plain = _applied(_run(sandbox, "rehearse")[1])
-    assert applied[:-1] == plain                                                        # everything else unchanged
+    assert applied[:-len(HOST_RUNTIME)] == plain                                        # everything else unchanged
     assert [c for c in calls if any("supervision_outbox" in a for a in c)]             # the objects are checked
-    assert "host runtime opt-in" in proc.stdout and "supervision 003 objects present" in proc.stdout
+    assert [c for c in calls if any("supervision_connection_alerts" in a and "'connection'" in a for a in c)]   # 004's too
+    assert "host runtime opt-in" in proc.stdout and "supervision 003 and 004 objects present" in proc.stdout
     assert "the one transaction took" in proc.stdout
     (call,) = [c for c in calls if "--single-transaction" in c]
     role = call.index("SET ROLE minimoi")
@@ -158,7 +159,7 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
 
 def test_the_version_names_a_copy_that_knows_the_opt_in(sandbox):
     proc, calls = _run(sandbox, "version")
-    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1", [])
+    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1", [])
     proc, _ = _run(sandbox, "version", "--host-runtime")
     assert proc.returncode == 2
 

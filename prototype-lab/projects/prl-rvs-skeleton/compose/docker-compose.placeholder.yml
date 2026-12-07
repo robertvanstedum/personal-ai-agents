@@ -1,0 +1,39 @@
+# Staging placeholder for prl-rvs-skeleton (S8 section 5): an empty database, an internal-only network, a health check,
+# cost labels. No agents, no model keys, no external connections. Started with: docker compose -p prl-rvs-skeleton -f <this> up -d
+name: prl-rvs-skeleton
+services:
+  db:
+    image: postgres:latest              # the image already on the host (PostgreSQL 18); nothing new is pulled. Pin before first run
+    container_name: prl-rvs-skeleton-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rvs_lab
+      POSTGRES_USER: rvs_lab
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    command: ["postgres", "-c", "shared_buffers=16MB", "-c", "max_connections=20", "-c", "work_mem=1MB"]
+    secrets: [db_password]
+    volumes: ["db_data:/var/lib/postgresql"]   # PostgreSQL 18+ layout: data in a version subdirectory
+    networks: [lab_internal]
+    mem_limit: 160m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rvs_lab -d rvs_lab"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    labels: &labels
+      minimoi.project: prl-rvs-skeleton
+      minimoi.initiative: INIT-2026-0026
+      minimoi.environment_class: lab
+      minimoi.cost_center: rvs-lab
+      minimoi.status: placeholder
+networks:
+  lab_internal:
+    internal: true                      # no route out
+    labels: *labels
+volumes:
+  db_data:
+    labels: *labels
+secrets:
+  db_password:
+    file: /opt/minimoi-lab/prl-rvs-skeleton/secrets/db_password

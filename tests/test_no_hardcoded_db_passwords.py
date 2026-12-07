@@ -25,9 +25,14 @@ ALLOWED = {
 }
 
 
+# Every kind of file a credential default has hidden in: code, compose, scripts,
+# SQL bootstrap files and the environment templates people copy.
+SCANNED = ("*.py", "*.yml", "*.yaml", "*.sh", "*.sql", "*.template", ".env.example", "*.env.example")
+
+
 def test_simple123_not_hardcoded_anywhere_else():
     result = subprocess.run(
-        ["git", "grep", "-l", "simple123", "--", "*.py", "*.yml", "*.yaml", "*.sh"],
+        ["git", "grep", "-l", "simple123", "--", *SCANNED],
         cwd=REPO_ROOT, capture_output=True, text=True,
     )
     # git grep exits 1 when there are no matches at all -- that's a pass.
@@ -40,3 +45,14 @@ def test_simple123_not_hardcoded_anywhere_else():
         "If this is a real new use, decide whether it belongs on the allow-list here "
         "or should read the real credential from an env var instead (issue #42)."
     )
+
+
+# ── Bootstrap SQL takes its passwords from psql variables ──────────────────────
+def test_init_db_requires_password_variables():
+    """init_db.sql reads both passwords from -v variables and stops when either is missing."""
+    sql = (REPO_ROOT / "domains/guild/db/init_db.sql").read_text()
+    for name in ("minimoi_password", "robert_ro_password"):
+        assert f":'{name}'" in sql, f"init_db.sql should use the psql variable {name}"
+        assert f"\\if :{{?{name}}}" in sql, f"init_db.sql should stop when {name} is unset"
+    assert "\\set ON_ERROR_STOP on" in sql
+    assert "WITH PASSWORD '" not in sql, "a literal password is back in init_db.sql"

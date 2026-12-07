@@ -39,7 +39,7 @@ def _is_release_only(path: str) -> bool:
         # Chooses which tests CI runs; CI only, never in a service image.
         "scripts/ci/select_tests.py",
         # The deploy job's SSM runner and its stacks summary (#550); CI only, never in a service image.
-        "scripts/ci/ssm_run.sh", "scripts/ci/release_summary.py",
+        "scripts/ci/ssm_run.sh", "scripts/ci/release_summary.py", "scripts/ci/nightly_report.py",
         # A nightly full-suite run on GitHub's runners; it deploys nothing.
         ".github/workflows/nightly-tests.yml",
     }
@@ -312,6 +312,8 @@ SHARED_SCRUB_FILES = frozenset({"utils/credential_scrub.py", "utils/payment_scru
 PORTAL_COS_FILES = frozenset({
     # Helper return's CoS host (core/lead_wake/hosts.py) reads CoS history from the portal's process too (W3, 11 Nov 2026).
     "domains/cos/history.py",
+    # Phone push (#787): History.answer's raise call; in the portal process it sends nothing (no raise URL there).
+    "domains/cos/push_raise.py",
     "domains/cos/store/contracts.py",
     "domains/cos/confer_service.py",
     "domains/cos/owner_words.py",

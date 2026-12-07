@@ -21,14 +21,23 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
-RECIPIENTS = ("claude-code", "codex", "grok")       # who can be asked and pick a request up in the ledger
-CONNECTED = ("claude-code", "codex")               # who has an automated session connection or MC direct contact; grok checks `pending` itself
+from core.agent_requests import parties as _parties
+
+# Who the ledger knows, derived from core/agent_requests/parties.py (one entry per party; INIT-2026-0026 spec section 11, issue 784).
+ACTORS = _parties.actors()
+RECIPIENTS = _parties.recipients()       # who can be asked and pick a request up in the ledger
+CONNECTED = _parties.connected()         # who has an automated session connection or MC direct contact
+# Parties nothing can wake (spec rule L1): they act only when the owner opens them on his plan and read and write the ledger themselves,
+# so a request to one is "waiting for the party" until it picks the request up; that wait is shown with its age.
+NOT_WAKEABLE = _parties.not_wakeable()
 EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel")
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
 ACTION_MAX = 4000
 ENVELOPE_PURPOSES = ("review", "analysis")      # never "build": a ledger message cannot stand in for task admission (MC front door spec §4.2)
 ENVELOPE_MAX = 40 * 1024
+ATTACHMENT_MAX = 64 * 1024      # #756: one attached text (a pasted hand-off), in bytes; kept in its own file beside request.json, never inside it
+ATTACHMENT_FILE = "attachment.txt"
+_ATTACH_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()\-]{0,119}$")
 TEXT_MAX = 16 * 1024
 LINE_MAX = 32 * 1024
 LIST_MAX = 400
@@ -164,7 +173,7 @@ def _digest(body: dict) -> str:
 
 
 def reconcile_request(root: str, request_id: str, *, frm: str, to: str, action: str, conversation_id: str | None = None, topic_id: str | None = None,
-                      origin: str = "agent", envelope=None) -> str:
+                      origin: str = "agent", envelope=None, attachment=None) -> str:
     """After a ``create_request`` that raised, what is the truth on disk? ``recorded`` (the file is there with EXACTLY this content, so the work can run), ``absent`` (the request
     file does not exist: ONLY a missing file counts as absent), ``different`` (that id holds other content), or ``unknown`` (the file exists or may exist but cannot be read or
     understood: a permission or I/O failure, damaged JSON). It never guesses "not recorded" from an unreadable file."""
@@ -195,10 +204,52 @@ def reconcile_request(root: str, request_id: str, *, frm: str, to: str, action: 
         return "unknown"
     try:
         body = {"v": 1, "request_id": request_id, "from": frm, "to": to, "action": _text(action, ACTION_MAX, "request", multiline=True), "conversation_id": conversation_id,
-                "topic_id": topic_id, "pointer": None, "origin": origin, **({"envelope": clean_envelope(envelope)} if envelope is not None else {})}
+                "topic_id": topic_id, "pointer": None, "origin": origin, **({"envelope": clean_envelope(envelope)} if envelope is not None else {}),
+                **({"attachment": clean_attachment(attachment)[0]} if attachment is not None else {})}
     except Refused:
         return "different"
     return "recorded" if have.get("content_sha256") == _digest(body) else "different"
+
+
+def clean_attachment(attachment) -> tuple[dict, bytes]:
+    """(the record kept in request.json, the file's bytes), or Refused. ``attachment`` is ``{"name", "text"}``: one text the sender attached (#756: a pasted
+    hand-off). The record holds its name, size and SHA-256 only; the text itself is kept in ATTACHMENT_FILE beside request.json, so nothing that reads requests
+    ever meets a large text it did not ask for. Line endings are normalised and control characters removed, as for the request text."""
+    if not isinstance(attachment, dict) or set(attachment) != {"name", "text"}:
+        raise Refused("invalid", "An attachment is a name and its text.")
+    name = attachment["name"]
+    if not isinstance(name, str) or not _ATTACH_NAME.fullmatch(name) or ".." in name:
+        raise Refused("invalid", "Bad attachment name.")
+    text = attachment["text"]
+    if not isinstance(text, str):
+        raise Refused("invalid", "The attachment must be text.")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text.replace("\r\n", "\n").replace("\r", "\n")).strip("\n")
+    if not text.strip():
+        raise Refused("invalid", "The attachment is empty.")
+    data = text.encode("utf-8")
+    if len(data) > ATTACHMENT_MAX:
+        raise Refused("too_long", f"The attachment is at most {ATTACHMENT_MAX // 1024} KB; this one is {-(-len(data) // 1024)} KB. Nothing was sent.")
+    return {"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}, data
+
+
+def read_attachment(root: str, rid: str) -> str | None:
+    """The request's attached text, verified against the size and SHA-256 its request records; None when it has none, or when the file is missing, a link,
+    or not what was recorded (never guessed at, never shown unverified)."""
+    request = _request(root, rid)
+    meta = (request or {}).get("attachment")
+    if not isinstance(meta, dict):
+        return None
+    path = os.path.join(_dirs(root, rid), ATTACHMENT_FILE)
+    try:
+        if os.path.islink(path):
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read(ATTACHMENT_MAX + 1)
+    except OSError:
+        return None
+    if len(data) != meta.get("bytes") or hashlib.sha256(data).hexdigest() != meta.get("sha256"):
+        return None
+    return data.decode("utf-8")
 
 
 def clean_envelope(envelope) -> dict:
@@ -231,14 +282,15 @@ def clean_envelope(envelope) -> dict:
 
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
-                   envelope: dict | None = None) -> tuple[dict, bool]:
-    """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused."""
+                   envelope: dict | None = None, attachment: dict | None = None) -> tuple[dict, bool]:
+    """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
+    ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     if frm not in ACTORS:
         raise Refused("invalid", "Unknown sender.")
     if to not in RECIPIENTS:
-        raise Refused("invalid", "A request can be addressed to claude-code, codex or grok.")
+        raise Refused("invalid", "A request can be addressed to " + ", ".join(RECIPIENTS[:-1]) + " or " + RECIPIENTS[-1] + ".")
     if frm == to:
         raise Refused("invalid", "A request cannot be addressed to its sender.")
     if conversation_id is not None and not valid_conversation(conversation_id):
@@ -253,14 +305,25 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
                 or len(pointer["path"]) > 400 or _CTRL.search(pointer["path"]) or (pointer.get("sha256") and not _SHA.fullmatch(str(pointer["sha256"]))):
             raise Refused("invalid", "Bad pointer.")
         ptr = {"path": pointer["path"], **({"sha256": pointer["sha256"]} if pointer.get("sha256") else {})}
+    meta, data = clean_attachment(attachment) if attachment is not None else (None, None)
     body = {"v": 1, "request_id": request_id, "from": frm, "to": to, "action": _text(action, ACTION_MAX, "request", multiline=True),
             "conversation_id": conversation_id, "topic_id": topic_id, "pointer": ptr, "origin": origin,
-            **({"envelope": clean_envelope(envelope)} if envelope is not None else {})}
+            **({"envelope": clean_envelope(envelope)} if envelope is not None else {}),
+            **({"attachment": meta} if meta is not None else {})}
     digest = _digest(body)
     request = {**body, "created_at": _now(), "content_sha256": digest}
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
+    if data is not None:                                  # the text first: a request never names an attachment that is not there
+        apath = os.path.join(folder, ATTACHMENT_FILE)
+        if not _write_new(apath, data):
+            try:
+                same = not os.path.islink(apath) and open(apath, "rb").read(ATTACHMENT_MAX + 1) == data
+            except OSError:
+                same = False
+            if not same:
+                raise Refused("id_reused", "That request id already holds a different attachment. Nothing was changed.")
     path = os.path.join(folder, "request.json")
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         have = _read_json(path)
@@ -301,12 +364,25 @@ def _derive(request: dict, events: list[dict]) -> dict:
     return {"stage": stage, "closed": closed, "needs_you": waiting if closed is None else None}
 
 
+def _waiting_for_party(request: dict, derived: dict) -> dict | None:
+    """For a request to a party nothing can wake: who it waits for and how long (seconds) since it was filed, until the party picks it up.
+    A receipt is pickup, not completion; this is only the wait before pickup."""
+    if request.get("to") not in NOT_WAKEABLE or derived["closed"] is not None or derived["stage"] != "queued":
+        return None
+    try:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(request["created_at"].replace("Z", "+00:00"))).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        age = 0.0
+    return {"party": request["to"], "age_s": max(0, int(age))}
+
+
 def load(root: str, rid: str) -> dict | None:
     request = _request(root, rid)
     if request is None:
         return None
     events = _events(root, rid)
-    return {"request": request, "events": events, **_derive(request, events)}
+    derived = _derive(request, events)
+    return {"request": request, "events": events, **derived, "waiting_for_party": _waiting_for_party(request, derived)}
 
 
 @contextlib.contextmanager

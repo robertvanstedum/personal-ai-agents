@@ -76,6 +76,21 @@ attrs==26.1.0
 rfc3339-validator==0.1.4
 cryptography==46.0.4
 
+# Phone push (#787): web push encryption (RFC 8291) and VAPID (RFC 8292), used only by core/push/sender.py seal().
+# pywebpush 2.3.0, not the newest 2.5.0: 2.4.0 and later require cryptography>=47, and this image pins 46.0.4 above.
+# encode() is the same in both. pywebpush imports aiohttp at module load, so aiohttp and its closure come with it
+# (attrs, idna, requests and typing_extensions are already pinned above). Pinned, not yet exercised in an image.
+pywebpush==2.3.0
+py-vapid==1.9.6
+http-ece==1.2.1
+aiohttp==3.14.5
+aiohappyeyeballs==2.7.1
+aiosignal==1.4.0
+frozenlist==1.8.0
+multidict==7.2.1
+propcache==0.5.4
+yarl==1.25.1
+
 # Vault meaning search (#660): the Ask services (vault-ask, vault-ask-mc), vault-apply's index step and MC's index build open
 # keyword-and-meaning indexes. The version the tests and the Vault runtime (requirements-vault.txt) pin.
 sqlite-vec==0.1.9

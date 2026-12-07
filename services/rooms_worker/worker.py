@@ -47,6 +47,32 @@ def log(**fields):
     print(json.dumps(fields, sort_keys=True), flush=True)
 
 
+# A connector that cannot reach Records used to write a line every second. Three of those
+# files reached 251MB and then stopped. One line a minute is enough, and the open log
+# stays within this cap (launchd appends, so the process truncates its own stdout).
+UNAVAILABLE_LOG_S = 60
+LOG_CAP_BYTES = 1_048_576
+
+
+def cap_stream(fd=1, limit=LOG_CAP_BYTES):
+    try:
+        if os.fstat(fd).st_size <= limit:
+            return
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+    except OSError:
+        return
+
+
+def note_unavailable(last_at, error, now, stream=1):
+    """Records did not answer. Keep the loop, and do not fill the log."""
+    cap_stream(stream)
+    if last_at is not None and now - last_at < UNAVAILABLE_LOG_S:
+        return last_at
+    log(event="records_unavailable", detail=str(error) or type(error).__name__)
+    return now
+
+
 def journal_key(turn_id):
     return "rooms:" + turn_id
 
@@ -420,15 +446,18 @@ def main():
                     discussion=Discussion("mc", secrets / "discussion-gateway.token"))
     log(event="started", records=records_url, relay=relay_url, teammate=worker.teammate, profile=profile)
     worker.start_housekeeping()
+    last_down = None
     while True:
         try:
             busy = worker.run_once()
         except Unavailable as error:
-            log(event="records_unavailable", detail=str(error))
+            last_down = note_unavailable(last_down, error, time.time())
             busy = False
         except Exception as error:      # keep serving; never print payloads or secrets
             log(event="loop_error", kind=type(error).__name__)
             busy = False
+        else:
+            last_down = None
         if not busy:
             time.sleep(1)
 

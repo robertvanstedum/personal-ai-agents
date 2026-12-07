@@ -88,7 +88,7 @@ class Policy(unittest.TestCase):
         prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
         # #584 (web fetch), #594 (vault search), #599 (work documents) and #680 (initiative read) built on this one in a
         # later revisions added delegation results, Planning Studio and team repository access.
-        self.assertEqual(prod["revision"], "mc-prod-20261128-team-repositories")
+        self.assertEqual(prod["revision"], "mc-prod-20261128-team-repositories")  # #790: production keeps the 28 Nov revision; #789's owner_telegram_v1 waits for the owner's policy approval
         handlers = [r["handler"] for r in prod["rules"]]
         self.assertIn("github_get_v1", handlers)            # #547's rule, unchanged
         self.assertEqual(handlers.index("open_card_v1"), handlers.index("github_get_v1") + 1)

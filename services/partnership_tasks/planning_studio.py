@@ -50,7 +50,7 @@ def _document(value):
     p = PurePosixPath(value)
     if str(p) != value or p.is_absolute() or any(x in ('.', '..') for x in p.parts):
         raise Refused('planning_document_invalid')
-    if value not in ('README.md', 'NOW.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
+    if value not in ('README.md', 'NOW.md', 'PLAN.md') and not (len(p.parts) >= 2 and p.parts[0] == 'documents' and p.suffix == '.md'):
         raise Refused('planning_document_invalid')
     if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', x) for x in p.parts):
         raise Refused('planning_document_invalid')
@@ -72,6 +72,27 @@ class Repository:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.gitdir = Path(self._git('rev-parse', '--absolute-git-dir').decode().strip())
         self.ref = 'refs/remotes/origin/' + branch
+        self._guard_checkout()
+
+    GUARD = ('#!/bin/sh\n# minimoi-writer-guard\n'
+             '# This checkout is written only through Git plumbing (a separate index, commit-tree, an explicit push).\n'
+             '# Its work tree and ordinary index are deliberately empty and HEAD is stale, so "git status" shows every\n'
+             '# file as deleted. A plain "git commit" here would record those deletions. Edit a normal clone instead.\n'
+             'echo "Refused: MiniMoi writer checkout. Every file shows as deleted on purpose; commit from a normal clone." >&2\n'
+             'exit 1\n')
+
+    def _guard_checkout(self):
+        """Refuse ordinary commits in the writer's checkout; commit-tree (the writer's path) runs no hooks."""
+        hook = self.gitdir / 'hooks' / 'pre-commit'
+        try:
+            if hook.exists() and 'minimoi-writer-guard' not in hook.read_text(errors='replace'):
+                return          # an operator's own hook stays theirs
+            if not hook.exists() or hook.read_text() != self.GUARD:
+                hook.parent.mkdir(exist_ok=True)
+                hook.write_text(self.GUARD)
+            hook.chmod(0o755)
+        except OSError:
+            pass                # a read-only gitdir must not stop the writer; the guard is a courtesy
 
     def _git(self, *args, data=None, env=None):
         e = dict(os.environ)
@@ -254,7 +275,10 @@ class Repository:
                         raise Unavailable('planning_receipt_readback_failed')
                 row['state'] = 'saved'
             write_json_atomic(self.gitdir, 'minimoi-planning-outcomes.json', rows)
-            last = max(rows.values(), key=lambda v: v.get('sequence', 0)) if rows else {'state': 'saved'}
+            # A refusal is an answer the caller was given, not a fault, and it does not hide another operation's unconfirmed save.
+            # (A retry of the same operation replaces its row, so a refused retry is no longer counted as unconfirmed.)
+            last = max((v for v in rows.values() if v['state'] != 'refused'), key=lambda v: v.get('sequence', 0),
+                       default={'state': 'saved'})
             return {'writer': 'ok' if last['state'] == 'saved' else 'failed',
                     'reconciliation': 'ok' if not unresolved else 'failed',
                     'unresolved': unresolved}

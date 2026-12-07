@@ -28,8 +28,10 @@ def test_openai_ephemeral_session_requests_input_transcription():
             user_id_for_safety_identifier="3",
         )
 
-    transcription = post.call_args.kwargs["json"]["session"]["audio"]["input"]["transcription"]
+    session = post.call_args.kwargs["json"]["session"]
+    transcription = session["audio"]["input"]["transcription"]
     assert transcription == {"model": "gpt-4o-transcribe", "language": "de"}
+    assert session["include"] == ["item.input_audio_transcription.logprobs"]
 
 
 def test_openai_memo_uses_transcription_only_session_without_turn_detection():
