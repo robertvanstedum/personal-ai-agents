@@ -3,6 +3,8 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import subprocess
+import sys
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -61,6 +63,11 @@ def test_prepare_has_complete_pin_candidates_and_preserves_old_jobs(tmp_path, mo
             assert doc['EnvironmentVariables']['PYTHONPATH'] == str(pin)
             assert doc['EnvironmentVariables']['MOI_VAULT_PUBLISH_DEST'] == cfg['backup_dest']
             assert result['runtime_file_hashes']['core/memory_sync/sync.py'] and (pin / 'core/memory_sync/batch.py').exists()
+        elif job == 'canary':                        # weekly, Sunday noon, from the pin: the checkout may be on any branch
+            assert doc['Label'] == 'com.vanstedum.minimoi-canary-emit' and doc['RunAtLoad'] is False
+            assert doc['StartCalendarInterval'] == {'Weekday': 0, 'Hour': 12, 'Minute': 0}
+            assert doc['ProgramArguments'] == [cfg['python'], str(pin / 'scripts/jobs/canary_emit.py')]
+            assert (pin / 'scripts/jobs/canary_emit.py').exists()
         else:
             h,m = R.TIMES[job]; assert doc['StartCalendarInterval'] == {'Hour': h, 'Minute': m}
     with pytest.raises(ValueError, match='output_exists'):
@@ -68,6 +75,28 @@ def test_prepare_has_complete_pin_candidates_and_preserves_old_jobs(tmp_path, mo
     # Permit pytest to remove only its synthetic prepared pin afterward.
     for directory in [pin] + [p for p in pin.rglob('*') if p.is_dir()]:
         directory.chmod(0o700)
+
+
+def test_the_pinned_canary_job_runs_on_its_own_and_writes_only_to_its_profile(tmp_path, monkeypatch):
+    """Run exactly as launchd would: the plist's command, folder and environment, with nothing from this checkout."""
+    cfg = config(tmp_path); cfg['python'] = sys.executable
+    monkeypatch.setattr(R, 'dependency_receipt', lambda py: {'python': 'test', 'packages': {}})
+    out = tmp_path / 'prepared'
+    pin = Path(R.prepare(REPO, cfg, out)['runtime'])
+    try:
+        config_file = pin / 'config/memory_shelf.json'                # the pin asks for 5 GiB free, which a CI disk may not have
+        shelf = json.loads(config_file.read_text()); shelf['headroom'] = {'min_free_bytes': 0}
+        config_file.chmod(0o600); config_file.write_text(json.dumps(shelf))
+        doc = plistlib.loads((out / 'candidate-plists' / (R.LABELS['canary'] + '.plist')).read_bytes())
+        env = {**doc['EnvironmentVariables'], 'HOME': str(tmp_path / 'home'),
+               'PYTHON_KEYRING_BACKEND': 'keyring.backends.null.Keyring'}       # a failing run must never reach the real Telegram
+        done = subprocess.run(doc['ProgramArguments'], cwd=doc['WorkingDirectory'], env=env, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stdout + done.stderr
+        status = json.loads((Path(cfg['jobs_root']) / 'canary-emit.json').read_text())
+        assert status['state'] == 'ok' and status['results']['inbox'] == 'taken'
+        assert list(Path(cfg['shelf_root']).rglob('*canary*')) and not Path(cfg['inbox_root']).exists()
+    finally:
+        for directory in [pin] + [p for p in pin.rglob('*') if p.is_dir()]: directory.chmod(0o700)
 
 
 def test_an_mc_pull_identity_pins_the_mc_pull_agent(tmp_path, monkeypatch):

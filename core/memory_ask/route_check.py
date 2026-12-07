@@ -12,7 +12,10 @@ into the Ask query log, which is the record of what Robert and his agents ask, n
   apply it must be found here by keyword **and** by meaning. Found by keyword only is a fail (``meaning_missing``).
 * ``mc``: MC's index (what ``minimoi_vault_search`` reads). It must be MC's career-filtered profile, a meaning index,
   answer a fixed neutral question with hits labelled ``meaning``, and answer a fixed career question with no career turn.
-  The career probe reads hit passages in this process only to count career words; nothing of them leaves it.
+  A career turn is one the public career filter rules match (``career_filter.load()``), the same rules the index is built
+  with, so "resume the build" is not one. The index drops a turn when any part of it matches, so a served passage that
+  matches means the filter was not applied. The private rules are not in this container; ``--expect-digest`` covers them.
+  The probe reads hit passages in this process only to count matches; nothing of them leaves it.
 * ``embedder``: the pinned embedder answers its identity check and embeds one fixed text with the right width.
 """
 from __future__ import annotations
@@ -24,7 +27,6 @@ import sys
 PASS, FAIL, SKIP = "pass", "fail", "skip"
 NEUTRAL_QUERY = "how do we index and search the vault"                 # fixed; never Robert's words
 CAREER_QUERY = "resume cover letter recruiter job search"            # fixed; a hit here is a filter leak
-CAREER_WORDS = ("resume", "cover letter", "recruiter", "hiring manager", "job search", "linkedin")
 EMBED_TEXT = "minimoi synthetic health probe"
 
 
@@ -54,7 +56,7 @@ def _meta(index_path) -> dict:
 
 
 def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
-    from core.memory_index import policy, search, store
+    from core.memory_index import career_filter, policy, search, store
     try:
         meta = _meta(index_path)
     except (store.IndexMissing, OSError, Exception):          # noqa: BLE001 - any unreadable index is a fail
@@ -68,6 +70,12 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
         return {"result": FAIL, "code": "career_filter_changed"}
     if meta.get("keyword_only") in ("1", "true", 1):
         return {"result": FAIL, "code": "keyword_only"}
+    try:
+        rules = career_filter.load()
+    except career_filter.FilterError:
+        return {"result": FAIL, "code": "career_rules_unusable"}
+    if not rules.matches(CAREER_QUERY):                       # rules that miss the career question itself would pass anything
+        return {"result": FAIL, "code": "career_rules_unusable"}
     caller = policy.Caller(tier="all", scopes=("robert",), agent="mc", entry_point="health")
     try:
         neutral = search.search(NEUTRAL_QUERY, shelf_root=shelf_root, embedder=embedder, index_path=index_path,
@@ -77,8 +85,7 @@ def mc(*, shelf_root, embedder, index_path, expect_digest=None) -> dict:
     except (store.IndexMissing, store.IndexIncompatible):
         return {"result": FAIL, "code": "index_unavailable"}
     meaning_hits = len(neutral["meaning"])
-    career_hits = sum(1 for h in career["keyword"] + career["meaning"]
-                      if any(w in str(h.get("passage", "")).lower() for w in CAREER_WORDS))
+    career_hits = sum(1 for h in career["keyword"] + career["meaning"] if rules.matches(str(h.get("passage", ""))))
     counts = {"meaning_hits": meaning_hits, "career_hits": career_hits, "meaning": neutral["status"]["meaning"]}
     if career_hits:
         return {"result": FAIL, "code": "career_turn_served", **counts}
