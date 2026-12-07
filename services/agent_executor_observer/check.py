@@ -124,11 +124,13 @@ def judge_outside(role,seat,seen):
     yield 'own namespaces',', '.join(shared) or None
     mounts,wrong={},[]
     for line in seen['mountinfo'].splitlines():
-        fields=line.split();at=fields.index('-');mounts.setdefault(fields[4],[]).append((set(fields[5].split(',')),fields[at+1],fields[at+3]))
-    for point,(options,kind,special) in ((p,m[-1]) for p,m in mounts.items()):
+        fields=line.split();at=fields.index('-');mounts.setdefault(fields[4],[]).append((set(fields[5].split(',')),fields[at+1],fields[at+3],fields[3]))
+    for point,(options,kind,special,source) in ((p,m[-1]) for p,m in mounts.items()):
         if point in ENGINE_FILES:continue
         if re.match('/(proc|sys|dev)(/|$)',point):
-            if point not in KERNEL or kind not in KERNEL_TYPES or KERNEL[point] and 'ro' not in options:wrong.append(point)
+            # The engine hides a folder here under an empty read-only one, and a file under the null device. The probe does not look here.
+            cover=kind=='tmpfs' and not point.startswith('/dev') and source!='/null'
+            if point not in KERNEL or kind not in KERNEL_TYPES or (KERNEL[point] or cover) and 'ro' not in options:wrong.append(point)
             continue
         want='ro' if point=='/' else MOUNTS[role].get(point)
         if want is None or want not in options:wrong.append(point)

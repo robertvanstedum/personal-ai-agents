@@ -72,8 +72,19 @@ def setup(tmp_path):
                   targets={'github-test': target}, worker_id='publisher-service',
                   candidate_contract='minimoi.publication_candidate/1')
 
-    def load(change=None):
-        doc = canonical_copy(config)
+    for name in ('check-workspaces', 'registry', 'ownership'):
+        (root / name).mkdir(mode=0o700)
+    check = dict(kind='container', engine_socket='/run/docker.sock', engine_version='1.47', image='sha256:' + 'e' * 64,
+                 workspace_root=str(root / 'check-workspaces'), base_snapshots=str(root / 'snapshots'),
+                 repository_id='repo', limits=dict(LIMIT_FIELDS), timeout_s=600, memory_bytes=1024 ** 3)
+    review = dict(registry_root=str(root / 'registry'), ownership_directory=str(root / 'ownership'),
+                  base_snapshots=str(root / 'snapshots'), profile_digest='sha256:' + 'a' * 64,
+                  author_worker_ref='author', repository_id='repo', limits=dict(LIMIT_FIELDS), minutes=15,
+                  cost_cap_usd=1, step_deadline_s=3600)
+    runners = dict(check_runner=check, review_runner=review)
+
+    def load(change=None, **more):
+        doc = canonical_copy(dict(config, **more))
         if change:
             change(doc['targets']['github-test'])
         cp = write(root / 'publisher.json', doc)
@@ -82,7 +93,7 @@ def setup(tmp_path):
                         approved_by='synthetic-owner', approved_at='2026-12-05T00:00:00Z', ref='synthetic-reviewed-config')
         return PublisherInstallation.load(cp, write(root / 'publisher-approval.json', approval))
 
-    yield SimpleNamespace(root=root, remote=remote, head=head, base=base, load=load)
+    yield SimpleNamespace(root=root, remote=remote, head=head, base=base, load=load, runners=runners)
     for folder, dirs, _ in os.walk(root):
         for name in dirs:
             if not os.path.islink(os.path.join(folder, name)):
@@ -118,19 +129,28 @@ def test_installed_config_composes_the_delta_target_that_publishes_and_reads_bac
 def test_https_remote_takes_a_named_identity_file_only(setup):
     url = 'https://github.com/example/disposable-e2e.git'
     with pytest.raises(InstallationUnavailable):
-        setup.load(lambda t: t.update(remote=url))
+        setup.load(lambda t: t.update(remote=url), **setup.runners)
     for bad in ('/abs/token', '../token', 'a/b'):
         with pytest.raises(InstallationUnavailable):
-            setup.load(lambda t, bad=bad: t.update(remote=url, credential=bad))
+            setup.load(lambda t, bad=bad: t.update(remote=url, credential=bad), **setup.runners)
     for bad in ('https://github.com/example/repo', 'https://evil.example/o/r.git', 'https://github.com/o/r.git/x'):
         with pytest.raises(InstallationUnavailable):
-            setup.load(lambda t, bad=bad: t.update(remote=bad, credential='github.token'))
-    installation = setup.load(lambda t: t.update(remote=url, credential='github.token'))
+            setup.load(lambda t, bad=bad: t.update(remote=bad, credential='github.token'), **setup.runners)
+    installation = setup.load(lambda t: t.update(remote=url, credential='github.token'), **setup.runners)
     _, targets = compose_local_targets(installation, SimpleNamespace(kept=Retained(installation.config['retained_root'])), None)
     target = targets['github-test']
     assert not target.local and target.remote == url
     assert target.credential.path == setup.root / 'identity' / 'github.token'
     assert 'token' not in repr(installation.config['targets']['github-test']['remote'])
+
+
+def test_a_target_on_github_needs_the_closed_checks_and_the_reviewer_seat(setup):
+    def github(t):
+        t.update(remote='https://github.com/example/disposable-e2e.git', credential='github.token')
+    for missing in (('check_runner',), ('review_runner',), ('check_runner', 'review_runner')):
+        with pytest.raises(InstallationUnavailable, match='remote_target_runners'):
+            setup.load(github, **{k: v for k, v in setup.runners.items() if k not in missing})
+    assert setup.load(github, **setup.runners) and setup.load()  # a disposable remote on this machine needs neither
 
 
 def test_local_remote_must_be_disposable_and_uncredentialed(setup):
@@ -164,7 +184,7 @@ def test_git_credential_may_not_reuse_a_partner_identity_file(setup):
     url = 'https://github.com/example/disposable-e2e.git'
     for name in ('publisher.token', 'verifier.token', 'broker.token'):
         with pytest.raises(InstallationUnavailable):
-            setup.load(lambda t, name=name: t.update(remote=url, credential=name))
+            setup.load(lambda t, name=name: t.update(remote=url, credential=name), **setup.runners)
 
 
 def test_github_draft_composes_on_the_https_delta_target_only(setup):
@@ -174,7 +194,7 @@ def test_github_draft_composes_on_the_https_delta_target_only(setup):
     def with_draft(remote=url, credential='github.token', **draft):
         def change(t):
             t.update(remote=remote, **({'credential': credential} if credential else {}))
-        installation = setup.load(change)
+        installation = setup.load(change, **setup.runners)
         return installation, dict(kind='github_draft', version='absent', prerequisite_target_id='github-test',
                                   base_branch='main', author_login='publisher-bot', **draft)
 
@@ -213,10 +233,7 @@ def test_container_check_runner_composes_from_approved_config(setup):
     doc = json.loads((setup.load() and (setup.root / 'publisher.json')).read_bytes())
     checks, _ = compose_local_targets(reload(setup, doc), SimpleNamespace(kept=Retained(doc['retained_root'])), None)
     assert type(checks) is LocalChecks
-    (setup.root / 'check-workspaces').mkdir(mode=0o700)
-    runner = dict(kind='container', engine_socket='/run/docker.sock', engine_version='1.47', image='sha256:' + 'e' * 64,
-                  workspace_root=str(setup.root / 'check-workspaces'), base_snapshots=str(setup.root / 'snapshots'),
-                  repository_id='repo', limits=dict(LIMIT_FIELDS), timeout_s=600, memory_bytes=1024 ** 3)
+    runner = setup.runners['check_runner']
     checks, _ = compose_local_targets(reload(setup, dict(doc, check_runner=runner)),
                                       SimpleNamespace(kept=Retained(doc['retained_root'])), None)
     assert type(checks) is ContainerChecks and checks.timeout_s == 600 and checks.image == runner['image']
@@ -232,12 +249,7 @@ def test_container_check_runner_composes_from_approved_config(setup):
 def test_review_runner_comes_from_approved_config_only(setup):
     import json
     doc = json.loads((setup.load() and (setup.root / 'publisher.json')).read_bytes())
-    for name in ('registry', 'ownership'):
-        (setup.root / name).mkdir(mode=0o700)
-    runner = dict(registry_root=str(setup.root / 'registry'), ownership_directory=str(setup.root / 'ownership'),
-                  base_snapshots=str(setup.root / 'snapshots'), profile_digest='sha256:' + 'a' * 64,
-                  author_worker_ref='author', repository_id='repo', limits=dict(LIMIT_FIELDS), minutes=15,
-                  cost_cap_usd=1, step_deadline_s=3600)
+    runner = setup.runners['review_runner']
     assert reload(setup, dict(doc, review_runner=runner)).config['review_runner'] == runner
     for bad in (dict(registry_root=str(setup.root / 'missing')), dict(ownership_directory=doc['task_root']),
                 dict(registry_root=doc['retained_root']), dict(base_snapshots=str(setup.root)),

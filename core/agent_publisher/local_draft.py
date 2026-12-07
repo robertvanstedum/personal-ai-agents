@@ -20,8 +20,9 @@ class DraftDependency:
     """
     def _dependency(self, pub, artifact):
         doc = json.loads(artifact)
-        require(type(doc) is dict and set(doc) == {'git_operation_id', 'git_request_sha256', 'title', 'body', 'draft'},
-                'draft_artifact')
+        # One reading only: with a key given twice, the approved bytes would also hold text that is not sent.
+        require(type(doc) is dict and set(doc) == {'git_operation_id', 'git_request_sha256', 'title', 'body', 'draft'}
+                and encoded(doc) == artifact, 'draft_artifact')
         require(uuid(doc['git_operation_id']) and doc['git_operation_id'] != pub.operation_id
                 and doc['draft'] is True and pub.draft is True and pub.target == self.target_id
                 and pub.target_version == 'absent' and type(doc['title']) is str and 0 < len(doc['title']) <= 200

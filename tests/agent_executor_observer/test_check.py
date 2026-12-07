@@ -179,6 +179,9 @@ MORE=[('tools','no privileges',lambda s:dict(status=s['status'].replace('NoNewPr
  ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo']+'\n42 23 0:9 /disk /dev/disk rw - ext4 /dev/b rw')),
  ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo']+'\n42 23 0:9 / /dev/shm rw - tmpfs tmpfs rw')),
  ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo']+'\n42 22 0:9 /etc /proc/acpi ro - ext4 /dev/b rw')),
+ # What hides a folder is read-only too: the probe inside does not look below these.
+ ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo'].replace('/proc/acpi ro','/proc/acpi rw'))),
+ ('cli','only its own mounts',lambda s:dict(mountinfo=s['mountinfo'].replace('/sys/firmware ro','/sys/firmware rw'))),
  ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo'].replace('/sys ro,nosuid','/sys rw,nosuid',1))),
  ('tools','only its own mounts',lambda s:dict(mountinfo=s['mountinfo'].replace('/sys/fs/cgroup ro','/sys/fs/cgroup rw'))),
  ('tools','only its own mounts',lambda s:dict(mountinfo=without(s,'/proc/sys'))),('tools','only its own mounts',lambda s:dict(mountinfo=without(s,'/proc/kcore'))),

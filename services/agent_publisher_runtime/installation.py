@@ -59,6 +59,8 @@ def git_delta_target(doc,target,parent):
     for field in ('base_stores','base_snapshots'):existing_root(target[field])
     if target['remote'].startswith('https://'):
         need(HTTPS.fullmatch(target['remote']) is not None and 'credential' in target,'git_delta_remote')
+        # Nothing leaves this machine on a check outside the closed container or on a verdict someone typed in.
+        need('check_runner' in doc and 'review_runner' in doc,'remote_target_runners')
         c=Path(target['credential']);need(not c.is_absolute() and len(c.parts)==1 and c.name not in ('.','..'),'shared_identity_path')
         need(target['credential'] not in doc['credentials'].values(),'git_delta_credential_shared')
     else:

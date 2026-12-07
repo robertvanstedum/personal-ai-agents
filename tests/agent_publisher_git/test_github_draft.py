@@ -89,6 +89,25 @@ def test_one_draft_from_the_publisher_branch_and_exact_readback(rig):
     assert seen.state == 'matched' and seen.request_sha256 == rig.pub.request.arguments_sha256 and seen.evidence_ref
 
 
+@pytest.mark.parametrize('key,other', [('title', 'Another title'), ('body', 'Another text'), ('git_operation_id', str(uuid4()))])
+def test_a_draft_that_reads_two_ways_is_refused_before_anything_is_looked_up(rig, key, other):
+    from core.agent_publisher.local_draft import DraftDependency
+    twice = b'{' + encoded({key: other})[1:-1] + b',' + rig.raw[1:]
+    assert json.loads(twice) == rig.doc  # the last one wins, so the other text would be approved and not sent
+
+    class Asked(DraftDependency):
+        target_id = 'github-draft'
+
+        def connect(self):
+            raise LookupError
+    with pytest.raises(LookupError):
+        Asked()._dependency(replace(rig.pub, draft=True), rig.raw)
+    for raw in (twice, b' ' + rig.raw):
+        pub = replace(rig.pub, draft=True, artifact_sha256=hashlib.sha256(raw).hexdigest())
+        with pytest.raises(ActionContractError, match='draft_artifact'):
+            Asked()._dependency(pub, raw)
+
+
 def test_lost_reply_is_found_by_readback_and_never_resent(rig):
     rig.api.fail_after_create = True
     t = rig.target()
