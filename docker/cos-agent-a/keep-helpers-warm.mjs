@@ -6,8 +6,8 @@
 //     cloud workers, so once a day is enough.
 //   - The agent database helper closes after a minute idle. 30 minutes is what OpenClaw gives its other database handles.
 //
-// The image pins OpenClaw by digest. Each line must be there exactly once, or the build stops: after an OpenClaw update,
-// measure again before changing or removing this.
+// The image pins OpenClaw by digest. Each line must be in exactly one top-level file of the name given, once, or the build
+// stops. It does not look for copies elsewhere: after an OpenClaw update, measure again before changing or removing this.
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
