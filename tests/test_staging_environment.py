@@ -82,6 +82,8 @@ EXPECTED_PROD_MOUNTS = [
     # Her items saved for approval (#770): beside cos_voice, cos-scheduler only; in the daily backup.
     ("cos-scheduler", "/opt/minimoi/cos_pending_actions", "/app/data/pending-actions"),
     ("cos-scheduler", "/opt/minimoi/private/professional", "/minimoi/private/professional"),
+    # The partners' daily note (loops J and K): the mirror cos-agent-a already reads, read-only.
+    ("cos-scheduler", "/opt/minimoi/planning/tree", "/minimoi/planning-studio"),
     ("cos-scheduler", "/opt/minimoi/cos_memory.md", "/app/data/cos_memory.md"),
     ("cos-scheduler", "/opt/minimoi/cos_reminders", "/app/data/cos_reminders"),
     ("cos-scheduler", "/opt/minimoi/data/model_gateway_receipts.jsonl", "/app/data/model_gateway_receipts.jsonl"),

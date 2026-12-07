@@ -182,12 +182,16 @@ def test_cos_loop_j_is_wired_and_off_until_configured(cos, monkeypatch):
     source = (root / "domains/cos/chief_of_staff.py").read_text()
     assert '"loop_j": {"name": "plan_daily_note"' in source
     assert 'lambda: _run_loop("loop_j", _run_plan_daily_note)' in source
+    assert 'lambda: _run_loop("loop_k", lambda: _run_plan_daily_note("mc"))' in source
     jobs = json.loads((root / "config/scheduled_jobs.json").read_text())
     jobs = jobs["jobs"] if isinstance(jobs, dict) else jobs
-    assert any(j["id"] == "cos-loop-j" for j in jobs)
+    by_id = {j["id"]: j for j in jobs}
+    for job_id, at, partner in (("cos-loop-j", "07:50", "cos"), ("cos-loop-k", "07:51", "mc")):
+        assert by_id[job_id]["schedule"]["at"] == at and by_id[job_id]["schedule"]["tz"] == "America/Chicago"
+        assert by_id[job_id]["evidence"]["path"].endswith(W._state_path("plan-watch", partner).as_posix())
     monkeypatch.delenv("MINIMOI_PLAN_WATCH_ROOT", raising=False)
     monkeypatch.delenv("MINIMOI_PLAN_WATCH_STATE", raising=False)
-    assert cos._run_plan_daily_note() == {"off": True}
+    assert cos._run_plan_daily_note() == {"off": True} == cos._run_plan_daily_note("mc")
 
 
 def test_cos_loop_j_sends_to_a_test_file_off_production(cos, mirror, tmp_path, monkeypatch):
@@ -201,3 +205,74 @@ def test_cos_loop_j_sends_to_a_test_file_off_production(cos, mirror, tmp_path, m
     assert result["sent"] and result["receipt"]["where"] == "file" and "text" not in result
     line = json.loads(out.read_text().splitlines()[0])
     assert line["partner"] == "cos" and "Built from the plan files" in line["text"]
+
+
+def test_both_notes_run_on_the_owners_clock_not_the_containers(cos):
+    """The container runs on UTC: without a zone, 07:50 went out at 01:50 in Chicago."""
+    scheduler = cos.BackgroundScheduler.return_value
+    jobs = {c.kwargs["id"]: c for c in scheduler.add_job.call_args_list}
+    for loop, minute in (("loop_j", 50), ("loop_k", 51)):
+        assert jobs[loop].args[1] == "cron"
+        assert {k: jobs[loop].kwargs[k] for k in ("hour", "minute", "timezone")} == {
+            "hour": 7, "minute": minute, "timezone": "America/Chicago"}
+
+
+def _configured(monkeypatch, mirror, tmp_path, **env):
+    monkeypatch.setenv("MINIMOI_PLAN_WATCH_ROOT", str(mirror))
+    monkeypatch.setenv("MINIMOI_PLAN_WATCH_STATE", str(tmp_path / "s"))
+    monkeypatch.delenv("MINIMOI_OWNER_TELEGRAM_TO", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+
+def test_mc_note_is_his_own_and_keeps_its_own_record(cos, mirror, tmp_path, monkeypatch):
+    out = tmp_path / "owner.jsonl"
+    _configured(monkeypatch, mirror, tmp_path, MINIMOI_ROLE="standby", MINIMOI_OWNER_TELEGRAM_FILE=str(out))
+    cos._run_loop("loop_j", cos._run_plan_daily_note)
+    cos._run_loop("loop_k", lambda: cos._run_plan_daily_note("mc"))
+    lines = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [(n["partner"], n["text"].split(",")[0]) for n in lines] == [("cos", "Chief of Staff"), ("mc", "Master Craftsman")]
+    assert sorted(p.name for p in (tmp_path / "s").iterdir()) == ["plan-watch-cos.json", "plan-watch-mc.json"]
+    assert cos._loop_state["loop_k"]["error"] is None and cos._loop_state["loop_k"]["last_result"]["sent"]
+
+
+def test_on_production_each_note_uses_its_partners_bot_and_an_unsent_one_is_an_error(cos, mirror, tmp_path, monkeypatch):
+    from core import owner_telegram
+    _configured(monkeypatch, mirror, tmp_path, MINIMOI_ROLE="production", TELEGRAM_CHAT_ID="42")
+    monkeypatch.setattr(owner_telegram, "_token_for", lambda partner: lambda: f"token-{partner}")
+    posted, answers = [], []
+
+    class Answer:
+        def __init__(self, status, body):
+            self.status_code, self.body = status, body
+
+        def json(self):
+            return self.body
+
+    def post(url, json, **_):
+        posted.append((url, json["chat_id"]))
+        return answers.pop(0)
+
+    monkeypatch.setattr("requests.post", post)
+    answers += [Answer(200, {"ok": True, "result": {"message_id": 7}}), Answer(403, {"ok": False})]
+    cos._run_loop("loop_j", cos._run_plan_daily_note)
+    cos._run_loop("loop_k", lambda: cos._run_plan_daily_note("mc"))
+    assert posted == [("https://api.telegram.org/bottoken-cos/sendMessage", 42), ("https://api.telegram.org/bottoken-mc/sendMessage", 42)]
+    assert cos._loop_state["loop_j"]["last_result"]["receipt"]["where"] == "phone"
+    assert cos._loop_state["loop_k"]["error"] == "daily note not sent: telegram_refused"
+    assert [p.name for p in (tmp_path / "s").iterdir()] == ["plan-watch-cos.json"]      # his changes show again tomorrow
+
+
+def test_production_compose_gives_only_the_scheduler_the_mirror_read_only_and_a_kept_record_folder():
+    from pathlib import Path
+
+    import yaml
+    services = yaml.safe_load((Path(__file__).resolve().parents[2] / "docker-compose.prod.yml").read_text())["services"]
+    named = [n for n, s in services.items() if "MINIMOI_PLAN_WATCH_ROOT" in str(s.get("environment"))]
+    assert named == ["cos-scheduler"]                        # cos-bot shares the code; two senders would mean two notes
+    scheduler = services["cos-scheduler"]
+    env = dict(e.split("=", 1) for e in scheduler["environment"])
+    mounts = [v for v in scheduler["volumes"] if isinstance(v, str)]
+    assert "${MINIMOI_ROOT:-/opt/minimoi}/planning/tree:" + env["MINIMOI_PLAN_WATCH_ROOT"] + ":ro" in mounts
+    assert "${MINIMOI_ROOT:-/opt/minimoi}/cos_reminders:" + env["MINIMOI_PLAN_WATCH_STATE"].rsplit("/", 1)[0] in mounts
+    assert not any("planning/tree" in str(v) for v in services["portal"]["volumes"])

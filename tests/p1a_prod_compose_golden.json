@@ -129,6 +129,8 @@
     "MINIMOI_VAULT_ASK_INCLUDE_RAW=${MINIMOI_VAULT_ASK_INCLUDE_RAW:-0}",
     "MINIMOI_VAULT_ASK_CONVERSATIONS=${MINIMOI_COS_VAULT_CONVERSATIONS:-guild-}",
     "COS_REMINDERS_DIR=/app/data/cos_reminders",
+    "MINIMOI_PLAN_WATCH_ROOT=/minimoi/planning-studio",
+    "MINIMOI_PLAN_WATCH_STATE=/app/data/cos_reminders/plan-watch",
     "COS_FILES_INBOX=/app/data/cos-files/inbox",
     "COS_FILES_OUTBOX=/app/data/cos-files/outbox",
     "COS_CONVERSATIONS_DIR=/app/data/cos-conversations",
@@ -166,6 +168,7 @@
     "${MINIMOI_ROOT:-/opt/minimoi}/cos_voice:/app/data/cos-voice",
     "${MINIMOI_ROOT:-/opt/minimoi}/cos_pending_actions:/app/data/pending-actions",
     "${MINIMOI_ROOT:-/opt/minimoi}/private/professional:/minimoi/private/professional:ro",
+    "${MINIMOI_ROOT:-/opt/minimoi}/planning/tree:/minimoi/planning-studio:ro",
     "${MINIMOI_ROOT:-/opt/minimoi}/push-raise:/run/secrets/push-raise:ro"
    ]
   },
