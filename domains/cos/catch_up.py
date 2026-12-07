@@ -139,37 +139,47 @@ def _just_closed(table: dict, now: datetime) -> dict:
             if (_parse(r["closed_at"]) or now) > now - RECENT}
 
 
-def _new_comments(was: dict, row: dict) -> list[str]:
-    added = _others(row)[was["comments"]:]
+def _changes(was: dict, row: dict, fields=_FIELDS) -> list[str]:
+    """What others did to an item since ``was`` was told: its fields, and their comments."""
+    now, what = _kept_action(row), []
+    if now["title"] != was["title"]:
+        what.append(f"was called “{_cut(was['title'], 60)}”")
+    return what + [f"{k} {was[k] or 'none'} → {now[k] or 'none'}" for k in fields if now[k] != was[k]] + _said(was["comments"], row)
+
+
+def _said(known: int, row: dict) -> list[str]:
+    added = _others(row)[known:]
     return ([f"{len(added) - 2} more new comments"] if len(added) > 2 else []) + [
         f"comment from {c['author']}: “{_cut(c['text'], 120)}”" for c in added[-2:]]
 
 
 def _action_news(told: dict, rows: list, closed: dict, now: datetime) -> list[str]:
-    was_open, lines = told["items"], []
+    was_open, was_closed, lines = told["items"], told["closed"], []
+
+    def line(row, what):
+        lines.append(f"- {row['item_id']} “{_cut(row['title'], 80)}”: " + "; ".join(what))
     for row in rows:
         was = was_open.get(row["item_id"])
         if was is None:
-            lines.append("- new" + _action(row, 80, now)[1:])
-            continue
-        is_now, what = _kept_action(row), []
-        if is_now["title"] != was["title"]:
-            what.append(f"was called “{_cut(was['title'], 60)}”")
-        what += [f"{k} {was[k] or 'none'} → {is_now[k] or 'none'}" for k in _FIELDS if is_now[k] != was[k]]
-        what += _new_comments(was, row)
-        if what:
-            lines.append(f"- {row['item_id']} “{_cut(row['title'], 80)}”: " + "; ".join(what))
+            lines.append("- new" + _action(row, 80, now)[1:] + "".join(f"; {x}" for x in _said(0, row)))
+        elif what := _changes(was, row):
+            line(row, what)
     is_open = {r["item_id"] for r in rows}
     for item, was in was_open.items():
-        if item not in is_open:
-            row = closed.get(item) or {}
-            said = _new_comments(was, row)
-            if said or not was.get("closed_by_cos"):
-                end = "closed by you" if was.get("closed_by_cos") else f"closed, {row.get('outcome') or 'outcome not known'}"
-                lines.append(f"- {item} “{_cut(was['title'], 80)}”: " + "; ".join([end, *said]))
+        if item in is_open:
+            continue
+        row, by_cos = closed.get(item), was.get("closed_by_cos")
+        what = _changes(was, row, _FIELDS[1:]) if row else []           # closing sets the status itself
+        if what or not by_cos:
+            end = "closed by you" if by_cos else f"closed, {(row or {}).get('outcome') or 'outcome not known'}"
+            line(row or {"item_id": item, "title": was["title"]}, [end, *what])
     for item, row in closed.items():
-        if item not in was_open and item not in told["closed"]:
-            lines.append(f"- {item} “{_cut(row['title'], 80)}”: opened and closed, {row.get('outcome') or 'outcome not known'}")
+        if item in was_open:
+            continue
+        if item not in was_closed:
+            line(row, [f"opened and closed, {row.get('outcome') or 'outcome not known'}", *_said(0, row)])
+        elif said := _said(was_closed[item], row):
+            line(row, ["closed earlier", *said])
     return lines
 
 
@@ -272,7 +282,8 @@ class CatchUp:
             parts.append(_news(lines))
         seen = {"schema": SCHEMA, "day": today}
         if rows is not None:
-            seen["actions"] = {"day": today, "items": {r["item_id"]: _kept_action(r) for r in rows}, "closed": sorted(closed)}
+            seen["actions"] = {"day": today, "items": {r["item_id"]: _kept_action(r) for r in rows}, 
+                               "closed": {i: len(_others(r)) for i, r in closed.items()}}
         if board is not None:
             seen["board"] = {"day": today, "floor": _floor(board.value),
                              "notes": {n["id"]: _kept_note(n) for n in board.value["notes"]}}
@@ -308,7 +319,7 @@ class CatchUp:
 
     def own_note(self, op: str, args: dict, note) -> None:
         """CoS changed this note itself through cos_board: not news, as for an item. An undo, or a save confirmed only
-        later, may be told back to CoS."""
+        later, may be told back to CoS. A note CoS marks done is off the Board, so nothing more is told of it."""
         if not isinstance(note, dict) or not note.get("id"):
             return
         if op == "save":

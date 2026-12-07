@@ -518,8 +518,9 @@ def test_what_the_owner_did_to_an_item_is_told_even_when_cos_then_changes_it(own
     day.message()
     told = day.it.turn() if during else None
     page("comment", item_id=item, text="They want Friday")
-    page("update", item_id=item, status="waiting")
+    page("update", item_id=item, status="waiting", title="Supplier, new terms", due="2026-12-11")
     fresh = page("open", title="From the owner", priority=1)["item_id"]
+    page("comment", item_id=fresh, text="Start here")
     op, args = own
     day.cos(op, item_id=item, **args)
     day.cos(op, item_id=fresh, **args)
@@ -528,8 +529,12 @@ def test_what_the_owner_did_to_an_item_is_told_even_when_cos_then_changes_it(own
     text = day.message()
     assert "comment from robert: “They want Friday”" in text and "Noted" not in text and "priority 2" not in text
     assert "From the owner" in text
+    assert "due none → 2026-12-11" in text and "was called “Supplier”" in text and text.count("They want Friday") == 1
+    assert "comment from robert: “Start here”" in text
     assert "closed by you" in text if op == "close" else "→ waiting" in text
     assert day.message() == ""
+    page("comment", item_id=item, text="One more thing")                      # a closed item still takes comments
+    assert "comment from robert: “One more thing”" in day.message() and day.message() == ""
 
 
 def test_the_owners_edit_of_a_note_is_told_even_when_cos_then_relabels_it(writer):
