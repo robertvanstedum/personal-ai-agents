@@ -38,6 +38,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from domains.curator.research.paths import configured
+from domains.curator.research.claude_sonnet import SONNET_MODEL, SONNET_USD_IN, SONNET_USD_OUT, current_model, reply_text, request_options
 PATHS = configured()
 ROOT = PATHS.code
 DATA_ROOT = PATHS.data
@@ -69,9 +70,8 @@ def _fail(msg: str):
     sys.exit(1)
 
 # ── Cost tables ───────────────────────────────────────────────────────────────
-# Sonnet: $3.00 / 1M input, $15.00 / 1M output
-SONNET_COST_IN  = 3.00  / 1_000_000
-SONNET_COST_OUT = 15.00 / 1_000_000
+SONNET_COST_IN  = SONNET_USD_IN
+SONNET_COST_OUT = SONNET_USD_OUT
 # Haiku 4.5: $1.00 / 1M input, $5.00 / 1M output
 HAIKU_COST_IN   = 1.00  / 1_000_000
 HAIKU_COST_OUT  = 5.00  / 1_000_000
@@ -162,12 +162,12 @@ def call_sonnet(system: str, prompt: str, client: anthropic.Anthropic,
     """Returns (text, tokens_in, tokens_out)."""
     msg = client.messages.create(
         model=model,
-        max_tokens=1024,
+        max_tokens=1400,
         system=system,
         messages=[{"role": "user", "content": prompt}],
+        **request_options(model),
     )
-    text = msg.content[0].text if msg.content else ""
-    return text, msg.usage.input_tokens, msg.usage.output_tokens
+    return reply_text(msg), msg.usage.input_tokens, msg.usage.output_tokens
 
 
 def extract_query_candidates(text: str, client: anthropic.Anthropic,
@@ -269,7 +269,7 @@ def main():
     args = parser.parse_args()
 
     cfg         = load_config()
-    model       = cfg.get("models", {}).get("synthesis", {}).get("model", "claude-sonnet-4-5")
+    model       = current_model(cfg.get("models", {}).get("synthesis", {}).get("model", SONNET_MODEL))
     temp        = cfg.get("models", {}).get("synthesis", {}).get("temperature", 0.7)
     haiku_model = cfg.get("triage_model", {}).get("fallback", "claude-haiku-4-5")
     obs_dir     = PATHS.persisted(cfg.get("observations_dir", "data/observations"))

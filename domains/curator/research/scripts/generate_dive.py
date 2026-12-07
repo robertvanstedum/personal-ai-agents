@@ -24,6 +24,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from domains.curator.research.paths import configured
+from domains.curator.research.claude_sonnet import SONNET_MODEL, SONNET_USD_IN, SONNET_USD_OUT, current_model, reply_text, request_options
 PATHS = configured()
 ROOT = PATHS.code
 DATA_ROOT = PATHS.data
@@ -56,7 +57,7 @@ DEFAULT_DIVE_MODEL = 'claude-opus-4-5'
 # Standard pricing per token (in, out), reviewed 2026-08-17. A model missing here is refused, not costed by guesswork.
 DIVE_RATES = {
     'claude-opus-4-5':   (0.000005, 0.000025),
-    'claude-sonnet-4-5': (0.000003, 0.000015),
+    SONNET_MODEL:        (SONNET_USD_IN, SONNET_USD_OUT),
     'claude-haiku-4-5':  (0.000001, 0.000005),
 }
 
@@ -65,7 +66,7 @@ def dive_model() -> str:
     """The one model both Dive essay passes use: models.dive.model in the research config, as agent/observe.py reads its own."""
     if not PATHS.config.exists():
         return DEFAULT_DIVE_MODEL
-    return json.loads(PATHS.config.read_text()).get('models', {}).get('dive', {}).get('model', DEFAULT_DIVE_MODEL)
+    return current_model(json.loads(PATHS.config.read_text()).get('models', {}).get('dive', {}).get('model', DEFAULT_DIVE_MODEL))
 
 
 # ── Shared document parsing; Dive section semantics remain distinct ──────────
@@ -288,8 +289,9 @@ def run_agent(client, system_prompt: str, user_prompt: str,
         max_tokens=4000,
         system=system_prompt,
         messages=[{'role': 'user', 'content': user_prompt}],
+        **request_options(model),
     )
-    text = response.content[0].text
+    text = reply_text(response)
     rate_in, rate_out = DIVE_RATES[model]
     cost = (response.usage.input_tokens * rate_in) + (response.usage.output_tokens * rate_out)
     print(f"     {label}: {response.usage.input_tokens} in + {response.usage.output_tokens} out tokens — ${cost:.4f}")

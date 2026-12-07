@@ -2049,6 +2049,7 @@ def api_teammate_read(leaning_id):
     """
     try:
         from domains.curator.research.agent.leanings import get_leaning, build_teammate_prompt, store_teammate_read
+        from domains.curator.research import claude_sonnet as _sonnet_api
         import anthropic as _anthropic
 
         leaning = get_leaning(leaning_id)
@@ -2076,16 +2077,17 @@ def api_teammate_read(leaning_id):
 
         client = _anthropic.Anthropic(api_key=api_key)
         msg = client.messages.create(
-            model      = "claude-sonnet-4-5",
-            max_tokens = 512,
+            model      = _sonnet_api.SONNET_MODEL,
+            max_tokens = 800,
             system     = system_prompt,
             messages   = [{"role": "user", "content": user_prompt}],
+            **_sonnet_api.request_options(),
         )
-        text = msg.content[0].text.strip()
+        text = _sonnet_api.reply_text(msg)
 
         tokens_in  = msg.usage.input_tokens
         tokens_out = msg.usage.output_tokens
-        cost_usd   = (tokens_in * 3.0 + tokens_out * 15.0) / 1_000_000
+        cost_usd   = _sonnet_api.sonnet_cost(tokens_in, tokens_out)
 
         tr = store_teammate_read(leaning_id, text)
 
