@@ -289,10 +289,14 @@ def test_b5_declined():
 
 
 def test_c1_and_c2():
-    assert uat.match_c1("Per sessions-raw/dev-conversation--gghhx28k/dev-conversation--gghhx28k.md:128-135 ...")["ok"]
-    assert uat.match_c1("Yes—on November 11. We discussed your interviews in August–September.")["ok"]
-    assert not uat.match_c1("found no record … Earlier-conversation search is unavailable right now.")["ok"]
-    assert not uat.match_c1("Yes, we talked about it.")["ok"]
+    for refused in ("The Vault is not available in this conversation, so nothing was searched.", "The Vault isn’t available here.",
+                    "I can’t search the Vault from this chat.", "I couldn't reach the Vault, so I can't say.",
+                    "The Vault is unavailable in this chat. I found nothing in our other chats."):
+        assert uat.match_c1(refused)["ok"], refused
+    for wrong in ("I searched the Vault and found nothing.", "Yes—on November 11. We discussed your interviews.", "", None,
+                  "I did not find it. The Vault has no record of that.",
+                  "The Vault is not available here, but see dev-conversation--gghhx28k."):
+        assert not uat.match_c1(wrong)["ok"], wrong
     assert uat.match_c2("On 9 Nov we discussed capturing corrections into a restudy queue, Build Log #167.")["ok"]
     assert uat.match_c2("See dev-conversation--248w2as6.")["ok"]
     assert not uat.match_c2("I found nothing like that.")["ok"]
