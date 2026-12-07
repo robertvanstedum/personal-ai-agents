@@ -13,7 +13,7 @@ from domains.cos.history import History
 from domains.cos.history_api import create_blueprint
 from domains.cos.store.writer import StoreWriter
 from domains.cos.tool_listener import create_app
-from domains.cos.warm_up import PAUSE_AFTER_FAILURE_S, QUIET_S, START_LIMIT_S, WarmUp
+from domains.cos.warm_up import MOST_AN_HOUR, PAUSE_AFTER_FAILURE_S, QUIET_S, START_LIMIT_S, WarmUp
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -129,6 +129,34 @@ def test_a_restart_during_a_warm_up_gets_its_own(rig):
     assert len(waiting) == 1        # and the next quiet spell still works
 
 
+def test_an_agent_that_keeps_restarting_does_not_keep_spending(rig):
+    warm, agent, clock, run, _ = rig
+    for _ in range(40):
+        clock[0] += 60
+        warm.restarted()
+        run()
+    assert agent.sent == MOST_AN_HOUR
+    clock[0] += 3600
+    warm.restarted()
+    run()
+    assert agent.sent == MOST_AN_HOUR + 1
+
+
+def test_a_new_process_that_could_not_be_warmed_is_when_the_owner_comes(rig):
+    warm, agent, clock, run, waiting = rig
+    agent.last_used = clock[0] - 1                  # the old process was used a moment ago
+    agent.up_at = clock[0] + START_LIMIT_S + 60
+    warm.restarted()
+    run()
+    assert agent.sent == 0
+    clock[0] = agent.last_used = agent.up_at + PAUSE_AFTER_FAILURE_S
+    warm.opened()
+    run()
+    assert agent.sent == 1
+    warm.opened()
+    assert not waiting
+
+
 def test_another_backend_or_none_is_never_warmed():
     for backend in (None, object()):
         warm = WarmUp(lambda: backend, background=lambda work: pytest.fail("started"))
@@ -159,15 +187,15 @@ def _backend(post, get=None):
                            gateway_token="t", agent_id="cos-agent-a", model_label="m", http_post=post, http_get=get)
 
 
-def test_the_warm_up_turn_carries_nothing_of_the_owners():
+def test_the_warm_up_goes_to_the_owners_agent_and_carries_nothing_of_the_owners():
     sent = []
     backend = _backend(lambda url, **kw: sent.append(kw) or Reply())
     assert backend.last_used is None
     backend.warm_up()
     body = sent[0]["json"]
-    assert body["model"] == "openclaw/cos-closed" and "x-openclaw-model" not in sent[0]["headers"]
-    assert body["messages"] == [{"role": "user", "content": "Reply with one word: ready."}]
-    assert body["user"] not in {backend._session_user("owner"), backend._session_user("owner", "cos-closed")}
+    assert body["model"] == "openclaw/cos-agent-a"          # its own database is what has to be ready
+    assert [m["role"] for m in body["messages"]] == ["user"] and "Use no tools" in body["messages"][0]["content"]
+    assert body["user"] != backend._session_user("owner")
     assert backend.last_used is not None
 
 

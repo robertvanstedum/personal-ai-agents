@@ -110,10 +110,10 @@ def cos(monkeypatch, tmp_path):
 
 
 def ask(cos, monkeypatch, **turn):
-    """One turn through the app; the system text the agent was given."""
+    """One turn through the app; the system text, and the catch-up that goes with the owner's words."""
     seen = []
     monkeypatch.setattr(cos, "_backend", SimpleNamespace(
-        call_backend=lambda p, c, t: seen.append(c["system_prompt"]) or "Good morning.", backend_label="b", model_label="m"))
+        call_backend=lambda p, c, t: seen.append((c["system_prompt"], c.get("catch_up") or "")) or "Good morning.", backend_label="b", model_label="m"))
     cos._process_confer_turn("How many open actions do I have?", **turn)
     return seen[0]
 
@@ -136,11 +136,9 @@ def test_only_the_owners_own_turns_bring_the_catch_up(gets_it, turn, cos, monkey
     page("open", title="Send the walkthrough", priority=1)
     monkeypatch.setattr(cos, "_cos_store_writer", writer)
     monkeypatch.setattr(cos, "_board_copy", held(notes("Book the dentist")))
-    text = ask(cos, monkeypatch, **turn)
+    system, text = ask(cos, monkeypatch, **turn)
     for words in (R.FIRST, "Send the walkthrough", "Book the dentist"):
-        assert (words in text) is gets_it
-    if gets_it:                                  # after the part a provider reuses, so it does not spoil caching
-        assert R.FIRST not in text.split(cos.CACHE_STABLE_END)[0]
+        assert (words in text) is gets_it and words not in system
 
 
 def test_a_voice_sessions_opening_instructions_do_not_carry_it(cos, monkeypatch, writer, page):
@@ -208,13 +206,13 @@ def test_a_turn_does_not_wait_for_the_board_or_the_portal(cos, monkeypatch, writ
                 break
             time.sleep(0.02)
         started = time.monotonic()
-        text = ask(cos, monkeypatch, channel="html_text", binding=OWNER)
+        system, text = ask(cos, monkeypatch, channel="html_text", binding=OWNER)
         assert time.monotonic() - started < 2
         assert sorted(asked) == ["cos-copy-Board", "cos-copy-waiting list"]   # the readers only, never the turn
     finally:
         hang.set()
     assert "Board: not loaded" in text and "use cos_board" in text
-    assert "not loaded: no read of the portal" in text and "never say nothing is waiting" in text
+    assert "not loaded: no read of the portal" in system and "never say nothing is waiting" in system
 
 
 def test_a_failed_read_never_makes_a_copy_look_newer_and_five_minutes_is_the_limit(writer):
@@ -316,7 +314,7 @@ def test_a_title_or_note_cannot_leave_its_marks(words, writer, page):
     board["notes"][0].update(id="[7]\n", label="fyi]\n[x")
     text = block(writer, held(board), NOW)
     lines = text.splitlines()
-    assert lines[0] == R.FIRST and lines[-1] == R.END and len(lines) == 7       # one line each, whatever they hold
+    assert lines[0] == R.FIRST and lines[-1] == R.END and len(lines) == 8       # one line each, whatever they hold
     assert text.count("[") == 2 and text.count("]") == 2 and "<!--" not in text
     assert text.count("“") == text.count("”") == 2                             # the title and the note
     day = Day(writer, {"notes": [], "more": False})                            # and the same when they arrive as news
@@ -324,7 +322,7 @@ def test_a_title_or_note_cannot_leave_its_marks(words, writer, page):
     page("open", title=words[:200], priority=1)
     day.board = {"notes": [{"id": "8", "text": words, "label": "fyi]\n[x", "state": "active"}], "more": False}
     news = day.message()
-    assert len(news.splitlines()) == 5 and news.startswith(R.NEWS) and news.endswith(R.END)
+    assert len(news.splitlines()) == 6 and news.startswith(R.NEWS) and news.endswith(R.END)
     assert news.count("[") == 2 and news.count("]") == 2 and "<!--" not in news and news.count("“") == news.count("”") == 2
 
 
@@ -382,7 +380,19 @@ def test_the_whole_picture_comes_once_a_day_and_nothing_when_nothing_changed(wri
     day.now = datetime(2026, 12, 8, 9, 59, tzinfo=timezone.utc)              # 03:59 in Chicago: still the same evening
     assert day.message() == ""
     day.now += timedelta(minutes=1)
-    assert day.message() == first and day.message() == ""
+    again = day.message()
+    assert again.replace("04:00 on 2026-12-08", "12:00 on 2026-12-07") == first
+    assert day.message() == ""
+
+
+def test_it_says_when_it_was_read_and_that_it_stays_the_source(writer, page):
+    """Staging, 7 December: one message later CoS took back an action it had rightly named, having lost sight of the source."""
+    page("open", title="Portuguese", priority=1)
+    day = Day(writer, notes())
+    first = day.message()
+    page("open", title="Invoice", priority=1)
+    for text in (first, day.message()):
+        assert "Read from the live records at 12:00 on 2026-12-07 Chicago time." in text and "do not take it back" in text
 
 
 def test_only_what_changed_is_told_and_told_once(writer, page):
@@ -403,7 +413,7 @@ def test_only_what_changed_is_told_and_told_once(writer, page):
                  f"- new {new} “Invoice” open, priority 1, with robert", "- new note 101 (remember) “Buy stamps”",
                  "- changed note 100 “Book the doctor”", "- note 99 “Call Ana”: done or taken down"):
         assert line in text.splitlines(), text
-    assert c not in text and len(text.splitlines()) == 9 and day.message() == ""
+    assert c not in text and len(text.splitlines()) == 10 and day.message() == ""
 
 
 def test_a_note_moving_in_or_out_of_the_newest_twelve_is_not_news(writer):
@@ -518,8 +528,9 @@ def test_what_the_owner_did_to_an_item_is_told_even_when_cos_then_changes_it(own
     day.message()
     told = day.it.turn() if during else None
     page("comment", item_id=item, text="They want Friday")
-    page("update", item_id=item, status="waiting")
+    page("update", item_id=item, status="waiting", title="Supplier, new terms", due="2026-12-11")
     fresh = page("open", title="From the owner", priority=1)["item_id"]
+    page("comment", item_id=fresh, text="Start here")
     op, args = own
     day.cos(op, item_id=item, **args)
     day.cos(op, item_id=fresh, **args)
@@ -528,8 +539,12 @@ def test_what_the_owner_did_to_an_item_is_told_even_when_cos_then_changes_it(own
     text = day.message()
     assert "comment from robert: “They want Friday”" in text and "Noted" not in text and "priority 2" not in text
     assert "From the owner" in text
+    assert "due none → 2026-12-11" in text and "was called “Supplier”" in text and text.count("They want Friday") == 1
+    assert "comment from robert: “Start here”" in text
     assert "closed by you" in text if op == "close" else "→ waiting" in text
     assert day.message() == ""
+    page("comment", item_id=item, text="One more thing")                      # a closed item still takes comments
+    assert "comment from robert: “One more thing”" in day.message() and day.message() == ""
 
 
 def test_the_owners_edit_of_a_note_is_told_even_when_cos_then_relabels_it(writer):
@@ -585,9 +600,9 @@ def test_a_uat_chat_does_not_use_up_the_morning_and_a_failed_turn_does_not_eithe
     def turn(chat):
         return dict(channel="html_text", binding={**OWNER, "history": {"conversation_id": chat, "turn_id": "t"}})
     for chat in ("cosc-uat", "cosc-unreadable"):
-        assert R.FIRST not in ask(cos, monkeypatch, **turn(chat))
+        assert not ask(cos, monkeypatch, **turn(chat))[1]
     monkeypatch.setattr(cos, "_backend", SimpleNamespace(call_backend=lambda *a: 1 / 0, backend_label="b", model_label="m"))
     with pytest.raises(ZeroDivisionError):
         cos._process_confer_turn("Good morning", **turn("cosc-one"))
-    assert R.FIRST in ask(cos, monkeypatch, **turn("cosc-one"))
-    assert R.FIRST not in ask(cos, monkeypatch, **turn("cosc-two"))
+    assert R.FIRST in ask(cos, monkeypatch, **turn("cosc-one"))[1]
+    assert not ask(cos, monkeypatch, **turn("cosc-two"))[1]
