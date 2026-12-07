@@ -104,10 +104,12 @@ First, all of these:
   that knows both markers, and none is ever put back to an older one. Nothing in the
   database stops a program that does not know them. The command looks inside each
   container and refuses an older one; it cannot see a program on another machine.
-  `scripts/staging/beta_dev_deploy.py` does not bring the two files it looks for
-  (`core/mc_delegation_dispatcher/store.py`, `core/minimoi_actions/binding_store.py`) to the
-  supervisor or the partnership worker. Solve that before the deploy: a worker with the new
-  `services/partnership_tasks` over the old store admits no card at all, also before the switch.
+  Build whole images from one commit: `docker/Dockerfile.portal` for the portal and the
+  supervisor, `docker/Dockerfile.cos-scheduler` for the scheduler, `minimoi-partnership-tasks`
+  and the worker. Change these five together. A worker with the new
+  `services/partnership_tasks` over an old store admits no card at all, also before the switch.
+  Do not use `scripts/staging/beta_dev_deploy.py`: it lays single files over older images and
+  brings the store to neither the supervisor nor the worker.
 - Both database files, the journal, the principal and the environment are the ones the live
   services use. The command asks the portal, `minimoi-partnership-worker` and
   `minimoi-partnership-tasks`, inside their containers; the connection itself stays there.
