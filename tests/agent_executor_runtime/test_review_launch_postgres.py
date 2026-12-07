@@ -70,6 +70,8 @@ class ReviewerEngine(Engine):
 
 
 class ReviewLaunchTests(linked.DirectoryExecutorTests):
+    host_id,operator_id='host-a','fixture-operator'
+
     def setUp(self):
         self.mp=pytest.MonkeyPatch();self.addCleanup(self.mp.undo)
         owner_seam(self.mp,{});self.binds=Binds()
@@ -81,8 +83,8 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         import tempfile
         self.work=Path(tempfile.mkdtemp(prefix='review-e2e-')).resolve()
         self.addCleanup(lambda:(unseal(self.work),shutil.rmtree(self.work)))
-        self.registry,repo,self.base_commit,_=make_repo(self.work);r.initialize(self.registry)
-        for seat in ('author','reviewer'):r.register_worker(self.registry,seat,identity_ref=seat+'-account')
+        self.source=make_repo(self.work);self.registry,repo,self.base_commit,_=self.source;r.initialize(self.registry)
+        self.register_workers()
         self.profile,_,_=reviewer_seat(self.work,self.registry,self.mp,REPO,operator_id='fixture-operator')
         p=self.profile
 
@@ -97,9 +99,26 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
                 patch.object(syn.Flow,'promoted_task',held_by_reviewer):
             super().setUp()                                         # self.tid: the review's own root task
         self.assertEqual(self.seat,'claude-code')
-        self.issue()
+        self.enroll_seat()
         self.publish_side(repo)
         self.executor_side()
+
+    def register_workers(self):
+        for seat in ('author','reviewer'):r.register_worker(self.registry,seat,identity_ref=seat+'-account')
+        self.ownership=self.work/'ownership'
+
+    def enroll_seat(self):self.issue()
+
+    def authority_values(self):
+        doc=json.loads(json.dumps(cards_fixture.TEST_VALUES));doc['launch_closure']='verified' # SYNTHETIC FIXTURE ONLY
+        doc['routes']['claude-code.subscription']=dict(unit='minutes',actors=['claude-code'],per_day=30,per_item=5,supervised_only=False)
+        return doc
+
+    def host_file(self,doc):
+        values=self.work/'authority.json';values.write_text(json.dumps(doc))
+        host=self.work/'host.yaml';host.write_text(json.dumps(host_doc(self.work,self.work/'repo',host_id='host-a',
+            principal='principal',roles=['worker'],capabilities=CAPS,effect_sink=None)))
+        return host
 
     def publish_side(self,repo):
         sha=bw.capture_base(self.registry,repo,self.base_commit,repository_id=REPO,deadline=deadline())
@@ -111,7 +130,7 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         f=self.flow;f.source('SE-syn-pub','Publish the change.');f.interpret('IN-syn-pub',['SE-syn-pub'],'A published change.')
         f.adopt('IN-syn-pub');f.request('RQ-syn-pub','SE-syn-pub','Publish.',iid='IN-syn-pub')
         f.promote('RQ-syn-pub','TK-syn-pub',lead='mc',holder='codex')
-        f.ok(syn.cmd('task.assign','task','TK-syn-pub',dict(role='verifier',seat='claude-code',reason='Independent review.'),
+        f.ok(syn.cmd('task.assign','task','TK-syn-pub',dict(role='verifier',seat=self.seat,reason='Independent review.'),
                      expected=f.rev('task','TK-syn-pub')),'tok-mc')
         moved=f.transition('TK-syn-pub','working',token='tok-codex',evidence=[syn.ref('records','started')]);self.assertEqual(moved['outcome'],'accepted',moved)
         task=self.svc.get('task','TK-syn-pub','tok-principal');self.control=f"{task['revision']}:{task['fence_generation']}"
@@ -120,7 +139,6 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
             artifact_sha256=hashlib.sha256(raw).hexdigest(),base_revision=self.base_commit,result_revision=result,
             target='github-test',target_version='absent',quality_ref=str(uuid4()),required_checks=('unit',))
         kept=Retained(self.work/'kept');kept.put(raw)
-        self.ownership=self.work/'ownership'
         self.config=dict(registry_root=str(self.registry),ownership_directory=str(self.ownership),base_snapshots=str(snapshots),
             profile_digest=self.profile.digest,author_worker_ref='author',repository_id=REPO,limits=asdict(bw.limits()),
             minutes=5,cost_cap_usd=1,step_deadline_s=600)
@@ -131,9 +149,7 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         self.session=SimpleNamespace(_review_launched=lambda **kw:self.recorded.append(kw) or 'recorded')
 
     def executor_side(self):
-        doc=json.loads(json.dumps(cards_fixture.TEST_VALUES));doc['launch_closure']='verified' # SYNTHETIC FIXTURE ONLY
-        doc['routes']['claude-code.subscription']=dict(unit='minutes',actors=['claude-code'],per_day=30,per_item=5,supervised_only=False)
-        authority=Authority.parse(doc)
+        doc=self.authority_values();authority=Authority.parse(doc)
         self.store=DispatcherStore.enrolled(self.connect,scope_adapter=self.executor.scope,principal='principal',environment='dev',
             authority=authority,grants=cards_fixture.GRANTS)
         self.scope=self.executor.scope;self.port.store=self.store;self.scope.activate(self.connect)
@@ -141,24 +157,25 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         self.addCleanup(self.drop_cutover)
         clock=Clock(str(uuid4()));store=Store(self.ownership);self.engine=ReviewerEngine(self.work/'engine.sqlite')
         ctx=multiprocessing.get_context('spawn');stop=ctx.Event()
-        watchdog=ctx.Process(target=monitor,args=(str(store.root),self.engine.path,self.profile,clock.boot_id,stop,'fixture-operator'));watchdog.start()
+        watchdog=ctx.Process(target=monitor,args=(str(store.root),self.engine.path,self.profile,clock.boot_id,stop,self.operator_id));watchdog.start()
         self.addCleanup(lambda:(stop.set(),watchdog.join(5),watchdog.kill()))
         end=time.monotonic()+10
         while store.heartbeat() is None and time.monotonic()<end:time.sleep(.02)
-        closure=RuntimeClosure(str(self.registry),self.profile,'host-a','fixture-operator')
-        self.launches=LaunchAuthority(store=self.store,admissions=self.executor,profile=self.profile,ownership=store,
-            closure=closure,clock=clock,host_id='host-a',output_limit_bytes=65536,clock_bound_s=.1)
-        operator=Operator(contracts=contracts,store=store,engine=self.engine,profiles=(self.profile,),
-            qualification=self.launches.qualified,clock=clock,operator_id='fixture-operator')
-        self.backend=contracts.Backend(operator,'fixture-operator',self.profile.digest,self.profile.profile_id)
-        values=self.work/'authority.json';values.write_text(json.dumps(doc))
-        host=self.work/'host.yaml';host.write_text(json.dumps(host_doc(self.work,self.work/'repo',host_id='host-a',
-            principal='principal',roles=['worker'],capabilities=CAPS,effect_sink=None)))
-        self.mp.setenv('HOME',str(self.work/'home'))
-        self.runtime=cli.runtime_for(host_module.load(host),authority,StoreDispatcherV2(self.store),digest='sha256:'+'0'*64,
-            subscription_research=True,container_backend=self.backend,container_authority=self.launches)
+        self.runtime=self.compose(doc,authority,store,clock)
         self.runtime.cfg.max_output_bytes=65536;self.runtime.cfg.tick_s=.05
         self.addCleanup(self.runtime.stop_contact);self.assertTrue(self.runtime.contact())
+
+    def compose(self,doc,authority,store,clock):
+        closure=RuntimeClosure(str(self.registry),self.profile,self.host_id,self.operator_id)
+        self.launches=LaunchAuthority(store=self.store,admissions=self.executor,profile=self.profile,ownership=store,
+            closure=closure,clock=clock,host_id=self.host_id,output_limit_bytes=65536,clock_bound_s=.1)
+        operator=Operator(contracts=contracts,store=store,engine=self.engine,profiles=(self.profile,),
+            qualification=self.launches.qualified,clock=clock,operator_id=self.operator_id)
+        self.backend=contracts.Backend(operator,self.operator_id,self.profile.digest,self.profile.profile_id)
+        host=self.host_file(doc)
+        self.mp.setenv('HOME',str(self.work/'home'))
+        return cli.runtime_for(host_module.load(host),authority,StoreDispatcherV2(self.store),digest='sha256:'+'0'*64,
+            subscription_research=True,container_backend=self.backend,container_authority=self.launches)
 
     def drop_cutover(self):
         # Privileged disposable fixture cleanup only, never a product rollback.

@@ -97,6 +97,13 @@ store, evidence and stream state. `reviewer` selects its fixed configuration fil
   operator's retained launch, which must agree. It never approves or starts a card.
 - Review cards use their own root task, held by the published task's verifier seat.
   That task needs an executor mapping and credential like any other enrolled task.
+- `validate` and `controller` for the reviewer refuse two installations that share a
+  host or operator identity, worker sign-in, ownership, evidence, stream, artifact or
+  workspace directory. The watchdog makes no such check, and every file pinned by the
+  reviewer's configuration is its own copy: a change to the first installation
+  cannot keep it from starting. They share the journal and the registry.
+- `reviewer_install` derives the seat from the first installation and enrolls one
+  review task at a time. Order, commands and prerequisites: `REVIEWER_SETUP.md`.
 
 ## Boundaries still requiring integration or staging proof
 

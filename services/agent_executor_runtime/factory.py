@@ -13,7 +13,7 @@ from services.agent_executor_operator.watchdog import LinuxClock
 from services.agent_executor_linux.adapter import LinuxEngine
 from services.agent_executor_linux.docker_api import DockerAPI
 from services.agent_executor_linux.physical import LinuxCgroups,PhysicalEvidence
-from services.agent_executor_linux.registry import FilesystemRegistry,ReadOnlyCheckoutMount
+from services.agent_executor_linux.registry import FilesystemRegistry,ReadOnlyCheckoutMount,worker_identity
 from services.agent_executor_streams.authority import Authority as StreamAuthority
 from services.agent_executor_streams.rpc import Client
 from services.agent_executor_streams.__main__ import configuration as stream_configuration
@@ -77,6 +77,63 @@ def compose_watchdog(config):
         qualification=WatchdogOnly().qualified,clock=p.clock,operator_id=config.document['operator_id'])
 
 
+def installed_directory(profile):
+    """Describes this implementation's one route; inserts and enrolls NOTHING."""
+    from core.minimoi_actions.agent_directory import AgentDirectory,InstalledRoute
+    return AgentDirectory((InstalledRoute(TRANSPORT,profile.profile_id,('task',),(OPERATION,),(('task',OPERATION),)),))
+
+
+def connector(config):
+    import psycopg2
+    # Read only in the trusted controller and installer; never passed to worker image/env.
+    dsn=private_bytes(config.document['database_dsn_file'],limit=16384).decode().strip();need(dsn and '\x00' not in dsn)
+    def connect():
+        return psycopg2.connect(dsn,connect_timeout=2,application_name='minimoi-enrolled-executor',
+            options='-c statement_timeout=1500 -c lock_timeout=500 -c idle_in_transaction_session_timeout=3000')
+    return connect
+
+
+def enrolled_admissions(config,profile):
+    """(admissions, connect) of one installed configuration, for its controller and its installer."""
+    from core.minimoi_actions.installation import EpochPin
+    from services.partnership_tasks.service import TaskService
+    from services.partnership_tasks.auth import Bindings
+    from services.agent_coordinator.executor_admission import ExecutorAdmissions,ExecutorMapping
+    from services.agent_coordinator.installed_admission import CurrentPolicy,StoredQualifications,Requirement
+    d=config.document;connect=connector(config)
+    service=TaskService(d['journal']['path'],d['environment'],Bindings(config.json('task_bindings')))
+    mappings=tuple(ExecutorMapping(**m) for m in config.json('executor_mappings'))
+    for mapping in mappings:
+        for path in (mapping.descriptor_path,mapping.credential_path):
+            fd=directory(str(Path(path).parent));os.close(fd)
+    return ExecutorAdmissions(service,pin=EpochPin(d['installation'],d['environment'],d['restore_epoch']),
+        principal=d['principal'],data_scope=d['data_scope'],hosts=config.json('host_inventory'),mappings=mappings,
+        policy=CurrentPolicy(config.path('policy'),config.path('policy_authority'),d['environment']),
+        qualified=StoredQualifications(tuple(Requirement(**r) for r in config.json('qualifications'))),
+        directory=installed_directory(profile)),connect
+
+
+def separate(first,reviewer):
+    """The reviewer is a second installation beside the first: same board and
+    registry, nothing else in common. Not a proof of two provider accounts."""
+    a,b=first.document,reviewer.document
+    need(all(a[k]==b[k] for k in ('installation','environment','restore_epoch','principal','data_scope','journal')),
+         'reviewer_other_installation')
+    p,q=(Profile(**c.json('profile')) for c in (first,reviewer))
+    need(p.profile_id!=contracts.REVIEW_PROFILE and q.profile_id==contracts.REVIEW_PROFILE,'reviewer_profile')
+    s,t=first.json('streams'),reviewer.json('streams');root=s['registry_directory']
+    need(root==t['registry_directory'],'reviewer_registry')
+    need(a['host_id']!=b['host_id'] and a['operator_id']!=b['operator_id'],'reviewer_shares_identity')
+    end=time.monotonic()+2
+    need(p.worker_auth_ref!=q.worker_auth_ref and worker_identity(root,p.worker_auth_ref,deadline=end)
+         !=worker_identity(root,q.worker_auth_ref,deadline=end),'reviewer_shares_sign_in')
+    def own(config,streams):
+        host=config.json('host')
+        return [Path(v).resolve() for v in (*(streams[k] for k in ('ownership_directory','evidence_directory','state_directory')),
+                                            host['artifact_root'],host['workspace_root'])]
+    need(not any(x==y or x in y.parents or y in x.parents for x in own(first,s) for y in own(reviewer,t)),'reviewer_shares_state')
+
+
 @dataclass(repr=False)
 class Controller:
     runtime:object
@@ -91,15 +148,8 @@ def compose_controller(config):
     from core.mc_delegation_runner import cli,host as host_module
     from core.mc_delegation_runner.dispatcher_adapter import StoreDispatcherV2
     from core.mc_delegation_dispatcher.store import DispatcherStore,Authority
-    from core.minimoi_actions.installation import EpochPin
-    from core.minimoi_actions.agent_directory import AgentDirectory,InstalledRoute
-    from services.partnership_tasks.service import TaskService
-    from services.partnership_tasks.auth import Bindings
-    from services.agent_coordinator.executor_admission import ExecutorAdmissions,ExecutorMapping
-    from services.agent_coordinator.installed_admission import CurrentPolicy,StoredQualifications,Requirement
-    import psycopg2
 
-    p=physical(config);d=config.document;pin=EpochPin(d['installation'],d['environment'],d['restore_epoch'])
+    p=physical(config);d=config.document
     host=host_module.load(Path(config.path('host')))
     need((host.host_id,host.runner_id,host.principal,host.environment)==
          (d['host_id'],d['host_id']+':runner',d['principal'],d['environment']))
@@ -114,25 +164,8 @@ def compose_controller(config):
          and str(host.authority.values)==config.path('authority'),'canonical_authority_configuration_required')
     for path in (host.artifact_root,host.workspace_root,host.bundle_root,*host.mirrors.values()):
         fd=directory(str(path));os.close(fd)
-    # Read only in this trusted controller; never passed to worker image/env.
-    dsn=private_bytes(d['database_dsn_file'],limit=16384).decode().strip();need(dsn and '\x00' not in dsn)
-    def connect():
-        return psycopg2.connect(dsn,connect_timeout=2,application_name='minimoi-enrolled-executor',
-            options='-c statement_timeout=1500 -c lock_timeout=500 -c idle_in_transaction_session_timeout=3000')
     authority=Authority.parse(config.json('authority'));need(authority.speaks_v2)
-    routes=(InstalledRoute(TRANSPORT,p.profile.profile_id,('task',),(OPERATION,),(('task',OPERATION),)),)
-    directory_authority=AgentDirectory(routes) # Describes this implementation; inserts/enrolls NOTHING.
-    service=TaskService(d['journal']['path'],d['environment'],Bindings(config.json('task_bindings')))
-    requirements=tuple(Requirement(**r) for r in config.json('qualifications'))
-    qualified=StoredQualifications(requirements)
-    mappings=tuple(ExecutorMapping(**m) for m in config.json('executor_mappings'))
-    for mapping in mappings:
-        for path in (mapping.descriptor_path,mapping.credential_path):
-            fd=directory(str(Path(path).parent));os.close(fd)
-    admissions=ExecutorAdmissions(service,pin=pin,principal=d['principal'],data_scope=d['data_scope'],
-        hosts=config.json('host_inventory'),mappings=mappings,
-        policy=CurrentPolicy(config.path('policy'),config.path('policy_authority'),d['environment']),
-        qualified=qualified,directory=directory_authority)
+    admissions,connect=enrolled_admissions(config,p.profile)
     store=DispatcherStore.enrolled(connect,scope_adapter=admissions.scope,principal=d['principal'],
         environment=d['environment'],authority=authority,grants=cli._grant_store(host))
     launch=LaunchAuthority(store=store,admissions=admissions,profile=p.profile,ownership=p.ownership,closure=p.closure,
