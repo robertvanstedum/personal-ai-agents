@@ -198,6 +198,7 @@
             "cos_board",
             "cos_send_to_mc",
             "cos_send_telegram",
+            "cos_vault",
             "cos_github_issues"
           ],
           "deny": [
@@ -254,6 +255,7 @@
             "cos_board",
             "cos_send_to_mc",
             "cos_send_telegram",
+            "cos_vault",
             "cos_github_issues"
           ],
           "fs": {
@@ -293,6 +295,7 @@
             "cos_board",
             "cos_github_issues",
             "cos_send_telegram",
+            "cos_vault",
             "cos_send_to_mc",
             "cos_tasks",
             "edit",

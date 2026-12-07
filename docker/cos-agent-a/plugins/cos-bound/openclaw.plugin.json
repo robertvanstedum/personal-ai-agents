@@ -38,7 +38,8 @@
       "cos_tasks",
       "cos_board",
       "cos_send_to_mc",
-      "cos_send_telegram"
+      "cos_send_telegram",
+      "cos_vault"
     ]
   }
 }

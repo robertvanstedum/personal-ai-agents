@@ -1,7 +1,7 @@
 # Spec 841: Chief of Staff looks in the current records first, the Vault last
 
 **Version:** 0.4 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
-**Status:** Draft for review. It approves no build, Dev update, merge or release.
+**Status:** Reviewed and decided; ready to build in the steps below. It approves no merge, Dev update or release.
 **Defect:** #841. Code facts are from `main` at `d51fab21`.
 
 Version 0.3 took in Grok's review and the second Claude review, and became simpler: nothing is fetched while the owner waits. Version 0.4 settles the details both asked for before building. The design is unchanged.
@@ -199,6 +199,8 @@ Revert the change; the pipeline deploys the revert. No data is moved or changed.
 - The wait inside the agent runtime before it calls the model.
 
 ## Decisions for the owner
+
+**Decided on 7 December 2026: the owner accepted all five recommendations.**
 
 | | Question | Recommendation |
 |---|---|---|
