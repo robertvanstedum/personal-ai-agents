@@ -1664,6 +1664,10 @@ def _start_proposed_research(found, proposal, scope="research"):
             return outcome, jid
         if outcome != "absent":
             return "refused", None
+        from .jobs import job_id_for
+        direct = mgr.store.get(conv["id"], job_id_for(proposal["owner_turn_id"]))
+        if direct is not None and (direct.get("agent"), direct.get("scope")) == (agent, scope):
+            return "refused", None              # the owner's own note already started this work: never a second one
         extra["start_admit"] = proposal.get("_start_admit")
         if not callable(extra["start_admit"]):
             return "refused", None

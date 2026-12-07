@@ -151,6 +151,18 @@ def test_a_build_gets_60_minutes_and_research_keeps_30(w):
     assert w.manager.store.get(w.cid, build_id)["stop_reason"] == "deadline"
 
 
+def test_an_approved_start_never_repeats_what_his_own_note_already_started(w):
+    note = w.note(NOTE)
+    approved = {**proposal(w, note), "kind": "delegate_research", "principal_id": w.principal, "environment": "dev",
+                "proposal_id": "p-1", "operation_id": "11111111-1111-4111-8111-111111111111", "_start_admit": lambda: None}
+    go = lambda agent: api._start_proposed_research(found(w, note), {**approved, "payload": {**approved["payload"], "agent": agent}})
+    direct, refusal = w.manager.start(w.conv, w.principal, note, note["request_id"], None, agent="claude-code", scope="research")
+    assert refusal is None and go("claude-code") == ("refused", None)
+    assert [j["id"] for j in w.manager.store.list(w.cid)] == [direct["id"]]
+    state, jid = go("codex")                                                    # another agent, approved by him: its own job
+    assert state == "started" and jid != direct["id"] and len(w.manager.store.list(w.cid)) == 2
+
+
 # ── a design that is no longer the one on the card starts nothing ─────────────────────
 
 def nothing_queued(w):
