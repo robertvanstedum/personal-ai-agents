@@ -937,6 +937,13 @@ class DispatcherStore:
         except ValueError as exc:
             raise AuthorityRefused(str(exc)) from None
 
+    def _vacated(self, cur, row) -> bool:
+        """After the permanent cutover only an enrolled store may report on an item that is still open. The switch waits
+        until no item is open, so every open item is the enrolled executor's; on an ended one a late report is still
+        answered as before."""
+        return (self._scope_adapter is None and row["state"] not in TERMINAL
+                and self._cutover(cur, self.principal, self.environment) is not None)
+
     @contextmanager
     def _tx(self):
         with self._session() as conn, self._txn(conn) as cur:
@@ -1217,6 +1224,8 @@ class DispatcherStore:
             row = cur.fetchone()
             if row is None:
                 return {"state": "refused", "event_id": event_id, "code": "unknown_request"}
+            if self._vacated(cur, row):
+                return {"state": "refused", "event_id": event_id, "code": "dispatcher_enrollment_required"}
             if self._v2 and row["route"] is not None:
                 return {"state": "refused", "event_id": event_id, "code": "protocol_mismatch"}
             if row["state"] == "interrupted" and (row["result_detail"] or {}).get("code") == "runner_lost":
@@ -2176,6 +2185,9 @@ class DispatcherStore:
         with self._session() as conn:
             self._account_outage(conn)
             with self._txn(conn) as cur:
+                row = self._item(cur, rid)
+                if row is not None and self._vacated(cur, row):
+                    return {"state": "refused", "event_id": eid, "code": "dispatcher_enrollment_required"}
                 return self._result_in(cur, rid, generation, runner_id, eid, when, status, artifacts, detail,
                                        output_text, route, used)
 
@@ -2899,6 +2911,8 @@ class DispatcherStore:
                 row = self._item(cur, rid)
                 if row is None or row["route"] is None:
                     return _stop("identity", "unknown_request" if row is None else "protocol_mismatch")
+                if self._vacated(cur, row):
+                    return _stop("authority", "dispatcher_enrollment_required")
                 answer = self._reconcile(cur, row, runner_id, generation, stage, told)
                 self._event(cur, "item.reconciled", item=rid, generation=generation,
                             host_id=self._host_id(cur, runner_id),
@@ -3273,6 +3287,8 @@ class DispatcherStore:
             row = self._item(cur, rid)
             if row is None or row["route"] is None:
                 return {"state": "refused", **answer, "code": "unknown_request" if row is None else "protocol_mismatch"}
+            if self._vacated(cur, row):
+                return {"state": "refused", **answer, "code": "dispatcher_enrollment_required"}
             # The caller may substitute a zero-spend request while naming an
             # existing paid operation. Never let generic finish/readback bypass
             # the paid broker's evidence boundary via the grant-change fallback.

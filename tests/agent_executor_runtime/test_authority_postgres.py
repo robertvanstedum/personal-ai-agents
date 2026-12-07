@@ -146,6 +146,29 @@ class RuntimeAuthorityTests(linked.DirectoryExecutorTests):
         self.authority.ownership.insert(old.launch_id,dict(intent=vars(old),terminal=None))
         with self.assertRaises(ValueError):self.authority.check(self.intent,renew=False)
 
+    def test_after_the_switch_a_runner_without_enrollment_cannot_report_on_open_work(self):
+        """It could name the executor's own runner id and generation: the old door takes those from the caller."""
+        rid,gen=self.intent.request_id,self.intent.generation
+        old=DispatcherStore(self.connect,principal='principal',environment='dev',authority=self.store.authority,grants=cards_fixture.GRANTS)
+        first=DispatcherStore(self.connect,principal='principal',environment='dev')          # version 1 only
+        def report(store,eid):
+            return store.result(rid,gen,event_id=eid,status='completed',artifacts=[],detail={},output_text='forged',protocol=2,
+                runner_id='host-a:runner',at=datetime.now(timezone.utc).isoformat(),route='claude-code.subscription',
+                usage={'amount':'1','unit':'minutes','children_stopped':True})
+        read=lambda:(self.sql('SELECT * FROM guild.mc_delegations WHERE request_id=%s',(rid,)),
+                     self.sql('SELECT count(*) AS n FROM guild.mc_delegation_events WHERE item_id=%s',(rid,)))
+        before=read();refused='dispatcher_enrollment_required'
+        self.assertEqual(report(old,str(uuid4()))['code'],refused)
+        self.assertEqual(first.result(rid,gen,event_id=str(uuid4()),status='completed',artifacts=[],detail={})['code'],refused)
+        self.assertEqual(old.reconcile('host-a:runner',rid,gen,{'child':'frozen','checkpoint':None},[])['code'],refused)
+        for step in ({'op':'prepare'},{'op':'finish','state':'unknown','evidence':None,
+                     'lease':{'receipt_generation':1,'token':'t'*43,'mode':'execute'}}):
+            self.assertEqual(old.effect('host-a:runner',rid,gen,{'key':'k','grant_id':str(uuid4()),
+                'request':{'operation':'fixture.write','operation_version':1,'arguments':{}},**step})['code'],refused)
+        self.assertEqual(read(),before)
+        eid=str(uuid4());self.assertEqual(report(self.store,eid)['state'],'accepted')     # the executor itself still can
+        self.assertEqual(report(old,str(uuid4()))['code'],'different_result_already_recorded')
+
 # Reuse actual fixture construction, not its unrelated inherited test cases.
 for name in dir(linked.DirectoryExecutorTests):
     if name.startswith('test_') and name not in RuntimeAuthorityTests.__dict__:
