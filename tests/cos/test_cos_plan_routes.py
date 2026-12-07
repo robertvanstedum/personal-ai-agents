@@ -604,6 +604,26 @@ def test_an_ordinary_grok_turn_keeps_its_failover_to_claude(failover, text, kind
     assert served_receipt(f.state["switched"], None)["attempts"] == f.state["attempts"]
 
 
+def _timeout(f):
+    raise openclaw_backend.requests.Timeout("slow")
+
+
+@pytest.mark.parametrize("second, run", [
+    (_timeout, None),
+    (lambda f: FakeResponse(status_code=400, text="model not allowed"), None),
+    (lambda f: _Sse(RUN_B, _error("rate_limit_error")), RUN_B),
+    (lambda f: _Sse(RUN_B, {"delta": {"content": "Part"}}, _error("api_error")), RUN_B),
+], ids=["timeout", "refused", "also at its limit", "part way"])
+def test_a_second_run_that_fails_is_on_the_record(failover, second, run):
+    f = failover(_Sse(RUN_A, _error("rate_limit_error")), second, _ok(), route=_grok_turn("where are we with the release"))
+    with pytest.raises(openclaw_backend.AgentRuntimeError):
+        f.turn()
+    assert len(f.posts) == 2
+    assert [(a["route_id"], a["run_id"], a["outcome"]) for a in f.state["attempts"]] == [
+        ("api-xai-strong", RUN_A, "unavailable"), ("api-anthropic-strong", run, "uncertain")]
+    assert served_receipt(f.state["route"], None)["attempts"] == f.state["attempts"]      # what a failed turn saves
+
+
 def test_a_deep_grok_turn_declares_no_failover_and_stops(failover):
     f = failover(_Sse(RUN_A, _error("rate_limit_error")), _ok(), route=_grok_turn("think hard about the plan"))
     with pytest.raises(openclaw_backend.AgentRuntimeError, match="No API route is declared"):
