@@ -258,7 +258,8 @@ def roundtrip(repo, evidence, source_dsn, restored_dsn, fresh_dsn, binaries, env
     (evidence/'installation-inputs.json').write_text(json.dumps(manifest,indent=2)+'\n')
     report = {'schema':'minimoi.synthetic-recovery.roundtrip.v1',
         'checks': {'same_install_history_and_operations': 'PASS','journal_replay_and_question': 'PASS',
-                   'matching_snapshot_barriers':'PASS','data_loss_window_observed':'PASS',
+                   'matching_snapshot_barriers':'NOT_RUN',  # no writer competes here; test_recovery.py tries that
+                   'data_loss_window_observed':'PASS',
                    'restored_epoch_quarantine':'PASS','enrolled_observation_only_verifier':'PASS','uncertain_original_effect_readback_only':'PASS',
                    'fresh_component_private_stores_empty':'PASS','python_registry_blocked_bootstrap':'PASS',
                    'restored_database_epoch_admission':'PASS','independent_source_containment':'BLOCKED','roles_keys_artifact_restore':'BLOCKED',
