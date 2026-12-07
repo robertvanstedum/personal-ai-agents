@@ -107,6 +107,7 @@ class InstalledExecutorTests(FromAnEmptyHost,installed.InstalledReviewerTests):
     def test_check_sees_the_board_and_changes_nothing(self):
         counts=lambda:self.sql("SELECT relname,n_tup_ins+n_tup_upd+n_tup_del AS n FROM pg_stat_xact_user_tables ORDER BY 1")
         self.assertEqual(self.host_.check()['database'],('blocked','missing migrations: dispatcher 006, dispatcher 007')) # this fixture has none
+        with patch.object(readiness,'TESTED',(1,)):self.assertRegex(self.host_.check()['database'][1],r'^PostgreSQL \d+ is not among the tested versions \(1\); ')
         for path in sorted((ROOT/'core/mc_delegation_dispatcher/sql').glob('00[67]*.sql')):
             with self.connect() as c,c.cursor() as cur:cur.execute(path.read_text())
         before=counts();found=self.host_.check();self.assertEqual(found['board'],('ok','switched to enrolled executors'),found)

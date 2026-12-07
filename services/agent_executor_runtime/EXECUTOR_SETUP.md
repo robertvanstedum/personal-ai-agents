@@ -15,7 +15,7 @@ step). The installer refuses with a fixed code and leaves what was there.
 | Python 3.11 or later | The machine's own is 3.9. A virtual environment in `/opt/minimoi/executor/venv` with `psycopg2-binary` 2.9 and `jsonschema` 4 | owner: installing the package |
 | Code | `core`, `services`, `domains`, `utils`, `contracts` and `docker` of one reviewed commit in `/opt/minimoi/executor`; the same folders without `docker` in `/opt/minimoi-host`, for the stream custodian | the release review |
 | Docker | API 1.44 among the offered versions, BuildKit, systemd cgroups v2 | |
-| Database | The migrations `check` lists, on a PostgreSQL version this runtime was tested on (`TESTED` in `readiness.py`, now 16) | tests on the version staging runs, then the owner |
+| Database | The migrations `check` lists, on a PostgreSQL version this runtime was tested on (`TESTED` in `readiness.py`, now 16 and 18) | owner: adding the tables |
 | Journal | The board's existing task journal. Every folder above it belongs to root and only root can change it | who else uses those folders |
 | Database role | The connection the executor uses. `check` names tables it may not read; it does not test the rights to write, and no list of those exists yet | a decision on the role and its rights |
 | Repository | A bare Git mirror holding the commit to read, on such a path too. Small: see below | |

@@ -27,7 +27,7 @@ DISK_MIB=3072
 # What the runtime imports and reads; the installer's images also come from `docker`.
 TREES=('core','services','domains','utils','contracts')
 # PostgreSQL major versions the migrations and this runtime's tests have actually run on.
-TESTED=(16,)
+TESTED=(16,18)
 # The migrations this runtime needs, by what each leaves behind: a table, a column, or a word in a constraint.
 MIGRATIONS=(
  ('dispatcher 001','mc_delegations'),('dispatcher 002','mc_delegations.card_id'),('dispatcher 003','mc_task_fences'),
