@@ -1274,7 +1274,10 @@ class HostRuntime:
         if what == "frozen":
             self.census_write("census.update", census_mod.update(aid, source=src, state="idle", reason="frozen"))
         elif what in ("thawed", "activity"):
-            self.census_write("census.update", census_mod.update(aid, source=src, state="running"))
+            with child.lock:                       # a freeze from the contact thread is whole before or after this
+                # A checkpoint asked for before the freeze is answered after it: its activity counts, the state stands.
+                self.census_write("census.update", census_mod.update(aid, source=src,
+                                                                     state=None if child.frozen else "running"))
         elif what == "ended":
             child.census_ended = True
             used = self._census_usage(child)
