@@ -175,6 +175,13 @@ def test_only_what_runs_jobs_is_called_a_runner():
     assert "none has ever reported" in words([], services)
 
 
+@pytest.mark.parametrize("odd", [True, 1, "actor:codex", None, [1, None], {"cost_enforced_actors": True},
+                                 {"cost_enforced_actors": "xxcodex"}, {"cost_enforced_actors": [["codex"]]}])
+def test_an_odd_runner_row_never_spoils_the_read(odd):
+    text = words([row(state="running")], [{**runner(rid="odd"), "capabilities": odd}, runner()])
+    assert "Runner odd" not in text and "Runner mac-1 (does the jobs of Claude Code and Codex): working on a job now" in text
+
+
 def test_a_room_connection_is_not_the_runner():
     from minimoi_portal.guild_ui import connection_alerts as CA
     assert "room" in CA.PREFACE and "They say nothing about delegated jobs" in CA.PREFACE

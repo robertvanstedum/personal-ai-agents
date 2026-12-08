@@ -48,10 +48,11 @@ def title_of(brief, actor) -> str:
 def _actors(capabilities) -> list:
     """Whose jobs a runner does: version 1 reports an object, version 2 a list with "actor:<name>"."""
     if isinstance(capabilities, dict):
-        found = capabilities.get("cost_enforced_actors") or []
+        found = capabilities.get("cost_enforced_actors")
     else:
-        found = [c[6:] for c in capabilities or [] if isinstance(c, str) and c.startswith("actor:")]
-    return [a for a in NAMES if a in found]
+        found = capabilities if isinstance(capabilities, list) else []
+        found = [c[6:] for c in found if isinstance(c, str) and c.startswith("actor:")]
+    return [a for a in NAMES if isinstance(found, list) and a in found]
 
 
 def from_rows(rows, runners, read_at) -> dict:
