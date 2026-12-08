@@ -8,7 +8,8 @@ are tallied, and the turn's record keeps them (``mc_turns.jsonl``, turn_log.py) 
 
 A step that ended without success says so (#599): ``ok`` is false, and a MiniMoi tool that refused or could not confirm
 adds ``"outcome": "refused"`` or ``"unknown"``. Its label then reads "Saved a working document (refused)", and the row's
-headline counts it ("Ran 3 steps, 1 refused"), so a refused call never reads as done.
+headline counts it ("Ran 3 steps, 1 refused"), so a refused call never reads as done. A lookup that broke also says why
+(``"code"``, only a key of REASONS): "Searched the Vault (timed out)", counted as failed. Nobody refused it (8 December replay).
 
 A turn without the block (every turn before this) renders exactly as before. A block of another version, or anything
 malformed, is no steps, never a guess. Labels are made from the tool name alone, so nothing a tool was given or returned
@@ -32,6 +33,7 @@ LABELS = {
     "web_search": "Searched the web", "web_fetch": "Read a web page", "browser": "Used the browser",
     "memory_search": "Searched memory", "memory_get": "Read from memory", "image": "Looked at an image",
     "message": "Sent a message", "cron": "Checked the schedule",
+    "minimoi_vault_search": "Searched the Vault",
     "minimoi_github_issues": "Looked up GitHub issues", "minimoi_github_get": "Read GitHub", "minimoi_web_fetch": "Read a web page",
     "minimoi_issue_comment": "Proposed an issue comment", "minimoi_issue_create": "Proposed a new issue",
     "minimoi_issue_update": "Proposed an issue change",
@@ -86,6 +88,15 @@ HEADLINES = {
 
 # How a step that ended without success is said (#599), after its label and in the headline's count.
 OUTCOME_WORDS = {"refused": "refused", "unknown": "not confirmed", "failed": "failed"}
+# Why a Vault or GitHub lookup failed, in fixed words (relay_v2.mjs LOOKUP_CODES sends only these).
+REASONS = {
+    "vault_timeout": "timed out", "vault_connection_failed": "the Vault could not be reached",
+    "vault_unavailable": "the Vault did not answer", "vault_rate_limited": "too many searches this minute",
+    "vault_index_unavailable": "the Vault's index is not ready", "vault_unauthorized": "no access to the Vault",
+    "unreachable": "GitHub could not be reached", "rate_limited": "GitHub's limit is reached", "not_found": "not found on GitHub",
+    "not_permitted": "no access on GitHub", "unauthenticated": "GitHub did not accept the sign-in",
+    "unreadable": "GitHub's answer could not be read",
+}
 
 
 def outcome_of(item: dict) -> str | None:
@@ -95,7 +106,17 @@ def outcome_of(item: dict) -> str | None:
     return item.get("outcome") if item.get("outcome") in ("refused", "unknown") else "failed"
 
 
-def label_for(name: str, outcome: str | None = None) -> str:
+def reason_of(item) -> str | None:
+    """Why a lookup failed, or None: not a failed lookup, or a reason that is not one of the fixed ones."""
+    code = item.get("code") if outcome_of(item) == "refused" else None
+    return REASONS.get(code) if isinstance(code, str) else None
+
+
+def _counted(item) -> str | None:
+    return "failed" if reason_of(item) else outcome_of(item)
+
+
+def label_for(name: str, outcome: str | None = None, reason: str | None = None) -> str:
     """A plain label from the tool's name alone, and how it ended when it did not succeed."""
     name = str(name or "")
     if not STEP_NAME.fullmatch(name):
@@ -105,7 +126,7 @@ def label_for(name: str, outcome: str | None = None) -> str:
     else:
         words = re.sub(r"[_.:-]+", " ", re.sub(r"^minimoi_", "", name)).strip()
         label = f"Used {words}"[:LABEL_MAX] if words else "Used a tool"
-    return f"{label} ({OUTCOME_WORDS[outcome]})" if outcome in OUTCOME_WORDS else label
+    return f"{label} ({reason or OUTCOME_WORDS[outcome]})" if outcome in OUTCOME_WORDS else label
 
 
 def headline(tools: list[str], more: int = 0, outcomes=()) -> str:
@@ -142,15 +163,16 @@ class StepTally:
                     self.more += 1
                 return None
             known = self._steps[n] = {"tool": step.name, "label": label_for(step.name), "ok": None, "ms": None,
-                                      "outcome": None}
+                                      "outcome": None, "code": None}
         elif known["tool"] != step.name:
             return None                              # the same place, another tool: not this run's step
         if step.phase == "end":
             known["ok"], known["ms"] = step.ok, step.ms
             known["outcome"] = step.outcome if step.ok is False else None
-            known["label"] = label_for(step.name, outcome_of(known))
+            known["code"] = step.code if step.code in REASONS else None
+            known["label"] = label_for(step.name, outcome_of(known), reason_of(known))
         tools = [s["tool"] for s in self._steps.values()]
-        outcomes = [outcome_of(s) for s in self._steps.values()]
+        outcomes = [_counted(s) for s in self._steps.values()]
         return {"t": "step", "n": n, "label": known["label"], "phase": step.phase,
                 "count": len(tools) + self.more, "headline": headline(tools, self.more, outcomes)}
 
@@ -176,9 +198,10 @@ def view(block) -> dict | None:
         return None
     more = block.get("more") if isinstance(block.get("more"), int) and not isinstance(block.get("more"), bool) else 0
     more = max(0, more)
-    tools, outcomes = [i["tool"] for i in items], [outcome_of(i) for i in items]
-    return {"headline": headline(tools, more, outcomes), "labels": [label_for(t, o) for t, o in zip(tools, outcomes)],
+    tools = [i["tool"] for i in items]
+    return {"headline": headline(tools, more, [_counted(i) for i in items]),
+            "labels": [label_for(i["tool"], outcome_of(i), reason_of(i)) for i in items],
             "count": len(tools) + more}
 
 
-__all__ = ["StepTally", "label_for", "headline", "outcome_of", "view", "VERSION"]
+__all__ = ["StepTally", "label_for", "headline", "outcome_of", "reason_of", "view", "VERSION"]
