@@ -13,9 +13,11 @@ import hmac
 import json
 import logging
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 from flask import Blueprint, jsonify, request
+from core.recent_talk import MeetingTalk
 from domains.cos.files import FileRefused
 
 _log = logging.getLogger('cos.guildhall')
@@ -166,7 +168,7 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
         context=(facts['context'] if facts is not None
                  else {k:value.get(k) for k in ('room','brief','transcript','coverage')})
         prompt=json.dumps(context,ensure_ascii=False)
-        binding=None
+        binding,asked_at=None,datetime.now(timezone.utc)
         try:
             ra=(facts or {}).get('room_approval')
             if ra is not None and approve_room is not None and facts is not None and facts.get('owner_private'):
@@ -211,6 +213,13 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             card=room_proposal(value['room']) if room_proposal is not None and facts is not None and binding is not None and not held else None
             if card is not None:answer['room_proposal']=card
             with db() as c:c.execute('UPDATE turns SET state=?,result=? WHERE id=?',('done',json.dumps(answer),value['id']))
+            if binding is not None and facts is not None and not held:
+                # His next chat with CoS knows what was said here (core/recent_talk). Only from a room still his own.
+                try:
+                    MeetingTalk(root).keep(value['room'],(context.get('brief') or {}).get('title'),context.get('transcript'),
+                                           words=facts['trigger_text'],asked_at=asked_at,speaker='cos',reply=answer['text'])
+                except Exception as exc:
+                    _log.warning('guildhall cos turn %s not kept for his chats: %s',value['id'],type(exc).__name__)
             return jsonify(answer)
         except Exception as exc:
             # Never expose provider errors or retry a possibly action-bearing turn. The log names only the exception

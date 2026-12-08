@@ -2788,7 +2788,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         staged_copy = getattr(files, "staged", None)
         # Each conversation is its own session in the backend (the adapter maps
         # the id: OpenClaw hashes it into its `user` field). Only this note is
-        # sent: other conversations never reach the model's context.
+        # sent, with a short quoted record of what was said elsewhere since (said_elsewhere.py); never from a Private chat.
         sent_text = _owner_words(note["text"])      # the owner's own words, as he wrote them (#406); a file-only note has none (#335)
         if note["text"] == ATTACHMENT_ONLY and files is None:
             DISPATCHED.forget(request_id)
@@ -3228,18 +3228,28 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # Recent voice evidence is continuity for ordinary follow-up questions too.
     # It remains bounded DATA, never complete native history or write authority.
     from . import mc_voice_transcripts
+    here = None                                         # this chat as it stands: his, open and on the record
     if conv:
         try:
             fresh = _conversations().get(conv['id'], principal)
             if (fresh.get('principal') == principal and not fresh.get('archived')
                     and fresh.get('record_mode', 'on_record') == 'on_record'
                     and fresh.get('notes_floor') == conv.get('notes_floor')):
+                here = fresh
                 block = mc_voice_transcripts.block(owner_text, _conv_floor(fresh), scrub=scrub, include_recent=True,
                                                    since_last_reply=trim)
                 if block:
                     extra.append(block)
         except Exception:
             extra.append('[Retained voice notes unavailable; no complete conversation history verified.]')
+    if here is not None:
+        try:
+            from . import said_elsewhere
+            elsewhere = said_elsewhere.block(cfg()["services"], here, principal, _conv_floor(here), environ=feature_environ())
+            if elsewhere:
+                extra.append(scrub(elsewhere))
+        except Exception:
+            _mc_log().warning("what was said elsewhere was not added to a message")
     try:
         block = mc_context.board_block(owner_text, _floor(), scrub=scrub)
         if block:

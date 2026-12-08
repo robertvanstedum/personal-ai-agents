@@ -140,3 +140,81 @@ def test_many_newer_private_chats_do_not_hide_the_owners_chat_and_old_chats_are_
     text = meeting(cos, monkeypatch)
     assert "Find the kiln notes" in text and "private words" not in text and "old words" not in text
     assert not {p.stem for p in (chats.history.root / "turns").iterdir() if p.stat().st_mtime < 10} & set(opened)
+
+
+# ---- slice 10: what was said elsewhere comes with his next message -------------------------------------------------------
+
+def message(cos, chats, monkeypatch, cid, n, text="What happened today?", **binding):
+    """One ordinary message in this chat, as /chat binds it, left unanswered in the history. Returns what went with it."""
+    tid = "t-" + format(n, "032x")
+    chats.history.begin({"schema": "minimoi.cos.send/1", "conversation_id": cid, "turn_id": tid, "text": text, "channel": "web"})
+    bound = {"origin": "owner", "principal": "robert", "history": {"conversation_id": cid, "turn_id": tid}, **binding}
+    words, context = ask(cos, monkeypatch, channel="html_text", binding=bound)
+    assert words == "What was the exact problem?" and "kiln" not in context["system_prompt"]
+    return context.get("catch_up", ""), tid
+
+
+def kept_meeting(tmp_path, monkeypatch, **kw):
+    monkeypatch.setenv("COS_GUILDHALL_DIR", str(tmp_path))
+    now = datetime.now(timezone.utc)
+    T.MeetingTalk(tmp_path).keep("r1", "Vault issue", [], words="Restate it, CoS", asked_at=now, speaker="cos",
+                                 reply="It timed out at 14:45.", now=now)
+
+
+def test_a_new_chat_knows_the_other_chat_and_the_meeting_once(cos, chats, monkeypatch, tmp_path):
+    kept_meeting(tmp_path, monkeypatch)
+    chats.chat("Vault", "Find the kiln notes", "The search timed out.")
+    chats.chat("Secret", "private words", "private reply", private=True)
+    chats.chat("Test", "uat words", "uat reply", uat=True)
+    here = chats.history.create("New")["conversation_id"]
+    brought, _ = message(cos, chats, monkeypatch, here, 1)
+    assert brought.startswith(T.ELSEWHERE) and {r["text"] for r in said(brought)} == {
+        "Find the kiln notes", "The search timed out.", "Restate it, CoS", "It timed out at 14:45."}
+    again, tid = message(cos, chats, monkeypatch, here, 2)
+    assert "kiln" in again                                   # the first message was never answered: it comes again
+    chats.history.answer(here, tid, "Two failures.")
+    assert T.ELSEWHERE not in message(cos, chats, monkeypatch, here, 3)[0]
+    chats.chat("Later", "One more thing", "Noted.")
+    assert {r["text"] for r in said(message(cos, chats, monkeypatch, here, 4)[0])} == {"One more thing", "Noted."}
+
+
+@pytest.mark.parametrize("kind", ["private", "uat"])
+def test_nothing_comes_into_a_private_or_test_chat(cos, chats, monkeypatch, tmp_path, kind):
+    """Grok's review: the hook this uses also runs for Private chats."""
+    kept_meeting(tmp_path, monkeypatch)
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    here = chats.history.create("Here", **{kind: True})["conversation_id"]
+    brought = message(cos, chats, monkeypatch, here, 1)[0]
+    assert T.ELSEWHERE not in brought and "kiln" not in brought and "14:45" not in brought and said(brought) == []
+
+
+def test_nothing_comes_when_this_chat_cannot_be_read_or_the_turn_stands_in_no_chat(cos, chats, monkeypatch, tmp_path):
+    kept_meeting(tmp_path, monkeypatch)
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    here = chats.history.create("Here")["conversation_id"]
+    for binding in ({"history": None}, {"history": {"conversation_id": here, "turn_id": "t-" + "f" * 32}}, {"origin": "service:telegram"}):
+        bound = {"origin": "owner", "principal": "robert", **binding}
+        assert "kiln" not in str(ask(cos, monkeypatch, channel="html_text", binding=bound)[1])
+    monkeypatch.setattr(chats.history, "conversation", lambda cid: 1 / 0)
+    assert cos._said_elsewhere({"history": {"conversation_id": here, "turn_id": "t-" + "1" * 32}}) == ""
+
+
+def test_a_damaged_meeting_file_is_said_and_the_message_goes_on(cos, chats, monkeypatch, tmp_path):
+    """Grok's review: an error here would have failed the whole message."""
+    monkeypatch.setenv("COS_GUILDHALL_DIR", str(tmp_path))
+    (tmp_path / "recent_meetings.json").write_text('{"r": {"title": "x"}}')
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    brought, _ = message(cos, chats, monkeypatch, chats.history.create("New")["conversation_id"], 1)
+    assert T.MEETINGS_UNREAD in brought and "Find the kiln notes" in brought
+
+
+def test_a_long_row_of_failed_messages_does_not_bring_the_same_block_again(cos, chats, monkeypatch):
+    """Grok's review of the build: only the last 20 messages were looked at for the last answer."""
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    here = chats.history.create("Here")["conversation_id"]
+    _, tid = message(cos, chats, monkeypatch, here, 1)
+    chats.history.answer(here, tid, "Two failures.")
+    for n in range(2, 130):
+        chats.history.begin({"schema": "minimoi.cos.send/1", "conversation_id": here, "turn_id": "t-" + format(n, "032x"),
+                             "text": "again", "channel": "web"})
+    assert "kiln" not in message(cos, chats, monkeypatch, here, 200)[0]
