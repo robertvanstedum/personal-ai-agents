@@ -188,8 +188,14 @@ def test_meetings_answered_at_the_same_moment_are_all_kept(tmp_path, monkeypatch
     assert {r[1] for r in T.MeetingTalk(tmp_path).rows()} == {"M0", "M1", "M2"}
 
 
-def test_a_file_with_a_broken_entry_is_repaired_by_the_next_answer(tmp_path):
-    (tmp_path / "recent_meetings.json").write_text('{"r": {"title": "x"}}')
+@pytest.mark.parametrize("entry", ['{"title": "x"}', '{"title": "x", "at": "soon", "rows": []}', '[]', '{"title": "x", "at": "2026-12-08T21:00:00+00:00", "rows": [1]}'])
+def test_a_file_with_a_broken_entry_is_unread_until_the_next_answer_repairs_it(tmp_path, entry):
+    """Grok's last look: the good meeting beside it was read, and then dropped without a word."""
+    keep(tmp_path, room="good", title="Good")
+    whole = (tmp_path / "recent_meetings.json").read_text().rstrip()
+    (tmp_path / "recent_meetings.json").write_text(whole[:-1] + ', "r": ' + entry + "}")
+    with pytest.raises(ValueError):
+        T.MeetingTalk(tmp_path).rows()
     keep(tmp_path)
     assert {r[1] for r in T.MeetingTalk(tmp_path).rows()} == {"Vault issue"}
 

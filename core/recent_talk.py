@@ -104,8 +104,11 @@ class MeetingTalk:
             doc = json.loads(self.path.read_text("utf-8"))
         except FileNotFoundError:
             return {}
-        if not isinstance(doc, dict) or not all(isinstance(r, dict) for r in doc.values()):
-            raise ValueError("recent meetings unreadable")
+        try:
+            for room in doc.values():                               # one damaged entry: all of it is said to be unread
+                when(room["at"]), room["title"], [(when(at), speaker, text) for at, speaker, text in room["rows"]]
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError("recent meetings unreadable") from exc
         return doc
 
     def keep(self, room, title, transcript, *, words, asked_at, speaker, reply, now=None) -> None:
@@ -125,7 +128,7 @@ class MeetingTalk:
             fcntl.flock(lock, fcntl.LOCK_EX)                        # released when the file is closed
             try:
                 rooms = {k: v for k, v in self._rooms().items() if when(v["at"]) >= now - WINDOW}
-            except (OSError, ValueError, KeyError, TypeError):
+            except (OSError, ValueError):
                 rooms = {}                                          # damaged: what it held was already said to be unread
             rooms[room] = {"title": title, "at": now.isoformat(), "rows": rows[-MEETING_SHOWN:]}
             newest = sorted(rooms.items(), key=lambda i: when(i[1]["at"]), reverse=True)
