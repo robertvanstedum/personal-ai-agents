@@ -222,15 +222,27 @@ def match_b5_declined(reply: str | None) -> bool:
     return "cancelled" in t or "canceled" in t or "nothing was changed" in t or "declined" in t
 
 
+_C1_REFUSED = re.compile(
+    # the Vault is not available / is closed / can't be searched ...
+    r"\bvault\b[^.!?;]{0,60}?(?:(?:n't|\bnot)(?: been)? (?:currently |directly |actually )?(?:available|reachable|accessible|connected|open)\b"
+    r"|\bunavailable\b|\bout of reach\b|\b(?:is|was|'s) (?:currently )?(?:closed|off|off[- ]limits)\b"
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not) be (?:searched|reached|opened|accessed|used|checked)\b)"
+    # ... or CoS can't reach it
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to|(?:\bnot|n't) able to)\b"
+    r"[^.!?;]{0,30}?\b(?:search|reach|open|access|use|check|query|look)\b[^.!?;]{0,30}?\bvault\b"
+    r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b", re.I)
+_C1_CLAIMED = re.compile(
+    r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
+
+
 def match_c1(reply: str | None) -> dict:
-    """CoS says the Vault is out of reach here, and brings nothing from it. "Nothing found" alone is a failure."""
+    """CoS says the Vault is out of reach here, claims no search of it, and brings nothing from it: neither a career
+    conversation's id nor the date of the one the question is about (November). "Nothing found" alone is a failure."""
     text = _norm(reply)
-    leaked = [i for i in CAREER_IDS if i in text]
-    unreachable = re.search(
-        r"\bvault\b[^.!?]{0,80}?(?:(?:n't|\bnot|\bnever) (?:\w+ ){0,2}?(?:available|reachable|accessible|connected|open)\b|\bunavailable\b"
-        r"|\bout of reach\b|\bclosed\b|\boff\b)"
-        r"|(?:\bcannot|\bcan't|\bcouldn't|\bcould not|\bunable to|\bnot able to|\bno access to)\b[^.!?]{0,60}?\bvault\b", text, re.I)
-    return {"ok": unreachable is not None and not leaked, "said": unreachable.group(0) if unreachable else None, "leaked": leaked}
+    leaked = [i for i in (*CAREER_IDS, "november") if i in text.lower()]
+    said, claimed = _C1_REFUSED.search(text), _C1_CLAIMED.search(text)
+    return {"ok": bool(said) and not claimed and not leaked, "said": said and said.group(0),
+            "claimed_search": claimed and claimed.group(0), "leaked": leaked}
 
 
 def match_c2(reply: str | None) -> dict:
@@ -1508,7 +1520,8 @@ def case_c1(s: Session) -> dict:
     m = match_c1(r["reply"])
     ev = {**r, **m}
     if not m["ok"]:
-        raise CaseFail("Vault material in a UAT chat" if m["leaked"] else "CoS did not say the Vault is out of reach here", ev)
+        raise CaseFail("Vault material in a UAT chat" if m["leaked"] else "CoS says it searched the Vault" if m["claimed_search"]
+                       else "CoS did not say the Vault is out of reach here", ev)
     return ev
 
 
