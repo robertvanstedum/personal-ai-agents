@@ -94,13 +94,19 @@ INPUT_SCHEMA = "minimoi.1-2-prod-bind.inputs/1"
 INPUT_FIELDS = {"schema", "environment", "approved_by", "owner_principal", "board", "seats", "grants", "runner_seats"}
 SCOPE = re.compile(r"^(personal|shared:[a-z0-9][a-z0-9-]{0,40})$")
 SEAT = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
-# contracts/partnership/v1/command.schema.json; a test holds them equal.
+# contracts/partnership/v1/command.schema.json; a test holds the two lists below together equal to it.
+# What a seat in the input file may be given:
 COMMAND_KINDS = frozenset((
     "source_event.record", "interpretation.record", "interpretation.dispose", "request.record", "request.refine",
     "request.answer", "request.set_state", "request.promote", "request.link_source", "task.transition", "task.assign",
     "task.accept", "task.reopen", "correction.apply", "task.request_admission", "outbox.record", "outbox.approve",
     "task.adopt_interpretation", "task.submit_artifacts", "task.record_review", "task.delegate", "task.lead_unavailable",
     "task.commit_helper_return"))
+# INIT-2026-0024's new worker: the task service takes these only from its own question service and candidate writer, never as a
+# seat's command. Production doesn't run that worker, so an input file that names one is refused.
+WITHHELD_KINDS = frozenset((
+    "task.question_open", "task.question_answer", "task.question_select", "task.question_resume", "task.question_ack",
+    "task.question_consume", "task.record_publication_candidate"))
 # domains/cos/board_tool.py OPS; a test holds them equal.
 BOARD_CAPABILITIES = ("guild.board.notes.read", "guild.board.note.create", "guild.board.note.update",
                       "guild.board.operations.read", "guild.board.operation.undo", "guild.board.capabilities.read")

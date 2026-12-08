@@ -196,7 +196,17 @@ def test_what_the_tool_holds_and_the_contracts_stay_equal():
     from domains.cos.board_tool import OPS
     assert set(bind.BOARD_CAPABILITIES) == {"guild.board." + spec[2] for spec in OPS.values()}
     command = json.loads((REPO / "contracts/partnership/v1/command.schema.json").read_text())
-    assert set(command["$defs"]["kind"]["enum"]) == bind.COMMAND_KINDS
+    # A new command needs a decision: may a production seat be given it, or not?
+    assert not bind.COMMAND_KINDS & bind.WITHHELD_KINDS
+    assert set(command["$defs"]["kind"]["enum"]) == bind.COMMAND_KINDS | bind.WITHHELD_KINDS
+
+
+def test_withheld_commands_are_the_ones_the_task_service_takes_from_no_seat(tmp_path):
+    from tests.partnership.synth import service
+    svc = service(tmp_path / "tasks")
+    kinds = bind.COMMAND_KINDS | bind.WITHHELD_KINDS
+    codes = {k: svc.submit({"command_id": "c-1", "kind": k}, "no-such-token")["code"] for k in kinds}
+    assert {k for k, code in codes.items() if code.startswith("trusted_")} == bind.WITHHELD_KINDS
 
 
 def test_pairs_stay_equal_and_hashes_go_where_the_bindings_read_them(host):
