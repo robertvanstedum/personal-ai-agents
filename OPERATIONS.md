@@ -336,14 +336,15 @@ cost report and by CoS's daily checkpoint.
 #### Chief of Staff
 
 - **Restart:** use `cos_prod.sh`, which recreates only the runtime at its
-  running tag and waits for health. Turns fail for about a minute. Run one
-  warm-up turn afterwards.
+  running tag and waits for health. Turns fail for about a minute. The platform
+  then warms CoS up by itself.
 - **Key:** `cos_prod.sh key <dollars>` sets the capped key. Running it
   again issues a new key and deletes the old one. `key off` is the exception
   to the capped-key rule: it puts the runtime back on the gateway's master key,
   which has no spend cap, and the retired key stays valid in the gateway. It is
   for getting CoS working again; set a new capped key afterwards.
-- **Vault:** `cos_prod.sh vault on|off`.
+- **Vault:** CoS searches it only when a question needs it. `cos_prod.sh status`
+  shows whether it is connected; the CoS runbook says how to turn it off.
 - **After a career-source update,** restart only the CoS backend.
 
 #### Master Craftsman

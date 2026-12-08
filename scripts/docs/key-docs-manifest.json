@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T03:36:09.289626+00:00",
+  "generated_at": "2026-12-08T03:22:15.260257+00:00",
   "publisher": "python3 scripts/docs/publish_key_docs.py",
   "documents": [
     {
@@ -28,12 +28,12 @@
     {
       "source": "OPERATIONS.md",
       "pdf": "OPERATIONS.pdf",
-      "source_sha256": "7e1f9a7479b885fa2fad2635498d910e33a38ae1af1d12aedeeb6ddf95cef450",
+      "source_sha256": "cd4a0e8ee622e64eba46d09a6d03f38c1427ed96bbe4baef72e50928a13448c3",
       "renderer_sha256": "d6b762ea5ed9e605152865845dca8ec2d3f7812d930f4a899774724578d88323",
-      "pdf_sha256": "4af949ed62d87ddc646c3594b2479969069665b513f5a1f676edad13b883388e",
+      "pdf_sha256": "1ed80b55381b2fe4b64d30961b628b286f38200bd6d19904ddd1a1ae299c653a",
       "mermaid_diagrams": 0,
       "pages": 18,
-      "extractable_text_characters": 36482,
+      "extractable_text_characters": 36603,
       "title": "mini-moi Operations"
     },
     {
