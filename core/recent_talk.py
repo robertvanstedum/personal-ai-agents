@@ -71,6 +71,7 @@ def _newest(rows, count, size):
 def quoted(rows, *, meetings=(), since=None, unread=False, meetings_unread=False, preface=PREFACE, now=None) -> str:
     """``rows``: (time, speaker, text) from chats, ``meetings``: (time, title, speaker, text, and when this host heard of it), both
     in any order. A meeting's message counts from when the host heard of it: a chat answered before that did not have it yet.
+    News that lands while a message is being prepared may come twice; better than never.
     "" when nothing was said since then; never "" when something was ``unread``."""
     earliest, window = start(since, now=now), start(now=now)
 

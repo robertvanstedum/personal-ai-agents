@@ -3,6 +3,7 @@
 MC's last reply in the meeting came from the tool-free discussion path, which passes no host, so his next chat did not know it.
 The real worker, the real Records and both real host endpoints; only the models are stand-ins."""
 import hashlib
+import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -101,14 +102,17 @@ def test_only_the_newest_ten_and_only_from_a_room_still_his_own(met):
     assert len(m.host.told) == 9 and "one more" not in str(m.rows())
 
 
-def test_a_post_of_the_platform_in_his_name_is_not_his_words(met):
+@pytest.mark.parametrize("mode,speaker,text", [
+    ("platform_acknowledgement", "Platform", "Everyone, good morning"),
+    ("relay", "Robert", "(shared from elsewhere, not necessarily the speaker's own words) Everyone, good morning")])
+def test_a_post_in_his_name_that_is_not_his_words_says_so(met, mode, speaker, text):
     m = met
     m.e.say("Everyone, good morning")
     assert m.w.run_once()
     with m.e.store.connect() as db:
-        db.execute("UPDATE events SET origin=? WHERE body='Everyone, good morning'", ('{"mode":"platform_acknowledgement"}',))
+        db.execute("UPDATE events SET origin=? WHERE body='Everyone, good morning'", (json.dumps({"mode": mode}),))
     idle(m)
-    assert m.rows()[0] == ("Worker test", "Platform", "Everyone, good morning")
+    assert m.rows()[0] == ("Worker test", speaker, text)
 
 
 def test_a_busy_host_is_told_later_and_never_holds_up_a_reply(met):

@@ -76,6 +76,17 @@ def note_unavailable(last_at, error, now, stream=1):
     return now
 
 
+def told_row(event):
+    """One message for the owner's chats. A platform post in his name is the platform's (as in Records' snapshot), and what he shared
+    from elsewhere may be someone else's words."""
+    who, text, mode = event["actor"], event["body"], (event.get("origin") or {}).get("mode")
+    if who == "robert" and mode == "platform_acknowledgement":
+        who = "platform"
+    elif mode == "relay":
+        text = "(shared from elsewhere, not necessarily the speaker's own words) " + text
+    return {"created": event["created"], "speaker_id": who, "text": f"(shared a file: {text})" if event["kind"] == "document" else text}
+
+
 def journal_key(turn_id):
     return "rooms:" + turn_id
 
@@ -367,10 +378,7 @@ class Worker:
             seen = [r["seq"] for r in turn.get("transcript") or []][-TELL_ROWS:]
             status, data = self.mc.call("GET", f"/rooms/{room}?after={seen[0] - 1 if len(seen) == TELL_ROWS else 0}")
             if status == 200:
-                # A post in his name that carries an origin is the platform's, not his words.
-                rows = [{"created": e["created"], "speaker_id": "platform" if e["actor"] == "robert" and e.get("origin") else e["actor"],
-                         "text": f"(shared a file: {e['body']})" if e["kind"] == "document" else e["body"]}
-                        for e in data["events"] if e["kind"] in TELL_KINDS][-TELL_ROWS:]
+                rows = [told_row(e) for e in data["events"] if e["kind"] in TELL_KINDS][-TELL_ROWS:]
                 status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
                                           "members": [{"id": m["id"]} for m in data["members"]], "rows": rows})
         except Unavailable:
