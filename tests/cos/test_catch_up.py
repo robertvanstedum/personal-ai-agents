@@ -606,3 +606,23 @@ def test_a_uat_chat_does_not_use_up_the_morning_and_a_failed_turn_does_not_eithe
         cos._process_confer_turn("Good morning", **turn("cosc-one"))
     assert R.FIRST in ask(cos, monkeypatch, **turn("cosc-one"))[1]
     assert not ask(cos, monkeypatch, **turn("cosc-two"))[1]
+
+
+def test_mcs_answers_go_with_the_owners_message_before_the_catch_up_also_in_a_uat_chat(cos, monkeypatch, writer, page):
+    """Replay of 8 December: the owner reads MC's answer in CoS's chat, so CoS gets it too. Never on Telegram, a relay or a meeting."""
+    page("open", title="Invoice", priority=1)
+    monkeypatch.setattr(cos, "_cos_store_writer", writer)
+    note = {"note_id": "consult:mc-" + "a" * 40, "created_at": "2026-12-08T18:00:00+00:00", "text": "It is issue 12."}
+    monkeypatch.setattr(cos, "_history", SimpleNamespace(
+        conversation=lambda chat: {"uat": chat == "cosc-uat"}, turn=lambda chat, turn: {"seq": 2},
+        turns=lambda chat, **kw: {"items": [], "notes": [note]}))
+
+    def turn(chat, origin="owner", **kw):
+        return {"channel": "html_text", "binding": {**OWNER, "origin": origin, "history": {"conversation_id": chat, "turn_id": "t"}}, **kw}
+    system, text = ask(cos, monkeypatch, **turn("cosc-uat"))
+    assert "It is issue 12." in text and R.FIRST not in text and "It is issue 12." not in system
+    text = ask(cos, monkeypatch, **turn("cosc-one"))[1]
+    assert text.index("It is issue 12.") < text.index(R.FIRST) and text.endswith(R.END)
+    for other in (turn("cosc-one", "service:telegram"), turn("cosc-one", "service:mc"),
+                  turn("cosc-one", channel="guildhall", meeting_scope="owner_private", meeting_context="x")):
+        assert "It is issue 12." not in ask(cos, monkeypatch, **other)[1]

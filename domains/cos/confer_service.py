@@ -333,6 +333,7 @@ class ConferTurnService:
         save_reminder: Callable[[datetime, str, str], dict] | None = None,
         workspace_note: str | None = None,
         catch_up: Callable[[dict], object] | None = None,
+        mc_answers: Callable[[dict], str] | None = None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -347,6 +348,8 @@ class ConferTurnService:
         self._workspace_note = workspace_note
         # #841: catch_up(binding) gives what this message brings (catch_up.Told), or None for a chat that brings nothing.
         self._catch_up = catch_up
+        # mc_answers(binding) gives MC's answers in this chat that CoS has not seen (mc_send.answers_for), or "".
+        self._mc_answers = mc_answers
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -470,10 +473,13 @@ class ConferTurnService:
             origin = request.binding.get("origin") if isinstance(request.binding, dict) else None
             told = (self._catch_up(request.binding) if self._catch_up is not None and scope is None
                     and origin in CATCH_UP_ORIGINS else None)
-            if told is not None and told.text:
+            answers = (self._mc_answers(request.binding) if self._mc_answers is not None and scope is None
+                       and origin == "owner" else "")
+            brought = [part for part in (answers, told.text if told is not None else "") if part]
+            if brought:
                 # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
                 # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).
-                context["catch_up"] = told.text
+                context["catch_up"] = "\n\n".join(brought)
         except Exception:
             timing.emit("context_failed")
             raise
