@@ -828,6 +828,27 @@ def _mc_answers_for(binding: dict) -> str:
     return answers_for(_history, binding.get("history"))
 
 
+def _recent_chat() -> str:
+    """Robert's latest CoS chats, quoted for a meeting of only him, MC and CoS. Never Private, test or imported chats."""
+    from core import recent_talk as T
+    from domains.cos.mc_send import is_answer
+    if _history is None:
+        return ""
+    try:
+        rows, chats = [], [c for c in _history.conversations(limit=200)["items"]
+                           if not (c.get("private") or c.get("uat") or c.get("read_only"))]
+        for chat in chats[:T.CHATS]:
+            page = _history.turns(chat["conversation_id"], limit=T.SHOWN)
+            for turn in page["items"]:
+                rows.append((turn["created_at"], "Robert", turn.get("user_text")))
+                rows.append((turn.get("answered_at") or turn["created_at"], "CoS", turn.get("reply_text")))
+            rows.extend((n["created_at"], "MC", n["text"]) for n in page["notes"] if is_answer(n))
+        return T.quoted(rows)
+    except Exception as exc:  # noqa: BLE001 - a meeting is answered without them rather than not at all
+        log.warning("recent chats not read for a meeting (%s)", type(exc).__name__)
+        return T.UNREAD
+
+
 def _backend_metadata() -> tuple[str, str]:
     if _backend is None:
         return "uninitialized", ""
@@ -904,6 +925,7 @@ def _process_confer_turn(
         workspace_note=_workspace_note(),
         catch_up=_catch_up_for,
         mc_answers=_mc_answers_for,
+        recent_chat=_recent_chat,
     )
     return service.handle(ConferTurnRequest(
         text=text,

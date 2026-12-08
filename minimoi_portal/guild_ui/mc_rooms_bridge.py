@@ -129,7 +129,7 @@ def refusal_lines(trace):
         if reason_of(item):                     # a lookup that broke: nobody refused it, and nothing is known from it
             what = f"did not work: {reason_of(item)}"
         label = str(item.get("label") or "A step").split(" (")[0]
-        lines.append(f"Platform: {label} {what}.")
+        lines.append(f"Platform: in this reply, MC's step \"{label}\" {what}.")
     return lines
 
 
@@ -234,6 +234,25 @@ class Bridge:
         return conv, floor, note_id, session_conversation_id(conv, self.principal)
 
     # ---- files shared in the meeting (#681 D) ---------------------------------------------------------------
+    def recent_chat(self):
+        """The owner's latest chats with MC, "Through CoS" included, quoted for this owner-only meeting. Never meetings
+        (list leaves them out) or test chats. A chat's platform notes hold the item he pointed at, so they come too."""
+        from core import recent_talk as T
+        from .conversations import conversations_of
+        try:
+            chats = [c for c in conversations_of(self.services).list(self.principal, hide_empty=True) if not c.get('uat')]
+            chats.sort(key=lambda c: c.get('updated_at') or '', reverse=True)      # list puts pinned ones first
+            rows = []
+            for chat in chats[:T.CHATS]:
+                page = self.services.floor.for_floor(chat['notes_floor']).list_notes(limit=T.SHOWN)
+                if not page.ok:
+                    return T.UNREAD
+                rows.extend((n['created_at'], n['author_label'] or n['who'], n['text']) for n in page.data['notes'])
+            return T.quoted(rows)
+        except Exception as exc:
+            _log.warning('recent chats not read for a meeting (%s)', type(exc).__name__)
+            return T.UNREAD
+
     def meeting_files(self, turn):
         """Verified copies of the files shared in this owner-private meeting, staged where MC's read tools open them
         (the same evidence folder and checks as direct-chat uploads). Returns (DATA lines, failure words or None).
@@ -458,10 +477,11 @@ class Bridge:
             files_text = ('\n\n' + '\n'.join(file_lines)) if file_lines else (
                 f'\n\nFiles shared in this meeting could not be copied for you ({file_gap}); say so if asked about them.'
                 if file_gap else '')
+            recent = self.recent_chat()
             review_url = f"{self.craft_prefix}/guild/build?c={conv['id']}"
             req = TurnRequest(conversation_id=session_id, note_request_id=note_id, correlation_id=correlation,
                 text=scrub(parts[0]['content'] + '\n\n' + parts[1]['content']
-                     + files_text
+                     + files_text + ('\n\n' + recent if recent else '')
                      + '\n\nOwner message for this turn:\n' + parts[2]['content']
                      + '\n\nIf a tool proposes a write needing approval, the platform posts its card in this room with '
                      'its code. Tell Robert in one line that he can approve it here by replying "yes" and the code, '
