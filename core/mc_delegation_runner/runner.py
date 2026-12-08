@@ -110,8 +110,9 @@ def _clocks():
 
 
 def _no_answer(exc) -> bool:
-    """A control call that got no answer: a lost connection, or a body cut off on the way. A refusal is an answer."""
-    return isinstance(exc, json.JSONDecodeError) or _transport(exc)
+    """A control call that got no answer: a lost connection, a body cut off on the way, or "ask again later" (408, 429).
+    A refusal is an answer."""
+    return isinstance(exc, json.JSONDecodeError) or getattr(exc, "code", None) in (408, 429) or _transport(exc)
 
 
 class _Control:
@@ -165,7 +166,8 @@ class _Control:
         def watch():
             while not ended.wait(min(1.0, max(0.02, self.limit - self.used()))):
                 if self.used() >= self.limit:
-                    over.set()
+                    if proc.poll() is None:              # work that had ended by itself keeps its result
+                        over.set()
                     _kill_group(proc.pid, self.cfg.kill_grace_s)
                     return
         thread = threading.Thread(target=watch, daemon=True)
@@ -501,7 +503,7 @@ def _run_tests(control, cfg, env, task_dir, paths, now, sleep):
                     break
                 flag = None
                 sleep(cfg.tick_s)
-        if over.is_set():
+        if over.is_set() and flag != "cancelled":
             flag = "control_lost"
     except Exception:
         flag = "control_lost"
@@ -805,7 +807,7 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
                     outcome_local = flag
                     break
                 sleep(cfg.tick_s)
-        if over.is_set():
+        if over.is_set() and status is None:             # a Stop answered meanwhile is still reported
             outcome_local = "control_lost"
     except Exception:
         # A local fault: stop the work conservatively; no completion is claimed for it.

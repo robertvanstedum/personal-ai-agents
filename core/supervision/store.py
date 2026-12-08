@@ -661,7 +661,7 @@ class Store:
 
     def delegated_work(self, *, hours):
         """(jobs, runners) for core.owner_waiting.agent_work: every job not ended, and those ended in the last ``hours``,
-        the live ones first, then newest first (an old job never settled does not hide today's). Raises LookupError where delegation was never installed."""
+        the running ones first, then newest first. Raises LookupError where delegation was never installed."""
         def q(cur):
             cur.execute("SELECT to_regclass('guild.mc_delegations') IS NOT NULL AS present")
             if not cur.fetchone()["present"]:
@@ -672,8 +672,8 @@ class Store:
                 FROM guild.mc_delegations
                 WHERE state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused', 'unknown')
                    OR COALESCE(finished_at, started_at, created_at) > clock_timestamp() - make_interval(hours => %s)
-                ORDER BY state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused') DESC,
-                         COALESCE(finished_at, started_at, created_at) DESC LIMIT 60""", (hours,))
+                ORDER BY state IN ('claimed', 'running') DESC, COALESCE(finished_at, started_at, created_at) DESC
+                LIMIT 60""", (hours,))
             jobs = cur.fetchall()
             cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now,
                     ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(capabilities->'cost_enforced_actors') = 'array'

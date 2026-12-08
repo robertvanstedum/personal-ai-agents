@@ -21,7 +21,8 @@ from __future__ import annotations
 import os
 import secrets
 from core.canonical_json import digest
-from services.partnership_tasks.client import CORRECTION_NOTE, TaskServiceRefused, TaskServiceUnavailable, command
+from services.partnership_tasks.client import (CORRECTION_NOTE, TaskServiceRefused, TaskServiceUnavailable, command,
+                                                task_detail)
 
 SCHEMA = "minimoi.cos.tasks_tool/1"
 ARGS = {"propose": {"outcome", "lead", "holder", "done_when"}, "status": {"task_id"},
@@ -457,10 +458,7 @@ class CosTaskTools:
         rows = found["work"]
         note = " " + CORRECTION_NOTE if any("corrections_not_taken_up" in r for r in rows) else ""
         if task is not None:
-            row = next(iter(rows), {})
-            extra = ({k: row[k] for k in ("proposal_id", "steps", "earlier_steps", "corrections_not_taken_up") if k in row}
-                     if row.get("id") == asked else
-                     {"work_card": s["work_card"] for s in row.get("steps", []) if s["task_id"] == asked})
+            extra = task_detail(found, asked)
             return {"status": 200, "body": {"schema": SCHEMA, "task_id": asked, "state": task["state"],
                                             "waiting": task.get("waiting"), "lead": task["lead"],
                                             "holder": task["holder"], "outcome": task["outcome"],

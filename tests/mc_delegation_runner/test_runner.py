@@ -383,6 +383,28 @@ def test_a_hanging_control_call_never_carries_the_child_past_the_lease(tmp_path,
     assert out["state"] == "control_lost" and seen == [True] and d.results == []
 
 
+@pytest.mark.parametrize("child, answer, want", [(LONG_CHILD, True, "cancelled"), ("print('done')", False, "completed")])
+def test_a_stop_or_a_finished_run_is_reported_though_a_slow_call_outlasted_the_lease(tmp_path, mirror, monkeypatch, child,
+                                                                                     answer, want):
+    import time as _t
+    path, ref = mirror
+    fake_cli(monkeypatch, child)
+    monkeypatch.setattr(runner, "LEASE_S", 12.0)
+    d = FakeDispatcher([env_doc(ref)])
+    def slow(*a, **k):
+        _t.sleep(2.5)                                                     # the guard acts after one second
+        return answer
+    monkeypatch.setattr(d, "cancel_requested", slow)
+    out = runner.run_once(d, cfg(tmp_path, path, lease_renew_s=60), now=lambda: NOW)
+    assert out["state"] == want and [r["status"] for r in d.results] == [want] and _stopped(tmp_path)
+
+
+def test_ask_again_later_is_not_a_refusal():
+    import urllib.error
+    said = {c: runner._no_answer(urllib.error.HTTPError("u", c, "x", {}, None)) for c in (401, 403, 404, 408, 409, 429, 503)}
+    assert said == {401: False, 403: False, 404: False, 408: True, 409: False, 429: True, 503: True}
+
+
 def test_the_lease_is_counted_on_both_clocks(tmp_path, mirror, monkeypatch):
     """Monotonic time may stand still while the Mac sleeps; wall time may be set back."""
     _, ref = mirror

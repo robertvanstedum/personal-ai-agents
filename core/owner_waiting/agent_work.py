@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from . import Unreadable, _cut, age, epoch
 
 TZ = ZoneInfo("America/Chicago")
-HOURS, SHOWN = 36, 10
+HOURS, SHOWN, OPEN_FIRST = 36, 10, 5    # the newest open jobs come first; the other lines go by time, whatever the state
 RUNNER_QUIET_S = 180               # a free runner reports every 20 s or so
 NAMES = {"claude-code": "Claude Code", "codex": "Codex", "fakework": "Simulated step"}
 OPEN = {"proposed": "waiting for a decision", "queued": "waiting for the runner", "claimed": "running", "running": "running",
@@ -26,7 +26,12 @@ ENDED = {"completed": "completed", "failed": "failed", "refused": "refused, noth
          "expired": "expired, nothing ran"}
 _DESIGN = re.compile(r"^--- Approved design: (.{1,160}?) \(revision [0-9]+", re.M)
 _PR = re.compile(r"https://github\.com/[A-Za-z0-9._/-]{3,150}/pull/[0-9]{1,9}")
+_CODE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,39}")     # a fixed code; anything else is someone's words and is left out
 _JOB = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def _title(text) -> str:
+    return _cut(re.sub("[“”\"]", " ", str(text or "")), 120)            # it stands in quotes and cannot close them
 
 
 def title_of(brief, actor) -> str:
@@ -45,14 +50,17 @@ def from_rows(rows, runners, read_at) -> dict:
     jobs = []
     for r in rows:
         state = r["state"]
-        if state in ("claimed", "running") and r["lease_until"] is not None and r["lease_until"] <= r["now"]:
+        if state in ("claimed", "running") and (r["lease_until"] is None or r["lease_until"] <= r["now"]):
             state = "lapsed"                                      # never "running" without its runner's word
         jobs.append({"job": r["job_id"], "actor": r["actor"], "scope": r["scope"], "state": state,
-                     "title": _cut(title_of(r["brief"], r["actor"]), 120), "at": epoch(r["finished_at"] or r["started_at"] or r["created_at"]),
+                     "title": _title(title_of(r["brief"], r["actor"])), "at": epoch(r["finished_at"] or r["started_at"] or r["created_at"]),
                      "took": (int((r["finished_at"] - r["started_at"]).total_seconds())
                               if r["finished_at"] and r["started_at"] else None),
                      "code": r["code"], "pr": r["pr_url"]})
     busy = {r["runner_id"] for r, j in zip(rows, jobs) if j["state"] in ("claimed", "running")}
+    jobs.sort(key=lambda j: -(j["at"] or 0))
+    first = [j for j in jobs if j["state"] in OPEN][:OPEN_FIRST]
+    jobs = first + [j for j in jobs if j not in first]
     return clean({"read_at": read_at, "jobs": jobs[:SHOWN], "more": max(0, len(jobs) - SHOWN), "runners": [
         {"id": r["runner_id"], "quiet_s": (r["now"] - r["seen_at"]).total_seconds(), "working": r["runner_id"] in busy,
          "actors": [a for a in (r["actors"] or []) if a in NAMES]} for r in runners]})
@@ -71,8 +79,8 @@ def clean(work) -> dict:
                 raise ValueError("job")
             pr = j["pr"] if isinstance(j["pr"], str) and _PR.fullmatch(j["pr"]) else None
             jobs.append({"job": j["job"], "actor": j["actor"], "scope": _cut(j["scope"], 20), "state": j["state"],
-                         "title": _cut(j["title"], 120), "at": epoch(j["at"]), "took": None if j["took"] is None else int(j["took"]),
-                         "code": j["code"] and _cut(j["code"], 40), "pr": pr})
+                         "title": _title(j["title"]), "at": epoch(j["at"]), "took": None if j["took"] is None else int(j["took"]),
+                         "code": j["code"] if isinstance(j["code"], str) and _CODE.fullmatch(j["code"]) else None, "pr": pr})
         runners = [{"id": _cut(r["id"], 60), "quiet_s": float(r["quiet_s"]), "working": r["working"] is True,
                     "actors": [a for a in r["actors"] if a in NAMES]} for r in work["runners"][:5]]
         return {"read_at": float(work["read_at"]), "jobs": jobs, "more": int(work["more"]), "runners": runners}
@@ -139,7 +147,7 @@ def block(work, *, owner="Robert") -> str:
     if work["jobs"]:
         lines.extend(job_line(j, now) for j in work["jobs"])
         if work["more"]:
-            lines.append(f"(and {work['more']} earlier)")
+            lines.append(f"(and {work['more']} more, older)")
     else:
         lines.append(f"No delegated job is open, and none ended in the last {HOURS} hours.")
     return "\n".join(lines + _runner_lines(work))

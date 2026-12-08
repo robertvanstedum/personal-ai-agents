@@ -28,6 +28,18 @@ CORRECTION_NOTE = ("corrections_not_taken_up are the owner's recorded words that
                    "confirm; the owner then cancels the old one.")
 
 
+def task_detail(found, task_id) -> dict:
+    """What both partners add to one task's own record, from ``find_work(task_id)``. A step gets its work card, the task it
+    is part of and that task's open corrections."""
+    row = next(iter(found["work"]), {})
+    keep = ("corrections_not_taken_up",)
+    if row.get("id") == task_id:
+        keep, own = ("proposal_id", "steps", "earlier_steps", *keep), {}
+    else:
+        own = {"work_card": found["step"]["work_card"], "part_of": row["id"]} if found.get("step") else {}
+    return {**own, **{k: row[k] for k in keep if k in row}}
+
+
 class TaskServiceUnavailable(RuntimeError):
     """The outcome could not be confirmed. ``answer`` is the receipt lookup's word, or None if it was unreachable."""
 

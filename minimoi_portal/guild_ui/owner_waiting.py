@@ -294,7 +294,8 @@ def context_block(principal, environ, *, prefix="") -> str:
         return ow.block(got) + "\n\n" + agent_work.block(got["work"])
     except Exception as exc:  # noqa: BLE001
         _log.exception("owner waiting view failed")
-        return ow.block(ow.unreadable_view(list(ow.SOURCES), f"the view failed ({type(exc).__name__})"))
+        reason = f"the view failed ({type(exc).__name__})"
+        return ow.block(ow.unreadable_view(list(ow.SOURCES), reason)) + "\n\n" + agent_work.block({"unreadable": reason})
 
 
 def voice_summary(principal, environ, *, prefix="") -> str:

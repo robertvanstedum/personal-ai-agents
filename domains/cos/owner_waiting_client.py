@@ -99,4 +99,5 @@ def block(environ=None, portal: BackgroundCopy | None = None) -> str:
                 + _work({"unreadable": reason}))
     except Exception as exc:  # noqa: BLE001 - never fail her turn; never say nothing either
         _log.exception("owner waiting view failed")
-        return ow.block(ow.unreadable_view(list(ow.SOURCES), f"the view failed ({type(exc).__name__})"))
+        reason = f"the view failed ({type(exc).__name__})"
+        return ow.block(ow.unreadable_view(list(ow.SOURCES), reason)) + _work({"unreadable": reason})

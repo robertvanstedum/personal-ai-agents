@@ -724,7 +724,7 @@ class JobManager:
                     j["error_class"] = st["error_class"] if state != "stopped" else None
             return self.store.mutate(cid, jid, end)
 
-    def _finalize_completed(self, job, st, now, snapshot, settle, ended):
+    def _finalize_completed(self, job, st, now, snapshot, settle=False, ended=lambda j: None):
         cid, jid = job["conversation_id"], job["id"]
         text = st["result_text"] if isinstance(st["result_text"], str) else ""
         if not text.strip():

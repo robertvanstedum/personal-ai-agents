@@ -123,6 +123,16 @@ def test_a_cancelled_task_has_no_open_correction_and_is_still_found(r):
     assert r.cos_status(task_id="colours of the map")["body"]["work"][0]["id"] == "TK-syn-0001"
 
 
+def test_an_early_step_of_a_long_task_still_shows_its_card_and_the_tasks_correction(r):
+    for n in range(10):
+        r.step("TK-syn-0002", f"TK-step-{n:04d}")
+    r.flow.source("SE-corr-2", "Only part one.", correction_of="SE-syn-0002")
+    mine, theirs = r.mc_list(task_id="TK-step-0000"), r.cos_status(task_id="TK-step-0000")["body"]
+    for got, said in ((mine["data"], mine["message"]), (theirs, theirs["message"])):
+        assert got["work_card"] == "waiting for the owner's approval" and got["part_of"] == "TK-syn-0002"
+        assert got["corrections_not_taken_up"][0]["words"] == "Only part one." and "nothing has changed in the task" in said
+
+
 def test_a_steps_work_card_says_where_it_stands(r):
     op = r.step("TK-syn-0002", "TK-step-0001")
     card = lambda: r.mc_list()["data"]["work"][0]["steps"][0]["work_card"]  # noqa: E731

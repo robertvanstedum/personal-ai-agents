@@ -5,7 +5,7 @@ tool MC has, and (c) that "how are things?" still carries the job health, the da
 """
 import functools
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,7 +46,8 @@ class Supervision:
 
     def delegated_work(self, *, hours):                    # the live record; the check-in's own "running" is never repeated
         row = {"job_id": "job-trim-1", "actor": "claude-code", "scope": "build", "state": "running", "runner_id": "mac",
-               "created_at": CHECKIN_AT, "started_at": CHECKIN_AT, "finished_at": None, "lease_until": None, "now": CHECKIN_AT,
+               "created_at": CHECKIN_AT, "started_at": CHECKIN_AT, "finished_at": None, "lease_until": CHECKIN_AT + timedelta(minutes=1),
+               "now": CHECKIN_AT,
                "brief": "Trim from the live record", "code": None, "pr_url": None}
         return [row], []
 

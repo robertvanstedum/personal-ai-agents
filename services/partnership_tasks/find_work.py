@@ -166,7 +166,7 @@ def _by_id(store, rows, wanted):
 def find_work(svc: TaskService, token: str, query: str | None = None) -> dict | None:
     """{"work": rows, "total": how many matched, "match": "recent" | "id" | "all_words" | "some_words" | "none"}; None for
     an unknown caller. ``some_words``: no row has every word, these have the most of them. Without a query also ``older``:
-    the ids and titles after the rows shown in full."""
+    the ids and titles after the rows shown in full. For a step's id also ``step``: that step, beside the task it is in."""
     binding = svc.bindings.resolve(token, svc._clock())
     if binding is None:
         return None
@@ -181,7 +181,11 @@ def find_work(svc: TaskService, token: str, query: str | None = None) -> dict | 
         pairs = list(_rows(store, now))
         if _ID.fullmatch(query):
             rows = _by_id(store, [r for r, _ in pairs], query)
-            return {"work": rows, "total": len(rows), "match": "id" if rows else "none"}
+            out = {"work": rows, "total": len(rows), "match": "id" if rows else "none"}
+            task = store.tasks.get(query)
+            if rows and task is not None and task["parent_ref"]:        # a step, also one before the last few shown
+                out["step"] = _step(store, task, now)
+            return out
         terms = _terms(query)
         terms = (terms - {next(iter(_terms(w))) for w in _SKIP}) or terms
         if not terms:
