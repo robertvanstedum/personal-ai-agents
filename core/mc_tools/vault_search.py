@@ -26,6 +26,7 @@ import re
 from urllib.parse import urlsplit
 
 TIMEOUT_S = 15                       # a keyword query takes 2 to 5 s in production (13 Nov check); a meaning query adds ~0.3-2.5 s
+CONNECT_S = 2                        # its own limit: both together stay under the 25 s at which MC's tool gives up and the kind of failure is lost
 MAX_BYTES = 512_000
 OUTPUT_BYTES = 12_000
 PASSAGE_CHARS = 1_200
@@ -166,7 +167,7 @@ class VaultSearch:
         if not token:
             return "vault_unauthorized", WORDS["vault_unauthorized"], {}
         try:
-            response = self._post(self.url, json=body, timeout=TIMEOUT_S, allow_redirects=False,
+            response = self._post(self.url, json=body, timeout=(CONNECT_S, TIMEOUT_S), allow_redirects=False,
                                   headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         except Exception as exc:                           # noqa: BLE001 - transport: the kind of failure, never the exception text
             code = _transport_code(exc)
