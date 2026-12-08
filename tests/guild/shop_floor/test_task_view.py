@@ -43,7 +43,7 @@ def test_a_step_says_what_cancel_stops_and_cancel_stops_exactly_that(view):
     p = c.get('/tasks/view').json['proposals'][0]
     tid = post(c, '/tasks/confirm', interpretation_id=p['interpretation_id'], proposal_digest=p['proposal_digest']).json['task_id']
     assert c.get('/tasks/item/' + tid).json['cancels'] == {
-        'task_id': tid, 'title': p['proposed']['task']['outcome'], 'open_steps': [], 'earlier_steps': 0}
+        'task_id': tid, 'title': p['proposed']['task']['outcome'], 'open_steps': []}
     flow = Flow(svc)
     for n, words in (('a', 'Read the code.'), ('b', 'Write the list.')):
         main = svc.get('task', tid, 'tok-principal')
@@ -51,11 +51,29 @@ def test_a_step_says_what_cancel_stops_and_cancel_stops_exactly_that(view):
                     return_window=None, fence_generation=main['fence_generation']), expected=main['revision']), 'tok-mc')
     shown = c.get('/tasks/item/TK-step-000a').json
     assert shown['task']['parent_ref'] == tid
-    assert shown['cancels'] == {'task_id': tid, 'title': p['proposed']['task']['outcome'], 'earlier_steps': 0, 'open_steps': [
+    assert shown['cancels'] == {'task_id': tid, 'title': p['proposed']['task']['outcome'], 'open_steps': [
         {'task_id': 'TK-step-000a', 'title': 'Read the code.'}, {'task_id': 'TK-step-000b', 'title': 'Write the list.'}]}
     assert post(c, '/tasks/cancel', task_id='TK-step-000a', text='Stop this.').status_code == 200
     stopped = {shown['cancels']['task_id'], *(s['task_id'] for s in shown['cancels']['open_steps'])}
     assert {t for t in (tid, 'TK-step-000a', 'TK-step-000b') if svc.get('task', t, 'tok-principal')['state'] == 'canceled'} == stopped
+
+
+def test_every_open_step_is_named_also_past_the_last_few(view):
+    svc, c = view
+    p = c.get('/tasks/view').json['proposals'][0]
+    tid = post(c, '/tasks/confirm', interpretation_id=p['interpretation_id'], proposal_digest=p['proposal_digest']).json['task_id']
+    ids = [f'TK-step-{n:04d}' for n in range(11)]
+    for step in ids:
+        main = svc.get('task', tid, 'tok-principal')
+        Flow(svc).ok(cmd('task.delegate', 'task', tid, dict(child_task_id=step, holder='codex', outcome='Do ' + step, done_when='Done.',
+                         return_window=None, fence_generation=main['fence_generation']), expected=main['revision']), 'tok-mc')
+    first = svc.get('task', ids[0], 'tok-principal')
+    Flow(svc).ok(cmd('task.transition', 'task', ids[0], dict(to='canceled', reason='not needed', waiting=None,
+                     evidence_refs=[{'store': 'task_service', 'id': ids[0], 'edition': None, 'digest': None}],
+                     fence_generation=first['fence_generation']), expected=first['revision']), 'tok-mc')
+    shown = c.get('/tasks/item/' + ids[5]).json['cancels']['open_steps']
+    assert sorted(s['task_id'] for s in shown) == ids[1:]                # the ended one is not named, the older open ones are
+    assert {s['title'] for s in shown} == {'Do ' + i for i in ids[1:]}
 
 
 def test_a_task_still_opens_when_what_cancel_stops_cannot_be_read(view, monkeypatch):

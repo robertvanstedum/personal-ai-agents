@@ -200,15 +200,14 @@ export function initTasks(page) {
       // The owner's cancel ends the request: the main task and every open step, also when a step's page is open.
       const askCancel = () => {
         if (!input.value.trim()) { say('Write the correction or cancellation reason first.'); input.focus(); return; }
-        const steps = cancels?.open_steps || [], earlier = cancels?.earlier_steps || 0;
-        const all = isStep || steps.length > 0 || earlier > 0;
+        const steps = cancels?.open_steps || [];
+        const all = isStep || steps.length > 0;
         const main = cancels ? `“${cancels.title}”` : isStep ? task.parent_ref : `“${task.outcome}”`;
         const list = node('ul');
         for (const s of steps) list.append(node('li', s.title));
-        if (earlier) list.append(node('li', `Any of ${earlier} earlier steps still open`));
         ask.replaceChildren(
-          node('p', isStep ? `This cancels the whole task ${main}, not only this step. One step cannot be canceled on its own here.` : `This cancels the task ${main}.`),
-          ...(steps.length || earlier ? [node('p', 'These open steps stop with it:'), list]
+          node('p', isStep ? `This cancels the whole task ${main}, not only this step. To stop only this step, ask the partner who leads the task.` : `This cancels the task ${main}.`),
+          ...(steps.length ? [node('p', 'These open steps stop with it:'), list]
             : cancels ? [] : [node('p', 'Any open steps stop with it. They could not be read just now.')]),
           button(all ? 'Yes, cancel all of it' : 'Yes, cancel it', () => act('cancel')),
           button('Keep it', () => { ask.replaceChildren(); say('Nothing was canceled.'); }));

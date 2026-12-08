@@ -50,15 +50,18 @@ def _cancels(client, task_id):
     """What Cancel on this task would stop: the owner's cancel applies to the request, so on a step it ends the main task and
     every open step of it (service.k_correction_apply). None when it cannot be read; the page then says it in general words."""
     try:
-        found = client.find_work(task_id)
+        main = next((r for r in client.find_work(task_id).get("work") or [] if r.get("type") == "task"), None)
+        if main is None:
+            return None
+        steps = [{"task_id": s["task_id"], "title": s["title"]} for s in main.get("steps", []) if s["state"] in OPEN_TASK]
+        if main.get("earlier_steps"):                    # that read shows the last few steps only: find the older open ones
+            shown = {main["id"], *(s["task_id"] for s in main["steps"])}
+            older = [client.get("task", r["id"]) for r in client.open_work() if r["type"] == "task" and r["id"] not in shown]
+            steps = [{"task_id": t["task_id"], "title": t["outcome"]} for t in sorted(filter(None, older), key=lambda t: t["created_at"])
+                     if t["parent_ref"] == main["id"] and t["state"] in OPEN_TASK] + steps
+        return {"task_id": main["id"], "title": main["title"], "open_steps": steps}
     except (TaskServiceUnavailable, requests.RequestException, ValueError):
         return None
-    main = next((r for r in found.get("work") or [] if r.get("type") == "task"), None)
-    if main is None:
-        return None
-    return {"task_id": main["id"], "title": main["title"], "earlier_steps": main.get("earlier_steps", 0),
-            "open_steps": [{"task_id": s["task_id"], "title": s["title"]} for s in main.get("steps", [])
-                           if s["state"] in OPEN_TASK]}
 
 
 def item(task_id):

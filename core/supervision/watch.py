@@ -212,13 +212,15 @@ def check_in(store, github, *, now=None, since=None, runtime=None, sync_view_bou
             errors.append(f"delegations unreadable ({type(exc).__name__})")
         found, running = legacy_items(work["jobs"])
         items.extend(found)
-        try:
-            items.extend(_silent_runners(store, work["runners"]))
-        except Exception as exc:
-            errors.append(f"runner contact unreadable ({type(exc).__name__})")
         runners = [{"id": r["runner_id"], "state": r["state"],
                     "seen_minutes_ago": int((r["now"] - r["seen_at"]).total_seconds() // 60)}
                    for r in work["runners"]]
+    try:     # with a runtime too: its snapshot watches its own hosts, not the version 1 runner on the Mac
+        if runtime is not None:
+            work = store.delegations() if hasattr(store, "delegations") else {"runners": []}
+        items.extend(_silent_runners(store, work["runners"]))
+    except Exception as exc:
+        errors.append(f"runner contact unreadable ({type(exc).__name__})")
     try:     # an agent asking Robert through the ledger (needs-you) reaches him once, word for word
         for e in (store.recent_exchanges(kinds=["needs_you"], limit=10)
                   if hasattr(store, "recent_exchanges") and not view_stale else []):

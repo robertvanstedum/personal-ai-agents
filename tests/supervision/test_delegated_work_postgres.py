@@ -35,7 +35,8 @@ class DelegatedWork(PostgresFixture, unittest.TestCase):
             self.add(cur, "job-live", "running", 5, lease=60)                       # held by mac-1
             cur.execute("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
                 VALUES ('mac-1', 'idle', '{"scopes": ["build"]}', now() - interval '40 minutes'),
-                       ('mac-2', 'idle', '{"scopes": ["build"]}', now() - interval '50 minutes')""")
+                       ('mac-2', 'idle', '{"scopes": ["build"]}', now() - interval '50 minutes'),
+                       ('v2', 'online', '["scope:build"]', now() - interval '60 minutes'), ('odd', 'idle', '{}', now())""")
             cur.executemany("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
                 VALUES (%s, 'serving', '[]', now())""", [(f"authority/{n}",) for n in range(6)])
         self.guard.commit()

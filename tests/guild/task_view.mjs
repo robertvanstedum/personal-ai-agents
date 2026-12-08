@@ -80,7 +80,7 @@ async function rig({search='',get,post,storage=new Map()}={}){
 {
  // Cancel says what it stops, and sends nothing until that is confirmed (F6).
  const step={...task,task_id:'TK-step-0001',parent_ref:'TK-main-0001',outcome:'Read the code'};
- const cancels={task_id:'TK-main-0001',title:'Review the map',open_steps:[{task_id:'TK-step-0001',title:'Read the code'},{task_id:'TK-step-0002',title:'Write the list'}],earlier_steps:0};
+ const cancels={task_id:'TK-main-0001',title:'Review the map',open_steps:[{task_id:'TK-step-0001',title:'Read the code'},{task_id:'TK-step-0002',title:'Write the list'}]};
  const open=(body)=>rig({search:'?task='+body.task.task_id,get:p=>({ok:true,body:p.startsWith('/tasks/item')?body:{proposals:[],work:[]}}),post:()=>({ok:true,body:{state:'cancel_recorded'}})});
  const r=await open({task:step,cancels});
  const words=()=>r.text();
@@ -98,7 +98,7 @@ async function rig({search='',get,post,storage=new Map()}={}){
  const u=await open({task:step,cancels:null});u.root.all().find(e=>e.tag==='textarea').value='stop';await u.click('Cancel the whole task');
  assert.ok(u.text().includes('not only this step')&&u.text().includes('TK-main-0001'));assert.equal(u.calls.length,0);
  // A task without steps is asked about too, in fewer words.
- const s=await open({task,cancels:{task_id:task.task_id,title:task.outcome,open_steps:[],earlier_steps:0}});s.root.all().find(e=>e.tag==='textarea').value='stop';await s.click('Cancel task');
+ const s=await open({task,cancels:{task_id:task.task_id,title:task.outcome,open_steps:[]}});s.root.all().find(e=>e.tag==='textarea').value='stop';await s.click('Cancel task');
  assert.equal(s.calls.length,0);assert.ok(!s.text().includes('not only this step'));await s.click('Yes, cancel it');assert.equal(s.calls.length,1);
 }
 console.log('task UI behavioral checks passed');
