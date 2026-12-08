@@ -351,6 +351,14 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 _log.error("cos tool cos_vault failed: %s", type(exc).__name__)     # never the error's words
                 out = {"status": "refused", "code": "vault_unavailable", "data": {},
                        "message": "The Vault could not be read. Say that; do not say that nothing was found."}
+            if binding.scope == "meeting":
+                # Someone may have joined, or the meeting ended, while the search ran: then its passages stay out of the room.
+                try:
+                    bindings.resolve(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"], instance_id=ids["instance_id"],
+                                     agent_id=ids["agent_id"], session_user=user, wait_s=0)
+                except NotBound as exc:
+                    out = {"status": "refused", "code": exc.code, "data": {},
+                           "message": "This meeting changed during the search, so its result was dropped."}
             _log.info("cos_vault turn=%s code=%s ms=%d", binding.turn_id, out["code"],
                       round((time.monotonic() - started) * 1000))
             return _answer(out["status"], out["code"], out["message"], out["data"])

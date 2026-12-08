@@ -102,8 +102,11 @@ class ConferOperationFailed(RuntimeError):
 
 # F2 D8. Owner-private rooms: owner-private reads, never writes. Any other room: no tools, no owner context.
 MEETING_SCOPE_LINES = {
-    "owner_private": ("This room is private to Robert, MC and you, so you may read Robert's CoS records to help; "
-                      "you make no changes during a meeting. Offer to do it in Robert's own CoS chat instead."),
+    "owner_private": ("This room is private to Robert, MC and you, so you may read Robert's CoS records to help, "
+                      "search the Vault with cos_vault and read GitHub issues with cos_github_issues; "
+                      "you make no changes during a meeting. Offer to do it in Robert's own CoS chat instead. "
+                      "You do not see your chats with Robert here. Give what was searched, when, or what came back there "
+                      "only from a record you read now; otherwise say it is from memory."),
     "closed": ("This room includes people outside Robert's private team, so you have no tools and no access to "
                "Robert's private CoS records here. Answer from the meeting itself, and say so when that limits you."),
 }

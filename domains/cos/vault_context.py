@@ -4,7 +4,9 @@ Nothing here runs before the agent. The agent asks through the bound listener wh
 current records do not answer. The platform decides which turns may ask, from the turn's binding and the chat's own record,
 never from the model:
 
-- a turn the owner started on the CoS page, typed or through direct voice; never a meeting, Telegram or a relayed message;
+- a turn the owner started on the CoS page, typed or through direct voice; never Telegram or a relayed message;
+- a meeting with only the owner, Master Craftsman and Chief of Staff (``core.room_scope``), as Master Craftsman may. The
+  binding exists only for such a room, and the listener drops the result if the room changed meanwhile;
 - the chat is ``source_ref.conversation_id`` (``cosc-…``), never ``audience``, which is ``owner`` for the first chat;
 - a UAT chat is refused;
 - a Private chat, or one whose record cannot be read, asks with the private mark (#532): the service then logs the query
@@ -20,6 +22,8 @@ import dataclasses
 import re
 import threading
 from types import SimpleNamespace
+
+from core.room_scope import OWNER_PRIVATE
 
 MAX_QUERY = 200
 WAIT_S = 15.0                                  # as MC's search (#863); the agent's own limit for a tool call is 30 s
@@ -111,7 +115,7 @@ def _passages(result) -> int:
 
 def _may_search(context: dict) -> bool:
     binding = context.get("binding") if isinstance(context.get("binding"), dict) else {}
-    return (binding.get("origin") == "owner" and context.get("meeting_scope") is None
+    return ((binding.get("origin"), context.get("meeting_scope")) in (("owner", None), ("meeting", OWNER_PRIVATE))
             and context.get("record_mode") != "off_record")
 
 
@@ -168,23 +172,14 @@ class CosVault:
         query = args["query"]
         if not isinstance(query, str) or not query.strip() or len(query) > MAX_QUERY:
             return _refused("arguments_invalid", f"The query must be 1 to {MAX_QUERY} characters, so nothing was searched.")
-        ref = binding.source_ref if isinstance(binding.source_ref, dict) else {}
-        chat = ref.get("conversation_id")
-        if (binding.origin != "owner" or binding.scope != "owner" or not isinstance(chat, str)
-                or not chat.startswith("cosc-")):
-            return _refused("vault_not_here", NOT_HERE)
-        try:
-            record = self._history.conversation(chat)
-        except Exception:
-            record = None
-        record = record if isinstance(record, dict) else {}
-        if record.get("uat"):
+        private = self._private(binding)
+        if private is None:
             return _refused("vault_not_here", NOT_HERE)
         search, mine = self._evidence.search(binding.turn_id, call_id)
         if search is None:
             return _refused("vault_not_here", NOT_HERE)
         if mine:
-            threading.Thread(target=self._run, args=(search, query, record.get("private") is not False),
+            threading.Thread(target=self._run, args=(search, query, private),
                              name="cos-vault-search", daemon=True).start()
         # The consumer refuses a late answer, but one blocked read can outlast its limit. The wait here is the limit the turn sees.
         if not search.settled.wait(self._wait_s):
@@ -192,6 +187,21 @@ class CosVault:
         if not self._evidence.is_open(binding.turn_id):
             return _refused("turn_ended", "This turn has ended, so the search was dropped.")
         return _answer(search.result)
+
+    def _private(self, binding):
+        """Whether the query is marked private, or None: this turn may not search."""
+        if (binding.origin, binding.scope) == ("meeting", "meeting"):
+            return False                           # a meeting has no Private mode, and its room is the owner's own
+        ref = binding.source_ref if isinstance(binding.source_ref, dict) else {}
+        chat = ref.get("conversation_id")
+        if (binding.origin, binding.scope) != ("owner", "owner") or not isinstance(chat, str) or not chat.startswith("cosc-"):
+            return None
+        try:
+            record = self._history.conversation(chat)
+        except Exception:
+            record = None
+        record = record if isinstance(record, dict) else {}
+        return None if record.get("uat") else record.get("private") is not False
 
     def _run(self, search: _Search, query: str, private: bool) -> None:
         result = None

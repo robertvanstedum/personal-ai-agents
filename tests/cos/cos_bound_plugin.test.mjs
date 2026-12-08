@@ -80,7 +80,7 @@ test('a failing native log never blocks the call', () => {
 test('cos-meeting gets tools only when workspace-only with the credential outside the workspace', () => {
   assert.equal(rig({agent: 'cos-meeting', accept: []}).tools, null);
   assert.equal(rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/run/secrets'}}).tools, null);
-  assert.equal(rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}}).tools.length, 2);   // cos_actions, cos_tasks
+  assert.equal(rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}}).tools.length, 3);   // cos_actions, cos_tasks, cos_vault
   assert.equal(rig({agent: 'cos-agent-a', accept: []}).tools, null);    // owner exposure must be accepted explicitly
 });
 
@@ -332,16 +332,24 @@ test('#789: the owner turn is offered cos_send_telegram, sealed like every bound
   assert.equal(meeting.h({toolName: 'cos_send_telegram', params: {}}, {...meeting.context, runId: RUN, toolCallId: 'm2'}).block, true);
 });
 
-test('#841: the owner turn is offered cos_vault, sealed like every bound tool; a meeting and a closed room are not', () => {
+test('#841: the owner turn and the owner\'s own meeting are offered cos_vault, sealed like every bound tool; a closed room is not', () => {
   const {tools, h, context} = rig();
   const spec = tools.find(t => t.name === 'cos_vault');
   assert.deepEqual(Object.keys(spec.parameters.properties).sort(), ['operation', 'query']);   // no chat, date or private field
   assert.deepEqual([spec.parameters.additionalProperties, spec.parameters.properties.query.maxLength], [false, 200]);
   assert.match(spec.description, /in October 2026/);
   assert.ok(h({toolName: 'cos_vault', params: {operation: 'search', query: 'x'}}, {...context, runId: RUN, toolCallId: 'v1'}).params);
-  for (const agent of ['cos-meeting', 'cos-closed']) {
-    const room = rig({agent, accept: []});
-    assert.ok(!(room.tools || []).some(t => t.name === 'cos_vault'));
-    assert.equal(room.h({toolName: 'cos_vault', params: {}}, {...room.context, runId: RUN, toolCallId: 'v2'}).block, true);
+  const meeting = rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}});
+  assert.ok(meeting.tools.some(t => t.name === 'cos_vault'));
+  const call = {...meeting.context, runId: RUN, toolCallId: 'v2'};
+  assert.ok(meeting.h({toolName: 'cos_vault', params: {operation: 'search', query: 'x'}}, call).params);
+  assert.equal(meeting.h({toolName: 'cos_github_issues', params: {operation: 'latest'}}, call), undefined);
+  for (const toolName of ['cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'memory_search', 'read', 'web_fetch']) {
+    assert.equal(meeting.h({toolName, params: {}}, call).block, true);
+  }
+  const closed = rig({agent: 'cos-closed', accept: []});
+  assert.ok(!(closed.tools || []).length);
+  for (const toolName of ['cos_vault', 'cos_github_issues']) {
+    assert.equal(closed.h({toolName, params: {}}, {...closed.context, runId: RUN, toolCallId: 'v3'}).block, true);
   }
 });
