@@ -34,7 +34,7 @@ _CONTAINER_NAME = re.compile(r"(?!0x[0-9a-f]+$)(?=[a-z0-9_-]*[a-z])[a-z0-9][a-z0
 MAX_QUERY_CHARS = 1000
 MAX_K = 5
 MAX_RESPONSE_BYTES = 256 * 1024
-TIMEOUT_S = 8.0
+TIMEOUT_S = 15.0                                           # as MC's own search; two production answers took about 13 and 8 s (#863, 8 Dec 2026)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _HTTP_CODES = {400: "bad_arguments", 401: "unauthorized", 403: "unavailable", 413: "too_large", 415: "unsupported_media_type", 429: "rate_limited", 503: "unavailable"}
 
@@ -109,7 +109,8 @@ def endpoint(config: Config) -> str | None:
 def default_post(url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, bytes]:
     """One per-call session, no ambient proxies/cookies and no redirects.
 
-    Admission and streamed progress share one elapsed budget. A blocking DNS/
+    Admission and streamed progress share one elapsed budget. The wait for the
+    answer gets all of it: time kept back for connecting once cut 8 s to 6 (#863). A blocking DNS/
     socket operation may return after that budget; such a result is refused,
     never accepted as timely. No background thread or automatic retry is used.
     Requests is already a dependency of the CoS/portal runtime; load it only
@@ -128,7 +129,7 @@ def default_post(url: str, headers: dict, body: bytes, timeout: float) -> tuple[
         left = remaining()
         connect = min(2.0, left / 2)
         with session.post(url, data=body, headers=headers,
-                          timeout=(connect, left - connect),
+                          timeout=(connect, left),
                           allow_redirects=False, stream=True) as response:
             remaining()
             if 300 <= response.status_code < 400:
@@ -147,6 +148,20 @@ def default_post(url: str, headers: dict, body: bytes, timeout: float) -> tuple[
             return response.status_code, bytes(raw)
     finally:
         session.close()
+
+
+def transport_code(exc: BaseException) -> str:
+    """The kind of a failed call, never its words: ``timeout`` (reached, but no answer in time), ``connection_failed`` (not reached, or cut off), else ``unavailable``."""
+    import requests
+    from urllib3.exceptions import ReadTimeoutError
+    if isinstance(exc, requests.ConnectTimeout):
+        return "connection_failed"
+    # While an answer is being read, requests raises a timeout as ConnectionError(ReadTimeoutError).
+    if isinstance(exc, (requests.Timeout, TimeoutError)) or (exc.args and isinstance(exc.args[0], ReadTimeoutError)):
+        return "timeout"
+    if isinstance(exc, (requests.ConnectionError, requests.exceptions.ChunkedEncodingError, ConnectionError)):
+        return "connection_failed"
+    return "unavailable"
 
 
 _MONTHS = {name: n for n, names in enumerate((
@@ -256,8 +271,8 @@ def retrieve(query, config: Config | None = None, *, post=default_post, max_char
         headers = {"Authorization": f"Bearer {config.token}", "Content-Type": "application/json", "Accept": "application/json"}
         try:
             status, raw = post(url, headers, body, timeout)
-        except Exception:                                      # noqa: BLE001 - timeout, refused connection, TLS: one fixed code
-            return _unavailable("unavailable")
+        except Exception as exc:                               # noqa: BLE001 - a fixed code for the kind of failure, never the error's words
+            return _unavailable(transport_code(exc))
         if not isinstance(raw, (bytes, bytearray)) or not isinstance(status, int):
             return _unavailable("unavailable")
         if status != 200:

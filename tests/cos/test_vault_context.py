@@ -277,12 +277,31 @@ def test_an_agent_failure_is_passed_on_and_drops_the_evidence(rig):
 # ── failure and time ──
 
 def test_an_unreadable_vault_is_never_an_empty_one(tmp_path):
-    rig, out = Rig(tmp_path, Vault(Retrieved("unavailable", "bad_config"), Retrieved("unavailable", "rate_limited"))), []
+    kinds = {"bad_config": "vault_unavailable", "rate_limited": "vault_rate_limited", "timeout": "vault_timeout",
+             "connection_failed": "vault_connection_failed", "unauthorized": "vault_unauthorized",
+             "index_missing": "vault_index_unavailable", "unavailable": "vault_unavailable"}
+    rig, out = Rig(tmp_path, Vault(*(Retrieved("unavailable", code) for code in kinds))), []
     chat = rig.history.create("Plans")["conversation_id"]
-    rig.turn(ask(out), chat=chat)
-    rig.turn(ask(out), chat=chat)
-    assert [(o["status"], o["code"]) for o in out] == [("refused", "vault_unavailable"), ("refused", "vault_rate_limited")]
-    assert all(o["message"] == V.UNAVAILABLE for o in out)
+    for _ in kinds:
+        rig.turn(ask(out), chat=chat)
+    assert [(o["status"], o["code"]) for o in out] == [("refused", code) for code in kinds.values()]
+    assert all(o["message"].endswith(V.UNAVAILABLE) for o in out)
+
+
+def test_a_slow_vault_is_called_slow_and_never_refused():
+    """8 Dec 2026 (#863): two searches ran and were answered too late; one code for everything let them be reported as refused."""
+    code, why = V.KINDS["timeout"]
+    assert code == "vault_timeout" and "did not answer within 15 seconds" in why and "not a refusal" in why
+
+
+def test_the_time_limits_agree():
+    from pathlib import Path
+
+    from core.mc_tools import vault_search
+    from core.memory_ask import consumer
+    plugin = (Path(__file__).parents[2] / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
+    assert V.WAIT_S == consumer.TIMEOUT_S == vault_search.TIMEOUT_S == 15             # both partners wait as long
+    assert "AbortSignal.timeout(30000)" in plugin                                     # and the agent waits longer than the tool
 
 
 def test_a_blocked_search_is_given_up_and_its_late_result_dropped(tmp_path):
@@ -300,8 +319,7 @@ def test_a_blocked_search_is_given_up_and_its_late_result_dropped(tmp_path):
         assert finished.wait(5)
         return "[VAULT_SYNTHESIS]The first choice was made early (a/one.md:2).[/VAULT_SYNTHESIS]"
     reply = rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
-    assert out[0]["code"] == "vault_unavailable" and "VAULT_SYNTHESIS" not in reply
-    assert V.WAIT_S == 8.0
+    assert out[0]["code"] == "vault_timeout" and "VAULT_SYNTHESIS" not in reply
 
 
 def test_a_search_that_outlives_its_turn_is_dropped():

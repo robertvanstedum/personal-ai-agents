@@ -3,7 +3,7 @@
     "docker-compose.prod.yml",
     "docker-compose.staging.yml"
   ],
-  "deploy_scoped_release_base_sha256": "96d7045f5afddc63a4ad204ffabbd1d632a03fb56da6b6cd6bf96c899359a9c4",
+  "deploy_scoped_release_base_sha256": "b5279350b7865a1d8f84702edd21214ef8ffa0abbf22ea9f9a1f4617aa8a1334",
   "digests": {
     "docker-compose.prod.yml": "1e3fd36b97020da0c9aa429dd785497c7bbf270e14e174ba801abb371f2fa27b",
     "docker-compose.yml": "08bd957cc8f47a2cebf680f25d22a260c6308a1fe824e4082cef3c7da247365d",

@@ -142,6 +142,7 @@ status() {
   echo "cos-agent-a: $(health "$AGENT")"
   # cos_vault (#841) is on when both are set; the values are never printed.
   echo "Vault: $(docker exec minimoi-cos-scheduler sh -c '[ -n "$MINIMOI_VAULT_ASK_URL" ] && [ -n "$MINIMOI_VAULT_ASK_TOKEN" ] && echo connected || echo off' 2>/dev/null || echo unknown)"
+  docker exec minimoi-cos-scheduler python -m domains.cos.vault_check 2>/dev/null || true      # one real search (#863): connected is not answering
 }
 
 audit() {
