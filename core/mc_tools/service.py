@@ -262,6 +262,7 @@ def result(status, code, message, data=None) -> dict:
     return {"status": status, "code": code, "message": message, "data": data or {}}
 
 
+CARD_MAX = 4000                   # guild.floor_messages keeps no longer platform note
 # On every card whose text MC wrote as fact. The platform checks who may post and where, never whether the text is true: on
 # 8 December an approved issue gave a cause nobody had looked up, and both partners later repeated it as the record.
 NOT_CHECKED = "Not checked against a record: the text below is Master Craftsman's own account."
@@ -912,21 +913,28 @@ class ToolService:
             cur.execute("SELECT clock_timestamp() AS now")
             expires_at = cur.fetchone()["now"] + offers.PROPOSAL_WINDOW
         untrusted = untrusted_turn or tainted or not self.isolated_runtime
+        until = offers.expiry_words(expires_at, self.display_tz)
+
+        def card_for(code):
+            reason = ("A build always needs its code: a plain “yes” starts nothing." if named_only else
+                      _code_reason(code, isolated=self.isolated_runtime, tainted=tainted, untrusted_turn=untrusted_turn))
+            how = (f"Reply “yes {code}” to start it" if named_only else f"Reply “yes {code}” to approve" if untrusted
+                   else f"Reply “yes” as your next message (or “yes {code}”)")
+            return (f"Proposal {code}, made while answering your last message, waiting for you:\n\n{words}\n\n"
+                    f"{how}, or “no”. Nothing happens until you do. This offer expires at {until} "
+                    f"({PROPOSAL_MINUTES} minutes after it was made)."
+                    + (f"\n\n{reason}" if reason else ""))
+        over = len(card_for("P-XXXX")) - CARD_MAX
+        if over > 0:                          # the page would not keep it, and MC could not tell why it was withdrawn
+            return result("refused", "proposal_too_long", f"Nothing was proposed: Robert's card is {over} characters too long. "
+                          "He approves the whole text, so it is never cut. Shorten the text by at least that much and propose it again.")
         effect = effects.begin_turn_effect(conn, b, req, worker=self.worker)
         proposal_id, operation_id = str(uuid4()), str(uuid4())
         key = offers.note_key(proposal_id)
-        until = offers.expiry_words(expires_at, self.display_tz)
         with _cursor(conn) as cur:
             for _ in range(5):
                 code = "P-" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(4))
-                reason = ("A build always needs its code: a plain “yes” starts nothing." if named_only else
-                          _code_reason(code, isolated=self.isolated_runtime, tainted=tainted, untrusted_turn=untrusted_turn))
-                how = (f"Reply “yes {code}” to start it" if named_only else f"Reply “yes {code}” to approve" if untrusted
-                       else f"Reply “yes” as your next message (or “yes {code}”)")
-                card = (f"Proposal {code}, made while answering your last message, waiting for you:\n\n{words}\n\n"
-                        f"{how}, or “no”. Nothing happens until you do. This offer expires at {until} "
-                        f"({PROPOSAL_MINUTES} minutes after it was made)."
-                        + (f"\n\n{reason}" if reason else ""))
+                card = card_for(code)
                 cur.execute("SAVEPOINT tool_code")
                 try:
                     cur.execute("""INSERT INTO guild.mc_tool_proposals (proposal_id, principal_id, environment,

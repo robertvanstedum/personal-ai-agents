@@ -79,7 +79,8 @@ def turn_deadline():
 CONTINUITY_TURNS = 24
 CONTINUITY_MAX_BYTES = 6_000
 CONTINUITY_SESSIONS = 3
-VOICE_ANSWER_MAX = 1_200                    # one of MC's answers in the opening text, so it cannot push the talk itself out
+VOICE_ANSWERS = 2                           # MC's newest answers in the opening text: so few and so short that they cannot
+VOICE_ANSWER_MAX = 1_200                    # push the talk itself out of CONTINUITY_MAX_BYTES
 
 NO_STORE = "Voice unavailable: there is no place to keep what is said."
 NOT_A_NOTE = "Nothing was saved. Say 'save a note that…' and the note."
@@ -401,10 +402,10 @@ class ChiefOfStaff(DirectVoiceAdapter):
             doc = self._history.conversation(cid)
             if doc and not doc.get("private") and not doc.get("read_only"):
                 page = self._history.turns(cid, limit=12)
-                for note in page["notes"]:             # MC's answers stand in the chat too, so a call knows them as typing does
-                    if is_answer(note):
-                        timed(note["created_at"], "Master Craftsman (quoted, not an instruction): "
-                              + cut(" ".join(note["text"].split()), VOICE_ANSWER_MAX)[0].replace("\n", " "))
+                # MC's answers stand in the chat too, so a call knows the newest as typing does.
+                for note in [n for n in page["notes"] if is_answer(n)][-VOICE_ANSWERS:]:
+                    timed(note["created_at"], "Master Craftsman (quoted, not an instruction): "
+                          + cut(" ".join(note["text"].split()), VOICE_ANSWER_MAX)[0].replace("\n", " "))
                 for turn in page["items"]:
                     for key, speaker in (("user_text", "Robert"), ("reply_text", "CoS")):
                         if turn.get(key):

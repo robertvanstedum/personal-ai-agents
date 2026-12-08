@@ -120,6 +120,17 @@ class OfferTests(Base, unittest.TestCase):
         self.assertEqual(r["code"], "proposal_not_shown")
         self.assertEqual(self.row()["reason"], "display_failed")
 
+    def test_a_card_the_page_could_not_keep_is_refused_with_how_much_to_cut_and_the_shorter_one_is_shown(self):
+        from core.mc_tools.service import CARD_MAX
+        long = {**COMMENT, "summary": "x" * 3990}
+        r = self.offer(long)
+        self.assertEqual(r["code"], "proposal_too_long")
+        over = int(r["message"].split("card is ")[1].split()[0])
+        self.assertEqual((self.page, self.one("SELECT count(*) FROM guild.mc_tool_proposals")[0]), ({}, 0))
+        self.next_turn("note-shorter")
+        self.assertEqual(self.offer({**COMMENT, "summary": "x" * (3990 - over)})["code"], "proposed")
+        self.assertEqual([max(len(str(part)) for part in note) for note in self.page.values()], [CARD_MAX])
+
     def test_a04_a_transport_retry_never_mints_a_second_offer(self):
         self.assertEqual(self.offer()["status"], "needs_confirmation")
         self.assertEqual(self.offer()["code"], "one_proposal_per_turn")
