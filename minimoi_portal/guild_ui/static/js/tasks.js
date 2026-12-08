@@ -187,7 +187,7 @@ export function initTasks(page) {
           const result = await send(`/tasks/${action}`, { task_id: task.task_id, text, idempotency_key: operationKey }, card);
           if (!result) return;
           if (result.state === 'correction_recorded') {
-            say('Correction recorded. The task has not been replaced yet; CoS must propose the new reading for your confirmation.');
+            say('Correction recorded. The task itself has not changed. Both partners now see your words with it: ask one to propose the corrected work, confirm that, then cancel this task.');
           } else if (result.state === 'cancel_recorded') {
             if (!await showTask(task.task_id)) return;
             say('Cancellation recorded. Existing external effects may still need reconciliation.');

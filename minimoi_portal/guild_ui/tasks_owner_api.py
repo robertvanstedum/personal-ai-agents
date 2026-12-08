@@ -12,7 +12,7 @@ this module, cannot produce one.
   confirmed terms). Ids are ``<step>-<interpretation key>``, so a retry finishes forward.
 - ``POST /tasks/decline``: {interpretation_id, proposal_digest, idempotency_key}: the source, then dispose rejected.
 - ``POST /tasks/correct``: {task_id, text, idempotency_key}: Robert's words as a correction of the task's source;
-  then CoS proposes the new reading, and he confirms it in the same view.
+  both partners read them with the task (find_work.py). The task itself does not change.
 - ``POST /tasks/cancel``: {task_id, text, idempotency_key}: Robert's words as a correction, then correction.apply
   with change cancel. Open effects come back for the view to show.
 
@@ -304,7 +304,8 @@ def correct():
     _, r = _send(client, src)
     from flask import jsonify
     return r if r is not None else jsonify(state="correction_recorded", task_id=task["task_id"], source_event_id=sid,
-                                           next="CoS proposes the corrected reading; confirm it here.")
+                                           next="The task has not changed. Both partners see these words with it; ask one to propose the "
+                                                "corrected work, confirm that, then cancel this task.")
 
 
 def cancel():

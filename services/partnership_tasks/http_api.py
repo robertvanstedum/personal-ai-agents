@@ -10,6 +10,7 @@
     GET  /v1/tasks/<id>/release-gate[?artifact_set_digest=...]
     GET  /v1/work[?seat=...]              a seat's own work (the principal may name any seat)
     GET  /v1/open                         open work in the caller's scopes
+    GET  /v1/find?query=...               tracked work for a partner: recent, by id or by words (find_work.py)
     GET  /v1/pending                      proposals waiting for the principal's confirmation (principal only)
     GET  /v1/pending/unfinished           confirmed proposals whose task was never made, to finish (principal only)
     GET  /v1/history?words=...            next-session recall over requests
@@ -398,6 +399,17 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
         if t is None:
             return jsonify(error="not_authenticated"), 401
         return _json(open_work(svc, t))
+
+    @app.get("/v1/find")
+    def find():
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        from services.partnership_tasks.find_work import QUERY_MAX, find_work
+        query = request.args.get("query") or ""
+        if len(query) > QUERY_MAX:
+            return jsonify(error="bad_request"), 400
+        return _json(find_work(svc, t, query))
 
     @app.get("/v1/pending")
     def pending():

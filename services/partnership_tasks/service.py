@@ -248,15 +248,24 @@ def lineage(req: dict) -> set:
             | {e["source_event_id"] for e in req["refinements"]})
 
 
-def unreconciled(journal: Journal, readable, source_ids, cited) -> list[str]:
-    """C06: corrections (transitively: corrections of corrections) of these source events, visible to the caller,
-    that ``cited`` does not include. Out-of-scope corrections are neither counted nor revealed."""
+def correction_events(journal: Journal, readable) -> list[dict]:
+    """Every recorded correction the caller may see. Out-of-scope corrections are neither counted nor revealed."""
     folder = journal.root / DIRS["source_event"]
     events = []
     for path in sorted(folder.glob("SE-*.json")) if folder.is_dir() else []:
         ev = journal.read(f"{DIRS['source_event']}/{path.name}")
         if ev and ev["data_scope"] in readable and ev["correction_of"]:
             events.append(ev)
+    return events
+
+
+def unreconciled(journal: Journal, readable, source_ids, cited) -> list[str]:
+    """C06: corrections (transitively: corrections of corrections) of these source events, visible to the caller,
+    that ``cited`` does not include."""
+    return unreconciled_in(correction_events(journal, readable), source_ids, cited)
+
+
+def unreconciled_in(events, source_ids, cited) -> list[str]:
     targets, found, changed = set(source_ids) | set(cited), [], True
     while changed:
         changed = False

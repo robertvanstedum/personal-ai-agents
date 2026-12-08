@@ -22,6 +22,12 @@ import requests
 from core.canonical_json import digest
 
 
+# Said with tracked work that has such corrections, in the same words to both partners (find_work.py).
+CORRECTION_NOTE = ("corrections_not_taken_up are the owner's recorded words that the task does not follow yet: say them, and "
+                   "that nothing has changed in the task. The corrected work can be proposed as a new task for the owner to "
+                   "confirm; the owner then cancels the old one.")
+
+
 class TaskServiceUnavailable(RuntimeError):
     """The outcome could not be confirmed. ``answer`` is the receipt lookup's word, or None if it was unreachable."""
 
@@ -352,6 +358,14 @@ class TaskClient:
         r = self._call("GET", "/v1/open")
         if r.status_code != 200:
             raise TaskServiceUnavailable(f"open work failed: HTTP {r.status_code}")
+        return r.json()
+
+    def find_work(self, query: str = "") -> dict:
+        """Tracked work as a partner looks for it: recent, by id (task, request or proposal) or by words."""
+        from urllib.parse import quote
+        r = self._call("GET", "/v1/find?query=" + quote(query[:200], safe=""))
+        if r.status_code != 200:
+            raise TaskServiceUnavailable(f"find failed: HTTP {r.status_code}")
         return r.json()
 
 
