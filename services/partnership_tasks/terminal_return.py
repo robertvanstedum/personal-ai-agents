@@ -17,7 +17,8 @@ def text(status):
 
 
 def intent(planner, task):
-    """Called under the task journal writer lock, for a new terminal transition."""
+    """Called under the task journal writer lock, for a new terminal transition. Nothing is queued for a lead without a
+    receiver (TaskService ``terminal_returns``): a message no one can take would wait forever."""
     from services.partnership_tasks.service import SCHEMAS, path_of
     if task['data_scope'] != 'personal' or task['state'] not in STATES:
         return []
@@ -29,7 +30,7 @@ def intent(planner, task):
     ref = source['source']
     lead = STORES.get(ref['store'])
     parts = ref['id'].split(':')
-    if (lead is None or source['provenance']['origin'] != 'platform'
+    if (lead not in planner.svc.terminal_returns or source['provenance']['origin'] != 'platform'
             or request['data_scope'] != 'personal' or source['data_scope'] != 'personal'
             or len(parts) != 2 or not all(parts)):
         return []

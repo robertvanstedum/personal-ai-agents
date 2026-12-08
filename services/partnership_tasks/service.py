@@ -65,11 +65,16 @@ def path_of(target_type: str, target_id: str) -> str:
 
 class TaskService:
     def __init__(self, root: Path | str, environment: str, bindings: Bindings, *, grants: Grants | None = None,
-                 clock: Callable[[], str] = _now, charters=None, helper_returns: bool = False):
+                 clock: Callable[[], str] = _now, charters=None, helper_returns: bool = False,
+                 terminal_returns=()):
         if environment not in ("synthetic", "dev", "staging", "prod"):
             raise ValueError("environment")
         self.environment = environment
         self.helper_returns = helper_returns
+        # The leads whose end-of-task receiver is running. Without one, no message is queued: nothing could take it.
+        self.terminal_returns = frozenset(terminal_returns)
+        if self.terminal_returns - {"mc", "cos"}:
+            raise ValueError("terminal_returns")
         self.bindings = bindings
         self.grants = grants or Grants()
         from services.partnership_tasks.charters import SCHEDULE_STORE, Charters
@@ -136,6 +141,8 @@ class TaskService:
             out = []
             for path in sorted(folder.glob("OB-*.json")) if folder.is_dir() else []:
                 ob = self.journal.read(f"{DIRS['outbox']}/{path.name}")
+                if ob and ob["reason"] == "task_terminal_status" and ob["state"] == "pending" and not ob["attempts"]:
+                    continue                    # the report that this task ended, never sent: no effect can exist of it
                 if ob and ob["task_id"] in task_ids and ((ob["operation"] == "admit_bundle" and ob["state"] in ("attempted", "unknown", "conflict"))
                              or (ob["operation"] == "publish_return" and ob["state"] in ("pending", "attempted", "unknown", "conflict"))) \
                         and ob["data_scope"] in binding.read_scopes:

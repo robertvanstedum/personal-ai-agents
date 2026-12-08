@@ -74,6 +74,9 @@ class NoticePort(Protocol):
     def lookup(self, operation_id: str, *, attempt: int) -> dict: ...
 
 
+_held: set[str] = set()
+
+
 def drain_once(svc, token: str, harness: HarnessPort, operation_id: str, notices: NoticePort | None = None, lead_wake: NoticePort | None = None,
                publication: NoticePort | None = None) -> str:
     """Advance one operation by at most one send or one lookup.
@@ -100,9 +103,11 @@ def drain_once(svc, token: str, harness: HarnessPort, operation_id: str, notices
     if op["state"] == "pending":
         ready = getattr(destination, 'ready_for', None)
         if callable(ready) and ready(op) is not True:
-            import logging
-            logging.getLogger(__name__).warning(
-                "outbox held before attempt: %s destination_not_configured_for_kind", operation_id)
+            if operation_id not in _held:                   # once per process, not once per pass
+                _held.add(operation_id)
+                import logging
+                logging.getLogger(__name__).info(
+                    "outbox held before attempt: %s destination_not_configured_for_kind", operation_id)
             return "pending"
         res = record("attempted")
         if res["outcome"] != "accepted" or res.get("replayed"):

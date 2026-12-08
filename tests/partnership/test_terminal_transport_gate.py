@@ -19,13 +19,16 @@ class Session:
 
 
 def test_unconfigured_terminal_stays_pending_without_attempt_or_network(caplog):
-    original=row();writes=[];session=Session()
+    caplog.set_level('INFO');original=row('task_terminal_status');original['operation_id']='OB-publish-held-once';writes=[];session=Session()
     svc=SimpleNamespace(get=lambda *args:deepcopy(original),submit=lambda *args:writes.append(args))
     port=Port(read_outbox=lambda _:original,endpoints={'mc':('http://legacy','legacy-token')},
               channel='publication',session=session)
     assert drain_once(svc,'drainer',None,original['operation_id'],publication=port)=='pending'
     assert writes==[] and session.calls==[] and original['attempts']==[]
     assert 'destination_not_configured_for_kind' in caplog.text
+    for _ in range(3):                       # every later pass holds it without another line
+        assert drain_once(svc,'drainer',None,original['operation_id'],publication=port)=='pending'
+    assert caplog.text.count('destination_not_configured_for_kind')==1
     with pytest.raises(DestinationUnreachable):port.lookup(original['operation_id'],attempt=1)
     assert session.calls==[]
 
@@ -80,3 +83,14 @@ def test_removed_terminal_configuration_preserves_uncertainty(state):
     assert drain_once(svc,'drainer',None,current['operation_id'],publication=port)=='unknown'
     assert session.calls==[]
     assert recorded==(['unknown'] if state=='attempted' else [])
+
+
+def test_a_held_row_is_not_part_of_the_pass_report():
+    from datetime import datetime,timezone
+    from services.partnership_tasks.worker import one_pass
+    held=row();held.update(operation_id='OB-publish-quiet',created_at='2026-12-07T00:00:00+00:00')
+    port=Port(read_outbox=lambda _:held,endpoints={'mc':('http://legacy','t')},channel='publication',session=Session())
+    svc=SimpleNamespace(get=lambda *_:deepcopy(held),submit=lambda *_:pytest.fail('nothing to record'))
+    report=one_pass(drainer=SimpleNamespace(outbox_pending=lambda:[deepcopy(held)]),svc=svc,harness=object(),
+                    notices=None,door=None,publication=port,clock=lambda:datetime.now(timezone.utc))
+    assert report=={'drained':[],'door':[]}         # an empty report writes no line

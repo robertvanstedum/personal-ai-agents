@@ -440,6 +440,8 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
 def main(argv=None) -> int:
     """``python -m services.partnership_tasks.http_api`` with PARTNERSHIP_ROOT, PARTNERSHIP_ENVIRONMENT,
     PARTNERSHIP_BINDINGS (seat bindings file) and optional PARTNERSHIP_GRANTS, PARTNERSHIP_HOST, PARTNERSHIP_PORT.
+    PARTNERSHIP_TERMINAL_RETURNS names the leads ("mc,cos") whose end-of-task receiver runs; unset, none does. Set it
+    together with the worker's PARTNERSHIP_{MC,COS}_TERMINAL_RETURN_URL and _TOKEN_FILE.
     Refuses to create a store: the root must already hold a journal (provisioned by the B4 package)."""
     import os
     from pathlib import Path
@@ -460,7 +462,9 @@ def main(argv=None) -> int:
     from services.partnership_tasks.charters import load_if_approved
     charters = load_if_approved(os.environ)                                       # a mismatch refuses the start
     svc = TaskService(root, environment, Bindings.load(os.environ["PARTNERSHIP_BINDINGS"]), grants=grants, charters=charters,
-                      helper_returns=os.environ.get("PARTNERSHIP_HELPER_RETURNS") == "1")
+                      helper_returns=os.environ.get("PARTNERSHIP_HELPER_RETURNS") == "1",
+                      terminal_returns=[s.strip() for s in os.environ.get("PARTNERSHIP_TERMINAL_RETURNS", "").split(",")
+                                        if s.strip()])
     from core import portal_assertion as PA
     nonce_file = os.environ.get("PARTNERSHIP_OWNER_NONCE_FILE")
     from services.partnership_tasks.planning_studio import from_config

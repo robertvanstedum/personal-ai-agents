@@ -89,7 +89,8 @@ def one_pass(*, drainer, svc, harness, notices, door, token=None,
             continue
         try:
             state = drain_once(svc, token, harness, row["operation_id"], notices, lead_wake=lead_wake, publication=publication)
-            report["drained"].append((row["operation_id"], state))
+            if (row["state"], state) != ("pending", "pending"):      # still waiting as before is no news
+                report["drained"].append((row["operation_id"], state))
         except Exception:
             _log.exception("partnership worker: drain failed for %s", row["operation_id"])
     if hasattr(harness, "stop_stale_cards") and not elsewhere:

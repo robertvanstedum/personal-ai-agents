@@ -24,8 +24,8 @@ def dev_commands(monkeypatch):
 from tests.cos.test_history import send
 
 
-def setup(tmp_path, lead='cos', canonical=True, source_token='tok-platform'):
-    svc=service(tmp_path/'tasks',environment='dev'); flow=Flow(svc)
+def setup(tmp_path, lead='cos', canonical=True, source_token='tok-platform', receivers=('mc','cos')):
+    svc=service(tmp_path/'tasks',environment='dev',terminal_returns=receivers); flow=Flow(svc)
     history=History(tmp_path/'history','dev')
     cid=history.create('Synthetic task')['conversation_id'];tid='t-000000000001'
     history.begin(send(cid,tid));history.answer(cid,tid,'Work recorded.')
@@ -313,3 +313,35 @@ def test_unconfirmed_runner_is_not_fabricated_terminal_status(tmp_path):
         reader=SimpleNamespace(get=lambda kind,key:r.svc.get(kind,key,'tok-cos')))
     assert door.settle(dict(task_id='TK-terminal',fence=0,_items=[dict(state='unknown')]),{})==[]
     assert rows(r)==[]
+
+
+# Staging, 7 Dec 2026: no receiver was set up, and every ended task still queued a message nobody could take.
+
+@pytest.mark.parametrize('lead',['mc','cos'])
+@pytest.mark.parametrize('state',['failed','canceled','rejected','completed'])
+def test_no_message_is_queued_for_a_lead_without_a_receiver(tmp_path,lead,state):
+    other={'mc':'cos','cos':'mc'}[lead]
+    r=setup(tmp_path,lead,receivers=(other,))
+    assert terminal(r,state)==[]
+    assert r.svc.get('task','TK-terminal','tok-principal')['state']==state
+
+
+def test_a_service_started_without_the_setting_has_no_receivers(tmp_path):
+    from services.partnership_tasks.service import TaskService
+    r=setup(tmp_path)
+    assert TaskService(tmp_path/'plain','dev',r.svc.bindings).terminal_returns==frozenset()
+    with pytest.raises(ValueError):
+        TaskService(tmp_path/'bad','dev',r.svc.bindings,terminal_returns=('codex',))
+
+
+def test_the_end_message_itself_is_not_an_unresolved_effect_until_it_was_sent(tmp_path):
+    r=setup(tmp_path);t=r.svc.get('task','TK-terminal','tok-principal')
+    c=cmd('task.transition','task','TK-terminal',dict(to='canceled',reason='not needed',waiting=None,
+        evidence_refs=[ref('harness','end')],fence_generation=t['fence_generation']),expected=t['revision'])
+    result=r.svc.submit(c,'tok-cos')
+    assert result['outcome']=='accepted' and result['open_effects']==[]
+    row=rows(r)[0]                                  # queued before the fix, or with a receiver: it waits, unseen
+    assert row['state']=='pending' and row['attempts']==[]
+    from services.partnership_tasks.outbox import _cmd,RUNTIME
+    assert r.svc.submit(_cmd(row,'attempted',environment='dev',runtime=RUNTIME),'tok-drainer')['outcome']=='accepted'
+    assert r.svc.submit(c,'tok-cos')['open_effects']==[row['operation_id']]      # sent, answer not known: it shows
