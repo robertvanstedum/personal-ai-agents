@@ -418,3 +418,29 @@ def test_unreadable_chats_are_said_and_the_meeting_goes_on(world, tmp_path):
     ConversationStore(str(tmp_path/'chats'), base_floor='guild').list('robert')
     assert world.bridge.run(IDS)['outcome'] == 'done'
     assert UNREAD in seen[0]
+
+
+def test_one_damaged_chat_is_said_beside_the_others(world, tmp_path):
+    from core.recent_talk import PART_UNREAD
+    from floor_db_helpers import SqliteFloor
+    from minimoi_portal.guild_ui.stores import MASTER_CRAFTSMAN
+    chat, seen = _with_chats(world, tmp_path, SqliteFloor(tmp_path/'floor').store())
+    chat('Through CoS', ('Registered as Build Log item 175.', MASTER_CRAFTSMAN))
+    (tmp_path/'chats'/'conversations'/'c-00000000dead.json').write_text('{')
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    assert PART_UNREAD in seen[0] and 'item 175' in seen[0]
+
+
+def test_a_guest_who_joins_while_the_last_words_are_written_never_gets_the_answer(world):
+    """Grok's review of slice 9: the watcher looks once a second, and the answer may hold the owner's private chats."""
+    w, collect = world, world.bridge.collect
+    def joined(*a, **k):
+        answer = collect(*a, **k)
+        w.records.turn['room_members'].append({'id': 'guest'})
+        return answer
+    w.bridge.collect = joined
+    output = w.bridge.run(IDS)
+    assert output['outcome'] == 'error' and output['detail'] == 'stopped_outcome_uncertain'
+    assert 'Issue read' not in str(output) and not w.notes and w.backend.calls == 1
+    w.records.turn['room_members'].pop()
+    assert 'Issue read' not in str(w.bridge.run(IDS)) and w.backend.calls == 1

@@ -240,15 +240,18 @@ class Bridge:
         from core import recent_talk as T
         from .conversations import conversations_of
         try:
-            chats = [c for c in conversations_of(self.services).list(self.principal, hide_empty=True) if not c.get('uat')]
+            store = conversations_of(self.services)
+            chats = [c for c in store.list(self.principal, hide_empty=True) if not c.get('uat')]
+            unread = bool(store.unreadable)
             chats.sort(key=lambda c: c.get('updated_at') or '', reverse=True)      # list puts pinned ones first
             rows = []
             for chat in chats[:T.CHATS]:
                 page = self.services.floor.for_floor(chat['notes_floor']).list_notes(limit=T.SHOWN)
                 if not page.ok:
-                    return T.UNREAD
+                    unread = True
+                    continue
                 rows.extend((n['created_at'], n['author_label'] or n['who'], n['text']) for n in page.data['notes'])
-            return T.quoted(rows)
+            return T.quoted(rows, unread=unread)
         except Exception as exc:
             _log.warning('recent chats not read for a meeting (%s)', type(exc).__name__)
             return T.UNREAD
@@ -516,6 +519,10 @@ class Bridge:
                 def turn(self, request):
                     raise ValueError('stream_required')  # no buffered retry or second dispatch
             answer = self.collect(BoundBackend(), req, on_run=run['binding'].attach_run)
+            try:
+                self.admitted(ids)         # the watcher looks once a second: nobody who joined since gets this answer
+            except Exception:
+                self.stop(correlation)
             with self.lock:
                 if cancel.is_set():
                     output = result('error', 'stopped_outcome_uncertain')
