@@ -177,6 +177,9 @@ def missing(cfg, new_vault=False):
     return out
 
 
+ORPHAN = 'loaded, but its launchd file is gone, so it could not be put back; restore the file, or unload it with launchctl bootout'
+
+
 def check_ready(args, lc, agents):
     """Everything that can stop an apply, before any change."""
     cfg, raw, origin = load_profile(args.home, agents)
@@ -196,6 +199,8 @@ def check_ready(args, lc, agents):
             problems.append(f'{job}: {plist} is a link')
         elif plist.is_file() and installed_pin(plist) is None and job not in args.replace:
             problems.append(f'{job}: installed another way; add --keep {job} (leave it) or --replace {job}')
+        elif not plist.exists() and lc.state(LABELS[job]) != 'absent':
+            problems.append(f'{job}: {ORPHAN}')
         elif job != 'ask' and lc.state(LABELS[job]) == 'running':
             problems.append(f'{job}: running now; try again when it has finished')
     return cfg, raw, origin, problems
@@ -336,6 +341,9 @@ def undo(args, lc, agents):
     busy = [label for label in doc['jobs'] if label != LABELS['ask'] and lc.state(label) == 'running']
     if busy:
         raise Refused(f"running now: {', '.join(busy)}; try again when finished")
+    orphans = [label for label in doc['jobs'] if not (agents / f'{label}.plist').exists() and lc.state(label) != 'absent']
+    if orphans:
+        raise Refused(f"{', '.join(orphans)}: {ORPHAN}")
     edited = [label for label, want in doc['jobs'].items()
               if (agents / f'{label}.plist').is_file() and sha(agents / f'{label}.plist') != want['plist']]
     if edited:

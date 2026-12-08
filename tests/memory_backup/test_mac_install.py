@@ -148,6 +148,22 @@ def test_a_job_that_was_switched_off_is_off_again_after_undo_or_a_failure(mac, f
     assert mac.files() == files and mac.loaded() == loaded
 
 
+def test_a_loaded_job_whose_file_is_gone_stops_apply_and_undo(mac, capsys):
+    """It could not be put back, so nothing is touched."""
+    mac.hand_made()
+    kept = mac.plist("sync").read_bytes()
+    for action in (("apply", "--keep", "backup", "--replace", "watchdog"), ("undo",)):
+        mac.plist("sync").unlink()
+        files, loaded = mac.files(), mac.loaded()
+        assert mac.do(*action) != 0 and "launchd file is gone" in "".join(capsys.readouterr())
+        assert mac.files() == files and mac.loaded() == loaded
+        mac.plist("sync").write_bytes(kept)
+        if action[0] == "apply":
+            assert mac.do(*action) == 0
+            kept = mac.plist("sync").read_bytes()
+    assert mac.do("undo") == 0
+
+
 def test_a_running_job_is_never_interrupted(mac, capsys):
     mac.hand_made()
     files = mac.files()

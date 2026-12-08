@@ -48,7 +48,7 @@ The settings are copied from the installed jobs to `~/minimoi-runtime/vault-mac/
 The complete installer is issue 540 and is not built. This command does the jobs. Before it, the Mac needs:
 
 1. **The checkout** with a Python environment at `venv` that has `requirements-vault.txt` installed, `age`, the AWS command line, and Ollama with `nomic-embed-text`. The index job refuses any other version of that model.
-2. **The profile.** Copy `config/vault_runtime.example.json` to `~/minimoi-runtime/vault-mac/profile.json` and fill it in, or use the copy kept in the private planning repository. It holds paths and names, never a key. The optional settings are explained at the top of `scripts/vault/runtime_install.py`.
+2. **The profile.** Copy `config/vault_runtime.example.json` to `~/minimoi-runtime/vault-mac/profile.json` and fill it in, or use the copy kept in the private planning repository (`operations/OPS-2026-12-08-mac-vault-setup`). It holds paths and names, never a key. The optional settings are explained at the top of `scripts/vault/runtime_install.py`.
 3. **Two secrets in the Keychain,** typed by the owner: the Vault's AWS keys (`scripts/vault/aws_keychain_credentials.py` names the two entries) and the identity named by `mc_pull_identity` and `cos_pull_identity`.
 4. **The Vault itself,** restored from the encrypted backup. `apply` refuses an empty Vault, because the jobs would carry on from it. A restore needs the backup's private key, so a copy of that key must exist somewhere other than the old Mac.
 5. **The old Mac stopped.** Two Macs must not sync the same Vault: run `launchctl bootout gui/$(id -u)/com.vanstedum.minimoi-vault-sync` there first, and the same for `vault-mc-pull` and `vault-cos-pull`.

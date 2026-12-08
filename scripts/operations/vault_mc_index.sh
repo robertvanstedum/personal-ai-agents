@@ -51,15 +51,22 @@ stays() {  # $1 exit code, $2 why: the line made by hand keeps running, alone (t
   rm -f "$CRON"; say "$2; the old schedule stays"; exit "$1"
 }
 
+compare() {  # 0 when this host's old rules file, the running release and the new one say the same; else the exit code, with WHY set
+  local theirs ours next
+  ours="$(digest)" && next="$(digest "$NEXT_RULES")" && theirs="$(digest "$OLD_RULES")" && [[ -n "$ours" && -n "$next" && -n "$theirs" ]] \
+    || { WHY="failed: the rules cannot be compared"; return 1; }
+  [[ "$theirs" == "$ours" && "$theirs" == "$next" ]] \
+    || { WHY="refused: $OLD_RULES (${theirs:0:12}) is not the same as the running release (${ours:0:12}) and the new one (${next:0:12})"; return 4; }
+}
+retire() { mv -f "$OLD_RULES" "$OLD_RULES.retired"; }  # no longer read: renamed, so nobody edits it expecting an effect
+
 take_over() {  # $1 root's crontab, $2 the line made by hand
-  local tab="$1" old="$2" theirs ours next without now backup
+  local tab="$1" old="$2" without now backup rc=0
   # only the line we know: one line, these two files. Anything else is for a person to look at.
   [[ "$old" != *$'\n'* && "$old" == *" --rules /vault-mc/rules.mc.json "* && "$old" == *" --private /vault-mc/career_filter.private.json "* ]] \
     || stays 4 "refused: root's crontab runs the index in a way this script does not know"
-  ours="$(digest)" && next="$(digest "$NEXT_RULES")" && theirs="$(digest "$OLD_RULES")" && [[ -n "$ours" && -n "$next" && -n "$theirs" ]] \
-    || stays 1 "failed: the rules cannot be compared"
-  [[ "$theirs" == "$ours" && "$theirs" == "$next" ]] \
-    || stays 4 "refused: this host's rules (${theirs:0:12}) are not those of the running release (${ours:0:12}) and the new one (${next:0:12})"
+  compare || rc=$?
+  (( rc == 0 )) || stays "$rc" "$WHY"
   backup="$VMC/root-crontab.before-$(date -u +%Y%m%dT%H%M%SZ)"
   printf '%s\n' "$tab" > "$backup"
   without="$(grep -vxF -- "$old" <<< "$tab" || true)"
@@ -71,7 +78,7 @@ take_over() {  # $1 root's crontab, $2 the line made by hand
     [[ "$now" != "$tab" ]] || stays 1 "failed: root's crontab could not be changed"
     say "FAILED: root's crontab is not as it was; its copy is $backup. The release's schedule is in place"; exit 1
   fi
-  mv -f "$OLD_RULES" "$OLD_RULES.retired"       # no longer read: renamed, so nobody edits it expecting an effect
+  retire
   say "took over from root's crontab (copy: $backup)"
 }
 
@@ -85,9 +92,14 @@ write_cron() {
 install_job() {
   [[ -d "$VMC/index" ]] || { say "not set up on this host (setup makes the folders)"; exit 3; }
   [[ -f "$PRIVATE" ]] || { say "refused: $PRIVATE is missing; restore it, it may hold limits"; exit 4; }
-  local tab old; tab="$(crontab_now)" || { say "failed: root's crontab cannot be read"; exit 1; }
+  local tab old rc=0; tab="$(crontab_now)" || { say "failed: root's crontab cannot be read"; exit 1; }
   old="$(by_hand <<< "$tab")"
-  [[ -z "$old" ]] || take_over "$tab" "$old"
+  if [[ -n "$old" ]]; then take_over "$tab" "$old"
+  elif [[ -e "$OLD_RULES" ]]; then              # the line is gone but its rules are not: they may hold limits
+    compare || rc=$?
+    (( rc == 0 )) || { say "$WHY; nothing was changed. Move its limits to the private file, then rename it"; exit "$rc"; }
+    retire
+  fi
   write_cron
   say "installed $CRON"
 }

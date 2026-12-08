@@ -147,6 +147,16 @@ def test_a_line_it_does_not_know_is_left_to_a_person_and_stays_the_only_schedule
     assert host.tab.read_text() == before and not host.cron.exists() and (host.vmc / "rules.mc.json").exists()
 
 
+def test_a_rules_file_whose_line_is_gone_is_compared_too(host):
+    host.activated(rules=LIMITED, by_hand=False)
+    done = host.do("install")
+    assert done.returncode == 4 and "nothing was changed" in done.stdout
+    assert not host.cron.exists() and (host.vmc / "rules.mc.json").exists()
+    (host.vmc / "rules.mc.json").write_text(OPEN)
+    assert host.do("install").returncode == 0
+    assert host.cron.exists() and not (host.vmc / "rules.mc.json").exists() and (host.vmc / "rules.mc.json.retired").exists()
+
+
 def test_a_crontab_that_cannot_be_put_back_is_said_and_the_index_keeps_its_schedule(host):
     host.activated()
     done = host.do("install", CRONTAB_BROKEN="1")

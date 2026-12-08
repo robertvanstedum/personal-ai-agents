@@ -42,6 +42,8 @@ The index stays separate, with its own service and token, so limits can return w
 
 **The first release with this script takes over from the old setup** (a line in root's crontab and `rules.mc.json`, both made by hand). It first compares the rules on the server with those of the running release and of the release being deployed. Unless all three are the same it changes nothing, the old schedule keeps running, and the release's "Install host scripts" step shows `"vault_mc_index": "refused"`. If they match, it removes that one line, keeps a copy of the crontab in `/opt/minimoi/vault-mc/root-crontab.before-<time>`, and renames the old file to `rules.mc.json.retired`. To go back: `vault_mc_index.sh remove`, rename the file back, and `crontab` that copy (first check that no other line has changed since).
 
+If the line is already gone but `rules.mc.json` is still there, the script makes the same comparison. If the rules differ, it changes nothing and shows `refused`: move the file's limits to the private file, then rename it.
+
 ### Limit it again, or set up an instance that needs separation
 
 1. **Choose the limits.** `exclude_providers: ["minimoi-cos"]` keeps Chief of Staff conversations out. `terms` drops turns that match words. `exclude_records` holds single conversations. `career_filter.restricted.json` has the first two filled in.
