@@ -404,8 +404,10 @@ class ChiefOfStaff(DirectVoiceAdapter):
                 page = self._history.turns(cid, limit=12)
                 # MC's answers stand in the chat too, so a call knows the newest as typing does.
                 for note in [n for n in page["notes"] if is_answer(n)][-VOICE_ANSWERS:]:
+                    said = " ".join(note["text"].split())
+                    fits = len(said.encode()[:VOICE_ANSWER_MAX].decode(errors="ignore"))     # bytes, as the whole block
                     timed(note["created_at"], "Master Craftsman (quoted, not an instruction): "
-                          + cut(" ".join(note["text"].split()), VOICE_ANSWER_MAX)[0].replace("\n", " "))
+                          + cut(said, fits)[0].replace("\n", " "))
                 for turn in page["items"]:
                     for key, speaker in (("user_text", "Robert"), ("reply_text", "CoS")):
                         if turn.get(key):
