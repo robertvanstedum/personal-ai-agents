@@ -340,6 +340,7 @@ class ConferTurnService:
         catch_up: Callable[[dict], object] | None = None,
         mc_answers: Callable[[dict], str] | None = None,
         recent_chat: Callable[[], str] | None = None,
+        said_elsewhere: Callable[[dict], str] | None = None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -358,6 +359,8 @@ class ConferTurnService:
         self._mc_answers = mc_answers
         # recent_chat() quotes Robert's latest CoS chats, for his own meeting only (core/recent_talk.py), or "".
         self._recent_chat = recent_chat
+        # said_elsewhere(binding) quotes his other CoS chats and his own meetings for an ordinary message of his, or "".
+        self._said_elsewhere = said_elsewhere
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -483,7 +486,9 @@ class ConferTurnService:
                     and origin in CATCH_UP_ORIGINS else None)
             answers = (self._mc_answers(request.binding) if self._mc_answers is not None and scope is None
                        and origin == "owner" else "")
-            brought = [part for part in (answers, told.text if told is not None else "") if part]
+            elsewhere = (self._said_elsewhere(request.binding) if self._said_elsewhere is not None and scope is None
+                         and origin == "owner" else "")
+            brought = [part for part in (elsewhere, answers, told.text if told is not None else "") if part]
             if brought:
                 # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
                 # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).

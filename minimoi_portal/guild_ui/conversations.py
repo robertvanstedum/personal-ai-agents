@@ -147,6 +147,7 @@ class ConversationStore:
         self.dir = os.path.join(folder, FOLDER) if folder else None
         self.base_floor = base_floor
         self.unreadable = 0          # files skipped by the last list (#265 review F3)
+        self.damaged_at = 0.0        # when the newest of those was last written
 
     # ── files ──────────────────────────────────────────────────────────
     def _ensure_dir(self):
@@ -213,7 +214,7 @@ class ConversationStore:
             names = [n for n in os.listdir(self.dir) if n.endswith(".json") and not n.startswith(".")]
         except OSError as exc:
             raise ConversationStoreUnavailable(type(exc).__name__) from exc
-        out, bad = [], 0
+        out, bad, damaged = [], 0, 0.0
         for name in names:
             stem = name[:-5]
             cid = LEGACY_ID if re.fullmatch(r"legacy-[0-9a-f]{16}", stem) else stem
@@ -227,7 +228,11 @@ class ConversationStore:
                 out.append(conv)
             else:
                 bad += 1
-        self.unreadable = bad
+                try:
+                    damaged = max(damaged, os.stat(os.path.join(self.dir, name)).st_mtime)
+                except OSError:
+                    pass
+        self.unreadable, self.damaged_at = bad, damaged
         return out
 
     def _legacy(self, principal: str) -> dict:

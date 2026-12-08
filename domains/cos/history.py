@@ -193,14 +193,14 @@ class History:
         more = offset + limit < len(rows)
         return {"items": page, "next": str(offset + limit) if more else None}
 
-    def lately_used(self, since: datetime, limit: int) -> tuple[list[str], bool]:
+    def lately_used(self, since: datetime, limit: int, *, besides: str | None = None) -> tuple[list[str], bool]:
         """The ordinary chats written to since then, newest first, and whether one of them could not be read. Never Private,
-        test or read-only chats. It opens only those: ``conversations`` reads every chat there is."""
+        test or read-only chats, nor ``besides``. It opens only those: ``conversations`` reads every chat there is."""
         seen: dict[str, float] = {}
         for folder in ("turns", "notes"):
             for path in (self.root / folder).glob("*.jsonl"):
                 at = path.stat().st_mtime
-                if at >= since.timestamp():
+                if at >= since.timestamp() and path.stem != besides:
                     seen[path.stem] = max(at, seen.get(path.stem, 0))
         found, unread = [], False
         for cid in sorted(seen, key=seen.get, reverse=True):

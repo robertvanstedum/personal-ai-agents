@@ -828,29 +828,74 @@ def _mc_answers_for(binding: dict) -> str:
     return answers_for(_history, binding.get("history"))
 
 
-def _recent_chat() -> str:
-    """Robert's latest CoS chats, quoted for a meeting of only him, MC and CoS. Never Private, test or imported chats."""
+def _chat_rows(since, *, besides=None) -> tuple[list, bool]:
+    """(time, speaker, text) of Robert's CoS chats used since then, MC's answers there included, and whether one could not be
+    read. Never Private, test or imported chats."""
     from core import recent_talk as T
     from domains.cos.mc_send import is_answer
+    chats, unread = _history.lately_used(since, T.CHATS, besides=besides)
+    rows = []
+    for chat in chats:
+        try:
+            page = _history.turns(chat, limit=T.SHOWN)
+        except Exception:  # noqa: BLE001 - one damaged chat never hides the others
+            unread = True
+            continue
+        for turn in page["items"]:
+            rows.append((turn["created_at"], "Robert", turn.get("user_text")))
+            rows.append((turn.get("answered_at") or turn["created_at"], "CoS", turn.get("reply_text")))
+        rows.extend((n["created_at"], "MC", n["text"]) for n in page["notes"] if is_answer(n))
+    return rows, unread
+
+
+def _recent_chat() -> str:
+    """Robert's latest CoS chats, quoted for a meeting of only him, MC and CoS."""
+    from core import recent_talk as T
     if _history is None:
         return ""
     try:
-        chats, unread = _history.lately_used(datetime.now(timezone.utc) - T.WINDOW, T.CHATS)
-        rows = []
-        for chat in chats:
-            try:
-                page = _history.turns(chat, limit=T.SHOWN)
-            except Exception:  # noqa: BLE001 - one damaged chat never hides the others
-                unread = True
-                continue
-            for turn in page["items"]:
-                rows.append((turn["created_at"], "Robert", turn.get("user_text")))
-                rows.append((turn.get("answered_at") or turn["created_at"], "CoS", turn.get("reply_text")))
-            rows.extend((n["created_at"], "MC", n["text"]) for n in page["notes"] if is_answer(n))
+        rows, unread = _chat_rows(T.start())
         return T.quoted(rows, unread=unread)
     except Exception as exc:  # noqa: BLE001 - a meeting is answered without them rather than not at all
         log.warning("recent chats not read for a meeting (%s)", type(exc).__name__)
         return T.UNREAD
+
+
+def _said_elsewhere(binding: dict) -> str:
+    """What was said in Robert's other CoS chats and his own meetings since the last answered message of this chat began, to go
+    with his message. "" for a Private, test or imported chat, and for a turn that stands in no chat. Never raises."""
+    from core import recent_talk as T
+    ref = binding.get("history")
+    if _history is None or not isinstance(ref, dict):
+        return ""
+    try:
+        chat = _history.conversation(ref["conversation_id"])
+        turn = _history.turn(ref["conversation_id"], ref["turn_id"])
+        if not isinstance(chat, dict) or turn is None or chat.get("private") or chat.get("uat") or chat.get("read_only"):
+            return ""
+        before = _history.turns(ref["conversation_id"], before_seq=turn["seq"], limit=20)["items"]
+        answered = [t["created_at"] for t in before if t.get("status") in ("answered", "recovered")]
+    except Exception as exc:  # noqa: BLE001 - not known to be an ordinary chat: nothing is brought into it
+        log.warning("this chat not read, nothing brought from elsewhere (%s)", type(exc).__name__)
+        return ""
+    since = T.start(answered[-1] if answered else None)
+    rows, unread, met, met_unread = [], False, [], False
+    try:
+        rows, unread = _chat_rows(since, besides=ref["conversation_id"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("other chats not read for a message (%s)", type(exc).__name__)
+        unread = True
+    try:
+        folder = os.environ.get("COS_GUILDHALL_DIR")
+        met = T.MeetingTalk(folder).rows() if folder else []
+    except Exception as exc:  # noqa: BLE001
+        log.warning("recent meetings not read for a message (%s)", type(exc).__name__)
+        met_unread = True
+    try:
+        return T.quoted(rows, meetings=met, since=since, unread=unread, meetings_unread=met_unread, preface=T.ELSEWHERE)
+    except Exception as exc:  # noqa: BLE001 - a message is answered without them rather than not at all
+        log.warning("what was said elsewhere not quoted (%s)", type(exc).__name__)
+        return T.UNREAD + "\n" + T.MEETINGS_UNREAD
 
 
 def _backend_metadata() -> tuple[str, str]:
@@ -930,6 +975,7 @@ def _process_confer_turn(
         catch_up=_catch_up_for,
         mc_answers=_mc_answers_for,
         recent_chat=_recent_chat,
+        said_elsewhere=_said_elsewhere,
     )
     return service.handle(ConferTurnRequest(
         text=text,

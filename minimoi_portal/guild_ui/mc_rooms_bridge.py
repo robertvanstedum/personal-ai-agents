@@ -20,6 +20,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -235,26 +236,24 @@ class Bridge:
 
     # ---- files shared in the meeting (#681 D) ---------------------------------------------------------------
     def recent_chat(self):
-        """The owner's latest chats with MC, "Through CoS" included, quoted for this owner-only meeting. Never meetings
-        (list leaves them out) or test chats. A chat's platform notes hold the item he pointed at, so they come too."""
+        """The owner's latest chats with MC, "Through CoS" included, quoted for this owner-only meeting."""
         from core import recent_talk as T
-        from .conversations import conversations_of
+        from .said_elsewhere import chat_rows
         try:
-            store = conversations_of(self.services)
-            chats = [c for c in store.list(self.principal, hide_empty=True) if not c.get('uat')]
-            unread = bool(store.unreadable)
-            chats.sort(key=lambda c: c.get('updated_at') or '', reverse=True)      # list puts pinned ones first
-            rows = []
-            for chat in chats[:T.CHATS]:
-                page = self.services.floor.for_floor(chat['notes_floor']).list_notes(limit=T.SHOWN)
-                if not page.ok:
-                    unread = True
-                    continue
-                rows.extend((n['created_at'], n['author_label'] or n['who'], n['text']) for n in page.data['notes'])
+            rows, unread = chat_rows(self.services, self.principal, T.start())
             return T.quoted(rows, unread=unread)
         except Exception as exc:
             _log.warning('recent chats not read for a meeting (%s)', type(exc).__name__)
             return T.UNREAD
+
+    def keep_for_chats(self, turn, asked_at, said):
+        """His next chat with MC knows what was said here (core/recent_talk). Never fails an answer that was given."""
+        from core.recent_talk import MeetingTalk
+        try:
+            MeetingTalk(self.journal.root).keep(turn['room'], (turn.get('brief') or {}).get('title'), turn.get('transcript'),
+                words=turn['trigger']['text'], asked_at=asked_at, speaker='mc', reply=said)
+        except Exception as exc:
+            _log.warning('a meeting answer was not kept for his chats (%s)', type(exc).__name__)
 
     def meeting_files(self, turn):
         """Verified copies of the files shared in this owner-private meeting, staged where MC's read tools open them
@@ -446,7 +445,7 @@ class Bridge:
                 return output
             run = {'cancel': threading.Event(), 'binding': None}
             self.live[correlation] = run
-        cancel, halt = run['cancel'], threading.Event()
+        cancel, halt, asked_at = run['cancel'], threading.Event(), datetime.now(timezone.utc)
         ledger = None
         def monitor():
             while not halt.wait(1):
@@ -550,6 +549,7 @@ class Bridge:
                     output = result('error', answer.failure_class or 'outcome_uncertain')
                 self.journal.generated(operation, output)
             if output['outcome'] == 'done':
+                self.keep_for_chats(turn, asked_at, output['text'])
                 ledger.finish_stream('answered', None, 'openclaw', ledger.started)
             elif ledger.started:
                 ledger.finish_unknown('rooms_outcome_uncertain')

@@ -101,3 +101,30 @@ def test_real_context_hook_reads_only_current_fresh_owned_floor(monkeypatch):
         for changed in ({'principal':'foreign'},{'archived':True},{'record_mode':'off_record'},{'notes_floor':'another'}):
             fresh.clear();fresh.update(conv);fresh.update(changed)
             assert 'Für heute ist alles erledigt.' not in api._with_context('hi','hi',conv,'robert')
+
+
+def test_what_was_said_elsewhere_goes_with_the_message_under_the_same_rule(monkeypatch):
+    """Slice 10: the same fresh, owned, open, on-record chat as above; a failure there never fails the message."""
+    from minimoi_portal.guild_ui import api, mc_context, mc_registers, mc_regression, release_context, said_elsewhere
+    import minimoi_portal.guild_ui as guild
+    conv = {'id': 'c-test', 'principal': 'robert', 'notes_floor': 'this', 'archived': False}
+    floor, fresh, asked = Floor(), dict(conv), []
+    monkeypatch.setattr(api, 'cfg', lambda: {'services': 'the services'})
+    monkeypatch.setattr(guild, 'feature_environ', lambda: {})
+    for module, name in ((release_context, 'block'), (mc_registers, 'host_context'), (mc_regression, 'block'),
+                         (mc_context, 'board_block'), (mc_context, 'github_block')):
+        monkeypatch.setattr(module, name, lambda *a, **kw: '')
+    monkeypatch.setattr(api, '_backend_kind', lambda: 'openclaw')
+    monkeypatch.setattr(api, '_floor', lambda: floor)
+    monkeypatch.setattr(api, '_conv_floor', lambda current: floor)
+    monkeypatch.setattr(api, '_conversations', lambda: SimpleNamespace(get=lambda cid, principal: fresh))
+    monkeypatch.setattr(said_elsewhere, 'block', lambda *a, **kw: asked.append(a) or 'SAID ELSEWHERE')
+    with Flask(__name__).app_context():
+        out = api._with_context('hi', 'hi', conv, 'robert')
+        assert out.startswith('hi') and 'SAID ELSEWHERE' in out and asked == [('the services', fresh, 'robert', floor)]
+        for changed in ({'principal': 'foreign'}, {'archived': True}, {'record_mode': 'off_record'}, {'notes_floor': 'another'}):
+            fresh.clear(); fresh.update(conv); fresh.update(changed)
+            assert 'SAID ELSEWHERE' not in api._with_context('hi', 'hi', conv, 'robert')
+        fresh.clear(); fresh.update(conv)
+        monkeypatch.setattr(said_elsewhere, 'block', lambda *a, **kw: 1 / 0)
+        assert api._with_context('hi', 'hi', conv, 'robert').startswith('hi')

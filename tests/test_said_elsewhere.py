@@ -1,0 +1,158 @@
+"""Slice 10 (replay on staging, 8 December): what was said elsewhere comes with the owner's next message, for both partners.
+
+A minute after the meeting, MC had "no record of a Vault problem today" in a new chat."""
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent / "guild" / "shop_floor"))
+from core import recent_talk as T
+from minimoi_portal.guild_ui import said_elsewhere as S
+from minimoi_portal.guild_ui.conversations import ConversationStore
+from minimoi_portal.guild_ui.stores import Author, MASTER_CRAFTSMAN
+
+NOW = datetime(2026, 12, 8, 21, 2, tzinfo=timezone.utc)
+OWNER = Author("robert", "owner", "Robert")
+
+
+def ago(minutes):
+    return (NOW - timedelta(minutes=minutes)).isoformat(timespec="milliseconds")
+
+
+def said(text):
+    return [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+
+
+def line(speaker, text, minutes=5):
+    return {"speaker_id": speaker, "speaker": "any label", "kind": "message", "text": text, "created": ago(minutes)}
+
+
+def keep(folder, room="r1", title="Vault issue", transcript=(), words="What now?", reply="A separate issue.", now=NOW, **kw):
+    T.MeetingTalk(folder).keep(room, title, list(transcript), words=words, asked_at=now - timedelta(minutes=1),
+                               speaker=kw.get("speaker", "mc"), reply=reply, now=now)
+
+
+def test_a_meeting_is_kept_with_who_said_what_and_only_the_three_of_them(tmp_path):
+    keep(tmp_path, transcript=[line("cos", "It timed out at 14:45."), line("guest", "guest words"), line("platform", "joined")])
+    rows = T.MeetingTalk(tmp_path).rows()
+    assert [(r[1], r[2], r[3]) for r in rows] == [("Vault issue", "CoS", "It timed out at 14:45."), ("Vault issue", "Robert", "What now?"),
+                                                  ("Vault issue", "MC", "A separate issue.")]
+    out = T.quoted([], meetings=rows, preface=T.ELSEWHERE, now=NOW)
+    assert out.startswith(T.ELSEWHERE) and said(out)[0] == {"at": "2026-12-08 14:57", "meeting": "Vault issue", "speaker": "CoS",
+                                                            "text": "It timed out at 14:45."}
+
+
+def test_a_room_is_replaced_old_rooms_go_and_a_test_meeting_is_never_kept(tmp_path):
+    keep(tmp_path, room="old", title="Old", now=NOW - timedelta(hours=7))
+    for n in range(5):
+        keep(tmp_path, room=f"r{n}", title=f"Meeting {n}", now=NOW - timedelta(minutes=9 - n))
+    keep(tmp_path, room="r4", title="Meeting 4", reply="newer")
+    keep(tmp_path, room="t", title="uat-20261208T203613Z-txt")
+    rows = T.MeetingTalk(tmp_path).rows()
+    assert {r[1] for r in rows} == {"Meeting 4", "Meeting 3", "Meeting 2"}
+    assert [r[3] for r in rows if r[1] == "Meeting 4"] == ["What now?", "newer"]
+
+
+def test_a_busy_chat_never_pushes_the_meeting_out():
+    """Grok's review: one shared "newest ten" would drop the meeting again."""
+    chat = [(ago(1), "Robert", "漢" * 3000) for _ in range(40)]
+    met = [(ago(30), "Vault issue", "CoS", "It timed out."), (ago(29), "Vault issue", "MC", "m" * 9000)]
+    out = T.quoted(chat, meetings=met, now=NOW)
+    assert [r["text"][:13] for r in said(out) if "meeting" in r] == ["It timed out.", "m" * 13]
+    assert any("meeting" not in r for r in said(out)) and len(out.encode()) < T.TOTAL_MAX + 1000
+    long = T.quoted([(ago(2), "Robert", "short")], meetings=[(ago(9), "M", "MC", "漢" * 3000) for _ in range(10)], now=NOW)
+    assert "short" in [r["text"] for r in said(long)]
+
+
+def test_only_what_is_newer_than_this_chats_last_answered_message():
+    rows = [(ago(50), "Robert", "before"), (ago(10), "Robert", "after")]
+    assert [r["text"] for r in said(T.quoted(rows, since=ago(20), now=NOW))] == ["after"]
+    assert T.quoted(rows, since=ago(5), now=NOW) == ""
+    assert len(said(T.quoted(rows, since=ago(60 * 24), now=NOW))) == 2
+
+
+def test_what_cannot_be_read_is_named_for_what_it_is():
+    assert T.quoted([], meetings_unread=True, now=NOW) == T.MEETINGS_UNREAD
+    assert T.quoted([], unread=True, meetings_unread=True, now=NOW) == T.UNREAD + "\n" + T.MEETINGS_UNREAD
+    out = T.quoted([(ago(1), "Robert", "x")], meetings_unread=True, now=NOW)
+    assert T.MEETINGS_UNREAD in out and T.PART_UNREAD not in out
+
+
+# ---- Master Craftsman's chats ------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def mc(tmp_path):
+    from floor_db_helpers import SqliteFloor
+    floor = SqliteFloor(tmp_path / "floor").store()
+    services = NS(store=NS(folder=str(tmp_path / "chats"), path=str(tmp_path / "chats" / "x")), floor=floor)
+    store = ConversationStore(str(tmp_path / "chats"), base_floor=floor.floor)
+    count = iter(range(1000))
+
+    def chat(title, *lines, **kw):
+        conv, _ = store.create("robert", key="key-" + title.replace(" ", "-"), **kw)
+        store.rename(conv["id"], "robert", title)
+        return add(conv, *lines)
+
+    def add(conv, *lines):
+        for text, author in lines:
+            assert floor.for_floor(conv["notes_floor"]).add_note(f"n-{next(count)}", text, author).outcome == "kept"
+        if lines:
+            store.touch(conv["id"], "robert")
+        return store.get(conv["id"], "robert")
+
+    def block(conv):
+        return S.block(services, conv, "robert", floor.for_floor(conv["notes_floor"]), environ={"MINIMOI_MC_ROOMS_STATE_DIR": str(tmp_path)})
+    return NS(chat=chat, add=add, block=block, folder=tmp_path, floor=floor, store=store, services=services)
+
+
+def test_a_new_chat_knows_the_meeting_and_the_other_chats_but_not_itself_or_a_test(mc):
+    now = datetime.now(timezone.utc)
+    keep(mc.folder, transcript=[], reply="No ticket covers the timeout.", now=now)
+    mc.chat("Through CoS", ("The search timed out", OWNER), ("Registered as item 175.", MASTER_CRAFTSMAN))
+    mc.chat("A test", ("uat words", OWNER), uat=True)
+    out = mc.block(mc.chat("New", ("What happened with the Vault today?", OWNER)))
+    assert {r["text"] for r in said(out)} == {"What now?", "No ticket covers the timeout.", "The search timed out", "Registered as item 175."}
+    assert out.startswith(T.ELSEWHERE)
+
+
+def test_each_thing_comes_once_per_chat_and_again_only_when_the_message_failed(mc):
+    here = mc.chat("Here", ("first", OWNER))
+    other = mc.chat("Other", ("elsewhere one", OWNER), ("reply one", MASTER_CRAFTSMAN))
+    assert "elsewhere one" in mc.block(here)
+    mc.add(here, ("again after a failure", OWNER))
+    assert "elsewhere one" in mc.block(here)                        # nothing of MC's was kept here: it comes again
+    mc.add(here, ("the answer", MASTER_CRAFTSMAN), ("next", OWNER))
+    assert mc.block(here) == ""
+    mc.add(other, ("elsewhere two", OWNER))
+    assert [r["text"] for r in said(mc.block(here))] == ["elsewhere two"]   # a chat already in use hears what came since
+
+
+def test_a_test_chat_gets_nothing_and_damage_is_said_without_failing(mc):
+    mc.chat("Other", ("elsewhere", OWNER))
+    assert mc.block(mc.chat("uat", ("hello", OWNER), uat=True)) == ""
+    here = mc.chat("Here", ("hello", OWNER))
+    (mc.folder / "recent_meetings.json").write_text("[]")
+    out = mc.block(here)
+    assert T.MEETINGS_UNREAD in out and "elsewhere" in out
+    keep(mc.folder, now=datetime.now(timezone.utc))                 # the next meeting answer repairs the file
+    assert T.MEETINGS_UNREAD not in mc.block(here)
+
+
+def test_an_old_damaged_chat_is_not_reported_with_every_message(mc):
+    import os
+    here = mc.chat("Here", ("hello", OWNER))
+    bad = mc.folder / "chats" / "conversations" / "c-00000000dead.json"
+    bad.write_text("{")
+    assert T.UNREAD in mc.block(here)
+    os.utime(bad, (1, 1))
+    assert mc.block(here) == ""
+
+
+def test_the_notes_store_failing_never_fails_the_message(mc):
+    from floor_db_helpers import DownFloor
+    here = mc.chat("Here", ("hello", OWNER))
+    assert S.block(mc.services, here, "robert", DownFloor(), environ={}) == T.UNREAD
