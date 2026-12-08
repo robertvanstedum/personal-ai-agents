@@ -17,6 +17,7 @@ import os
 from urllib.parse import quote
 
 from core import owner_waiting as ow
+from core.owner_waiting import agent_work
 
 FLAG = "MINIMOI_OWNER_WAITING"
 PATH = "/internal/mc/v1/waiting"
@@ -236,6 +237,19 @@ def read_send_cards(prefix, root=None):
     return out
 
 
+def read_work():
+    """Delegated jobs and their runner, from the live record (core/owner_waiting/agent_work.py)."""
+    import time
+    from . import supervision
+    if not os.environ.get("DATABASE_URL"):
+        raise ow.Unreadable("no database is configured on this host")
+    try:
+        rows, runners = supervision.store().delegated_work(hours=agent_work.HOURS)
+    except LookupError as exc:
+        raise ow.Unreadable(str(exc)) from exc
+    return agent_work.from_rows(rows, runners, time.time())
+
+
 def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_root=None):
     """The whole view as the portal can read it. ``without``: sources the caller reads itself. ``ledger_root``: the
     agent-request folder, given where no Guild request is bound (the internal listener); else read from the mount."""
@@ -265,6 +279,7 @@ def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_
     for items in partial:
         got["items"].extend(items)
     got["items"].sort(key=lambda i: (i.get("since") is None, i.get("since") or 0))
+    got["work"] = agent_work.collect(read_work)
     return got
 
 
@@ -275,7 +290,8 @@ def context_block(principal, environ, *, prefix="") -> str:
     if not enabled(environ) or not principal or principal != owner_of(environ):
         return ""
     try:
-        return ow.block(view(environ, prefix=prefix))
+        got = view(environ, prefix=prefix)
+        return ow.block(got) + "\n\n" + agent_work.block(got["work"])
     except Exception as exc:  # noqa: BLE001
         _log.exception("owner waiting view failed")
         return ow.block(ow.unreadable_view(list(ow.SOURCES), f"the view failed ({type(exc).__name__})"))

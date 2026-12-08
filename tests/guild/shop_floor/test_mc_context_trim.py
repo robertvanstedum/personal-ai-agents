@@ -44,6 +44,12 @@ class Supervision:
                           "needs": "a review of the depth change " * 4}],
             "open_items": [{"kind": "stale_pr", "text": "PR 571 has waited three days " * 3}]}}
 
+    def delegated_work(self, *, hours):                    # the live record; the check-in's own "running" is never repeated
+        row = {"job_id": "job-trim-1", "actor": "claude-code", "scope": "build", "state": "running", "runner_id": "mac",
+               "created_at": CHECKIN_AT, "started_at": CHECKIN_AT, "finished_at": None, "lease_until": None, "now": CHECKIN_AT,
+               "brief": "Trim from the live record", "code": None, "pr_url": None}
+        return [row], []
+
     def recent_exchanges(self):
         return [{"at": CHECKIN_AT, "actor": "claude-code", "recipient": "grok", "kind": "result",
                  "request_id": f"r-{n:032x}", "text": "Reviewed and accepted, with two notes on the tests. " * 4}
@@ -126,7 +132,7 @@ def test_a_two_word_message_carries_about_a_tenth_of_what_it_did(turn):
     for gone in ("repository awareness", "[MiniMoi operating rules", "[Board conversational partnership",
                  "CURRENT INPUT MODALITY", VOICE_HEAD, "Agents' exchanges", "Daily note:"):
         assert gone not in after, gone
-    assert "3 open PRs, 1 running, 1 sessions not done, 1 open items; 5 recent agent exchanges" in after
+    assert "3 open PRs, 1 sessions not done, 1 open items; delegated jobs open now: 1; 5 recent agent exchanges" in after
 
 
 def test_the_trim_needs_mc_tools_and_cos_keeps_its_static_lines(turn, monkeypatch):
@@ -146,7 +152,8 @@ def test_how_are_things_still_answers_from_job_health(turn):
     after = say("how are things?")
     assert "[MiniMoi job health" in after and "[needs action] Job J (ec2)" in after
     assert "Daily note: the nightly backup ran" in after               # the daily note comes with the question
-    assert "Agents' exchanges in the request ledger" in after and "running: Claude Code" in after
+    assert "Agents' exchanges in the request ledger" in after and "Claude Code build “Trim from the live record”: running" in after
+    assert "Trim what MC carries" not in after
 
 
 def test_decisions_waiting_stay_word_for_word(turn):

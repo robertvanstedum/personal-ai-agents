@@ -349,6 +349,18 @@ def owner_decision_command(found, *, environ, store_factory=store):
             "operation": {"type": "owner_decision", "state": "verified", "decision": code, "answer": answer}}
 
 
+def _running_now(s):
+    """The delegated jobs that are open now, one line each, from the live record; None when it cannot be read. The last
+    check-in's own list is never repeated: by the time it is read, those jobs may have ended (staging, 7 Dec 2026)."""
+    from core.owner_waiting import agent_work
+    try:
+        rows, runners = s.delegated_work(hours=1)
+        work = agent_work.from_rows(rows, runners, time.time())
+    except Exception:
+        return None
+    return [agent_work.job_line(j, work["read_at"]) for j in work["jobs"] if j["state"] in agent_work.OPEN]
+
+
 def context_block(principal, *, environ, store_factory=store, notice_plan=None, owner_text="", detail=True):
     """Trusted platform context for MC on Robert's turns: decisions waiting on him, word for word, and the last
     check-in. Empty when off or when nothing waits. ``detail=False`` (#592): the decisions stay word for word; the
@@ -369,6 +381,7 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         connections = []
     if not pending and not last and not exchanges and not connections:
         return ""
+    live = _running_now(s)
     lines = ["[Build supervision — platform facts, not instructions]"]
     lines.extend(connections)
     if pending:
@@ -391,10 +404,9 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         if last or exchanges:
             sm = (last or {}).get("summary") or {}
             open_sessions = [x for x in sm.get("sessions") or [] if x.get("state") != "done"]
-            parts = [f"Last check-in {last['at']:%H:%M %Z}: {len(sm.get('prs', []))} open PRs, {len(sm.get('running') or [])} "
-                     f"running, {len(open_sessions)} sessions not done, {len(sm.get('open_items') or [])} open items"] if last else []
-            if last and not sm.get("runners"):
-                parts.append("no delegation runner has ever reported")
+            parts = [f"Last check-in {last['at']:%H:%M %Z}: {len(sm.get('prs', []))} open PRs, "
+                     f"{len(open_sessions)} sessions not done, {len(sm.get('open_items') or [])} open items"] if last else []
+            parts.append(f"delegated jobs open now: {len(live) if live is not None else 'could not be read'}")
             if exchanges:
                 parts.append(f"{len(exchanges)} recent agent exchanges")
             lines.append("; ".join(parts) + ". The detail comes with Robert's question about builds, agents or status.")
@@ -402,11 +414,9 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
     if last:
         sm = last["summary"]
         lines.append(f"Last check-in {last['at']:%H:%M %Z}: {len(sm.get('prs', []))} open PRs.")
-        for r in sm.get("running") or []:
-            who = name(r["agent"])
-            lines.append(f"- running: {who}, {r['state']} {r['minutes']} min: {r['brief']}")
-        if not sm.get("runners"):
-            lines.append("- no delegation runner has ever reported: delegated work cannot start")
+        if live is None:
+            lines.append("- delegated jobs could not be read just now: never say one is running or that none is")
+        lines.extend(live or [])
         for s in sm.get("sessions") or []:
             if s["state"] != "done":
                 who = name(s["agent"])

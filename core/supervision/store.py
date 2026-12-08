@@ -659,6 +659,29 @@ class Store:
             return {"jobs": jobs, "runners": cur.fetchall()}
         return self._run(q)
 
+    def delegated_work(self, *, hours):
+        """(jobs, runners) for core.owner_waiting.agent_work: every job not ended, and those ended in the last ``hours``,
+        the live ones first, then newest first (an old job never settled does not hide today's). Raises LookupError where delegation was never installed."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.mc_delegations') IS NOT NULL AS present")
+            if not cur.fetchone()["present"]:
+                raise LookupError("delegation is not installed here")
+            cur.execute("""SELECT job_id, actor, scope, state, runner_id, created_at, started_at, finished_at, lease_until,
+                    left(brief, 4000) AS brief, result_detail->>'code' AS code, result_detail->>'pr_url' AS pr_url,
+                    clock_timestamp() AS now
+                FROM guild.mc_delegations
+                WHERE state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused', 'unknown')
+                   OR COALESCE(finished_at, started_at, created_at) > clock_timestamp() - make_interval(hours => %s)
+                ORDER BY state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused') DESC,
+                         COALESCE(finished_at, started_at, created_at) DESC LIMIT 60""", (hours,))
+            jobs = cur.fetchall()
+            cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now,
+                    ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(capabilities->'cost_enforced_actors') = 'array'
+                          THEN capabilities->'cost_enforced_actors' ELSE '[]'::jsonb END)) AS actors
+                FROM guild.mc_delegation_runners ORDER BY seen_at DESC LIMIT 5""")
+            return jobs, cur.fetchall()
+        return self._run(q)
+
     def recent_exchanges(self, *, hours=24, limit=12, kinds=None):
         """The agents' newest ledger entries (asks and replies), newest first. Empty before the table exists."""
         def q(cur):

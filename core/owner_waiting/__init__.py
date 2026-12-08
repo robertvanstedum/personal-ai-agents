@@ -13,6 +13,8 @@ on it) and ``ref`` (an id the owner or a partner can name). Nothing here approve
 
 The file readers here (saved-for-approval actions, agent requests that need the owner) are shared by both partners'
 hosts; the portal adds the database and service sources (minimoi_portal/guild_ui/owner_waiting.py).
+
+The view also carries ``work``: the delegated jobs and their runner (agent_work.py), shown as a block of its own.
 """
 from __future__ import annotations
 
@@ -93,8 +95,10 @@ def merge(*views) -> dict:
         unreadable.extend(v.get("unreadable") or [])
         checked.extend(v.get("checked") or [])
     items.sort(key=lambda i: (i.get("since") is None, i.get("since") or 0))
-    return {"schema": SCHEMA, "observed_at": max((v.get("observed_at") or 0) for v in views) if views else time.time(),
-            "items": items, "unreadable": unreadable, "checked": checked}
+    out = {"schema": SCHEMA, "observed_at": max((v.get("observed_at") or 0) for v in views) if views else time.time(),
+           "items": items, "unreadable": unreadable, "checked": checked}
+    out.update({"work": v["work"] for v in views if v.get("work")})
+    return out
 
 
 def unreadable_view(sources, reason) -> dict:
@@ -185,6 +189,9 @@ def from_json(raw) -> dict:
         if not isinstance(u, dict) or u.get("source") not in SOURCES:
             raise ValueError("unreadable")
         out["unreadable"].append({"source": u["source"], "reason": _cut(u.get("reason"), 120)})
+    if doc.get("work") is not None:                # delegated jobs and their runner (agent_work.py), the same for both
+        from . import agent_work
+        out["work"] = agent_work.collect(lambda: agent_work.clean(doc["work"]))    # a bad part never costs the list
     return out
 
 
