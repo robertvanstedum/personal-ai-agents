@@ -46,6 +46,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -65,7 +66,7 @@ class RunnerConfig:
     artifact_root: Path
     max_cost_usd: float
     cost_enforcers: dict = field(default_factory=dict)   # actor → adapter binding the envelope's cap
-    lease_renew_s: float = 40.0
+    lease_renew_s: float = 20.0         # far inside LEASE_S, so a lost connection has most of a lease to come back
     tick_s: float = 2.0
     kill_grace_s: float = 5.0
     max_output_bytes: int = 2 * 1024 * 1024
@@ -98,6 +99,82 @@ def _event_id(request_id: str, generation: int, status: str) -> str:
 
 def _task_name(request_id: str, generation: int) -> str:
     return f"{request_id}-g{generation}"
+
+
+LEASE_S = 120.0          # what the dispatcher grants per claim or renewal (store.LEASE_SECONDS)
+LEASE_SPARE_S = 10.0     # kept free at its end, on top of the time a stop may take
+
+
+def _clocks():
+    return time.monotonic(), time.time()
+
+
+def _no_answer(exc) -> bool:
+    """A control call that got no answer: a lost connection, or a body cut off on the way. A refusal is an answer."""
+    return isinstance(exc, json.JSONDecodeError) or _transport(exc)
+
+
+class _Control:
+    """The control calls of one version 1 claim. A call without an answer does not stop the work while this runner's own
+    lease still runs; a refusal, a Stop or a lost lease does, at once. The lease is counted here from just before the last
+    confirmed claim or renewal was asked for, so it always ends before the dispatcher's. Both clocks count and the longer
+    time wins: monotonic time may stand still while a Mac sleeps, wall time may be set back."""
+
+    def __init__(self, dispatcher, cfg, env, asked):
+        self.dispatcher, self.cfg, self.ids = dispatcher, cfg, (env.request_id, env.generation)
+        self.confirmed, self.reported = asked, False
+        self.limit = LEASE_S - LEASE_SPARE_S - cfg.kill_grace_s
+
+    def used(self) -> float:
+        return max(now - then for now, then in zip(_clocks(), self.confirmed))
+
+    def ask(self, *, renew=False):
+        """None: go on. "away": no answer, the lease still runs. Else why to stop: cancelled, lease_lost, control_lost."""
+        try:
+            if renew or self.used() >= self.cfg.lease_renew_s:
+                asked = _clocks()
+                if not self.dispatcher.renew(*self.ids):
+                    return self._refused()
+                self.confirmed = asked
+            if not self.reported:
+                self.dispatcher.progress(*self.ids, phase="executing")
+                self.reported = True
+            return "cancelled" if self.dispatcher.cancel_requested(*self.ids) else None
+        except Exception as exc:
+            return "away" if _no_answer(exc) and self.used() < self.limit else "control_lost"
+
+    def _refused(self):
+        """A refused renewal ends the work either way; a Stop refuses it too, so say which it was."""
+        try:
+            return "cancelled" if self.dispatcher.cancel_requested(*self.ids) else "lease_lost"
+        except Exception:
+            return "lease_lost"
+
+    def confirm(self, sleep):
+        """Stop and the lease, both answered now: None, or why to stop. Waits for a lost connection inside the lease."""
+        while (out := self.ask(renew=True)) == "away":
+            sleep(max(self.cfg.tick_s, 0.01))
+        return out
+
+    @contextmanager
+    def guard(self, proc):
+        """Stops ``proc``'s group when the lease has run out, also while a control call hangs. Yields an event: set when
+        it did."""
+        over, ended = threading.Event(), threading.Event()
+
+        def watch():
+            while not ended.wait(min(1.0, max(0.02, self.limit - self.used()))):
+                if self.used() >= self.limit:
+                    over.set()
+                    _kill_group(proc.pid, self.cfg.kill_grace_s)
+                    return
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        try:
+            yield over
+        finally:
+            ended.set()
+            thread.join()
 
 
 # The child starts behind a barrier (R-F1): it waits for one "G" byte on stdin, sent only after
@@ -381,7 +458,7 @@ def _no_tests(note) -> dict:
     return {"command": None, "exit_code": None, "summary": "", "duration_s": 0.0, "timed_out": False, "note": note}
 
 
-def _run_tests(dispatcher, cfg, env, task_dir, paths, now, sleep):
+def _run_tests(control, cfg, env, task_dir, paths, now, sleep):
     """The runner's own test run: (record, None), or (record, "cancelled") when Stop was pressed, or (None,
     "lease_lost" | "control_lost"). The command is fixed (cfg.test_command) plus the selected paths, with the
     scrubbed child environment, in its own process group, stopped at cfg.test_timeout_s or the job's deadline,
@@ -414,20 +491,18 @@ def _run_tests(dispatcher, cfg, env, task_dir, paths, now, sleep):
     reader = threading.Thread(target=drain, args=(proc.stdout,), daemon=True)
     reader.start()
     try:
-        last_renew = time.monotonic()
-        while proc.poll() is None:
-            if time.monotonic() - started >= limit:
-                timed_out = True
-                break
-            if dispatcher.cancel_requested(env.request_id, env.generation):
-                flag = "cancelled"
-                break
-            if time.monotonic() - last_renew >= cfg.lease_renew_s:
-                if not dispatcher.renew(env.request_id, env.generation):
-                    flag = "lease_lost"
+        with control.guard(proc) as over:
+            while proc.poll() is None:
+                if time.monotonic() - started >= limit:
+                    timed_out = True
                     break
-                last_renew = time.monotonic()
-            sleep(cfg.tick_s)
+                flag = control.ask()
+                if flag not in (None, "away"):
+                    break
+                flag = None
+                sleep(cfg.tick_s)
+        if over.is_set():
+            flag = "control_lost"
     except Exception:
         flag = "control_lost"
     finally:
@@ -497,7 +572,7 @@ def pr_text(env, build) -> tuple:
     return title, body
 
 
-def _build_steps(dispatcher, cfg, env, task, task_dir, stage, now, sleep):
+def _build_steps(control, cfg, env, task, task_dir, stage, now, sleep):
     """Finish a completed build from its last durable stage: (status, build), or "lease_lost"/"control_lost" (nothing
     is reported for a lease this runner no longer holds). ``build`` is {branch, commit, changed, tests, publish}."""
     status, exit_code = stage["status"], stage.get("exit_code")
@@ -527,7 +602,7 @@ def _build_steps(dispatcher, cfg, env, task, task_dir, stage, now, sleep):
             if not paths:
                 build["tests"] = _no_tests("no_tests_selected")
             else:
-                record, flag = _run_tests(dispatcher, cfg, env, task_dir, paths, now, sleep)
+                record, flag = _run_tests(control, cfg, env, task_dir, paths, now, sleep)
                 if record is None:
                     return flag
                 build["tests"] = record
@@ -591,7 +666,7 @@ def _detail(env, exit_code, build=None) -> dict:
     return detail
 
 
-def _resume(dispatcher, cfg, env, task, stage, now=_now, sleep=time.sleep) -> dict:
+def _resume(dispatcher, control, cfg, env, task, stage, now=_now, sleep=time.sleep) -> dict:
     """A reclaim after a crash: finish from the last durable stage, never rerun the work."""
     task_dir = Path(cfg.workspace_root) / task
     if stage["stage"] == "preparing":
@@ -617,7 +692,7 @@ def _resume(dispatcher, cfg, env, task, stage, now=_now, sleep=time.sleep) -> di
             # The agent's work is never rerun; the runner's own steps continue after the last one recorded. A commit
             # is made at most once (commit_all changes nothing the second time), and a publish first looks for the
             # branch's pull request, so neither is doubled.
-            out = _build_steps(dispatcher, cfg, env, task, task_dir, stage, now, sleep)
+            out = _build_steps(control, cfg, env, task, task_dir, stage, now, sleep)
             if isinstance(out, str):
                 return _lost(dispatcher, cfg, env, out)
             status, build = out
@@ -635,6 +710,7 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
     cfg.artifact_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     resend_pending(dispatcher, cfg)
     dispatcher.heartbeat(cfg.runner_id, state="online", capabilities=cfg.caps())
+    asked = _clocks()
     claimed = dispatcher.claim(cfg.runner_id, capabilities=cfg.caps())
     if claimed is None:
         return {"state": "idle"}
@@ -653,6 +729,7 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
                 pass
         return {"state": "refused", "code": str(exc)}
 
+    control = _Control(dispatcher, cfg, env, asked)
     existing = _result_path(cfg, env.request_id, env.generation)
     if existing.exists():               # reclaimed after a crash: report, never rerun the work
         record = json.loads(existing.read_text())
@@ -662,7 +739,7 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
     task = _task_name(env.request_id, env.generation)
     stage = _read_stage(cfg, task)
     if stage is not None:
-        resumed = _resume(dispatcher, cfg, env, task, stage, now, sleep)
+        resumed = _resume(dispatcher, control, cfg, env, task, stage, now, sleep)
         if resumed is not None:
             return resumed
     elif (Path(cfg.workspace_root) / task).exists():
@@ -677,7 +754,11 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
     if not _is_enforcer(enforcer):
         return _finish(dispatcher, cfg, env, "refused", [], {"code": "cost_limit_unenforceable"})
 
-    dispatcher.heartbeat(cfg.runner_id, state="busy", capabilities=cfg.caps())
+    try:
+        dispatcher.heartbeat(cfg.runner_id, state="busy", capabilities=cfg.caps())
+    except Exception as exc:
+        if not _no_answer(exc):
+            raise
     _write_json(_stage_path(cfg, task), {"stage": "preparing"})      # durable before the workspace exists
     try:
         # A build works on its own branch mc/<job> (#693); research stays on a detached commit.
@@ -708,27 +789,26 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
         _write_json(_stage_path(cfg, task), {"stage": "started", "pgid": proc.pid, "identity": identity})
         proc.stdin.write(b"G")                           # only now may the agent start
         proc.stdin.close()
-        dispatcher.progress(env.request_id, env.generation, phase="executing")
-        last_renew = time.monotonic()
-        while proc.poll() is None:
-            if capture.exceeded.is_set():
-                status = "output_limit"
-                break
-            if now() >= env.deadline:
-                status = "timed_out"
-                break
-            if dispatcher.cancel_requested(env.request_id, env.generation):
-                status = "cancelled"
-                break
-            if time.monotonic() - last_renew >= cfg.lease_renew_s:
-                if not dispatcher.renew(env.request_id, env.generation):
-                    outcome_local = "lease_lost"
+        with control.guard(proc) as over:
+            while proc.poll() is None:
+                if capture.exceeded.is_set():
+                    status = "output_limit"
                     break
-                last_renew = time.monotonic()
-            sleep(cfg.tick_s)
+                if now() >= env.deadline:
+                    status = "timed_out"
+                    break
+                flag = control.ask()
+                if flag == "cancelled":
+                    status = flag
+                    break
+                if flag in ("lease_lost", "control_lost"):
+                    outcome_local = flag
+                    break
+                sleep(cfg.tick_s)
+        if over.is_set():
+            outcome_local = "control_lost"
     except Exception:
-        # Lost contact with the dispatcher's control calls (or any local fault): stop the work
-        # conservatively; no completion is claimed for it.
+        # A local fault: stop the work conservatively; no completion is claimed for it.
         outcome_local = outcome_local or "control_lost"
     finally:
         if proc is not None:
@@ -752,7 +832,7 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
     _write_json(_stage_path(cfg, task), exited)
     build = None
     if env.scope == "build" and status == "completed":
-        out = _build_steps(dispatcher, cfg, env, task, task_dir, exited, now, sleep)
+        out = _build_steps(control, cfg, env, task, task_dir, exited, now, sleep)
         if isinstance(out, str):
             return _lost(dispatcher, cfg, env, out)
         status, build = out

@@ -240,6 +240,22 @@ def test_a_lost_lease_during_the_test_run_posts_nothing_and_publishes_nothing(tm
     assert out["state"] == "lease_lost" and d.results == [] and pub.calls == []
 
 
+def test_the_runners_test_run_goes_on_through_a_short_outage(tmp_path, mirror, monkeypatch):
+    path, ref = mirror
+    fake_cli(monkeypatch, EDIT_AND_TEST)
+    marker = tmp_path / "tests-started"
+    slow = (sys.executable, "-c", f"import time; open({str(marker)!r}, 'w').write('1'); time.sleep(0.6)")
+    d, failed = FakeDispatcher([env_doc(ref)]), []
+    def cancel(request_id, generation):
+        if marker.exists() and len(failed) < 5:
+            failed.append(1)
+            raise ConnectionError("portal restarting")
+        return False
+    d.cancel_requested = cancel
+    out, _ = run(tmp_path, path, None, dispatcher=d, test_command=slow)
+    assert out["state"] == "completed" and len(failed) == 5 and d.results[0]["detail"]["tests"]["exit_code"] == 0
+
+
 # ── publishing: only a completed build with a commit ────────────────────────────────────────────────────────────
 
 def test_completed_build_also_refuses_legacy_publication(tmp_path, mirror, monkeypatch):

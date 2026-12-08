@@ -263,21 +263,149 @@ def _alive(pid):
         return False
 
 
-@pytest.mark.parametrize("method", ["progress", "cancel_requested", "renew"])
-def test_child_is_stopped_when_dispatcher_calls_fail(tmp_path, mirror, monkeypatch, method):
-    path, ref = mirror
-    fake_cli(monkeypatch, "import os,time; open('pid','w').write(str(os.getpid())); time.sleep(30)")
-    d = FakeDispatcher([env_doc(ref)])
-    def boom(*a, **k):
-        import time as _t
-        _t.sleep(0.2)
-        raise ConnectionError("dispatcher unreachable")
-    monkeypatch.setattr(d, method, boom)
-    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
-    assert out["state"] == "control_lost" and out["delivered"] is False and d.results == []
+LONG_CHILD = "import os,time; open('pid','w').write(str(os.getpid())); time.sleep(30)"
+
+
+def _stopped(tmp_path):
     pid_file = next((tmp_path / "ws").glob("*/pid"), None)
-    if pid_file:
-        assert not _alive(int(pid_file.read_text()))
+    return pid_file is None or not _alive(int(pid_file.read_text()))
+
+
+@pytest.mark.parametrize("methods", [("progress", "cancel_requested", "renew"), ("renew",)])
+def test_child_is_stopped_when_the_lease_ends_without_an_answer(tmp_path, mirror, monkeypatch, methods):
+    path, ref = mirror
+    fake_cli(monkeypatch, LONG_CHILD)
+    monkeypatch.setattr(runner, "LEASE_S", 12.0)                          # 1 s of it is left to use: 12 - 10 - 1
+    d = FakeDispatcher([env_doc(ref)])
+    calls = []
+    def boom(*a, **k):
+        calls.append(1)
+        raise ConnectionError("dispatcher unreachable")
+    for method in methods:
+        monkeypatch.setattr(d, method, boom)
+    out = runner.run_once(d, cfg(tmp_path, path, lease_renew_s=0.2), now=lambda: NOW)
+    assert out["state"] == "control_lost" and out["delivered"] is False and d.results == []
+    assert len(calls) > 1 and _stopped(tmp_path)                          # asked again before it gave up
+
+
+def test_the_work_goes_on_through_a_short_outage_and_its_result_is_delivered(tmp_path, mirror, monkeypatch):
+    """Staging, 7 Dec 2026: the portal was away for one minute, one failed call stopped the agent, the work was lost."""
+    path, ref = mirror
+    fake_cli(monkeypatch, "import time; time.sleep(0.8); open('README.md','a').write('x\\n')")
+    import urllib.error
+    d = FakeDispatcher([env_doc(ref)])
+    asked = []
+    errors = [ConnectionRefusedError("down"), TimeoutError("slow"), urllib.error.HTTPError("u", 502, "bad gateway", {}, None),
+              ValueError("x")]
+    import json as _json
+    errors[3] = _json.JSONDecodeError("cut off", "", 0)
+    for name in ("progress", "cancel_requested", "renew"):
+        real = getattr(d, name)
+        def away(*a, _real=real, _name=name, **k):
+            asked.append(_name)
+            if 2 < len(asked) <= 10:
+                raise errors[len(asked) % 4]
+            return _real(*a, **k)
+        monkeypatch.setattr(d, name, away)
+    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
+    assert out["state"] == "completed" and out["delivered"] is True
+    assert [r["status"] for r in d.results] == ["completed"] and len(asked) > 10
+
+
+def test_an_outage_before_the_first_report_still_reports_the_start_later(tmp_path, mirror, monkeypatch):
+    path, ref = mirror
+    fake_cli(monkeypatch, "import time; time.sleep(0.5)")
+    d, real, fails = FakeDispatcher([env_doc(ref)]), None, [1, 1, 1]
+    real, beat = d.progress, d.heartbeat
+    def progress(*a, **k):
+        if fails:
+            fails.pop()
+            raise ConnectionError("down")
+        return real(*a, **k)
+    def heartbeat(runner_id, state, capabilities):
+        if state == "busy":
+            raise ConnectionError("down")
+        beat(runner_id, state, capabilities)
+    monkeypatch.setattr(d, "progress", progress)
+    monkeypatch.setattr(d, "heartbeat", heartbeat)
+    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
+    assert out["state"] == "completed" and d.progress_calls == ["executing"]
+
+
+@pytest.mark.parametrize("method", ["progress", "cancel_requested", "renew"])
+def test_a_refused_control_call_stops_the_child_at_once(tmp_path, mirror, monkeypatch, method):
+    path, ref = mirror
+    fake_cli(monkeypatch, LONG_CHILD)
+    import urllib.error
+    d, calls = FakeDispatcher([env_doc(ref)]), []
+    def refused(*a, **k):
+        calls.append(1)
+        raise urllib.error.HTTPError("u", 403, "forbidden", {}, None)
+    monkeypatch.setattr(d, method, refused)
+    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
+    assert out["state"] == "control_lost" and len(calls) == 1 and d.results == [] and _stopped(tmp_path)
+
+
+def test_a_stop_that_refuses_the_renewal_is_recorded_as_the_stop(tmp_path, mirror, monkeypatch):
+    path, ref = mirror
+    fake_cli(monkeypatch, LONG_CHILD)
+    d = FakeDispatcher([env_doc(ref)], cancel_after=1, renew_ok=False)    # the store refuses both once Stop is pressed
+    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
+    assert out["state"] == "cancelled" and [r["status"] for r in d.results] == ["cancelled"]
+
+
+def test_a_stop_is_heard_through_the_renewal_when_its_own_call_gets_no_answer(tmp_path, mirror, monkeypatch):
+    path, ref = mirror
+    fake_cli(monkeypatch, LONG_CHILD)
+    d = FakeDispatcher([env_doc(ref)], renew_ok=False)
+    def down(*a, **k):
+        raise ConnectionError("down")
+    monkeypatch.setattr(d, "cancel_requested", down)
+    out = runner.run_once(d, cfg(tmp_path, path), now=lambda: NOW)
+    assert out["state"] == "lease_lost" and d.results == [] and _stopped(tmp_path)
+
+
+def test_a_hanging_control_call_never_carries_the_child_past_the_lease(tmp_path, mirror, monkeypatch):
+    import time as _t
+    path, ref = mirror
+    beats = tmp_path / "beats"
+    fake_cli(monkeypatch, f"import time\nwhile True:\n    open({str(beats)!r}, 'a').write('x'); time.sleep(0.05)")
+    monkeypatch.setattr(runner, "LEASE_S", 12.0)
+    d, seen = FakeDispatcher([env_doc(ref)]), []
+    def hang(*a, **k):
+        _t.sleep(3)                                                       # longer than the second that is left
+        size = beats.stat().st_size
+        _t.sleep(0.3)
+        seen.append(size > 0 and beats.stat().st_size == size)            # it worked, and it no longer does
+        return False
+    monkeypatch.setattr(d, "cancel_requested", hang)
+    out = runner.run_once(d, cfg(tmp_path, path, lease_renew_s=60), now=lambda: NOW)
+    assert out["state"] == "control_lost" and seen == [True] and d.results == []
+
+
+def test_the_lease_is_counted_on_both_clocks(tmp_path, mirror, monkeypatch):
+    """Monotonic time may stand still while the Mac sleeps; wall time may be set back."""
+    _, ref = mirror
+    at = [(100.0, 5000.0)]
+    monkeypatch.setattr(runner, "_clocks", lambda: at[0])
+    env = envelope.parse(env_doc(ref), allowed_repositories={"personal-ai-agents": "x"}, max_cost_usd=5.0, now=NOW)
+    d = FakeDispatcher([])
+    def down(*a, **k):
+        raise ConnectionError("down")
+    d.cancel_requested = d.renew = down
+    c = cfg(tmp_path, tmp_path, kill_grace_s=5.0)
+    for clocks, want in (((160.0, 5060.0), "away"), ((100.0, 5106.0), "control_lost"), ((206.0, 4000.0), "control_lost")):
+        at[0] = (100.0, 5000.0)
+        control = runner._Control(d, c, env, runner._clocks())
+        at[0] = clocks
+        assert control.ask() == want
+
+
+def test_the_runners_lease_is_the_dispatchers():
+    from core.mc_delegation_dispatcher import store
+    assert runner.LEASE_S == store.LEASE_SECONDS
+    default = runner.RunnerConfig.__dataclass_fields__
+    assert default["lease_renew_s"].default * 3 < runner.LEASE_S - runner.LEASE_SPARE_S - default["kill_grace_s"].default
 
 
 def test_reclaim_after_crash_reports_recorded_result_without_rerun(tmp_path, mirror, monkeypatch):
