@@ -259,3 +259,35 @@ def test_no_secret_from_a_tool_reaches_the_page_even_if_the_relay_sent_one(strea
     assert SECRET not in raw
     assert SECRET not in client.get("/guild-next/guild/build").get_data(as_text=True)
     assert SECRET not in json.dumps(client.get(f"{API}/notes").get_json())
+
+
+# ── a lookup that broke says why; nobody refused it (replay of 8 December) ──
+
+def _ended(name, **more):
+    return st.parse_relay_line(json.dumps({"t": "step", "n": 1, "name": name, "phase": "end", "ok": False, "ms": 15_000, **more}))
+
+
+def test_a_lookup_that_timed_out_reads_as_timed_out_live_and_in_the_record():
+    tally = StepTally()
+    ended = tally.add(_ended("minimoi_github_issues", outcome="refused", code="unreachable"))
+    assert ended["label"] == "Looked up GitHub issues (GitHub could not be reached)" and ended["headline"] == "Checked GitHub, 1 failed"
+    record = tally.record()
+    assert record["items"][0]["outcome"] == "refused" and record["items"][0]["code"] == "unreachable"     # still not a success
+    assert view(record) == {"headline": ended["headline"], "labels": [ended["label"]], "count": 1}
+
+
+@pytest.mark.parametrize("more", [{"outcome": "refused"}, {"outcome": "refused", "code": "tool_not_in_policy"},
+                                  {"outcome": "refused", "code": "<b>"}, {"outcome": "refused", "code": 5}])
+def test_any_other_code_never_reaches_the_page(more):
+    tally = StepTally()
+    assert tally.add(_ended("minimoi_github_issues", **more))["label"] == "Looked up GitHub issues (refused)"
+    assert "code" not in tally.record()["items"][0]
+
+
+def test_the_relay_and_the_page_know_the_same_reasons():
+    import re
+    from pathlib import Path
+    from minimoi_portal.guild_ui.mc.turn_steps import REASONS
+    relay = (Path(__file__).resolve().parents[3] / "docker/mc-agent/relay_v2.mjs").read_text(encoding="utf-8")
+    sent = re.search(r"const LOOKUP_CODES = new Set\(\[(.*?)\]\)", relay, re.S).group(1)
+    assert set(re.findall(r'"([a-z_]+)"', sent)) == set(REASONS)

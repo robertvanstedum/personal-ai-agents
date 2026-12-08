@@ -55,6 +55,17 @@ class CardNamesTheDestination(unittest.TestCase):
         self.assertIn("Scope narrowed.", seen["words"])
         self.assertIn("Edited by MiniMoi's", seen["words"])
 
+    def test_a_card_with_mcs_own_account_says_it_was_not_checked_above_the_text_and_never_in_what_is_posted(self):
+        from core.mc_tools.service import NOT_CHECKED
+        for method, args, text in (
+                ("_issue_create", {"title": "Vault refused", "body": "It was refused."}, "It was refused."),
+                ("_issue_comment", {"number": 69, "summary": "It was refused.", "refs": []}, "It was refused."),
+                ("_issue_update", {"number": 69, "body": "It was refused."}, "It was refused.")):
+            seen = card(service(), method, args)
+            self.assertLess(seen["words"].index(NOT_CHECKED), seen["words"].index(text))
+            self.assertNotIn(NOT_CHECKED, str(seen["payload"]))
+        self.assertNotIn(NOT_CHECKED, card(service(), "_issue_update", {"number": 69, "state": "closed"})["words"])
+
     def test_no_repository_set_proposes_nothing(self):
         svc = service(repo=None)
         for method, args in (("_issue_create", {"title": "t", "body": "b"}),

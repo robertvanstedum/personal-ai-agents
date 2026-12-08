@@ -96,7 +96,13 @@ def _refusal_record(path):
          "content": [{"type": "toolCall", "id": "c1", "name": "minimoi_open_card", "arguments": {}},
                      {"type": "toolCall", "id": "c2", "name": "minimoi_work_save", "arguments": {"content": SECRET}},
                      {"type": "toolCall", "id": "c3", "name": "minimoi_agent_status", "arguments": {}},
-                     {"type": "toolCall", "id": "c4", "name": "exec", "arguments": {}}]},
+                     {"type": "toolCall", "id": "c4", "name": "exec", "arguments": {}},
+                     {"type": "toolCall", "id": "c5", "name": "minimoi_vault_search", "arguments": {"query": SECRET}},
+                     {"type": "toolCall", "id": "c6", "name": "minimoi_github_issues", "arguments": {}}]},
+        {"role": "toolResult", "toolCallId": "c5", "toolName": "minimoi_vault_search", "timestamp": 16_000, "isError": False,
+         "details": said("refused", "vault_timeout"), "content": [{"type": "text", "text": "timed out"}]},
+        {"role": "toolResult", "toolCallId": "c6", "toolName": "minimoi_github_issues", "timestamp": 2_000, "isError": False,
+         "details": said("refused", "some_other_code"), "content": [{"type": "text", "text": "no"}]},
         {"role": "toolResult", "toolCallId": "c1", "toolName": "minimoi_open_card", "timestamp": 1_100, "isError": False,
          "details": said("done", "card_read"), "content": [{"type": "text", "text": "card"}]},
         {"role": "toolResult", "toolCallId": "c2", "toolName": "minimoi_work_save", "timestamp": 12_000, "isError": False,
@@ -128,4 +134,9 @@ def test_a_minimoi_refusal_inside_the_result_is_not_ok_and_says_refused(relay, t
                                          "outcome": "refused", "ms": 11_000}
     assert ends["minimoi_agent_status"]["ok"] is False and ends["minimoi_agent_status"]["outcome"] == "unknown"
     assert ends["exec"]["ok"] is True and "outcome" not in ends["exec"]
+    # A lookup that broke says which of the fixed reasons it was; any other code stays inside.
+    assert ends["minimoi_vault_search"] == {"t": "step", "n": 5, "name": "minimoi_vault_search", "phase": "end", "ok": False,
+                                            "outcome": "refused", "code": "vault_timeout", "ms": 15_000}
+    assert ends["minimoi_github_issues"]["outcome"] == "refused" and "code" not in ends["minimoi_github_issues"]
+    assert "some_other_code" not in text
     assert SECRET not in text and "tool_not_in_policy" not in text and "Nothing was done" not in text   # never the result

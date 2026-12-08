@@ -186,6 +186,8 @@ def test_a_refused_step_adds_a_platform_line_under_the_reply():
     assert refusal_lines(trace) == ["Platform: Used issue create was refused, so nothing was done.",
                                     "Platform: Saved a working document could not be confirmed; do not repeat it yet."]
     assert refusal_lines({}) == [] and refusal_lines(None) == []
+    broke = {"tool": "minimoi_vault_search", "label": "Searched the Vault (timed out)", "ok": False, "outcome": "refused", "code": "vault_timeout"}
+    assert refusal_lines({"steps": {"v": 1, "items": [broke]}}) == ["Platform: Searched the Vault did not work: timed out."]
 
 
 def test_the_collector_keeps_the_runs_steps_for_the_room():

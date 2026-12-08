@@ -262,6 +262,11 @@ def result(status, code, message, data=None) -> dict:
     return {"status": status, "code": code, "message": message, "data": data or {}}
 
 
+# On every card whose text MC wrote as fact. The platform checks who may post and where, never whether the text is true: on
+# 8 December an approved issue gave a cause nobody had looked up, and both partners later repeated it as the record.
+NOT_CHECKED = "Not checked against a record: the text below is Master Craftsman's own account."
+
+
 def _telegram_answer(out) -> dict:
     """#789: the receipt line Robert sees in the chat; MC repeats it as it is."""
     status = {"sent": "done", "refused": "refused"}.get(out["state"], "unknown")
@@ -732,7 +737,7 @@ class ToolService:
                 return _public_text_refused(reason)
             preview = comment_text(payload, "<operation id>")
             words = (f"Add this comment to issue #{args['number']} in {self.issue_repo}? It is public.\n"
-                     f"{destination(payload, args['number'])}\n\nFull text, as it will be posted:\n\n{preview}")
+                     f"{destination(payload, args['number'])}\n{NOT_CHECKED}\n\nFull text, as it will be posted:\n\n{preview}")
             return self._pending_tool_proposal(conn, b, "issue_comment", payload,
                                                effects.request("issue.propose_comment", payload), words)
 
@@ -757,7 +762,7 @@ class ToolService:
             refusal = self._issue_public_refusal(conn, args["title"], args["body"], *payload["labels"])
             if refusal:
                 return refusal
-            words = (f"Open this new issue in {self.issue_repo}? It is public.\n{destination(payload)}\n\n"
+            words = (f"Open this new issue in {self.issue_repo}? It is public.\n{destination(payload)}\n{NOT_CHECKED}\n\n"
                      f"{create_preview(payload)}")
             return self._pending_tool_proposal(conn, b, "issue_create", payload,
                                                effects.request("issue.propose_create", payload), words)
@@ -782,7 +787,8 @@ class ToolService:
             if refusal:
                 return refusal
             words = (f"Make this change to issue #{args['number']} in {self.issue_repo}? It is public.\n"
-                     f"{destination(payload, args['number'])}\n\n{update_preview(payload)}")
+                     f"{destination(payload, args['number'])}\n{NOT_CHECKED + chr(10) if 'body' in payload or 'title' in payload else ''}"
+                     f"\n{update_preview(payload)}")
             return self._pending_tool_proposal(conn, b, "issue_update", payload,
                                                effects.request("issue.propose_update", payload), words)
 

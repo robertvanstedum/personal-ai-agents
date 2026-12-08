@@ -117,7 +117,7 @@ def _docx_rendering(data: bytes) -> bytes:
 def refusal_lines(trace):
     """One platform line per step that did not succeed, from the run's step record (labels only, never arguments or
     results). #681 C: a refusal reached MC but never Robert; now the room shows it under MC's reply."""
-    from .mc.turn_steps import outcome_of
+    from .mc.turn_steps import outcome_of, reason_of
     items = ((trace or {}).get("steps") or {}).get("items") or []
     lines = []
     for item in items:
@@ -126,6 +126,8 @@ def refusal_lines(trace):
             continue
         what = {"refused": "was refused, so nothing was done", "unknown": "could not be confirmed; do not repeat it yet",
                 "failed": "did not finish"}[outcome]
+        if reason_of(item):                     # a lookup that broke: nobody refused it, and nothing is known from it
+            what = f"did not work: {reason_of(item)}"
         label = str(item.get("label") or "A step").split(" (")[0]
         lines.append(f"Platform: {label} {what}.")
     return lines

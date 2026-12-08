@@ -82,9 +82,11 @@ class Step:
     ok: bool | None = None
     ms: int | None = None
     outcome: str | None = None                 # #599: "refused" or "unknown" when a MiniMoi tool said so (ok is False)
+    code: str | None = None                    # why a lookup failed, a key of turn_steps.REASONS (outcome is "refused")
 
 
 STEP_OUTCOMES = ("refused", "unknown")
+_STEP_CODE = re.compile(r"[a-z][a-z_]{0,39}")
 
 
 def _step(obj: dict):
@@ -97,7 +99,8 @@ def _step(obj: dict):
     ms = ms if isinstance(ms, int) and not isinstance(ms, bool) and 0 <= ms <= STEP_MS_MAX else None
     ok = obj.get("ok") if isinstance(obj.get("ok"), bool) else None
     outcome = obj.get("outcome") if obj.get("outcome") in STEP_OUTCOMES and ok is False and phase == "end" else None
-    return Step(n, name, phase, ok if phase == "end" else None, ms if phase == "end" else None, outcome)
+    code = obj.get("code") if outcome == "refused" and isinstance(obj.get("code"), str) and _STEP_CODE.fullmatch(obj["code"]) else None
+    return Step(n, name, phase, ok if phase == "end" else None, ms if phase == "end" else None, outcome, code)
 
 
 @dataclass(frozen=True)

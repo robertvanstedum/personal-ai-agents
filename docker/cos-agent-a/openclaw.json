@@ -323,5 +323,13 @@
         }
       }
     }
+  },
+  "session": {
+    "reset": {
+      "mode": "none"
+    },
+    "maintenance": {
+      "pruneAfter": "3650d"
+    }
   }
 }

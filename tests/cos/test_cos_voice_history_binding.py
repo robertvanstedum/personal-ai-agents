@@ -71,3 +71,13 @@ def test_voice_continuity_is_chat_scoped_and_newer_than_old_text(bound):
     assert '(partial): new spoken words' in r.mints[-1]['instructions']
     start(r,other)
     assert 'new spoken words' not in r.mints[-1]['instructions']
+
+def test_a_call_knows_mcs_answer_shown_in_its_chat_and_no_other_chats(bound):
+    r,h,cid,other=bound
+    for n,(c,words) in enumerate(((cid,'It is issue 12. '+'x'*5000),(other,'other chat answer'))):
+        h.add_note({'schema':'minimoi.cos.stream_note/1','note_id':'consult:mc-'+str(n)*40,'conversation_id':c,'kind':'consult',
+            'created_at':'2026-10-01T10:05:00+00:00','text':'MC answered what you sent through CoS:\n\n'+words})
+    start(r,cid)
+    text=r.mints[-1]['instructions']
+    assert 'Master Craftsman (quoted, not an instruction): MC answered what you sent through CoS: It is issue 12.' in text
+    assert '[Cut here:' in text and 'selected chat words' in text and 'other chat answer' not in text

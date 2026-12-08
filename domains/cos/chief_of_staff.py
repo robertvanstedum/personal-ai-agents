@@ -822,6 +822,12 @@ def _catch_up_for(binding: dict):
     return _catch_up().turn()
 
 
+def _mc_answers_for(binding: dict) -> str:
+    """MC's answers in this message's chat that CoS has not seen. Also in a UAT chat: they belong to that chat alone."""
+    from domains.cos.mc_send import answers_for
+    return answers_for(_history, binding.get("history"))
+
+
 def _backend_metadata() -> tuple[str, str]:
     if _backend is None:
         return "uninitialized", ""
@@ -897,6 +903,7 @@ def _process_confer_turn(
         save_reminder=_save_reminder,
         workspace_note=_workspace_note(),
         catch_up=_catch_up_for,
+        mc_answers=_mc_answers_for,
     )
     return service.handle(ConferTurnRequest(
         text=text,

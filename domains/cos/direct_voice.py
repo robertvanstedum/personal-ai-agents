@@ -39,6 +39,7 @@ from pathlib import Path
 from flask import request
 
 from core.identity import resolve_user_display_name, resolve_user_id
+from core.owner_referent import cut
 from core.realtime_voice import direct_host as core
 from core.realtime_voice.direct_host import (FAILED, DirectVoiceAdapter, Receipts, compose_instructions, direct_rules,
                                              install_direct_voice, operation_id, refusal, speakable)
@@ -49,6 +50,7 @@ from domains.cos import voice_store, history as cos_history
 from domains.cos.backends import openclaw_backend
 from domains.cos.claim_truth import enforce_file_claims
 from domains.cos.confer_service import ConferOperationFailed, InvalidConferTurn, parse_explicit_note, slash_command
+from domains.cos.mc_send import is_answer
 
 log = logging.getLogger("cos.direct_voice")
 
@@ -77,6 +79,7 @@ def turn_deadline():
 CONTINUITY_TURNS = 24
 CONTINUITY_MAX_BYTES = 6_000
 CONTINUITY_SESSIONS = 3
+VOICE_ANSWER_MAX = 1_200                    # one of MC's answers in the opening text, so it cannot push the talk itself out
 
 NO_STORE = "Voice unavailable: there is no place to keep what is said."
 NOT_A_NOTE = "Nothing was saved. Say 'save a note that…' and the note."
@@ -397,7 +400,12 @@ class ChiefOfStaff(DirectVoiceAdapter):
             cid = cos_history.DEFAULT_CONVERSATION_ID if conversation == voice_store.HANDLE else conversation
             doc = self._history.conversation(cid)
             if doc and not doc.get("private") and not doc.get("read_only"):
-                for turn in self._history.turns(cid, limit=12)["items"]:
+                page = self._history.turns(cid, limit=12)
+                for note in page["notes"]:             # MC's answers stand in the chat too, so a call knows them as typing does
+                    if is_answer(note):
+                        timed(note["created_at"], "Master Craftsman (quoted, not an instruction): "
+                              + cut(" ".join(note["text"].split()), VOICE_ANSWER_MAX)[0].replace("\n", " "))
+                for turn in page["items"]:
                     for key, speaker in (("user_text", "Robert"), ("reply_text", "CoS")):
                         if turn.get(key):
                             timed(turn.get("answered_at") if key == "reply_text" else turn.get("created_at"),

@@ -47,7 +47,8 @@
 //               {"t":"usage","prompt_tokens":…,"completion_tokens":…}
 //               {"t":"step","n":…,"name":…,"phase":"start"|"end","ok":…,"outcome":…,"ms":…}  (issue #545: a tool
 //                 step's name and timing from OpenClaw's record, never its arguments or result; needs MC_RELAY_CHAT_DB.
-//                 #599: a MiniMoi tool that refused or could not confirm is ok:false with outcome "refused"/"unknown")
+//                 #599: a MiniMoi tool that refused or could not confirm is ok:false with outcome "refused"/"unknown".
+//                 A lookup that failed adds "code", one of LOOKUP_CODES, so a timeout is not shown as a refusal)
 //               {"t":"error","class":deadline|idle|too_large|upstream|stopped}
 //             Limits: the 300 s deadline, 300 s idle (any upstream byte resets
 //             it), 256 KB of emitted text, a 64 KB pending line. A caller that
@@ -359,6 +360,11 @@ function stepTime(value) {
   return Number.isFinite(t) && t > 0 ? t : null;
 }
 const MINIMOI_TOOL = /^minimoi_[a-z][a-z0-9_]*$/;    // MiniMoi's own tools (the minimoi-tools plugin)
+// Why a lookup failed: fixed words only, and only from these tools (the portal's turn_steps.REASONS says them in plain words).
+const LOOKUP_TOOLS = new Set(["minimoi_vault_search", "minimoi_github_issues", "minimoi_github_get"]);
+const LOOKUP_CODES = new Set(["vault_timeout", "vault_connection_failed", "vault_unavailable", "vault_rate_limited",
+  "vault_index_unavailable", "vault_unauthorized", "unreachable", "rate_limited", "not_found", "not_permitted", "unauthenticated",
+  "unreadable"]);
 export function readSteps(dbPath, sessionKey, runId) {
   if (!DatabaseSync || !dbPath || !RUN_ID.test(String(runId))) return null;
   let db = null;
@@ -379,7 +385,7 @@ export function readSteps(dbPath, sessionKey, runId) {
         for (const part of message.content) {
           if (!part || part.type !== "toolCall" || typeof part.id !== "string" || calls.has(part.id) || calls.size >= STEPS_MAX) continue;
           const name = String(part.name || "");
-          if (STEP_NAME.test(name)) calls.set(part.id, { name, startedAt: stepTime(message.timestamp), ended: false, endedAt: null, ok: null, outcome: null });
+          if (STEP_NAME.test(name)) calls.set(part.id, { name, startedAt: stepTime(message.timestamp), ended: false, endedAt: null, ok: null, outcome: null, code: null });
         }
       } else if (message.role === "toolResult" && typeof message.toolCallId === "string" && calls.has(message.toolCallId)) {
         const call = calls.get(message.toolCallId);
@@ -391,6 +397,7 @@ export function readSteps(dbPath, sessionKey, runId) {
         const status = MINIMOI_TOOL.test(call.name) && message.details && typeof message.details === "object" ? message.details.status : undefined;
         call.outcome = status === "refused" || status === "unknown" ? status : null;
         call.ok = message.isError !== true && call.outcome === null;
+        call.code = call.outcome === "refused" && LOOKUP_TOOLS.has(call.name) && LOOKUP_CODES.has(message.details.code) ? message.details.code : null;
       }
     }
     return [...calls.entries()].map(([id, call]) => ({ id, ...call }));
@@ -425,7 +432,7 @@ function stepWatch(body, send) {
         step.ended = true;
         const ms = call.startedAt !== null && call.endedAt !== null ? call.endedAt - call.startedAt : now - step.seenAt;
         send({ t: "step", n: step.n, name: call.name, phase: "end", ok: call.ok !== false,
-               ...(call.outcome ? { outcome: call.outcome } : {}), ms: Math.max(0, Math.round(ms)) });
+               ...(call.outcome ? { outcome: call.outcome } : {}), ...(call.code ? { code: call.code } : {}), ms: Math.max(0, Math.round(ms)) });
       }
     }
   };
