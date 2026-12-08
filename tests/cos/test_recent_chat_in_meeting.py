@@ -1,5 +1,6 @@
 """Slice 9 (replay on staging, 8 December): Chief of Staff's latest chats with the owner come into his own meeting, quoted."""
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -105,6 +106,37 @@ def test_no_other_turn_gets_it(turn, cos, chats, monkeypatch):
     assert "kiln" not in str(ask(cos, monkeypatch, **turn)[1])
 
 
-def test_unreadable_chats_are_said_and_the_turn_goes_on(cos, chats, monkeypatch):
-    monkeypatch.setattr(chats.history, "conversations", lambda **kw: 1 / 0)
-    assert T.UNREAD in ask(cos, monkeypatch, binding=BOUND, meeting_scope="owner_private", **MEETING)[1]["meeting_context"]
+def meeting(cos, monkeypatch):
+    return ask(cos, monkeypatch, binding=BOUND, meeting_scope="owner_private", **MEETING)[1]["meeting_context"]
+
+
+@pytest.mark.parametrize("damage", ["{", "[]"])
+@pytest.mark.parametrize("folder, ending", [("conversations", ".json"), ("turns", ".jsonl")])
+def test_a_chat_that_cannot_be_read_is_said_and_the_turn_goes_on(cos, chats, monkeypatch, folder, ending, damage):
+    """Grok's review: a damaged chat looked as if nothing had been said."""
+    kept, lost = chats.chat("Vault", "Find the kiln notes", "Timed out."), chats.chat("Lost", "lost words", "lost reply")
+    (chats.history.root / folder / (lost + ending)).write_text(damage + "\n")
+    text = meeting(cos, monkeypatch)
+    assert T.PART_UNREAD in text and "Find the kiln notes" in text
+    (chats.history.root / folder / (kept + ending)).write_text(damage + "\n")
+    assert T.UNREAD in meeting(cos, monkeypatch)
+
+
+def test_the_chats_folder_failing_is_said_too(cos, chats, monkeypatch):
+    monkeypatch.setattr(chats.history, "lately_used", lambda *a: 1 / 0)
+    assert T.UNREAD in meeting(cos, monkeypatch)
+
+
+def test_many_newer_private_chats_do_not_hide_the_owners_chat_and_old_chats_are_not_opened(cos, chats, monkeypatch):
+    for n in range(3):
+        chats.chat(f"Old {n}", "old words", "old reply")
+    for path in (chats.history.root / "turns").iterdir():
+        os.utime(path, (1, 1))
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    for n in range(120):
+        chats.chat(f"Secret {n}", "private words", "private reply", private=True)
+    opened, real = [], chats.history.conversation
+    monkeypatch.setattr(chats.history, "conversation", lambda cid: opened.append(cid) or real(cid))
+    text = meeting(cos, monkeypatch)
+    assert "Find the kiln notes" in text and "private words" not in text and "old words" not in text
+    assert not {p.stem for p in (chats.history.root / "turns").iterdir() if p.stat().st_mtime < 10} & set(opened)
