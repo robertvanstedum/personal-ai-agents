@@ -131,7 +131,26 @@ def test_a_busy_host_is_told_later_and_never_holds_up_a_reply(met):
     assert m.host.down == 99 - TELL_TRIES and not m.w._untold                      # let go; the next reply brings it
 
 
-def test_the_host_keeps_nothing_for_a_reply_that_is_not_in_the_room(met):
+@pytest.mark.parametrize("fault", [400, 404, 409, 503, "raises"])
+def test_whatever_went_wrong_is_tried_again(met, fault):
+    m, real = met, met.host.said
+
+    def once(body):
+        m.host.said = real
+        if fault == "raises":
+            raise KeyError("x")
+        return fault
+    m.host.said = once
+    m.e.say("Everyone, good morning")
+    idle(m)
+    assert m.rows() == [] and m.w._untold
+    m.e.clock.now += 10
+    idle(m)
+    assert [r[2] for r in m.rows()] == ["Everyone, good morning", "A short reply."] and not m.w._untold
+
+
+def test_the_host_keeps_nothing_without_a_posted_reply(met):
+    """The turn and the claim are checked with Records. The messages themselves are the worker's word: it read them there."""
     m, h = met, {"Authorization": "Bearer " + SECRET}
     m.e.say("Everyone, good morning")
     assert m.w.run_once()

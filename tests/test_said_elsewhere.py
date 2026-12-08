@@ -216,6 +216,25 @@ def test_only_his_own_meeting_is_kept_and_a_delayed_message_never_replaces_a_new
     assert [r[3] for r in T.MeetingTalk(tmp_path).rows()] == ["What now?", "newer"]
 
 
+def test_a_meeting_heard_of_late_still_comes_once_into_a_chat_answered_in_between(tmp_path):
+    """Grok's build review: the host hears of a reply a little later, and the chat may have been answered by then."""
+    def told(reply, posted, heard):
+        rows = [{"speaker_id": "robert", "text": "What now?", "created": ago(9)}, {"speaker_id": "mc", "text": "First.", "created": ago(8)},
+                *([{"speaker_id": "mc", "text": reply, "created": posted}] if reply else [])]
+        T.MeetingTalk(tmp_path).keep({"room": "r1", "title": "M", "members": [{"id": "robert"}, {"id": "mc"}], "rows": rows}, now=heard)
+    texts = lambda since: [r["text"] for r in said(T.quoted([], meetings=T.MeetingTalk(tmp_path).rows(), since=since, now=NOW))]      # noqa: E731
+    told(None, None, NOW - timedelta(minutes=4))
+    assert texts(ago(6)) == ["What now?", "First."]                  # this chat was answered after the reply, before the news
+    assert texts(ago(3)) == []                                       # and once it had them, they do not come again
+    told("Second.", ago(2), NOW - timedelta(minutes=1))
+    assert texts(ago(3)) == ["Second."]
+    path = tmp_path / "recent_meetings.json"                         # as slice 10 wrote it: without the time it was heard
+    doc = json.loads(path.read_text())
+    doc["r1"]["rows"] = [r[:3] for r in doc["r1"]["rows"]]
+    path.write_text(json.dumps(doc))
+    assert texts(ago(3)) == ["Second."]
+
+
 @pytest.mark.parametrize("change", [{"room": "../x"}, {"turn_id": "a/b"}, {"claim_id": None}, {"title": 3}, {"members": None}, {"rows": []}, {"extra": 1},
                                     {"rows": [{"created": ago(1), "speaker_id": "mc"}]}, {"rows": [{"created": "soon", "speaker_id": "mc", "text": "x"}]},
                                     {"rows": [{"created": ago(1), "speaker_id": "mc", "text": "x"}] * 11}])

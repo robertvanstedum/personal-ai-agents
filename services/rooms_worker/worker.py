@@ -41,7 +41,7 @@ BUSY_RETRY_S = 5
 HEARTBEAT_S = 1
 HOSTED_EVERY_S = 10
 # After a reply: the meeting's newest messages go to the partner's host, for the owner's next chat (core/recent_talk.py).
-TELL_ROWS, TELL_TRIES, TELL_AGAIN_S = 10, 6, 5
+TELL_ROWS, TELL_TRIES, TELL_AGAIN_S = 10, 12, 5          # twelve tries take about five and a half minutes
 TELL_KINDS = ("message", "proposal", "decision", "task", "task_update", "checkpoint", "document")       # as in Records' snapshot
 
 
@@ -355,8 +355,8 @@ class Worker:
     def tell_host(self):
         """One meeting with a reply posted since the host last heard of it: read its members and newest messages with the partner's
         own credential and hand them over. A read after the fact: it cannot change, stop or repeat a reply. The host decides what it
-        keeps. CoS's service answers one request at a time, so a busy host is asked again, a few times; then it is let go: the next
-        reply in that meeting brings the same messages."""
+        keeps. CoS's service answers one request at a time and a release restarts both, so whatever went wrong is tried again, a few
+        times; then it is let go: the next reply in that meeting brings the same messages."""
         with self._lock:
             room = next((r for r, w in self._untold.items() if w["at"] <= self.clock.time()), None)
             if room is None:
@@ -377,11 +377,11 @@ class Worker:
             status = 0
         except Exception as error:           # never print payloads or secrets
             log(event="tell_host_error", turn=turn["id"], kind=type(error).__name__)
-            return
+            status = 0
         if status == 200:
             return
         waiting["tries"] += 1
-        again = (status == 0 or status >= 500) and waiting["tries"] < TELL_TRIES
+        again = waiting["tries"] < TELL_TRIES
         if again:
             waiting["at"] = self.clock.time() + TELL_AGAIN_S * waiting["tries"]
             with self._lock:

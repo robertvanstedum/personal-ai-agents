@@ -69,14 +69,15 @@ def _newest(rows, count, size):
 
 
 def quoted(rows, *, meetings=(), since=None, unread=False, meetings_unread=False, preface=PREFACE, now=None) -> str:
-    """``rows``: (time, speaker, text) from chats, ``meetings``: (time, title, speaker, text), both in any order. "" when nothing
-    was said since then; never "" when something was ``unread``."""
-    earliest = start(since, now=now)
+    """``rows``: (time, speaker, text) from chats, ``meetings``: (time, title, speaker, text, and when this host heard of it), both
+    in any order. A meeting's message counts from when the host heard of it: a chat answered before that did not have it yet.
+    "" when nothing was said since then; never "" when something was ``unread``."""
+    earliest, window = start(since, now=now), start(now=now)
 
     def recent(found):
-        found = [(when(at), title, speaker, text.strip()) for at, title, speaker, text in found
+        found = [(when(at), title, speaker, text.strip(), when(heard[0] if heard else at)) for at, title, speaker, text, *heard in found
                  if isinstance(text, str) and text.strip()]
-        return sorted((r for r in found if earliest <= r[0]), key=lambda r: r[0])
+        return sorted((r[:4] for r in found if window <= r[0] and earliest <= r[4]), key=lambda r: r[0])
     chats, met = recent((at, None, speaker, text) for at, speaker, text in rows), recent(meetings)
     from_meetings, used = _newest(met, MEETING_SHOWN, TOTAL_MAX // 2)
     from_chats, _ = _newest(chats, SHOWN, TOTAL_MAX - used)
@@ -122,7 +123,7 @@ class MeetingTalk:
             return {}
         try:
             for room in doc.values():                               # one damaged entry: all of it is said to be unread
-                when(room["at"]), room["title"], [(when(at), speaker, text) for at, speaker, text in room["rows"]]
+                when(room["at"]), room["title"], [(when(at), speaker, text, *map(when, heard)) for at, speaker, text, *heard in room["rows"]]
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError("recent meetings unreadable") from exc
         return doc
@@ -150,11 +151,13 @@ class MeetingTalk:
             before = rooms.get(body["room"])
             if before and before["rows"] and when(before["rows"][-1][0]) > when(rows[-1][0]):
                 return True                                         # a delayed message from the worker: newer ones are here already
+            heard = {tuple(r[:3]): r[3] if len(r) > 3 else r[0] for r in (before or {"rows": []})["rows"]}
+            rows = [[*r, heard.get(tuple(r), now.isoformat())] for r in rows]
             rooms[body["room"]] = {"title": title, "at": now.isoformat(), "rows": rows}
             newest = sorted(rooms.items(), key=lambda i: when(i[1]["at"]), reverse=True)
             write_doc(self.path, dict(newest[:MEETINGS]))
         return True
 
     def rows(self) -> list[tuple]:
-        """(time, title, speaker, text) of all of them, for ``quoted``. Raises when the file can't be read."""
-        return [(at, room["title"], speaker, text) for room in self._rooms().values() for at, speaker, text in room["rows"]]
+        """(time, title, speaker, text, when heard) of all of them, for ``quoted``. Raises when the file can't be read."""
+        return [(at, room["title"], speaker, text, *heard) for room in self._rooms().values() for at, speaker, text, *heard in room["rows"]]

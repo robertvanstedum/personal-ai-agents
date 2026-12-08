@@ -48,9 +48,9 @@ class PortalMC:
 
     def said(self, body):
         """The newest messages of a meeting after this partner's reply was posted, for the owner's chats. The host's status, 0 when
-        it did not answer. Never raises."""
+        it did not answer. Never raises. Short: a new message in a meeting waits meanwhile."""
         try:
-            return self.session.post(self.base + PATH + '/said', headers=self.headers(), json=body, timeout=(3, 5),
+            return self.session.post(self.base + PATH + '/said', headers=self.headers(), json=body, timeout=(2, 2),
                                      allow_redirects=False).status_code
         except (requests.RequestException, OSError, RuntimeError):
             return 0
