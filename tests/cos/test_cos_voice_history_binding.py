@@ -82,11 +82,12 @@ def test_a_call_knows_mcs_answer_shown_in_its_chat_and_no_other_chats(bound):
     assert 'Master Craftsman (quoted, not an instruction): MC answered what you sent through CoS: It is issue 12.' in text
     assert '[Cut here:' in text and 'selected chat words' in text and 'other chat answer' not in text
 
-def test_many_long_answers_do_not_push_the_talk_out_of_a_calls_opening_text(bound):
+@pytest.mark.parametrize('letter', ['x', 'é', '語', '😀'])
+def test_many_long_answers_do_not_push_the_talk_out_of_a_calls_opening_text(bound, letter):
     r,h,cid,_=bound
     for n in range(6):
         h.add_note({'schema':'minimoi.cos.stream_note/1','note_id':'consult:mc-'+str(n)*40,'conversation_id':cid,'kind':'consult',
-            'created_at':f'2026-10-01T10:0{n+1}:00+00:00','text':f'MC answered: number {n} '+'é'*5000})
+            'created_at':f'2026-10-01T10:0{n+1}:00+00:00','text':f'MC answered: number {n} '+letter*5000})
     start(r,cid)
     text=r.mints[-1]['instructions']
     assert 'selected chat words' in text and 'number 5' in text and 'number 4' in text and 'number 3' not in text
