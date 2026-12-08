@@ -132,7 +132,7 @@ def test_complete_marker_with_incomplete_still_refused(setup):
 @pytest.mark.parametrize('window',[{'kind':'fixed','axis':'event_time','start':'2026-10-10','end':'2026-10-12'}, {'kind':'fixed','axis':'event_time','start':'bad','end':'also-bad'}, {'kind':'fixed','axis':'event_time','start':'2026-10-12T00:00:00Z','end':'2026-10-10T00:00:00Z'}, {'kind':'rolling_days','axis':'created','days':True}, {'kind':'rolling_days','axis':'created','days':0}, {'kind':'rolling_days','axis':'created','days':3661}])
 def test_invalid_window_refused(window):
     with pytest.raises(r.Refused):r.validate(suite(window=window))
-@pytest.mark.parametrize('k,timeout',[(True,8),(6,8),(0,8),(5,float('nan')),(5,float('inf')),(5,True),(5,0),(5,9)])
+@pytest.mark.parametrize('k,timeout',[(True,8),(6,8),(0,8),(5,float('nan')),(5,float('inf')),(5,True),(5,0),(5,consumer.TIMEOUT_S+1)])
 def test_operator_k_timeout_limits_fail_closed(setup,k,timeout):
     root,p=setup
     profile=r.Profile(p.reference,consumer.Config('http://127.0.0.1:8771','synthetic-token',k=k,timeout_s=timeout),True,'unknown')

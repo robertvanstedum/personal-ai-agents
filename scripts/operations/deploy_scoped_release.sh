@@ -537,6 +537,13 @@ else
 fi
 runuser -u ec2-user -- /opt/minimoi/scripts/setup_ec2_cron.sh
 
+# One real Vault search as Chief of Staff makes it (#863): healthy containers do not prove that an answer comes in time.
+# It warns and never stops a release; the release log keeps the line.
+if [[ " ${SERVICES[*]} " == *" cos-scheduler "* || "$VAULT_RECREATED" == "1" ]]; then
+  timeout 45 docker exec minimoi-cos-scheduler python -m domains.cos.vault_check \
+    || echo "WARNING: Chief of Staff's Vault search did not succeed; the release itself is healthy"
+fi
+
 # Prune only after the selected immutable release is healthy.
 docker image prune -af
 

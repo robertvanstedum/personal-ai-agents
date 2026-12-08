@@ -19,9 +19,10 @@ from __future__ import annotations
 import dataclasses
 import re
 import threading
+from types import SimpleNamespace
 
 MAX_QUERY = 200
-WAIT_S = 8.0
+WAIT_S = 15.0                                  # as MC's search (#863); the agent's own limit for a tool call is 30 s
 SYNTHESIS = re.compile(r"\[VAULT_SYNTHESIS\](.*?)\[/VAULT_SYNTHESIS\]", re.S)
 SYNTHESIS_RULE = (
     "When synthesizing the retrieved Vault passages, wrap only that synthesis "
@@ -40,6 +41,18 @@ HISTORY = ("These passages are history: what was said then, never the current st
            "disagrees, the current record wins.")
 UNAVAILABLE = ("The Vault could not be read, so nothing is known about what it holds. Say that the Vault could not be read; "
                "do not say that nothing was found.")
+# What went wrong, by the consumer's fixed code: the tool's code, and the sentence said before UNAVAILABLE (#863). One code for
+# every failure made a slow search look like a refused one.
+KINDS = {
+    "timeout": ("vault_timeout", f"The Vault was asked, but it did not answer within {WAIT_S:.0f} seconds: a timeout, not a refusal."),
+    "connection_failed": ("vault_connection_failed", "The Vault service could not be reached, so nothing was searched."),
+    "rate_limited": ("vault_rate_limited", "There were too many Vault searches this minute, so this one was not run."),
+    **dict.fromkeys(("unauthorized", "tier_not_permitted"),
+                    ("vault_unauthorized", "The Vault refused Chief of Staff's access, so nothing was searched.")),
+    **dict.fromkeys(("registry_unavailable", "index_missing", "index_incompatible", "pin_mismatch"),
+                    ("vault_index_unavailable", "The Vault is running, but its index or access list is not ready.")),
+}
+TIMED_OUT = SimpleNamespace(status="unavailable", code="timeout", built=None)
 NOT_HERE = "The Vault is not available in this conversation, so nothing was searched."
 NOT_CHECKED = "\n\nVault citations could not be checked for this synthesis."
 
@@ -136,6 +149,13 @@ def check_citations(reply: str, built: list) -> str:
     return SYNTHESIS.sub(mark, reply).replace("[VAULT_SYNTHESIS]", "").replace("[/VAULT_SYNTHESIS]", "")
 
 
+def ask(query: str, *, private: bool, retrieve=None):
+    """One call to the Vault, as every search here makes it. ``vault_check`` uses it too, so a release tries the real path."""
+    if retrieve is None:
+        from core.memory_ask.consumer import retrieve
+    return retrieve(query, max_chars=6000, max_bytes=12000, private=private)
+
+
 class CosVault:
     """``cos_vault``: one read-only operation, ``search``. ``serve`` answers {"status", "code", "message", "data"}."""
 
@@ -166,9 +186,9 @@ class CosVault:
         if mine:
             threading.Thread(target=self._run, args=(search, query, record.get("private") is not False),
                              name="cos-vault-search", daemon=True).start()
-        # The consumer refuses a late answer, but one blocked read can outlast its 8 s. The wait here is the limit the turn sees.
+        # The consumer refuses a late answer, but one blocked read can outlast its limit. The wait here is the limit the turn sees.
         if not search.settled.wait(self._wait_s):
-            self._evidence.settle(search, None)
+            self._evidence.settle(search, TIMED_OUT)
         if not self._evidence.is_open(binding.turn_id):
             return _refused("turn_ended", "This turn has ended, so the search was dropped.")
         return _answer(search.result)
@@ -176,10 +196,7 @@ class CosVault:
     def _run(self, search: _Search, query: str, private: bool) -> None:
         result = None
         try:
-            retrieve = self._retrieve
-            if retrieve is None:
-                from core.memory_ask.consumer import retrieve
-            result = retrieve(query, max_chars=6000, max_bytes=12000, private=private)
+            result = ask(query, private=private, retrieve=self._retrieve)
             if result.status == "ok" and not isinstance(result.prompt_block, str):
                 result = None
         except Exception:
@@ -193,8 +210,8 @@ def _refused(code: str, message: str) -> dict:
 
 def _answer(result) -> dict:
     if result is None or result.status != "ok":
-        code = result.code if result is not None and result.code == "rate_limited" else "unavailable"
-        return _refused("vault_" + code, UNAVAILABLE)
+        code, why = KINDS.get(result.code if result is not None else "", ("vault_unavailable", ""))
+        return _refused(code, f"{why} {UNAVAILABLE}".strip())
     found = _passages(result)
     if not found:
         return {"status": "done", "code": "no_passages", "data": {"passages": 0},
