@@ -675,10 +675,9 @@ class Store:
                 ORDER BY state IN ('claimed', 'running') DESC, COALESCE(finished_at, started_at, created_at) DESC
                 LIMIT 60""", (hours,))
             jobs = cur.fetchall()
-            cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now,
-                    ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(capabilities->'cost_enforced_actors') = 'array'
-                          THEN capabilities->'cost_enforced_actors' ELSE '[]'::jsonb END)) AS actors
-                FROM guild.mc_delegation_runners ORDER BY seen_at DESC LIMIT 5""")
+            # The table also holds the sweeper, the authority and readers: they report no capabilities and run nothing.
+            cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now, capabilities FROM guild.mc_delegation_runners
+                WHERE capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
             return jobs, cur.fetchall()
         return self._run(q)
 

@@ -45,6 +45,15 @@ def title_of(brief, actor) -> str:
     return next((ln for ln in lines if ln), "")
 
 
+def _actors(capabilities) -> list:
+    """Whose jobs a runner does: version 1 reports an object, version 2 a list with "actor:<name>"."""
+    if isinstance(capabilities, dict):
+        found = capabilities.get("cost_enforced_actors") or []
+    else:
+        found = [c[6:] for c in capabilities or [] if isinstance(c, str) and c.startswith("actor:")]
+    return [a for a in NAMES if a in found]
+
+
 def from_rows(rows, runners, read_at) -> dict:
     """``rows`` and ``runners`` as core.supervision.store.Store.delegated_work reads them, newest first."""
     jobs = []
@@ -63,7 +72,7 @@ def from_rows(rows, runners, read_at) -> dict:
     jobs = first + [j for j in jobs if j not in first]
     return clean({"read_at": read_at, "jobs": jobs[:SHOWN], "more": max(0, len(jobs) - SHOWN), "runners": [
         {"id": r["runner_id"], "quiet_s": (r["now"] - r["seen_at"]).total_seconds(), "working": r["runner_id"] in busy,
-         "actors": [a for a in (r["actors"] or []) if a in NAMES]} for r in runners]})
+         "actors": _actors(r["capabilities"])} for r in runners if _actors(r["capabilities"])]})
 
 
 def clean(work) -> dict:
@@ -122,7 +131,8 @@ def _runner_lines(work) -> list:
         return ["Runner: none has ever reported, so delegated work cannot start."]
     out = []
     for r in work["runners"]:
-        who = " and ".join(NAMES[a] for a in r["actors"]) or "delegated work"
+        who = " and ".join(NAMES[a] for a in r["actors"] if a != "fakework")
+        does = f"does the jobs of {who}" if who else "does only simulated test steps"
         if r["working"]:
             state = "working on a job now"
         elif r["quiet_s"] <= RUNNER_QUIET_S:
@@ -131,7 +141,7 @@ def _runner_lines(work) -> list:
             continue                                                # an old name no longer in use
         else:
             state = f"not heard from for {age(r['quiet_s'])}; new jobs wait until it is back"
-        out.append(f"Runner {r['id']} (does {who}'s jobs): {state}.")
+        out.append(f"Runner {r['id']} ({does}): {state}.")
     return out or ["Runner: none has reported lately, so new jobs wait."]
 
 

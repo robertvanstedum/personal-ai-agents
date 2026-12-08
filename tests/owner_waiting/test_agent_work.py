@@ -24,7 +24,8 @@ def row(job="job-1", state="completed", **kw):
 
 
 def runner(quiet=10, rid="mac-1", actors=("claude-code", "codex")):
-    return {"runner_id": rid, "seen_at": NOW - timedelta(seconds=quiet), "now": NOW, "actors": list(actors)}
+    return {"runner_id": rid, "seen_at": NOW - timedelta(seconds=quiet), "now": NOW,
+            "capabilities": {"cost_enforced_actors": list(actors)}}
 
 
 def words(rows, runners=()):
@@ -161,6 +162,17 @@ def test_the_check_in_never_repeats_an_old_running_job(monkeypatch):
     assert "“Fix the menu”: running" in say(True) and "open now: 1" in say(False)
     s.rows = None
     assert "could not be read" in say(True) and "could not be read" in say(False)
+
+
+def test_only_what_runs_jobs_is_called_a_runner():
+    """Staging, 8 Dec 2026: the same table holds the sweeper, the authority and readers, and they read as free runners."""
+    simulated = {**runner(rid="mac-1:runner"), "capabilities": ["repo:r", "scope:build", "actor:fakework"]}
+    services = [{**runner(quiet=1, rid=f"{n}/dev/owner"), "capabilities": []} for n in ("sweeper", "authority", "reader")]
+    text = words([], [*services, simulated, runner(quiet=3600)])
+    assert "sweeper" not in text and "authority" not in text and "reader/" not in text
+    assert "Runner mac-1 (does the jobs of Claude Code and Codex): not heard from for 1 h" in text
+    assert "Runner mac-1:runner (does only simulated test steps): online and free" in text
+    assert "none has ever reported" in words([], services)
 
 
 def test_a_room_connection_is_not_the_runner():
