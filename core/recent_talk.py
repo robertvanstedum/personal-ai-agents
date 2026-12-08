@@ -1,4 +1,4 @@
-"""What the owner and a partner said a moment ago somewhere else, quoted for the turn being answered (slices 9 and 10 of
+"""What the owner and a partner said a moment ago somewhere else, quoted for the turn being answered (slices 9, 10 and 12 of
 "Evidence travels with the work", 8 December 2026).
 
 Every chat and every meeting turn runs in a session of its own. In the staging replay both partners asked in the meeting what had
@@ -29,7 +29,8 @@ MEETING_SHOWN = 10               # their newest messages, together: counted apar
 ITEM_MAX = 1500                  # characters of one message; a longer one is cut visibly
 TOTAL_MAX = 12_000               # bytes of all of them; the oldest go first, and meetings keep to half
 _TZ = ZoneInfo("America/Chicago")
-_SPEAKERS = {"robert": "Robert", "mc": "MC", "cos": "CoS"}
+_SPEAKERS = {"robert": "Robert", "mc": "MC", "cos": "CoS", "platform": "Platform"}
+_IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _TEST_MEETING = re.compile(r"uat-\d{8}T\d{6}Z")                 # tests/uat/staging_uat.py; Records has no mark for them
 
 _RECORD = ("They are a record of what was said, so do not ask him or the other partner to tell it again. They are "
@@ -68,14 +69,16 @@ def _newest(rows, count, size):
 
 
 def quoted(rows, *, meetings=(), since=None, unread=False, meetings_unread=False, preface=PREFACE, now=None) -> str:
-    """``rows``: (time, speaker, text) from chats, ``meetings``: (time, title, speaker, text), both in any order. "" when nothing
-    was said since then; never "" when something was ``unread``."""
-    earliest = start(since, now=now)
+    """``rows``: (time, speaker, text) from chats, ``meetings``: (time, title, speaker, text, and when this host heard of it), both
+    in any order. A meeting's message counts from when the host heard of it: a chat answered before that did not have it yet.
+    News that lands while a message is being prepared may come twice; better than never.
+    "" when nothing was said since then; never "" when something was ``unread``."""
+    earliest, window = start(since, now=now), start(now=now)
 
     def recent(found):
-        found = [(when(at), title, speaker, text.strip()) for at, title, speaker, text in found
+        found = [(when(at), title, speaker, text.strip(), when(heard[0] if heard else at)) for at, title, speaker, text, *heard in found
                  if isinstance(text, str) and text.strip()]
-        return sorted((r for r in found if earliest <= r[0]), key=lambda r: r[0])
+        return sorted((r[:4] for r in found if window <= r[0] and earliest <= r[4]), key=lambda r: r[0])
     chats, met = recent((at, None, speaker, text) for at, speaker, text in rows), recent(meetings)
     from_meetings, used = _newest(met, MEETING_SHOWN, TOTAL_MAX // 2)
     from_chats, _ = _newest(chats, SHOWN, TOTAL_MAX - used)
@@ -88,13 +91,28 @@ def quoted(rows, *, meetings=(), since=None, unread=False, meetings_unread=False
                       *([PART_UNREAD] if unread else []), *gap, *lines])
 
 
-class MeetingTalk:
-    """The last messages of the owner's own meetings, as far as this host answered in them.
+def told(body) -> dict:
+    """What the meeting worker sends a host after a reply was posted, or ValueError. Shape only: who may be in the room and whether
+    the reply stands there is for the host to check."""
+    if (not isinstance(body, dict) or set(body) != {"room", "turn_id", "claim_id", "title", "members", "rows"}
+            or not all(isinstance(body[k], str) and _IDENT.fullmatch(body[k]) for k in ("room", "turn_id", "claim_id"))
+            or not isinstance(body["title"], str) or not isinstance(body["members"], list) or not isinstance(body["rows"], list)
+            or not 1 <= len(body["rows"]) <= MEETING_SHOWN
+            or not all(isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ("created", "speaker_id", "text"))
+                       for r in body["rows"])):
+        raise ValueError("not a meeting's latest messages")
+    for row in body["rows"]:
+        when(row["created"])
+    return body
 
-    Neither host may list meetings in Records, and that stays so. Each already receives the verified snapshot of every meeting turn
-    it answers, and keeps the end of that here: one small file in the host's private state folder, which no agent sees. So a partner
-    knows a meeting up to its own last answer there. The caller keeps a turn only when the room held nobody but the owner, MC and
-    CoS and the answer really went out. Replaced whole, under a lock: two meetings may be answered at once."""
+
+class MeetingTalk:
+    """The last messages of the owner's own meetings, as far as this partner replied in them.
+
+    Neither host may list or read meetings in Records, and that stays so. The meeting worker may read a room its partner is in: after
+    each reply that Records accepted, it reads the newest messages once and sends them here (slice 12). So every reply counts the same,
+    the short ones that never pass a host included. They are kept in one small file in the host's private state folder, which no agent
+    sees. Replaced whole, under a lock: two meetings may be told at once."""
 
     def __init__(self, folder):
         self.path = Path(folder) / "recent_meetings.json"
@@ -106,34 +124,41 @@ class MeetingTalk:
             return {}
         try:
             for room in doc.values():                               # one damaged entry: all of it is said to be unread
-                when(room["at"]), room["title"], [(when(at), speaker, text) for at, speaker, text in room["rows"]]
+                when(room["at"]), room["title"], [(when(at), speaker, text, *map(when, heard)) for at, speaker, text, *heard in room["rows"]]
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError("recent meetings unreadable") from exc
         return doc
 
-    def keep(self, room, title, transcript, *, words, asked_at, speaker, reply, now=None) -> None:
-        """One answered turn: the transcript before it, the owner's ``words`` and this partner's ``reply``."""
+    def keep(self, body, *, principal="robert", now=None) -> bool:
+        """``body`` as ``told`` checked it, for a reply the host knows was posted. False when it is not his own meeting (anyone but
+        him, MC and CoS is a member now), or an automatic test's."""
         import fcntl
         from core.durable_files import write_doc
-        title = " ".join(str(title or "").split())[:120] or "untitled"
-        if _TEST_MEETING.match(title):
-            return
+        from core.room_scope import owner_private
+        title = " ".join(body["title"].split())[:120] or "untitled"
+        if not owner_private(body["members"], principal) or _TEST_MEETING.match(title):
+            return False
         now = now or datetime.now(timezone.utc)
-        said = [(r.get("created"), _SPEAKERS[r["speaker_id"]], r.get("text")) for r in transcript or ()
-                if isinstance(r, dict) and r.get("speaker_id") in _SPEAKERS and r.get("created")]
-        said += [(asked_at, "Robert", words), (now, _SPEAKERS[speaker], reply)]
-        rows = [[when(at).isoformat(), who, cut(text.strip(), ITEM_MAX)[0]] for at, who, text in said
-                if isinstance(text, str) and text.strip()]
+        rows = [[when(r["created"]).isoformat(), _SPEAKERS[r["speaker_id"]], cut(r["text"].strip(), ITEM_MAX)[0]]
+                for r in body["rows"] if r["speaker_id"] in _SPEAKERS and r["text"].strip()]
+        if not rows:
+            return False
         with open(self.path.with_suffix(".lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)                        # released when the file is closed
             try:
                 rooms = {k: v for k, v in self._rooms().items() if when(v["at"]) >= now - WINDOW}
             except (OSError, ValueError):
                 rooms = {}                                          # damaged: what it held was already said to be unread
-            rooms[room] = {"title": title, "at": now.isoformat(), "rows": rows[-MEETING_SHOWN:]}
+            before = rooms.get(body["room"])
+            if before and before["rows"] and when(before["rows"][-1][0]) > when(rows[-1][0]):
+                return True                                         # a delayed message from the worker: newer ones are here already
+            heard = {tuple(r[:3]): r[3] if len(r) > 3 else r[0] for r in (before or {"rows": []})["rows"]}
+            rows = [[*r, heard.get(tuple(r), now.isoformat())] for r in rows]
+            rooms[body["room"]] = {"title": title, "at": now.isoformat(), "rows": rows}
             newest = sorted(rooms.items(), key=lambda i: when(i[1]["at"]), reverse=True)
             write_doc(self.path, dict(newest[:MEETINGS]))
+        return True
 
     def rows(self) -> list[tuple]:
-        """(time, title, speaker, text) of all of them, for ``quoted``. Raises when the file can't be read."""
-        return [(at, room["title"], speaker, text) for room in self._rooms().values() for at, speaker, text in room["rows"]]
+        """(time, title, speaker, text, when heard) of all of them, for ``quoted``. Raises when the file can't be read."""
+        return [(at, room["title"], speaker, text, *heard) for room in self._rooms().values() for at, speaker, text, *heard in room["rows"]]

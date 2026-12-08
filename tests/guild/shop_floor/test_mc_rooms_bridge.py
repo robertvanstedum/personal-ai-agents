@@ -444,30 +444,3 @@ def test_a_guest_who_joins_while_the_last_words_are_written_never_gets_the_answe
     assert 'Issue read' not in str(output) and not w.notes and w.backend.calls == 1
     w.records.turn['room_members'].pop()
     assert 'Issue read' not in str(w.bridge.run(IDS)) and w.backend.calls == 1
-
-
-def test_an_answer_in_his_own_meeting_is_kept_for_his_chats(world, tmp_path):
-    """Slice 10: a minute after the meeting, MC had "no record" of it in a new chat."""
-    from core.recent_talk import MeetingTalk
-    world.records.turn['transcript'] = [dict(seq=2, record_id='event-2', speaker_id='cos', speaker='CoS', kind='message', text='It timed out.',
-                                             created='2026-12-08T20:49:00+00:00')]
-    assert world.bridge.run(IDS)['outcome'] == 'done'
-    rows = MeetingTalk(tmp_path/'private').rows()
-    assert [r[1:] for r in rows] == [('Test meeting', 'CoS', 'It timed out.'), ('Test meeting', 'Robert', 'MC read issue 469'),
-                                     ('Test meeting', 'MC', 'Issue read with the bound tool.')]
-
-
-def test_an_answer_that_was_held_back_is_not_kept_and_a_full_disk_never_loses_an_answer(world, tmp_path):
-    from core.recent_talk import MeetingTalk
-    w, collect = world, world.bridge.collect
-    def joined(*a, **k):
-        answer = collect(*a, **k)
-        w.records.turn['room_members'].append({'id': 'guest'})
-        return answer
-    w.bridge.collect = joined
-    assert w.bridge.run(IDS)['outcome'] == 'error' and MeetingTalk(tmp_path/'private').rows() == []
-    w.bridge.collect = collect
-    w.records.turn['room_members'].pop()
-    w.records.turn.update(id='turn-2')
-    (tmp_path/'private'/'recent_meetings.json').mkdir()
-    assert w.bridge.run({**IDS, 'turn_id': 'turn-2', 'correlation_id': 'call-2'})['outcome'] == 'done'
