@@ -24,7 +24,7 @@ def meeting(tmp_path):
     def document(turn_id, claim_id, file_id):
         fetched.append((turn_id, claim_id, file_id))
         return docs.get(file_id)
-    verifier = SimpleNamespace(admit=lambda value: facts, document=document,
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, document=document,
                                watch=lambda *a: lambda: stopped.append(a[0]))
     token = tmp_path / 'token'; token.write_text('x' * 48)
     def client(with_files=True):

@@ -157,7 +157,7 @@ def test_cos_scheduler_answers_an_approval_turn_without_the_model(tmp_path):
              "binding": {"origin": "meeting"},
              "room_approval": {"code": "P-CD34", "kind": "confirm", "partner": "cos", "source_ref": "IN-cos-abcd",
                                "payload_digest": DIGEST}}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None))
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None))
     asked = []
     token = tmp_path / "tok"
     token.write_text("x" * 48)
@@ -183,11 +183,11 @@ def test_a_refused_step_adds_a_platform_line_under_the_reply():
         {"tool": "minimoi_issue_create", "label": "Used issue create (refused)", "ok": False, "outcome": "refused"},
         {"tool": "minimoi_recall", "label": "Searched past conversations", "ok": True},
         {"tool": "minimoi_work_save", "label": "Saved a working document (not confirmed)", "ok": False, "outcome": "unknown"}]}}
-    assert refusal_lines(trace) == ["Platform: Used issue create was refused, so nothing was done.",
-                                    "Platform: Saved a working document could not be confirmed; do not repeat it yet."]
+    assert refusal_lines(trace) == ["Platform: in this reply, MC's step \"Used issue create\" was refused, so nothing was done.",
+                                    "Platform: in this reply, MC's step \"Saved a working document\" could not be confirmed; do not repeat it yet."]
     assert refusal_lines({}) == [] and refusal_lines(None) == []
     broke = {"tool": "minimoi_vault_search", "label": "Searched the Vault (timed out)", "ok": False, "outcome": "refused", "code": "vault_timeout"}
-    assert refusal_lines({"steps": {"v": 1, "items": [broke]}}) == ["Platform: Searched the Vault did not work: timed out."]
+    assert refusal_lines({"steps": {"v": 1, "items": [broke]}}) == ["Platform: in this reply, MC's step \"Searched the Vault\" did not work: timed out."]
 
 
 def test_the_collector_keeps_the_runs_steps_for_the_room():
@@ -368,7 +368,7 @@ def test_cos_gets_meeting_files_in_its_inbox_once_per_room(tmp_path):
     facts = {"members": [{"id": "robert"}, {"id": "mc"}, {"id": "cos"}], "owner_private": True,
              "context": {"room": ROOM, "transcript": _meeting_turn()["transcript"]}, "trigger_text": "CoS, file it.",
              "claim_id": "claim-1", "room_generation": "g1", "binding": {"origin": "meeting"}, "room_approval": None}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None),
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None),
                                document=lambda t, c, d: fetched.append(d) or ("notes.md", NOTES, FACT["sha256"]))
     token = tmp_path / "tok"
     token.write_text("x" * 48)
@@ -401,7 +401,7 @@ def test_a_file_cos_cannot_keep_is_named_and_the_turn_still_answers(tmp_path, da
              "context": {"room": ROOM, "transcript": [{"seq": 3, "kind": "document", "text": "(shared a file)", "file": fact}]},
              "trigger_text": "CoS, read it.", "claim_id": "claim-1", "room_generation": "g1", "binding": {"origin": "meeting"},
              "room_approval": None}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None),
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None),
                                document=lambda t, c, d: ("big.txt", data, sha))
     token = tmp_path / "tok"
     token.write_text("x" * 48)

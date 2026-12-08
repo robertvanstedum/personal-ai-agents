@@ -828,6 +828,27 @@ def _mc_answers_for(binding: dict) -> str:
     return answers_for(_history, binding.get("history"))
 
 
+def _recent_chat() -> str:
+    """Robert's latest CoS chats, quoted for a meeting of only him, MC and CoS. Never Private, test or imported chats."""
+    from core import recent_talk as T
+    from domains.cos.mc_send import is_answer
+    if _history is None:
+        return ""
+    try:
+        rows, chats = [], [c for c in _history.conversations(limit=200)["items"]
+                           if not (c.get("private") or c.get("uat") or c.get("read_only"))]
+        for chat in chats[:T.CHATS]:
+            page = _history.turns(chat["conversation_id"], limit=T.SHOWN)
+            for turn in page["items"]:
+                rows.append((turn["created_at"], "Robert", turn.get("user_text")))
+                rows.append((turn.get("answered_at") or turn["created_at"], "CoS", turn.get("reply_text")))
+            rows.extend((n["created_at"], "MC", n["text"]) for n in page["notes"] if is_answer(n))
+        return T.quoted(rows)
+    except Exception as exc:  # noqa: BLE001 - a meeting is answered without them rather than not at all
+        log.warning("recent chats not read for a meeting (%s)", type(exc).__name__)
+        return T.UNREAD
+
+
 def _backend_metadata() -> tuple[str, str]:
     if _backend is None:
         return "uninitialized", ""
@@ -904,6 +925,7 @@ def _process_confer_turn(
         workspace_note=_workspace_note(),
         catch_up=_catch_up_for,
         mc_answers=_mc_answers_for,
+        recent_chat=_recent_chat,
     )
     return service.handle(ConferTurnRequest(
         text=text,
@@ -983,6 +1005,13 @@ def _meeting_verifier():
     from pathlib import Path as _Path
     return RecordsMeetingVerifier(url, lambda: _Path(token_file).read_text().strip(),
                                   principal=os.environ.get("COS_OWNER_PRINCIPAL", "robert"))
+
+
+def _meeting_open():
+    """For the tool listener: is this bound meeting turn still running, in a room with only the owner and his partners?"""
+    verifier = _meeting_verifier()
+    return None if verifier is None else (
+        lambda binding: verifier.still_admitted(binding.turn_id, binding.claim_id, binding.room_generation))
 
 
 def _ea_charter():
@@ -1111,7 +1140,7 @@ def _start_tool_listener():
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=_catch_up().own_action,
-                                    restarted=_warm_up.restarted),
+                                    restarted=_warm_up.restarted, meeting_open=_meeting_open()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

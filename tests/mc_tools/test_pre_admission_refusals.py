@@ -152,4 +152,4 @@ def test_room_renderer_keeps_fixed_generic_refusal_and_drops_unknown_codes():
     conn = SimpleNamespace(cursor=lambda: cursor)
     lines = refusals.for_turn(conn, principal="owner", environment="dev", ledger_id=7,
                              generation=2, conversation_id="c-owner", note_id="owner-note")
-    assert lines == ["Platform: tool request refused (tool_refused): MiniMoi refused that safely. Nothing was done."]
+    assert lines == ["Platform: in this reply, a tool request of MC's was refused (tool_refused): MiniMoi refused that safely. Nothing was done."]

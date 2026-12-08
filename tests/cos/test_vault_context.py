@@ -57,7 +57,10 @@ class Rig:
         self.evidence = V.TurnEvidence()
         self.vault = vault or Vault()
         tool = V.CosVault(evidence=self.evidence, history=self.history, retrieve=self.vault, wait_s=wait_s)
+        self.meeting_open, self.checked = True, []
         self.client = create_app(bindings=self.bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, vault=tool,
+                                 meeting_open=lambda b: self.checked.append((b.turn_id, b.claim_id, b.room_generation))
+                                 or self.meeting_open,
                                  token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
         self.client.post("/internal/cos/v1/instance", json={"instance": INST}, headers={"Authorization": "Bearer " + TOKEN})
         self.binder, self.n = TurnBinder(self.bindings), 0
@@ -167,13 +170,38 @@ def test_a_typed_turn_and_a_spoken_lookup_may_search(rig):
     ({"origin": "service:telegram"}, "vault_not_here"), ({"origin": "service:mc"}, "vault_not_here"),
     ({"origin": "owner"}, "vault_not_here"),                                              # no source_ref
     ({"origin": None}, "run_unattached"),
-    ({"origin": "meeting", "scope": "owner_private", **{k: MEETING[k] for k in ("audience", "claim_id", "room_generation")}},
-     "vault_not_here"),
+    ({**MEETING, "scope": "closed"}, "run_unattached"),                                   # someone else is in the room
 ])
 def test_other_turns_are_refused(rig, turn, code):
     out = []
     rig.turn(ask(out), **turn)
     assert (out[0]["status"], out[0]["code"]) == ("refused", code) and rig.vault.asked == []
+
+
+def test_a_meeting_of_the_owner_and_both_partners_may_search_and_its_reply_is_checked(rig):
+    """8 and 9 December: in a meeting, Chief of Staff retold a search from memory and could not look anything up."""
+    out = []
+
+    def agent(call):
+        out.extend(call(call_id=c) for c in ("c1", "c2", "c3"))
+        return "[VAULT_SYNTHESIS]This claim has no source.[/VAULT_SYNTHESIS]"
+    reply = rig.turn(agent, scope="owner_private", **MEETING)
+    assert [o["code"] for o in out] == ["ok", "ok", "quota_exceeded"] and "Earlier decision" in out[0]["message"]
+    assert rig.vault.asked == [("voice in October 2026", False)] * 2
+    assert "VAULT_SYNTHESIS" not in reply and "[unsupported" in reply
+
+
+def test_passages_stay_out_of_a_meeting_that_changed_during_the_search(rig):
+    """An invitation is seen when the search returns, not a second later (Grok's review)."""
+    out = []
+
+    def joined():
+        rig.meeting_open = False
+        return found([hit()])
+    rig.vault.answers = [joined]
+    rig.turn(ask(out), scope="owner_private", **MEETING)
+    assert (out[0]["status"], out[0]["code"], out[0]["data"]) == ("refused", "meeting_changed", {})
+    assert "Earlier decision" not in str(out[0]) and len(rig.vault.asked) == 1 and rig.checked == [("turn-1", "c", "g")]
 
 
 def test_telegram_is_refused_even_if_it_named_a_chat(rig):

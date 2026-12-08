@@ -85,6 +85,44 @@ def test_watch_revokes_when_the_owner_cancels(rig):
         stop()
 
 
+def test_a_guest_who_joins_ends_the_tools_at_once(rig):
+    """An invitation keeps the room's generation, so only the members show it."""
+    turn = running_turn(rig)
+    generation = rig.verifier.admit(payload(turn, 'x'))['room_generation']
+    assert rig.verifier.still_admitted(turn['id'], turn['claim_id'], generation)
+    lost = threading.Event()
+    stop = rig.verifier.watch(turn['id'], turn['claim_id'], generation, lambda t, reason: lost.set(), interval_s=0.05)
+    try:
+        with rig.store.connect() as db:
+            db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,?)", (turn['room'], 'rooms-worker-cos', 'contributor'))   # anyone outside the three
+        assert not rig.verifier.still_admitted(turn['id'], turn['claim_id'], generation)
+        assert lost.wait(3)
+    finally:
+        stop()
+
+
+@pytest.mark.parametrize('joins', [False, True])
+def test_an_answer_stays_out_of_a_room_that_changed_while_it_was_written(rig, tmp_path, joins):
+    from domains.cos.guildhall import HELD_BACK, install
+    turn = running_turn(rig)
+    token = tmp_path / 'tok'; token.write_text('x' * 48)
+
+    def run_turn(text, **kw):
+        if joins:
+            with rig.store.connect() as db:
+                db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,?)", (turn['room'], 'rooms-worker-cos', 'contributor'))
+        return SimpleNamespace(reply='From your private records: indigo')
+    app, cards = Flask(__name__), []
+    install(app, token_file=token, data_dir=tmp_path / 'ledger', verifier=rig.verifier, stop_turn=lambda t, reason: None,
+            run_turn=run_turn, room_proposal=lambda room: cards.append(room) or {'code': 'P-TEST'})
+    c, h = app.test_client(), {'Authorization': 'Bearer ' + 'x' * 48}
+    body = payload(turn, 'CoS, please help me plan tomorrow.')
+    for _ in range(2):                                                                     # a replay gives the same
+        answer = c.post('/internal/guildhall/turn', json=body, headers=h).json
+        assert answer['text'] == (HELD_BACK if joins else 'From your private records: indigo')
+        assert ('room_proposal' in answer) is not joins
+
+
 def test_guildhall_runs_only_admitted_turns_with_the_snapshot_text_and_binding(rig, tmp_path):
     from domains.cos.guildhall import install
     turn = running_turn(rig)

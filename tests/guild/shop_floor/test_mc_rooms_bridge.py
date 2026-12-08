@@ -373,3 +373,48 @@ def test_refusal_lookup_failure_does_not_replay_room_turn(world, monkeypatch):
     assert output['outcome'] == 'done'
     assert w.bridge.run(IDS) == output
     assert w.backend.calls == 1
+
+
+# ---- slice 9 (replay on staging, 8 December): what was just said in MC's chats comes into the owner's meeting ----
+def _with_chats(world, tmp_path, floor):
+    from minimoi_portal.guild_ui.conversations import ConversationStore
+    world.bridge.services.store = NS(folder=str(tmp_path/'chats'), path=str(tmp_path/'chats'/'x'))
+    world.bridge.services.floor = floor
+    chats = ConversationStore(str(tmp_path/'chats'), base_floor=floor.floor)
+    def chat(title, *said, **kw):
+        conv, _ = chats.create('robert', key='key-' + title.replace(' ', '-'), **kw)
+        chats.rename(conv['id'], 'robert', title)
+        for n, (text, author) in enumerate(said):
+            assert floor.for_floor(conv['notes_floor']).add_note(f"{conv['id']}-{n}", text, author).outcome == 'kept'
+        chats.touch(conv['id'], 'robert')
+    seen, stream = [], world.backend.stream_turn
+    world.backend.stream_turn = lambda req, cancel=None: (seen.append(req.text), stream(req, cancel=cancel))[1]
+    return chat, seen
+
+
+def test_the_meeting_gets_what_came_through_cos_but_no_other_meeting_and_no_test_chat(world, tmp_path):
+    from floor_db_helpers import SqliteFloor
+    from minimoi_portal.guild_ui.stores import Author, GUILD_PLATFORM, MASTER_CRAFTSMAN
+    chat, seen = _with_chats(world, tmp_path, SqliteFloor(tmp_path/'floor').store())
+    owner = Author('robert', 'owner', 'Robert, through CoS')
+    chat('Through CoS', ('CoS wrote: the Vault search timed out', GUILD_PLATFORM), ('yes', owner),
+         ('Registered as Build Log item 175.', MASTER_CRAFTSMAN))
+    chat('Guildhall · Another meeting', ('other meeting words', owner))
+    chat('A test', ('uat words', owner), uat=True)
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    quoted, message = seen[0].split('\n\nOwner message for this turn:\n')
+    assert quoted.index('the Vault search timed out') < quoted.index('"speaker": "Robert, through CoS", "text": "yes"') \
+        < quoted.index('Registered as Build Log item 175.')
+    assert 'other meeting words' not in seen[0] and 'uat words' not in seen[0]
+    assert message.startswith(TURN['trigger']['text'])
+    assert len(world.notes) == 1                              # quoted for the turn, never saved as new notes
+
+
+def test_unreadable_chats_are_said_and_the_meeting_goes_on(world, tmp_path):
+    from core.recent_talk import UNREAD
+    from floor_db_helpers import DownFloor
+    chat, seen = _with_chats(world, tmp_path, DownFloor())
+    from minimoi_portal.guild_ui.conversations import ConversationStore
+    ConversationStore(str(tmp_path/'chats'), base_floor='guild').list('robert')
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    assert UNREAD in seen[0]

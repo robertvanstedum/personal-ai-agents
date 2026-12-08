@@ -76,5 +76,5 @@ def for_turn(conn, *, principal, environment, ledger_id, generation, conversatio
             ORDER BY r.recorded_at, r.refusal_id LIMIT 20""",
             (principal, environment, ledger_id, generation, principal, conversation_id, note_id))
         codes = [row[0] for row in cur.fetchall()]
-    return [f"Platform: tool request refused ({code}): {REFUSED_WORDS[code]}"
+    return [f"Platform: in this reply, a tool request of MC's was refused ({code}): {REFUSED_WORDS[code]}"
             for code in dict.fromkeys(codes) if code in REFUSED_WORDS]
