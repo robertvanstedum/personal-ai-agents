@@ -206,3 +206,15 @@ def test_a_damaged_meeting_file_is_said_and_the_message_goes_on(cos, chats, monk
     chats.chat("Vault", "Find the kiln notes", "Timed out.")
     brought, _ = message(cos, chats, monkeypatch, chats.history.create("New")["conversation_id"], 1)
     assert T.MEETINGS_UNREAD in brought and "Find the kiln notes" in brought
+
+
+def test_a_long_row_of_failed_messages_does_not_bring_the_same_block_again(cos, chats, monkeypatch):
+    """Grok's review of the build: only the last 20 messages were looked at for the last answer."""
+    chats.chat("Vault", "Find the kiln notes", "Timed out.")
+    here = chats.history.create("Here")["conversation_id"]
+    _, tid = message(cos, chats, monkeypatch, here, 1)
+    chats.history.answer(here, tid, "Two failures.")
+    for n in range(2, 130):
+        chats.history.begin({"schema": "minimoi.cos.send/1", "conversation_id": here, "turn_id": "t-" + format(n, "032x"),
+                             "text": "again", "channel": "web"})
+    assert "kiln" not in message(cos, chats, monkeypatch, here, 200)[0]

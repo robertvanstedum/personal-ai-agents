@@ -156,3 +156,45 @@ def test_the_notes_store_failing_never_fails_the_message(mc):
     from floor_db_helpers import DownFloor
     here = mc.chat("Here", ("hello", OWNER))
     assert S.block(mc.services, here, "robert", DownFloor(), environ={}) == T.UNREAD
+
+
+def test_many_notes_after_the_last_answer_do_not_bring_the_same_block_again(mc):
+    """Grok's review of the build: a voice call leaves many platform notes, and the last answer was looked for among the newest 50."""
+    from minimoi_portal.guild_ui.stores import GUILD_PLATFORM
+    here = mc.chat("Here", ("first", OWNER))
+    mc.chat("Other", ("elsewhere", OWNER))
+    mc.add(here, ("the answer", MASTER_CRAFTSMAN), *[(f"spoken {n}", GUILD_PLATFORM) for n in range(230)], ("next", OWNER))
+    notes = mc.floor.for_floor(here["notes_floor"])
+    began = S.last_answered(notes)
+    assert began is not None and began == notes.list_notes(limit=200, before=3).data["notes"][0]["created_at"]
+
+
+def test_the_question_counts_even_when_it_stands_on_the_page_before_its_answer(mc):
+    here = mc.chat("Here", ("first", OWNER), ("the answer", MASTER_CRAFTSMAN))
+    notes, real = mc.floor.for_floor(here["notes_floor"]), None
+    real = notes.list_notes
+    paged = NS(list_notes=lambda before=None, limit=200: real(before=before, limit=1))
+    assert S.last_answered(paged) == real(limit=200).data["notes"][0]["created_at"]
+
+
+def test_meetings_answered_at_the_same_moment_are_all_kept(tmp_path, monkeypatch):
+    import threading
+    import time
+    real = T.MeetingTalk._rooms
+    monkeypatch.setattr(T.MeetingTalk, "_rooms", lambda self: (real(self), time.sleep(0.05))[0])
+    threads = [threading.Thread(target=keep, args=(tmp_path,), kwargs={"room": f"r{n}", "title": f"M{n}"}) for n in range(3)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert {r[1] for r in T.MeetingTalk(tmp_path).rows()} == {"M0", "M1", "M2"}
+
+
+def test_a_file_with_a_broken_entry_is_repaired_by_the_next_answer(tmp_path):
+    (tmp_path / "recent_meetings.json").write_text('{"r": {"title": "x"}}')
+    keep(tmp_path)
+    assert {r[1] for r in T.MeetingTalk(tmp_path).rows()} == {"Vault issue"}
+
+
+def test_production_passes_the_meeting_folder_on_to_the_chats():
+    """Open question in Grok's review: without it MC would quote no meetings there, and say nothing about it."""
+    from minimoi_portal.guild_mounts import production_environ
+    assert production_environ({"MINIMOI_MC_ROOMS_STATE_DIR": "/x", "MINIMOI_GUILD_CHAT": "mc"})["MINIMOI_MC_ROOMS_STATE_DIR"] == "/x"

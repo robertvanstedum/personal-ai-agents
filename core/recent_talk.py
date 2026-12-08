@@ -94,7 +94,7 @@ class MeetingTalk:
     Neither host may list meetings in Records, and that stays so. Each already receives the verified snapshot of every meeting turn
     it answers, and keeps the end of that here: one small file in the host's private state folder, which no agent sees. So a partner
     knows a meeting up to its own last answer there. The caller keeps a turn only when the room held nobody but the owner, MC and
-    CoS and the answer really went out. Replaced whole; each host answers one meeting turn at a time."""
+    CoS and the answer really went out. Replaced whole, under a lock: two meetings may be answered at once."""
 
     def __init__(self, folder):
         self.path = Path(folder) / "recent_meetings.json"
@@ -110,6 +110,7 @@ class MeetingTalk:
 
     def keep(self, room, title, transcript, *, words, asked_at, speaker, reply, now=None) -> None:
         """One answered turn: the transcript before it, the owner's ``words`` and this partner's ``reply``."""
+        import fcntl
         from core.durable_files import write_doc
         title = " ".join(str(title or "").split())[:120] or "untitled"
         if _TEST_MEETING.match(title):
@@ -120,13 +121,15 @@ class MeetingTalk:
         said += [(asked_at, "Robert", words), (now, _SPEAKERS[speaker], reply)]
         rows = [[when(at).isoformat(), who, cut(text.strip(), ITEM_MAX)[0]] for at, who, text in said
                 if isinstance(text, str) and text.strip()]
-        try:
-            rooms = self._rooms()
-        except (OSError, ValueError):
-            rooms = {}                                          # damaged: what it held was already said to be unread
-        rooms[room] = {"title": title, "at": now.isoformat(), "rows": rows[-MEETING_SHOWN:]}
-        newest = sorted(((k, v) for k, v in rooms.items() if when(v["at"]) >= now - WINDOW), key=lambda i: i[1]["at"], reverse=True)
-        write_doc(self.path, dict(newest[:MEETINGS]))
+        with open(self.path.with_suffix(".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)                        # released when the file is closed
+            try:
+                rooms = {k: v for k, v in self._rooms().items() if when(v["at"]) >= now - WINDOW}
+            except (OSError, ValueError, KeyError, TypeError):
+                rooms = {}                                          # damaged: what it held was already said to be unread
+            rooms[room] = {"title": title, "at": now.isoformat(), "rows": rows[-MEETING_SHOWN:]}
+            newest = sorted(rooms.items(), key=lambda i: when(i[1]["at"]), reverse=True)
+            write_doc(self.path, dict(newest[:MEETINGS]))
 
     def rows(self) -> list[tuple]:
         """(time, title, speaker, text) of all of them, for ``quoted``. Raises when the file can't be read."""

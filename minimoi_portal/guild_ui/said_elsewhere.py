@@ -28,18 +28,24 @@ def chat_rows(services, principal, since, *, besides=None) -> tuple[list, bool]:
 
 
 def last_answered(floor):
-    """When the last message MC answered in this chat began, or None. A message that failed has no reply of MC's, so it does
-    not count, and neither does the one being sent."""
-    page = floor.list_notes(limit=50)
-    if not page.ok:
-        raise ValueError("this chat could not be read")
-    began = since = None
-    for note in page.data["notes"]:
-        if note.get("author_kind") == "owner":
-            began = note["created_at"]
-        elif note.get("author_kind") == "agent":
-            since = began or note["created_at"]
-    return since
+    """When the last message MC answered in this chat began, or None when that was before the window. A message that failed has no
+    reply of MC's, so it does not count, and neither does the one being sent. It reads back as far as it must: a voice call alone
+    leaves many platform notes."""
+    before, reply = None, None
+    while True:
+        page = floor.list_notes(before=before, limit=200)
+        if not page.ok:
+            raise ValueError("this chat could not be read")
+        for note in reversed(page.data["notes"]):
+            if T.when(note["created_at"]) < T.start():
+                return None
+            if reply is None:
+                reply = note if note.get("author_kind") == "agent" else None
+            elif note.get("author_kind") == "owner":
+                return note["created_at"]
+        if not page.data["more"] or not page.data["notes"]:
+            return reply["created_at"] if reply else None
+        before = page.data["notes"][0]["id"]
 
 
 def block(services, conv, principal, floor, *, environ) -> str:

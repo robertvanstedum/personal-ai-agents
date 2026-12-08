@@ -873,12 +873,15 @@ def _said_elsewhere(binding: dict) -> str:
         turn = _history.turn(ref["conversation_id"], ref["turn_id"])
         if not isinstance(chat, dict) or turn is None or chat.get("private") or chat.get("uat") or chat.get("read_only"):
             return ""
-        before = _history.turns(ref["conversation_id"], before_seq=turn["seq"], limit=20)["items"]
-        answered = [t["created_at"] for t in before if t.get("status") in ("answered", "recovered")]
+        answered, before = None, turn["seq"]
+        while answered is None and before is not None:           # back to the last answer, or past the window
+            page = _history.turns(ref["conversation_id"], before_seq=before, limit=100)
+            answered = next((t["created_at"] for t in reversed(page["items"]) if t.get("status") in ("answered", "recovered")), None)
+            before = page["next_before_seq"] if page["items"] and T.when(page["items"][0]["created_at"]) >= T.start() else None
     except Exception as exc:  # noqa: BLE001 - not known to be an ordinary chat: nothing is brought into it
         log.warning("this chat not read, nothing brought from elsewhere (%s)", type(exc).__name__)
         return ""
-    since = T.start(answered[-1] if answered else None)
+    since = T.start(answered)
     rows, unread, met, met_unread = [], False, [], False
     try:
         rows, unread = _chat_rows(since, besides=ref["conversation_id"])
