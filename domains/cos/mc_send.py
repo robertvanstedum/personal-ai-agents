@@ -355,6 +355,7 @@ def answers_for(history, ref) -> str:
     The owner reads them in CoS's chat, but a note never reached the agent: asked about one, CoS said it had no answer
     (replay on staging, 8 December). What is new needs no record of its own: every note since the last answered message
     BEGAN, so one that came while CoS was writing is not lost, and a message that failed leaves its answers for the next.
+    Two messages at the same moment may both bring one: told twice, never lost. An answer from before this existed stays behind.
     Never raises: a message is answered without them rather than not at all."""
     if history is None or not isinstance(ref, dict):
         return ""
