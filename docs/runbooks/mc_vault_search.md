@@ -40,7 +40,7 @@ The index stays separate, with its own service and token, so limits can return w
 
 `current: yes` means the published index was built with the rules of the running release and the private file.
 
-**The first release with this script takes over from the old setup** (a line in root's crontab and `rules.mc.json`, both made by hand). It compares the two sets of rules first. If they differ it changes nothing, the old schedule keeps running, and the release's "Install host scripts" step shows `"vault_mc_index": "refused"`. If they match, it removes that one line, keeps a copy of the crontab in `/opt/minimoi/vault-mc/root-crontab.before-<time>`, and renames the old file to `rules.mc.json.retired`. To go back: `vault_mc_index.sh remove`, rename the file back, and `crontab` that copy (first check that no other line has changed since).
+**The first release with this script takes over from the old setup** (a line in root's crontab and `rules.mc.json`, both made by hand). It first compares the rules on the server with those of the running release and of the release being deployed. Unless all three are the same it changes nothing, the old schedule keeps running, and the release's "Install host scripts" step shows `"vault_mc_index": "refused"`. If they match, it removes that one line, keeps a copy of the crontab in `/opt/minimoi/vault-mc/root-crontab.before-<time>`, and renames the old file to `rules.mc.json.retired`. To go back: `vault_mc_index.sh remove`, rename the file back, and `crontab` that copy (first check that no other line has changed since).
 
 ### Limit it again, or set up an instance that needs separation
 

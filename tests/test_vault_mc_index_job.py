@@ -33,7 +33,8 @@ if a[0] == "inspect": print("sha256:portal"); sys.exit(0)
 if os.environ.get("DOCKER_FAIL"): sys.exit(125)
 rest = a[a.index("python") + 1:]
 if rest[0] == "-m": sys.exit(0)
-rest = [r.replace("/vault-mc/", os.environ["MINIMOI_ROOT"] + "/vault-mc/") for r in rest]
+rules = [m.split(":")[0] for m in a if m.endswith(":/rules.json:ro")]
+rest = [r.replace("/vault-mc/", os.environ["MINIMOI_ROOT"] + "/vault-mc/").replace("/rules.json", (rules or [""])[0]) for r in rest]
 sys.exit(subprocess.run([sys.executable, *rest], cwd={repo!r}, env={{**os.environ, "PYTHONPATH": {repo!r}}}).returncode)
 """
 CRONTAB = """#!/bin/bash
@@ -43,6 +44,8 @@ if [[ "$1" == -l ]]; then
   cat "$TAB"; exit
 fi
 [[ -z "${CRONTAB_READONLY:-}" || "$1" != - ]] || { cat > /dev/null; exit 1; }
+[[ -z "${CRONTAB_MANGLES:-}" || "$1" != - ]] || { cat > /dev/null; echo "0 0 * * * /half" > "$TAB"; exit 1; }
+[[ -z "${CRONTAB_BROKEN:-}" ]] || { echo "0 0 * * * /half" > "$TAB"; exit 1; }
 if [[ "$1" == - ]]; then cat > "$TAB.new"; else cat "$1" > "$TAB.new"; fi
 mv "$TAB.new" "$TAB"
 """
@@ -59,7 +62,7 @@ class Host:
             (stubs / name).write_text(body)
             (stubs / name).chmod(0o755)
         self.env = {**os.environ, "VAULT_MC_TEST_PATH": str(stubs), "MINIMOI_ROOT": str(self.root), "MINIMOI_ETC": str(self.etc),
-                    "TAB": str(self.tab), "CALLS": str(self.calls)}
+                    "TAB": str(self.tab), "CALLS": str(self.calls), "VAULT_MC_NEXT_RULES": str(REPO / "config/vault/career_filter.default.json")}
         self.vmc = self.root / "vault-mc"
         self.cron = self.etc / "cron.d/minimoi-vault-mc-index"
 
@@ -121,6 +124,35 @@ def test_a_release_never_opens_what_the_host_still_limits(host, rules):
     assert host.tab.read_text() == before and not host.cron.exists() and (host.vmc / "rules.mc.json").read_text() == rules
 
 
+def test_a_host_that_matches_the_running_release_is_not_opened_by_a_looser_new_one(host, tmp_path):
+    """The deploy installs this before it starts the new image, so the new release's rules are compared too."""
+    host.activated()
+    (tmp_path / "next.json").write_text(LIMITED)                        # any difference refuses, in either direction
+    for rules in (tmp_path / "next.json", tmp_path / "missing.json"):
+        before = host.tab.read_text()
+        done = host.do("install", VAULT_MC_NEXT_RULES=str(rules))
+        assert done.returncode in (1, 4) and "the old schedule stays" in done.stdout
+        assert host.tab.read_text() == before and not host.cron.exists() and (host.vmc / "rules.mc.json").exists()
+
+
+@pytest.mark.parametrize("line", [BY_HAND.replace("--rules /", "--rules=/"), BY_HAND.replace("rules.mc.json", "other.json"),
+                                  BY_HAND.replace("--rules /vault-mc/rules.mc.json ", ""), BY_HAND + "\n" + BY_HAND.replace("7,22", "8,23")])
+def test_a_line_it_does_not_know_is_left_to_a_person_and_stays_the_only_schedule(host, line):
+    host.activated(rules=LIMITED)
+    host.tab.write_text(host.tab.read_text().replace(BY_HAND, line))
+    host.cron.parent.mkdir(parents=True)
+    host.cron.write_text("left by an interrupted takeover")
+    before = host.tab.read_text()
+    assert host.do("install").returncode == 4
+    assert host.tab.read_text() == before and not host.cron.exists() and (host.vmc / "rules.mc.json").exists()
+
+
+def test_a_crontab_that_cannot_be_put_back_is_said_and_the_index_keeps_its_schedule(host):
+    host.activated()
+    done = host.do("install", CRONTAB_BROKEN="1")
+    assert done.returncode == 1 and "not as it was" in done.stdout and "stays" not in done.stdout and host.cron.exists()
+
+
 def test_the_private_file_still_limits_and_does_not_block_the_takeover(host):
     host.activated(private='{"schema": "minimoi.career-filter.v1", "exclude_providers": ["minimoi-cos"]}')
     assert host.do("install").returncode == 0
@@ -129,7 +161,7 @@ def test_the_private_file_still_limits_and_does_not_block_the_takeover(host):
     assert done.returncode == 1 and "current: no" in done.stdout         # the private limit asks for a rebuild
 
 
-@pytest.mark.parametrize("env,code", [({"DOCKER_FAIL": "1"}, 1), ({"CRONTAB_UNREADABLE": "1"}, 1), ({"CRONTAB_READONLY": "1"}, 1)])
+@pytest.mark.parametrize("env,code", [({"DOCKER_FAIL": "1"}, 1), ({"CRONTAB_UNREADABLE": "1"}, 1), ({"CRONTAB_READONLY": "1"}, 1), ({"CRONTAB_MANGLES": "1"}, 1)])
 def test_a_failure_leaves_the_old_schedule_as_the_only_one(host, env, code):
     host.activated()
     before = host.tab.read_text()
@@ -179,6 +211,8 @@ def test_the_deploy_ships_the_script_and_reports_what_install_did(tmp_path):
     entries = json.loads((REPO / "config/host_scripts.json").read_text())["entries"]
     entry = next(e for e in entries if e["repo"] == "scripts/operations/vault_mc_index.sh")
     assert entry["ship"] and entry["host"] == "/opt/minimoi/scripts/vault_mc_index.sh" and entry["mode"] == "0755"
+    rules = next(e for e in entries if e["repo"] == "config/vault/career_filter.default.json")
+    assert rules["ship"] and f'NEXT_RULES="${{VAULT_MC_NEXT_RULES:-{rules["host"]}}}"' in SCRIPT.read_text()
     spec = importlib.util.spec_from_file_location("parity_vmi", REPO / "scripts/operations/host_script_parity.py")
     parity = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(parity)

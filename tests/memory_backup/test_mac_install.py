@@ -131,6 +131,23 @@ def test_one_job_that_does_not_load_puts_every_job_back(mac, bad, capsys):
     assert mac.files() == files and mac.loaded() == loaded and not (mac.home / M.RECORD).exists()
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_job_that_was_switched_off_is_off_again_after_undo_or_a_failure(mac, fails, capsys):
+    mac.hand_made()
+    (mac.state / "loaded" / M.LABELS["mc_pull"]).unlink()
+    files, loaded = mac.files(), mac.loaded()
+    mac.do("plan", "--keep", "backup", "--replace", "watchdog")
+    assert "turn on mc_pull" in capsys.readouterr().out
+    if fails:
+        (mac.state / "refuse" / M.LABELS["watchdog"]).touch()
+        with pytest.raises(SystemExit):
+            mac.do("apply", "--keep", "backup", "--replace", "watchdog")
+    else:
+        assert mac.do("apply", "--keep", "backup", "--replace", "watchdog") == 0 and M.LABELS["mc_pull"] in mac.loaded()
+        assert mac.do("undo") == 0
+    assert mac.files() == files and mac.loaded() == loaded
+
+
 def test_a_running_job_is_never_interrupted(mac, capsys):
     mac.hand_made()
     files = mac.files()

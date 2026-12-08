@@ -4,17 +4,19 @@
 #   run      one index run, in the running portal's image. What MC may see comes from that release
 #            (config/vault/career_filter.default.json) plus this host's private file, which can only add limits.
 #   install  the schedule, rewritten by every deploy (host_script_parity.py install-cron). The first time, it takes over the
-#            line that was added to root's crontab by hand, and only when both give exactly the same rules.
+#            line that was added to root's crontab by hand, and only when that line's rules are exactly those of the running
+#            release and of the one being deployed (the deploy puts its rules file beside this script).
 #   setup    a new host: the folders and an empty private file, then install. Never touches a private file that exists.
 #   status   what is scheduled, and whether the published index was built with this release's rules. Changes nothing.
 # Exit: 0 done; 3 this host has no MC index (install); 4 refused, nothing changed; 1 failed.
-# Runbook: docs/runbooks/mc_vault_search.md. Test hooks: MINIMOI_ROOT, MINIMOI_ETC, VAULT_MC_TEST_PATH.
+# Runbook: docs/runbooks/mc_vault_search.md. Test hooks: MINIMOI_ROOT, MINIMOI_ETC, VAULT_MC_*.
 set -euo pipefail
 umask 077
 export PATH="${VAULT_MC_TEST_PATH:+$VAULT_MC_TEST_PATH:}/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 ROOT="${MINIMOI_ROOT:-/opt/minimoi}"
 VMC="$ROOT/vault-mc"; PRIVATE="$VMC/career_filter.private.json"; OLD_RULES="$VMC/rules.mc.json"
 CRON="${MINIMOI_ETC:-/etc}/cron.d/minimoi-vault-mc-index"
+NEXT_RULES="${VAULT_MC_NEXT_RULES:-/opt/minimoi/scripts/career_filter.default.json}"
 JOB='core.memory_index.mc_index build'          # what a hand-made line runs; this file's own line never contains it
 
 say() { echo "vault-mc-index: $*"; }
@@ -29,12 +31,13 @@ run() {
     --private /vault-mc/career_filter.private.json --require-private
 }
 
-digest() {  # the digest of the release's rules (no argument) or of a rules file in vault-mc, each with the private file
-  local img; img="$(image)"
-  sandbox --network none -v "$VMC:/vault-mc:ro" "$img" python -c '
+digest() {  # the digest of the running release's rules (no argument) or of a rules file on this host, each with the private file
+  local img; img="$(image)" || return 1
+  [[ -z "${1:-}" || -f "$1" ]] || return 1
+  sandbox --network none -v "$VMC:/vault-mc:ro" ${1:+-v "$1:/rules.json:ro"} "$img" python -c '
 import sys
 from core.memory_index import career_filter as c
-print(c.load(sys.argv[1] or None, "/vault-mc/career_filter.private.json", require_private=True).digest)' "${1:+/vault-mc/$1}"
+print(c.load(sys.argv[1] or None, "/vault-mc/career_filter.private.json", require_private=True).digest)' "${1:+/rules.json}"
 }
 
 crontab_now() {  # root's crontab; an empty one is fine, an unreadable one is not (it would be rewritten as empty)
@@ -43,6 +46,34 @@ crontab_now() {  # root's crontab; an empty one is fine, an unreadable one is no
   elif [[ "$out" != *"no crontab for"* ]]; then return 1; fi
 }
 by_hand() { grep -vE '^[[:space:]]*#' | grep -F "$JOB" || true; }
+
+stays() {  # $1 exit code, $2 why: the line made by hand keeps running, alone (two schedules with two sets of rules would rebuild forever)
+  rm -f "$CRON"; say "$2; the old schedule stays"; exit "$1"
+}
+
+take_over() {  # $1 root's crontab, $2 the line made by hand
+  local tab="$1" old="$2" theirs ours next without now backup
+  # only the line we know: one line, these two files. Anything else is for a person to look at.
+  [[ "$old" != *$'\n'* && "$old" == *" --rules /vault-mc/rules.mc.json "* && "$old" == *" --private /vault-mc/career_filter.private.json "* ]] \
+    || stays 4 "refused: root's crontab runs the index in a way this script does not know"
+  ours="$(digest)" && next="$(digest "$NEXT_RULES")" && theirs="$(digest "$OLD_RULES")" && [[ -n "$ours" && -n "$next" && -n "$theirs" ]] \
+    || stays 1 "failed: the rules cannot be compared"
+  [[ "$theirs" == "$ours" && "$theirs" == "$next" ]] \
+    || stays 4 "refused: this host's rules (${theirs:0:12}) are not those of the running release (${ours:0:12}) and the new one (${next:0:12})"
+  backup="$VMC/root-crontab.before-$(date -u +%Y%m%dT%H%M%SZ)"
+  printf '%s\n' "$tab" > "$backup"
+  without="$(grep -vxF -- "$old" <<< "$tab" || true)"
+  write_cron
+  crontab - <<< "$without" || true              # judged by what the crontab then holds, not by the exit code
+  now="$(crontab_now)" || now=unreadable
+  if [[ "$now" != "$without" ]]; then
+    [[ "$now" == "$tab" ]] || { crontab "$backup" || true; now="$(crontab_now)" || now=unreadable; }
+    [[ "$now" != "$tab" ]] || stays 1 "failed: root's crontab could not be changed"
+    say "FAILED: root's crontab is not as it was; its copy is $backup. The release's schedule is in place"; exit 1
+  fi
+  mv -f "$OLD_RULES" "$OLD_RULES.retired"       # no longer read: renamed, so nobody edits it expecting an effect
+  say "took over from root's crontab (copy: $backup)"
+}
 
 write_cron() {
   mkdir -p "${CRON%/*}"
@@ -56,24 +87,7 @@ install_job() {
   [[ -f "$PRIVATE" ]] || { say "refused: $PRIVATE is missing; restore it, it may hold limits"; exit 4; }
   local tab old; tab="$(crontab_now)" || { say "failed: root's crontab cannot be read"; exit 1; }
   old="$(by_hand <<< "$tab")"
-  if [[ -n "$old" ]]; then
-    local theirs ours keep=""
-    [[ "$old" != *"--rules /vault-mc/rules.mc.json"* ]] || keep=rules.mc.json
-    ours="$(digest)" && theirs="$(digest "$keep")" || { say "failed: the rules cannot be compared; the old schedule stays"; exit 1; }
-    if [[ -z "$ours" || "$ours" != "$theirs" ]]; then
-      say "refused: this host's rules (${theirs:0:12}) are not the release's (${ours:0:12}); the old schedule stays"; exit 4
-    fi
-    local backup; backup="$VMC/root-crontab.before-$(date -u +%Y%m%dT%H%M%SZ)"
-    printf '%s\n' "$tab" > "$backup"
-    write_cron
-    if ! { grep -vxF -- "$old" <<< "$tab" || true; } | crontab - || [[ -n "$(crontab_now | by_hand)" ]]; then
-      rm -f "$CRON"; crontab "$backup" || true
-      say "failed: root's crontab was not changed; the old schedule stays"; exit 1
-    fi
-    # no longer read: renamed, so nobody edits it expecting an effect
-    [[ ! -f "$OLD_RULES" ]] || mv -f "$OLD_RULES" "$OLD_RULES.retired"
-    say "took over from root's crontab (copy: $backup)"
-  fi
+  [[ -z "$old" ]] || take_over "$tab" "$old"
   write_cron
   say "installed $CRON"
 }

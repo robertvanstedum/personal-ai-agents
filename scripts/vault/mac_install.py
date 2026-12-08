@@ -13,7 +13,8 @@ Run it through ``scripts/vault/mac_install.sh``, which exports the commit first 
   ``installed.json``, the record undo and verify work from. The first apply copies the profile of the runtime already installed.
 * **A job installed another way** (its launchd file does not run from a pinned runtime) is never replaced by surprise: apply
   stops until it is named in ``--keep`` (leave it; remembered in the profile) or ``--replace``.
-* **Never interrupts a run:** apply and undo stop before any change while a Vault job is running.
+* **A running job is not interrupted:** apply and undo stop before any change while one is running, and look again just before each
+  job. Only the Ask service, which always runs, is restarted.
 * **An empty Vault is refused** (``--new-vault`` for a truly new one): on a new Mac the shelf is restored first, or the sync would
   carry on from a near-empty one.
 * **The watchdog's list** is the repository's, without other tools' Mac jobs that have never run here. One that was watched stays.
@@ -96,7 +97,8 @@ class Launchd:
 
     def load(self, label, plist):
         for attempt in range(5):
-            if self._run('bootstrap', self.domain, str(plist)).returncode == 0 or self.state(label) != 'absent':
+            self._run('bootstrap', self.domain, str(plist))
+            if self.state(label) != 'absent':           # it was unloaded before, so what is loaded now is this file
                 return
             time.sleep(0.5 * (attempt + 1))
         raise RuntimeError(f'{label} did not load')
@@ -199,33 +201,36 @@ def check_ready(args, lc, agents):
     return cfg, raw, origin, problems
 
 
-def put(lc, agents, label, data):
-    """Make ``data`` the installed launchd file of ``label`` (None: no such job) and load it."""
+def put(lc, agents, label, data, loaded=True):
+    """Make ``data`` the installed launchd file of ``label`` (None: no such job) and load it, unless it was switched off."""
     target = agents / f'{label}.plist'
     lc.unload(label)
     if data is None:
         target.unlink(missing_ok=True)
         return
     write(target, data)
-    lc.load(label, target)
+    if loaded:
+        lc.load(label, target)
 
 
 def put_all(lc, agents, wanted, then):
-    """``wanted``: {label: bytes or None}, then ``then(what was there before)``. All of it, or, on any failure, what was there before."""
-    before = {label: (agents / f'{label}.plist').read_bytes() if (agents / f'{label}.plist').is_file() else None for label in wanted}
+    """``wanted``: {label: (bytes or None, loaded)}, then ``then(what was there before)``, in the same form. All of it, or, on any
+    failure, what was there before."""
+    before = {label: ((agents / f'{label}.plist').read_bytes() if (agents / f'{label}.plist').is_file() else None,
+                      lc.state(label) != 'absent') for label in wanted}
     touched = []
     try:
-        for label, data in wanted.items():
+        for label, (data, loaded) in wanted.items():
             if label != LABELS['ask'] and lc.state(label) == 'running':
                 raise RuntimeError(f'{label} started running meanwhile')
             touched.append(label)
-            put(lc, agents, label, data)
+            put(lc, agents, label, data, loaded)
         then(before)
     except BaseException as exc:
         failed = []
         for label in reversed(touched):
             try:
-                put(lc, agents, label, before[label])
+                put(lc, agents, label, *before[label])
             except Exception:                           # noqa: BLE001 - put back the others too
                 failed.append(label)
         say(f'failed: {exc}; ' + (f"NOT put back: {', '.join(failed)}" if failed else 'every job was put back as it was'))
@@ -238,6 +243,8 @@ def plan(args, lc, agents):
     for job in jobs_for(cfg):
         plist = agents / f'{LABELS[job]}.plist'
         how = 'new' if not plist.is_file() else 'update' if installed_pin(plist) else 'replace'
+        if plist.is_file() and lc.state(LABELS[job]) == 'absent':
+            how = 'turn on'
         say(f'  {how:8}{job}')
     for job in filter(None, cfg.get('keep_jobs', '').split(',')):
         say(f'  keep    {job}')
@@ -267,17 +274,17 @@ def apply(args, lc, agents):
         return 1
     # the watchdog last, so it never watches a job that is not there yet
     order = sorted(jobs_for(cfg), key=lambda job: job == 'watchdog')
-    wanted = {LABELS[job]: (release / 'candidate-plists' / f'{LABELS[job]}.plist').read_bytes() for job in order}
+    wanted = {LABELS[job]: ((release / 'candidate-plists' / f'{LABELS[job]}.plist').read_bytes(), True) for job in order}
 
     def remember(old):
         (release / 'replaced').mkdir(mode=0o700)
-        for label, data in old.items():
+        for label, (data, _) in old.items():
             if data is not None:
                 write(release / 'replaced' / f'{label}.plist', data)
         write(args.home / 'profile.json', (json.dumps(raw, indent=2) + '\n').encode())
         doc = {'schema_version': 1, 'commit': args.commit, 'installed_at': stamp, 'release': str(release), 'watched': watched,
-               'jobs': {label: {'plist': hashlib.sha256(data).hexdigest(), 'replaced': old[label] is not None}
-                        for label, data in wanted.items()},
+               'jobs': {label: {'plist': hashlib.sha256(data).hexdigest(), 'replaced': old[label][0] is not None, 'was_on': old[label][1]}
+                        for label, (data, _) in wanted.items()},
                'before': before}
         write(args.home / RECORD, (json.dumps(doc, indent=2) + '\n').encode())
 
@@ -341,7 +348,7 @@ def undo(args, lc, agents):
         else:
             (args.home / RECORD).unlink()
 
-    put_all(lc, agents, {label: (replaced / f'{label}.plist').read_bytes() if want['replaced'] else None
+    put_all(lc, agents, {label: ((replaced / f'{label}.plist').read_bytes() if want['replaced'] else None, want['was_on'])
                          for label, want in doc['jobs'].items()}, remember)
     say(f"undone: {len(doc['jobs'])} jobs are as they were before {doc['installed_at']}")
     return 0

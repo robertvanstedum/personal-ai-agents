@@ -2,7 +2,7 @@
 
 One command installs them, one checks them, one undoes the last install. The code is `scripts/vault/mac_install.py`.
 
-| Job | When (Chicago) | What it does |
+| Job | When (the Mac's clock) | What it does |
 |---|---|---|
 | capture (`memory-watch`) | 00:15 | Files new conversations in the Vault |
 | index (`memory-index`) | 02:30 | Updates the Mac's search index |
@@ -24,10 +24,10 @@ cd ~/Projects/personal-ai-agents && git fetch -q origin main && git show origin/
 Change the last word:
 - `plan` shows what would change and what is missing. It changes nothing.
 - `apply` installs or updates every job from that one commit, then checks them. If any job does not load, it puts all of them back.
-- `verify` checks that every job is loaded and unchanged and that its last run was healthy. It changes nothing.
+- `verify` checks that every job it installed is loaded and unchanged, and lists every watched job whose last run was not healthy. It fails if a job was changed, is not loaded, failed or missed its run; a job that is only late or has a warning is listed. It changes nothing.
 - `undo` puts the jobs back as they were before the last `apply`. Each `undo` goes back one more.
 
-`apply` and `undo` refuse to start while a Vault job is running. Try again a few minutes later.
+`apply` and `undo` refuse to start while a Vault job is running. Try again a few minutes later. The Ask service always runs, so it is restarted; that takes a few seconds. A job you had switched off shows as `turn on` in `plan`.
 
 **When to run `apply`:** after a merge that changes the Vault's code or a Mac job. Nothing on the Mac updates by itself.
 
