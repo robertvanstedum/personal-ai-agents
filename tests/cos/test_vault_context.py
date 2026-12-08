@@ -57,7 +57,10 @@ class Rig:
         self.evidence = V.TurnEvidence()
         self.vault = vault or Vault()
         tool = V.CosVault(evidence=self.evidence, history=self.history, retrieve=self.vault, wait_s=wait_s)
+        self.meeting_open, self.checked = True, []
         self.client = create_app(bindings=self.bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, vault=tool,
+                                 meeting_open=lambda b: self.checked.append((b.turn_id, b.claim_id, b.room_generation))
+                                 or self.meeting_open,
                                  token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
         self.client.post("/internal/cos/v1/instance", json={"instance": INST}, headers={"Authorization": "Bearer " + TOKEN})
         self.binder, self.n = TurnBinder(self.bindings), 0
@@ -189,15 +192,16 @@ def test_a_meeting_of_the_owner_and_both_partners_may_search_and_its_reply_is_ch
 
 
 def test_passages_stay_out_of_a_meeting_that_changed_during_the_search(rig):
+    """An invitation is seen when the search returns, not a second later (Grok's review)."""
     out = []
 
     def joined():
-        rig.bindings.revoke("turn-1", "admission_lost")
+        rig.meeting_open = False
         return found([hit()])
     rig.vault.answers = [joined]
     rig.turn(ask(out), scope="owner_private", **MEETING)
-    assert out[0]["status"] == "refused" and out[0]["data"] == {} and "Earlier decision" not in str(out[0])
-    assert len(rig.vault.asked) == 1
+    assert (out[0]["status"], out[0]["code"], out[0]["data"]) == ("refused", "meeting_changed", {})
+    assert "Earlier decision" not in str(out[0]) and len(rig.vault.asked) == 1 and rig.checked == [("turn-1", "c", "g")]
 
 
 def test_telegram_is_refused_even_if_it_named_a_chat(rig):

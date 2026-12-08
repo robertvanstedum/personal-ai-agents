@@ -6,7 +6,7 @@ addressee, state, owner trigger and members to match before the turn runs:
 
 - ``admit(turn)`` returns the verified facts (members, the owner's trigger text, the claim and the room generation),
   or None. The trigger text comes from the snapshot, never from the worker's POST body.
-- ``watch(...)`` re-admits once a second while the turn runs; the first failure revokes the turn's tool binding
+- ``watch(...)`` re-admits once a second while a turn with tools runs, members included; the first failure revokes the turn's tool binding
   (reason ``admission_lost``), and the watch stops in ``finally``.
 
 The checks are MC's (``minimoi_portal/guild_ui/mc_rooms_bridge.py`` ``admitted``) for addressee ``cos``; the
@@ -110,11 +110,15 @@ class RecordsMeetingVerifier:
         return (body.get("name") or "file", data, sha) if sha == body.get("sha256") else None
 
     def still_admitted(self, turn_id: str, claim_id: str, generation: str) -> bool:
+        """The turn is still running and the room is still the owner's own. An invitation does not change the generation,
+        so the members are read each time, as MC's bridge does."""
         try:
-            body = self._heartbeat(turn_id, claim_id, snapshot=False)
+            body = self._heartbeat(turn_id, claim_id, snapshot=True)
         except (TypeError, ValueError, requests.RequestException):
             return False
-        return body is not None and body.get("generation") == generation
+        turn = body.get("turn") if body is not None else None
+        return (isinstance(turn, dict) and body.get("generation") == generation
+                and owner_private(turn.get("room_members"), self.principal))
 
     def watch(self, turn_id: str, claim_id: str, generation: str, on_lost, *, interval_s: float = 1.0):
         """Start the once-a-second re-admission. Returns a ``stop()`` callable for the turn's ``finally``."""

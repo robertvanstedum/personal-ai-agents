@@ -118,13 +118,15 @@ def _actions_done(body: dict) -> str:
 
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
-               telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None) -> Flask:
+               telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
+               meeting_open=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
     (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
     item's one reminder (#664); None: no reminders are kept. ``vault`` (``domains.cos.vault_context.CosVault``) serves
-    ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851)."""
+    ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851).
+    ``meeting_open(binding)``: the meeting still runs with only the owner and his partners; None: no meeting gets passages."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -351,14 +353,12 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 _log.error("cos tool cos_vault failed: %s", type(exc).__name__)     # never the error's words
                 out = {"status": "refused", "code": "vault_unavailable", "data": {},
                        "message": "The Vault could not be read. Say that; do not say that nothing was found."}
-            if binding.scope == "meeting":
-                # Someone may have joined, or the meeting ended, while the search ran: then its passages stay out of the room.
-                try:
-                    bindings.resolve(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"], instance_id=ids["instance_id"],
-                                     agent_id=ids["agent_id"], session_user=user, wait_s=0)
-                except NotBound as exc:
-                    out = {"status": "refused", "code": exc.code, "data": {},
-                           "message": "This meeting changed during the search, so its result was dropped."}
+            if binding.scope == "meeting" and out["status"] == "done" and not (meeting_open and meeting_open(binding)):
+                # Someone joined, or the meeting ended, while the search ran: its passages stay out of the room. Asked now,
+                # because the turn's own watch looks only once a second.
+                out = {"status": "refused", "code": "meeting_changed", "data": {},
+                       "message": "This meeting changed during the search, so its result was dropped. Nothing is known "
+                                  "about what the Vault holds."}
             _log.info("cos_vault turn=%s code=%s ms=%d", binding.turn_id, out["code"],
                       round((time.monotonic() - started) * 1000))
             return _answer(out["status"], out["code"], out["message"], out["data"])

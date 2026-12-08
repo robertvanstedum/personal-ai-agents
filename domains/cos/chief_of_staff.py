@@ -985,6 +985,13 @@ def _meeting_verifier():
                                   principal=os.environ.get("COS_OWNER_PRINCIPAL", "robert"))
 
 
+def _meeting_open():
+    """For the tool listener: is this bound meeting turn still running, in a room with only the owner and his partners?"""
+    verifier = _meeting_verifier()
+    return None if verifier is None else (
+        lambda binding: verifier.still_admitted(binding.turn_id, binding.claim_id, binding.room_generation))
+
+
 def _ea_charter():
     """The Executive Assistant's approved charter, or None until Robert's approval is on the host."""
     try:
@@ -1111,7 +1118,7 @@ def _start_tool_listener():
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=_catch_up().own_action,
-                                    restarted=_warm_up.restarted),
+                                    restarted=_warm_up.restarted, meeting_open=_meeting_open()),
                          threaded=True)
     threading.Thread(target=server.serve_forever, name="cos-tool-listener", daemon=True).start()
     print(f"   CoS tool listener: port {port} ✅")

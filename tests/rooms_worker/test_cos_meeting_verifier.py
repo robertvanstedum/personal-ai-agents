@@ -85,6 +85,22 @@ def test_watch_revokes_when_the_owner_cancels(rig):
         stop()
 
 
+def test_a_guest_who_joins_ends_the_tools_at_once(rig):
+    """An invitation keeps the room's generation, so only the members show it."""
+    turn = running_turn(rig)
+    generation = rig.verifier.admit(payload(turn, 'x'))['room_generation']
+    assert rig.verifier.still_admitted(turn['id'], turn['claim_id'], generation)
+    lost = threading.Event()
+    stop = rig.verifier.watch(turn['id'], turn['claim_id'], generation, lambda t, reason: lost.set(), interval_s=0.05)
+    try:
+        with rig.store.connect() as db:
+            db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,?)", (turn['room'], 'rooms-worker-cos', 'contributor'))   # anyone outside the three
+        assert not rig.verifier.still_admitted(turn['id'], turn['claim_id'], generation)
+        assert lost.wait(3)
+    finally:
+        stop()
+
+
 def test_guildhall_runs_only_admitted_turns_with_the_snapshot_text_and_binding(rig, tmp_path):
     from domains.cos.guildhall import install
     turn = running_turn(rig)
