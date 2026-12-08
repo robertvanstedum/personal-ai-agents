@@ -26,6 +26,7 @@ import re
 from urllib.parse import urlsplit
 
 TIMEOUT_S = 15                       # a keyword query takes 2 to 5 s in production (13 Nov check); a meaning query adds ~0.3-2.5 s
+CONNECT_S = 2                        # its own limit: both together stay under the 25 s at which MC's tool gives up and the kind of failure is lost
 MAX_BYTES = 512_000
 OUTPUT_BYTES = 12_000
 PASSAGE_CHARS = 1_200
@@ -44,12 +45,26 @@ WORDS = {
     "vault_unauthorized": "MiniMoi's Vault refused MC's grant. Say the Vault search isn't available; don't guess what it holds.",
     "vault_rate_limited": "Too many Vault searches this minute. Wait a moment, then search once with better words.",
     "vault_index_unavailable": "MC's Vault index isn't ready. Say so; don't answer from memory as if you had searched.",
+    "vault_timeout": f"The Vault was asked but didn't answer within {TIMEOUT_S} seconds. Nothing is known about what it holds: say the "
+                     "search timed out, not that nothing was found. You may retry once.",
+    "vault_connection_failed": "The Vault service couldn't be reached, so nothing was searched. Say that; don't infer that nothing exists.",
     "vault_unavailable": "The Vault search didn't answer. Nothing was changed. You may retry once; don't infer that nothing exists.",
     "vault_arguments_invalid": "Those search arguments were refused. Use topic words, optional after/before dates (YYYY-MM-DD).",
 }
 MEANING_DOWN = ("Only exact words were searched this time (the meaning search was unavailable), so a passage worded differently may "
                 "be missed; say so if it matters.")
 _MEANING_OFF = frozenset({None, "vector_unavailable", "overview"})        # a keyword-only index or an overview: nothing was missed
+
+
+def _transport_code(exc: BaseException) -> str:
+    """The kind of a failed call. As ``consumer.transport_code`` for CoS; its own copy, because the portal does not carry CoS's client."""
+    import requests
+    from urllib3.exceptions import ReadTimeoutError
+    if isinstance(exc, requests.ConnectTimeout):
+        return "vault_connection_failed"
+    if isinstance(exc, requests.Timeout) or (exc.args and isinstance(exc.args[0], ReadTimeoutError)):
+        return "vault_timeout"
+    return "vault_connection_failed" if isinstance(exc, requests.ConnectionError) else "vault_unavailable"
 
 
 def check_url(url: str) -> str | None:
@@ -152,10 +167,11 @@ class VaultSearch:
         if not token:
             return "vault_unauthorized", WORDS["vault_unauthorized"], {}
         try:
-            response = self._post(self.url, json=body, timeout=TIMEOUT_S, allow_redirects=False,
+            response = self._post(self.url, json=body, timeout=(CONNECT_S, TIMEOUT_S), allow_redirects=False,
                                   headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-        except Exception:                                  # noqa: BLE001 - transport: a fixed code, never the exception text
-            return "vault_unavailable", WORDS["vault_unavailable"], {}
+        except Exception as exc:                           # noqa: BLE001 - transport: the kind of failure, never the exception text
+            code = _transport_code(exc)
+            return code, WORDS[code], {}
         status = getattr(response, "status_code", 0)
         if status != 200:
             code = ERRORS.get(status)

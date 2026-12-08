@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import requests
+
 from core.mc_tools import availability, policy as P, read_only
 from core.mc_tools.catalogue import ArgumentsRefused, validate
 from core.mc_tools.vault_search import OUTPUT_BYTES, VaultSearch, check_url, request_body
@@ -99,6 +101,8 @@ class Requests(unittest.TestCase):
                  (Reply({"error": "rate_limited"}, 429), "vault_rate_limited"),
                  (Reply({"error": "bad_k"}, 400), "vault_arguments_invalid"),
                  (Reply(None, 502), "vault_unavailable"),
+                 (requests.ReadTimeout("vault-ask-mc"), "vault_timeout"),
+                 (requests.ConnectionError("connection refused to vault-ask-mc"), "vault_connection_failed"),
                  (OSError("connection refused to vault-ask-mc"), "vault_unavailable")]
         for reply, code in cases:
             state, message, data = VaultSearch(URL, lambda: TOKEN, http_post=Stub(reply)).search({"query": "x"})
