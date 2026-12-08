@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prepare a pinned local Vault runtime and candidate plists; never installs jobs or grants.
+``scripts/vault/mac_install.py`` installs what this prepares (docs/runbooks/mac_vault_jobs.md).
 
 prepare --config PROFILE --out NEW_DIRECTORY
 run-job --config PROFILE --job capture|index|backup|watchdog (operator activation only)
@@ -52,6 +53,7 @@ FILES = ('core/__init__.py', 'core/agent_turns/__init__.py', 'core/agent_turns/w
          'scripts/vault/runtime_install.py', 'scripts/vault/query_suite.py',
          'scripts/vault/assets.py', 'scripts/vault/vault_sync.py', 'scripts/vault/vault_mc_pull.py', 'scripts/vault/vault_cos_pull.py',
          'scripts/vault/aws_keychain_credentials.py', 'scripts/vault/check_s3_access.py', 'scripts/vault/publish_production.py',
+         'core/memory_index/embedder_probe.json',      # the index job refuses to embed without it (#660)
          'requirements-vault.txt')
 LABELS = {'capture': 'com.vanstedum.minimoi-memory-watch', 'index': 'com.vanstedum.minimoi-memory-index',
           'backup': 'com.vanstedum.minimoi-vault-backup', 'watchdog': 'com.vanstedum.minimoi-jobs-watchdog',
@@ -67,7 +69,7 @@ CANARY_AT = {'Weekday': 0, 'Hour': 12, 'Minute': 0}      # Sunday noon on the Ma
 TIMES = {'capture': (0, 15), 'index': (2, 30), 'backup': (4, 30), 'watchdog': (9, 0)}
 KEYS = {'python', 'shelf_root', 'inbox_root', 'jobs_root', 'logs_root', 'ask_registry',
         'age_bin', 'age_version', 'backup_dest', 'public_recipient', 'launch_agents'}
-OPTIONAL_KEYS = {'mc_pull_identity', 'cos_pull_identity', 'aws_profile', 'aws_principal_arn', 'aws_keychain_service'}
+OPTIONAL_KEYS = {'mc_pull_identity', 'cos_pull_identity', 'aws_profile', 'aws_principal_arn', 'aws_keychain_service', 'keep_jobs'}
 IDENTITY_SPEC = re.compile(r'(file|keychain|ssm|cmd):\S[^\r\n]{0,500}')
 # The Mac Vault jobs' own AWS principal (18 Oct 2026): all three or none. Names only, never keys: the keys stay in the Keychain.
 AWS_KEYS = ('aws_profile', 'aws_principal_arn', 'aws_keychain_service')
@@ -93,6 +95,8 @@ def profile(path):
         raise ValueError('invalid_mc_pull_identity')
     if 'cos_pull_identity' in doc and not identity_spec_ok(doc['cos_pull_identity']):
         raise ValueError('invalid_cos_pull_identity')
+    if 'keep_jobs' in doc and set(doc['keep_jobs'].split(',')) - set(LABELS) - {'cos_pull'}:
+        raise ValueError('invalid_keep_jobs')           # jobs mac_install.py leaves as they are, e.g. "backup"
     present = [k for k in AWS_KEYS if k in doc]
     if present and len(present) != len(AWS_KEYS):
         raise ValueError('aws_settings_incomplete')
@@ -158,7 +162,9 @@ def dependency_receipt(python):
     return result
 
 
-def prepare(repo, cfg, out):
+def prepare(repo, cfg, out, head=None, drop_jobs=()):
+    """``head``: the commit of an exported source tree (no git there). ``drop_jobs``: registry ids this Mac does not run, left out
+    of the watchdog's list so it raises no alarm about them."""
     repo, out = Path(repo).resolve(), Path(out).expanduser().absolute()
     if '_working' in out.parts or out.is_relative_to(repo):
         raise ValueError('runtime_must_be_outside_repository_and_working')
@@ -171,8 +177,11 @@ def prepare(repo, cfg, out):
     hashes = {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     registry_bytes = (repo / 'config/scheduled_jobs.json').read_bytes()
     input_hashes = {'config/scheduled_jobs.json': hashlib.sha256(registry_bytes).hexdigest()}
-    head = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
-    tree = hashlib.sha256(json.dumps({'files': hashes, 'profile': cfg, 'inputs': input_hashes, 'dependencies': receipt}, sort_keys=True).encode()).hexdigest()
+    head = head or subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+    inputs = {'files': hashes, 'profile': cfg, 'inputs': input_hashes, 'dependencies': receipt}
+    if drop_jobs:
+        inputs['drop_jobs'] = sorted(drop_jobs)
+    tree = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     out.mkdir(mode=0o700, parents=True)
     pin = out / 'runtime' / tree
     pin.mkdir(mode=0o700, parents=True)
@@ -202,6 +211,7 @@ def prepare(repo, cfg, out):
             f"credential_process = {shlex.quote(cfg['python'])} -I -B {shlex.quote(str(helper))} "
             f"--service {shlex.quote(cfg['aws_keychain_service'])}\n")
     registry = json.loads(registry_bytes)
+    registry['jobs'] = [r for r in registry['jobs'] if r['id'] not in set(drop_jobs)]
     for job in ('capture', 'index', 'backup', 'watchdog'):
         job_id = {'capture': 'memory-watch', 'index': 'memory-index', 'backup': 'vault-backup', 'watchdog': 'jobs-watchdog'}[job]
         h, minute = TIMES[job]

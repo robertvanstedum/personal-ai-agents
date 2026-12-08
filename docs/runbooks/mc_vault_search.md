@@ -30,7 +30,17 @@ The index stays separate, with its own service and token, so limits can return w
 **The rules files** (same schema; `config/vault/`):
 - `career_filter.default.json`: no limits. Staging reads this one.
 - `career_filter.restricted.json`: the limits of 14 November, kept ready.
-- Production reads its own copy, `/opt/minimoi/vault-mc/rules.mc.json` (the cron's `--rules`), merged with the private file below.
+- Production reads `career_filter.default.json` too, from the release it runs, merged with the private file below. Nobody edits rules on the server to change them for good; a release does that.
+
+**The production job** is `scripts/operations/vault_mc_index.sh`. Each full release ships it and installs its schedule (`/etc/cron.d/minimoi-vault-mc-index`, every 15 minutes). To see where things stand, as root on the host (read-only):
+
+```
+/opt/minimoi/scripts/vault_mc_index.sh status
+```
+
+`current: yes` means the published index was built with the rules of the running release and the private file.
+
+**The first release with this script takes over from the old setup** (a line in root's crontab and `rules.mc.json`, both made by hand). It compares the two sets of rules first. If they differ it changes nothing, the old schedule keeps running, and the release's "Install host scripts" step shows `"vault_mc_index": "refused"`. If they match, it removes that one line, keeps a copy of the crontab in `/opt/minimoi/vault-mc/root-crontab.before-<time>`, and renames the old file to `rules.mc.json.retired`. To go back: `vault_mc_index.sh remove`, rename the file back, and `crontab` that copy (first check that no other line has changed since).
 
 ### Limit it again, or set up an instance that needs separation
 
@@ -40,22 +50,22 @@ The index stays separate, with its own service and token, so limits can return w
    - Set `expect_digest` of the `mc-vault` route in `config/services.json` to the new digest. A test fails until the two agree. If the host's private file holds names, take the digest from "With private names on the host" below. Otherwise print it with:
      `python -c "from core.memory_index import career_filter as c; print(c.load().digest[:12])"`
    - Say what is left out in the `minimoi_vault_search` description (both copies of `tools.json`).
-3. **Release it:** staging first, then production (a full release: it carries both the portal image, whose rules the weekly check reads, and the host's copy of `services.json`, which holds `expect_digest`), then Master Craftsman's image for the new description. Staging limits its own index from this point.
-4. **On the production host:** put the same rules in `/opt/minimoi/vault-mc/rules.mc.json` (root, 0600). This is what limits production. The next index run (every 15 minutes) sees the new digest and rebuilds the whole index. The old index keeps answering until the new one is complete, so the limit takes effect only when `vault_mc_index.log` shows `"swapped": true`.
-   - **If it is urgent,** do this step first. It limits production without a release.
-   - **The weekly check** (`fn-mc-vault`, Mondays from 16:00 UTC) compares the published index with the released digest. It passes before either change and after both. If it runs when only one of them is live (the new index swapped in, or step 3 released), it fails with `career_filter_changed` and stays red until its next run.
+3. **Release it:** staging first, then production (a full release: it carries both the portal image, which holds the rules, and the host's copy of `services.json`, which holds `expect_digest`), then Master Craftsman's image for the new description.
+4. **Wait for the rebuild.** The next index run (every 15 minutes) sees the new rules and rebuilds the whole index. The old index keeps answering until the new one is complete, so the limit takes effect only when `vault_mc_index.sh status` says `current: yes`.
+   - **If it is urgent,** limit production without a release: add the limits to the private file on the host (below). They are only ever added to the release's rules. Then do steps 1 to 3, and take them out of the private file once the release is live.
+   - **The weekly check** (`fn-mc-vault`, Mondays from 16:00 UTC) compares the published index with the released digest. If it runs between the release and the end of the rebuild, or while the private file holds limits the released digest does not cover, it fails with `career_filter_changed` and stays red until its next run.
 5. **Check:** `fn-mc-vault` passes, and a phrase from a conversation that should be out is not found. The weekly check compares the digest and probes one fixed career question, so limits on other subjects need that second test by hand.
 6. **The public descriptions** (`README.md`, `ARCHITECTURE.md`, `OPERATIONS.md`) say what Master Craftsman can search: update them once the change is proven.
 
 **With private names on the host** (`career_filter.private.json` is not empty), the digest covers them too, so the repository cannot compute it. Before step 2:
 
-1. Write the complete new rules to a draft on the production host, `/opt/minimoi/vault-mc/rules.mc.next.json` (root, 0600). If the names change too, draft them the same way as `career_filter.private.next.json` and use that name in the command. The index runs do not read the drafts. The live files and `vault_mc_index.log` still give the old digest.
+1. Copy the new `career_filter.default.json` to a draft on the production host, `/opt/minimoi/vault-mc/rules.mc.next.json` (root, 0600). If the names change too, draft them the same way as `career_filter.private.next.json` and use that name in the command. The index runs do not read the drafts. The running release and `vault_mc_index.log` still give the old digest.
 2. Print the digest of the draft and the names, as root on that host:
    ```
    docker run --rm --network none --read-only --cap-drop ALL -v /opt/minimoi/vault-mc:/vault-mc:ro "$(docker inspect minimoi-portal --format '{{.Image}}')" python -c "from core.memory_index import career_filter as c; print(c.load('/vault-mc/rules.mc.next.json', '/vault-mc/career_filter.private.json').digest[:12])"
    ```
 3. In step 2 above, use that value as `expect_digest`, and change `test_the_weekly_check_expects_the_default_rules` to expect it. The names stay on the host; only the digest goes into the repository.
-4. In step 4 above, move the drafts over the live files instead of writing the rules again.
+4. When the release is live, move the drafted names over the private file, if they changed, and delete `rules.mc.next.json`.
 
 `career_filter.default.json` must then hold at least one limit of its own. The weekly check reads only that file, not the private names: if it limits nothing, any conversation the names hold back fails the check with `records_held_back`.
 
@@ -66,7 +76,7 @@ What the rules cannot do: they limit the search, not what Master Craftsman alrea
 Same schema as the default file: `{"schema": "minimoi.career-filter.v1", "terms": [...], "exclude_providers": [], "exclude_records": []}`.
 
 - **Terms** are regex fragments, matched case-insensitively as whole words.
-- **Merging with the rules file** (production: `rules.mc.json`; staging: the default file): lists are united, `record_threshold` and `record_fraction` take the lower value, `turn_window` the wider.
+- **Merging with the release's rules:** lists are united, `record_threshold` and `record_fraction` take the lower value, `turn_window` the wider.
 - **Permissions:** root-owned, mode 0600. A file readable by group or others is refused (`filter_insecure`).
 - Production's private file has been empty since 15 November 2026. `--require-private` still needs the file to exist.
 
@@ -95,11 +105,10 @@ Same schema as the default file: `{"schema": "minimoi.career-filter.v1", "terms"
 
 ## Production activation (on Robert's word; production writes)
 
-1. **Folders:** `install -d -m 0700 /opt/minimoi/vault-mc /opt/minimoi/vault-mc/index /opt/minimoi/vault-mc/memory-ask`. Write the rules `/opt/minimoi/vault-mc/rules.mc.json` (a copy of the default file) and the private rules file `/opt/minimoi/vault-mc/career_filter.private.json` (both 0600).
-2. **First build,** then cron (root, every 15 minutes, offset from vault-apply):
-   ```
-   7,22,37,52 * * * * docker run --rm --network minimoi-vault-embed --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m -v /opt/minimoi/vault:/vault:ro -v /opt/minimoi/vault-mc:/vault-mc "$(docker inspect minimoi-portal --format '{{.Image}}')" python -m core.memory_index.mc_index build --embedder-url http://vault-embedder:11434 --shelf /vault/current/shelf --release-from /vault/current --out /vault-mc/index/memory-mc.sqlite --rules /vault-mc/rules.mc.json --private /vault-mc/career_filter.private.json --require-private >> /opt/minimoi/logs/vault_mc_index.log 2>&1
-   ```
+For a new host, or an instance that does not have Master Craftsman's index yet. It needs a full release on the host and the Vault running (`vault-apply`, the `vault` compose profile).
+
+1. **Folders, an empty private file and the schedule,** as root: `/opt/minimoi/scripts/vault_mc_index.sh setup`. It never overwrites a private file, and refuses if the folder is there without one. If this instance needs its partners separated from the start, put the limits in the private file now, before the first run.
+2. **First build:** `/opt/minimoi/scripts/vault_mc_index.sh run`, then `status`.
 3. **Grant:** at an interactive terminal:
    `docker run --rm -it -v /opt/minimoi/vault-mc/memory-ask:/r <portal image> python -m core.memory_ask.agents_cli --registry /r/agents-mc.json add mc --raw`.
    Write the token to `/opt/minimoi/mc/portal/vault-ask-mc-token` (root 0600).
