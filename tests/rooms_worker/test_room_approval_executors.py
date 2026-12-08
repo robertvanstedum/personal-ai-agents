@@ -157,7 +157,7 @@ def test_cos_scheduler_answers_an_approval_turn_without_the_model(tmp_path):
              "binding": {"origin": "meeting"},
              "room_approval": {"code": "P-CD34", "kind": "confirm", "partner": "cos", "source_ref": "IN-cos-abcd",
                                "payload_digest": DIGEST}}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None))
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None))
     asked = []
     token = tmp_path / "tok"
     token.write_text("x" * 48)
@@ -368,7 +368,7 @@ def test_cos_gets_meeting_files_in_its_inbox_once_per_room(tmp_path):
     facts = {"members": [{"id": "robert"}, {"id": "mc"}, {"id": "cos"}], "owner_private": True,
              "context": {"room": ROOM, "transcript": _meeting_turn()["transcript"]}, "trigger_text": "CoS, file it.",
              "claim_id": "claim-1", "room_generation": "g1", "binding": {"origin": "meeting"}, "room_approval": None}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None),
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None),
                                document=lambda t, c, d: fetched.append(d) or ("notes.md", NOTES, FACT["sha256"]))
     token = tmp_path / "tok"
     token.write_text("x" * 48)
@@ -401,7 +401,7 @@ def test_a_file_cos_cannot_keep_is_named_and_the_turn_still_answers(tmp_path, da
              "context": {"room": ROOM, "transcript": [{"seq": 3, "kind": "document", "text": "(shared a file)", "file": fact}]},
              "trigger_text": "CoS, read it.", "claim_id": "claim-1", "room_generation": "g1", "binding": {"origin": "meeting"},
              "room_approval": None}
-    verifier = SimpleNamespace(admit=lambda value: facts, watch=lambda *a, **k: (lambda: None),
+    verifier = SimpleNamespace(admit=lambda value: facts, still_admitted=lambda *a: True, watch=lambda *a, **k: (lambda: None),
                                document=lambda t, c, d: ("big.txt", data, sha))
     token = tmp_path / "tok"
     token.write_text("x" * 48)
