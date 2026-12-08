@@ -24,6 +24,14 @@ class CoS:
         except requests.RequestException:
             pass
         return 202
+    def said(self, body):
+        """The newest messages of a meeting after this partner's reply was posted, for the owner's chats. The host's status, 0 when
+        it did not answer. Never raises."""
+        try:
+            return self.session.post(self.base + '/internal/guildhall/said', headers=self.headers(), json=body, timeout=(3, 5),
+                                     allow_redirects=False).status_code
+        except (requests.RequestException, OSError, RuntimeError):
+            return 0
     def stream(self,messages,user,correlation,*,turn,admit,**kwargs):
         trigger=turn.get('trigger') or {}
         empty={'text':'','usage':None}

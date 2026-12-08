@@ -46,6 +46,15 @@ class PortalMC:
         except requests.RequestException:
             return 0
 
+    def said(self, body):
+        """The newest messages of a meeting after this partner's reply was posted, for the owner's chats. The host's status, 0 when
+        it did not answer. Never raises."""
+        try:
+            return self.session.post(self.base + PATH + '/said', headers=self.headers(), json=body, timeout=(3, 5),
+                                     allow_redirects=False).status_code
+        except (requests.RequestException, OSError, RuntimeError):
+            return 0
+
     def stream(self, messages, user, correlation, on_open=None, *, turn=None, admit=None, **_):
         if not turn or turn.get('discussion_reply') or admit is None:
             return {'outcome': 'refused', 'detail': 'fresh_owner_admission_required', 'text': '', 'usage': None}

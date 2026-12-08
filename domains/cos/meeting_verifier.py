@@ -54,6 +54,21 @@ class RecordsMeetingVerifier:
         body = response.json()
         return body if isinstance(body, dict) and body.get("dispatch") is True else None
 
+    def posted(self, turn_id: str, claim_id: str) -> bool | None:
+        """Does this claim's reply stand in the meeting? None when Records did not say. A heartbeat without an intent admits nothing,
+        and for a posted turn it changes nothing."""
+        try:
+            response = self.session.request(
+                "POST", f"{self.base}/api/v1/turns/{turn_id}/heartbeat", data=json.dumps({"claim_id": claim_id}),
+                headers={"Authorization": "Bearer " + self._bearer(), "Idempotency-Key": str(uuid4()),
+                         "Content-Type": "application/json", "Accept": "application/json"},
+                timeout=(3, 3), allow_redirects=False)
+            if response.status_code != 200:
+                return None if response.status_code >= 500 else False
+            return response.json().get("state") == "committed"
+        except (AttributeError, ValueError, requests.RequestException):
+            return None
+
     def admit(self, turn: dict) -> dict | None:
         """The verified facts for this meeting turn, or None (never raises on a refusal)."""
         try:

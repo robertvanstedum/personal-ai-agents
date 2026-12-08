@@ -32,12 +32,15 @@ def line(speaker, text, minutes=5):
 
 
 def keep(folder, room="r1", title="Vault issue", transcript=(), words="What now?", reply="A separate issue.", now=NOW, **kw):
-    T.MeetingTalk(folder).keep(room, title, list(transcript), words=words, asked_at=now - timedelta(minutes=1),
-                               speaker=kw.get("speaker", "mc"), reply=reply, now=now)
+    rows = [*transcript, {"speaker_id": "robert", "text": words, "created": (now - timedelta(minutes=1)).isoformat()},
+            {"speaker_id": kw.get("speaker", "mc"), "text": reply, "created": now.isoformat()}]
+    body = T.told({"room": room, "turn_id": "t1", "claim_id": "c1", "title": title, "rows": rows,
+                   "members": kw.get("members", [{"id": x} for x in ("robert", "mc", "cos")])})
+    return T.MeetingTalk(folder).keep(body, now=now)
 
 
 def test_a_meeting_is_kept_with_who_said_what_and_only_the_three_of_them(tmp_path):
-    keep(tmp_path, transcript=[line("cos", "It timed out at 14:45."), line("guest", "guest words"), line("platform", "joined")])
+    keep(tmp_path, transcript=[line("cos", "It timed out at 14:45."), line("guest", "guest words")])
     rows = T.MeetingTalk(tmp_path).rows()
     assert [(r[1], r[2], r[3]) for r in rows] == [("Vault issue", "CoS", "It timed out at 14:45."), ("Vault issue", "Robert", "What now?"),
                                                   ("Vault issue", "MC", "A separate issue.")]
@@ -204,3 +207,20 @@ def test_production_passes_the_meeting_folder_on_to_the_chats():
     """Open question in Grok's review: without it MC would quote no meetings there, and say nothing about it."""
     from minimoi_portal.guild_mounts import production_environ
     assert production_environ({"MINIMOI_MC_ROOMS_STATE_DIR": "/x", "MINIMOI_GUILD_CHAT": "mc"})["MINIMOI_MC_ROOMS_STATE_DIR"] == "/x"
+
+
+def test_only_his_own_meeting_is_kept_and_a_delayed_message_never_replaces_a_newer_one(tmp_path):
+    assert keep(tmp_path, members=[{"id": "robert"}, {"id": "mc"}, {"id": "guest"}]) is False and T.MeetingTalk(tmp_path).rows() == []
+    assert keep(tmp_path, members=[]) is False
+    assert keep(tmp_path, reply="newer") and keep(tmp_path, reply="older", now=NOW - timedelta(minutes=3))
+    assert [r[3] for r in T.MeetingTalk(tmp_path).rows()] == ["What now?", "newer"]
+
+
+@pytest.mark.parametrize("change", [{"room": "../x"}, {"turn_id": "a/b"}, {"claim_id": None}, {"title": 3}, {"members": None}, {"rows": []}, {"extra": 1},
+                                    {"rows": [{"created": ago(1), "speaker_id": "mc"}]}, {"rows": [{"created": "soon", "speaker_id": "mc", "text": "x"}]},
+                                    {"rows": [{"created": ago(1), "speaker_id": "mc", "text": "x"}] * 11}])
+def test_anything_else_than_a_meetings_latest_messages_is_refused(change):
+    good = {"room": "r", "turn_id": "t", "claim_id": "c", "title": "M", "members": [], "rows": [{"created": ago(1), "speaker_id": "mc", "text": "x"}]}
+    assert T.told(good) == good
+    with pytest.raises(ValueError):
+        T.told({**good, **change})

@@ -157,8 +157,9 @@ def message(cos, chats, monkeypatch, cid, n, text="What happened today?", **bind
 def kept_meeting(tmp_path, monkeypatch, **kw):
     monkeypatch.setenv("COS_GUILDHALL_DIR", str(tmp_path))
     now = datetime.now(timezone.utc)
-    T.MeetingTalk(tmp_path).keep("r1", "Vault issue", [], words="Restate it, CoS", asked_at=now, speaker="cos",
-                                 reply="It timed out at 14:45.", now=now)
+    T.MeetingTalk(tmp_path).keep({"room": "r1", "title": "Vault issue", "members": [{"id": x} for x in ("robert", "mc", "cos")], "rows": [
+        {"created": now.isoformat(), "speaker_id": "robert", "text": "Restate it, CoS"},
+        {"created": now.isoformat(), "speaker_id": "cos", "text": "It timed out at 14:45."}]}, now=now)
 
 
 def test_a_new_chat_knows_the_other_chat_and_the_meeting_once(cos, chats, monkeypatch, tmp_path):

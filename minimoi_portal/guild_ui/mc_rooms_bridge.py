@@ -20,7 +20,6 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -28,6 +27,7 @@ from core.model_routes import RouteRefused, role_snapshot_for
 from services.rooms_worker.journal import TurnJournal, RoomBridgeError, encoded
 
 PATH = '/internal/mc/v1/rooms'
+SAID_MAX = 1_000_000          # ten messages of a meeting, each up to Records' own limit
 IDENT = re.compile(r'[A-Za-z0-9_-]{1,80}')
 _log = logging.getLogger('guild_ui.mc_rooms')
 
@@ -246,14 +246,18 @@ class Bridge:
             _log.warning('recent chats not read for a meeting (%s)', type(exc).__name__)
             return T.UNREAD
 
-    def keep_for_chats(self, turn, asked_at, said):
-        """His next chat with MC knows what was said here (core/recent_talk). Never fails an answer that was given."""
-        from core.recent_talk import MeetingTalk
-        try:
-            MeetingTalk(self.journal.root).keep(turn['room'], (turn.get('brief') or {}).get('title'), turn.get('transcript'),
-                words=turn['trigger']['text'], asked_at=asked_at, speaker='mc', reply=said)
-        except Exception as exc:
-            _log.warning('a meeting answer was not kept for his chats (%s)', type(exc).__name__)
+    def said(self, body):
+        """Slice 12: his next chat with MC knows what was said in his meetings, short replies included (core/recent_talk). The worker
+        read it in Records after the reply; Records confirms here that this claim's reply was posted. A heartbeat without an intent
+        admits nothing, and for a posted turn it changes nothing."""
+        from core.recent_talk import MeetingTalk, told
+        body = told(body)
+        status, answer = self.records.call('POST', f"/turns/{body['turn_id']}/heartbeat", {'claim_id': body['claim_id']}, key=str(uuid4()))
+        if status >= 500:
+            raise RuntimeError('records_unavailable')
+        if status != 200 or not isinstance(answer, dict) or answer.get('state') != 'committed':
+            return None
+        return MeetingTalk(self.journal.root).keep(body, principal=self.principal)
 
     def meeting_files(self, turn):
         """Verified copies of the files shared in this owner-private meeting, staged where MC's read tools open them
@@ -445,7 +449,7 @@ class Bridge:
                 return output
             run = {'cancel': threading.Event(), 'binding': None}
             self.live[correlation] = run
-        cancel, halt, asked_at = run['cancel'], threading.Event(), datetime.now(timezone.utc)
+        cancel, halt = run['cancel'], threading.Event()
         ledger = None
         def monitor():
             while not halt.wait(1):
@@ -549,7 +553,6 @@ class Bridge:
                     output = result('error', answer.failure_class or 'outcome_uncertain')
                 self.journal.generated(operation, output)
             if output['outcome'] == 'done':
-                self.keep_for_chats(turn, asked_at, output['text'])
                 ledger.finish_stream('answered', None, 'openclaw', ledger.started)
             elif ledger.started:
                 ledger.finish_unknown('rooms_outcome_uncertain')
@@ -605,9 +608,19 @@ def install(app, bridge, token_sha256, *, forbidden_hashes=()):
             ready = bool(getattr(bridge.services.mc, 'connected', False))
             held = bridge.held() if ready else None
             return jsonify(ready=ready, held=held) if held else jsonify(ready=ready)
-        if request.mimetype != 'application/json' or (request.content_length or 0) > 2048:
+        said = request.path.endswith('/said')
+        if request.mimetype != 'application/json' or (request.content_length or 0) > (SAID_MAX if said else 2048):
             return jsonify(error='invalid_request'), 400
         body = request.get_json(silent=True)
+        if said:
+            try:
+                kept = bridge.said(body)
+            except ValueError:
+                return jsonify(error='invalid_request'), 400
+            except Exception as exc:
+                _log.warning('a meeting was not kept for his chats (%s)', type(exc).__name__)
+                return jsonify(error='not_kept'), 503
+            return (jsonify(error='reply_not_posted'), 409) if kept is None else jsonify(kept=kept)
         try:
             if request.path.endswith('/stop'):
                 if not isinstance(body, dict) or set(body) != {'correlation_id'} or not isinstance(body['correlation_id'], str) or not IDENT.fullmatch(body['correlation_id']):
@@ -627,6 +640,7 @@ def install(app, bridge, token_sha256, *, forbidden_hashes=()):
         except Exception:
             return jsonify(result('error', 'bridge_unavailable')), 503
     app.add_url_rule(PATH, 'mc_rooms_turn', endpoint, methods=['POST', 'GET'])
+    app.add_url_rule(PATH + '/said', 'mc_rooms_said', endpoint, methods=['POST'])
     app.add_url_rule(PATH + '/stop', 'mc_rooms_stop', endpoint, methods=['POST'])
 
 
