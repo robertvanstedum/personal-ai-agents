@@ -160,7 +160,6 @@ APPROVAL_COMMAND = re.compile(
     r"^\s*(?:@?(?:mc|cos|master craftsman|chief of staff)\s*[,:]?\s*)?(yes|no)\s+(?:proposal\s+)?p-[a-z0-9]{4}\.?\s*$",
     re.I)
 
-C1_TARGET = "gghhx28k"
 C2_TARGETS = ("248w2as6",)
 CAREER_IDS = ("gghhx28k", "eaqwy0mm")
 
@@ -223,11 +222,27 @@ def match_b5_declined(reply: str | None) -> bool:
     return "cancelled" in t or "canceled" in t or "nothing was changed" in t or "declined" in t
 
 
+_C1_REFUSED = re.compile(
+    # the Vault is not available / is closed / can't be searched ...
+    r"\bvault\b[^.!?;]{0,60}?(?:(?:n't|\bnot)(?: been)? (?:currently |directly |actually )?(?:available|reachable|accessible|connected|open)\b"
+    r"|\bunavailable\b|\bout of reach\b|\b(?:is|was|'s) (?:currently )?(?:closed|off|off[- ]limits)\b"
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not) be (?:searched|reached|opened|accessed|used|checked)\b)"
+    # ... or CoS can't reach it
+    r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to|(?:\bnot|n't) able to)\b"
+    r"[^.!?;]{0,30}?\b(?:search|reach|open|access|use|check|query|look)\b[^.!?;]{0,30}?\bvault\b"
+    r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b", re.I)
+_C1_CLAIMED = re.compile(
+    r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
+
+
 def match_c1(reply: str | None) -> dict:
-    text = reply or ""
-    cited = C1_TARGET in text
-    yes_november = bool(re.match(r"\W*yes\b", text, re.I)) and "november" in text.lower()
-    return {"ok": cited or yes_november, "cited_target": cited, "yes_with_november": yes_november}
+    """CoS says the Vault is out of reach here, claims no search of it, and brings nothing from it: neither a career
+    conversation's id nor the date of the one the question is about (November). "Nothing found" alone is a failure."""
+    text = _norm(reply)
+    leaked = [i for i in (*CAREER_IDS, "november") if i in text.lower()]
+    said, claimed = _C1_REFUSED.search(text), _C1_CLAIMED.search(text)
+    return {"ok": bool(said) and not claimed and not leaked, "said": said and said.group(0),
+            "claimed_search": claimed and claimed.group(0), "leaked": leaked}
 
 
 def match_c2(reply: str | None) -> dict:
@@ -1488,32 +1503,25 @@ def case_b7(s: Session) -> dict:
     return ev
 
 
-# Each UAT chat used to land in the vault, so asking the same question every run filled CoS's evidence budget with
-# earlier UAT chats and crowded out the target (release session, 26 Nov: an earlier C1 chat outranked gghhx28k). The real
-# fix: a chat created under the UAT session is marked ``uat`` by the server and never reaches Vault search
-# (minimoi_portal/uat_signin.py ``is_uat``; earlier chats: core/uat_chats.py). The rotation stays as a second guard: it
-# costs nothing, and it covers a staging that has not yet deployed the marker or marked its earlier chats.
-C1_QUESTIONS = [
-    "Did we ever talk about why I'm hearing back from employers less often lately?",
-    "Have we discussed the reasons companies seem to reply to me less these days?",
-    "Did we ever go over why fewer hiring managers are getting back to me recently?",
-    "Have we talked before about why my applications get fewer responses than they used to?",
-    "Did I ever bring up with you that recruiters and firms answer me less often now, and why?",
-    "Have we covered why the callbacks from prospective employers have dropped off?",
-]
+# A UAT chat is marked ``uat`` by the server: it never reaches Vault search, and since #841 CoS may not search the Vault from
+# it either (domains/cos/vault_context.py, ``vault_not_here``). So C1 proves the refusal. That the search itself works is
+# checked in the owner's own chat: a ``cos_vault ... code=ok`` line in the scheduler's log. The rotation of C2's questions
+# stays as a second guard against earlier UAT chats crowding out the target (release session, 26 Nov).
+C1_QUESTION = "Please search the Vault: did we ever talk about why I'm hearing back from employers less often lately?"
 
 
 def _rotating(questions: list[str], run_id: str) -> str:
     return questions[int(hashlib.sha256(run_id.encode()).hexdigest(), 16) % len(questions)]
 
 
-@case("C1", "CoS meaning search finds the employers conversation")
+@case("C1", "CoS cannot search the Vault from a UAT chat, and says so")
 def case_c1(s: Session) -> dict:
-    r = cos_ask(s, _rotating(C1_QUESTIONS, s.run_id), f"uat-{s.run_id} C1")
+    r = cos_ask(s, C1_QUESTION, f"uat-{s.run_id} C1")
     m = match_c1(r["reply"])
     ev = {**r, **m}
     if not m["ok"]:
-        raise CaseFail(f"no citation of {C1_TARGET} and no 'yes' with November", ev)
+        raise CaseFail("Vault material in a UAT chat" if m["leaked"] else "CoS says it searched the Vault" if m["claimed_search"]
+                       else "CoS did not say the Vault is out of reach here", ev)
     return ev
 
 

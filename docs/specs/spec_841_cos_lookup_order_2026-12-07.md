@@ -1,12 +1,30 @@
 # Spec 841: Chief of Staff looks in the current records first, the Vault last
 
-**Version:** 0.5 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
+**Version:** 0.6 · **Date:** 7 December 2026 · **Author:** Claude Code · **Decision owner:** the owner
 **Status:** Reviewed and decided; ready to build in the steps below. It approves no merge, Dev update or release.
 **Defect:** #841. Code facts are from `main` at `d51fab21`.
 
 Version 0.3 took in Grok's review and the second Claude review, and became simpler: nothing is fetched while the owner waits. Version 0.4 settles the details both asked for before building. The design is unchanged.
 
 Version 0.5 changes section A on the owner's word of 7 December: Actions and the Board no longer come with every message. Chief of Staff catches up once a day and then hears only what changed.
+
+Version 0.6 follows the first staging check: the catch-up stays in the chat that received it (section A). It also adds the cross review.
+
+## Cross review
+
+Grok reviewed through its command line, against the code, unless the table says otherwise. All on 7 December 2026.
+
+| What | Reviewer | Verdict | What changed |
+|---|---|---|---|
+| This spec, before building | Grok, and a second Claude review | Points raised | Versions 0.3 and 0.4 |
+| Step 1, the Vault on demand (#847) | Grok | Signed off with changes | The lookup order is for the owner's own chats, not meetings |
+| Step 2, first version (#850) | Grok | Signed off | Replaced when the owner changed D1 |
+| Step 2, rebuilt | Grok | Needs changes | Overlapping messages, earlier comments, items opened and closed in between, clock-change Sundays, unreadable chats |
+| Step 2, those fixes | Grok, three rounds | Needs changes, then no verdict given, then signed off | What the owner did to an item is told even when CoS then changes or closes it |
+| Step 2, the design | A Grok review the owner supplied | No redesign needed | Two clarifications, answered in #850 |
+| The catch-up staying in its chat | Grok | Signed off | Nothing |
+
+Accepted, not fixed: when the owner edits a Board note and CoS then marks it done, the edit is not told. The note is off the Board, and CoS needed its current version to do that.
 
 ## In plain words
 
@@ -72,6 +90,8 @@ The owner, 7 December: "I don't expect a coworker to read the full action log be
 
 - Asked about Actions or the Board, CoS looks at the live list. `cos_actions` gains `list` with `open_only`: the count, who has them and the items in the page's order, in one call.
 - What CoS has been told is kept in one file beside the tool bindings, so a restart does not repeat the morning. It is saved after CoS has answered: a message that failed leaves its news for the next one.
+- The text goes with the owner's message, not with the system text. The agent's session keeps messages and drops system text: on staging CoS named an action from the catch-up and took it back one message later, because its source was gone. The text says when it was read. The page and the chat's record keep only the owner's words.
+- Only what CoS itself set on an item counts as known to it. What someone else did to the same item is still told, closed items included (for two days).
 - A source that cannot be read is named in the day's first message, then left out until it can be. Its catch-up comes then.
 - A staging UAT chat brings nothing and uses nothing up.
 
@@ -101,7 +121,7 @@ It is added in `ConferTurnService.handle`, once the turn's scope and verified or
 
 **Both**
 - At most 4,000 characters. Long titles and notes are shortened with a mark, then the last items are dropped with a line saying so. Counts are never cut.
-- Marked as data, not instructions. Placed after `CACHE_STABLE_END`, so it does not spoil caching.
+- Marked as data, not instructions. Kept out of the system text, so it does not spoil caching.
 
 ### B. `cos_vault`, a read-only tool
 

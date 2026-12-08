@@ -37,16 +37,27 @@ The index stays separate, with its own service and token, so limits can return w
 1. **Choose the limits.** `exclude_providers: ["minimoi-cos"]` keeps Chief of Staff conversations out. `terms` drops turns that match words. `exclude_records` holds single conversations. `career_filter.restricted.json` has the first two filled in.
 2. **In the repository,** in one change:
    - Put those rules in `career_filter.default.json`.
-   - Set `expect_digest` of the `mc-vault` route in `config/services.json` to the new digest. A test fails until the two agree. Print it with:
+   - Set `expect_digest` of the `mc-vault` route in `config/services.json` to the new digest. A test fails until the two agree. If the host's private file holds names, take the digest from "With private names on the host" below. Otherwise print it with:
      `python -c "from core.memory_index import career_filter as c; print(c.load().digest[:12])"`
    - Say what is left out in the `minimoi_vault_search` description (both copies of `tools.json`).
-3. **Release it:** staging first, then production (the portal image, which the weekly check runs in), then Master Craftsman's image for the new description. Staging limits its own index from this point.
-4. **On the production host:** put the same rules in `/opt/minimoi/vault-mc/rules.mc.json` (root, 0600). This is what limits production. The next index run (every 15 minutes) sees the new digest and rebuilds the whole index. The old index keeps answering until the new one is complete, so the limit takes effect only when `vault_mc_index.log` shows `"swapped": true`. If it is urgent, do this step first: the weekly check stays red until step 3 is done.
+3. **Release it:** staging first, then production (a full release: it carries both the portal image, whose rules the weekly check reads, and the host's copy of `services.json`, which holds `expect_digest`), then Master Craftsman's image for the new description. Staging limits its own index from this point.
+4. **On the production host:** put the same rules in `/opt/minimoi/vault-mc/rules.mc.json` (root, 0600). This is what limits production. The next index run (every 15 minutes) sees the new digest and rebuilds the whole index. The old index keeps answering until the new one is complete, so the limit takes effect only when `vault_mc_index.log` shows `"swapped": true`.
+   - **If it is urgent,** do this step first. It limits production without a release.
+   - **The weekly check** (`fn-mc-vault`, Mondays from 16:00 UTC) compares the published index with the released digest. It passes before either change and after both. If it runs when only one of them is live (the new index swapped in, or step 3 released), it fails with `career_filter_changed` and stays red until its next run.
 5. **Check:** `fn-mc-vault` passes, and a phrase from a conversation that should be out is not found. The weekly check compares the digest and probes one fixed career question, so limits on other subjects need that second test by hand.
 6. **The public descriptions** (`README.md`, `ARCHITECTURE.md`, `OPERATIONS.md`) say what Master Craftsman can search: update them once the change is proven.
 
-**With private names on the host,** the digest covers them too, so the repository cannot compute it. Run this where both files can be read, and use the result as `expect_digest`. Change `test_the_weekly_check_expects_the_default_rules` to expect that value:
-`python -c "from core.memory_index import career_filter as c; print(c.load('rules.mc.json', 'career_filter.private.json').digest[:12])"`
+**With private names on the host** (`career_filter.private.json` is not empty), the digest covers them too, so the repository cannot compute it. Before step 2:
+
+1. Write the complete new rules to a draft on the production host, `/opt/minimoi/vault-mc/rules.mc.next.json` (root, 0600). If the names change too, draft them the same way as `career_filter.private.next.json` and use that name in the command. The index runs do not read the drafts. The live files and `vault_mc_index.log` still give the old digest.
+2. Print the digest of the draft and the names, as root on that host:
+   ```
+   docker run --rm --network none --read-only --cap-drop ALL -v /opt/minimoi/vault-mc:/vault-mc:ro "$(docker inspect minimoi-portal --format '{{.Image}}')" python -c "from core.memory_index import career_filter as c; print(c.load('/vault-mc/rules.mc.next.json', '/vault-mc/career_filter.private.json').digest[:12])"
+   ```
+3. In step 2 above, use that value as `expect_digest`, and change `test_the_weekly_check_expects_the_default_rules` to expect it. The names stay on the host; only the digest goes into the repository.
+4. In step 4 above, move the drafts over the live files instead of writing the rules again.
+
+`career_filter.default.json` must then hold at least one limit of its own. The weekly check reads only that file, not the private names: if it limits nothing, any conversation the names hold back fails the check with `records_held_back`.
 
 What the rules cannot do: they limit the search, not what Master Craftsman already read or was told in a conversation. They also do not limit Chief of Staff, whose search reads the full index. Full separation between people or companies needs separate instances, each with its own Vault.
 
