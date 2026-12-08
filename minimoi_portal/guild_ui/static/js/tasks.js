@@ -166,39 +166,56 @@ export function initTasks(page) {
       const message = response.body?.message || 'This task could not be read.';
       host.replaceChildren(node('p', message)); say(message); return false;
     }
-    const task = response.body.task;
+    const task = response.body.task, cancels = response.body.cancels || null;
+    const isStep = Boolean(task.parent_ref);
     const card = node('article', undefined, 'task-card');
     card.append(node('h3', task.outcome));
     const run = runDate(task.done_when);
-    facts(card, [['Id', task.task_id], ...(run ? [['Date', run]] : []), ['Opened', task.created_at], ['Updated', task.updated_at], ['Status', task.state], ['Lead', task.lead], ['With', task.holder], ['Done when', task.done_when]]);
+    facts(card, [['Id', task.task_id], ...(isStep ? [['Part of', cancels ? `${cancels.title} (${cancels.task_id})` : task.parent_ref]] : []), ...(run ? [['Date', run]] : []), ['Opened', task.created_at], ['Updated', task.updated_at], ['Status', task.state], ['Lead', task.lead], ['With', task.holder], ['Done when', task.done_when]]);
     evidence(card, `${task.task_id}\nRevision ${task.revision}`);
     if (['submitted', 'working', 'waiting'].includes(task.state)) {
       const label = node('label', 'What should change?');
       const input = node('textarea'); input.maxLength = 4000; input.placeholder = 'Write the correction or reason for cancellation.';
       label.append(input); card.append(label);
-      const actions = node('div', undefined, 'task-actions');
-      for (const [action, caption] of [['correct', 'Record correction'], ['cancel', 'Cancel task']]) {
-        actions.append(button(caption, async () => {
-          const text = input.value.trim();
-          if (!text) { say('Write the correction or cancellation reason first.'); input.focus(); return; }
-          let operationKey;
-          try { operationKey = await retryKey(task, action, text); }
-          catch (_) { say('This browser could not preserve a safe retry. No action was sent.'); return; }
-          const result = await send(`/tasks/${action}`, { task_id: task.task_id, text, idempotency_key: operationKey }, card);
-          if (!result) return;
-          if (result.state === 'correction_recorded') {
-            say('Correction recorded. The task itself has not changed. Both partners now see your words with it: ask one to propose the corrected work, confirm that, then cancel this task.');
-          } else if (result.state === 'cancel_recorded') {
-            if (!await showTask(task.task_id)) return;
-            say('Cancellation recorded. Existing external effects may still need reconciliation.');
-            if (result.open_effects?.length) {
-              const where = cards.get(task.task_id)?.detailSlot || record;
-              where.append(node('p', `Unresolved effects: ${JSON.stringify(result.open_effects)}`));
-            }
-          } else say('The service returned an unexpected result. Refresh to reconcile it.');
-        }));
-      }
-      card.append(actions);
+      const actions = node('div', undefined, 'task-actions'), ask = node('div', undefined, 'task-cancel-ask');
+      const act = async (action) => {
+        const text = input.value.trim();
+        if (!text) { say('Write the correction or cancellation reason first.'); input.focus(); return; }
+        let operationKey;
+        try { operationKey = await retryKey(task, action, text); }
+        catch (_) { say('This browser could not preserve a safe retry. No action was sent.'); return; }
+        const result = await send(`/tasks/${action}`, { task_id: task.task_id, text, idempotency_key: operationKey }, card);
+        if (!result) return;
+        if (result.state === 'correction_recorded') {
+          say('Correction recorded. The task itself has not changed. Both partners now see your words with it: ask one to propose the corrected work, confirm that, then cancel this task.');
+        } else if (result.state === 'cancel_recorded') {
+          if (!await showTask(task.task_id)) return;
+          say('Cancellation recorded. Existing external effects may still need reconciliation.');
+          if (result.open_effects?.length) {
+            const where = cards.get(task.task_id)?.detailSlot || record;
+            where.append(node('p', `Unresolved effects: ${JSON.stringify(result.open_effects)}`));
+          }
+        } else say('The service returned an unexpected result. Refresh to reconcile it.');
+      };
+      // The owner's cancel ends the request: the main task and every open step, also when a step's page is open.
+      const askCancel = () => {
+        if (!input.value.trim()) { say('Write the correction or cancellation reason first.'); input.focus(); return; }
+        const steps = cancels?.open_steps || [], earlier = cancels?.earlier_steps || 0;
+        const all = isStep || steps.length > 0 || earlier > 0;
+        const main = cancels ? `“${cancels.title}”` : isStep ? task.parent_ref : `“${task.outcome}”`;
+        const list = node('ul');
+        for (const s of steps) list.append(node('li', s.title));
+        if (earlier) list.append(node('li', `Any of ${earlier} earlier steps still open`));
+        ask.replaceChildren(
+          node('p', isStep ? `This cancels the whole task ${main}, not only this step. One step cannot be canceled on its own here.` : `This cancels the task ${main}.`),
+          ...(steps.length || earlier ? [node('p', 'These open steps stop with it:'), list]
+            : cancels ? [] : [node('p', 'Any open steps stop with it. They could not be read just now.')]),
+          button(all ? 'Yes, cancel all of it' : 'Yes, cancel it', () => act('cancel')),
+          button('Keep it', () => { ask.replaceChildren(); say('Nothing was canceled.'); }));
+        say('Nothing has been canceled yet. Check what stops, then confirm.');
+      };
+      actions.append(button('Record correction', () => act('correct')), button(isStep ? 'Cancel the whole task' : 'Cancel task', askCancel));
+      card.append(actions, ask);
     }
     host.replaceChildren(card);
     if (typeof host.scrollIntoView === 'function') host.scrollIntoView({block: 'nearest'});
