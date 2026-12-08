@@ -12,7 +12,8 @@ listed entry, the sha256 it must have at this commit. On the host, as root:
   * ``install-cron`` adds the daily check to root's crontab once (marker ``# minimoi-host-script-parity``), and installs
     the scheduled-jobs watchdog and daily health check (/etc/cron.d/minimoi-jobs-health, FF-19 #537) when the deploy has
     shipped their tools, so every deploy keeps them in place; and MC's read-only planning copy every 5 minutes
-    (/etc/cron.d/minimoi-planning-mirror, #587) when the deploy has shipped scripts/operations/planning_mirror.sh.
+    (/etc/cron.d/minimoi-planning-mirror, #587) when the deploy has shipped scripts/operations/planning_mirror.sh; and MC's
+    Vault index every 15 minutes (/etc/cron.d/minimoi-vault-mc-index, #848) on a host that has one.
 
 Two parts (28 Nov 2026): the bundle travels base64 inside one SSM command each, and AWS refuses a command over ~97 KB. An
 entry with ``"part": 2`` (the jobs tools) ships in a second bundle (``bundle --part 2``), installed by its own SSM command
@@ -45,6 +46,8 @@ CRON_LINE = ("20 5 * * * /usr/bin/python3 -I -B /opt/minimoi/scripts/host_script
 TELEGRAM_CHAT_ID = "8379221702"
 JOBS_HEALTH_INSTALLER = "/opt/minimoi/jobs-tools/scripts/jobs/install_host_watchdog.sh"
 PLANNING_MIRROR = "/opt/minimoi/scripts/planning_mirror.sh"
+VAULT_MC_INDEX = "/opt/minimoi/scripts/vault_mc_index.sh"
+VAULT_MC_INDEX_EXITS = {0: "installed", 3: "not_set_up", 4: "refused"}
 
 
 def sha256_file(path: Path) -> str:
@@ -204,6 +207,18 @@ def install_planning_mirror(script: str = PLANNING_MIRROR) -> str:
     return "installed" if done.returncode == 0 else "failed"
 
 
+def install_vault_mc_index(script: str = VAULT_MC_INDEX) -> str:
+    """MC's Vault index job (#848), rewritten from the shipped script each deploy. Never fatal: on "refused" or "failed" the
+    schedule that was there keeps running, and the reason goes to the deploy's log."""
+    if not os.path.isfile(script):
+        return "not_shipped"
+    done = subprocess.run(["/bin/bash", script, "install"], capture_output=True, text=True)
+    result = VAULT_MC_INDEX_EXITS.get(done.returncode, "failed")
+    if result in ("refused", "failed"):
+        print(done.stdout.strip()[-300:])
+    return result
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -236,7 +251,7 @@ def main(argv=None) -> int:
             notify(res)
         return 0 if res["ok"] else 1
     print(json.dumps({"cron": install_cron(), "jobs_health": install_jobs_health(),
-                      "planning_mirror": install_planning_mirror()}))
+                      "planning_mirror": install_planning_mirror(), "vault_mc_index": install_vault_mc_index()}))
     return 0
 
 
