@@ -29,6 +29,19 @@ class DelegatedWork(PostgresFixture, unittest.TestCase):
                 CASE WHEN %s::int IS NOT NULL THEN now() + make_interval(secs => %s) END, %s::jsonb)""",
                     (str(uuid.uuid4()), job, f"Title of {job}", state, hours, hours, ended, hours, lease, lease or 0, detail))
 
+    def test_the_check_in_sees_a_quiet_runner_behind_the_background_services_and_not_a_busy_one(self):
+        with self.guard.cursor() as cur:
+            cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")
+            self.add(cur, "job-live", "running", 5, lease=60)                       # held by mac-1
+            cur.execute("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
+                VALUES ('mac-1', 'idle', '{"scopes": ["build"]}', now() - interval '40 minutes'),
+                       ('mac-2', 'idle', '{"scopes": ["build"]}', now() - interval '50 minutes')""")
+            cur.executemany("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
+                VALUES (%s, 'serving', '[]', now())""", [(f"authority/{n}",) for n in range(6)])
+        self.guard.commit()
+        runners = Store(self.connect).delegations()["runners"]
+        self.assertEqual([r["runner_id"] for r in runners if r["should_report"]], ["mac-2"])
+
     def test_the_rows_both_partners_answer_from(self):
         with self.guard.cursor() as cur:
             cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")

@@ -654,8 +654,12 @@ class Store:
                    OR finished_at > clock_timestamp() - make_interval(hours => %s)
                 ORDER BY created_at DESC LIMIT 30""", (hours,))
             jobs = cur.fetchall()
-            cur.execute("""SELECT runner_id, state, seen_at, clock_timestamp() AS now
-                FROM guild.mc_delegation_runners ORDER BY seen_at DESC LIMIT 5""")
+            # should_report: it runs jobs (the sweeper, the authority and readers report no capabilities) and holds none now
+            # (a busy runner renews its job, not this row). Those rows first, so a quiet one is never cut off.
+            cur.execute("""SELECT r.runner_id, r.state, r.seen_at, clock_timestamp() AS now,
+                    r.capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) AND NOT EXISTS (SELECT 1 FROM guild.mc_delegations d
+                        WHERE d.runner_id=r.runner_id AND d.state IN ('claimed', 'running')) AS should_report
+                FROM guild.mc_delegation_runners r ORDER BY should_report DESC, r.seen_at DESC LIMIT 5""")
             return {"jobs": jobs, "runners": cur.fetchall()}
         return self._run(q)
 
