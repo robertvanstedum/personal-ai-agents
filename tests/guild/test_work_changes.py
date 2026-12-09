@@ -131,3 +131,11 @@ def test_a_missing_client_is_tried_again_later(monkeypatch):
     live = object()
     monkeypatch.setattr(wiring, "tasks_adapter", lambda env: type("A", (), {"client": live})())
     assert W.client_from({}) is live and W.client_from({}) is live
+
+
+def test_a_confirmed_turn_never_overwrites_a_broken_file(tmp_path):
+    root = str(tmp_path)
+    W.line(root, Client(_found()))
+    open(os.path.join(root, "told", W.SEEN_FILE), "w").write("{trunc")
+    W.save(root, {"t:TK-1": "working"}, {"t:TK-1": "working"})
+    assert open(os.path.join(root, "told", W.SEEN_FILE)).read() == "{trunc"

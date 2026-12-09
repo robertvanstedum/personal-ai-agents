@@ -111,7 +111,7 @@ def save(root: str, named: dict, snapshot: dict | None = None) -> None:
         try:
             have = _read(root) or {}
         except _Unreadable:
-            have = {}
+            return                         # never replace a file that cannot be read: the next turn tells nothing new instead
         merged = {**have, **named}
         if len(merged) > SEEN_MAX:
             current = set(snapshot or named)
