@@ -770,3 +770,50 @@ def test_ff05_claude_checking_in_or_proven_is_invited_as_today(pair, tmp_path):
     assert _teammate(pair, 'claude-code')['available_here'] is True       # unproven but its connector checks in: Prove works
     status = pair.call('GET', f'/rooms/{pair.room}/turns')[1]
     assert next(p for p in status['participants'] if p['id'] == 'claude-code')['available_here'] is True
+
+
+def _who(pair):
+    """(with tools, discussion only) of the turns now queued."""
+    queued = [r for r in rows(pair) if r['state'] == 'queued']
+    with pair.store.connect() as db:
+        light = {r['addressee'] for r in queued if db.execute('SELECT 1 FROM discussion_turns WHERE turn_id=?', (r['id'],)).fetchone()}
+    return {r['addressee'] for r in queued} - light, light
+
+
+@pytest.mark.parametrize('body', [
+    'MC, thanks. Only you, in one short sentence: which one tool would you bring? [E2E]', 'MC, thanks. Please check the logs.',
+    'Thanks, MC. Which tool would you bring?', 'Thank you MC. Open a defect for it.', 'Thanks for the review, MC. What is next?',
+    'MC, thanks, can you plan the agenda for tomorrow?', 'Okay MC thanks! And now summarize the meeting.', 'Great, MC. Draft the plan for next week.',
+    '@mc thanks. How does the schedule look?', 'MC, thanks for the plan. Can you explain the schedule?'])
+@pytest.mark.parametrize('target', [None, ['mc', 'cos'], 'mc'])
+def test_a_question_after_thanks_goes_to_the_one_he_thanked(pair, body, target):
+    """Staging, 8 December: CoS answered "MC, thanks. Only you, ...: which one tool would you bring?"."""
+    payload = {'body': body, **({'recipients': target} if isinstance(target, list) else {'target': target} if target else {})}
+    assert pair.call('POST', f'/rooms/{pair.room}/events', payload)[0] == 201
+    assert _who(pair) == ({'mc'}, set())
+
+
+@pytest.mark.parametrize('body,expected', [
+    ('Thanks, MC.', 'mc'), ('MC thanks', 'mc'), ('MC, thanks for the plan for today.', 'mc'), ('Thanks, CoS. The build is fixed.', 'cos'),
+    ('Thanks, MC. Wait until I ask.', 'mc')])
+def test_plain_thanks_get_at_most_a_light_reply_from_the_one_he_thanked(pair, body, expected):
+    pair.say(body)
+    assert _who(pair) == (set(), {expected})
+
+
+@pytest.mark.parametrize('body,tools,light', [
+    ('Thanks, MC. CoS, what is on the agenda?', {'cos'}, set()), ('CoS, thanks. What is the CI status, MC?', {'mc'}, set()),
+    ('Thanks, MC. What do you both think?', set(), {'mc', 'cos'}), ('Thanks, MC. Everyone, what is next?', set(), {'mc', 'cos'}),
+    ("Thanks, cos it's late. What is the CI status of the build?", set(), {'mc'}), ('Thanks. What is the plan for today?', set(), {'cos'}),
+    ('Thanks, MC. Did CoS plan the agenda?', set(), {'cos'}), ('Great MC tools. What is the plan for today?', set(), {'cos'})])
+def test_thanks_never_take_a_message_away_from_whom_it_is_for(pair, body, tools, light):
+    pair.say(body)
+    assert _who(pair) == (tools, light)
+
+
+def test_a_question_after_thanks_resumes_a_waiting_teammate_and_plain_thanks_do_not(pair):
+    pair.say('MC, wait.')
+    pair.say('MC, thanks. No hurry.')
+    assert _who(pair) == (set(), set())
+    pair.say('MC, thanks. What did you find?')
+    assert _who(pair) == ({'mc'}, set())
