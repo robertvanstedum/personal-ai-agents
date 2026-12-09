@@ -315,11 +315,12 @@ def _run_build_discipline_check() -> dict:
         return {"flagged": [], "error": str(e)}
 
     if flagged:
+        import html as _html
         msg = (
             f"⏰ <b>Build discipline:</b> {len(flagged)} item(s) stale "
             f"({threshold_days}+ days) → flagged blocked\n"
-            + "\n".join(f"  • {t}" for t in flagged)
-            + "\nReview at /guild/build/queue"
+            + "\n".join(f"  • {_html.escape(t)}" for t in flagged)
+            + f'\nReview at <a href="{_guild_url("/guild/build/queue")}">{_guild_url("/guild/build/queue")}</a>'
         )
         from utils.role import is_production
         if not is_production():
@@ -342,12 +343,27 @@ def _run_build_discipline_check() -> dict:
     return {"flagged": flagged, "threshold_days": threshold_days}
 
 
+_guest_nudge_last_ids: frozenset = frozenset()
+_guest_nudge_last_time: float = 0.0
+
+_GUEST_NUDGE_COOLDOWN = 24 * 3600  # seconds — re-nudge same set after 24 h
+
+
+def _guild_url(path: str = "/guild/operate") -> str:
+    """Full URL so Telegram renders a link, not a bot-command."""
+    base = os.environ.get("BASE_URL") or "https://minimoi.ai"
+    return base.rstrip("/") + path
+
+
 def _run_guest_nudge_check() -> dict:
     """
     Loop G — hourly guest access request staleness nudge.
-    First nudge after 2h pending; repeat every 6h thereafter.
-    Sends one combined Telegram message for all stale requests.
+    First nudge after 2h pending; at most once per 24 h for the same set
+    of pending requests.  A new request resets the cooldown.
     """
+    global _guest_nudge_last_ids, _guest_nudge_last_time
+    import html as _html
+
     try:
         with _db() as conn:
             with conn.cursor() as cur:
@@ -355,11 +371,7 @@ def _run_guest_nudge_check() -> dict:
                     SELECT id, name
                     FROM guild.guest_requests
                     WHERE status = 'requested'
-                      AND (
-                        (last_nudged_at IS NULL     AND requested_at < NOW() - INTERVAL '2 hours')
-                        OR
-                        (last_nudged_at IS NOT NULL AND last_nudged_at < NOW() - INTERVAL '6 hours')
-                      )
+                      AND requested_at < NOW() - INTERVAL '2 hours'
                 """)
                 stale = cur.fetchall()
 
@@ -368,45 +380,64 @@ def _run_guest_nudge_check() -> dict:
 
                 ids = [r["id"] for r in stale]
                 names = [r["name"] for r in stale]
+                current_ids = frozenset(ids)
 
-                cur.execute(
-                    "UPDATE guild.guest_requests SET last_nudged_at=NOW() WHERE id = ANY(%s)",
-                    [ids]
-                )
+                now = time.monotonic()
+                if (current_ids == _guest_nudge_last_ids
+                        and now - _guest_nudge_last_time < _GUEST_NUDGE_COOLDOWN):
+                    log.info("guest_nudge_check: skipped — same set, cooldown active")
+                    return {"nudged": 0, "cooldown": True}
     except Exception as e:
         log.error("guest_nudge_check error: %s", e)
         return {"nudged": 0, "error": str(e)}
 
     count = len(names)
     if count == 1:
-        body = f"  • {names[0]}"
+        body = f"  • {_html.escape(names[0])}"
     else:
-        body = "\n".join(f"  • {n}" for n in names)
+        body = "\n".join(f"  • {_html.escape(n)}" for n in names)
 
+    link = _guild_url("/guild/operate")
     msg = (
         f"🔔 <b>Guest access — {count} pending request{'s' if count > 1 else ''}</b>\n"
         f"{body}\n"
-        f"Review at /guild"
+        f'Review at <a href="{link}">{link}</a>'
     )
     from utils.role import is_production
     if not is_production():
         log.info("guest_nudge_check: standby — Telegram suppressed")
-    else:
-        try:
-            from utils.telegram import get_cos_token, get_chat_id as _get_chat_id
-            token   = get_cos_token()
-            chat_id = _get_chat_id() or os.environ.get("TELEGRAM_CHAT_ID", "8379221702")
-            if token:
-                requests.post(
-                    f"https://api.telegram.org/bot{token}/sendMessage",
-                    json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"},
-                    timeout=5,
-                )
-        except Exception:
-            pass
+        return {"nudged": 0}
 
-    log.info("guest_nudge_check: %d request(s) nudged", count)
-    return {"nudged": count}
+    sent = False
+    try:
+        from utils.telegram import get_cos_token, get_chat_id as _get_chat_id
+        token   = get_cos_token()
+        chat_id = _get_chat_id() or os.environ.get("TELEGRAM_CHAT_ID", "8379221702")
+        if token:
+            resp = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"},
+                timeout=5,
+            )
+            sent = resp.ok
+    except Exception:
+        pass
+
+    if sent:
+        _guest_nudge_last_ids = current_ids
+        _guest_nudge_last_time = now
+        try:
+            with _db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE guild.guest_requests SET last_nudged_at=NOW() WHERE id = ANY(%s)",
+                        [ids]
+                    )
+        except Exception as e:
+            log.error("guest_nudge_check: send succeeded but cooldown update failed: %s", e)
+
+    log.info("guest_nudge_check: %d request(s) nudged, sent=%s", count, sent)
+    return {"nudged": count if sent else 0}
 
 
 # ── EC2 Health Monitor (loop_h) ───────────────────────────────────────────────
