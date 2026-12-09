@@ -7,7 +7,7 @@ cancellation and one real round trip must be verified before the runner is enabl
 research  read-only: Read/Grep/Glob only, answered as text; no edits, shell or network.
 build     workspace-write: edits only inside the fresh checkout; no network for Codex's sandbox.
           Claude Code (#693, Robert's decision 3 of 27 Nov 2026) may also run a fixed list of commands and nothing
-          else: the test runner and local git reads and ``git add`` (BUILD_ALLOWED). git push, the GitHub CLI, curl,
+          else: the test runner and ``git add`` (BUILD_ALLOWED); local git reads are the CLI's own read-only commands. git push, the GitHub CLI, curl,
           wget and the web tools are denied by name (BUILD_DISALLOWED); every other shell command needs an approval
           that print mode cannot give, so it is refused. It does not commit: the runner does, after it exits.
           When the runner has a test interpreter (``--test-python``, the one its own test run uses), the builder is
@@ -41,8 +41,13 @@ BUILD_PREAMBLE = (
     "summary: what you changed, and which tests you ran with their real results. If you ran none, or any failed, "
     "say so plainly.\n\n"
 )
-BUILD_ALLOWED = ("Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(git status:*)",
-                 "Bash(git diff:*)", "Bash(git log:*)", "Bash(git add:*)", "Bash(node --check:*)")
+# git status, diff, log and show need no rule: Claude Code allows them as read-only commands with its own list of safe
+# options (checked in the installed 2.1.76, 9 Dec). A rule for them skips that list, so `git diff --output=<file>` could
+# write a file; the rules went in the builder-tests change. git add writes, so it keeps its rule.
+BUILD_ALLOWED = ("Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(git add:*)",
+                 "Bash(node --check:*)")
+# With the runner's test interpreter the bare pytest rules go: they would pass any option (--basetemp deletes a folder).
+BUILD_ALLOWED_CHECKED = ("Bash(git add:*)", "Bash(node --check:*)")
 BUILD_DISALLOWED = ("Bash(git push:*)", "Bash(gh:*)", "WebFetch", "WebSearch", "Bash(curl:*)", "Bash(wget:*)")
 # With the runner's test interpreter: one exact test command whose arguments builder_pytest.py checks; installing refused.
 _TEST_PYTHON = re.compile(r"^/[A-Za-z0-9_./+-]+$")     # an absolute path a permission rule can hold as it is
@@ -96,7 +101,7 @@ def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None 
                     "--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob"]
         # claude 2.1.x: --allowedTools and --disallowedTools each take a list of rules (checked with --help, 27 Nov).
         test = test_command(test_python)
-        allowed = BUILD_ALLOWED if test is None else (f"Bash({test}:*)", *BUILD_ALLOWED)
+        allowed = BUILD_ALLOWED if test is None else (f"Bash({test}:*)", *BUILD_ALLOWED_CHECKED)
         denied = BUILD_DISALLOWED if test is None else (*BUILD_DISALLOWED, *BUILD_INSTALL_DENIED,
                                                         f"Bash({test_python} -m pip:*)")
         return [binary or "claude", "-p", PREAMBLE + build_preamble(test) + brief, "--output-format", "json",

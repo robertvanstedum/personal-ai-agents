@@ -39,7 +39,7 @@ def run(home, *args):
 
 
 def constants():
-    return dict(line.split("=", 1) for line in SCRIPT.read_text().splitlines() if line.startswith(("FROM_", "TO_")))
+    return dict(line.split("=", 1) for line in SCRIPT.read_text().splitlines() if line.startswith(("FROM_", "TO_", "FIRST_")))
 
 
 def test_the_scripts_hashes_are_the_files_it_installs_and_finds(home):
@@ -119,3 +119,22 @@ def test_restore_without_a_backup_changes_nothing(home):
     out = run(h, "--restore")
     assert out.returncode == 1 and "no sound backup" in out.stdout
     assert sha(pkg / "builder_pytest.py") == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
+
+
+def test_the_first_version_is_upgraded_and_put_back_as_it_was(home):
+    h, pkg = home
+    c = constants()
+    first = subprocess.run(["git", "show", "84adfe9b:core/mc_delegation_runner/commands.py"], cwd=REPO, check=True,
+                           capture_output=True).stdout
+    assert run(h).returncode == 0                            # the first install, then the first version's commands.py
+    (pkg / "commands.py").write_bytes(first)
+    assert sha(pkg / "commands.py") == c["FIRST_COMMANDS"]
+    for b in (h / "minimoi-runtime/runner-dev").glob("backup-builder-tests-*"):
+        shutil.rmtree(b)
+    before = (sha(pkg / "runner.py"), sha(pkg / "commands.py"), sha(pkg / "builder_pytest.py"))
+    out = run(h)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert sha(pkg / "commands.py") == c["TO_COMMANDS"] == sha(REPO / "core/mc_delegation_runner/commands.py")
+    assert sha(pkg / "runner.py") == before[0] and sha(pkg / "builder_pytest.py") == before[2]
+    assert run(h, "--restore").returncode == 0
+    assert (sha(pkg / "runner.py"), sha(pkg / "commands.py"), sha(pkg / "builder_pytest.py")) == before

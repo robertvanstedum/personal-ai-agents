@@ -599,8 +599,9 @@ def test_claude_code_may_run_a_fixed_list_in_a_build_and_still_cannot_push(tmp_p
     assert c[:2] == ["claude", "-p"] and c[c.index("--permission-mode") + 1] == "acceptEdits"
     allowed = c[c.index("--allowedTools") + 1:c.index("--disallowedTools")]
     denied = c[c.index("--disallowedTools") + 1:]
-    assert allowed == ["Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(git status:*)",
-                       "Bash(git diff:*)", "Bash(git log:*)", "Bash(git add:*)", "Bash(node --check:*)"]
+    assert allowed == ["Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(git add:*)",
+                       "Bash(node --check:*)"]
+    assert not any(a.startswith(("Bash(git status", "Bash(git diff", "Bash(git log", "Bash(git show")) for a in allowed)
     assert denied == ["Bash(git push:*)", "Bash(gh:*)", "WebFetch", "WebSearch", "Bash(curl:*)", "Bash(wget:*)"]
     assert not any(a in ("Bash", "Bash(*)", "Bash(git:*)", "Bash(git commit:*)") for a in allowed)
     assert "bypassPermissions" not in c and "--dangerously-skip-permissions" not in c
@@ -623,7 +624,8 @@ def test_with_the_runners_test_interpreter_the_builder_runs_its_exact_pytest_and
     denied = c[c.index("--disallowedTools") + 1:]
     cmd = f"{py} -I -B {commands.BUILDER_PYTEST}"
     assert allowed[0] == f"Bash({cmd}:*)" and "Bash(git show:*)" not in allowed
-    assert set(commands.BUILD_ALLOWED) < set(allowed) and set(commands.BUILD_DISALLOWED) < set(denied)
+    assert allowed == [f"Bash({cmd}:*)", "Bash(git add:*)", "Bash(node --check:*)"]
+    assert set(commands.BUILD_DISALLOWED) < set(denied)
     assert {"Bash(pip:*)", "Bash(pip3:*)", "Bash(uv:*)", "Bash(python3 -m pip:*)", f"Bash({py} -m pip:*)"} <= set(denied)
     assert not any(a in ("Bash", "Bash(*)", "Bash(git:*)", "Bash(git fetch:*)", "Bash(git commit:*)") for a in allowed)
     assert not any(a.startswith(f"Bash({py} -B -m pytest") or a.startswith(f"Bash({py} -m") for a in allowed)

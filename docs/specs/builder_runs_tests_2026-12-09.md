@@ -1,6 +1,7 @@
 # The delegated builder runs the tests (INIT-0024, Mac runner), 9 Dec 2026
 
-Status: v0.2, built on `claude/builder-runs-tests`, cross reviewed (below). Not yet on any Mac runner.
+Status: v0.3. v0.2 is on both Mac runners (staging 9 Dec 14:53, production 16:34 CST, ticket 874) and proven in a
+staging build; v0.3 (git read rules) is on the staging runner first. Draft PR 875.
 
 ## The problem, from the job's own record
 
@@ -116,7 +117,11 @@ Under $2, approved first.
   3. `Bash(git show:*)` dropped: the CLI already allows `git show` with a safe-option check; the rule skipped it.
   4. The idle check also sees a claimed job with no workspace yet (a recent unfinished stage).
   5. Restore with no backup ends with the intended message; the fixture's origin is recorded (`fixtures/README.md`).
-- **Not changed:** the existing `git status`, `git diff` and `git log` rules (from 27 Nov) also skip the CLI's safe-option
-  check, so `git diff --output=<file>` can write a file. Left as they are here and listed as a follow-up. The reviewer
-  could not prove from the CLI's code that a rule holding an absolute path matches as the other rules do: the staging
-  proof run settles that.
+- **Then (v0.3, the owner's follow-up, 9 Dec):** the `git status`, `git diff` and `git log` rules (from 27 Nov) are
+  dropped too. The installed CLI (2.1.76) has its own safe-option lists for all four git reads, and none holds
+  `--output`; an explicit rule skipped them, so `git diff --output=<file>` could write a file. With the runner's test
+  interpreter, the bare `python -m pytest`, `python3 -m pytest` and `pytest` rules go as well: they would pass any option
+  if that Python ever had pytest. `git add` keeps its rule (it writes). The installer upgrades the first version
+  (commands.py only).
+- **Settled by the proof:** the reviewer could not prove that a rule holding an absolute path matches as the others do.
+  The PR 872 fix build (job j-b18bf25df40541ae, draft PR 873) ran it twice: 1 failed then 22 passed.
