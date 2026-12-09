@@ -633,10 +633,15 @@ class AskService:
             else:
                 planned.append((who, action, None))
         seen = set()
+        from .agent_availability import refusal as _unavailable
         for who, action, routed_from in planned:
             if who in seen:
                 continue
             seen.add(who)
+            gone = _unavailable(who, self.root, NAMES)          # chain break 16: an agent at its limit is never sent work
+            if gone:
+                made.append({"request_id": None, "to": who, "ok": False, "unavailable": True, "error": gone})
+                continue
             held = held_for_hands(action, who, managed)
             if held:
                 made.append({"request_id": None, "to": who, "ok": False, "held": True, "error": held})
@@ -689,6 +694,10 @@ class AskService:
         """One typed request (MC front door spec §4.2, A6). A review is read-only and can run beside other work; anything else
         waits while that builder has one open. The check and the write happen under one lock, so two can't both pass."""
         expected = dict(frm="mc", to=to, action=action, conversation_id=conversation_id, origin="owner_message_via_mc", envelope=envelope)
+        from .agent_availability import refusal as _unavailable
+        gone = _unavailable(to, self.root, NAMES)
+        if gone and ar.load(self.root, request_id) is None:          # chain break 16; a retry of an accepted request still answers
+            return {"request_id": None, "to": to, "ok": False, "unavailable": True, "error": gone}
         os.makedirs(self.root, exist_ok=True)
         fd = os.open(os.path.join(self.root, ".pacing.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
@@ -873,6 +882,13 @@ class AskService:
         reminder = ((REMINDER + extra_reminder, [REMINDER_ID]) if REMINDER_ID not in told and teach
                     else (extra_reminder, []))     # once per conversation, so chats that began before the new instructions learn ASK
         limits = self._limits_part(told)
+        try:
+            from .agent_availability import status_line
+            avail, avail_id = status_line(self.root, NAMES)
+        except Exception:
+            avail, avail_id = "", ""
+        if avail and avail_id not in told:                  # told once per conversation, and again when the record changes
+            limits = self._join(limits, (avail, [avail_id]))
         if not docs:
             return self._join(reminder, limits)
         code = secrets.token_hex(6)

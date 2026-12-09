@@ -1029,3 +1029,16 @@ def test_the_owner_opens_a_whole_report_from_its_link_and_mc_gets_it_whole(asks)
     [doc] = [d for d in _requests(asks) if d["request"]["request_id"] == rid]
     notes = dict((k, t) for k, t, _ in svc._notes_for(doc))
     assert "[Open the whole report](" in notes[f"reqres-{rid}"] and "the link above opens it in full" in notes[f"reqres-{rid}"]
+
+
+def test_an_agent_recorded_as_unavailable_is_never_sent_the_request_and_the_others_are(tmp_path):
+    import json as _json
+    (tmp_path / "availability.json").write_text(_json.dumps({"agents": {"codex": {"until": "2099-01-01T00:00:00Z", "why": "usage limit"}}}))
+    svc = AskService(str(tmp_path))
+    made = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review the plan."}, "n-1", ["codex", "grok"])
+    assert [(m["to"], m["ok"]) for m in made] == [("codex", False), ("grok", True)]
+    assert made[0]["request_id"] is None and "Codex cannot take work until" in made[0]["error"] and "Grok" in made[0]["error"]
+    from core import agent_requests as ar
+    assert [d["request"]["to"] for d in ar.for_conversation(str(tmp_path), "c-0123456789abcdef")] == ["grok"]
+    text, _ = svc.status_block("c-0123456789abcdef")
+    assert "Agents that cannot take work now" in text and "Codex until 01 Jan 00:00 UTC" in text

@@ -144,6 +144,8 @@ EXPECTED = {
     # MC front door, slice 1 (11 Oct): asking Claude Code / Codex through MC; owner-only, off unless MINIMOI_GUILD_AGENT_REQUESTS is on.
     "/guild-next/api/v1/conversations/<cid>/agent-requests",
     "/guild-next/api/v1/conversations/<cid>/agent-requests/sync",
+    # Chain fixes (9 Dec): the owner's page with one agent report in full; owner-only, read-only.
+    "/guild-next/api/v1/conversations/<cid>/agent-requests/<rid>/report",
     # Saved for approval (spec 770, slice 1): actions waiting for the owner's typed approval; owner-only, tested below.
     "/guild-next/api/v1/conversations/<cid>/pending",
     "/guild-next/api/v1/conversations/<cid>/pending/reply",
