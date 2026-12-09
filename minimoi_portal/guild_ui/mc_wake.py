@@ -258,7 +258,8 @@ def describe(item: Item, *, floor=None, link_base: str | None = None) -> tuple[s
         note += f" [Open the whole report]({link})"
     lines = [HEAD,
              f"What ended: {who} returned its report on {rid}, which you sent ({stamp}). The whole report is in this "
-             "conversation's agent status in this turn" + (f", and at the owner's link: {link}" if link else "") + ".",
+             "conversation's agent status in this turn" + (f", and for the owner at this link, which you write exactly as "
+             f"this Markdown link, never as a bare path: [Full report]({link})" if link else "") + ".",
              ASK, DATA_HEAD,
              "«Report's first words: " + fenced(event.get("text"), 600) + "»"]
     return note, "\n".join(lines)

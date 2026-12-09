@@ -493,3 +493,12 @@ def test_a_first_start_record_that_cannot_be_written_starts_no_turn(wake, monkey
     monkeypatch.setattr(waker.woken, "_update", lambda fn: (_ for _ in ()).throw(OSError("disk")))
     assert waker.run_once() == "unreadable"
     assert wake.runtime.sent == []
+
+
+def test_the_wake_hands_mc_the_report_link_as_markdown():
+    item = mc_wake.Item(key="req:r-0123456789abcdef01234567:e1", kind="request", at=NOW - 30,
+                        conversation_id="c-0123456789ab", principal=None,
+                        facts={"request": {"request_id": "r-0123456789abcdef01234567", "to": "claude-code"},
+                               "event": {"event_id": "e1", "text": "Looks fine."}})
+    _, context = mc_wake.describe(item, link_base="/guild-next")
+    assert "[Full report](/guild-next/api/v1/conversations/c-0123456789ab/agent-requests/r-0123456789abcdef01234567/report)" in context
