@@ -1,6 +1,6 @@
 # The delegated builder runs the tests (INIT-0024, Mac runner), 9 Dec 2026
 
-Status: v0.1, built on `claude/builder-runs-tests`, cross review below. Not yet on any Mac runner.
+Status: v0.2, built on `claude/builder-runs-tests`, cross reviewed (below). Not yet on any Mac runner.
 
 ## The problem, from the job's own record
 
@@ -21,56 +21,80 @@ Python that has the project's test packages. The runner already has one: `--test
 ## The change
 
 ```
- runner (run_once)                       commands.argv(..., test_python)               the builder (claude -p)
- ┌──────────────────────────┐            ┌───────────────────────────────┐            ┌─────────────────────────────┐
- │ cfg.test_command[0]      │──────────▶ │ allowed: Bash(<py> -B -m      │──────────▶ │ runs <py> -B -m pytest      │
- │ (the --test-python one)  │            │   pytest:*), git show         │            │ from the checkout's top     │
- └──────────────────────────┘            │ denied: pip, pip3, uv,        │            │ no fetch: commits are local │
-                                         │   python[3] -m pip, <py> -m pip│            └─────────────────────────────┘
-                                         │ preamble names the command    │
-                                         └───────────────────────────────┘
+ runner (run_once)              commands.argv(..., test_python)            the builder (claude -p)
+ ┌─────────────────────────┐    ┌──────────────────────────────────┐       ┌──────────────────────────────────┐
+ │ cfg.test_command[0]     │──▶ │ allowed: Bash(<py> -I -B          │──────▶│ <py> -I -B builder_pytest.py      │
+ │ (the --test-python one) │    │   <bundle>/builder_pytest.py:*)   │       │   tests/cos/test_x.py -q          │
+ └─────────────────────────┘    │ denied: pip, pip3, uv, … -m pip   │       └───────────────┬──────────────────┘
+                                │ preamble names the command        │                       ▼
+                                └──────────────────────────────────┘       ┌──────────────────────────────────┐
+                                                                           │ builder_pytest.py: paths, -k, -q, │
+                                                                           │ -v, -x, --tb only; else refused   │
+                                                                           │ exec <py> -B -m pytest -p          │
+                                                                           │   no:cacheprovider -o addopts=     │
+                                                                           └──────────────────────────────────┘
 ```
 
 - **Runner.** Passes its own test interpreter to the command builder. With no `--test-python`, nothing changes.
-- **Command builder.** For a Claude Code build only, adds one allowed rule, the exact absolute command
-  `Bash(<py> -B -m pytest:*)`, and `Bash(git show:*)`. It denies installing by name. The preamble tells the builder that
-  exact command, that nothing can be installed, and that the checkout has no remote, so commits a brief names are read
-  with `git show`. A path that a rule cannot hold exactly (relative, spaces, `..`, shell characters) leaves the build as
+- **Command builder.** For a Claude Code build only, adds one allowed rule: the exact absolute command
+  `<py> -I -B <bundle>/builder_pytest.py`. It denies installing by name. The preamble names that command and the
+  arguments it takes, says nothing can be installed, and says the checkout has no remote, so commits a brief names are
+  read with `git show`. A path a rule cannot hold exactly (relative, spaces, `..`, shell characters) leaves the build as
   it was. Codex and research are unchanged.
+- **builder_pytest.py.** A permission rule matches only a command's start, so this checks the rest. It lets through
+  relative test paths inside the checkout (`path::test` too), `-k <expression>`, and display flags (`-q`, `-v`, `-x`,
+  `--tb=…`, `-rA`, `--co`). It refuses everything else before pytest starts, including `--basetemp`, `-p`, `-o`, `-c`,
+  `--rootdir`, absolute and `..` paths. It runs pytest with `-o addopts=`, so an ini file cannot add options back.
+  Standard library only, started with `-I`, so it never imports from the checkout.
 - **Not changed:** PATH, the launch policy (`launch_policy.json` and its digest), the environment's deny list, network,
-  the checkout, the runner's own test run and its result, publishing. Safety rule kept: nothing installs, nothing pushes.
+  the checkout, the runner's own test run and its result, publishing.
 
 ## Choices and why
 
 - **The absolute command, not PATH.** Putting the venv first on PATH would need PATH as a launch extra, a change to the
-  launch policy and its recorded digest. The absolute command needs neither, and it is the same interpreter and the
-  same flags as the runner's own test run.
+  launch policy and its recorded digest. The absolute command needs neither.
+- **A checked command, not a bare prefix rule.** With `Bash(<py> -m pytest:*)` any pytest option would pass, and some
+  are destructive: pytest 9 deletes a given `--basetemp` folder (the cross review showed `--basetemp=<the owner's
+  checkout>`).
 - **pip stays refused.** The interpreter is the owner's project venv, shared with the runner's own test run. It already
-  has what the tests need (the runner's run passed 2,191 tests on PR 872). Installing into it from a job would change
-  the owner's environment for everyone.
-- **`-B`.** No bytecode is written next to the source or into the venv by the builder's runs.
-- **No `git fetch`.** There is no remote to fetch from, by design. Adding one would widen what the job can reach.
-  The runner's mirror already holds every commit the brief can name, and the clone carries their objects.
-- **Not more than before.** Running pytest runs the project's code, and the builder writes tests. That was already true
-  of the allowed `python3 -m pytest` and was accepted on 27 Nov. Today's change gives that command a Python that works.
-  Database tests skip: the environment's deny list never passes a DSN.
+  has what the tests need: the runner's run passed 2,191 tests on PR 872.
+- **No `git fetch`.** There is no remote to fetch from, by design. The commits a brief can name are in the runner's
+  mirror, and the clone carries their objects. `git show` needs no rule: Claude Code allows it as a read-only command
+  with its own list of safe options. An explicit rule would skip that check (`git show --output=<file>` writes a file).
+- **`-B`.** No bytecode is written next to the source or into the venv.
+
+## What this does not stop (stated plainly)
+
+The tests, and any `conftest.py`, run the project's code with the runner's rights, and the builder writes tests. Code
+in a test can do what that user can: start pip through a subprocess (changing the shared venv), reach the network,
+write or delete files outside the checkout. That was already allowed in principle on 27 Nov (`python3 -m pytest` on the
+allowed list), but it did nothing in practice, because that Python had no pytest. This change makes it work. The limits
+that remain are the builder's own instructions, the independent review of every result, the runner's own test run,
+and that nothing it makes is merged without the owner. A real limit needs an OS sandbox around the tests (Claude
+Code's sandbox, or a container), which is proposed as a follow-up, not built here.
 
 ## Installing it
 
-- `scripts/mc_host/install_builder_tests.sh dev|prod [--check] [--restore]`. It replaces `commands.py` with this
-  commit's and patches `runner.py` with `scripts/mc_host/patches/builder_runs_tests_runner.patch`. The installed
-  `runner.py` is not main's (it still opens draft pull requests), so it is patched, not replaced.
-- Both files must have the expected hashes before, and the results must have the tested hashes after. Anything else
-  stops with nothing changed. The old files are kept, and `--restore` puts them back. It restarts the runner only
-  while it holds no job.
+- `scripts/mc_host/install_builder_tests.sh dev|prod [--check] [--restore] [--no-restart]`. It adds
+  `builder_pytest.py`, replaces `commands.py` with this commit's, and patches `runner.py` with
+  `scripts/mc_host/patches/builder_runs_tests_runner.patch`. The installed `runner.py` is not main's (it still opens
+  draft pull requests), so it is patched, not replaced.
+- The installed files must have the expected hashes before, and the results the tested hashes after; anything else
+  stops with nothing changed. The new files go in first (the new `commands.py` works with the old `runner.py`), then
+  `runner.py`. If a step fails, the old files are put back. They are kept, and `--restore` puts them back.
+- It runs only while the runner holds no job: its work folder is empty, and no unfinished stage was written in the
+  last 15 minutes (a claimed job writes its stage before its workspace exists).
 - The staging runner (`dev`) first, then a proof run. The production runner only on the owner's yes, with a ticket.
 
 ## Tests
 
 - `tests/mc_delegation_runner/test_build_publish.py`: the exact command and rules, refusal of unusable paths, Codex and
   research unchanged, the runner passes its interpreter.
-- `tests/mc_delegation_runner/test_install_builder_tests.py`: install, the way back and refusals against a fake runner
-  folder holding a copy of the installed `runner.py` (`fixtures/installed_runner_be0d9b34.py`).
+- `tests/mc_delegation_runner/test_builder_pytest.py`: allowed arguments pass as given, 16 kinds of others are refused,
+  and a real run ignores an ini file's `addopts`.
+- `tests/mc_delegation_runner/test_install_builder_tests.py`: install, the way back, a failure halfway, a busy runner,
+  a missing backup and refusals, against a fake runner folder holding a copy of the installed `runner.py`
+  (`fixtures/installed_runner_64dc69e7.py`); the script's hashes are the files'.
 
 ## Proof on staging
 
@@ -80,4 +104,19 @@ Under $2, approved first.
 
 ## Cross review
 
-(added below once done)
+- **Reviewer:** a fresh Claude Code reviewer agent, read-only, given the code and not the author's conclusions (Codex
+  has no quota until 11 Dec 08:17 UTC). Reviewed v0.1 (commit 53c5a3d2).
+- **Verdict:** approve with changes.
+- **What changed because of it:**
+  1. Install order and failure: new files first, `runner.py` last; a failed step puts the old files back (was: a
+     half-installed runner refuses every job as `cost_limit_unenforceable`).
+  2. The bare `Bash(<py> -B -m pytest:*)` rule let any pytest option through (`--basetemp=<the owner's checkout>`
+     deletes it). Replaced by `builder_pytest.py`, which checks the arguments. "Not more than before" was wrong and
+     is replaced by "What this does not stop".
+  3. `Bash(git show:*)` dropped: the CLI already allows `git show` with a safe-option check; the rule skipped it.
+  4. The idle check also sees a claimed job with no workspace yet (a recent unfinished stage).
+  5. Restore with no backup ends with the intended message; the fixture's origin is recorded (`fixtures/README.md`).
+- **Not changed:** the existing `git status`, `git diff` and `git log` rules (from 27 Nov) also skip the CLI's safe-option
+  check, so `git diff --output=<file>` can write a file. Left as they are here and listed as a follow-up. The reviewer
+  could not prove from the CLI's code that a rule holding an absolute path matches as the other rules do: the staging
+  proof run settles that.

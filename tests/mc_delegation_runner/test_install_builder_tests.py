@@ -1,6 +1,7 @@
 """scripts/mc_host/install_builder_tests.sh against a fake runner folder: installs the reviewed files over exactly the
 expected ones, refuses anything else with nothing changed, and puts the old files back."""
 import hashlib
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/mc_host/install_builder_tests.sh"
-OLD_RUNNER = REPO / "tests/mc_delegation_runner/fixtures/installed_runner_be0d9b34.py"
+OLD_RUNNER = REPO / "tests/mc_delegation_runner/fixtures/installed_runner_64dc69e7.py"
 pytestmark = pytest.mark.skipif(shutil.which("zsh") is None or shutil.which("patch") is None, reason="zsh and patch")
 
 
@@ -37,6 +38,18 @@ def run(home, *args):
                           capture_output=True, text=True)
 
 
+def constants():
+    return dict(line.split("=", 1) for line in SCRIPT.read_text().splitlines() if line.startswith(("FROM_", "TO_")))
+
+
+def test_the_scripts_hashes_are_the_files_it_installs_and_finds(home):
+    h, pkg = home
+    c = constants()
+    assert c["FROM_RUNNER"] == sha(OLD_RUNNER) and c["FROM_COMMANDS"] == sha(pkg / "commands.py")
+    assert c["TO_COMMANDS"] == sha(REPO / "core/mc_delegation_runner/commands.py")
+    assert c["TO_PYTEST"] == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
+
+
 def test_install_then_restore(home):
     h, pkg = home
     before = (sha(pkg / "runner.py"), sha(pkg / "commands.py"))
@@ -44,11 +57,13 @@ def test_install_then_restore(home):
     assert out.returncode == 0, out.stdout + out.stderr
     assert sha(pkg / "commands.py") == sha(REPO / "core/mc_delegation_runner/commands.py")
     assert "test_python=test_python" in (pkg / "runner.py").read_text()
+    assert sha(pkg / "builder_pytest.py") == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
     assert run(h).stdout.strip().endswith("already installed; nothing to do")
     (backup,) = (h / "minimoi-runtime/runner-dev").glob("backup-builder-tests-*")
     assert (sha(backup / "runner.py"), sha(backup / "commands.py")) == before
     out = run(h, "--restore")
     assert out.returncode == 0 and (sha(pkg / "runner.py"), sha(pkg / "commands.py")) == before
+    assert not (pkg / "builder_pytest.py").exists()
 
 
 def test_another_installed_version_or_a_busy_runner_changes_nothing(home):
@@ -71,3 +86,36 @@ def test_check_changes_nothing(home):
     out = run(h, "--check")
     assert out.returncode == 0 and "would install" in out.stdout
     assert (sha(pkg / "runner.py"), sha(pkg / "commands.py")) == before
+
+
+def test_a_failure_halfway_puts_the_old_files_back(home):
+    h, pkg = home
+    before = (sha(pkg / "runner.py"), sha(pkg / "commands.py"))
+    (pkg / "runner.py.new").mkdir()                       # the last move fails: a folder cannot replace runner.py
+    out = run(h)
+    assert out.returncode == 1 and "old files are back" in out.stdout, out.stdout + out.stderr
+    assert (sha(pkg / "runner.py"), sha(pkg / "commands.py")) == before and not (pkg / "builder_pytest.py").exists()
+    assert not list(pkg.glob("*.new"))
+
+
+def test_a_claimed_job_without_a_workspace_counts_as_busy_and_an_old_one_does_not(home):
+    h, pkg = home
+    art = h / "minimoi-runtime/runner-dev/artifacts"
+    art.mkdir()
+    (art / "old-g1.stage.json").write_text('{"stage": "started", "pgid": 1}')
+    os.utime(art / "old-g1.stage.json", (0, 0))           # a stage left by a job long gone
+    (art / "done-g1.stage.json").write_text('{"stage": "artifacts", "status": "completed"}')
+    assert run(h, "--check").returncode == 0
+    (art / "new-g1.stage.json").write_text('{"stage": "preparing"}')
+    out = run(h)
+    assert out.returncode == 1 and "holds a job" in out.stdout and sha(pkg / "runner.py") == sha(OLD_RUNNER)
+
+
+def test_restore_without_a_backup_changes_nothing(home):
+    h, pkg = home
+    assert run(h).returncode == 0
+    for b in (h / "minimoi-runtime/runner-dev").glob("backup-builder-tests-*"):
+        shutil.rmtree(b)
+    out = run(h, "--restore")
+    assert out.returncode == 1 and "no sound backup" in out.stdout
+    assert sha(pkg / "builder_pytest.py") == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")

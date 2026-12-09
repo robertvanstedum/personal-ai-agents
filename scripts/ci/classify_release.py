@@ -434,7 +434,9 @@ MC_RUNNER_LOCAL_FILES = frozenset({"core/mc_delegation_runner/cli.py", "core/mc_
                                    # the runtime's bundle only.
                                    "core/mc_delegation_runner/otel.py", "core/mc_delegation_runner/claude_hook.py",
                                    # The runner-side push and draft pull request (#693): runs on the Mac only.
-                                   "core/mc_delegation_runner/publish.py"})
+                                   "core/mc_delegation_runner/publish.py",
+                                   # The builder's checked test command (9 Dec): started by the Mac runner's builder only.
+                                   "core/mc_delegation_runner/builder_pytest.py"})
 
 
 # The Guildhall stack (#550): minimoi-records runs the portal image (so every portal release moves it onto the new digest),

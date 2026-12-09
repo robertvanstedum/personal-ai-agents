@@ -621,13 +621,15 @@ def test_with_the_runners_test_interpreter_the_builder_runs_its_exact_pytest_and
     c = commands.argv("claude-code", "build", "Do the thing.", tmp_path, test_python=py)
     allowed = c[c.index("--allowedTools") + 1:c.index("--disallowedTools")]
     denied = c[c.index("--disallowedTools") + 1:]
-    assert allowed[0] == f"Bash({py} -B -m pytest:*)" and "Bash(git show:*)" in allowed
+    cmd = f"{py} -I -B {commands.BUILDER_PYTEST}"
+    assert allowed[0] == f"Bash({cmd}:*)" and "Bash(git show:*)" not in allowed
     assert set(commands.BUILD_ALLOWED) < set(allowed) and set(commands.BUILD_DISALLOWED) < set(denied)
     assert {"Bash(pip:*)", "Bash(pip3:*)", "Bash(uv:*)", "Bash(python3 -m pip:*)", f"Bash({py} -m pip:*)"} <= set(denied)
     assert not any(a in ("Bash", "Bash(*)", "Bash(git:*)", "Bash(git fetch:*)", "Bash(git commit:*)") for a in allowed)
+    assert not any(a.startswith(f"Bash({py} -B -m pytest") or a.startswith(f"Bash({py} -m") for a in allowed)
     assert not any("pip" in a or "uv" in a or "fetch" in a for a in allowed)
     prompt = c[2]
-    assert f"`{py} -B -m pytest <paths>`" in prompt and "no remote" in prompt and "git show" in prompt
+    assert f"`{cmd} <paths>`" in prompt and "no remote" in prompt and "git show" in prompt
     assert "Do not commit" in prompt and "real results" in prompt and prompt.endswith("Do the thing.")
     bound, _ = cost.ClaudeBudget().apply(c, {}, 5.0)
     assert bound[-2:] == ["--max-budget-usd", "5.00"]
