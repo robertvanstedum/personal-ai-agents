@@ -785,7 +785,7 @@ def _who(pair):
     'Thanks, MC. Which tool would you bring?', 'Thank you MC. Open a defect for it.', 'Thanks for the review, MC. What is next?',
     'MC, thanks, can you plan the agenda for tomorrow?', 'Okay MC thanks! And now summarize the meeting.', 'Great, MC. Draft the plan for next week.',
     '@mc thanks. How does the schedule look?', 'MC, thanks! Check the plan.', 'Thanks, MC, check the plan.', 'MC, thanks, check the plan.',
-    'Thanks, MC what is next?', 'Thanks MC please draft the agenda.', 'Thanks, MC. Stop the schedule job.', 'Thanks, MC. Can you wait? No: what is the plan?', 'MC, thanks for the plan. Can you explain the schedule?'])
+    'Thanks, MC what is next?', 'Thanks, MC. Wait, what is the plan?', 'Thanks, MC for the plan. What is next?', 'Thanks MC please draft the agenda.', 'Thanks, MC. Stop the schedule job.', 'Thanks, MC. Can you wait? No: what is the plan?', 'MC, thanks for the plan. Can you explain the schedule?'])
 @pytest.mark.parametrize('target', [None, ['mc', 'cos'], 'mc'])
 def test_a_question_after_thanks_goes_to_the_one_he_thanked(pair, body, target):
     """Staging, 8 December: CoS answered "MC, thanks. Only you, ...: which one tool would you bring?"."""
@@ -797,7 +797,8 @@ def test_a_question_after_thanks_goes_to_the_one_he_thanked(pair, body, target):
 @pytest.mark.parametrize('body,expected', [
     ('Thanks, MC.', 'mc'), ('MC thanks', 'mc'), ('MC, thanks for the plan for today.', 'mc'), ('Thanks, CoS. The build is fixed.', 'cos'),
     ('Thanks, MC. Wait until I ask.', 'mc'), ('Thanks, MC?', 'mc'), ('Thanks, MC. Wait?', 'mc'), ('Thanks, MC. Please wait?', 'mc'),
-    ('MC, thanks. Can you wait?', 'mc'), ('MC, thanks, can you wait for me?', 'mc'), ('MC, thanks. Please stop.', 'mc')])
+    ('MC, thanks. Can you wait?', 'mc'), ('MC, thanks, can you wait for me?', 'mc'), ('MC, thanks. Please stop.', 'mc'), ('Thanks, MC. Stop, please.', 'mc'), ('MC, thanks. Can you wait, please?', 'mc'),
+    ('Thanks, MC for the review.', 'mc'), ('Thanks, CoS for the fix.', 'cos')])
 def test_plain_thanks_get_at_most_a_light_reply_from_the_one_he_thanked(pair, body, expected):
     pair.say(body)
     assert _who(pair) == (set(), {expected})
