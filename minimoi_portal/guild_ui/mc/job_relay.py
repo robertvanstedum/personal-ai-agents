@@ -63,11 +63,20 @@ _STOPPED_EARLY = re.compile(r"!+ stopping after (\d+) failures? !+")
 FAILING_SHOWN = 5
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _clean_tail(summary) -> str:
+    """A test tail as plain text: colour codes and control characters out (a NUL would stop the note being kept)."""
+    return _CTRL.sub("", _ANSI.sub("", summary)) if isinstance(summary, str) else ""
+
+
 def test_counts(summary):
     """Chain break 13 (9 Dec): what a pytest run's tail says, read rather than pasted. {"counts": "1 failed, 6,454
     passed", "failing": [test ids], "stopped_after": N or None} from pytest's closing line, or None when the tail has no
     such line (another test runner, a killed run, or output cut before it). The runner keeps the raw tail either way."""
-    if not isinstance(summary, str) or not summary.strip():
+    summary = _clean_tail(summary)
+    if not summary.strip():
         return None
     lines = summary.replace("\r", "").splitlines()
     for line in reversed(lines):
@@ -79,8 +88,9 @@ def test_counts(summary):
         failing = []
         for other in lines:
             f = _FAILED_LINE.fullmatch(other.rstrip())            # pytest's summary lines start at column 0
-            if f and f.group(1) not in failing:
-                failing.append(f.group(1)[:200])
+            test_id = f.group(1)[:200].replace("`", "'") if f else None    # an id must not close its code span
+            if test_id and test_id not in failing:
+                failing.append(test_id)
         stop = _STOPPED_EARLY.search(summary)
         return {"counts": counts, "failing": failing, "stopped_after": int(stop.group(1)) if stop else None}
     return None
@@ -89,7 +99,7 @@ def test_counts(summary):
 def test_result_words(summary) -> str:
     """The end of the build note's test line: the counts and the failing tests, or the run's last line when pytest's
     closing line is not in the tail. Never the whole tail: that is source and traceback noise (break 13)."""
-    summary = summary if isinstance(summary, str) else ""
+    summary = _clean_tail(summary)
     got = test_counts(summary)
     if got:
         words = ". Result: " + got["counts"]

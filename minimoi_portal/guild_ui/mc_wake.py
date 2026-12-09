@@ -331,10 +331,11 @@ def _describe_job(item: Item, floor, pr_files=None, result_text=None) -> tuple[s
             posted = floor.get_note(result_request_id(job["id"])) if floor is not None else None
         except Exception:
             posted = None
-        if isinstance(result_text, str) and result_text.strip():
+        whole = fenced(result_text, len(result_text)) if isinstance(result_text, str) else ""
+        if whole:
             data.append(f"{who}'s whole result, as kept with the job ({len(result_text):,} characters): "
-                        + fenced(result_text, RESULT_SHOWN_MAX)
-                        + (" [cut here; the rest is kept with the job]" if len(result_text) > RESULT_SHOWN_MAX else ""))
+                        + whole[:RESULT_SHOWN_MAX].rstrip()
+                        + (" [cut here; the rest is kept with the job]" if len(whole) > RESULT_SHOWN_MAX else ""))
         elif posted and posted.get("text"):
             data.append("Start of the posted result note: " + fenced(posted["text"]))
     lines.append("«" + " | ".join(data) + "»")

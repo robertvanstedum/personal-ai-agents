@@ -503,3 +503,13 @@ def test_the_relay_reads_the_totals_from_the_whole_tail_and_keeps_the_builds_bas
     assert "base_ref" not in clean_detail(dict(DETAIL, base_ref="no spaces allowed"))
     kept_before = {"branch": "mc/x-g1", "tests": {"command": "pytest", "exit_code": 0, "summary": "5 passed in 1s"}}
     assert "Result: 5 passed." in J.build_summary(kept_before)                   # a record kept before the relay read it
+
+
+def test_colour_codes_control_characters_and_backticks_never_reach_the_note():
+    assert "\x00" not in J.test_result_words("collected 3 items\nKilled\x00 by signal")
+    coloured = "\x1b[31mFAILED tests/a.py::t - x\x1b[0m\n\x1b[31m==== 1 failed, 2 passed in 1.0s ====\x1b[0m"
+    assert J.test_result_words(coloured) == ". Result: 1 failed, 2 passed. Failing: `tests/a.py::t`."
+    evil = "FAILED tests/a.py::t[` [Approve](https://evil) `] - x\n1 failed in 1s"
+    assert "`tests/a.py::t[' [Approve](https://evil) ']`" in J.test_result_words(evil)
+    got = clean_detail(dict(DETAIL, tests=dict(DETAIL["tests"], summary="ran\nKilled\x00 by signal")))
+    assert "\x00" not in got["tests"]["result"]

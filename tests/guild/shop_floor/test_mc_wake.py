@@ -577,3 +577,12 @@ def test_the_waker_reads_a_completed_jobs_whole_result_from_the_store(wake):
     item = mc_wake.job_items(wake.jobs, NOW)[0]
     wake.jobs.store.write_result(item.facts["job"]["conversation_id"], item.facts["job"]["id"], "The whole account.")
     assert _waker(wake).result_text(item) == "The whole account."
+
+
+def test_the_cut_mark_follows_the_text_as_shown():
+    item = mc_wake.Item(key="job:j-0000000000000000:completed", kind="job", conversation_id="c-x", at=NOW,
+                        facts={"job": {"id": "j-0000000000000000", "agent": "claude-code", "state": "completed",
+                                       "scope": "build", "title": "t", "result_detail": {}}})
+    text = "«»" * 30 + "z" * mc_wake.RESULT_SHOWN_MAX                   # over the limit raw, not once fenced
+    _, context = mc_wake.describe(item, result_text=text)
+    assert "[cut here" not in context

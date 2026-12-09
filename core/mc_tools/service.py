@@ -199,18 +199,21 @@ def delegated_job_words(job, text_max):
         footer = [str(x)[:400] for x in job["summary_lines"]] if isinstance(job.get("summary_lines"), list) else None
         if footer:
             data["summary_lines"] = footer            # the runner's own footer, word for word
-        for key in ("branch", "commit", "changed", "tests", "publish", "pr_url"):
+        for key in ("base_ref", "branch", "commit", "changed", "tests", "publish", "pr_url"):
             if detail and key in detail:
                 data[key] = detail[key]
         if detail and (detail.get("branch") or detail.get("tests") or detail.get("publish")):
             tests = detail.get("tests") if isinstance(detail.get("tests"), dict) else None
             lines.append("Recorded by the runner: branch " + (detail.get("branch") or "not recorded")
                          + ", commit " + (detail.get("commit") or "none") + ".")
+            if detail.get("base_ref"):
+                lines.append(f"It was built from {str(detail['base_ref'])[:40]}: it holds no open pull request's changes "
+                             "unless that is the pull request's branch (chain break 57).")
             if tests and tests.get("command"):
                 how = ("timed out" if tests.get("timed_out") else f"exit code {tests['exit_code']}"
                        if tests.get("exit_code") is not None else "no exit code recorded")
-                lines.append(f"The runner's own test run: `{tests['command']}`, {how}"
-                             + (f" ({tests['summary']})" if tests.get("summary") else "") + ".")
+                said = tests.get("result") if isinstance(tests.get("result"), str) else tests.get("summary")
+                lines.append(f"The runner's own test run: `{tests['command']}`, {how}" + (f" ({said})" if said else "") + ".")
             else:
                 why = tests.get("note") if tests else None
                 lines.append("The runner ran no tests" + (f" ({why})" if why else "") + ": do not say tests passed.")
