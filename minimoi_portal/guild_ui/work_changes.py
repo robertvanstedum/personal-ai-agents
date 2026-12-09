@@ -139,6 +139,8 @@ def _items(found: dict) -> dict:
         if kind == "proposal":
             out[f"p:{rid}"] = ("waiting", f"proposal {rid} (title: {title}) waits for the owner's confirmation")
             continue
+        if row.get("lead") not in (None, "mc"):
+            continue                       # chain break 29: another partner's task is not Master Craftsman's news
         if row.get("proposal_id"):
             # A proposal that became a task: the owner confirmed it. The proposal's key changes signature, so it is named once.
             out[f"p:{row['proposal_id']}"] = ("confirmed", f"the owner confirmed proposal {row['proposal_id']}: it is now task {rid} (title: {title})")

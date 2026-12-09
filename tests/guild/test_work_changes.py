@@ -139,3 +139,12 @@ def test_a_confirmed_turn_never_overwrites_a_broken_file(tmp_path):
     open(os.path.join(root, "told", W.SEEN_FILE), "w").write("{trunc")
     W.save(root, {"t:TK-1": "working"}, {"t:TK-1": "working"})
     assert open(os.path.join(root, "told", W.SEEN_FILE)).read() == "{trunc"
+
+
+def test_another_partners_task_is_never_named(tmp_path):
+    root = str(tmp_path)
+    W.line(root, Client({"work": [], "older": [], "total": 0}))
+    cos = {"work": [{"type": "task", "id": "TK-cos-1", "title": "Q1 plan", "state": "submitted", "lead": "cos"}], "older": [], "total": 1}
+    assert W.line(root, Client(cos)) == ("", None, None)
+    mine = {"work": [{"type": "task", "id": "TK-mc-1", "title": "Snooze", "state": "working", "lead": "mc"}], "older": [], "total": 1}
+    assert "TK-mc-1" in W.line(root, Client(mine))[0]
