@@ -39,6 +39,15 @@ QUEUE_TTL_S = 24 * 3600           # a waiting turn not sent within this is expir
 HEARTBEAT_S = 30
 TERMINAL = ("answered", "failed", "unknown", "not_sent", "cancelled", "expired")
 FINISH_STATES = ("answered", "failed", "unknown", "not_sent", "cancelled")
+# A wake turn (mc_wake.py) is started by the platform, with no tools and voice only: nothing it does can still be
+# working on anything when it ends badly, so its unknown or failed end never pauses the owner's own turns. Its note id
+# prefix is the platform's own (an owner note may not use it: api._read_json_body).
+NO_PAUSE_PREFIX = "wake-"
+
+
+def pauses(entry: dict) -> bool:
+    """Whether this entry's unknown or failed end sets the owner's pause."""
+    return not str((entry or {}).get("note_request_id") or "").startswith(NO_PAUSE_PREFIX)
 KINDS = ("typed", "voice")
 
 
@@ -220,7 +229,7 @@ class TurnLedger:
                     "updated_at = now(), outcome = COALESCE(outcome, '{}'::jsonb) || '{\"reason\": \"lease_expired\"}'::jsonb "
                     "WHERE principal = %s AND state = 'claimed' AND lease_until < now() RETURNING " + _COLS, (principal,))
         released = [_entry(r) for r in cur.fetchall()]
-        for e in released:
+        for e in (e for e in released if pauses(e)):
             cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, 'unknown') "
                         "ON CONFLICT (principal) DO NOTHING", (principal, e["id"]))
         return released
@@ -487,7 +496,7 @@ class TurnLedger:
             if done is None:
                 return False
             entry = _entry(done)
-            if state in ("failed", "unknown"):
+            if state in ("failed", "unknown") and pauses(entry):
                 cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, %s) "
                             "ON CONFLICT (principal) DO NOTHING", (principal, entry["id"], state))
             return True

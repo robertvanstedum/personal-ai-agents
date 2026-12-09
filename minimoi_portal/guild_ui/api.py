@@ -443,8 +443,8 @@ def _write_body():
     if not isinstance(key, str) or not _IDEMPOTENCY.fullmatch(key):
         return json_error("invalid", "Every write needs an idempotency key (8 to 64 letters, digits, - or _).",
                           422), None
-    if key.startswith(("receipt-", "mc-")):
-        return json_error("invalid", "Keys starting with receipt- or mc- are the platform's own.", 422), None
+    if key.startswith(("receipt-", "mc-", "wake-")):        # wake-: a platform note that starts MC's turn (mc_wake.py)
+        return json_error("invalid", "Keys starting with receipt-, mc- or wake- are the platform's own.", 422), None
     if "request_id" in body and "idempotency_key" in body and body["request_id"] != body["idempotency_key"]:
         return json_error("invalid", "request_id and idempotency_key disagree.", 422), None
     body["_key"] = key
@@ -2800,7 +2800,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc import board_outcomes
         from . import feature_environ
         board_plan, board_proposal = None, None
-        if not delivery and services.mc.kind == "cos" and feature_environ().get("MINIMOI_MC_BOARD_OUTCOMES") == "1":
+        # voice_only: a platform outcome is only told; no Board outcome is prepared, so none can be committed.
+        if not delivery and not voice_only and services.mc.kind == "cos" and feature_environ().get("MINIMOI_MC_BOARD_OUTCOMES") == "1":
             try:
                 board_plan = board_outcomes.prepare(sent_text, _floor(), note_id)
             except Exception:
@@ -2899,8 +2900,9 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                         text="The proposed Board outcome could not be validated. Nothing was saved on the Board.",
                                         usage=result.usage, trace=result.trace)
         if result.status == "answered":
-            if agent_state is not None and (result.trace or {}).get("finish_reason", "stop") == "stop":
+            if agent_state is not None and not voice_only and (result.trace or {}).get("finish_reason", "stop") == "stop":
                 agent_state.mark()                              # a complete ("stop") answer: MC has seen the status. A failure, timeout, cancel or cut-off reply consumes nothing
+                # voice_only: MC was told to say only the platform outcome, so nothing in the status counts as told by it
             from .jobs_api import make_hook
             hook = (make_hook(services, conv, principal, note, note_id, attachment_ids)
                     if board_plan is None and not delivery and not voice_only else None)
@@ -2979,7 +2981,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                     pending.mark_partner_line(conv["id"])
             except Exception:
                 pass
-        if board_plan is not None:
+        if board_plan is not None and not voice_only:
             try:
                 receipt = board_outcomes.commit(board_plan, board_proposal, _floor(),
                     clean=(result.trace or {}).get("finish_reason") == "stop", answer_kept=True)
