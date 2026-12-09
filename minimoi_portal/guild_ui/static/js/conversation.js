@@ -10,7 +10,7 @@ import { live, setOff, onChange } from './state.js';
 import { apiGet, apiPost, apiPrivate, apiStream, apiStop, recordMode, RECORD_UNKNOWN_TEXT } from './api.js';
 import { newKey } from './actions.js';
 import { answerFailed, answerArrived, answerStopped } from './floorlayout.js';
-import { platformNotes, noteWatch, confirmedStop } from './platform_notes.js';
+import { platformNotes, noteWatch, confirmedStop, newsFollow } from './platform_notes.js';
 
 // The conversation partner's name: the server says who answers on this portal (Master Craftsman, or the Chief of Staff).
 const mcName = () => document.body.dataset.mcName || 'Master Craftsman';
@@ -452,6 +452,40 @@ export function mergeNotes(notes) {
   }
   if (added) follow();
   return added;
+}
+
+// Master Craftsman speaking up by itself after work ends (chain break 51): new platform and partner notes of this conversation
+// are read for a few minutes after each end the page sees, and put in their place by id, never twice.
+function followWakeNews() {
+  const conversationId = page.conversation?.id;
+  const chatScope = page.chat_scope;
+  if (!conversationId || !thread) return;
+  let reader = null;
+  const current = () => live.known && !live.off && !document.hidden
+    && page.conversation?.id === conversationId && page.chat_scope === chatScope;
+  const fresh = () => {
+    const ids = Array.from(thread.querySelectorAll('[data-note]'), (n) => Number(n.dataset.note)).filter(Number.isSafeInteger);
+    return platformNotes({
+      after: ids.length ? Math.max(...ids) : 0,
+      kinds: ['platform', 'agent'],
+      current,
+      fetchPage: async (before) => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 5000);
+        try {
+          return notesRead(conversationId, await apiGet(`/notes?limit=200&conversation=${encodeURIComponent(conversationId)}${before ? `&before=${before}` : ''}`, undefined, controller.signal), before);
+        } finally { window.clearTimeout(timeout); }
+      },
+      insert: (note) => {
+        if (thread.querySelector(`[data-note="${note.id}"]`)) return;
+        const next = Array.from(thread.querySelectorAll('[data-note]')).find((n) => Number(n.dataset.note) > note.id);
+        thread.insertBefore(noteLine(note), next || thread.querySelector('[data-live-turn]') || null);
+        follow();
+      },
+    });
+  };
+  const news = newsFollow({ refresh: () => (thread.querySelector('[data-live-turn]') ? Promise.resolve(true) : reader.refresh()) });
+  document.addEventListener('guild:work-ended', () => { reader = reader || fresh(); news.follow(); });
 }
 
 function appendNote(note) {
@@ -1538,4 +1572,5 @@ export function initConversation(p) {
       readBack: () => thread.querySelector('[data-live-turn]') ? Promise.resolve(true) : recovery.refresh() });
   }
   agentUi = initAgentRequests({ page, thread, noteLine, follow });
+  followWakeNews();
 }

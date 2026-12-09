@@ -72,3 +72,26 @@ export function noteWatch({ refresh, schedule = setTimeout, cancel = clearTimeou
     },
   };
 }
+
+// After work ends on this page (a job or an agent's report), Master Craftsman may speak up by itself a little later (its
+// wake, mc_wake.py, runs every 15 s and then takes a turn). The page polls nothing once the work is closed, so the wake post
+// was seen only after a reload (chain break 51, 9 Dec). follow() reads new notes every `every` ms for `forMs`, and each later
+// end extends the window; reads are bounded and never replay anything. `refresh` is a platformNotes reader's refresh.
+export function newsFollow({ refresh, schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t),
+  now = () => Date.now(), every = 10000, forMs = 180000 }) {
+  let timer = null;
+  let until = 0;
+  function tick() {
+    timer = null;
+    void Promise.resolve(refresh()).catch(() => false).finally(() => {
+      if (!timer && now() < until) timer = schedule(tick, every);
+    });
+  }
+  return {
+    follow() {
+      until = now() + forMs;
+      if (!timer) timer = schedule(tick, every);
+    },
+    stop() { until = 0; if (timer) { cancel(timer); timer = null; } },
+  };
+}

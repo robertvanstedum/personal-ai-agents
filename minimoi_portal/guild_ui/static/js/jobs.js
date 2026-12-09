@@ -138,6 +138,7 @@ export function initJobs({ page, thread, noteLine, follow }) {
     if (before && before !== v.state) {
       announce(`${LABELS[v.state] || 'Job'}: ${v.title}`);
       if (v.state === 'completed') addResultNote(v);
+      if (!v.active) document.dispatchEvent(new CustomEvent('guild:work-ended', { detail: { job: v.id } }));   // MC may speak up (break 51)
     } else if (!before && v.state === 'completed' && !fresh) {
       // a job that finished while this page was closed: its result note is already in the server-rendered thread
     }

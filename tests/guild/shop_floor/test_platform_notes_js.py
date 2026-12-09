@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is no
 
 
 def run(script):
-    source = f"import {{platformNotes, noteWatch, confirmedStop}} from {json.dumps(MODULE.as_uri())};\n" + """
+    source = f"import {{platformNotes, noteWatch, confirmedStop, newsFollow}} from {json.dumps(MODULE.as_uri())};\n" + """
 const note = (id, kind='platform') => ({id, author_kind:kind, text:'synthetic card '+id});
 const page = (notes, more=false) => ({ok:true,body:{notes,more}});
 const result = await (async () => { SCRIPT })();
@@ -98,3 +98,21 @@ def test_reload_recovery_reads_saved_agent_and_platform_notes_once_not_owner_tex
 const s=platformNotes({after:10,kinds:['agent','platform'],current:()=>active,
 fetchPage:async()=>page([note(14,'agent'),note(13,'owner'),note(12)]),insert:n=>inserted.push(n.id)});
 await s.refresh(); await s.refresh(); active=false; await s.refresh(); return inserted;""") == [12,14]
+
+
+def test_news_is_followed_for_a_bounded_window_after_work_ends_and_a_later_end_extends_it():
+    assert run("""let t=0,calls=0,queue=[];
+const f=newsFollow({refresh:async()=>{calls++;return true;},schedule:(fn,ms)=>{queue.push([t+ms,fn]);return queue.length;},cancel:()=>{},
+now:()=>t,every:10,forMs:30});
+const drain=async(to)=>{while(queue.length&&queue[0][0]<=to){const [at,fn]=queue.shift();t=at;fn();await new Promise(r=>setTimeout(r,0));}t=to;};
+f.follow(); await drain(100); const first=calls;
+f.follow(); f.follow(); await drain(200); const second=calls-first;
+return [first, second, queue.length];""") == [3, 3, 0]
+
+
+def test_news_follow_survives_a_failed_read_and_stops_on_request():
+    assert run("""let t=0,calls=0,queue=[];
+const f=newsFollow({refresh:async()=>{calls++;throw Error('net');},schedule:(fn,ms)=>{queue.push([t+ms,fn]);return queue.length;},cancel:()=>{queue.length=0;},
+now:()=>t,every:10,forMs:30});
+f.follow(); const [at,fn]=queue.shift(); t=at; fn(); await new Promise(r=>setTimeout(r,0));
+const rescheduled=queue.length; f.stop(); return [calls,rescheduled,queue.length];""") == [1, 1, 0]
