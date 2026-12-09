@@ -108,7 +108,8 @@ def _step(store, child, now):
     cards = sorted(store.cards.get(child["task_id"], []), key=lambda ob: ob["created_at"])
     return {"task_id": child["task_id"], "title": _cut(child["outcome"], 120), "holder": child["holder"],
             "state": child["state"], "work_card": card_state(cards[-1], now) if cards else "no work card yet",
-            "worker": worker_words(cards[-1].get("packet")) if cards else None}
+            "worker": worker_words(cards[-1].get("packet")) if cards else None,
+            "returned_sets": len(child.get("artifact_sets") or [])}
 
 
 def _task(store, t, now):
