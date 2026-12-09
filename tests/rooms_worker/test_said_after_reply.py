@@ -18,7 +18,7 @@ from services.rooms_worker.clients import Records
 from services.rooms_worker.cos import CoS
 from services.rooms_worker.journal import TurnJournal
 from services.rooms_worker.portal_mc import PortalMC
-from services.rooms_worker.worker import TELL_TRIES, Worker
+from services.rooms_worker.worker import TELL_LOOK_FOR_S, TELL_TRIES, Worker
 
 SECRET = "x" * 48
 
@@ -88,6 +88,37 @@ def test_a_short_reply_is_known_in_his_chats(met):
     assert len(m.host.told) == told == 2                                      # told once for each reply
 
 
+def test_who_answers_first_learns_what_was_said_after_it_until_the_meeting_is_quiet(met):
+    """Staging, 8 December: CoS answered first in the round and did not know MC's answer, posted one second later."""
+    m, other = met, {"mc": "cos", "cos": "mc"}[met.who]
+    reads, real = [], m.w.mc.call
+    m.w.mc.call = lambda method, path, *a, **k: (reads.append((method, path)), real(method, path, *a, **k))[1]
+
+    def post(text):
+        with m.e.store.connect() as db:
+            m.e.store._event(db, m.e.room, other, "message", text)
+    m.e.say("Everyone, good morning")
+    idle(m)
+    reads.clear()                                                            # the reply itself was a write
+    post("The other's answer.")
+    idle(m)
+    assert len(m.host.told) == 1                                             # not asked every second
+    m.e.clock.now += 5
+    idle(m)
+    assert [r[1:] for r in m.rows()][-2:] == [(m.name, "A short reply."), ({"mc": "MC", "cos": "CoS"}[other], "The other's answer.")]
+    for n in range(12):                                                      # a long talk between him and the other one
+        post(f"More {n}")
+        m.e.clock.now += TELL_LOOK_FOR_S - 10
+        idle(m)
+    assert [r[2] for r in m.rows()] == [f"More {n}" for n in range(2, 12)] and len(m.host.told) == 14
+    m.e.clock.now += 5
+    idle(m)
+    assert len(m.host.told) == 14 and not reads[-1][1].endswith("after=0")     # nothing new: the host is left in peace
+    m.e.clock.now += TELL_LOOK_FOR_S
+    idle(m)
+    assert not m.w._untold and {method for method, _ in reads} == {"GET"}       # quiet for an hour: no more reads, and never a write
+
+
 def test_only_the_newest_ten_and_only_from_a_room_still_his_own(met):
     m = met
     for n in range(8):
@@ -150,7 +181,7 @@ def test_whatever_went_wrong_is_tried_again(met, fault):
     assert m.rows() == [] and m.w._untold
     m.e.clock.now += 10
     idle(m)
-    assert [r[2] for r in m.rows()] == ["Everyone, good morning", "A short reply."] and not m.w._untold
+    assert [r[2] for r in m.rows()] == ["Everyone, good morning", "A short reply."] and len(m.host.told) == 1
 
 
 def test_the_host_keeps_nothing_without_a_posted_reply(met):
