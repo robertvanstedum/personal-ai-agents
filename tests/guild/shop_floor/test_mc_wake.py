@@ -556,3 +556,24 @@ def test_odd_build_detail_values_never_stop_a_wake(wake):
     assert _waker(wake).pr_files(item) is None
     note, context = mc_wake.describe(item, floor=wake.floor, pr_files=["not a dict", {"name": "a.py"}])
     assert "exit code 1" in context and "a.py" in context
+
+
+def test_a_build_wake_gets_the_whole_result_and_says_what_the_build_started_from(wake):
+    whole = "Fixed blocker 1. " + "detail " * 600 + "Fixed blocker 2: names escaped."
+    _job(wake, result_detail=dict(BUILD_DETAIL, base_ref="49f0d5bf" + "0" * 32))
+    item = mc_wake.job_items(wake.jobs, NOW)[0]
+    note, context = mc_wake.describe(item, floor=wake.floor, result_text=whole)
+    trusted, data = context.split(mc_wake.DATA_HEAD)
+    assert "does not include any open pull request's changes" in trusted
+    assert "Built from, as the runner recorded it: 49f0d5bf" in data
+    assert "Fixed blocker 2: names escaped." in data and f"({len(whole):,} characters)" in data
+    huge = "y" * (mc_wake.RESULT_SHOWN_MAX + 50)
+    _, context = mc_wake.describe(item, floor=wake.floor, result_text=huge)
+    assert "[cut here; the rest is kept with the job]" in context
+
+
+def test_the_waker_reads_a_completed_jobs_whole_result_from_the_store(wake):
+    jid = _job(wake, result_detail=BUILD_DETAIL)
+    item = mc_wake.job_items(wake.jobs, NOW)[0]
+    wake.jobs.store.write_result(item.facts["job"]["conversation_id"], item.facts["job"]["id"], "The whole account.")
+    assert _waker(wake).result_text(item) == "The whole account."

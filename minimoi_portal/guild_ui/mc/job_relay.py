@@ -53,6 +53,61 @@ _CODE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}")
 TEST_NOTES = ("no_tests_selected", "no_changes", "cancelled", "deadline_reached", "test_command_unavailable", "commit_failed")
 
 
+_COUNT_WORDS = r"failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?|rerun"
+# pytest's closing line only, the whole line ("==== 1 failed, 6454 passed in 301.22s (0:05:01) ====", or -q's bare form):
+# a traceback or source line that merely holds count words never counts (review of 6fce6144, finding 1).
+_CLOSING = re.compile(rf"=*\s*((?:\d+ (?:{_COUNT_WORDS})(?:, )?)+|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*")
+_PAIR = re.compile(rf"(\d+) ({_COUNT_WORDS})")
+_FAILED_LINE = re.compile(r"(?:FAILED|ERROR) (\S+\.py(?:::.*?)?)(?: - .*)?")
+_STOPPED_EARLY = re.compile(r"!+ stopping after (\d+) failures? !+")
+FAILING_SHOWN = 5
+
+
+def test_counts(summary):
+    """Chain break 13 (9 Dec): what a pytest run's tail says, read rather than pasted. {"counts": "1 failed, 6,454
+    passed", "failing": [test ids], "stopped_after": N or None} from pytest's closing line, or None when the tail has no
+    such line (another test runner, a killed run, or output cut before it). The runner keeps the raw tail either way."""
+    if not isinstance(summary, str) or not summary.strip():
+        return None
+    lines = summary.replace("\r", "").splitlines()
+    for line in reversed(lines):
+        m = _CLOSING.fullmatch(line.strip())
+        if not m:
+            continue
+        counts = m.group(1) if m.group(1) == "no tests ran" else ", ".join(
+            f"{int(n):,} {word}" for n, word in _PAIR.findall(m.group(1)))
+        failing = []
+        for other in lines:
+            f = _FAILED_LINE.fullmatch(other.rstrip())            # pytest's summary lines start at column 0
+            if f and f.group(1) not in failing:
+                failing.append(f.group(1)[:200])
+        stop = _STOPPED_EARLY.search(summary)
+        return {"counts": counts, "failing": failing, "stopped_after": int(stop.group(1)) if stop else None}
+    return None
+
+
+def test_result_words(summary) -> str:
+    """The end of the build note's test line: the counts and the failing tests, or the run's last line when pytest's
+    closing line is not in the tail. Never the whole tail: that is source and traceback noise (break 13)."""
+    summary = summary if isinstance(summary, str) else ""
+    got = test_counts(summary)
+    if got:
+        words = ". Result: " + got["counts"]
+        if got["stopped_after"] == 1:
+            words += "; the run stopped at the first failure, so later tests did not run"
+        elif got["stopped_after"]:
+            words += f"; the run stopped after {got['stopped_after']} failures, so later tests did not run"
+        if got["failing"]:
+            shown = got["failing"][:FAILING_SHOWN]
+            more = len(got["failing"]) - len(shown)
+            words += ". Failing: " + ", ".join(f"`{t}`" for t in shown) + (f" and {more} more" if more > 0 else "")
+        return words + "."
+    for line in reversed(summary.splitlines()):
+        if line.strip():
+            return ". No pytest totals in the kept output; its last line: «" + " ".join(line.split())[:200] + "»"
+    return ""
+
+
 def clean_detail(detail) -> dict | None:
     """What a delegated build's runner recorded beside its text (#693; core/mc_delegation_runner writes it as the
     delegation's result_detail), reduced to the fields the portal shows: branch, commit, whether anything changed, the
@@ -73,7 +128,11 @@ def clean_detail(detail) -> dict | None:
         command, code = tests.get("command"), tests.get("exit_code")
         if isinstance(command, list):
             command = " ".join(str(part) for part in command[:40] if isinstance(part, str))
-        out["tests"] = {"command": _text(command, 300).replace("\n", " ").strip() if isinstance(command, str) else None,
+        # The totals are read here, from the runner's whole tail: the kept summary below is its first 300 characters on
+        # one line, which is traceback, never pytest's closing line (break 13 on staging, 9 Dec).
+        result = test_result_words(tests.get("summary")).removeprefix(". ")
+        out["tests"] = {"result": result,
+                        "command": _text(command, 300).replace("\n", " ").strip() if isinstance(command, str) else None,
                         "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None,
                         "summary": _text(tests.get("summary"), 300).replace("\n", " ").strip(),
                         "duration_s": _num(tests.get("duration_s")), "timed_out": tests.get("timed_out") is True}
@@ -88,6 +147,9 @@ def clean_detail(detail) -> dict | None:
         url = detail.get("pr_url") if isinstance(detail.get("pr_url"), str) else publish.get("pr_url")
         if publish["state"] == "published" and isinstance(url, str) and _PR_URL.fullmatch(url):
             out["pr_url"] = url
+    base = detail.get("base_ref")
+    if out and isinstance(base, str) and (_COMMIT.fullmatch(base) or _BRANCH.fullmatch(base)):
+        out["base_ref"] = base          # what a build started from (break 68b: main, not the open pull request's branch)
     return out or None
 
 

@@ -844,7 +844,7 @@ class ToolProposals:
         return _reply(f"Started: {who} is building the design “{design.get('design_title')}”, revision "
                       f"{design.get('design_revision')}, in a fresh copy of the repository on its own branch mc/…. It "
                       "never adds to an existing branch or pull request: a fix to an open pull request comes as a separate "
-                      "draft pull request. The runner runs the tests itself and opens a draft pull request only if it is set "
+                      "draft pull request built from main, without that pull request's changes; say so to the owner. The runner runs the tests itself and opens a draft pull request only if it is set "
                       f"up to publish. Nothing is merged, released or deployed. Cost cap {COST_CAP_USD} USD, time limit "
                       f"{MINUTES} minutes. The result comes back into this conversation when it ends; {_after_build()} "
                       "Say stop to cancel.", "verified",

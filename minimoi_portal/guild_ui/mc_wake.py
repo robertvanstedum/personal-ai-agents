@@ -240,11 +240,12 @@ def fenced(text, limit=DETAIL_MAX) -> str:
     return _FENCE_CHARS.sub(" ", str(text or ""))[:limit].strip()
 
 
-def describe(item: Item, *, floor=None, link_base: str | None = None, pr_files=None) -> tuple[str, str]:
+def describe(item: Item, *, floor=None, link_base: str | None = None, pr_files=None, result_text=None) -> tuple[str, str]:
     """(the platform note's fixed words, the context MC gets): trusted fixed words, then one quoted DATA section.
-    ``pr_files``: a build's pull request files as GitHub lists them (Waker.pr_files), or None when not read."""
+    ``pr_files``: a build's pull request files as GitHub lists them (Waker.pr_files), or None when not read.
+    ``result_text``: a job's whole result as kept with the job (Waker.result_text), or None."""
     if item.kind == "job":
-        return _describe_job(item, floor, pr_files)
+        return _describe_job(item, floor, pr_files, result_text)
     from core import agent_requests as ar
     from .agent_ask import report_link
     from .handoff_status import NAMES
@@ -275,8 +276,11 @@ def migration_files(files) -> list:
     return [f["name"] for f in files or () if isinstance(f, dict) and MIGRATION_PATH.search(str(f.get("name") or ""))]
 
 
-def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
-    from .jobs import AGENT_NAMES, ERROR_WORDS, result_request_id, test_result_words
+RESULT_SHOWN_MAX = 12_000           # a job's whole result in the wake turn (break 68a: an excerpt missed the second fix)
+
+
+def _describe_job(item: Item, floor, pr_files=None, result_text=None) -> tuple[str, str]:
+    from .jobs import AGENT_NAMES, ERROR_WORDS, result_request_id, result_words
     job = item.facts["job"]
     who, state = AGENT_NAMES[job["agent"]], job["state"]
     scope = job.get("scope") if job.get("scope") in ("research", "build") else "delegated"
@@ -288,6 +292,11 @@ def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
              + (f" ({why})" if why else "") + "."]
     if state == "completed":
         lines.append("Its result note is already posted in this conversation, just above this turn.")
+    detail = job.get("result_detail") if isinstance(job.get("result_detail"), dict) else {}
+    if detail.get("base_ref"):
+        lines.append("Built from: the base named in the data below, as the runner recorded it. A build contains only what "
+                     "that base holds plus its own change: it does not include any open pull request's changes unless the "
+                     "base is that pull request's branch. Say so if this build was meant to go on top of one.")
     migrations = migration_files(pr_files)
     if migrations:
         # The platform's own reading of GitHub's file list, so it stands as a fact (break 15: nobody flagged migration 011).
@@ -296,15 +305,15 @@ def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
                      "new code is deployed.")
     lines += [ASK, DATA_HEAD]
     data = ["Title: " + fenced(job.get("title") or "Job", 160)]
-    detail = job.get("result_detail") if isinstance(job.get("result_detail"), dict) else {}
-    for label, key, limit in (("Branch", "branch", 200), ("Commit", "commit", 40), ("Pull request", "pr_url", 300)):
+    for label, key, limit in (("Built from", "base_ref", 200), ("Branch", "branch", 200), ("Commit", "commit", 40),
+                              ("Pull request", "pr_url", 300)):
         if detail.get(key):
             data.append(f"{label}, as the runner recorded it: " + fenced(detail[key], limit))
     tests = detail.get("tests") if isinstance(detail.get("tests"), dict) else None
     if tests and tests.get("command"):
         code = tests.get("exit_code")
         how = "timed out" if tests.get("timed_out") else f"exit code {code}" if code is not None else "no exit code recorded"
-        data.append("Tests, as the runner recorded them: " + fenced(f"{how}{test_result_words(tests.get('summary'))}", 900))
+        data.append("Tests, as the runner recorded them: " + fenced(f"{how}{result_words(tests)}", 900))
     elif tests is not None:
         data.append("Tests: not run by the runner" + (f" ({fenced(tests.get('note'), 60)})" if tests.get("note") else ""))
     if pr_files:
@@ -322,7 +331,11 @@ def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
             posted = floor.get_note(result_request_id(job["id"])) if floor is not None else None
         except Exception:
             posted = None
-        if posted and posted.get("text"):
+        if isinstance(result_text, str) and result_text.strip():
+            data.append(f"{who}'s whole result, as kept with the job ({len(result_text):,} characters): "
+                        + fenced(result_text, RESULT_SHOWN_MAX)
+                        + (" [cut here; the rest is kept with the job]" if len(result_text) > RESULT_SHOWN_MAX else ""))
+        elif posted and posted.get("text"):
             data.append("Start of the posted result note: " + fenced(posted["text"]))
     lines.append("«" + " | ".join(data) + "»")
     return note, "\n".join(lines)
@@ -445,6 +458,18 @@ class Waker:
             # The ledger's note id still stops a second turn for this item (already_done).
             _log.exception("mc wake %s: not remembered in %s", item.key, self.woken.path)
 
+    def result_text(self, item: Item):
+        """A finished job's whole result as the job store keeps it, or None (break 68a)."""
+        if item.kind != "job" or item.facts["job"].get("state") != "completed":
+            return None
+        try:
+            manager = self.mount.get("jobs")
+            job = item.facts["job"]
+            text = manager.store.read_result(job["conversation_id"], job["id"]) if manager is not None else None
+        except Exception:
+            return None
+        return text if isinstance(text, str) else None
+
     def pr_files(self, item: Item):
         """A finished build's pull request files, from GitHub, or None: not a build, no pull request in this portal's
         own repository, GitHub reading off, or GitHub not answering. Never stops the wake (break 15)."""
@@ -505,7 +530,7 @@ class Waker:
         floor = self.services.floor.for_floor(conv["notes_floor"])
         try:
             words, context_text = describe(item, floor=floor, link_base=self.mount.get("url_prefix") or None,
-                                           pr_files=pr_files)
+                                           pr_files=pr_files, result_text=self.result_text(item))
             kept = floor.add_note(note_id, words, GUILD_PLATFORM)
             if kept.outcome != "kept" or (kept.value or {}).get("author_kind") != "platform":
                 raise ValueError("wake note not kept")

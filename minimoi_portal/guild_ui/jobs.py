@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from . import job_inbox
-from .mc.job_relay import RESULT_MAX_CHARS
+from .mc.job_relay import RESULT_MAX_CHARS, test_counts, test_result_words  # noqa: F401 (test_counts: tests)
 
 log = logging.getLogger("guild_ui.jobs")
 
@@ -189,59 +189,12 @@ def build_footer(text: str):
 AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
-_COUNT_WORDS = r"failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?|rerun"
-# pytest's closing line only, the whole line ("==== 1 failed, 6454 passed in 301.22s (0:05:01) ====", or -q's bare form):
-# a traceback or source line that merely holds count words never counts (review of 6fce6144, finding 1).
-_CLOSING = re.compile(rf"=*\s*((?:\d+ (?:{_COUNT_WORDS})(?:, )?)+|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*")
-_PAIR = re.compile(rf"(\d+) ({_COUNT_WORDS})")
-_FAILED_LINE = re.compile(r"(?:FAILED|ERROR) (\S+\.py(?:::.*?)?)(?: - .*)?")
-_STOPPED_EARLY = re.compile(r"!+ stopping after (\d+) failures? !+")
-FAILING_SHOWN = 5
-
-
-def test_counts(summary):
-    """Chain break 13 (9 Dec): what a pytest run's tail says, read rather than pasted. {"counts": "1 failed, 6,454
-    passed", "failing": [test ids], "stopped_after": N or None} from pytest's closing line, or None when the tail has no
-    such line (another test runner, a killed run, or output cut before it). The runner keeps the raw tail either way."""
-    if not isinstance(summary, str) or not summary.strip():
-        return None
-    lines = summary.replace("\r", "").splitlines()
-    for line in reversed(lines):
-        m = _CLOSING.fullmatch(line.strip())
-        if not m:
-            continue
-        counts = m.group(1) if m.group(1) == "no tests ran" else ", ".join(
-            f"{int(n):,} {word}" for n, word in _PAIR.findall(m.group(1)))
-        failing = []
-        for other in lines:
-            f = _FAILED_LINE.fullmatch(other.rstrip())            # pytest's summary lines start at column 0
-            if f and f.group(1) not in failing:
-                failing.append(f.group(1)[:200])
-        stop = _STOPPED_EARLY.search(summary)
-        return {"counts": counts, "failing": failing, "stopped_after": int(stop.group(1)) if stop else None}
-    return None
-
-
-def test_result_words(summary) -> str:
-    """The end of the build note's test line: the counts and the failing tests, or the run's last line when pytest's
-    closing line is not in the tail. Never the whole tail: that is source and traceback noise (break 13)."""
-    summary = summary if isinstance(summary, str) else ""
-    got = test_counts(summary)
-    if got:
-        words = ". Result: " + got["counts"]
-        if got["stopped_after"] == 1:
-            words += "; the run stopped at the first failure, so later tests did not run"
-        elif got["stopped_after"]:
-            words += f"; the run stopped after {got['stopped_after']} failures, so later tests did not run"
-        if got["failing"]:
-            shown = got["failing"][:FAILING_SHOWN]
-            more = len(got["failing"]) - len(shown)
-            words += ". Failing: " + ", ".join(f"`{t}`" for t in shown) + (f" and {more} more" if more > 0 else "")
-        return words + "."
-    for line in reversed(summary.splitlines()):
-        if line.strip():
-            return ". No pytest totals in the kept output; its last line: «" + " ".join(line.split())[:200] + "»"
-    return ""
+def result_words(tests) -> str:
+    """The test line's ending: the totals the relay read from the runner's whole tail (clean_detail's ``result``), or,
+    for a record kept before that, what the kept summary still shows."""
+    if isinstance(tests, dict) and isinstance(tests.get("result"), str):
+        return ". " + tests["result"] if tests["result"] else ""
+    return test_result_words(tests.get("summary") if isinstance(tests, dict) else None)
 
 
 def build_summary(detail) -> str:
@@ -258,7 +211,7 @@ def build_summary(detail) -> str:
     if isinstance(tests, dict) and tests.get("command"):
         code = tests.get("exit_code")
         how = "timed out" if tests.get("timed_out") else f"exit code {code}" if code is not None else "no exit code recorded"
-        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + test_result_words(tests.get("summary")))
+        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + result_words(tests))
     else:
         why = (tests or {}).get("note") if isinstance(tests, dict) else None
         lines.append("- Tests: not run by the runner" + (f" ({why.replace('_', ' ')})" if why else "") + ".")

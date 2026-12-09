@@ -340,7 +340,8 @@ def test_runner_detail_is_kept_only_in_the_shape_it_should_have():
                         "tests": {"command": "pytest\x00 -q", "exit_code": True, "summary": "ok\nline", "timed_out": 1, "note": "made up"},
                         "publish": {"state": "Failed!", "code": "x"}, "extra": "ignored"})
     assert got == {"branch": "mc/j-1",
-                   "tests": {"command": "pytest -q", "exit_code": None, "summary": "ok line", "duration_s": None, "timed_out": False}}
+                   "tests": {"result": "No pytest totals in the kept output; its last line: «line»",
+                             "command": "pytest -q", "exit_code": None, "summary": "ok line", "duration_s": None, "timed_out": False}}
     # A link is kept only for a build the runner says it published, and only a GitHub pull request link.
     assert "pr_url" not in clean_detail({"branch": "mc/j-1", "publish": {"state": "pr_failed", "code": "http_422"},
                                          "pr_url": "https://github.com/example/repo/pull/7"})
@@ -489,3 +490,16 @@ def test_only_pytests_own_closing_line_counts_never_a_traceback_or_another_tool(
     assert J.test_result_words(tail) == (". Result: 3 failed, 2 passed, 1 rerun; the run stopped after 3 failures, so "
                                          "later tests did not run. Failing: `tests/t.py::test_x[a b]`.")
     assert J.test_result_words(["not", "text"]) == "" and J.test_result_words(7) == ""
+
+
+def test_the_relay_reads_the_totals_from_the_whole_tail_and_keeps_the_builds_base():
+    """On staging the kept summary was the tail's first 300 characters on one line, so the totals never showed."""
+    tail = "x = 1\n" * 80 + PYTEST_TAIL
+    got = clean_detail(dict(DETAIL, tests=dict(DETAIL["tests"], summary=tail, exit_code=1)))
+    assert got["tests"]["result"].startswith("Result: 1 failed, 6,454 passed, 3 skipped; the run stopped at the first")
+    assert got["base_ref"] == "a" * 40 and len(got["tests"]["summary"]) <= 300
+    assert "Result: 1 failed, 6,454 passed" in J.build_summary(got)
+    assert clean_detail({"exit_code": 0, "base_ref": "a" * 40}) is None          # research: still no build record
+    assert "base_ref" not in clean_detail(dict(DETAIL, base_ref="no spaces allowed"))
+    kept_before = {"branch": "mc/x-g1", "tests": {"command": "pytest", "exit_code": 0, "summary": "5 passed in 1s"}}
+    assert "Result: 5 passed." in J.build_summary(kept_before)                   # a record kept before the relay read it
