@@ -22,7 +22,7 @@ Settings (flag, else environment, else default):
   --expect-age     MOI_AGE_VERSION                v1.3.2
   --jobs-root      MINIMOI_JOBS_ROOT              ~/minimoi-staging/data/jobs
 
-It takes the shared <jobs-root>/vault-batch.lock first and without waiting, unless --no-batch-lock (busy: prints pull=busy to stderr, writes
+It takes the shared <jobs-root>/vault-batch.lock first, waiting up to 10 minutes for it, unless --no-batch-lock (busy: prints pull=busy to stderr, writes
 nothing, not even a status, and exits 0). Exit codes:
 0 ok, busy or an expected warn (a rejection, a capture waiting for approval, short of space), 1 failed, 2 refused (fixed reason on stderr).
 Runbook: core/memory_sync/cos_pull.py.
@@ -37,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from core.memory_sync import cos_pull                                      # noqa: E402
+from core.memory_sync import batch_lock, cos_pull                                      # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED = cos_pull.EXIT_OK, cos_pull.EXIT_FAIL, cos_pull.EXIT_REFUSED
 
@@ -91,7 +91,8 @@ def cmd_run(a) -> int:
         return refuse("identity_spec_invalid")
     out = cos_pull.run_pull(dest=s["dest"], identity_spec=s["identity_spec"], age_bin=s["age_bin"], expect_age=s["expect_age"],
                             jobs_root=s["jobs_root"], environment=s["environment"], watch=s["watch"], state_dir=s["state_dir"],
-                            config_path=s["config_path"], registry_path=a.registry, take_lock=not a.no_batch_lock)
+                            config_path=s["config_path"], registry_path=a.registry, take_lock=not a.no_batch_lock,
+                            lock_wait_s=batch_lock.WAIT_S)
     print(out["summary"], file=sys.stderr if out["state"] is None else sys.stdout)
     return out["exit"]
 

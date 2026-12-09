@@ -13,6 +13,8 @@ One command installs them, one checks them, one undoes the last install. The cod
 | ask (`vault-ask`) | always on | Answers local questions |
 | watchdog (`jobs-watchdog`) | 09:00 | Tells the owner on Telegram when a Mac job failed or did not run |
 
+**One at a time.** `sync`, `mc_pull` and `cos_pull` share a lock and often start together, after a login, a wake or an `apply`. Each waits up to 10 minutes for its turn. Only then does it log `busy` and try again two hours later. Before 8 December 2026 they did not wait, and 81 of 272 Chief of Staff pulls were skipped. The time is `WAIT_S` in `core/memory_sync/batch_lock.py`.
+
 ## The command
 
 Run it in the checkout. The checkout's branch does not matter: it uses the merged code in `origin/main` and leaves the checkout as it is.
