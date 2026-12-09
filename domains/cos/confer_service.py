@@ -100,11 +100,16 @@ class ConferOperationFailed(RuntimeError):
     """Raised when an explicit platform operation does not complete."""
 
 
-# F2 D8. Owner-private rooms: owner-private reads, never writes. Any other room: no tools, no owner context.
+# F2 D8. Owner-private rooms: owner-private reads, and of the writes only what cos_tasks admits from a meeting (task_tools.py).
+# Any other room: no tools, no owner context.
 MEETING_SCOPE_LINES = {
     "owner_private": ("This room is private to Robert, MC and you, so you may read Robert's CoS records to help, "
                       "search the Vault with cos_vault and read GitHub issues with cos_github_issues; "
-                      "you make no changes during a meeting. Offer to do it in Robert's own CoS chat instead. "
+                      "When Robert asks you here to track a task, file or change an initiative, or save a document in a shared "
+                      "repository, do it now with cos_tasks; do not send him to another chat for it. A task is only proposed: "
+                      "its card is posted here and nothing starts before his yes. Only Actions, the Board, private working "
+                      "documents, helpers, and messages to MC or Telegram cannot be changed or sent from a meeting: for those, offer "
+                      "Robert's own CoS chat. "
                       "Robert's latest chats with you are quoted beside the meeting when there were any; start from them. "
                       "Give what was searched, when, or what came back there only from them or from a record you read now; "
                       "otherwise say it is from memory. A \"Platform:\" line under MC's reply is about a step of that one "

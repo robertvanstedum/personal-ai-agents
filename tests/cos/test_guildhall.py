@@ -122,7 +122,8 @@ def test_real_coordinator_retains_memory_and_exact_owner_operations(tmp_path):
     assert calls[0][0]=='Help us decide.'
     assert calls[0][1]['recent_memory']=='Usual memory'
     assert 'quoted data' in calls[0][1]['system_prompt']
-    assert 'you make no changes during a meeting' in calls[0][1]['system_prompt']
+    said = calls[0][1]['system_prompt']          # one rule on changes: staging's B1 failed when two contradicted each other
+    assert 'make no changes' not in said and 'track a task' in said and 'do it now with cos_tasks' in said
     assert 'Use your usual memory and tools' not in calls[0][1]['system_prompt']
     assert calls[0][1]['meeting_scope']=='owner_private'
     t=turn();t['trigger']['text']='save a note: Our decision'
