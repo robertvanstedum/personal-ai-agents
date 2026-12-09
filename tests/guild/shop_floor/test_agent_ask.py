@@ -1042,3 +1042,24 @@ def test_an_agent_recorded_as_unavailable_is_never_sent_the_request_and_the_othe
     assert [d["request"]["to"] for d in ar.for_conversation(str(tmp_path), "c-0123456789abcdef")] == ["grok"]
     text, _ = svc.status_block("c-0123456789abcdef")
     assert "Agents that cannot take work now" in text and "Codex until 01 Jan 00:00 UTC" in text
+
+
+def test_a_typed_review_carries_its_attachment_to_the_ledger(tmp_path):
+    svc = AskService(str(tmp_path))
+    rid = "r-" + "b" * 24
+    envelope = {"purpose": "review", "item": None, "pull_request": {"number": 867, "head_sha": "a" * 40},
+                "owner": {"note": "n-1", "sha256": "0" * 64, "text": "review PR 867"},
+                "analysis": {"by": "master-craftsman", "text": "PR 867"}, "allowed_effects": ["none"],
+                "authorization": {"kind": "standing_review", "source_note": "n-1"}, "scrubbed": False}
+    made = svc.ask_typed("c-0123456789abcdef", "grok", rid, "Review only, of pull request #867.", envelope,
+                         attachment={"name": "pr-867-aaaaaaaaaaaa.diff", "text": "diff --git a/a.py b/a.py\n+y"})
+    assert made["ok"] is True
+    from core import agent_requests as ar
+    assert ar.read_attachment(str(tmp_path), made["request_id"]).endswith("+y")
+    from core.agent_requests import ledger
+    import pytest as _pytest
+    for bad in ({"number": "867", "head_sha": "a" * 40}, {"number": 867, "head_sha": "main"}):
+        with _pytest.raises(ar.Refused):
+            ledger.clean_envelope({**envelope, "pull_request": bad})
+    with _pytest.raises(ar.Refused):
+        ledger.clean_envelope({k: v for k, v in envelope.items() if k != "pull_request"})

@@ -690,10 +690,11 @@ class AskService:
                 made.append({"request_id": rid, "to": who, "ok": None, "error": "I could not confirm whether it was recorded."})
         return made
 
-    def ask_typed(self, conversation_id: str, to: str, request_id: str, action: str, envelope: dict) -> dict:
+    def ask_typed(self, conversation_id: str, to: str, request_id: str, action: str, envelope: dict, attachment=None) -> dict:
         """One typed request (MC front door spec §4.2, A6). A review is read-only and can run beside other work; anything else
         waits while that builder has one open. The check and the write happen under one lock, so two can't both pass."""
-        expected = dict(frm="mc", to=to, action=action, conversation_id=conversation_id, origin="owner_message_via_mc", envelope=envelope)
+        expected = dict(frm="mc", to=to, action=action, conversation_id=conversation_id, origin="owner_message_via_mc", envelope=envelope,
+                        **({"attachment": attachment} if attachment is not None else {}))
         from .agent_availability import refusal as _unavailable
         gone = _unavailable(to, self.root, NAMES)
         if gone and ar.load(self.root, request_id) is None:          # chain break 16; a retry of an accepted request still answers

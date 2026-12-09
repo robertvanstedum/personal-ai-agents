@@ -54,6 +54,15 @@ ASK_FOLLOW_UP = ("Pickup and each report come back into this conversation on the
 _NOT_TEXT = frozenset({"revision", "sha256", "note", "conversation", "via", "kind", "by", "at", "status"})
 
 
+_PR_NAMED = re.compile(r"(?:\bPR\s*#?|\bpull\s+request\s*#?|/pull/)(\d{1,7})\b", re.I)
+
+
+def _pull_request_named(words) -> int | None:
+    """The one pull request these words name ("PR 867", "pull request #867", a /pull/867 link), or None for none or several."""
+    found = {int(n) for n in _PR_NAMED.findall(words or "")}
+    return found.pop() if len(found) == 1 else None
+
+
 def _scrub_deep(scrub, value, key=None):
     """Every text in a value, scrubbed; identifiers and hashes are left alone."""
     if isinstance(value, str):
@@ -1392,28 +1401,60 @@ class ToolService:
             item = {"id": found["id"], "revision": content_digest(found), "title": found.get("spec_title"), "status": found.get("status"),
                     "spec_file": found.get("spec_file"), "summary": found.get("summary"), "owner_words": found.get("owner_words"),
                     "first_pass": found.get("first_pass"), "source": found.get("source"), "additions": found.get("additions")}
-        elif purpose == "review":
-            return result("refused", "review_needs_item", "A review names one Build Log item. Nothing was sent. Record it first, then "
-                          "ask for the review with its number. If he named the agent and just wants it asked, "
-                          "use minimoi_agent_ask instead.")
+        pr_number = _pull_request_named(take) or _pull_request_named(text)
+        if item is None and purpose == "review" and pr_number is None:
+            return result("refused", "review_needs_item", "A review names one Build Log item (item_id) or one pull request: write "
+                          "\"PR <number>\" in your analysis and MiniMoi attaches that pull request's diff and head commit itself. "
+                          "Nothing was sent. If he named the agent and just wants his message passed on, use minimoi_agent_ask instead.")
+        pr = attachment = None
+        if pr_number is not None and (purpose == "review" or item is None):   # chain break 18: the diff and commit, from GitHub
+            from .github_api import pull_diff
+            if self.github_api is None:
+                return refused("tool_unavailable")
+            with self._tx() as conn:
+                b = self._bind_again(conn, caller, b)
+                with _cursor(conn) as cur:            # anyone can write on GitHub: the turn and conversation are tainted
+                    cur.execute("""UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s
+                        AND claim_generation=%s""", (b.ledger_id, b.generation))
+                    cur.execute("""INSERT INTO guild.mc_tool_conversation_taint (principal_id, environment, conversation_id)
+                        VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
+                        DO UPDATE SET last_read_at = clock_timestamp()""",
+                        (self.principal, self.environment, b.conversation_id))
+            state, pr, diff = pull_diff(self.github_api, pr_number)
+            if state != "ok":
+                return result("refused", "pull_request_unreadable", f"Pull request #{pr_number} could not be read from "
+                              f"GitHub ({state}), so nothing was sent. Tell Robert.")
+            diff = self.agent_ask.scrub(diff) if diff else ""
+            if diff.strip():
+                attachment = {"name": f"pr-{pr['number']}-{pr['head_sha'][:12]}.diff", "text": diff}
         edition = hashlib.sha256(text.encode("utf-8")).hexdigest()
         # Every outbound text is scrubbed, including what was stored earlier. The hashes stay those of the originals; "scrubbed" says
         # the text here may differ from what they cover.
         owner_text, sent_item, sent_take = _scrub_deep(self.agent_ask.scrub, text), _scrub_deep(self.agent_ask.scrub, item), _scrub_deep(self.agent_ask.scrub, take)
         scrubbed = owner_text != text or sent_item != item or sent_take != take
         item, take = sent_item, sent_take
-        envelope = {"purpose": purpose, "item": item, "owner": {"note": b.note_request_id, "sha256": edition, "text": owner_text},
+        envelope = {"purpose": purpose, "item": item, **({"pull_request": pr} if pr else {}),
+                    "owner": {"note": b.note_request_id, "sha256": edition, "text": owner_text},
                     "analysis": {"by": "master-craftsman", "text": take}, "allowed_effects": ["none"],
                     "authorization": {"kind": "standing_review", "source_note": b.note_request_id}, "scrubbed": scrubbed}
         subject = f"Build Log #{item['id']}, revision {item['revision'][:12]}: {item['title']}" if item else "a question from Robert"
+        if pr:
+            subject = (f"pull request #{pr['number']} ({pr['title']}), branch {pr['head_ref']} at commit {pr['head_sha']}"
+                       + (f", for {subject}" if item else ""))
         excerpt = owner_text.strip()[:1500]
         action = (f"{purpose.capitalize()} only, of {subject}. No build, no commit, no deploy.\n\nRobert's words"
                   f"{' (excerpt)' if len(owner_text.strip()) > 1500 else ''}:\n{excerpt}\n\nMaster Craftsman's analysis (its words, not his):\n"
                   f"{take[:1500]}\n\nThe whole item and message are in this request's typed section.")
+        if pr:
+            action += (f"\n\nMiniMoi attached the pull request's diff from GitHub ({pr['files_shown']} of {pr['files_total']} files"
+                       f"{'; cut, read the rest on GitHub' if pr['cut'] else ''}). Review commit {pr['head_sha']}, not a local "
+                       f"checkout; with git, fetch pull/{pr['number']}/head first. {pr['url']}")
         canonical = {"to": to, "purpose": purpose, "item": [item["id"], item["revision"]] if item else None,
+                     **({"pull_request": [pr["number"], pr["head_sha"]]} if pr else {}),
                      "source": {"conversation": b.conversation_id, "note": b.note_request_id, "edition": edition}}
         op = self._operation_id(b, "agent.request.typed", canonical)
-        rid = _request_id_for(f"typed:{b.note_request_id}:{to}:{purpose}:{item['id'] if item else ''}:{item['revision'] if item else ''}")
+        rid = _request_id_for(f"typed:{b.note_request_id}:{to}:{purpose}:{item['id'] if item else ''}:{item['revision'] if item else ''}"
+                              + (f":pr{pr['number']}:{pr['head_sha']}" if pr else ""))
         effect = lease = None
         with self._tx() as conn:
             b = self._bind_again(conn, caller, b)
@@ -1424,7 +1465,7 @@ class ToolService:
                 effect = effects.begin_standing_effect(conn, b, effects.request("agent.request.typed", canonical),
                                                        operation_id=op, worker=self.worker)
         try:
-            made = typed(b.conversation_id, to, rid, action, envelope)
+            made = typed(b.conversation_id, to, rid, action, envelope, **({"attachment": attachment} if attachment else {}))
         except Exception:
             _log.exception("mc tools: typed request outcome unknown")
             made = {"ok": None}

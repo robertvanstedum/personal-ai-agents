@@ -661,9 +661,9 @@ class AgentAsker:
             return "owner_files_unsupported", FILES_BY_TOOL_REFUSED
         return None
 
-    def typed(self, conversation_id, to, request_id, action, envelope):
-        """A typed review or analysis request (MC front door spec §4.2)."""
-        return self.asks.ask_typed(conversation_id, to, request_id, action, envelope)
+    def typed(self, conversation_id, to, request_id, action, envelope, attachment=None):
+        """A typed review or analysis request (MC front door spec §4.2); a pull request review carries its diff (chain break 18)."""
+        return self.asks.ask_typed(conversation_id, to, request_id, action, envelope, attachment=attachment)
 
     def scrub(self, text):
         return self.asks.scrub(text)
