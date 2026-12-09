@@ -305,14 +305,17 @@ EVERYONE_SPOKEN = re.compile(r"(?<!\w)@?(?:everyone|everybody)\b|(?<!\w)@all\b|\
 
 
 # "MC, thanks. Which tool would you bring?" (staging, 8 December): CoS answered, because the thanks hid the question after it.
-ASKS = re.compile(r"(?:^|[.!?;:\n])[ \t]*(?:(?:please|just|now|then|and|also)[ \t]+)*(?!(?:wait|pause|stop|stay|hold)\b)(?:"
-                  + IMPERATIVE.pattern[1:] + r"|" + QUESTION.pattern.replace("^", "") + r")"
-                  r"|,[ \t]*(?:and[ \t]+|but[ \t]+)?(?:please[ \t]+(?!(?:wait|pause|stop|stay|hold)\b)|(?:can|could|would|will)[ \t]+you\b)|\?", re.I)
+_POLITE = r"(?:(?:please|just|now|then|and|also|but|(?:can|could|would|will)[ \t]+you)[ \t]+)*"
+# Asking someone to wait is no request for an answer, however it is put. "Stop the deploy" is one.
+WAIT_CLAUSE = re.compile(r"(?:^|(?<=[.!?;:,\n]))[ \t]*" + _POLITE + r"(?:(?:wait|stay|hold)\b[^.!?;\n]*|(?:pause|stop)(?:[ \t]+(?:now|please|here))?[ \t]*(?=[.!?;\n]|$))[?]?", re.I)
+ASKS = re.compile(r"(?:^|[.!?;:\n])[ \t]*" + _POLITE + r"(?:" + IMPERATIVE.pattern[1:] + r"|" + QUESTION.pattern.replace("^", "") + r")"
+                  r"|,[ \t]*(?:and[ \t]+|but[ \t]+)?(?:please|(?:can|could|would|will)[ \t]+you)[ \t]+\w|\w[^.!?\n]*\?", re.I)
 
 
 def asks(text):
-    """Does something follow the courtesy that wants an answer or an action? Asking someone to wait is neither."""
-    return bool(ASKS.search(COURTESY.sub("", text.strip(), count=1)))
+    """Does something follow the courtesy that wants an answer or an action?"""
+    rest = COURTESY.sub("", text.strip(" \t\n,;:—–-"), count=1).lstrip(" \t,;:—–-")
+    return bool(ASKS.search(WAIT_CLAUSE.sub("", rest)))
 
 
 def thanked(db, room, prose):
@@ -331,7 +334,7 @@ def thanked(db, room, prose):
         courtesy = COURTESY.pattern[1:]
         named_first = re.fullmatch(LEAD, before, re.I) and re.match(r"[ \t,;:—–-]*" + courtesy, after, re.I)
         named_last = (re.fullmatch(LEAD + courtesy + r"(?:[ \t]*,?[ \t]*|[^.!?;\n]*,[ \t]*)", before, re.I)
-                      and re.match(r"[ \t]*(?:[.!?,;:—–\n-]|$)", after))
+                      and (re.match(r"[ \t]*(?:[.!?,;:—–\n-]|$)", after) or QUESTION.match(after.lstrip()) or re.match(r"[ \t]+please\b", after, re.I)))
         found.append((row["id"], after.lstrip(" \t,;:—–-") if named_first else after) if named_first or named_last else None)
     return found[0] if len(found) == 1 else None
 

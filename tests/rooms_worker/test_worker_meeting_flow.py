@@ -784,7 +784,8 @@ def _who(pair):
     'MC, thanks. Only you, in one short sentence: which one tool would you bring? [E2E]', 'MC, thanks. Please check the logs.',
     'Thanks, MC. Which tool would you bring?', 'Thank you MC. Open a defect for it.', 'Thanks for the review, MC. What is next?',
     'MC, thanks, can you plan the agenda for tomorrow?', 'Okay MC thanks! And now summarize the meeting.', 'Great, MC. Draft the plan for next week.',
-    '@mc thanks. How does the schedule look?', 'MC, thanks for the plan. Can you explain the schedule?'])
+    '@mc thanks. How does the schedule look?', 'MC, thanks! Check the plan.', 'Thanks, MC, check the plan.', 'MC, thanks, check the plan.',
+    'Thanks, MC what is next?', 'Thanks MC please draft the agenda.', 'Thanks, MC. Stop the schedule job.', 'Thanks, MC. Can you wait? No: what is the plan?', 'MC, thanks for the plan. Can you explain the schedule?'])
 @pytest.mark.parametrize('target', [None, ['mc', 'cos'], 'mc'])
 def test_a_question_after_thanks_goes_to_the_one_he_thanked(pair, body, target):
     """Staging, 8 December: CoS answered "MC, thanks. Only you, ...: which one tool would you bring?"."""
@@ -795,7 +796,8 @@ def test_a_question_after_thanks_goes_to_the_one_he_thanked(pair, body, target):
 
 @pytest.mark.parametrize('body,expected', [
     ('Thanks, MC.', 'mc'), ('MC thanks', 'mc'), ('MC, thanks for the plan for today.', 'mc'), ('Thanks, CoS. The build is fixed.', 'cos'),
-    ('Thanks, MC. Wait until I ask.', 'mc')])
+    ('Thanks, MC. Wait until I ask.', 'mc'), ('Thanks, MC?', 'mc'), ('Thanks, MC. Wait?', 'mc'), ('Thanks, MC. Please wait?', 'mc'),
+    ('MC, thanks. Can you wait?', 'mc'), ('MC, thanks, can you wait for me?', 'mc'), ('MC, thanks. Please stop.', 'mc')])
 def test_plain_thanks_get_at_most_a_light_reply_from_the_one_he_thanked(pair, body, expected):
     pair.say(body)
     assert _who(pair) == (set(), {expected})
@@ -813,7 +815,20 @@ def test_thanks_never_take_a_message_away_from_whom_it_is_for(pair, body, tools,
 
 def test_a_question_after_thanks_resumes_a_waiting_teammate_and_plain_thanks_do_not(pair):
     pair.say('MC, wait.')
-    pair.say('MC, thanks. No hurry.')
+    for body in ('MC, thanks. No hurry.', 'Thanks, MC?', 'MC, thanks. Can you wait?'):
+        pair.say(body)
+        assert _who(pair) == (set(), set())
+    pair.call('POST', f'/rooms/{pair.room}/events', {'body': 'Thanks?', 'target': 'mc'})
     assert _who(pair) == (set(), set())
     pair.say('MC, thanks. What did you find?')
     assert _who(pair) == ({'mc'}, set())
+
+
+def test_the_longest_message_is_read_quickly(pair):
+    import time
+    from domains.records.meetings import addressed_names
+    with pair.store.connect() as db:
+        for body in ('Thanks, MC. ' + 'a, ' * 5300, 'thanks ' + ', ' * 7900, 'MC, thanks ' + 'please ' * 2200, 'Thanks, MC. ' + 'can you ' * 1900, ' ' * 15900 + 'MC', 'Thanks, MC. ' + 'wait ' * 3100):
+            began = time.monotonic()
+            addressed_names(db, pair.room, body[:16000])
+            assert time.monotonic() - began < 1, body[:20]
