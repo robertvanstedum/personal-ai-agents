@@ -189,46 +189,56 @@ def build_footer(text: str):
 AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
-_COUNT = re.compile(r"\b(\d+) (failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?)\b")
-_FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
-_STOPPED_EARLY = re.compile(r"stopping after \d+ failures?", re.I)
+_COUNT_WORDS = r"failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?|rerun"
+# pytest's closing line only, the whole line ("==== 1 failed, 6454 passed in 301.22s (0:05:01) ====", or -q's bare form):
+# a traceback or source line that merely holds count words never counts (review of 6fce6144, finding 1).
+_CLOSING = re.compile(rf"=*\s*((?:\d+ (?:{_COUNT_WORDS})(?:, )?)+|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*")
+_PAIR = re.compile(rf"(\d+) ({_COUNT_WORDS})")
+_FAILED_LINE = re.compile(r"(?:FAILED|ERROR) (\S+\.py(?:::.*?)?)(?: - .*)?")
+_STOPPED_EARLY = re.compile(r"!+ stopping after (\d+) failures? !+")
 FAILING_SHOWN = 5
 
 
 def test_counts(summary):
     """Chain break 13 (9 Dec): what a pytest run's tail says, read rather than pasted. {"counts": "1 failed, 6,454
-    passed", "failing": [test ids], "stopped_early": bool} from pytest's closing line, or None when the tail has no such
-    line (another test runner, or output cut before it). The runner keeps the raw tail with the job either way."""
+    passed", "failing": [test ids], "stopped_after": N or None} from pytest's closing line, or None when the tail has no
+    such line (another test runner, a killed run, or output cut before it). The runner keeps the raw tail either way."""
     if not isinstance(summary, str) or not summary.strip():
         return None
     lines = summary.replace("\r", "").splitlines()
     for line in reversed(lines):
-        pairs = _COUNT.findall(line)
-        if pairs and ("=" in line or " in " in line):
-            counts = ", ".join(f"{int(n):,} {word}" for n, word in pairs)
-            failing = []
-            for other in lines:
-                m = _FAILED_LINE.match(other.strip())
-                if m and m.group(1) not in failing:
-                    failing.append(m.group(1)[:200])
-            return {"counts": counts, "failing": failing, "stopped_early": bool(_STOPPED_EARLY.search(summary))}
+        m = _CLOSING.fullmatch(line.strip())
+        if not m:
+            continue
+        counts = m.group(1) if m.group(1) == "no tests ran" else ", ".join(
+            f"{int(n):,} {word}" for n, word in _PAIR.findall(m.group(1)))
+        failing = []
+        for other in lines:
+            f = _FAILED_LINE.fullmatch(other.rstrip())            # pytest's summary lines start at column 0
+            if f and f.group(1) not in failing:
+                failing.append(f.group(1)[:200])
+        stop = _STOPPED_EARLY.search(summary)
+        return {"counts": counts, "failing": failing, "stopped_after": int(stop.group(1)) if stop else None}
     return None
 
 
 def test_result_words(summary) -> str:
     """The end of the build note's test line: the counts and the failing tests, or the run's last line when pytest's
     closing line is not in the tail. Never the whole tail: that is source and traceback noise (break 13)."""
+    summary = summary if isinstance(summary, str) else ""
     got = test_counts(summary)
     if got:
         words = ". Result: " + got["counts"]
-        if got["stopped_early"]:
+        if got["stopped_after"] == 1:
             words += "; the run stopped at the first failure, so later tests did not run"
+        elif got["stopped_after"]:
+            words += f"; the run stopped after {got['stopped_after']} failures, so later tests did not run"
         if got["failing"]:
             shown = got["failing"][:FAILING_SHOWN]
             more = len(got["failing"]) - len(shown)
             words += ". Failing: " + ", ".join(f"`{t}`" for t in shown) + (f" and {more} more" if more > 0 else "")
         return words + "."
-    for line in reversed((summary or "").splitlines()):
+    for line in reversed(summary.splitlines()):
         if line.strip():
             return ". No pytest totals in the kept output; its last line: «" + " ".join(line.split())[:200] + "»"
     return ""

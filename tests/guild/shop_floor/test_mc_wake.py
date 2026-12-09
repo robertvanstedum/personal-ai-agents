@@ -519,7 +519,7 @@ def test_a_build_wake_names_the_test_totals_and_a_migration_as_a_platform_fact(w
     item = mc_wake.job_items(wake.jobs, NOW)[0]
     note, context = mc_wake.describe(item, floor=wake.floor, pr_files=PR_FILES)
     trusted, data = context.split(mc_wake.DATA_HEAD)
-    assert "Database change: the pull request adds or changes 1 migration file(s)" in trusted
+    assert "Database change: the pull request touches 1 migration file(s)" in trusted
     assert "migration must run before the new code" in trusted
     assert "Tests, as the runner recorded them: exit code 0. Result: 2,186 passed, 1 skipped." in data
     assert "domains/cos/chief_of_staff.py" in data and "Migration files: domains/guild/db/migrations/011_" in data
@@ -538,11 +538,21 @@ def test_the_waker_reads_pr_files_only_for_a_build_pr_in_its_own_repo_and_never_
     monkeypatch.setattr(G, "pull_files", lambda r, n: calls.append(n) or ("ok", PR_FILES))
     waker = _waker(wake)
     assert waker.pr_files(item) == PR_FILES and calls == [869]
+    assert waker.pr_files(item) == PR_FILES and calls == [869]          # once per item, not on every pass
     other = dict(item.facts["job"], result_detail=dict(BUILD_DETAIL, pr_url="https://github.com/someone/else/pull/869"))
-    assert waker.pr_files(mc_wake.Item(**{**item.__dict__, "facts": {"job": other}})) is None and calls == [869]
+    assert _waker(wake).pr_files(mc_wake.Item(**{**item.__dict__, "facts": {"job": other}})) is None and calls == [869]
     monkeypatch.setattr(G, "pull_files", lambda r, n: (_ for _ in ()).throw(RuntimeError("down")))
-    assert waker.pr_files(item) is None
-    monkeypatch.setattr(G, "pull_files", lambda r, n: ("not_found", []))
-    assert waker.pr_files(item) is None
+    assert _waker(wake).pr_files(item) is None
+    monkeypatch.setattr(G, "pull_files", lambda r, n: ("unreachable", []))
+    waker = _waker(wake)
+    assert waker.pr_files(item) is None and item.key not in waker._pr_files   # a timeout is tried again later
     monkeypatch.setattr(W, "settings", lambda env: None)
-    assert waker.pr_files(item) is None
+    assert _waker(wake).pr_files(item) is None
+
+
+def test_odd_build_detail_values_never_stop_a_wake(wake):
+    _job(wake, result_detail={"pr_url": 869, "tests": {"command": ["pytest"], "exit_code": 1, "summary": ["x"]}})
+    item = mc_wake.job_items(wake.jobs, NOW)[0]
+    assert _waker(wake).pr_files(item) is None
+    note, context = mc_wake.describe(item, floor=wake.floor, pr_files=["not a dict", {"name": "a.py"}])
+    assert "exit code 1" in context and "a.py" in context

@@ -291,7 +291,7 @@ def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
     migrations = migration_files(pr_files)
     if migrations:
         # The platform's own reading of GitHub's file list, so it stands as a fact (break 15: nobody flagged migration 011).
-        lines.append(f"Database change: the pull request adds or changes {len(migrations)} migration file(s), listed in "
+        lines.append(f"Database change: the pull request touches {len(migrations)} migration file(s), listed in "
                      "the data below. Say so plainly: it needs the owner's approval, and the migration must run before the "
                      "new code is deployed.")
     lines += [ASK, DATA_HEAD]
@@ -308,8 +308,9 @@ def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
     elif tests is not None:
         data.append("Tests: not run by the runner" + (f" ({fenced(tests.get('note'), 60)})" if tests.get("note") else ""))
     if pr_files:
-        names = [f["name"] for f in pr_files[:PR_FILES_SHOWN]]
-        more = len(pr_files) - len(names)
+        listed = [str(f.get("name") or "?") for f in pr_files if isinstance(f, dict)]
+        names = listed[:PR_FILES_SHOWN]
+        more = len(listed) - len(names)
         data.append("Files in the pull request, as GitHub lists them: " + fenced(", ".join(names), 3000)
                     + (f" and {more} more" if more > 0 else ""))
         if migrations:
@@ -369,6 +370,7 @@ class Waker:
         self.root = getattr(asks, "root", None) or (os.path.join(folder, "agent_requests") if folder else None)
         self.woken = Woken(self.root) if self.root else None
         self._logged = set()
+        self._pr_files = {}
 
     def _once(self, what, message):
         if what not in self._logged:
@@ -450,9 +452,11 @@ class Waker:
             return None
         detail = item.facts["job"].get("result_detail")
         url = detail.get("pr_url") if isinstance(detail, dict) else None
-        m = _PR_URL.fullmatch(url or "")
+        m = _PR_URL.fullmatch(url) if isinstance(url, str) else None
         if not m:
             return None
+        if item.key in self._pr_files:                 # read once per item, not on every pass a busy turn makes wait
+            return self._pr_files[item.key]
         try:
             from .mc_tools_wiring import github_api_reader, settings
             from core.mc_tools.github_api import pull_files
@@ -465,7 +469,10 @@ class Waker:
             self._once("pr_files", f"mc wake: a pull request's files could not be read ({type(exc).__name__}); the wake "
                                    "goes on without them")
             return None
-        return files if state == "ok" and files else None
+        got = files if state == "ok" and files else None
+        if state in ("ok", "not_found", "path_invalid"):            # an answer, kept; a timeout is tried on a later pass
+            self._pr_files[item.key] = got
+        return got
 
     def _wake(self, item: Item, now: float) -> str:
         from . import api, feature_environ

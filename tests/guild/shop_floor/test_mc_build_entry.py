@@ -476,3 +476,16 @@ def test_the_test_line_says_the_totals_the_failing_test_and_an_early_stop_never_
     assert J.test_result_words("") == "" and J.test_counts(None) is None
     many = "\n".join(f"FAILED tests/t.py::test_{i} - x" for i in range(7)) + "\n7 failed in 1s"
     assert J.test_result_words(many).endswith("`tests/t.py::test_4` and 2 more.")
+
+
+def test_only_pytests_own_closing_line_counts_never_a_traceback_or_another_tool():
+    for tail in ("    assert out == '= 5 passed'\nE   AssertionError",            # a killed run's cut tail
+                 "E  assert '1 passed in 2s' == '2 failed'",
+                 "Found 3 errors in 2 files (checked 10 source files)"):        # mypy
+        assert J.test_counts(tail) is None and J.test_result_words(tail).startswith(". No pytest totals")
+    assert J.test_result_words("==== no tests ran in 0.01s ====") == ". Result: no tests ran."
+    tail = ("    ERROR = 1\nERROR root: x\nFAILED tests/t.py::test_x[a b] - boom\n"
+            "!!!!! stopping after 3 failures !!!!!\n= 3 failed, 2 passed, 1 rerun in 4.0s =")
+    assert J.test_result_words(tail) == (". Result: 3 failed, 2 passed, 1 rerun; the run stopped after 3 failures, so "
+                                         "later tests did not run. Failing: `tests/t.py::test_x[a b]`.")
+    assert J.test_result_words(["not", "text"]) == "" and J.test_result_words(7) == ""
