@@ -788,8 +788,11 @@ class TasksAdapter:
             ob = self.client.get("outbox", ob_id)
             return ob is not None and ob["bundle_digest"] == digest and isinstance(ob.get("packet"), dict)
         caps = {r: w["cost_cap_usd"] for r, w in card["workers"].items()}
+        from services.partnership_tasks.find_work import worker_words
         return self._effect(host, caller, b, capability, canonical, op, steps, verify,
-                            f"Delegated {child_id} to {holder} ({kind}). Nothing runs yet: Robert must approve its work "
+                            f"Delegated {child_id} to the {holder} seat ({kind}). Who will do it: {worker_words(card)}. "
+                            "Tell the owner exactly that; if it is simulated, say so plainly and never say it will be "
+                            "built or reviewed. Nothing runs yet: Robert must approve its work "
                             f"card (cap {', '.join(f'{r} ${c}' for r, c in caps.items())}) {CARD_PLACE}; say exactly "
                             f"that, and never claim the work started. It is not in the task view. Once it is approved, "
                             f"minimoi_task_list shows the step's work_card and state: read them before you say what still waits.")

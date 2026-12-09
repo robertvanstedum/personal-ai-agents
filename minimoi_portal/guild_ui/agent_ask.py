@@ -29,13 +29,23 @@ from .stores import CLAUDE_CODE, CODEX, GROK, GUILD_PLATFORM
 
 REPORT_NOTE_MAX = 4000                 # existing guild.floor_messages SQL constraint, not the owner's input limit
 
-def report_note(name: str, request_id: str, text: str) -> str:
+def report_link(base: str | None, conversation_id: str, request_id: str) -> str | None:
+    """The owner's page with one report in full (chain break 6, 9 Dec), or None where no base is known."""
+    if not base or not conversation_id or not request_id:
+        return None
+    return f"{base}/api/v1/conversations/{conversation_id}/agent-requests/{request_id}/report"
+
+
+def report_note(name: str, request_id: str, text: str, link: str | None = None) -> str:
     """Bound only the conversation presentation. The original ledger is never cut."""
     header = f"**{name}'s report** (agent-authored; not a verification and not an approval)\n\n"
+    if link:
+        header += f"[Open the whole report]({link})\n\n"
     if len(header) + len(text) <= REPORT_NOTE_MAX:
         return header + text
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    notice = (f"**Excerpt only — full report retained in the request ledger; it is not available in full here.**\n\n"
+    where = "the link above opens it in full" if link else "it is not available in full here"
+    notice = (f"**Excerpt only — full report retained in the request ledger; {where}.**\n\n"
               f"Request: `{request_id}` · Full report: {len(text):,} characters · SHA-256: `{digest}`\n\n---\n\n")
     available = max(0, REPORT_NOTE_MAX - len(header) - len(notice))
     return header + notice + text[:available]
@@ -50,8 +60,10 @@ GROUPS = {"both": ["claude-code", "codex"], "all": ["claude-code", "codex", "gro
           "claude": ["claude-code"]}
 _ASK = re.compile(r"^ASK (claude-code|claude|codex|grok|both|all)(?: \+files(:latest)?)?: ([^\x00-\x1f\x7f]{1,%d})$" % TITLE_ACCEPT_MAX)
 OFF_WORDS = "Asking the agents is not switched on. Nothing was sent."
-BLOCK_CHARS = 8000                     # the whole status block, for one turn
-REPORT_CHARS = 3000                    # one agent report inside it (cut visibly)
+# A report reaches MC whole: the ledger keeps at most 16 KiB of it (ledger.TEXT_MAX), so nothing it holds is cut here.
+# Chain break 6, 9 Dec: a 3,000-character cut hid the reviewer's main warning. The block makes room for one whole report.
+BLOCK_CHARS = 20000                    # the whole status block, for one turn
+REPORT_CHARS = 16 * 1024               # one agent report or question inside it (cut visibly only past the ledger's own limit)
 PROGRESS_CHARS = 300
 OPEN_MAX = 5                           # open requests listed (newest first)
 TOLD_MAX = 600                         # event ids remembered per conversation
@@ -555,6 +567,8 @@ def answered_ask(current_text, earlier, to):
 
 
 class AskService:
+    link_base = None                       # the portal's mount ("/guild-next"), set at attach: reports carry the owner's link
+
     def __init__(self, root: str, *, scrub=lambda t: t):
         self.root, self.scrub = root, scrub
 
@@ -778,7 +792,8 @@ class AskService:
                 out.append((f"reqnu-{r['request_id']}-{e['event_id']}", f"**{name} needs you:** {e['text']}", AUTHORS[to]))
         res = next((e for e in doc["events"] if e["kind"] == "result"), None)
         if res is not None:
-            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"]), AUTHORS[to]))
+            link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
+            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"], link), AUTHORS[to]))
         return out
 
     def sync(self, conv: dict, floor) -> dict:
@@ -888,9 +903,12 @@ class AskService:
                     label = "report" if e["kind"] == "result" else "question for the owner"
                     body = self.scrub(e["text"])
                     cut = len(body) - REPORT_CHARS
-                    body = body[:REPORT_CHARS] + (f"\n[cut: {cut} more characters; the whole text is in the conversation]" if cut > 0 else "")
+                    link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
+                    body = body[:REPORT_CHARS] + (f"\n[cut: {cut} more characters, also not in the conversation note]" if cut > 0 else "")
                     line = (f"- {r['request_id']}: {who} sent a {label} at {e['at']}:\n"
                             f"BEGIN {code}\n{body}\nEND {code}")
+                    if link and label == "report":      # written by the platform, outside the agent's text
+                        line += f"\n  (Platform: the owner's link to this whole report is {link}. Give it with your summary.)"
                 news.append((e["event_id"], line))
         for d in open_docs:
             blocked = self.blocked_words(d["request"]["to"])
@@ -1049,6 +1067,7 @@ def attach(app, blueprint_name: str, services, environ=None):
         return None
     from .payment_scrub import scrub
     svc = AskService(os.path.join(folder, "agent_requests"), scrub=scrub)
+    svc.link_base = app.extensions[blueprint_name].get("url_prefix") or None
     app.extensions[blueprint_name]["agent_asks"] = svc
     return svc
 
@@ -1099,7 +1118,34 @@ def requests_sync(cid):
     return jsonify(out)
 
 
+def request_report(cid, rid):
+    """One report of this conversation's request, whole, as plain text for the owner (chain break 6, 9 Dec). Read-only. The
+    text is another agent's: served as text/plain, never as a page, so nothing in it can run."""
+    from flask import Response
+    api = _api()
+    svc = service()
+    if svc is None:
+        return json_error("agent_requests_off", OFF_WORDS, 409)
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    doc = ar.load(svc.root, rid) if re.fullmatch(r"r-[0-9a-f]{20,40}", rid or "") else None
+    if doc is None or doc["request"].get("conversation_id") != conv["id"]:
+        return json_error("not_found", "There is no such request in this conversation.", 404)
+    parts = [e for e in doc["events"] if e["kind"] in ("result", "needs_you", "progress")]
+    if not parts:
+        return json_error("no_report", "That request has no report yet.", 404)
+    name = NAMES.get(doc["request"]["to"], doc["request"]["to"])
+    label = {"result": "Report", "needs_you": "Question for the owner", "progress": "Progress"}
+    text = "\n\n".join(f"== {label[e['kind']]} from {name}, {e['at']} ==\n\n{e['text']}" for e in parts)
+    head = (f"{name} on request {rid}: \"{doc['request'].get('action', '')[:200]}\"\n"
+            "Written by the agent: not a verification and not an approval.\n\n")
+    return Response(head + text, mimetype="text/plain", headers={"X-Content-Type-Options": "nosniff",
+                                                                 "Content-Disposition": "inline", "Cache-Control": "no-store"})
+
+
 RULES = [
     ("/conversations/<cid>/agent-requests", "api_agent_requests", requests_list, ["GET"]),
+    ("/conversations/<cid>/agent-requests/<rid>/report", "api_agent_request_report", request_report, ["GET"]),
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),
 ]

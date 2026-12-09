@@ -54,6 +54,22 @@ def card_state(ob, now) -> str:
             "refused": "refused at handover", "fenced": "closed, the task changed"}.get(ob["state"], ob["state"])
 
 
+def worker_words(card) -> str | None:
+    """Who will really do a card's work, in plain words, from the card itself: the seat can say claude-code while the
+    card's actor is the simulated fakework worker, and the owner must never be told a build ran when nothing did."""
+    workers = (card or {}).get("workers") if isinstance(card, dict) else None
+    if not isinstance(workers, dict) or not workers:
+        return None
+    out = []
+    for role, w in sorted(workers.items()):
+        actor, route = (w or {}).get("actor"), (w or {}).get("route")
+        if actor == "fakework":
+            out.append(f"{role}: a simulated worker (fakework). No model runs and nothing is built or reviewed")
+        else:
+            out.append(f"{role}: {actor}" + (f" on {route}" if route else ""))
+    return "; ".join(out)
+
+
 class _Store:
     """Every record the caller may read, loaded once for one answer."""
 
@@ -91,7 +107,8 @@ class _Store:
 def _step(store, child, now):
     cards = sorted(store.cards.get(child["task_id"], []), key=lambda ob: ob["created_at"])
     return {"task_id": child["task_id"], "title": _cut(child["outcome"], 120), "holder": child["holder"],
-            "state": child["state"], "work_card": card_state(cards[-1], now) if cards else "no work card yet"}
+            "state": child["state"], "work_card": card_state(cards[-1], now) if cards else "no work card yet",
+            "worker": worker_words(cards[-1].get("packet")) if cards else None}
 
 
 def _task(store, t, now):
