@@ -426,6 +426,11 @@ class Waker:
             if not items:
                 return "idle"
             if Woken.spent(doc, now) >= DAILY_MAX:
+                # Said once per held item (chain break 78: a build finished, no wake came, and nothing said why).
+                self._once("capped:" + _day(now) + ":" + items[-1].key,
+                           f"mc wake: the daily cap of {DAILY_MAX} wake turns is used up for {_day(now)} (UTC); "
+                           f"{len(items)} finished item(s) wait for the next UTC day, if they are under a day old by "
+                           f"then: {', '.join(i.key for i in items[-10:])}")
                 return "capped"
             from .floor_state import mc_view
             if not self.services.mc_turns or not mc_view(self.services, notes_ok=True)["turns"]:

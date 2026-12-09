@@ -222,6 +222,22 @@ def test_daily_cap(wake):
     assert _waker(wake, NOW + 86400).run_once() == "idle"      # the eleventh is a day old by tomorrow: skipped, not queued
 
 
+def test_daily_cap_is_said_once_per_held_item(wake, caplog):
+    for i in range(mc_wake.DAILY_MAX + 1):
+        _job(wake, ended=NOW - 600 + i)
+    waker = _waker(wake)
+    for _ in range(mc_wake.DAILY_MAX):
+        assert waker.run_once() == "woken"
+    with caplog.at_level("WARNING", logger=mc_wake._log.name):
+        assert waker.run_once() == "capped" and waker.run_once() == "capped"
+        said = [r.getMessage() for r in caplog.records if "daily cap" in r.getMessage()]
+        assert len(said) == 1 and "1 finished item(s)" in said[0] and "job:" in said[0]
+        _job(wake, ended=NOW - 300)
+        assert waker.run_once() == "capped"
+        said = [r.getMessage() for r in caplog.records if "daily cap" in r.getMessage()]
+        assert len(said) == 2 and "2 finished item(s)" in said[1]
+
+
 def test_record_counts_per_day_and_replaces_the_file_whole(tmp_path):
     import os
     woken = mc_wake.Woken(str(tmp_path))

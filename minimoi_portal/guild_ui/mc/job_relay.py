@@ -56,8 +56,11 @@ TEST_NOTES = ("no_tests_selected", "no_changes", "cancelled", "deadline_reached"
 _COUNT_WORDS = r"failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?|rerun"
 # pytest's closing line only, the whole line ("==== 1 failed, 6454 passed in 301.22s (0:05:01) ====", or -q's bare form):
 # a traceback or source line that merely holds count words never counts (review of 6fce6144, finding 1).
-_CLOSING = re.compile(rf"=*\s*((?:\d+ (?:{_COUNT_WORDS})(?:, )?)+|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*")
-_PAIR = re.compile(rf"(\d+) ({_COUNT_WORDS})")
+# pytest-subtests adds "2 subtests passed" to the same line (chain break 79: the CoS suite's "2191 passed, 1 skipped,
+# 2 subtests passed in 67.44s" was read as no totals at all).
+_COUNT = rf"(?:subtests? )?(?:{_COUNT_WORDS})"
+_CLOSING = re.compile(rf"=*\s*((?:\d+ {_COUNT}(?:, )?)+|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*")
+_PAIR = re.compile(rf"(\d+) ({_COUNT})")
 _FAILED_LINE = re.compile(r"(?:FAILED|ERROR) (\S+\.py(?:::.*?)?)(?: - .*)?")
 _STOPPED_EARLY = re.compile(r"!+ stopping after (\d+) failures? !+")
 FAILING_SHOWN = 5

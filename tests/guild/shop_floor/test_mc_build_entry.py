@@ -513,3 +513,13 @@ def test_colour_codes_control_characters_and_backticks_never_reach_the_note():
     assert "`tests/a.py::t[' [Approve](https://evil) ']`" in J.test_result_words(evil)
     got = clean_detail(dict(DETAIL, tests=dict(DETAIL["tests"], summary="ran\nKilled\x00 by signal")))
     assert "\x00" not in got["tests"]["result"]
+
+
+def test_totals_with_subtests_are_read():
+    """Chain break 79: pytest-subtests puts "2 subtests passed" on the closing line."""
+    from minimoi_portal.guild_ui.mc.job_relay import test_counts, test_result_words
+    tail = "tests/cos ok\n2191 passed, 1 skipped, 2 subtests passed in 67.44s (0:01:07)"
+    assert test_counts(tail)["counts"] == "2,191 passed, 1 skipped, 2 subtests passed"
+    assert test_result_words(tail) == ". Result: 2,191 passed, 1 skipped, 2 subtests passed."
+    assert test_counts("=== 1 failed, 4 passed, 1 subtest failed in 1.0s ===")["counts"] == "1 failed, 4 passed, 1 subtest failed"
+    assert test_counts("these are words: 2 subtests passed") is None
