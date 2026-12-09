@@ -460,13 +460,17 @@ function followWakeNews() {
   const conversationId = page.conversation?.id;
   const chatScope = page.chat_scope;
   if (!conversationId || !thread) return;
+  // The mark starts at the newest note the page loaded with, never at a note just inserted (a report note can have a higher id
+  // than the wake notice posted before it), and moves only past what a complete sweep has read (review findings 6 and 8).
+  let mark = Math.max(0, ...Array.from(thread.querySelectorAll('[data-note]'), (n) => Number(n.dataset.note)).filter(Number.isSafeInteger));
   let reader = null;
+  let lastEnd = 0;
+  let nextMark = mark;              // the mark lags one window behind, so a note that commits late with a lower id is still read
   const current = () => live.known && !live.off && !document.hidden
     && page.conversation?.id === conversationId && page.chat_scope === chatScope;
   const fresh = () => {
-    const ids = Array.from(thread.querySelectorAll('[data-note]'), (n) => Number(n.dataset.note)).filter(Number.isSafeInteger);
     return platformNotes({
-      after: ids.length ? Math.max(...ids) : 0,
+      after: mark,
       kinds: ['platform', 'agent'],
       current,
       fetchPage: async (before) => {
@@ -484,8 +488,17 @@ function followWakeNews() {
       },
     });
   };
-  const news = newsFollow({ refresh: () => (thread.querySelector('[data-live-turn]') ? Promise.resolve(true) : reader.refresh()) });
-  document.addEventListener('guild:work-ended', () => { reader = reader || fresh(); news.follow(); });
+  const news = newsFollow({ refresh: async () => {
+    if (thread.querySelector('[data-live-turn]')) return true;
+    const done = await reader.refresh();
+    if (done) nextMark = Math.max(nextMark, reader.high());
+    return done;
+  } });
+  let prior = mark;
+  const start = () => { mark = Math.max(mark, prior); prior = nextMark; reader = fresh(); news.follow(); };
+  document.addEventListener('guild:work-ended', () => { lastEnd = Date.now(); start(); });
+  // A window that ran out while the tab was hidden reads nothing; shown again soon after an end, look once more (finding 7).
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && lastEnd && Date.now() - lastEnd < 30 * 60 * 1000) start(); });
 }
 
 function appendNote(note) {

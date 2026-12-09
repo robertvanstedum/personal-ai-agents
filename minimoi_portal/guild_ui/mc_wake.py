@@ -364,7 +364,14 @@ class Waker:
                 # What ended before the switch was on is history, not news (first staging start, 9 Dec: five catch-up
                 # wakes about work already discussed). It is remembered without a turn; only later ends wake.
                 keys = [i.key for i in items]
-                self.woken._update(lambda d: d["keys"].update({k: now for k in keys}))
+                try:
+                    self.woken._update(lambda d: d["keys"].update({k: now for k in keys}))
+                except Exception as exc:
+                    self._once("baseline_failed", f"mc wake: the first-start record could not be written ({type(exc).__name__}); "
+                                                  "no wake turn is started")
+                    return "unreadable"
+                _log.warning("mc wake: first start; %d item(s) that ended before it are recorded without a turn: %s",
+                             len(keys), ", ".join(keys[:20]))
                 return "baseline"
             if not items:
                 return "idle"

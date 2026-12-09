@@ -483,3 +483,13 @@ def test_the_first_start_remembers_what_already_ended_without_a_turn(wake):
     assert waker.run_once() == "idle"                  # the old end never wakes
     _job(wake, ended=NOW - 10)
     assert waker.run_once() == "woken" and old is not None
+
+
+def test_a_first_start_record_that_cannot_be_written_starts_no_turn(wake, monkeypatch):
+    import os
+    _job(wake)
+    waker = _waker(wake)
+    os.remove(waker.woken.path)
+    monkeypatch.setattr(waker.woken, "_update", lambda fn: (_ for _ in ()).throw(OSError("disk")))
+    assert waker.run_once() == "unreadable"
+    assert wake.runtime.sent == []

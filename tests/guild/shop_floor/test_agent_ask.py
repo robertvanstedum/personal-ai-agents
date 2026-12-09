@@ -1063,3 +1063,26 @@ def test_a_typed_review_carries_its_attachment_to_the_ledger(tmp_path):
             ledger.clean_envelope({**envelope, "pull_request": bad})
     with _pytest.raises(ar.Refused):
         ledger.clean_envelope({k: v for k, v in envelope.items() if k != "pull_request"})
+
+
+def test_a_retry_of_an_accepted_ask_is_frozen_even_if_the_attachment_changed(tmp_path):
+    svc = AskService(str(tmp_path))
+    first = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review PR 870."}, "n-9", ["claude-code"],
+                    attachment={"name": "pr-870-aaaaaaaaaaaa.diff", "text": "diff one"})
+    again = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review PR 870."}, "n-9", ["claude-code"],
+                    attachment={"name": "pr-870-bbbbbbbbbbbb.diff", "text": "diff two"})
+    assert first[0]["ok"] is True and first[0]["created"] is True
+    assert again[0]["ok"] is True and again[0]["created"] is False
+    assert again[0]["request_id"] == first[0]["request_id"] and again[0]["attached"]["name"] == "pr-870-aaaaaaaaaaaa.diff"
+
+
+def test_mc_is_told_the_diff_went_only_when_it_did(tmp_path):
+    from types import SimpleNamespace
+    from minimoi_portal.guild_ui.mc_tools_wiring import AgentAsker
+    svc = AskService(str(tmp_path))
+    pr = {"name": "pr-870-aaaaaaaaaaaa.diff", "text": "diff"}
+    made, _ = AgentAsker(svc)("c-0123456789abcdef", "Review PR 870.", "n-1", ["claude-code"], pr_attachment=pr)
+    assert made[0].get("pr_attached") is True
+    hand = AgentAsker(svc, handoffs=lambda cid, text: {"name": "handoff.md", "text": "pasted"})
+    made, _ = hand("c-0123456789abcdef", "Review PR 870 with the hand-off.", "n-2", ["claude-code"], pr_attachment=pr)
+    assert made[0]["ok"] and not made[0].get("pr_attached")

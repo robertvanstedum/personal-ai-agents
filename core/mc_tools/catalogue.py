@@ -97,3 +97,40 @@ def validate(name: str, arguments) -> dict:
 
 def capability(name: str) -> str:
     return TOOLS[name]["capability"]
+
+
+# What a tool's refusal adds after an argument mistake: never a value, only the tool's own shape (chain break 52).
+SHAPE_HINTS = {
+    "minimoi_agent_request": "When the owner's own words name exactly one pull request, MiniMoi attaches its diff by itself: "
+                             "never paste code, diffs or commits into analysis. To pass his words on as they are, use "
+                             "minimoi_agent_ask.",
+}
+
+
+def shape_words(name) -> str:
+    """'<tool> takes: …' from the tool's schema (fields, required or optional, allowed values, text limits), or ''."""
+    tool = TOOLS.get(name) if isinstance(name, str) else None
+    if not tool:
+        return ""
+    schema = tool["parameters"]
+    required = set(schema.get("required", ()))
+    parts = []
+    for key, spec in schema.get("properties", {}).items():
+        bits = ["required" if key in required else "optional"]
+        kind = spec.get("type")
+        if "enum" in spec:
+            bits.append("one of " + ", ".join(map(str, spec["enum"])))
+        elif kind == "string":
+            bits.append(f"text of at most {spec['maxLength']} characters" if "maxLength" in spec else "text")
+        elif kind == "integer":
+            bits.append("a whole number")
+        elif kind == "array":
+            items = spec.get("items", {})
+            allowed = f" from {', '.join(map(str, items['enum']))}" if "enum" in items else ""
+            bits.append(f"a list of {spec.get('minItems', 0)} to {spec.get('maxItems', '?')}{allowed}")
+        elif kind == "boolean":
+            bits.append("true or false")
+        parts.append(f"{key} ({'; '.join(bits)})")
+    words = f"{name} takes: {', '.join(parts)}; nothing else." if parts else f"{name} takes no arguments."
+    hint = SHAPE_HINTS.get(name)
+    return f"{words} {hint}" if hint else words

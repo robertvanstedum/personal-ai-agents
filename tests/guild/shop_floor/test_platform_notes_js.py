@@ -116,3 +116,9 @@ const f=newsFollow({refresh:async()=>{calls++;throw Error('net');},schedule:(fn,
 now:()=>t,every:10,forMs:30});
 f.follow(); const [at,fn]=queue.shift(); t=at; fn(); await new Promise(r=>setTimeout(r,0));
 const rescheduled=queue.length; f.stop(); return [calls,rescheduled,queue.length];""") == [1, 1, 0]
+
+
+def test_high_moves_only_after_a_complete_sweep():
+    assert run("""let ok=false; const s=platformNotes({after:10,current:()=>true,
+fetchPage:async()=> ok ? page([note(15),note(12)]) : {ok:false},insert:()=>{}});
+await s.refresh(); const before=s.high(); ok=true; await s.refresh(); return [before,s.high()];""") == [10, 15]

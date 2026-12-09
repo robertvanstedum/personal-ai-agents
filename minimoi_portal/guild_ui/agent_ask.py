@@ -291,6 +291,12 @@ _OWNER_AGENT = r"(?:claude[ -]code|claude|codex|grok|both|all|everyone)"       #
 _OWNER_VERB = r"(?:ask|tell|task|contact|message|ping|notify|send|write\s+to|reach(?:\s+out\s+to)?|get\s+in\s+touch\s+with|pull\s+in|bring\s+in|loop\s+in|get(?=\s+(?:claude\s+code|\S+)\s+to\b))"
 _OWNER_DIRECT = re.compile(r"\b" + _OWNER_VERB + r"\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 _OWNER_TO = re.compile(r"\b(?:hand|send|pass|forward|give|assign)\b[^.!?;\n]{0,250}?\bto\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
+# Speaking to the agent directly: "Claude Code, please review PR 870" (chain break 53, 9 Dec: refused as unclear). Only at the
+# start of a clause, or after a colon behind a plain "send it / use the ask route" frame, and only before a request verb.
+_OWNER_VOCATIVE = re.compile(r"(?:^|:)\s*(?P<agent>claude[ -]code|claude|codex|grok)\s*,\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?"
+                             r"(?=(?:review|check|look|read|investigate|analy[sz]e|answer|confirm|explain|test|verify|assess|"
+                             r"compare|summari[sz]e|find|fix|build|write|draft|run|take\s+a\s+look|give|tell|say|reply|respond)\b)", re.I)
+_OWNER_VOCATIVE_FRAME = re.compile(r"\s*(?:please\s+)?(?:send|pass|route|put|use|go\s+through|forward)\b[^:]{0,80}:\s*", re.I)
 _OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not)\b", re.I)
 _OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could)\b", re.I)
 _OWNER_FILE = re.compile(r"\b(?:files?|attachments?|diffs?|patch(?:es)?|screenshots?|images?|documents?)\b", re.I)
@@ -376,8 +382,21 @@ def owner_ask_proposal(owner_text, proposal, current_doc_ids):
     clauses = list(_owner_clauses(owner_text))
     for clause in clauses:
         matches = sorted([* _OWNER_DIRECT.finditer(clause), * _OWNER_TO.finditer(clause)], key=lambda m: m.start())
+        vocative = _OWNER_VOCATIVE.search(clause)
+        if vocative and not matches:
+            before = clause[:vocative.start() + (1 if vocative[0].startswith(':') else 0)]
+            # Empty, or a plain routing frame with no agent, negation or condition in it; never reported speech.
+            # A group name is never a vocative ("Everyone, please check" may be a greeting); a second agent anywhere in the
+            # clause, or a time in the frame, makes it unclear (review findings).
+            if _OWNER_ANY_AGENT.search(clause[vocative.end():]) or re.search(r"\b(?:all|both)\b", clause[vocative.end():], re.I):
+                pass
+            elif not before.strip() or (_OWNER_VOCATIVE_FRAME.fullmatch(before) and not _OWNER_ANY_AGENT.search(before)
+                                      and not _OWNER_NEGATIVE.search(before) and not _OWNER_CONDITION.search(before)
+                                      and not re.search(r"\b(?:tomorrow|tonight|later|next|today|morning|afternoon|evening|"
+                                                        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|in\s+\d)", before, re.I)):
+                matches = [vocative]
         for match in matches:
-            prefix = clause[:match.start()].strip()
+            prefix = "" if match is vocative else clause[:match.start()].strip()
             who = match['agent'].lower().replace(' ', '-')
             if _OWNER_NEGATIVE.search(prefix) or re.search(r'\bno\b', prefix, re.I):
                 excluded |= set(recipients(who))
@@ -664,6 +683,17 @@ class AskService:
                 action = action + "\n\n" + evidence_lines(manifest)
             expected = dict(frm="mc", to=who, action=action, conversation_id=conv.get("id"), origin="owner_message_via_mc",
                             **({"attachment": attachment} if attachment is not None else {}))     # #756: the pasted hand-off rides beside the request
+            try:
+                first = (ar.load(self.root, rid) or {}).get("request")
+            except Exception:
+                first = None                                 # unreadable: the write below refuses and reconciles, as before
+            if first is not None and first.get("action") == action:
+                # A retry of this note: the first accepted request is frozen, even if what would be attached has changed since
+                # (a new push, GitHub down), so a retry never reads as "could not confirm" (review of chain fixes, finding 2).
+                made.append({"request_id": first["request_id"], "to": who, "created": False, "listening": self.listening(who), "ok": True,
+                             **({"routed_from": routed_from} if routed_from else {}),
+                             **({"attached": {"name": first["attachment"]["name"], "bytes": first["attachment"]["bytes"]}} if first.get("attachment") else {})})
+                continue
             try:
                 req, created = ar.create_request(self.root, request_id=rid, **{k: v for k, v in expected.items() if k != "action"}, action=action)
                 made.append({"request_id": req["request_id"], "to": who, "created": created, "listening": self.listening(who), "ok": True,

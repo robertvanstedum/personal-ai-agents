@@ -687,6 +687,11 @@ class AgentAsker:
         if attachment is None and pr_attachment is not None:   # a pasted hand-off wins; else the named PR's diff (break 49)
             attachment = pr_attachment
         made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
+        if pr_attachment is not None and attachment is pr_attachment:     # what went, for MC's words (finding 1)
+            name = pr_attachment.get("name")
+            for m in made:
+                if m.get("ok") and (m.get("attached") or {}).get("name") == name:
+                    m["pr_attached"] = True
         return made, self.asks.words(made)
 
 
