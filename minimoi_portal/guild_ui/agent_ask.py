@@ -1015,10 +1015,11 @@ class TurnState:
     """What the next MC turn carries about this conversation's agent requests: ``text`` is appended after the owner's words (and any files), and
     ``mark()`` is called only when MC's answer to the turn is confirmed (a complete, kept answer), never at dispatch, so a refused, failed, timed-out or cancelled turn consumes nothing."""
 
-    def __init__(self, svc, conversation_id, text, included, finished=(), work=None):
+    def __init__(self, svc, conversation_id, text, included, finished=(), work=None, work_snapshot=None):
         self.svc, self.conversation_id, self.text, self.included = svc, conversation_id, text, included
         self.finished = list(finished)          # #585: MC's finished handoffs, across conversations, named in ``text``
         self.work = work                        # chain break 7: tracked-work signatures named in ``text`` (work_changes)
+        self.work_snapshot = work_snapshot
 
     def mark(self):
         try:
@@ -1035,7 +1036,7 @@ class TurnState:
         if self.work:
             try:
                 from .work_changes import save
-                save(self.svc.root, self.work)
+                save(self.svc.root, self.work, self.work_snapshot)
             except Exception:
                 import logging
                 logging.getLogger("guild_ui.agent_ask").warning("tracked-work changes not marked as told")
@@ -1058,11 +1059,11 @@ def turn_state(conv) -> TurnState | None:
         try:
             from . import feature_environ
             from .work_changes import client_from, line as work_line
-            work, work_sigs = work_line(svc.root, client_from(feature_environ()))
+            work, work_sigs, work_now = work_line(svc.root, client_from(feature_environ()))
         except Exception:
-            work, work_sigs = "", None               # the turn goes on exactly as before
+            work, work_sigs, work_now = "", None, None   # the turn goes on exactly as before
         joined = "\n\n".join(x for x in (text, finished, work) if x)   # after this conversation's status; MC opens its answer with it
-        return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs) if joined else None
+        return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs, work_now) if joined else None
     except Exception:
         return None
 
