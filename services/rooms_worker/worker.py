@@ -370,14 +370,14 @@ class Worker:
         """One meeting this partner replied in: read its members and newest messages with the partner's own credential and hand them
         to the host, after the reply and again when something new was said there, until the meeting was quiet for an hour. Whoever
         answers first in a round learns the other's answer this way. A read after the fact: it cannot change, stop or repeat a reply.
-        The host decides what it keeps. CoS's service answers one request at a time and a release restarts both, so whatever went
-        wrong is tried again, a few times; then it is let go until the next reply in that meeting."""
+        The host decides what it keeps, and keeps nothing while a guest is in the room. CoS's service answers one request at a time
+        and a release restarts both, so whatever went wrong is tried again, a few times; then it is let go until the next reply there."""
         with self._lock:
             room = next((r for r, w in self._untold.items() if w["at"] <= self.clock.time()), None)
             if room is None:
                 return
             waiting = self._untold.pop(room)
-        turn, status, now = waiting["turn"], 0, self.clock.time()
+        turn, status = waiting["turn"], 0
         try:
             status, data = self.mc.call("GET", f"/rooms/{room}?after={waiting['after']}")
             events = [e for e in data["events"] if e["kind"] in TELL_KINDS][-TELL_ROWS:] if status == 200 else []
@@ -385,7 +385,7 @@ class Worker:
                 status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
                                           "members": [{"id": m["id"]} for m in data["members"]], "rows": [told_row(e) for e in events]})
                 if status == 200:
-                    waiting.update(last=events[-1]["seq"], until=now + TELL_LOOK_FOR_S)
+                    waiting.update(last=events[-1]["seq"], until=self.clock.time() + TELL_LOOK_FOR_S)
                     if len(events) == TELL_ROWS:
                         waiting["after"] = events[0]["seq"] - 1
         except Unavailable:
@@ -393,6 +393,7 @@ class Worker:
         except Exception as error:           # never print payloads or secrets
             log(event="tell_host_error", turn=turn["id"], kind=type(error).__name__)
             status = 0
+        now = self.clock.time()              # after the calls: a slow one must not use up the wait before the next
         if status == 200:
             waiting.update(tries=0, at=now + TELL_LOOK_S)
             again = now < waiting["until"]

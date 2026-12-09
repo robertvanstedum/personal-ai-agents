@@ -14,7 +14,7 @@ from test_worker import env  # noqa: F401
 from test_cos_meeting_verifier import rig  # noqa: F401
 from worker_helpers import FakeRelay, Session
 from core.recent_talk import MeetingTalk
-from services.rooms_worker.clients import Records
+from services.rooms_worker.clients import Records, Unavailable
 from services.rooms_worker.cos import CoS
 from services.rooms_worker.journal import TurnJournal
 from services.rooms_worker.portal_mc import PortalMC
@@ -117,6 +117,23 @@ def test_who_answers_first_learns_what_was_said_after_it_until_the_meeting_is_qu
     m.e.clock.now += TELL_LOOK_FOR_S
     idle(m)
     assert not m.w._untold and {method for method, _ in reads} == {"GET"}       # quiet for an hour: no more reads, and never a write
+
+
+def test_a_slow_read_does_not_use_up_the_wait_before_the_next_try(met):
+    m, real, slow = met, met.w.mc.call, []
+
+    def call(method, path, *a, **k):
+        if method == "GET":
+            slow.append(1)
+            m.e.clock.now += 15
+            raise Unavailable("timed out")
+        return real(method, path, *a, **k)
+    m.w.mc.call = call
+    m.e.say("Everyone, good morning")
+    assert m.w.run_once()
+    for _ in range(5):
+        m.w.run_once()
+    assert len(slow) == 1 and m.w._untold
 
 
 def test_only_the_newest_ten_and_only_from_a_room_still_his_own(met):
