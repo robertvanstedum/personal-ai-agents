@@ -39,6 +39,9 @@ def wake(floored, monkeypatch, tmp_path):
     asks = AskService(str(tmp_path / "agent_requests"))
     asks.link_base = mount.get("url_prefix")
     mount["agent_asks"] = asks
+    told = tmp_path / "agent_requests" / "told"         # the switch has been on before: no first-start baseline here
+    told.mkdir(parents=True, exist_ok=True)
+    (told / mc_wake.WOKEN_FILE).write_text('{"keys": {}, "day": "", "count": 0}')
     jobs = SimpleNamespace(store=JobStore(str(tmp_path / "jobstore")))
     mount["jobs"] = jobs
     from minimoi_portal.guild_ui.conversations import conversations_of
@@ -190,10 +193,10 @@ def test_switch_off_does_nothing(wake, tmp_path):
     _job(wake)
     wake.mount["feature_environ"] = {k: v for k, v in wake.mount["feature_environ"].items() if k != mc_wake.FLAG}
     waker = _waker(wake)
+    before = open(waker.woken.path).read()
     assert waker.run_once() == "off"
     assert wake.runtime.sent == [] and wake.ledger.events == []
-    import os
-    assert not os.path.exists(waker.woken.path)
+    assert open(waker.woken.path).read() == before
     assert mc_wake.attach(wake.app, "guild_ui_next", wake.services) is None
 
 
@@ -468,3 +471,15 @@ def test_a_voice_only_turn_prepares_and_commits_no_board_outcome(wake, monkeypat
                         principal=wake.principal, note=note2, note_id="owner-board-0002", request_id=uuid.uuid4().hex,
                         ledger_turn=None)
     assert calls[0] == "prepare"
+
+
+def test_the_first_start_remembers_what_already_ended_without_a_turn(wake):
+    import os
+    old = _job(wake)
+    waker = _waker(wake)
+    os.remove(waker.woken.path)                        # the switch is turned on for the first time
+    assert waker.run_once() == "baseline"
+    assert wake.runtime.sent == [] and wake.ledger.events == []
+    assert waker.run_once() == "idle"                  # the old end never wakes
+    _job(wake, ended=NOW - 10)
+    assert waker.run_once() == "woken" and old is not None

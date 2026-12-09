@@ -349,6 +349,7 @@ class Waker:
         from . import _worker_config
         now = self.clock()
         try:
+            fresh = self.woken._raw() is None          # no file yet: the first pass after the switch is turned on
             doc = self.woken.read()
         except Unreadable as exc:
             self._once("unreadable", f"mc wake: {self.woken.path} cannot be read ({exc}); no wake turn is started and "
@@ -359,6 +360,12 @@ class Waker:
             if self.mount.get("agent_asks") is not None:
                 found += request_items(self.root, now)
             items = sorted((i for i in found if i.key not in doc["keys"]), key=lambda i: i.at)
+            if fresh:
+                # What ended before the switch was on is history, not news (first staging start, 9 Dec: five catch-up
+                # wakes about work already discussed). It is remembered without a turn; only later ends wake.
+                keys = [i.key for i in items]
+                self.woken._update(lambda d: d["keys"].update({k: now for k in keys}))
+                return "baseline"
             if not items:
                 return "idle"
             if Woken.spent(doc, now) >= DAILY_MAX:
