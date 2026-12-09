@@ -10,9 +10,14 @@ build     workspace-write: edits only inside the fresh checkout; no network for 
           else: the test runner and local git reads and ``git add`` (BUILD_ALLOWED). git push, the GitHub CLI, curl,
           wget and the web tools are denied by name (BUILD_DISALLOWED); every other shell command needs an approval
           that print mode cannot give, so it is refused. It does not commit: the runner does, after it exits.
+          When the runner has a test interpreter (``--test-python``, the one its own test run uses), the builder is
+          given that exact command, ``<interpreter> -B -m pytest``, by absolute path: the Mac's PATH has no ``python``
+          and its ``python3`` has no pytest (seen in the PR 872 build, 9 Dec). Installing stays refused (pip, uv), and
+          the builder is told the checkout has no remote: commits a brief names are already in it, read with git show.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -37,11 +42,40 @@ BUILD_PREAMBLE = (
 BUILD_ALLOWED = ("Bash(python -m pytest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)", "Bash(git status:*)",
                  "Bash(git diff:*)", "Bash(git log:*)", "Bash(git add:*)", "Bash(node --check:*)")
 BUILD_DISALLOWED = ("Bash(git push:*)", "Bash(gh:*)", "WebFetch", "WebSearch", "Bash(curl:*)", "Bash(wget:*)")
+# With the runner's test interpreter: its exact pytest command, git show, and installing refused by name.
+_TEST_PYTHON = re.compile(r"^/[A-Za-z0-9_./+-]+$")     # an absolute path a permission rule can hold as it is
+BUILD_INSTALL_DENIED = ("Bash(pip:*)", "Bash(pip3:*)", "Bash(uv:*)", "Bash(python -m pip:*)", "Bash(python3 -m pip:*)")
 
 
-def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None = None) -> list[str]:
+def test_command(test_python) -> str | None:
+    """The builder's own test command for ``test_python``, or None when there is none or its path cannot sit in a rule."""
+    path = str(test_python or "")
+    if not _TEST_PYTHON.fullmatch(path) or ".." in path.split("/"):
+        return None
+    return f"{path} -B -m pytest"
+
+
+def build_preamble(test: str | None) -> str:
+    if test is None:
+        return BUILD_PREAMBLE
+    return (
+        "This is a build: you are on a branch the runner made for this job. Edit files in this checkout only. "
+        f"Run the tests that cover what you changed from the checkout's top folder with exactly `{test} <paths>`: "
+        "that Python already has the project's test packages, and nothing can be installed (pip and uv are refused). "
+        "Tests that need a database or a service this machine does not give you are skipped; say which. "
+        "git status, git diff, git log, git show and git add are also available, and no other shell command is. "
+        "The checkout has no remote, so do not fetch or pull: commits the brief names are already here, so read them "
+        "with git show or git log. Do not commit: the runner commits your changes after you finish, runs the tests "
+        "itself and reports its own result. End your answer with a short summary: what you changed, and which tests you "
+        "ran with their real results. If you ran none, or any failed, say so plainly.\n\n"
+    )
+
+
+def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None = None,
+         test_python: str | None = None) -> list[str]:
     """The argument vector for one task. ``binary`` is the pinned path a version 2 host starts (launch contract, R6.7-d
-    step 1; host.yaml ``tools``); without it, version 1's bare names, unchanged for production's runner."""
+    step 1; host.yaml ``tools``); without it, version 1's bare names, unchanged for production's runner.
+    ``test_python``: the runner's test interpreter; a Claude Code build may then run its exact pytest command."""
     prompt = PREAMBLE + brief
     if actor == "codex":
         sandbox = "read-only" if scope == "research" else "workspace-write"
@@ -56,9 +90,12 @@ def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None 
             return [binary or "claude", "-p", prompt, "--output-format", "json", "--permission-mode", "dontAsk",
                     "--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob"]
         # claude 2.1.x: --allowedTools and --disallowedTools each take a list of rules (checked with --help, 27 Nov).
-        return [binary or "claude", "-p", PREAMBLE + BUILD_PREAMBLE + brief, "--output-format", "json",
-                "--permission-mode", "acceptEdits", "--allowedTools", *BUILD_ALLOWED,
-                "--disallowedTools", *BUILD_DISALLOWED]
+        test = test_command(test_python)
+        allowed = BUILD_ALLOWED if test is None else (f"Bash({test}:*)", *BUILD_ALLOWED, "Bash(git show:*)")
+        denied = BUILD_DISALLOWED if test is None else (*BUILD_DISALLOWED, *BUILD_INSTALL_DENIED,
+                                                        f"Bash({test_python} -m pip:*)")
+        return [binary or "claude", "-p", PREAMBLE + build_preamble(test) + brief, "--output-format", "json",
+                "--permission-mode", "acceptEdits", "--allowedTools", *allowed, "--disallowedTools", *denied]
     if actor == "fakework":
         # Its program is the brief itself (no preamble: it must start with "fakework/1"). It has no tools, no network
         # and no provider client; the runtime adds its channel, sink and cap (runner._launch, cost.UNIT_ENFORCERS). A

@@ -694,7 +694,9 @@ def run_once(dispatcher, cfg: RunnerConfig, *, now=_now, sleep=time.sleep) -> di
     except workspace.WorkspaceError as exc:
         return _finish(dispatcher, cfg, env, "failed", [], {"code": str(exc)})
     try:
-        argv, child_env = enforcer.apply(commands.argv(env.actor, env.scope, env.brief, task_dir),
+        test_python = cfg.test_command[0] if cfg.test_command else None     # the builder runs the same interpreter
+        argv, child_env = enforcer.apply(commands.argv(env.actor, env.scope, env.brief, task_dir,
+                                                       test_python=test_python),
                                          workspace.child_env(), env.cost_cap_usd)
     except Exception:
         return _finish(dispatcher, cfg, env, "refused", [], {"code": "cost_limit_unenforceable"})
