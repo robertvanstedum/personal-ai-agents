@@ -1326,8 +1326,11 @@ class ToolService:
             else:
                 effect = effects.begin_standing_effect(conn, b, effects.request("agent.ask.owner_note", canonical),
                                                        operation_id=op, worker=self.worker)
+        b, pr_attachment, pr_words = self._pr_attachment(caller, b, text)
         try:
-            made, words = self.agent_ask(b.conversation_id, text, b.note_request_id, to)
+            made, words = self.agent_ask(b.conversation_id, text, b.note_request_id, to,
+                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}))
+            words = (words or "") + pr_words if words is not None else words
         except Exception:
             _log.exception("mc tools: agent ask outcome unknown")
             made, words = None, None
@@ -1411,15 +1414,7 @@ class ToolService:
             from .github_api import pull_diff
             if self.github_api is None:
                 return refused("tool_unavailable")
-            with self._tx() as conn:
-                b = self._bind_again(conn, caller, b)
-                with _cursor(conn) as cur:            # anyone can write on GitHub: the turn and conversation are tainted
-                    cur.execute("""UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s
-                        AND claim_generation=%s""", (b.ledger_id, b.generation))
-                    cur.execute("""INSERT INTO guild.mc_tool_conversation_taint (principal_id, environment, conversation_id)
-                        VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
-                        DO UPDATE SET last_read_at = clock_timestamp()""",
-                        (self.principal, self.environment, b.conversation_id))
+            b = self._github_taint(caller, b)
             state, pr, diff = pull_diff(self.github_api, pr_number)
             if state != "ok":
                 return result("refused", "pull_request_unreadable", f"Pull request #{pr_number} could not be read from "
@@ -1496,6 +1491,37 @@ class ToolService:
         heard = "" if made.get("listening") else f" No {who} session was seen listening, so it waits until one picks it up; if it's urgent he can go to {who} directly."
         return result("done", "requested", f"Asked {who} for {'a review' if purpose == 'review' else 'an analysis'} of {subject}. Say you chose "
                       f"{who}, in a few words.{heard} It is recorded, not yet done; its report comes back when {who} finishes.", data)
+
+    def _github_taint(self, caller, b):
+        """Anyone can write on GitHub: the turn and the conversation are tainted before a read, as in _github_get."""
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            with _cursor(conn) as cur:
+                cur.execute("""UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s
+                    AND claim_generation=%s""", (b.ledger_id, b.generation))
+                cur.execute("""INSERT INTO guild.mc_tool_conversation_taint (principal_id, environment, conversation_id)
+                    VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
+                    DO UPDATE SET last_read_at = clock_timestamp()""",
+                    (self.principal, self.environment, b.conversation_id))
+        return b
+
+    def _pr_attachment(self, caller, b, words):
+        """(b, attachment or None, words for the result). When the owner's words name exactly one pull request, its diff
+        and head commit travel with his message (chain break 49: a review asked word for word got no diff)."""
+        number = _pull_request_named(words)
+        if number is None or self.github_api is None:
+            return b, None, ""
+        from .github_api import pull_diff
+        b = self._github_taint(caller, b)
+        state, pr, diff = pull_diff(self.github_api, number)
+        diff = self.agent_ask.scrub(diff) if state == "ok" and diff and hasattr(self.agent_ask, "scrub") else diff
+        if state != "ok" or not (diff or "").strip():
+            return b, None, f" Pull request #{number} could not be read from GitHub ({state}), so its diff did not go with it."
+        head = (f"Pull request #{pr['number']} ({pr['title']}), branch {pr['head_ref']} at commit {pr['head_sha']}, "
+                f"{pr['files_shown']} of {pr['files_total']} files{' (cut; the rest is on GitHub)' if pr['cut'] else ''}. "
+                f"Attached by MiniMoi from GitHub. {pr['url']}\n\n")
+        return b, {"name": f"pr-{pr['number']}-{pr['head_sha'][:12]}.diff", "text": head + diff}, \
+            f" Pull request #{pr['number']}'s diff at commit {pr['head_sha'][:12]} went with it."
 
     def _agent_request_withdraw(self, args, caller, observation):
         """Robert took it to the builder himself (spec A5): the queued typed request is withdrawn so it can't run later as a

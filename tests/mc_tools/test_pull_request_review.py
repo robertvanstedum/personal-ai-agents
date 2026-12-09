@@ -67,3 +67,21 @@ def test_the_build_reply_says_master_craftsman_reports_back_only_when_woken(monk
     assert "not told" in _after_build()
     monkeypatch.setenv("MINIMOI_MC_WAKE", "1")
     assert "reports on it here by itself" in _after_build()
+
+
+def test_the_owners_words_naming_one_pr_send_its_diff_and_a_pasted_handoff_wins():
+    from types import SimpleNamespace
+    from core.mc_tools.service import ToolService
+    r, _ = reader({"/pulls/870": Resp(200, {**PR, "title": "Hot fix"}), "/pulls/870/files": Resp(200, FILES)})
+    fake = SimpleNamespace(github_api=r, agent_ask=SimpleNamespace(scrub=lambda t: t), _github_taint=lambda caller, b: b)
+    b, att, words = ToolService._pr_attachment(fake, None, "b", "Ask Claude Code to review PR #870 independently")
+    assert att["name"] == "pr-870-aaaaaaaaaaaa.diff" and "diff --git a/a.py" in att["text"] and SHA in att["text"]
+    assert "went with it" in words
+    assert ToolService._pr_attachment(fake, None, "b", "review it please")[1] is None
+    assert ToolService._pr_attachment(fake, None, "b", "PR 870 or PR 869?")[1] is None
+    from minimoi_portal.guild_ui.mc_tools_wiring import AgentAsker
+    sent = []
+    asks = SimpleNamespace(ask=lambda conv, note, nid, to, attachment=None: sent.append(attachment) or [], words=lambda made: "ok")
+    AgentAsker(asks)("c-1", "review PR 870", "n-1", ["claude-code"], pr_attachment=att)
+    AgentAsker(asks, handoffs=lambda cid, text: {"name": "handoff.md", "text": "pasted"})("c-1", "x", "n-1", ["grok"], pr_attachment=att)
+    assert sent[0] is att and sent[1]["name"] == "handoff.md"

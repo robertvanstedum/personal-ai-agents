@@ -671,7 +671,7 @@ class AgentAsker:
     def withdraw(self, conversation_id, request_id):
         return self.asks.withdraw_typed(conversation_id, request_id)
 
-    def __call__(self, conversation_id, note_text, note_request_id, to):
+    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None):
         attachment = None
         if self.handoffs is not None:
             from .agent_ask import HANDOFF_TRUNCATED
@@ -684,6 +684,8 @@ class AgentAsker:
             except Exception:
                 words = "Not sent. Your message speaks of a pasted hand-off, and it could not be read just now. Nothing was put to any agent."
                 return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
+        if attachment is None and pr_attachment is not None:   # a pasted hand-off wins; else the named PR's diff (break 49)
+            attachment = pr_attachment
         made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
         return made, self.asks.words(made)
 
