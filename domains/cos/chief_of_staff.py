@@ -12,6 +12,7 @@ Telegram polling is handled by telegram_cos_bot.py (minimoi_cos_bot).
 DISABLE_TELEGRAM_POLL=1 must be set when cos-scheduler runs alongside cos-bot.
 """
 
+import html
 import json
 import hmac
 import logging
@@ -133,6 +134,11 @@ def _db():
     finally:
         if conn:
             conn.close()
+
+def _portal_link(path: str) -> str:
+    """Build a full URL from BASE_URL (same env as minimoi_portal/config.py)."""
+    base = os.environ.get("BASE_URL", "https://minimoi.ai").rstrip("/")
+    return f"{base}{path}"
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 
@@ -319,7 +325,7 @@ def _run_build_discipline_check() -> dict:
             f"⏰ <b>Build discipline:</b> {len(flagged)} item(s) stale "
             f"({threshold_days}+ days) → flagged blocked\n"
             + "\n".join(f"  • {t}" for t in flagged)
-            + "\nReview at /guild/build/queue"
+            + f"\nReview at {_portal_link('/guild/build/queue')}"
         )
         from utils.role import is_production
         if not is_production():
@@ -347,6 +353,7 @@ def _run_guest_nudge_check() -> dict:
     Loop G — hourly guest access request staleness nudge.
     First nudge after 2h pending; repeat every 6h thereafter.
     Sends one combined Telegram message for all stale requests.
+    Snoozed requests (snoozed_until in the future) are skipped.
     """
     try:
         with _db() as conn:
@@ -355,6 +362,7 @@ def _run_guest_nudge_check() -> dict:
                     SELECT id, name
                     FROM guild.guest_requests
                     WHERE status = 'requested'
+                      AND (snoozed_until IS NULL OR snoozed_until < NOW())
                       AND (
                         (last_nudged_at IS NULL     AND requested_at < NOW() - INTERVAL '2 hours')
                         OR
@@ -368,26 +376,23 @@ def _run_guest_nudge_check() -> dict:
 
                 ids = [r["id"] for r in stale]
                 names = [r["name"] for r in stale]
-
-                cur.execute(
-                    "UPDATE guild.guest_requests SET last_nudged_at=NOW() WHERE id = ANY(%s)",
-                    [ids]
-                )
     except Exception as e:
         log.error("guest_nudge_check error: %s", e)
         return {"nudged": 0, "error": str(e)}
 
     count = len(names)
     if count == 1:
-        body = f"  • {names[0]}"
+        body = f"  • {html.escape(names[0])}"
     else:
-        body = "\n".join(f"  • {n}" for n in names)
+        body = "\n".join(f"  • {html.escape(n)}" for n in names)
 
+    link = _portal_link("/guild/operate")
     msg = (
         f"🔔 <b>Guest access — {count} pending request{'s' if count > 1 else ''}</b>\n"
         f"{body}\n"
-        f"Review at /guild"
+        f"Review at {link}"
     )
+    sent = False
     from utils.role import is_production
     if not is_production():
         log.info("guest_nudge_check: standby — Telegram suppressed")
@@ -397,15 +402,28 @@ def _run_guest_nudge_check() -> dict:
             token   = get_cos_token()
             chat_id = _get_chat_id() or os.environ.get("TELEGRAM_CHAT_ID", "8379221702")
             if token:
-                requests.post(
+                resp = requests.post(
                     f"https://api.telegram.org/bot{token}/sendMessage",
                     json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"},
                     timeout=5,
                 )
-        except Exception:
-            pass
+                resp.raise_for_status()
+                sent = True
+        except Exception as e:
+            log.error("guest_nudge_check: Telegram send failed: %s", e)
 
-    log.info("guest_nudge_check: %d request(s) nudged", count)
+    if sent:
+        try:
+            with _db() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE guild.guest_requests SET last_nudged_at=NOW() WHERE id = ANY(%s)",
+                        [ids]
+                    )
+        except Exception as e:
+            log.error("guest_nudge_check: failed to update last_nudged_at: %s", e)
+
+    log.info("guest_nudge_check: %d request(s) nudged, sent=%s", count, sent)
     return {"nudged": count}
 
 

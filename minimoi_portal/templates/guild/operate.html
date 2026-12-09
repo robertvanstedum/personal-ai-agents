@@ -312,6 +312,11 @@
                 <input type="hidden" name="status" value="rejected">
                 <button type="submit" class="btn-reject">Reject</button>
               </form>
+              <form method="POST" action="/guild/guest-requests/{{ req.id }}/snooze">
+                <input type="hidden" name="csrf_token" value="{{ operate_csrf_token() }}">
+                <input type="hidden" name="days" value="7">
+                <button type="submit" class="btn-dismiss">Snooze 7d</button>
+              </form>
             </div>
           </div>
         {% endfor %}

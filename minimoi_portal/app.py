@@ -1714,7 +1714,7 @@ def _get_guest_requests() -> list:
     """Return guest requests sorted: pending first, then actioned, newest first."""
     try:
         return _guild_db_query(
-            "SELECT id, name, email, reason, domain, requested_at, status, actioned_at"
+            "SELECT id, name, email, reason, domain, requested_at, status, actioned_at, snoozed_until"
             " FROM guild.guest_requests"
             " ORDER BY CASE status WHEN 'requested' THEN 0 ELSE 1 END,"
             " requested_at DESC"
@@ -1819,6 +1819,36 @@ def update_guest_request_status(req_id):
                 print(f"⚠️  Guild Grant provisioning failed for request {req_id}: {e}")
 
     _update_guest_request_status(req_id, status)
+    return redirect(url_for("guild_operate"))
+
+
+def _operate_csrf_token() -> str:
+    token = session.get("operate_csrf")
+    if not token:
+        token = secrets.token_urlsafe(24)
+        session["operate_csrf"] = token
+    return token
+
+
+def _operate_csrf_ok() -> bool:
+    token = session.get("operate_csrf")
+    sent = request.form.get("csrf_token", "")
+    return bool(token) and secrets.compare_digest(sent, token)
+
+
+app.jinja_env.globals["operate_csrf_token"] = _operate_csrf_token
+
+
+@app.route("/guild/guest-requests/<int:req_id>/snooze", methods=["POST"])
+@_require_owner
+def snooze_guest_request(req_id):
+    if not _operate_csrf_ok():
+        return "CSRF token missing or invalid", 403
+    days = int(request.form.get("days", 7))
+    _guild_db_execute(
+        "UPDATE guild.guest_requests SET snoozed_until = NOW() + INTERVAL '%s days' WHERE id = %s",
+        [days, req_id]
+    )
     return redirect(url_for("guild_operate"))
 
 
