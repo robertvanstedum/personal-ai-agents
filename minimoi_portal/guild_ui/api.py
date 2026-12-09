@@ -811,8 +811,9 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id):
         environ = feature_environ()
     except RuntimeError:                              # an operator probe with no mount: no tools
         return NO_BINDING
-    from flask import has_request_context
-    if has_request_context() and getattr(g, "mc_platform_outcome", None) is not None:
+    from flask import has_app_context
+    # g lives in the app context: a worker's voiced turn (mc_wake.py) has no request, and must not get tools either.
+    if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
         return NO_BINDING                             # a voiced platform outcome only speaks (review P2-1): no tools
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
                   note_id=note_id, session_conversation_id=session_conversation_id(conv, principal))
