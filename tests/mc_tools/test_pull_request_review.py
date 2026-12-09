@@ -152,3 +152,15 @@ def test_only_the_public_repositorys_diff_skips_the_payment_scrubber():
     private = SimpleNamespace(github_api=SimpleNamespace(repo="someone/private-repo"), agent_ask=scrub)
     assert ToolService._diff_text(public, "+SECRET") == "+SECRET"
     assert ToolService._diff_text(private, "+SECRET") == "+[removed]"
+
+
+# ── chain break 15: a build's pull request files, by name, for the wake turn ───────────────────
+
+def test_pull_files_lists_names_only_inside_the_repo_and_never_the_token():
+    r, calls = reader({"/pulls/867/files": Resp(200, FILES)})
+    assert G.pull_files(r, 867) == ("ok", [{"name": "a.py", "status": "modified"}, {"name": "img.png", "status": "added"}])
+    assert [u for u, _, _ in calls] == [G.API + "/repos/robertvanstedum/personal-ai-agents/pulls/867/files"]
+    assert G.pull_files(reader({})[0], 867) == ("not_found", [])
+    assert G.pull_files(r, True) == ("path_invalid", []) and G.pull_files(r, 0) == ("path_invalid", [])
+    leaky = [{"filename": "tok-secret.py", "status": "added"}]
+    assert G.pull_files(reader({"/pulls/9/files": Resp(200, leaky)})[0], 9) == ("unreadable", [])

@@ -144,32 +144,13 @@ def pull_diff(reader: "GitHubRepoReader", number: int) -> tuple[str, dict | None
     """Chain break 18 (9 Dec): a reviewer on staging has no git, so a pull request review carries the diff itself.
     ("ok", meta, diff text) or (state, None, ""). GET only, inside the reader's one repository, with its token, which never
     appears in the result. meta: number, title, head_sha, head_ref, base_ref, url, files_total, files_shown, cut."""
-    if not isinstance(number, int) or isinstance(number, bool) or not 0 < number < 10_000_000:
+    if not _pr_number_ok(number):
         return "path_invalid", None, ""
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "minimoi-mc-tools", "X-GitHub-Api-Version": "2022-11-28"}
-    if reader._token:
-        headers["Authorization"] = f"Bearer {reader._token}"
-    codes = {401: "unauthenticated", 403: "not_permitted", 404: "not_found", 429: "rate_limited"}
-
-    def fetch(path, query=None):
-        r = reader._get(API + path, params=query, timeout=TIMEOUT_S, allow_redirects=False, headers=headers)
-        if r.status_code != 200:
-            raise _Stop(codes.get(r.status_code, "unreadable"))
-        if len(r.content or b"") > MAX_BYTES:
-            raise _Stop("too_large")
-        return r.json()
-
+    fetch = _pr_fetch(reader)
     base = f"/repos/{reader.repo}/pulls/{number}"
     try:
         pr = fetch(base)
-        files = []
-        for page in range(1, PR_FILE_PAGES + 1):
-            batch = fetch(base + "/files", {"per_page": 100, "page": page})
-            if not isinstance(batch, list):
-                raise _Stop("unreadable")
-            files += batch
-            if len(batch) < 100:
-                break
+        files = _pr_files(fetch, base)
     except _Stop as stop:
         return stop.state, None, ""
     except Exception:
@@ -199,6 +180,57 @@ def pull_diff(reader: "GitHubRepoReader", number: int) -> tuple[str, dict | None
     if not re.fullmatch(r"[0-9a-f]{40}", meta["head_sha"]):
         return "unreadable", None, ""
     return "ok", meta, text
+
+
+def pull_files(reader: "GitHubRepoReader", number: int) -> tuple[str, list]:
+    """Chain break 15 (9 Dec): the files a pull request changes, by name, so a wake turn (which has no tools) can say
+    that a build brings a database migration. ("ok", [{"name", "status"}, ...]) or (state, []). GET only, inside the
+    reader's one repository; at most PR_FILE_PAGES pages of 100."""
+    if not _pr_number_ok(number):
+        return "path_invalid", []
+    try:
+        files = _pr_files(_pr_fetch(reader), f"/repos/{reader.repo}/pulls/{number}")
+    except _Stop as stop:
+        return stop.state, []
+    except Exception:
+        return "unreachable", []
+    out = [{"name": str(f.get("filename") or "?")[:300], "status": str(f.get("status") or "")[:20]}
+           for f in files if isinstance(f, dict)]
+    if reader._token and reader._token in json.dumps(out):
+        return "unreadable", []
+    return "ok", out
+
+
+def _pr_number_ok(number) -> bool:
+    return isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000
+
+
+def _pr_fetch(reader):
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "minimoi-mc-tools", "X-GitHub-Api-Version": "2022-11-28"}
+    if reader._token:
+        headers["Authorization"] = f"Bearer {reader._token}"
+    codes = {401: "unauthenticated", 403: "not_permitted", 404: "not_found", 429: "rate_limited"}
+
+    def fetch(path, query=None):
+        r = reader._get(API + path, params=query, timeout=TIMEOUT_S, allow_redirects=False, headers=headers)
+        if r.status_code != 200:
+            raise _Stop(codes.get(r.status_code, "unreadable"))
+        if len(r.content or b"") > MAX_BYTES:
+            raise _Stop("too_large")
+        return r.json()
+    return fetch
+
+
+def _pr_files(fetch, base) -> list:
+    files = []
+    for page in range(1, PR_FILE_PAGES + 1):
+        batch = fetch(base + "/files", {"per_page": 100, "page": page})
+        if not isinstance(batch, list):
+            raise _Stop("unreadable")
+        files += batch
+        if len(batch) < 100:
+            break
+    return files
 
 
 class _Stop(Exception):

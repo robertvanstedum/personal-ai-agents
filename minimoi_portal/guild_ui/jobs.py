@@ -189,6 +189,51 @@ def build_footer(text: str):
 AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
 
 
+_COUNT = re.compile(r"\b(\d+) (failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?)\b")
+_FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
+_STOPPED_EARLY = re.compile(r"stopping after \d+ failures?", re.I)
+FAILING_SHOWN = 5
+
+
+def test_counts(summary):
+    """Chain break 13 (9 Dec): what a pytest run's tail says, read rather than pasted. {"counts": "1 failed, 6,454
+    passed", "failing": [test ids], "stopped_early": bool} from pytest's closing line, or None when the tail has no such
+    line (another test runner, or output cut before it). The runner keeps the raw tail with the job either way."""
+    if not isinstance(summary, str) or not summary.strip():
+        return None
+    lines = summary.replace("\r", "").splitlines()
+    for line in reversed(lines):
+        pairs = _COUNT.findall(line)
+        if pairs and ("=" in line or " in " in line):
+            counts = ", ".join(f"{int(n):,} {word}" for n, word in pairs)
+            failing = []
+            for other in lines:
+                m = _FAILED_LINE.match(other.strip())
+                if m and m.group(1) not in failing:
+                    failing.append(m.group(1)[:200])
+            return {"counts": counts, "failing": failing, "stopped_early": bool(_STOPPED_EARLY.search(summary))}
+    return None
+
+
+def test_result_words(summary) -> str:
+    """The end of the build note's test line: the counts and the failing tests, or the run's last line when pytest's
+    closing line is not in the tail. Never the whole tail: that is source and traceback noise (break 13)."""
+    got = test_counts(summary)
+    if got:
+        words = ". Result: " + got["counts"]
+        if got["stopped_early"]:
+            words += "; the run stopped at the first failure, so later tests did not run"
+        if got["failing"]:
+            shown = got["failing"][:FAILING_SHOWN]
+            more = len(got["failing"]) - len(shown)
+            words += ". Failing: " + ", ".join(f"`{t}`" for t in shown) + (f" and {more} more" if more > 0 else "")
+        return words + "."
+    for line in reversed((summary or "").splitlines()):
+        if line.strip():
+            return ". No pytest totals in the kept output; its last line: «" + " ".join(line.split())[:200] + "»"
+    return ""
+
+
 def build_summary(detail) -> str:
     """The lead of a build's result note (#693) from the runner's structured record: what the RUNNER recorded, never the
     agent's own account. "" when the runner supplied nothing usable. A fact that was not recorded is said as missing."""
@@ -203,7 +248,7 @@ def build_summary(detail) -> str:
     if isinstance(tests, dict) and tests.get("command"):
         code = tests.get("exit_code")
         how = "timed out" if tests.get("timed_out") else f"exit code {code}" if code is not None else "no exit code recorded"
-        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + (f". {tests['summary']}" if tests.get("summary") else ""))
+        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + test_result_words(tests.get("summary")))
     else:
         why = (tests or {}).get("note") if isinstance(tests, dict) else None
         lines.append("- Tests: not run by the runner" + (f" ({why.replace('_', ' ')})" if why else "") + ".")

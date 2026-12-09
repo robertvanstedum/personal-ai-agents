@@ -259,7 +259,7 @@ def test_a_build_result_note_leads_with_what_the_runner_recorded(w):
     assert text == ("Build result, as the runner recorded it:\n"
                     "- Branch: mc/1a2b3c4d-g1 at commit cccccccccccc\n"
                     "- Changed files: yes\n"
-                    "- Tests (run by the runner): `pytest tests/test_planning_mirror.py -q`, exit code 0. 18 passed in 2.1s\n"
+                    "- Tests (run by the runner): `pytest tests/test_planning_mirror.py -q`, exit code 0. Result: 18 passed.\n"
                     "- Draft pull request: https://github.com/example/repo/pull/7\n"
                     "Nothing was merged, released or deployed.\n\nClaude Code's own account, not verified by the runner:\n\n"
                     "I added the flag and a test.")                    # the footer is not said twice
@@ -456,3 +456,23 @@ def test_missing_creation_guard_is_refused(w):
     p.pop('_start_admit')
     assert api._start_proposed_research(found(w, note), p, scope='build') == ('refused', None)
     assert w.manager.store.active() == []
+
+
+# ── chain break 13: the note reads pytest's totals instead of pasting the tail ────────────────
+
+PYTEST_TAIL = ("    COS_SOUL_FILE = BASE_DIR / 'soul.md'\nE   RuntimeError: DATABASE_URL is not set\n"
+               "FAILED tests/test_guest_nudge_reminder.py::test_portal_url_default - RuntimeError\n"
+               "!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!\n"
+               "====== 1 failed, 6454 passed, 3 skipped in 301.22s (0:05:01) ======")
+
+
+def test_the_test_line_says_the_totals_the_failing_test_and_an_early_stop_never_source_noise():
+    words = J.test_result_words(PYTEST_TAIL)
+    assert words == (". Result: 1 failed, 6,454 passed, 3 skipped; the run stopped at the first failure, so later tests "
+                     "did not run. Failing: `tests/test_guest_nudge_reminder.py::test_portal_url_default`.")
+    assert "COS_SOUL_FILE" not in words
+    assert J.test_result_words("2186 passed, 1 skipped in 80.1s") == ". Result: 2,186 passed, 1 skipped."
+    assert J.test_result_words("ran something\nall good") == ". No pytest totals in the kept output; its last line: «all good»"
+    assert J.test_result_words("") == "" and J.test_counts(None) is None
+    many = "\n".join(f"FAILED tests/t.py::test_{i} - x" for i in range(7)) + "\n7 failed in 1s"
+    assert J.test_result_words(many).endswith("`tests/t.py::test_4` and 2 more.")

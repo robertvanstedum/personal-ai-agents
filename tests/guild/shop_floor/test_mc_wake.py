@@ -502,3 +502,47 @@ def test_the_wake_hands_mc_the_report_link_as_markdown():
                                "event": {"event_id": "e1", "text": "Looks fine."}})
     _, context = mc_wake.describe(item, link_base="/guild-next")
     assert "[Full report](/guild-next/api/v1/conversations/c-0123456789ab/agent-requests/r-0123456789abcdef01234567/report)" in context
+
+
+# ── chain breaks 15 and 46: the wake turn gets the test totals and a build's database change ──────────
+
+PR_URL = "https://github.com/robertvanstedum/personal-ai-agents/pull/869"
+BUILD_DETAIL = {"branch": "mc/1a2b3c4d-g1", "commit": "c" * 40, "pr_url": PR_URL,
+                "tests": {"command": ["pytest", "tests/cos"], "exit_code": 0, "timed_out": False,
+                          "summary": "lots of dots\n2186 passed, 1 skipped in 80.1s"}}
+PR_FILES = [{"name": "domains/cos/chief_of_staff.py", "status": "modified"},
+            {"name": "domains/guild/db/migrations/011_guest_requests_snoozed_until.sql", "status": "added"}]
+
+
+def test_a_build_wake_names_the_test_totals_and_a_migration_as_a_platform_fact(wake):
+    _job(wake, result_detail=BUILD_DETAIL)
+    item = mc_wake.job_items(wake.jobs, NOW)[0]
+    note, context = mc_wake.describe(item, floor=wake.floor, pr_files=PR_FILES)
+    trusted, data = context.split(mc_wake.DATA_HEAD)
+    assert "Database change: the pull request adds or changes 1 migration file(s)" in trusted
+    assert "migration must run before the new code" in trusted
+    assert "Tests, as the runner recorded them: exit code 0. Result: 2,186 passed, 1 skipped." in data
+    assert "domains/cos/chief_of_staff.py" in data and "Migration files: domains/guild/db/migrations/011_" in data
+    _, plain = mc_wake.describe(item, floor=wake.floor, pr_files=PR_FILES[:1])
+    assert "Database change" not in plain and "Migration files" not in plain
+
+
+def test_the_waker_reads_pr_files_only_for_a_build_pr_in_its_own_repo_and_never_fails_the_wake(wake, monkeypatch):
+    from core.mc_tools import github_api as G
+    from minimoi_portal.guild_ui import mc_tools_wiring as W
+    _job(wake, result_detail=BUILD_DETAIL)
+    item = mc_wake.job_items(wake.jobs, NOW)[0]
+    calls = []
+    monkeypatch.setattr(W, "settings", lambda env: {"github_read": True})
+    monkeypatch.setattr(W, "github_api_reader", lambda cfg: type("R", (), {"repo": "robertvanstedum/personal-ai-agents"})())
+    monkeypatch.setattr(G, "pull_files", lambda r, n: calls.append(n) or ("ok", PR_FILES))
+    waker = _waker(wake)
+    assert waker.pr_files(item) == PR_FILES and calls == [869]
+    other = dict(item.facts["job"], result_detail=dict(BUILD_DETAIL, pr_url="https://github.com/someone/else/pull/869"))
+    assert waker.pr_files(mc_wake.Item(**{**item.__dict__, "facts": {"job": other}})) is None and calls == [869]
+    monkeypatch.setattr(G, "pull_files", lambda r, n: (_ for _ in ()).throw(RuntimeError("down")))
+    assert waker.pr_files(item) is None
+    monkeypatch.setattr(G, "pull_files", lambda r, n: ("not_found", []))
+    assert waker.pr_files(item) is None
+    monkeypatch.setattr(W, "settings", lambda env: None)
+    assert waker.pr_files(item) is None

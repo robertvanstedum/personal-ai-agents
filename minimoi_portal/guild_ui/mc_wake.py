@@ -240,10 +240,11 @@ def fenced(text, limit=DETAIL_MAX) -> str:
     return _FENCE_CHARS.sub(" ", str(text or ""))[:limit].strip()
 
 
-def describe(item: Item, *, floor=None, link_base: str | None = None) -> tuple[str, str]:
-    """(the platform note's fixed words, the context MC gets): trusted fixed words, then one quoted DATA section."""
+def describe(item: Item, *, floor=None, link_base: str | None = None, pr_files=None) -> tuple[str, str]:
+    """(the platform note's fixed words, the context MC gets): trusted fixed words, then one quoted DATA section.
+    ``pr_files``: a build's pull request files as GitHub lists them (Waker.pr_files), or None when not read."""
     if item.kind == "job":
-        return _describe_job(item, floor)
+        return _describe_job(item, floor, pr_files)
     from core import agent_requests as ar
     from .agent_ask import report_link
     from .handoff_status import NAMES
@@ -265,8 +266,17 @@ def describe(item: Item, *, floor=None, link_base: str | None = None) -> tuple[s
     return note, "\n".join(lines)
 
 
-def _describe_job(item: Item, floor) -> tuple[str, str]:
-    from .jobs import AGENT_NAMES, ERROR_WORDS, result_request_id
+MIGRATION_PATH = re.compile(r"(?:^|/)migrations?/|\.sql$", re.I)
+PR_FILES_SHOWN = 40
+
+
+def migration_files(files) -> list:
+    """Chain break 15: the files of a pull request that change the database schema (a migrations folder or a .sql file)."""
+    return [f["name"] for f in files or () if isinstance(f, dict) and MIGRATION_PATH.search(str(f.get("name") or ""))]
+
+
+def _describe_job(item: Item, floor, pr_files=None) -> tuple[str, str]:
+    from .jobs import AGENT_NAMES, ERROR_WORDS, result_request_id, test_result_words
     job = item.facts["job"]
     who, state = AGENT_NAMES[job["agent"]], job["state"]
     scope = job.get("scope") if job.get("scope") in ("research", "build") else "delegated"
@@ -278,12 +288,32 @@ def _describe_job(item: Item, floor) -> tuple[str, str]:
              + (f" ({why})" if why else "") + "."]
     if state == "completed":
         lines.append("Its result note is already posted in this conversation, just above this turn.")
+    migrations = migration_files(pr_files)
+    if migrations:
+        # The platform's own reading of GitHub's file list, so it stands as a fact (break 15: nobody flagged migration 011).
+        lines.append(f"Database change: the pull request adds or changes {len(migrations)} migration file(s), listed in "
+                     "the data below. Say so plainly: it needs the owner's approval, and the migration must run before the "
+                     "new code is deployed.")
     lines += [ASK, DATA_HEAD]
     data = ["Title: " + fenced(job.get("title") or "Job", 160)]
     detail = job.get("result_detail") if isinstance(job.get("result_detail"), dict) else {}
     for label, key, limit in (("Branch", "branch", 200), ("Commit", "commit", 40), ("Pull request", "pr_url", 300)):
         if detail.get(key):
             data.append(f"{label}, as the runner recorded it: " + fenced(detail[key], limit))
+    tests = detail.get("tests") if isinstance(detail.get("tests"), dict) else None
+    if tests and tests.get("command"):
+        code = tests.get("exit_code")
+        how = "timed out" if tests.get("timed_out") else f"exit code {code}" if code is not None else "no exit code recorded"
+        data.append("Tests, as the runner recorded them: " + fenced(f"{how}{test_result_words(tests.get('summary'))}", 900))
+    elif tests is not None:
+        data.append("Tests: not run by the runner" + (f" ({fenced(tests.get('note'), 60)})" if tests.get("note") else ""))
+    if pr_files:
+        names = [f["name"] for f in pr_files[:PR_FILES_SHOWN]]
+        more = len(pr_files) - len(names)
+        data.append("Files in the pull request, as GitHub lists them: " + fenced(", ".join(names), 3000)
+                    + (f" and {more} more" if more > 0 else ""))
+        if migrations:
+            data.append("Migration files: " + fenced(", ".join(migrations), 600))
     if not detail and job.get("result_summary_lines"):
         data.append("Runner's footer: " + fenced(" | ".join(map(str, job["result_summary_lines"])), 800))
     if state == "completed":
@@ -320,6 +350,9 @@ def outcome_class():
         def contradicts(self, text: str) -> bool:
             return bool(self._STARTED.search(text or ""))
     return WakeOutcome
+
+
+_PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d{1,7})/?")
 
 
 # ── the pass ──────────────────────────────────────────────────────────────────────────────────────
@@ -410,6 +443,30 @@ class Waker:
             # The ledger's note id still stops a second turn for this item (already_done).
             _log.exception("mc wake %s: not remembered in %s", item.key, self.woken.path)
 
+    def pr_files(self, item: Item):
+        """A finished build's pull request files, from GitHub, or None: not a build, no pull request in this portal's
+        own repository, GitHub reading off, or GitHub not answering. Never stops the wake (break 15)."""
+        if item.kind != "job":
+            return None
+        detail = item.facts["job"].get("result_detail")
+        url = detail.get("pr_url") if isinstance(detail, dict) else None
+        m = _PR_URL.fullmatch(url or "")
+        if not m:
+            return None
+        try:
+            from .mc_tools_wiring import github_api_reader, settings
+            from core.mc_tools.github_api import pull_files
+            cfg = settings(self.mount.get("feature_environ"))
+            reader = github_api_reader(cfg) if cfg else None
+            if reader is None or m.group(1).lower() != str(reader.repo).lower():
+                return None
+            state, files = pull_files(reader, int(m.group(2)))
+        except Exception as exc:
+            self._once("pr_files", f"mc wake: a pull request's files could not be read ({type(exc).__name__}); the wake "
+                                   "goes on without them")
+            return None
+        return files if state == "ok" and files else None
+
     def _wake(self, item: Item, now: float) -> str:
         from . import api, feature_environ
         from .mc.ledger_gate import Refusal, transient
@@ -418,6 +475,7 @@ class Waker:
         if conv is None:
             self._record(item, now, counted=False)
             return "skipped"
+        pr_files = self.pr_files(item)                 # read before the turn is admitted: GitHub can be slow
         principal = conv["principal"]
         note_id = note_id_for(item.key)
         request_id = "wakereq-" + note_id[len(NOTE_PREFIX):]
@@ -439,7 +497,8 @@ class Waker:
             return "ledger_off"
         floor = self.services.floor.for_floor(conv["notes_floor"])
         try:
-            words, context_text = describe(item, floor=floor, link_base=self.mount.get("url_prefix") or None)
+            words, context_text = describe(item, floor=floor, link_base=self.mount.get("url_prefix") or None,
+                                           pr_files=pr_files)
             kept = floor.add_note(note_id, words, GUILD_PLATFORM)
             if kept.outcome != "kept" or (kept.value or {}).get("author_kind") != "platform":
                 raise ValueError("wake note not kept")
