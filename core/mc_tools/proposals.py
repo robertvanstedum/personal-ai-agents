@@ -64,6 +64,14 @@ _ANY_CODE = re.compile(r"(?<![a-z0-9])p-(?P<code>[a-z0-9]{4})(?![a-z0-9])", re.I
 REMARK_MAX = 300
 
 
+def _after_build() -> str:
+    """Chain break 24: with MINIMOI_MC_WAKE on, Master Craftsman is woken when a job ends (guild_ui/mc_wake) and says so."""
+    import os
+    if os.environ.get("MINIMOI_MC_WAKE") == "1":
+        return "Master Craftsman is woken then and reports on it here by itself."
+    return "Master Craftsman is not told, so ask it how the build went."
+
+
 def parse(text):
     """(kind, code) for the owner's own reply, else None. kind 'confirm' or 'cancel'; code 'P-XXXX' when he named the
     proposal ("yes P-7K3M"), else None. A plain yes/no counts only as the whole short message. A named yes may carry a
@@ -834,11 +842,12 @@ class ToolProposals:
         design = p["payload"]
         from .build_brief import COST_CAP_USD, MINUTES
         return _reply(f"Started: {who} is building the design “{design.get('design_title')}”, revision "
-                      f"{design.get('design_revision')}, in a fresh copy of the repository on its own branch mc/…. The "
-                      "runner runs the tests itself and opens a draft pull request only if it is set up to publish. "
-                      f"Nothing is merged, released or deployed. Cost cap {COST_CAP_USD} USD, time limit {MINUTES} "
-                      "minutes. The result comes back into this conversation when it ends; Master Craftsman is not told, "
-                      "so ask it how the build went. Say stop to cancel.", "verified",
+                      f"{design.get('design_revision')}, in a fresh copy of the repository on its own branch mc/…. It "
+                      "never adds to an existing branch or pull request: a fix to an open pull request comes as a separate "
+                      "draft pull request. The runner runs the tests itself and opens a draft pull request only if it is set "
+                      f"up to publish. Nothing is merged, released or deployed. Cost cap {COST_CAP_USD} USD, time limit "
+                      f"{MINUTES} minutes. The result comes back into this conversation when it ends; {_after_build()} "
+                      "Say stop to cancel.", "verified",
                       receipt_id=str(receipt["receipt_id"]), job_id=job_id)
 
     def _guest_request(self, p):

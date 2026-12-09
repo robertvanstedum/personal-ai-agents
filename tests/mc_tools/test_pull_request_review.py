@@ -59,3 +59,11 @@ def test_a_large_diff_is_cut_and_says_so_and_a_missing_pr_sends_nothing(monkeypa
     r, _ = reader({})
     assert G.pull_diff(r, 867) == ("not_found", None, "")
     assert G.pull_diff(r, True)[0] == "path_invalid" and G.pull_diff(r, -1)[0] == "path_invalid"
+
+
+def test_the_build_reply_says_master_craftsman_reports_back_only_when_woken(monkeypatch):
+    from core.mc_tools.proposals import _after_build
+    monkeypatch.delenv("MINIMOI_MC_WAKE", raising=False)
+    assert "not told" in _after_build()
+    monkeypatch.setenv("MINIMOI_MC_WAKE", "1")
+    assert "reports on it here by itself" in _after_build()
