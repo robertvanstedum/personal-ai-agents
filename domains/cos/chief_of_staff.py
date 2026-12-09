@@ -343,9 +343,6 @@ def _run_build_discipline_check() -> dict:
     return {"flagged": flagged, "threshold_days": threshold_days}
 
 
-_GUEST_NUDGE_COOLDOWN = 24 * 3600  # seconds — re-nudge after 24 h
-
-
 def _guild_url(path: str = "/guild/operate") -> str:
     """Full URL so Telegram renders a link, not a bot-command."""
     base = os.environ.get("BASE_URL") or "https://minimoi.ai"
@@ -418,7 +415,8 @@ def _run_guest_nudge_check() -> dict:
             else:
                 log.warning("guest_nudge_check: Telegram send failed (status %s)", resp.status_code)
     except Exception as e:
-        log.error("guest_nudge_check: send error: %s", e)
+        # Type only: a requests error's text carries the URL, /bot<token>/sendMessage.
+        log.error("guest_nudge_check: send error: %s", type(e).__name__)
 
     if sent:
         try:

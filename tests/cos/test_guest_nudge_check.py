@@ -429,3 +429,20 @@ class TestFailedSendLogging:
         assert any("403" in m for m in log_messages), "status code should be logged"
         assert not any("bot" in m.lower() and "tok" in m for m in log_messages), \
             "bot token must not appear in log"
+
+    def test_send_exception_never_logs_the_token(self, monkeypatch, tmp_path):
+        """requests puts the URL, /bot<token>/sendMessage, in its error text: only the error type is logged."""
+        module = _load_module(monkeypatch, tmp_path)
+        _setup(monkeypatch, module, [{"id": 1, "name": "Alice"}])
+        monkeypatch.setattr("utils.telegram.get_cos_token", lambda: "SECRET123")
+
+        def raise_with_url(url, *a, **k):
+            raise ConnectionError(f"Max retries exceeded with url: {url}")
+
+        monkeypatch.setattr(module.requests, "post", raise_with_url)
+        logged = []
+        monkeypatch.setattr(module.log, "error", lambda fmt, *args: logged.append(fmt % args))
+
+        assert module._run_guest_nudge_check()["nudged"] == 0
+        assert logged == ["guest_nudge_check: send error: ConnectionError"]
+        assert not any("SECRET123" in m for m in logged)
