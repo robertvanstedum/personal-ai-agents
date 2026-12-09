@@ -38,7 +38,7 @@ _RECORD = ("They are a record of what was said, so do not ask him or the other p
 PREFACE = ("[From the platform, not Robert's words. The latest messages from his own chats with you before this turn, oldest first, "
            "Chicago time. " + _RECORD)
 ELSEWHERE = ("[From the platform, not Robert's words. What was said elsewhere since you last answered in this chat: in his other chats "
-             "with you, and in his own meetings up to your last answer there. Oldest first, Chicago time. Use it only where his "
+             "with you, and in his own meetings that you answered in. Oldest first, Chicago time. Use it only where his "
              "message needs it. " + _RECORD)
 UNREAD = ("[From the platform: Robert's latest chats with you could not be read for this turn. That does not mean there were none; "
           "say so if it matters.]")
@@ -110,8 +110,8 @@ class MeetingTalk:
     """The last messages of the owner's own meetings, as far as this partner replied in them.
 
     Neither host may list or read meetings in Records, and that stays so. The meeting worker may read a room its partner is in: after
-    each reply that Records accepted, it reads the newest messages once and sends them here (slice 12). So every reply counts the same,
-    the short ones that never pass a host included. They are kept in one small file in the host's private state folder, which no agent
+    each reply that Records accepted it reads the newest messages and sends them here, and again when something new was said there
+    (slice 12). So every reply counts the same, the short ones that never pass a host and the other partner's included. They are kept in one small file in the host's private state folder, which no agent
     sees. Replaced whole, under a lock: two meetings may be told at once."""
 
     def __init__(self, folder):
