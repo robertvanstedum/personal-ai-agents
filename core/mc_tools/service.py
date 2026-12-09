@@ -522,7 +522,9 @@ class ToolService:
         except ActionContractError as exc:
             code = str(exc)
             _log.info("mc tool %s refused: %s", name, code)
-            answer = refused(code if code in REFUSED_WORDS else "tool_refused")
+            # A code without words of its own is kept, so the refusal record names it (chain break 72).
+            from .refusals import CODE
+            answer = refused(code if code in REFUSED_WORDS or CODE.fullmatch(code) else "tool_refused")
             if code in ("tool_arguments_invalid", "tool_argument_invalid"):
                 # Say what the tool takes, so MC can correct its call (chain break 52: "didn't fit", no reason given).
                 shape = catalogue.shape_words(name)

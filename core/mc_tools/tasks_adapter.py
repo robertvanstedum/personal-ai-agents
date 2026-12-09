@@ -126,6 +126,7 @@ class TasksAdapter:
                     raise TaskServiceUnavailable("committed without readback")
                 if out.get("outcome") != "accepted":
                     refusal = out.get("detail") or out.get("code") or "refused"
+                    refusal_code = out.get("code") or "refused"     # the service's code; its detail stays in data
                     break
         except TaskServiceUnavailable:
             if effect is not None:
@@ -148,7 +149,10 @@ class TasksAdapter:
             else:
                 receipt = effects.RECEIPTS.read(conn, host.principal, host.environment, op)
         if not verified:
-            return result("refused", str(refusal or "not_verified"), "The task service refused that; nothing changed. "
+            # The answer's code is the service's own code, which the refusal record keeps and the room shows; the detail
+            # (a scope word, or contract text) goes only to MC in data (chain break 72 review).
+            code = str(refusal_code) if refusal is not None else "not_verified"
+            return result("refused", code, "The task service refused that; nothing changed. "
                           "Tell Robert in a few words.", {"receipt_id": str(receipt["receipt_id"]), "code": refusal})
         return result("done", "recorded", done_words, {"receipt_id": str(receipt["receipt_id"])})
 
