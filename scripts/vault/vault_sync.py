@@ -21,7 +21,7 @@ Settings (flag, else environment, else default):
                                                   outside data/, which staging mounts into containers)
   --light-mib 64   --light-records 200   --heavy-mib 512
 
-It takes the shared <jobs-root>/vault-batch.lock FIRST, without waiting, and holds it across its status start, work and finish (busy:
+It takes the shared <jobs-root>/vault-batch.lock FIRST, waiting up to 10 minutes for it, and holds it across its status start, work and finish (busy:
 writes nothing, not even its status, and exits 0) unless --no-batch-lock (pass that
 when a runner already holds it). Exit codes: 0 ok, busy or an expected warn (no production inventory yet, short of space, a rejection),
 1 failed, 2 refused (fixed reason on stderr). Runbook: core/memory_sync/sync.py.
@@ -37,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from core.memory_backup import backup                                     # noqa: E402
-from core.memory_sync import sync                                          # noqa: E402
+from core.memory_sync import batch_lock, sync                                          # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_REFUSED = sync.EXIT_OK, sync.EXIT_FAIL, sync.EXIT_REFUSED
 
@@ -120,7 +120,8 @@ def cmd_run(a) -> int:
         return refuse("recipient_required")
     out = sync.run_sync(shelf_root=s["shelf_root"], dest=s["dest"], recipient=s["recipient"], age_bin=s["age_bin"], expect_age=s["expect_age"],
                         jobs_root=s["jobs_root"], state_dir=s["state_dir"], registry_path=a.registry, light_bytes=s["light_bytes"],
-                        light_records=s["light_records"], heavy_bytes=s["heavy_bytes"], take_lock=not a.no_batch_lock)
+                        light_records=s["light_records"], heavy_bytes=s["heavy_bytes"], take_lock=not a.no_batch_lock,
+                        lock_wait_s=batch_lock.WAIT_S)
     if out["state"] is None:
         print(out["summary"], file=sys.stderr)
         return out["exit"]

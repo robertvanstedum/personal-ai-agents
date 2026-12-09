@@ -1,8 +1,8 @@
 """``vault-sync``: the Mac side of the Vault's incremental sync to production (17 Oct 2026). Design: _working/VAULT_INCREMENTAL_SYNC_DESIGN_2026-10-17.md.
 
 launchd runs it every 2 h while the Mac is awake (``StartInterval`` 7200 plus ``RunAtLoad``: a missed interval runs once on wake, which is
-the catch-up after sleep). One run, under the shared ``<jobs_root>/vault-batch.lock`` taken WITHOUT waiting (a heavy job holding it means
-this run records ``busy`` and does nothing else):
+the catch-up after sleep). One run, under the shared ``<jobs_root>/vault-batch.lock`` (the scheduled run waits up to 10 minutes for it,
+``batch_lock.WAIT_S``; still held then, it reports ``busy`` and does nothing else):
 
   1. **Local inventory.** ``versions.record_versions`` over the shelf with the per-file hash cache (``inventory-cache.json``), so a run with
      nothing new is one directory walk and no hashing.
@@ -43,7 +43,6 @@ Job status ``vault-sync``: ``last_success_at`` advances ONLY on a run that ends 
 from __future__ import annotations
 
 import copy
-import fcntl
 import os
 import secrets
 import shutil
@@ -54,6 +53,7 @@ from core.jobs import alert, registry, schedule, status
 from core.memory_backup import backup as B
 from core.memory_backup.backup import BackupError
 from core.memory_sync import batch as BT
+from core.memory_sync import batch_lock
 from core.memory_sync import versions as V
 
 JOB_ID = "vault-sync"
@@ -475,12 +475,13 @@ class _Run:
 
 def run_sync(*, shelf_root, dest, recipient, age_bin, expect_age, jobs_root, state_dir, registry_path=None,
              light_bytes: int = LIGHT_BYTES, light_records: int = LIGHT_RECORDS, heavy_bytes: int = HEAVY_BYTES, take_lock: bool = True,
-             now=utcnow, put=None, usage=shutil.disk_usage, alert_send=None) -> dict:
+             lock_wait_s: float = 0, now=utcnow, put=None, usage=shutil.disk_usage, alert_send=None) -> dict:
     """One ``vault-sync`` run. Returns ``{"exit", "state", "results", "summary", "hash_misses"}``.
     ``now`` is the clock (injected in tests), ``put`` the upload hook (fault injection), ``usage`` the free-space probe.
 
     **One admission for the whole run.** The shared ``vault-batch`` lock is taken FIRST and held across the job-status start, the work and
-    the job-status finish, so the status file always describes the run that holds the lock. A competitor refused at the lock writes
+    the job-status finish, so the status file always describes the run that holds the lock. ``lock_wait_s``: how long to wait for it
+    (0: not at all). A competitor refused at the lock writes
     nothing at all, not even a status (Codex, 17 Oct: a refused run used to overwrite the active run's receipt). It returns
     ``state`` None and ``sync=busy``; the next 2-hourly run catches up."""
     alert_send = alert_send or alert.send
@@ -488,9 +489,7 @@ def run_sync(*, shelf_root, dest, recipient, age_bin, expect_age, jobs_root, sta
     if take_lock:
         status.ensure_root(jobs_root)
         fd = os.open(str(Path(jobs_root) / LOCK_NAME), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not batch_lock.acquire(fd, lock_wait_s):
             os.close(fd)
             return {"exit": EXIT_OK, "state": None, "results": {"sync": "busy"}, "summary": "busy: another vault batch job holds the lock",
                     "hash_misses": 0}
