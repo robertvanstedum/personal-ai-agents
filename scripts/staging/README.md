@@ -260,8 +260,7 @@ native plists back and `launchctl bootstrap` them.
 
 Kept local on purpose: Records x3 (use `127.0.0.1:18790` and `:14000`),
 `com.vanstedum.cloudflared`, both Colima plists, `ai.openclaw.gateway`,
-`com.user.private-sync`, `com.user.operations`, the Codex CoS worktree and
-its `cos-work-dev` volume.
+`com.user.operations`, the Codex CoS worktree and its `cos-work-dev` volume.
 
 ### Full rollback to the pre-staging dev setup
 

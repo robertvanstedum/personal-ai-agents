@@ -72,7 +72,6 @@ All services run under `~/Library/LaunchAgents/`. Log files in `logs/`.
 | `com.user.curator-server` | `curator_server.py` | 8766 | Curator Flask service |
 | `com.vanstedum.minimoi-portal` | `minimoi_portal/` | 5001 | Portal (Cloudflare tunnel target) |
 | `com.user.telegram-feedback-bot` | `telegram_bot.py` | — | minimoi_cmd_bot polling (German + Curator) |
-| `com.user.private-sync` | `scripts/sync_private_repo.sh` | — | Nightly 02:00 — syncs memory/config to mini-moi-private |
 
 ### Telegram bots
 | Bot | Token keyring key | Role |
@@ -126,24 +125,10 @@ before Postgres is ready and shows empty build log/queue pages.
 ## Private Repository (mini-moi-private)
 
 Repo: `git@github.com:robertvanstedum/mini-moi-private.git`
-Local clone: `~/Projects/mini-moi-private/`
 **Rule: never contains code — only data and memory files.**
 
-### What's synced
-| Path | Description |
-|---|---|
-| `data/guild/memory/*.md` | cos_memory, ops_memory, devagent_memory |
-| `data/guild/cos_agenda.json` | CoS recommendations queue |
-| `domains/guild/config/cos_context.json` | Robert's goals + CoS context |
-| `_working/archive/` | Superseded handoff/spec docs |
-
-### Sync schedule
-- **Nightly at 02:00** via `com.user.private-sync` launchd service
-- **Manual run:** `bash scripts/sync_private_repo.sh`
-- **Dry-run:** `bash scripts/sync_private_repo.sh --dry-run`
-
-The Design/Dev agent (`dev_agent.py`) detects when archive files are uncommitted
-and notifies CoS — but the actual push is always done by this script.
+Nothing syncs to this repository on a schedule. The nightly job `com.user.private-sync` and its script were retired on
+8 December 2026; the last sync was 12 July 2026. `~/Projects/mini-moi-private/` on the Mac is a plain folder, not a clone.
 
 ---
 
