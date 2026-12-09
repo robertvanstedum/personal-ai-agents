@@ -117,7 +117,10 @@ MC_HOST_INSTALL_FILES = frozenset({"scripts/mc_host/install_delegation_runner.sh
                                    "scripts/mc_host/minimoi-runtime.service.in",
                                    "scripts/mc_host/minimoi-authority.service.in",
                                    # P1-a: production's Mac worker's host.yaml template, read only by the installer.
-                                   "scripts/mc_host/host.mac-prod-1.json"})
+                                   "scripts/mc_host/host.mac-prod-1.json",
+                                   # The builder-runs-tests install (9 Dec): run by hand on the Mac, changes only the runner's bundle.
+                                   "scripts/mc_host/install_builder_tests.sh",
+                                   "scripts/mc_host/patches/builder_runs_tests_runner.patch"})
 
 
 # MC's own container: built and deployed only by deploy-mc-agent.yml on an mc-agent-v* tag. The portal image copies the
