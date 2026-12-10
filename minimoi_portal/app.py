@@ -1707,7 +1707,14 @@ def _log_guest_request(name: str, email: str, reason: str, domain: str = "portug
         )
     except Exception:
         return None
-    return {"id": rows[0][0], "requested_at": rows[0][1]} if rows else None
+    if not rows:
+        return None
+    try:   # a re-opened request starts unsnoozed (#821); before migration 011 there is no column to clear
+        _guild_db_execute("UPDATE guild.guest_requests SET snoozed_until = NULL WHERE id = %s", [rows[0][0]])
+    except Exception as e:
+        if getattr(e, "pgcode", None) != _UNDEFINED_COLUMN:
+            print(f"⚠️  guest request {rows[0][0]}: could not clear its snooze: {type(e).__name__}")
+    return {"id": rows[0][0], "requested_at": rows[0][1]}
 
 
 _GUEST_REQUESTS_SQL = (

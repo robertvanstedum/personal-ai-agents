@@ -146,3 +146,39 @@ def test_other_database_errors_are_not_swallowed_as_missing_column(load_portal, 
     portal.app.config["PROPAGATE_EXCEPTIONS"] = False
     client = portal.owner()
     assert client.post("/guild/guest-requests/5/snooze", data={"csrf_token": _token(client)}).status_code == 500
+
+
+# ── a re-opened request starts unsnoozed (Grok review) ───────────────────────
+
+def test_reopened_request_clears_its_snooze(load_portal, monkeypatch):
+    portal = load_portal()
+    calls = []
+
+    def execute(sql, params=None, *, returning=False):
+        calls.append((sql, params))
+        return [(5, "2026-12-10")] if returning else None
+
+    monkeypatch.setattr(portal.module, "_guild_db_execute", execute)
+    assert portal.module._log_guest_request("Ana", "ana@example.com", "") == {"id": 5, "requested_at": "2026-12-10"}
+    assert calls[1] == ("UPDATE guild.guest_requests SET snoozed_until = NULL WHERE id = %s", [5])
+
+
+def test_reopen_works_before_migration(load_portal, monkeypatch):
+    portal = load_portal()
+
+    def execute(sql, params=None, *, returning=False):
+        if "snoozed_until" in sql:
+            raise _MissingColumn("column snoozed_until does not exist")
+        return [(5, "2026-12-10")]
+
+    monkeypatch.setattr(portal.module, "_guild_db_execute", execute)
+    assert portal.module._log_guest_request("Ana", "ana@example.com", "")["id"] == 5
+
+
+def test_no_reopen_clears_nothing(load_portal, monkeypatch):
+    portal = load_portal()
+    calls = []
+    monkeypatch.setattr(portal.module, "_guild_db_execute",
+                        lambda sql, params=None, *, returning=False: calls.append(sql) or [])
+    assert portal.module._log_guest_request("Ana", "ana@example.com", "") is None
+    assert len(calls) == 1
