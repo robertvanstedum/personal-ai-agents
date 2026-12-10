@@ -489,7 +489,7 @@ def test_codex_and_research_ignore_the_test_interpreter(tmp_path):
         assert commands.argv(actor, scope, "x", tmp_path, test_python=py) == commands.argv(actor, scope, "x", tmp_path)
 
 
-def test_the_relay_caps_a_build_at_5_usd_and_research_at_2():
+def test_the_relay_caps_a_build_at_10_usd_and_research_at_2():
     from core.mc_delegation_dispatcher.relay import DelegationRelay
     seen = []
 
@@ -503,7 +503,7 @@ def test_the_relay_caps_a_build_at_5_usd_and_research_at_2():
     relay.start({"agent": "claude-code", "job_id": "j3", "task": "t"})
     relay.start({"agent": "codex", "job_id": "j4", "task": "t"})
     assert [(s["scope"], s["cost_cap_usd"], s["deadline_s"]) for s in seen] == [
-        ("build", 5.0, 3600), ("research", 2.0, 1800), ("research", 2.0, 1800), ("research", 2.0, 1800)]
+        ("build", 10.0, 3600), ("research", 2.0, 1800), ("research", 2.0, 1800), ("research", 2.0, 1800)]
     assert relay.start({"agent": "codex", "job_id": "j5", "task": "t", "scope": "build"})[0] == "refused"
 
 
