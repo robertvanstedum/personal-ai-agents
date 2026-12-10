@@ -27,9 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     # The same throwaway PostgreSQL as deploy.yml's test job, for the opt-in
     # database tests (MC_BINDING_TEST_DSN). Without it those tests skip.
+    # A major version, not "latest": the executor's readiness check accepts only tested ones (TESTED in
+    # services/agent_executor_runtime/readiness.py), and "latest" became 19.
     services:
       postgres:
-        image: postgres:latest
+        image: postgres:18
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: mc12_test_ci
