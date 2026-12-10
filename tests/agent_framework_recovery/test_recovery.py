@@ -1,4 +1,5 @@
 """Real synthetic PostgreSQL restore plus offline refusal tests. No live databases."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,13 @@ RESTORED = os.environ.get('RECOVERY_RESTORED_DSN')
 FRESH = os.environ.get('RECOVERY_FRESH_DSN')
 BIN = os.environ.get('RECOVERY_BIN')
 EVIDENCE = os.environ.get('RECOVERY_EVIDENCE')
+def _drill():
+    """The recovery drill's launcher, loaded by path: tests/agent_publisher has a run_disposable.py of its own,
+    and a full run puts that folder ahead on sys.path."""
+    spec=importlib.util.spec_from_file_location('recovery_run_disposable',ROOT/'scripts/agent_framework_recovery/run_disposable.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+
+
 requires_pg = pytest.mark.skipif(not all((SOURCE,RESTORED,FRESH,BIN,EVIDENCE)),reason='requires run_disposable.py private recovery clusters')
 
 
@@ -201,7 +209,7 @@ def test_restore_refuses_nonempty_database_without_overwriting(report,tmp_path):
 
 
 def test_shutdown_attempts_every_cluster_after_timeout_and_retains_uncertainty(tmp_path):
-    from run_disposable import shutdown_clusters
+    shutdown_clusters=_drill().shutdown_clusters
     import subprocess
     from types import SimpleNamespace
     calls=[]
@@ -217,7 +225,7 @@ def test_shutdown_attempts_every_cluster_after_timeout_and_retains_uncertainty(t
 
 
 def test_shutdown_status_can_confirm_absence_after_stop_error(tmp_path):
-    from run_disposable import shutdown_clusters
+    shutdown_clusters=_drill().shutdown_clusters
     from types import SimpleNamespace
     def pg(*args,**kwargs):
         if args[-1]=='stop':
@@ -227,7 +235,7 @@ def test_shutdown_status_can_confirm_absence_after_stop_error(tmp_path):
 
 
 def test_sigterm_enters_normal_finally_cleanup():
-    from run_disposable import interrupt
+    interrupt=_drill().interrupt
     with pytest.raises(InterruptedError,match='fixture_interrupted'):
         interrupt()
 
@@ -238,13 +246,19 @@ def test_extra_libpq_routing_parameters_refused(extra):
         S.connect('host=/private/tmp/mm-recovery-x/source-socket user=recovery_fixture dbname=mm_recovery_source '+extra)
 
 
-def test_traversal_multihost_and_symlink_socket_refused(tmp_path,monkeypatch):
-    import tempfile
+def test_traversal_and_multihost_socket_refused(monkeypatch):
     monkeypatch.setattr(S.psycopg2,'connect',lambda *a,**k:pytest.fail('must refuse before libpq'))
     for host in ('/private/tmp/mm-recovery-x/../../else/source-socket',
                  '/private/tmp/mm-recovery-x/source-socket,/tmp/source-socket'):
         with pytest.raises(ValueError):
             S.connect(f'host={host} user=recovery_fixture dbname=mm_recovery_source')
+
+
+@pytest.mark.skipif(not Path('/private/tmp').is_dir(),
+                    reason='no /private/tmp: the drill accepts sockets only there (macOS), so no symlink can be planted')
+def test_symlink_socket_refused(tmp_path,monkeypatch):
+    import tempfile
+    monkeypatch.setattr(S.psycopg2,'connect',lambda *a,**k:pytest.fail('must refuse before libpq'))
     with tempfile.TemporaryDirectory(prefix='mm-recovery-',dir='/private/tmp') as root:
         link=Path(root)/'source-socket'
         link.symlink_to(tmp_path,target_is_directory=True)

@@ -21,6 +21,13 @@ from services.agent_executor_linux.physical import LinuxCgroups
 def deadline():return time.monotonic()+20
 
 
+def replaced(path,make,*,tmp_path):
+    """TEST ONLY: put another object at `path`, certainly with another inode. The old one still exists while the new
+    one is made; unlinking first would let ext4 hand the same inode straight back, and the check would see no change."""
+    new=tmp_path/('replacement-'+path.name);make(new);assert new.lstat().st_ino!=path.lstat().st_ino
+    os.replace(new,path)
+
+
 @pytest.fixture
 def source(tmp_path):
     repo=tmp_path/'repo';repo.mkdir();env={**os.environ,'GIT_AUTHOR_NAME':'Fixture','GIT_AUTHOR_EMAIL':'fixture@invalid',
@@ -147,7 +154,7 @@ def test_relay_holds_the_brief_mount_target_and_nothing_else(registered):
     assert st.st_size==0 and st.st_mode&0o777==0o444 and st.st_nlink==1
     target.chmod(0o644);target.write_bytes(b'x');target.chmod(0o444)
     with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
-    target.unlink();target.touch(mode=0o444)  # a replacement inode is not the prepared one
+    replaced(target,lambda new:new.touch(mode=0o444),tmp_path=registry.root.parent)  # a replacement inode is not the prepared one
     with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
     target.unlink()
     with pytest.raises(EngineUnavailable):registry.resolve(plans['cli'],deadline=deadline())
