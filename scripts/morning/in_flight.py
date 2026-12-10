@@ -14,6 +14,7 @@ import sys
 SOURCE = "block 3's live-status and work-status readings, taken in the staging portal"
 APP = "/app"
 SHOWN = 5
+WAITING_KEPT = 24            # block 3 hands over no more of the waiting list than this
 # Block 3 names what it could not see. Some of that is true of every reading (another machine's unpushed work, the
 # Build Log); these starts are records that should have been read, so the part is only partly read.
 GAPS = ("waiting records:", "delegated jobs", "what is waiting", "requests between agents")
@@ -40,7 +41,8 @@ def shape(work: tuple, live: tuple) -> dict:
     needs, urgent = [], []
     if waiting:
         first = waiting[0]
-        needs.append(f"{len(waiting)} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
+        count = f"{len(waiting)} or more" if len(waiting) >= WAITING_KEPT else str(len(waiting))
+        needs.append(f"{count} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
                      f"(act: {first.get('where')})")
     newer = (live[1].get("production") or {}).get("newer_runs") or []
     ended = next((run for run in newer if run.get("status") == "completed"), None)
@@ -55,7 +57,7 @@ def shape(work: tuple, live: tuple) -> dict:
               if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
     pulls = facts.get("open_pull_requests")
     lines += _listed("Open pull requests", pulls, lambda p: f"#{p.get('number')} “{p.get('title')}”")[:4]
-    for title, key in (("Workflow runs running or queued", "workflow_runs"),
+    for title, key in (("Workflow runs not finished", "workflow_runs"),
                        ("Open requests between agents", "agent_requests"),
                        ("Delegated jobs open or lately ended", "delegated_jobs")):
         items = facts.get(key)
