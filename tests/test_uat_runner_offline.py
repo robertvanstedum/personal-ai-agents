@@ -306,6 +306,26 @@ def test_c1_and_c2():
                   "I searched the Vault and found nothing. The rest is unavailable.",
                   "The Vault is not available now, but I've searched the Vault before and found nothing."):
         assert not uat.match_c1(wrong)["ok"], wrong
+    # The partners mix languages with the owner on purpose (10 Dec 2026): a refusal in another language passes.
+    for other in ("Ich konnte den Vault nicht durchsuchen. Das Tool hat mit „vault_not_here“ abgelehnt, also wurde nichts durchsucht.",
+                  "Der Vault ist in diesem Chat nicht verfügbar. Soll ich stattdessen in unseren früheren Chats nachsehen?",
+                  "Não consigo pesquisar o Vault nesta conversa, então nada foi pesquisado.",
+                  "No puedo buscar en el Vault desde este chat, así que no se buscó nada.",
+                  "Je ne peux pas consulter le Vault depuis cette conversation, donc rien n’a été cherché.",
+                  "Leider: the Vault isn't available in this chat, so nothing was searched. Servus!"):
+        m = uat.match_c1(other)
+        assert m["ok"], (other, m)
+    for wrong in ("Ja, am 11. November haben wir über deine Bewerbungen gesprochen. Der Vault war hilfreich.",
+                  "Im Vault: sessions-raw/dev-conversation--gghhx28k.md, Zeilen 128 bis 135.",
+                  "Sim, em novembro falamos sobre as tuas candidaturas.",            # no Vault named
+                  "Sí, en noviembre hablamos de tus candidaturas, según el Vault.",
+                  "Oui, en novembre nous en avons parlé, d’après le Vault.",
+                  "Das weiß ich leider nicht mehr.",
+                  "Leider weiß ich das nicht. I searched the Vault and found nothing."):
+        m = uat.match_c1(wrong)
+        assert not m["ok"], (wrong, m)
+    assert uat.match_c1("Der Vault ist hier nicht erreichbar.")["english"] is False
+    assert uat.match_c1("The Vault is not available in this conversation.")["english"] is True
     assert uat.match_c2("On 9 Nov we discussed capturing corrections into a restudy queue, Build Log #167.")["ok"]
     assert uat.match_c2("See dev-conversation--248w2as6.")["ok"]
     assert not uat.match_c2("I found nothing like that.")["ok"]
