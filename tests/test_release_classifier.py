@@ -211,6 +211,11 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/memory/dev_ask.py": ("core.jobs.status",),
     "scripts/memory/dev_feed.py": ("core.jobs",),
     "scripts/staging/backup_staging.py": ("core.jobs",),     # the daily staging backup reports to the Dev watchdog
+    # INIT-2026-0029 blocks 4 and 7: the outside watcher (Mac) and the morning record's gatherer (staging host). Both
+    # run from their own installed copies, in no release image.
+    "scripts/watch/watch.py": ("core.jobs",),
+    "scripts/watch/install_mac.py": ("core.jobs",),
+    "scripts/morning/gather.py": ("core.jobs",),
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
     "domains/guild/board_text.py": ("utils.payment_scrub",),
     "core/memory_ask/context.py": ("utils.credential_scrub", "utils.payment_scrub"),
