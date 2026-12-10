@@ -29,6 +29,10 @@ class PostgresFixture:
                 if not name.startswith('mc12_test_') or not locked:
                     raise RuntimeError('test database unavailable or already in use')
                 cur.execute('CREATE SCHEMA IF NOT EXISTS guild')
+                # Disposable-database reset only; the product never removes this marker. A class that
+                # installed the dispatcher cutover table leaves it behind, and its immutable trigger then
+                # refuses every later TRUNCATE of installations, even while the table is empty.
+                cur.execute('DROP TABLE IF EXISTS guild.mc_dispatcher_cutovers')
             cls.guard.commit()
             repo = Path(__file__).resolve().parents[2]
             for migration in cls.migrations:
