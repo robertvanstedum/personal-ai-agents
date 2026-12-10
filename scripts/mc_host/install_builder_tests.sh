@@ -7,8 +7,8 @@
 #   core/mc_delegation_runner/commands.py         replaced by this commit's file
 #   core/mc_delegation_runner/runner.py           patched with patches/builder_runs_tests_runner.patch (four lines)
 # The installed runner.py is not main's (it still opens draft pull requests), so it is patched, not replaced. The
-# installed files must be one of the known versions below before anything changes (as first installed, or the first
-# builder-tests version of 9 Dec, which gets the new commands.py only), and the results the hashes after; anything
+# installed files must be one of the known versions below before anything changes (as first installed, or an earlier
+# builder-tests version, which gets the two new files only), and the results the hashes after; anything
 # else stops the script with nothing changed. The new files go in first (the new commands.py works with the old
 # runner.py), runner.py last; if any step fails, the old files are put back. They are kept in
 # <runner>/backup-builder-tests-<time>/.
@@ -25,9 +25,12 @@ set -euo pipefail
 FROM_RUNNER=64dc69e700021541f307f4013c887f230217b4c80f6190e18f198deb48fdce26
 FROM_COMMANDS=6c0efda054d86d0879cf09fda63437d0e404b9aae5b9c02def2471269a13fbe8
 TO_RUNNER=c5bdb60fdb89d951f3bc12d6bf5766a8df7c293ae8f0099e40a8c5fe2be6e87d
-FIRST_COMMANDS=792219d1d1ccd4d457dfd7f932d00eb1113b07f4b6de4e08213cdb4fc3f8cbcd
-TO_COMMANDS=d4571afdd0a600d66d4901dffd258e3c1cf2c286d7541ce68568b09a2db5cff6
-TO_PYTEST=4b3321c2a0bb0604f692ac19b4c6e541816458017c0633424b1273d952bc5f4b
+TO_COMMANDS=2bc4833e3971f87d31e83c883725c032b01ae3cd94fe42a219e1a277da64ab65
+TO_PYTEST=9a740d5575bb6631a7bf610b9302151fed3579828bd83f2675155a7c8e36455a
+# Earlier builder-tests versions already installed somewhere (commands.py:builder_pytest.py, runner.py as TO_RUNNER):
+# v0.2 (both runners, 9 Dec) and v0.3, git read rules (the staging runner, 9 Dec). They get the new two files only.
+EARLIER=(792219d1d1ccd4d457dfd7f932d00eb1113b07f4b6de4e08213cdb4fc3f8cbcd:4b3321c2a0bb0604f692ac19b4c6e541816458017c0633424b1273d952bc5f4b
+         d4571afdd0a600d66d4901dffd258e3c1cf2c286d7541ce68568b09a2db5cff6:4b3321c2a0bb0604f692ac19b4c6e541816458017c0633424b1273d952bc5f4b)
 
 which=${1:-}; shift || true
 mode=install
@@ -52,14 +55,14 @@ busy && { say "the runner holds a job now: try again later; nothing changed"; ex
 have=("$(sha $pkg/runner.py)" "$(sha $pkg/commands.py)" "$(sha $pkg/builder_pytest.py)")
 new_state=($TO_RUNNER $TO_COMMANDS $TO_PYTEST)
 old_state=($FROM_RUNNER $FROM_COMMANDS absent)
-first_state=($TO_RUNNER $FIRST_COMMANDS $TO_PYTEST)
+earlier() { [[ $1 == $TO_RUNNER && ${EARLIER[(Ie)$2:$3]} -gt 0 ]] }     # runner, commands, builder_pytest hashes
 
 if [[ $mode == restore ]]; then
   [[ ${have[*]} == ${new_state[*]} ]] || { say "installed files are not this script's result; nothing changed"; exit 1 }
   backups=($root/backup-builder-tests-*(N/))
   backup=${backups[-1]:-}
   kept=("$(sha $backup/runner.py)" "$(sha $backup/commands.py)" "$(sha $backup/builder_pytest.py)")
-  [[ -n $backup && ( ${kept[*]} == ${old_state[*]} || ${kept[*]} == ${first_state[*]} ) ]] \
+  [[ -n $backup ]] && { [[ ${kept[*]} == ${old_state[*]} ]] || earlier ${kept[@]} } \
     || { say "no sound backup found; nothing changed"; exit 1 }
   [[ -n ${check:-} ]] && { say "would put back $backup"; exit 0 }
   cp -p $backup/runner.py $pkg/runner.py; cp -p $backup/commands.py $pkg/commands.py
@@ -67,7 +70,7 @@ if [[ $mode == restore ]]; then
   say "put back $backup"
 else
   [[ ${have[*]} == ${new_state[*]} ]] && { say "already installed; nothing to do"; exit 0 }
-  [[ ${have[*]} == ${old_state[*]} || ${have[*]} == ${first_state[*]} ]] \
+  [[ ${have[*]} == ${old_state[*]} ]] || earlier ${have[@]} \
     || { say "installed files are not the expected version (runner ${have[1][1,12]}, commands ${have[2][1,12]}, builder_pytest ${have[3][1,12]}); nothing changed"; exit 1 }
   [[ $(sha $repo/core/mc_delegation_runner/commands.py) == $TO_COMMANDS && $(sha $repo/core/mc_delegation_runner/builder_pytest.py) == $TO_PYTEST ]] \
     || { say "this checkout's files are not the reviewed ones; nothing changed"; exit 1 }
