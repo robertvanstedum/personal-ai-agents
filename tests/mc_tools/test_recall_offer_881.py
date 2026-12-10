@@ -23,8 +23,10 @@ SERVICES = SimpleNamespace(store=SimpleNamespace(folder="/synthetic", path="synt
 
 
 class OfferedMeansCallable(unittest.TestCase):
-    def test_the_switch_alone_decides_on_every_environment(self):
-        for env in ("dev", "prod", "staging"):
+    def test_the_switch_alone_decides_whatever_the_environment(self):
+        # recall_source_for takes no environment at all; settings() still allows only dev and prod, and staging runs
+        # the prod compose, so it is "prod" there. The environment keys below must change nothing.
+        for env in ("dev", "prod"):
             source = mc_tools_wiring.recall_source_for({"MINIMOI_MC_RECALL": "1", "MINIMOI_MC_TOOLS_ENV": env},
                                                        SERVICES, "robert")
             self.assertTrue(callable(source), env)
@@ -77,11 +79,17 @@ class RefusalNamesTheCause(unittest.TestCase):
             self.assertEqual((r["status"], r["code"]), ("refused", "recall_not_offered"), offered)
             self.assertIn("openclaw.json", r["message"])
 
-    def test_recall_codes_keep_their_words_in_the_refusal_record(self):
-        # refusals.record and for_turn keep a code only if it has words; a code without them becomes tool_refused.
+    def test_recall_codes_have_words_and_fit_the_refusal_column(self):
+        # The precondition for the refusal record keeping them: refusals.record and for_turn keep a code only if it is in
+        # REFUSED_WORDS (else tool_refused), and the column's CHECK takes ^[a-z0-9_]{1,64}$. record() itself needs
+        # PostgreSQL and is covered by the disposable-database suites, not here.
         for code in ("recall_off", "recall_not_offered"):
             self.assertIn(code, REFUSED_WORDS)
-            self.assertRegex(code, re.compile(r"^[a-z0-9_]{1,64}$"))      # guild.mc_tool_refusals.code CHECK
+            self.assertRegex(code, re.compile(r"^[a-z0-9_]{1,64}$"))
+
+    def test_an_old_plugin_without_an_offered_list_is_named_as_such(self):
+        r = self.recall(self.service(lambda: None), None)
+        self.assertIn("too old to send the offered list", r["message"])
 
 
 if __name__ == "__main__":

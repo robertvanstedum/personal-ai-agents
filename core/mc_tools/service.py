@@ -87,9 +87,9 @@ REFUSED_WORDS = {
     "recall_off": "Recall is switched off on this host: the portal setting MINIMOI_MC_RECALL is not 1 (on production and "
                   "staging docker-compose.prod.yml sets it from MINIMOI_MC_TOOLS). Nothing was read; tell Robert, "
                   "and do not infer that no earlier conversation exists.",
-    "recall_not_offered": "This MC runtime did not list minimoi_recall among the tools it offered (the minimoi-tools "
-                          "plugin's tools list in the MC agent's openclaw.json), so the portal will not run it. Nothing "
-                          "was read; tell Robert.",
+    "recall_not_offered": "This MC runtime did not offer minimoi_recall on this call, so the portal will not run it: "
+                          "either its minimoi-tools plugin is too old to send the offered list, or the plugin's tools "
+                          "list in the MC agent's openclaw.json leaves recall out. Nothing was read; tell Robert.",
     "tool_run_missing": "MiniMoi could not tell which turn this call belongs to. Nothing was done.",
     "tool_run_not_bound": "This call does not belong to Robert's current turn. Nothing was done.",
     "tool_read_only": "Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
