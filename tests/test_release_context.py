@@ -117,8 +117,8 @@ def test_wiring_keeps_artifact_readonly_and_begins_before_mutation():
         assert text.index('release_status.py begin')<text.index('aws ecr')
         assert text.rfind('release_status.py finish')>text.index('up -d')
     workflow=(ROOT/'.github/workflows/deploy.yml').read_text()
-    assert 'base64 -w 0 scripts/operations/release_status.py'in workflow
-    assert 'echo $RELEASE_STATUS | base64 -d > /opt/minimoi/scripts/release_status.py'in workflow
+    assert 'gzip -9 -c scripts/operations/release_status.py | base64 -w 0'in workflow
+    assert 'echo $RELEASE_STATUS | base64 -d | gunzip > /opt/minimoi/scripts/release_status.py'in workflow
 
 
 def test_same_tag_rebuilt_image_id_is_still_an_observed_change():
