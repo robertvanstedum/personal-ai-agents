@@ -298,20 +298,22 @@ jobs:
         run: |
           # The compose file travels gzipped: as plain base64 this command reached AWS's 97 KB SSM limit (26 Oct
           # 2026, MaxDocumentSizeExceeded). Keep new files out of this command; give them their own step.
+          # The deploy script, release status and queue seed travel gzipped too: 600 more bytes in the deploy script put
+          # this command over the limit and stopped a release (10 Dec 2026). tests/test_deploy_command_size.py measures it.
           COMPOSE=$(gzip -9 -c docker-compose.prod.yml | base64 -w 0)
           LESEN_CRON=$(base64 -w 0 scripts/operations/install_lesen_refresh_cron.sh)
           CURATOR_CRON=$(base64 -w 0 scripts/run_curator_cron_ec2.sh)
           INTELLIGENCE_CRON=$(base64 -w 0 scripts/run_intelligence_cron_ec2.sh)
           CURATOR_CRON_SETUP=$(base64 -w 0 scripts/setup_ec2_cron.sh)
           COS_SECRET_SYNC=$(base64 -w 0 scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh)
-          SCOPED_DEPLOY=$(base64 -w 0 scripts/operations/deploy_scoped_release.sh)
-          RELEASE_STATUS=$(base64 -w 0 scripts/operations/release_status.py)
+          SCOPED_DEPLOY=$(gzip -9 -c scripts/operations/deploy_scoped_release.sh | base64 -w 0)
+          RELEASE_STATUS=$(gzip -9 -c scripts/operations/release_status.py | base64 -w 0)
           RELEASE_MANIFEST=$(python3 scripts/operations/release_status.py manifest | base64 -w 0)
-          SEED_QUEUE=$(base64 -w 0 scripts/operations/seed_build_queue.sh)
+          SEED_QUEUE=$(gzip -9 -c scripts/operations/seed_build_queue.sh | base64 -w 0)
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids ${{ secrets.EC2_INSTANCE_ID }} \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"mkdir -p /opt/minimoi/scripts\",\"echo $COMPOSE | base64 -d | gunzip > /opt/minimoi/docker-compose.prod.yml\",\"echo $CURATOR_CRON | base64 -d > /opt/minimoi/scripts/run_curator_cron_ec2.sh\",\"echo $INTELLIGENCE_CRON | base64 -d > /opt/minimoi/scripts/run_intelligence_cron_ec2.sh\",\"echo $CURATOR_CRON_SETUP | base64 -d > /opt/minimoi/scripts/setup_ec2_cron.sh\",\"echo $COS_SECRET_SYNC | base64 -d > /opt/minimoi/scripts/sync_cos_runtime_secrets_from_ssm.sh\",\"echo $LESEN_CRON | base64 -d > /opt/minimoi/scripts/install_lesen_refresh_cron.sh\",\"echo $SCOPED_DEPLOY | base64 -d > /opt/minimoi/scripts/deploy_scoped_release.sh\",\"echo $RELEASE_STATUS | base64 -d > /opt/minimoi/scripts/release_status.py\",\"echo $RELEASE_MANIFEST | base64 -d | python3 /opt/minimoi/scripts/release_status.py install-manifest\",\"echo $SEED_QUEUE | base64 -d > /opt/minimoi/scripts/seed_build_queue.sh\",\"chmod +x /opt/minimoi/scripts/install_lesen_refresh_cron.sh /opt/minimoi/scripts/run_curator_cron_ec2.sh /opt/minimoi/scripts/run_intelligence_cron_ec2.sh /opt/minimoi/scripts/setup_ec2_cron.sh /opt/minimoi/scripts/sync_cos_runtime_secrets_from_ssm.sh /opt/minimoi/scripts/deploy_scoped_release.sh /opt/minimoi/scripts/seed_build_queue.sh\"]" \
+            --parameters "commands=[\"mkdir -p /opt/minimoi/scripts\",\"echo $COMPOSE | base64 -d | gunzip > /opt/minimoi/docker-compose.prod.yml\",\"echo $CURATOR_CRON | base64 -d > /opt/minimoi/scripts/run_curator_cron_ec2.sh\",\"echo $INTELLIGENCE_CRON | base64 -d > /opt/minimoi/scripts/run_intelligence_cron_ec2.sh\",\"echo $CURATOR_CRON_SETUP | base64 -d > /opt/minimoi/scripts/setup_ec2_cron.sh\",\"echo $COS_SECRET_SYNC | base64 -d > /opt/minimoi/scripts/sync_cos_runtime_secrets_from_ssm.sh\",\"echo $LESEN_CRON | base64 -d > /opt/minimoi/scripts/install_lesen_refresh_cron.sh\",\"echo $SCOPED_DEPLOY | base64 -d | gunzip > /opt/minimoi/scripts/deploy_scoped_release.sh\",\"echo $RELEASE_STATUS | base64 -d | gunzip > /opt/minimoi/scripts/release_status.py\",\"echo $RELEASE_MANIFEST | base64 -d | python3 /opt/minimoi/scripts/release_status.py install-manifest\",\"echo $SEED_QUEUE | base64 -d | gunzip > /opt/minimoi/scripts/seed_build_queue.sh\",\"chmod +x /opt/minimoi/scripts/install_lesen_refresh_cron.sh /opt/minimoi/scripts/run_curator_cron_ec2.sh /opt/minimoi/scripts/run_intelligence_cron_ec2.sh /opt/minimoi/scripts/setup_ec2_cron.sh /opt/minimoi/scripts/sync_cos_runtime_secrets_from_ssm.sh /opt/minimoi/scripts/deploy_scoped_release.sh /opt/minimoi/scripts/seed_build_queue.sh\"]" \
             --query 'Command.CommandId' \
             --output text)
 
