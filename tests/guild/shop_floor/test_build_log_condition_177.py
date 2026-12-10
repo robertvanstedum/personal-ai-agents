@@ -300,6 +300,39 @@ out.views = Object.fromEntries(Object.keys(b.VIEWS).map((k) => [k, {
   blocked_ready: b.VIEWS[k]({ ...blocked, condition_from: 'spec_ready' }),
   rework_backlog: b.VIEWS[k]({ ...blocked, status: 'rework', condition: 'rework', condition_from: 'backlog' }),
 }]));
+const shownBlocked = { id: 12, title: 'Queue export', summary: '', notes: '', spec_author: 'ada',
+  status_label: 'blocked', trouble_reason: 'waiting', priority: 'normal', status_known: true,
+  status: 'blocked', condition: 'blocked', condition_from: 'in_build' };
+const plainBuild = { id: 7, title: 'Plain', summary: 'notes live here', notes: 'next step', spec_author: '',
+  status_label: 'in build', trouble_reason: '', priority: 'high', status_known: true,
+  status: 'in_build', condition: '', condition_from: '' };
+const orphanBlocked = { id: 31, title: 'Legacy', summary: '', notes: '', spec_author: '',
+  status_label: 'blocked', trouble_reason: 'old', priority: '', status_known: true,
+  status: 'blocked', condition: 'blocked', condition_from: '' };
+const unknown = { id: 55, title: 'Bad row', summary: '', notes: '', spec_author: '',
+  status_label: "unknown status 'open'", trouble_reason: '', priority: '', status_known: false,
+  status: null, condition: '', condition_from: '' };
+out.search = {
+  shown_stage: b.searchMatches(shownBlocked, 'in build'),
+  shown_full: b.searchMatches(shownBlocked, 'in build · blocked'),
+  stored_status: b.searchMatches(shownBlocked, 'blocked'),
+  kept_title: b.searchMatches(shownBlocked, 'queue export'),
+  kept_author: b.searchMatches(shownBlocked, 'ada'),
+  kept_reason: b.searchMatches(shownBlocked, 'waiting'),
+  kept_id: b.searchMatches(shownBlocked, '12'),
+  kept_priority: b.searchMatches(shownBlocked, 'normal'),
+  kept_summary: b.searchMatches(plainBuild, 'notes live'),
+  kept_notes: b.searchMatches(plainBuild, 'next step'),
+  plain_status: b.searchMatches(plainBuild, 'in build'),
+  plain_miss: b.searchMatches(plainBuild, 'blocked'),
+  orphan_stored: b.searchMatches(orphanBlocked, 'blocked'),
+  orphan_no_stage: b.searchMatches(orphanBlocked, 'in build'),
+  unknown_label: b.searchMatches(unknown, "unknown status 'open'"),
+  unknown_not_stage: b.searchMatches(unknown, 'in build'),
+  case_fold: b.searchMatches(shownBlocked, 'In Build'),
+  empty: b.searchMatches(shownBlocked, ''),
+  miss: b.searchMatches(shownBlocked, 'rework'),
+};
 const link = { href: 'https://github.com/robertvanstedum/personal-ai-agents/issues/41', label: '#41' };
 out.github = {
   int_hash: b.githubFilterPasses({ github_issue: 41, github_link: link }, '#41'),
@@ -362,6 +395,20 @@ def test_js_views_use_the_held_stage(js):
     assert v["trouble"] == {"blocked_in_build": True, "orphan": True, "plain": False, "blocked_ready": True,
                             "rework_backlog": True}
     assert all(v["all"].values())
+
+
+def test_js_search_matches_the_shown_stage_and_the_stored_status(js):
+    assert js["search"] == {
+        "shown_stage": True, "shown_full": True, "stored_status": True,
+        "kept_title": True, "kept_author": True, "kept_reason": True, "kept_id": True,
+        "kept_priority": True, "kept_summary": True, "kept_notes": True,
+        "plain_status": True, "plain_miss": False,
+        "orphan_stored": True, "orphan_no_stage": False,
+        "unknown_label": True, "unknown_not_stage": False,
+        "case_fold": True, "empty": True, "miss": False,
+    }
+    page_js = (JS.parent / "build_log.js").read_text()
+    assert "searchMatches(r, ui.q)" in page_js
 
 
 def test_js_github_filter_matches_the_shown_label_and_the_raw_value(js):
