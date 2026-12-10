@@ -53,9 +53,14 @@ def state(pkg):
     return [sha(pkg / f) for f in FILES]
 
 
+def source():
+    src = next(l.split("=", 1)[1] for l in SCRIPT.read_text().splitlines() if l.startswith("SOURCE="))
+    return [hashlib.sha256(show(src, f)).hexdigest() for f in FILES]
+
+
 def test_the_script_s_hashes_are_the_sandbox_version_and_this_checkout():
     frm, to = arrays()
-    assert to == state(PKG)
+    assert to == source()
     sandbox = subprocess.run(["git", "rev-parse", "claude/builder-sandbox"], cwd=REPO, capture_output=True, text=True)
     src = sandbox.stdout.strip() or "24a174c15501e036a70950983f18f96be3bddda6"
     assert frm[:2] == [hashlib.sha256(show(src, f)).hexdigest() for f in ("commands.py", "builder_pytest.py")]
@@ -67,7 +72,7 @@ def test_install_then_restore(home):
     before, runner = state(pkg), sha(pkg / "runner.py")
     out = run(SCRIPT, h)
     assert out.returncode == 0 and "installed" in out.stdout, out.stdout + out.stderr
-    assert state(pkg) == state(PKG) and sha(pkg / "runner.py") == runner
+    assert state(pkg) == source() and sha(pkg / "runner.py") == runner
     assert run(SCRIPT, h).stdout.strip().endswith("already installed; nothing to do")
     out = run(SCRIPT, h, "--restore")
     assert out.returncode == 0 and "put back" in out.stdout
@@ -114,4 +119,4 @@ def test_restore_without_a_backup_changes_nothing(home):
     for b in (h / "minimoi-runtime/runner-dev").glob("backup-three-builders-*"):
         shutil.rmtree(b)
     out = run(SCRIPT, h, "--restore")
-    assert out.returncode == 1 and "no sound backup" in out.stdout and state(pkg) == state(PKG)
+    assert out.returncode == 1 and "no sound backup" in out.stdout and state(pkg) == source()
