@@ -164,6 +164,35 @@ def test_the_check_in_never_repeats_an_old_running_job(monkeypatch):
     assert "could not be read" in say(True) and "could not be read" in say(False)
 
 
+def test_the_check_in_says_when_no_runner_has_ever_reported(monkeypatch):
+    from minimoi_portal.guild_ui import supervision
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+
+    class S:
+        rows, runners = [], []
+
+        def pending(self):
+            return []
+
+        def latest_checkin(self):
+            return {"at": NOW, "summary": {"prs": [], "runners": ["a stale name from the check-in"]}}
+
+        def delegated_work(self, *, hours):
+            if self.rows is None:
+                raise RuntimeError
+            return self.rows, self.runners
+    s, env = S(), {"MINIMOI_SUPERVISION": "1", "MINIMOI_SUPERVISION_OWNER": "robert"}
+
+    def say(detail):
+        return supervision.context_block("robert", environ=env, store_factory=lambda: s, detail=detail)
+    assert "no delegation runner has ever reported: delegated work cannot start" in say(True)
+    assert "no delegation runner has ever reported" in say(False)
+    s.runners = [runner()]
+    assert "ever reported" not in say(True) and "ever reported" not in say(False)
+    s.rows = None                                          # unread is not the same as no runner
+    assert "ever reported" not in say(True) and "ever reported" not in say(False)
+
+
 def test_only_what_runs_jobs_is_called_a_runner():
     """Staging, 8 Dec 2026: the same table holds the sweeper, the authority and readers, and they read as free runners."""
     simulated = {**runner(rid="mac-1:runner"), "capabilities": ["repo:r", "scope:build", "actor:fakework"]}
