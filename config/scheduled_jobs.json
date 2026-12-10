@@ -68,7 +68,7 @@
       "owner": "robert",
       "runbook": "scripts/morning/install_staging.sh",
       "defined_in": [
-        "scripts/morning/install_staging.sh::minimoi-morning-record"
+        "scripts/morning/install_staging.sh::MiniMoi morning record, daily 05:30"
       ]
     },
     {
