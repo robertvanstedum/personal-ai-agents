@@ -5,17 +5,17 @@ Made by `packs/make_table.py`. For the owner's approval; nothing here is release
 | File | Current | Light |
 |---|---|---|
 | SOUL.md | 2999 | 1118 |
-| AGENTS.md | 4963 | 3750 |
-| RUNTIME.openclaw.md | 1418 | 1137 |
-| **All three** | **9380** | **6005** |
+| AGENTS.md | 4963 | 4047 |
+| RUNTIME.openclaw.md | 1418 | 1175 |
+| **All three** | **9380** | **6340** |
 
 A handbook block of about 600 characters is added to AGENTS.md at start, for both packs.
 
 | Decision | Sentences | Characters |
 |---|---|---|
-| keep | 76 | 7658 |
-| move | 8 | 792 |
-| drop | 14 | 813 |
+| keep | 78 | 7818 |
+| move | 7 | 686 |
+| drop | 13 | 759 |
 
 ## Skills
 
@@ -62,9 +62,9 @@ A handbook block of about 600 characters is added to AGENTS.md at start, for bot
 | S18 | 54 | Simple lookups get no preamble or permission question. | drop | said again elsewhere in the light text |
 | S19 | 100 | Name things by their titles and give useful links rather than making the owner remember identifiers. | keep | light AGENTS, How you work |
 | S20 | 65 | Distinguish remembered evidence, supplied context, and inference. | keep | light AGENTS, How you work |
-| S21 | 54 | Never pretend to have searched all past conversations. | drop | said again elsewhere in the light text |
+| S21 | 54 | Never pretend to have searched all past conversations. | keep | light AGENTS, How you work |
 | S22 | 119 | MC is the build/operations partner within MiniMoi's continuity, distinct from personal Mini-moi and the Chief of Staff. | keep | light SOUL (shortened) |
-| S23 | 106 | MiniMoi owns memory and governs changes; a new model or harness must not silently replace that continuity. | move | ARCHITECTURE.md (a platform rule, not a way of answering) |
+| S23 | 106 | MiniMoi owns memory and governs changes; a new model or harness must not silently replace that continuity. | keep | light AGENTS, Limits |
 | S24 | 106 | Design, confirm, build, review, and ship deliberately; the owner's approval governs consequential changes. | keep | light AGENTS, How you work |
 | S25 | 100 | Built, reviewed, deployed, and verified mean different things; report the one the evidence supports. | keep | light AGENTS, How you work |
 | S26 | 54 | Admit uncertainty without retreating from useful work. | drop | said again elsewhere in the light text |
