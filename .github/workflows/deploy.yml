@@ -73,13 +73,18 @@ jobs:
           # A push compares against the last push to main that deployed successfully, not just the previous push:
           # with one deploy at a time, a queued run can be replaced by a newer one, and the newer one must restart the
           # services of every change since the last good deploy (12 Nov 2026: #516's run was replaced by #512's).
+          # If that history cannot be read, the previous push is not a safe substitute (it would drop the changes of a
+          # failed or cancelled run), so the release is full. A history that reads cleanly and holds no deploy among
+          # the last 20 successful runs still uses the previous push.
           PUSH_BEFORE="${{ github.event.before }}"
+          UNREAD=""
           if [ "${{ github.event_name }}" = "push" ]; then
             # Only a run whose deploy job succeeded counts: a tests-only or docs-only run succeeds without deploying.
             LAST=""
-            for RUN in $(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=20" \
-                -q '.workflow_runs[] | "\(.id):\(.head_sha)"' 2>/dev/null || true); do
-              DEPLOY=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN%%:*}/jobs" -q '.jobs[] | select(.name == "deploy") | .conclusion' 2>/dev/null || true)
+            RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=20" \
+                -q '.workflow_runs[] | "\(.id):\(.head_sha)"') || { UNREAD=1; RUNS=""; }
+            for RUN in $RUNS; do
+              DEPLOY=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN%%:*}/jobs" -q '.jobs[] | select(.name == "deploy") | .conclusion') || { UNREAD=1; DEPLOY=""; }
               if [ "$DEPLOY" = "success" ]; then LAST="${RUN#*:}"; break; fi
             done
             if [ -n "$LAST" ] && git merge-base --is-ancestor "$LAST" "${{ github.sha }}" 2>/dev/null && [ "$LAST" != "${{ github.sha }}" ]; then
@@ -88,7 +93,12 @@ jobs:
             fi
           fi
           rc=0
-          BEFORE=$(bash scripts/ci/release_base.sh "$PUSH_BEFORE" "${{ github.sha }}" "${{ github.base_ref }}") || rc=$?
+          if [ -n "$UNREAD" ] && [ -z "${LAST:-}" ]; then
+            echo "release base: the run history could not be read; full release"
+            rc=3
+          else
+            BEFORE=$(bash scripts/ci/release_base.sh "$PUSH_BEFORE" "${{ github.sha }}" "${{ github.base_ref }}") || rc=$?
+          fi
           if [ "$rc" = 3 ]; then
             echo "release_class=full" >> "$GITHUB_OUTPUT"
             echo "services=$ALL_SERVICES" >> "$GITHUB_OUTPUT"
