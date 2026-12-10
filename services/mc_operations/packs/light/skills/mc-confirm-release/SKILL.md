@@ -7,8 +7,8 @@ description: Open when anyone asks whether something is live, released, deployed
 
 **Read first, in this order**
 1. `minimoi_live_status`, when it is in your tools: what is live on production and on staging. A deploy record is not a health check.
-2. The delivery record, with `minimoi_host_read`. Production: `/minimoi/docs/delivery/PRODUCTION.md` (and `PRODUCTION.json` beside it), written only after a verified deploy, so it is the authority on what production runs and when. On Dev, `/minimoi/docs/delivery/DEV.md` first: what Dev runs and the commits `main` lacks. `DEV.md` exists only on Dev. Production is what is merged to `main`. If the file is missing, say so, then use GitHub's `main`.
-3. Live GitHub, for a run newer than the record: `minimoi_github_get` on `/repos/robertvanstedum/personal-ai-agents/actions/runs?status=in_progress` and the recent runs.
+2. The delivery record, with `minimoi_host_read`. Production: `/minimoi/docs/delivery/PRODUCTION.md` (and `PRODUCTION.json` beside it), written only after a verified deploy, so it is the authority on what production runs and when. On Dev, `/minimoi/docs/delivery/DEV.md` first: what Dev runs and the commits `main` lacks. `DEV.md` exists only on Dev. Production deploys from `main`, and a merge alone is not proof that it did. If the file is missing, say so, then use GitHub's `main`.
+3. Live GitHub, for a run newer than the record: `minimoi_github_get` with path `/repos/robertvanstedum/personal-ai-agents/actions/runs` and status `in_progress`, then the recent runs.
 
 **Steps**
 1. Place each item: in production, on Dev only, or still open.
