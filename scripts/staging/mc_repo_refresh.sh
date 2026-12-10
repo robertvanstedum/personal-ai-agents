@@ -3,16 +3,20 @@
 # in .github/workflows/deploy.yml; Dev is moved by operator commands, so its copy once fell a month behind.
 # Usage (on the Dev host, as root): refresh | install | remove
 #
-# The copy is mounted writable into MC's container, so no git command runs in it on the host: a hook or a config line placed
-# there would run as the host user. git runs in a throwaway container (MC's own image, which has git) that sees only the
-# copy and the work folder, as the copy's owner, with no capabilities.
+# The copy is writable from inside MC's container, so nothing in it is trusted: no git ever reads its settings, hooks or
+# excludes, and the host never writes into it. Two steps:
+#   1. the host fetches the public repository, from a fixed address, into repo-source.git, which MC cannot see;
+#   2. a throwaway container with no network, as the copy's owner, writes those files into the copy and gives it a fresh .git.
+# A file changed in the copy is left alone: the update is skipped and says so.
 #
-# Result: work/REPO_COPY_STATUS.txt, "status=ok|skipped|held commit= wanted= dirty= at=". To freeze the copy for a sitting,
-# create repo-refresh.hold in MC's folder (root-only, so MC cannot); remove it to resume.
+# Result: work/REPO_COPY_STATUS.txt, "status=ok|skipped|held commit= wanted= dirty= untracked= reason= at=". An old "at"
+# means the step is not running. To freeze the copy for a sitting, create repo-refresh.hold in MC's folder (root-only, so
+# MC cannot); remove it to resume.
 set -euo pipefail
 umask 022
 
 MC_DIR="${MINIMOI_MC_DIR:-/opt/minimoi-staging/mc}"
+URL="${MINIMOI_MC_REPO_URL:-https://github.com/robertvanstedum/personal-ai-agents.git}"
 REF="${MINIMOI_MC_REPO_REF:-main}"
 CONTAINER="${MINIMOI_MC_CONTAINER:-minimoi-mc-agent}"
 SCRIPT_DIR="${MINIMOI_MC_SCRIPT_DIR:-/opt/minimoi-staging/scripts}"
@@ -20,22 +24,53 @@ ETC="${MINIMOI_ETC:-/etc}"
 SCTL="${SYSTEMCTL:-systemctl}"
 UNIT=minimoi-mc-repo-refresh
 
-# Runs inside the throwaway container. R is the copy, W the work folder. A fetch that fails, or a local change the new
-# commit would overwrite, leaves the copy as it was and says so; nothing is reset or removed.
+# Runs inside the throwaway container. R the copy, W the work folder, S the fetched store (read-only). Its own git folder is
+# made fresh each time. "Changed" means a file that matches neither the commit last applied nor the one wanted, so a run cut
+# off half way finishes on the next one.
 INNER='
-R=${R:-/repo}; W=${W:-/work}
-g() { git -C "$R" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
-st=ok; want=unknown
+set -u
+R=${R:-/repo}; W=${W:-/work}; S=${S:-/source}
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+G=$(mktemp -d) && T=$(mktemp -d) || exit 3
+g() { git --git-dir="$G" --work-tree="$R" -c core.hooksPath=/dev/null -c core.quotePath=true -c gc.auto=0 "$@"; }
+st=skipped; dirty=unknown; untracked=unknown; have=$PREV
+
+apply() {
+  git init -q --bare "$G" && git --git-dir="$G" config core.bare false || return 1
+  printf "%s\n" "$S/objects" > "$G/objects/info/alternates" || return 1
+  if [ -f "$S/shallow" ]; then cp "$S/shallow" "$G/shallow" || return 1; fi
+  g read-tree "$PREV" || { REASON=no_baseline; return 1; }
+  g update-index -q --refresh >/dev/null 2>&1
+  g diff-files --name-only > "$T/from_prev" || return 1
+  g read-tree "$WANT" || return 1
+  g update-index -q --refresh >/dev/null 2>&1
+  g diff-files --name-only > "$T/from_want" || return 1
+  g diff-files --name-only --diff-filter=MT > "$T/differs" || return 1
+  g diff --name-only --no-renames --diff-filter=A "$PREV" "$WANT" > "$T/added" || return 1
+  for f in from_prev from_want differs added; do sort -o "$T/$f" "$T/$f" || return 1; done
+  { comm -12 "$T/from_prev" "$T/from_want"; comm -12 "$T/added" "$T/differs"; } | sort -u > "$T/changed" || return 1
+  dirty=$(($(wc -l < "$T/changed")))
+  g ls-files --others > "$T/others" || return 1
+  untracked=$(($(wc -l < "$T/others")))
+  [ "$dirty" = 0 ] || { REASON=local_changes; return 1; }
+  g diff -z --name-only --no-renames --diff-filter=D "$PREV" "$WANT" > "$T/gone" || return 1
+  (cd "$R" && xargs -0 rm -f -- < "$T/gone") || return 1
+  g checkout-index -a -f || { REASON=checkout_failed; return 1; }
+  g update-index -q --refresh >/dev/null 2>&1
+  untracked=$(($(g ls-files --others | wc -l)))
+  if [ "$(cat "$R/.git/HEAD" 2>/dev/null)" != "$WANT" ]; then
+    rm -rf "$R/.git.new" && cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
+      && cp -R "$S/objects/." "$R/.git.new/objects/" && printf "%s\n" "$WANT" > "$R/.git.new/HEAD" \
+      && rm -rf "$R/.git" && mv "$R/.git.new" "$R/.git" || { REASON=git_folder; return 1; }
+  fi
+}
+
 if [ "$HELD" = 1 ]; then
   st=held
-elif g fetch -q --depth=1 origin "$REF" && want=$(g rev-parse FETCH_HEAD) && g checkout -q --detach FETCH_HEAD; then
-  st=ok
-else
-  st=skipped
+elif [ -z "$REASON" ]; then
+  if apply; then st=ok; have=$WANT; else REASON=${REASON:-error}; fi
 fi
-have=$(g rev-parse HEAD 2>/dev/null) || have=none
-dirty=$(g status --porcelain 2>/dev/null | wc -l | tr -d " ")
-line="status=$st commit=$have wanted=$want dirty=$dirty at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+line="status=$st commit=$have wanted=$WANT dirty=$dirty untracked=$untracked reason=${REASON:-none} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 printf "%s\n" "$line" > "$W/.REPO_COPY_STATUS.tmp" && mv -f "$W/.REPO_COPY_STATUS.tmp" "$W/REPO_COPY_STATUS.txt" || exit 3
 echo "mc-repo-refresh: $line"
 [ "$st" != skipped ]
@@ -44,24 +79,41 @@ echo "mc-repo-refresh: $line"
 die() { echo "mc-repo-refresh: $1" >&2; exit 1; }
 
 refresh() {
-  local repo="$MC_DIR/repo" work="$MC_DIR/work" held=0 image owner
-  [[ -d "$repo/.git" ]] || die "no repository copy at $repo"
+  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown image owner rc=0
+  [[ -d "$repo" ]] || die "no repository copy at $repo"
   [[ -d "$work" ]] || die "no work folder at $work"
-  [[ -e "$MC_DIR/repo-refresh.hold" ]] && held=1
   if command -v flock >/dev/null; then exec 9>"$MC_DIR/.repo-refresh.lock"; flock -n 9 || exit 0; fi
-  image="$(docker inspect --format '{{.Image}}' "$CONTAINER")" || die "cannot read the image of $CONTAINER"
+  [[ -f "$src/HEAD" ]] || git init -q --bare "$src" || die "cannot make $src"
+  [[ -e "$MC_DIR/repo-refresh.hold" ]] && held=1
+  if [[ $held == 0 ]]; then
+    if timeout -k 10 240 git --git-dir="$src" -c gc.auto=0 fetch -q --depth=1 "$URL" "+refs/heads/$REF:refs/heads/source"; then
+      want="$(git --git-dir="$src" rev-parse --verify -q refs/heads/source)" || reason=fetch_failed
+    else
+      reason=fetch_failed
+    fi
+  fi
+  # The first run has no record: the copy must then already match the tip, or it is reported as changed.
+  [[ -f "$src/applied" ]] && prev="$(cat "$src/applied")" || prev="$want"
+  # The image only supplies git. If MC's container is gone, the last one used still reports and updates.
+  if image="$(docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null)"; then printf '%s\n' "$image" > "$src/image"
+  else image="$(cat "$src/image" 2>/dev/null)" || die "cannot read the image of $CONTAINER, and none is remembered"; fi
   owner="$(stat -c %u:%g "$repo" 2>/dev/null || stat -f %u:%g "$repo")"
   [[ "$owner" != 0:* ]] || die "the copy is owned by root"
-  timeout 300 docker run --rm --user "$owner" --cap-drop ALL --security-opt no-new-privileges --read-only \
-    --tmpfs /tmp --pids-limit 100 --memory 256m -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -e "REF=$REF" -e "HELD=$held" \
-    -v "$repo:/repo" -v "$work:/work" --entrypoint /bin/sh "$image" -c "$INNER"
+  docker rm -f "$UNIT" >/dev/null 2>&1 || true
+  timeout -k 10 300 docker run --rm --init --name "$UNIT" --network none --user "$owner" --cap-drop ALL \
+    --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 100 --memory 512m -e HOME=/tmp \
+    -e "HELD=$held" -e "PREV=$prev" -e "WANT=$want" -e "REASON=$reason" \
+    -v "$src:/source:ro" -v "$repo:/repo" -v "$work:/work" --entrypoint /bin/sh "$image" -c "$INNER" || rc=$?
+  docker rm -f "$UNIT" >/dev/null 2>&1 || true
+  if [[ $rc == 0 && $held == 0 ]]; then printf '%s\n' "$want" > "$src/applied"; fi
+  return "$rc"
 }
 
 install_timer() {
   local u="$ETC/systemd/system"
   mkdir -p "$u" "$SCRIPT_DIR"
   cp "${BASH_SOURCE[0]}" "$SCRIPT_DIR/.mr.tmp" && chmod 0755 "$SCRIPT_DIR/.mr.tmp" && mv -f "$SCRIPT_DIR/.mr.tmp" "$SCRIPT_DIR/mc_repo_refresh.sh"
-  printf '[Unit]\nDescription=Refresh MC repository copy on Dev\nAfter=network-online.target docker.service\n[Service]\nType=oneshot\nEnvironment=MINIMOI_MC_DIR=%s\nEnvironment=MINIMOI_MC_REPO_REF=%s\nExecStart=%s/mc_repo_refresh.sh refresh\n' \
+  printf '[Unit]\nDescription=Refresh MC repository copy on Dev\nAfter=network-online.target docker.service\n[Service]\nType=oneshot\nTimeoutStartSec=700\nEnvironment=MINIMOI_MC_DIR=%s\nEnvironment=MINIMOI_MC_REPO_REF=%s\nExecStart=%s/mc_repo_refresh.sh refresh\n' \
     "$MC_DIR" "$REF" "$SCRIPT_DIR" > "$u/$UNIT.service"
   printf '[Unit]\nDescription=MC repository copy on Dev, every 15 minutes\n[Timer]\nOnBootSec=3min\nOnCalendar=*:0/15\nPersistent=true\n[Install]\nWantedBy=timers.target\n' \
     > "$u/$UNIT.timer"

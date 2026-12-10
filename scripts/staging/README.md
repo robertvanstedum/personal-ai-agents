@@ -566,11 +566,13 @@ on Dev (the AWS host) `scripts/staging/mc_repo_refresh.sh` does it, every 15 min
 
 - Install or update, on the host as root: `bash mc_repo_refresh.sh install` (copies itself to
   `/opt/minimoi-staging/scripts/` and enables `minimoi-mc-repo-refresh.timer`). Remove: `mc_repo_refresh.sh remove`.
-- Result: `mc/work/REPO_COPY_STATUS.txt` (`status=ok|skipped|held commit= wanted= dirty= at=`). `skipped` leaves the copy
-  as it was; `dirty` above 0 means something in the copy differs from its commit.
+- The first run needs the copy already at the tip of `main`; otherwise it is reported as changed and left alone.
+- Result: `mc/work/REPO_COPY_STATUS.txt` (`status=ok|skipped|held commit= wanted= dirty= untracked= reason= at=`).
+  `skipped` leaves the files as they were. An old `at=` means the timer is not running.
 - Freeze it for a qualification sitting: `touch /opt/minimoi-staging/mc/repo-refresh.hold`; remove the file to resume.
-- The copy is writable from inside MC's container, so never run git in it on the host. The script runs git in a throwaway
-  container from MC's image, with no capabilities.
+- The copy is writable from inside MC's container, so nothing in it is trusted: never run git in it on the host. The
+  host fetches into `mc/repo-source.git`, which MC cannot see, and a container with no network writes the files and a
+  fresh `.git` into the copy.
 
 ## Master Craftsman stage B: turns through the one-way relay (no spend)
 
