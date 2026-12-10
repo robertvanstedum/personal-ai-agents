@@ -117,7 +117,10 @@ MC_HOST_INSTALL_FILES = frozenset({"scripts/mc_host/install_delegation_runner.sh
                                    "scripts/mc_host/minimoi-runtime.service.in",
                                    "scripts/mc_host/minimoi-authority.service.in",
                                    # P1-a: production's Mac worker's host.yaml template, read only by the installer.
-                                   "scripts/mc_host/host.mac-prod-1.json"})
+                                   "scripts/mc_host/host.mac-prod-1.json",
+                                   # The builder-runs-tests install (9 Dec): run by hand on the Mac, changes only the runner's bundle.
+                                   "scripts/mc_host/install_builder_tests.sh",
+                                   "scripts/mc_host/patches/builder_runs_tests_runner.patch"})
 
 
 # MC's own container: built and deployed only by deploy-mc-agent.yml on an mc-agent-v* tag. The portal image copies the
@@ -431,7 +434,9 @@ MC_RUNNER_LOCAL_FILES = frozenset({"core/mc_delegation_runner/cli.py", "core/mc_
                                    # the runtime's bundle only.
                                    "core/mc_delegation_runner/otel.py", "core/mc_delegation_runner/claude_hook.py",
                                    # The runner-side push and draft pull request (#693): runs on the Mac only.
-                                   "core/mc_delegation_runner/publish.py"})
+                                   "core/mc_delegation_runner/publish.py",
+                                   # The builder's checked test command (9 Dec): started by the Mac runner's builder only.
+                                   "core/mc_delegation_runner/builder_pytest.py"})
 
 
 # The Guildhall stack (#550): minimoi-records runs the portal image (so every portal release moves it onto the new digest),
