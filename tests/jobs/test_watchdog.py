@@ -62,7 +62,8 @@ def test_a_healthy_job_sends_nothing_and_the_watchdog_records_its_own_run(tmp_pa
     assert own["state"] == "ok" and {k: v for k, v in own["results"].items() if k in status_jobs} == {
         "memory-watch": "ok", "vault-sync": "not_due", "vault-mc-pull": "not_due", "vault-cos-pull": "not_due",
         "memory-index": "not_due", "vault-backup": "not_due", "canary-emit": "not_due",
-        "rooms-production-claude-code": "not_due", "rooms-production-codex": "not_due"}
+        "rooms-production-claude-code": "not_due", "rooms-production-codex": "not_due",
+        "outside-watch": "not_due"}
     assert own["results"]["supervision-sync"] == "not_tracked"          # listed, writes nothing a watchdog can read yet
     assert own["next_due_by"] == "2026-10-07T14:00:00Z"
 

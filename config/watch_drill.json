@@ -1,0 +1,14 @@
+{
+  "_about": "A failure made on purpose, to prove the alert route (watch.py run --drill --config config/watch_drill.json --state <a file of its own> --send). The page does not exist and the record is never written.",
+  "schema_version": 1,
+  "site": {
+    "base": "https://minimoi.ai",
+    "offline_reference": "https://www.apple.com/library/test/success.html",
+    "cases": [
+      {"id": "drill-page", "path": "/watch-drill-page", "expect": "public", "contains": "<title>mini-moi"}
+    ]
+  },
+  "records": [
+    {"id": "drill-record", "path": "~/minimoi-staging/data/watch/drill/never-written-{date}.json", "due": "00:00", "tz": "America/Chicago"}
+  ]
+}
