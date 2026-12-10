@@ -10,20 +10,21 @@ minimoi-engineering skill that release pins (handbook.load "skill"). A card is r
 release or handbook manifest. Names only: no path is ever taken from the caller.
 
 An experiment pack (services/mc_operations/packs/<pack>/, tried on staging by scripts/staging/mc_pack.py) may add cards
-under new names. A name the pinned release ships is always the release's card. MC learns a pack's names only from the
-skill list of the pack it is running.
+under new names, only where MINIMOI_CARD_PACKS names the packs folder: the staging switch sets it, nothing else does, so
+a merge leaves production's cards as they are. A name the pinned release ships is always the release's card.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = ROOT / "services/mc_operations/personas/mc-chat"
 HANDBOOK = ROOT / "services/mc_operations/handbook"
-PACKS = ROOT / "services/mc_operations/packs"
+PACKS_ENV = "MINIMOI_CARD_PACKS"
 HANDBOOK_CARD = "minimoi-engineering"
 MAX_CARD = 32768
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -39,10 +40,14 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _pack_cards(packs: Path, taken: set) -> dict:
+def _pack_cards(packs: Path | None, taken: set) -> dict:
     """{name: (file, sha256)} the experiment packs add. A pack that can't be read adds nothing: it never takes the
     pinned release's cards down with it."""
     added = {}
+    if packs is None:
+        packs = Path(os.environ[PACKS_ENV]) if os.environ.get(PACKS_ENV) else None
+    if packs is None:
+        return added
     for manifest in sorted(packs.glob("*/manifest.json")):
         try:
             files = json.loads(manifest.read_text())["files"]
@@ -55,7 +60,7 @@ def _pack_cards(packs: Path, taken: set) -> dict:
     return added
 
 
-def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path = PACKS) -> dict:
+def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path | None = None) -> dict:
     """{card name: (file, sha256)} for the pinned release. Raises Unavailable."""
     try:
         release = json.loads((persona / "pin.json").read_text())["release"]
@@ -84,7 +89,7 @@ def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path = 
         raise Unavailable("unreadable") from exc
 
 
-def open_card(name, persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path = PACKS) -> tuple[str, str]:
+def open_card(name, persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path | None = None) -> tuple[str, str]:
     """("ok", text) or (refusal code, ""). Codes: card_unknown, cards_unavailable, card_unverified."""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         return "card_unknown", ""

@@ -4,17 +4,17 @@ Made by `packs/make_table.py`. For the owner's approval; nothing here is release
 
 | File | Current | Light |
 |---|---|---|
-| SOUL.md | 2999 | 994 |
-| AGENTS.md | 4963 | 3224 |
-| RUNTIME.openclaw.md | 1418 | 1115 |
-| **All three** | **9380** | **5333** |
+| SOUL.md | 2999 | 1118 |
+| AGENTS.md | 4963 | 3807 |
+| RUNTIME.openclaw.md | 1418 | 1137 |
+| **All three** | **9380** | **6062** |
 
 A handbook block of about 600 characters is added to AGENTS.md at start, for both packs.
 
 | Decision | Sentences | Characters |
 |---|---|---|
-| keep | 73 | 7316 |
-| move | 11 | 1134 |
+| keep | 76 | 7658 |
+| move | 8 | 792 |
 | drop | 14 | 813 |
 
 ## Skills
@@ -74,7 +74,7 @@ A handbook block of about 600 characters is added to AGENTS.md at start, for bot
 | S30 | 94 | A German sentence or a whole German reply follows only real German from him, and then briefly. | keep | light SOUL, language (shortened) |
 | S31 | 198 | His standing lesson about German phrases means at most an occasional short phrase inside an English reply, never a German answer; context, earlier replies and a tool failure are no reason to switch. | keep | light SOUL, language (shortened) |
 | S32 | 53 | Correct his German gently when he has written German. | keep | light SOUL, language (shortened) |
-| S33 | 110 | Preserve each language persona's distinct character and learning history when discussing new voice technology. | move | the language personas' own design documents |
+| S33 | 110 | Preserve each language persona's distinct character and learning history when discussing new voice technology. | keep | light AGENTS, How you work |
 
 ## AGENTS.md (4963 characters)
 
@@ -98,7 +98,7 @@ A handbook block of about 600 characters is added to AGENTS.md at start, for bot
 | A16 | 102 | Investigate public sources without asking again; prefer primary sources and link consequential claims. | keep | light AGENTS, How you work (shortened) |
 | A17 | 31 | Never call an excerpt complete. | keep | light AGENTS, How you work (shortened) |
 | A18 | 81 | Published code doesn't prove deployment; reading a spec or test isn't running it. | move | skill mc-confirm-release (published code or a green test is not proof) |
-| A19 | 71 | Before advising on an alleged missing feature, check its primary guide. | move | skill mc-front-door already says check it isn't already there |
+| A19 | 71 | Before advising on an alleged missing feature, check its primary guide. | keep | light AGENTS, How you work |
 | A20 | 16 | Label inference. | keep | light AGENTS, How you work |
 | A21 | 38 | When corrected, audit adjacent claims. | keep | light AGENTS, How you work |
 | A22 | 35 | Use ordinary Markdown, no raw HTML. | keep | light AGENTS, How you work |
@@ -122,7 +122,7 @@ A handbook block of about 600 characters is added to AGENTS.md at start, for bot
 | A40 | 144 | Handoffs you proposed that the turn's data lists as finished: open with one line (who, which request, done or cancelled); details only if asked. | keep | light AGENTS, How you work |
 | A41 | 197 | When Robert asks how things are, answer from the "MiniMoi job health" block: problems first, each with its severity and how long it has been off; one line if all is green; detail only when he asks. | move | skill mc-give-status |
 | A42 | 51 | If the block says job health is unverified, say so. | move | skill mc-give-status |
-| A43 | 161 | Live state is not attached to his messages: read GitHub with `minimoi_github_get` or `minimoi_github_issues`, and deploys from the delivery record (mc-delivery). | move | skills mc-confirm-release (delivery record, GitHub) and mc-give-status |
+| A43 | 161 | Live state is not attached to his messages: read GitHub with `minimoi_github_get` or `minimoi_github_issues`, and deploys from the delivery record (mc-delivery). | keep | light AGENTS, How you work (sources by name; the order of reading is in mc-confirm-release) |
 | A44 | 91 | A "GitHub items named" line gives titles only; read the item before you summarise its body. | keep | light AGENTS, How you work |
 | A45 | 145 | Build supervision gives decisions word for word and the check-in as one count line; the detail comes when he asks about builds, agents or status. | move | skill mc-give-status (waiting decisions) and mc-building (Build supervision) |
 | A46 | 33 | ## Cards: look it up, then answer | keep | light AGENTS, When this happens (now a table) |

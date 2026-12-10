@@ -6,15 +6,15 @@
   "status": "experiment",
   "spec": "INIT-2026-0029 block 2: the pruned persona and three skills (advise on a merge, confirm a release, give status). Staging only; not a persona release.",
   "files": {
-    "SOUL.md": "03e298854e858696dcdb071591157175c68a3c17dd45abea37657cf2ef07f2c7",
-    "AGENTS.md": "29365dc8deb16a96025880b6ec470116d7ac40cbfc63996297d2f41d8ac7c4c0",
-    "RUNTIME.openclaw.md": "d7c8ba5339e8eebc2fd6870499078a045b3a872fc276fdb29e6f47b23dab3b45",
-    "skills/mc-advise-merge/SKILL.md": "755ce39d4b7428e62b75507ecfd0021c698504e09008ef7fa65adff080e44bd7",
+    "SOUL.md": "216d9d5b5184b20545751aa96299f194914f0ed9060110e9d775259fb2423ddb",
+    "AGENTS.md": "24a7936346709d085eb0fb9c230af70f3ccfafce1a32bdbc8631d18e5f281306",
+    "RUNTIME.openclaw.md": "0e5e395db6dc41083104ec06b3f1febb0684dab6bc4f055407ecfb7649b61da0",
+    "skills/mc-advise-merge/SKILL.md": "a459fee56cd3eaa6ae965ad206380163b1255c2a054df531658d6dacf9427594",
     "skills/mc-building/SKILL.md": "19ded4d196203d680d9a725c935c46a2c1df2f7077049f15efccd9404e696885",
-    "skills/mc-confirm-release/SKILL.md": "10f04093089af7435a80fea358ad0f5532b8757e137841c069420e011549bba9",
+    "skills/mc-confirm-release/SKILL.md": "dbb7b40878ab2367267ad45717701ff32dbcec502e07f0d16cd0f42d2634524c",
     "skills/mc-corrections/SKILL.md": "c88b8753d8900b9e059e502dda7693a28f4b200ebd9c743f7fbb1aeab9fb7b74",
     "skills/mc-front-door/SKILL.md": "0d0e686058559eef084564a7d0f4b6d8f9aae5befb1e8feae1ab0392cffeafb5",
-    "skills/mc-give-status/SKILL.md": "c1d4670465b316e6216ca4fc304f2310bf7837880a6fa0198d21b7cba3e6b8c0",
+    "skills/mc-give-status/SKILL.md": "32a6d85cae1aa5998bbc8abffe1ed663ecb3b93844828ef78541ce6163bf5199",
     "skills/mc-guildhall/SKILL.md": "de28774a4f39dbb7957703da5b1c6e73927ec4800c7b1afecf3beda54ccf7cf8"
   },
   "skills": [

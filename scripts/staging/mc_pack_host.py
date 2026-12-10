@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """The staging half of mc_pack.py. Runs ON the staging host as root, sent through SSM.
 
-It changes what Master Craftsman's container loads by adding or removing one compose overlay of read-only mounts:
-the pack's persona folder, a copy of the image's OpenClaw config with the pack's skill list, and the plugin's tool
-file with a card name open to any name. "current" is the container exactly as it was before: the same compose files,
-without the overlay. No image is built.
+It changes what two containers load by adding or removing a compose overlay on each. Master Craftsman gets read-only
+mounts of the pack's persona folder, a copy of its image's OpenClaw config with the pack's skill list, and a copy of the
+plugin's tool file with the card name open to any name. The portal gets the same open card name, the card server that
+reads packs, the pack's cards, and the one setting that turns pack cards on. "current" removes both overlays and checks
+the result against what ran before the switch. No image is built.
 
 It prints names, paths and short ids only: never an environment value, a key or a conversation.
 """
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import io
 import json
@@ -26,10 +28,14 @@ MC, PORTAL = "minimoi-mc-agent", "minimoi-portal"
 MC_SERVICE, PORTAL_SERVICE = "mc-agent", "portal"
 IMAGE_DIR = "/opt/minimoi/mc-agent"
 PLUGIN_TOOLS = IMAGE_DIR + "/plugins/minimoi-tools/tools.json"
-PORTAL_FILES = ("core/mc_tools/cards.py", "core/mc_tools/tools.json")
+PROJECTS = {MC_SERVICE: "minimoi-mc", PORTAL_SERVICE: "minimoi-staging"}
+CONTAINERS = {MC_SERVICE: MC, PORTAL_SERVICE: PORTAL}
+CARDS_PY, TOOLS_JSON = "core/mc_tools/cards.py", "core/mc_tools/tools.json"
+PORTAL_ENV = {"MINIMOI_CARD_PACKS": "/app/services/mc_operations/packs"}
 CARD_NAME = {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "minLength": 3, "maxLength": 64}
 CHAT_AGENTS = ("mc-chat", "mc-agent")
-HEALTH_WAIT_S = 900
+UP_TIMEOUT_S = 420
+HEALTH_WAIT_S = {MC_SERVICE: 600, PORTAL_SERVICE: 240}
 
 
 class Refused(Exception):
@@ -46,8 +52,10 @@ def run(*args, timeout=600, env=None):
     if done.returncode:
         PACKS.mkdir(parents=True, exist_ok=True, mode=0o755)
         log = PACKS / "error.private.log"
-        log.write_text(done.stdout + "\n" + done.stderr)
-        log.chmod(0o600)
+        handle = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # compose output may hold values
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w") as out:
+            out.write(done.stdout + "\n" + done.stderr)
         raise Refused(f"{' '.join(str(a) for a in args[:3])} failed (details in {log} on the host)")
     return done.stdout
 
@@ -85,10 +93,17 @@ def compose(spec, files, *args, timeout=600):
 
 
 def render(spec, files, service):
-    return json.loads(compose(spec, files, "config", "--format", "json"))["services"][service]
+    """The service as compose would start it, with the real names of its networks and named volumes alongside."""
+    config = json.loads(compose(spec, files, "config", "--format", "json"))
+    out = config["services"][service]
+    named = lambda kind, key: ((config.get(kind) or {}).get(key) or {}).get("name") or key
+    out["x_networks"] = sorted(named("networks", k) for k in out.get("networks") or {})
+    out["x_volumes"] = {v["target"]: named("volumes", v["source"]) for v in out.get("volumes") or []
+                        if v.get("type") == "volume" and v.get("source")}
+    return out
 
 
-def drift(service, info, baked_env, image_id):
+def drift(service, info, baked_env, image_id, ignore_targets=(), ignore_env=()):
     """Names (never values) of what `service`, as rendered, would change in the running container."""
     found = []
     if image_id != info["Image"]:
@@ -98,36 +113,84 @@ def drift(service, info, baked_env, image_id):
         raw = dict(item.split("=", 1) for item in raw if "=" in item)
     wanted = {k: str(v).replace("$$", "$") for k, v in raw.items() if v is not None}
     running = dict(item.split("=", 1) for item in info["Config"].get("Env") or [])
-    found += [f"env:{k}" for k, v in wanted.items() if running.get(k) != v]
-    found += [f"env:{k}" for k, v in running.items() if k not in wanted and baked_env.get(k) != v]
+    found += [f"env:{k}" for k, v in wanted.items() if running.get(k) != v and k not in ignore_env]
+    found += [f"env:{k}" for k, v in running.items()
+              if k not in wanted and baked_env.get(k) != v and k not in ignore_env]
     targets = {m["Destination"] for m in info.get("Mounts") or []}
     rendered = {v["target"] for v in service.get("volumes") or []}
-    found += [f"mount:{t}" for t in sorted(targets ^ rendered)]
+    found += [f"mount:{t}" for t in sorted((targets ^ rendered) - set(ignore_targets))]
     sources = {m["Destination"]: m.get("Source") for m in info.get("Mounts") or [] if m.get("Type") == "bind"}
     found += [f"mount-source:{v['target']}" for v in service.get("volumes") or []
-              if v.get("type") == "bind" and v["target"] in sources and sources[v["target"]] != v.get("source")]
+              if v.get("type") == "bind" and v["target"] in sources and v["target"] not in ignore_targets
+              and sources[v["target"]] != v.get("source")]
     return found
 
 
-def check_render_matches_running(spec, service, info):
-    rendered = render(spec, spec["files"], service)
+def shape_drift(service, info, image):
+    """Names of what else would change: command, user, ports, networks, named volumes and privileges."""
+    found, host_config = [], info.get("HostConfig") or {}
+    plain = lambda value: [str(v).replace("$$", "$") for v in ([value] if isinstance(value, str) else value or [])]
+    command = service.get("command") or (None if service.get("entrypoint") else image.get("Cmd"))
+    if plain(command) != plain(info["Config"].get("Cmd")):
+        found.append("command")
+    if plain(service.get("entrypoint") or image.get("Entrypoint")) != plain(info["Config"].get("Entrypoint")):
+        found.append("entrypoint")
+    if (service.get("user") or image.get("User") or "") != (info["Config"].get("User") or ""):
+        found.append("user")
+    wanted = {(f"{p['target']}/{p.get('protocol') or 'tcp'}", str(p.get("published") or ""), p.get("host_ip") or "")
+              for p in service.get("ports") or []}
+    bound = {(port, b.get("HostPort") or "", b.get("HostIp") or "")
+             for port, bindings in (host_config.get("PortBindings") or {}).items() for b in bindings or []}
+    if wanted != bound:
+        found.append("ports")
+    if not service.get("network_mode"):
+        if service.get("x_networks", []) != sorted((info.get("NetworkSettings") or {}).get("Networks") or {}):
+            found.append("networks")
+    volumes = {m["Destination"]: m.get("Name") for m in info.get("Mounts") or [] if m.get("Type") == "volume"}
+    found += [f"volume:{t}" for t, name in (service.get("x_volumes") or {}).items() if volumes.get(t) != name]
+    caps = lambda values: sorted(str(v).upper().removeprefix("CAP_") for v in values or [])
+    for key, running_key in (("cap_add", "CapAdd"), ("cap_drop", "CapDrop")):
+        if caps(service.get(key)) != caps(host_config.get(running_key)):
+            found.append(key)
+    for key, running_key in (("privileged", "Privileged"), ("read_only", "ReadonlyRootfs")):
+        if bool(service.get(key)) != bool(host_config.get(running_key)):
+            found.append(key)
+    return found
+
+
+def service_hash(spec, files, service):
+    """Compose's hash of the whole service definition. Compared with itself, before a switch and after the way back;
+    never with the container's label, which does not match for services started with --no-deps."""
+    return compose(spec, files, "config", "--hash", service).split()[-1]
+
+
+def differences_from(spec, files, service, info, ignore_targets=(), ignore_env=()):
+    rendered = render(spec, files, service)
     image = json.loads(run("docker", "image", "inspect", info["Image"]))[0]
     baked = dict(item.split("=", 1) for item in image["Config"].get("Env") or [])
     image_id = json.loads(run("docker", "image", "inspect", rendered["image"]))[0]["Id"]
-    differences = drift(rendered, info, baked, image_id)
+    return drift(rendered, info, baked, image_id, ignore_targets, ignore_env) + shape_drift(rendered, info,
+                                                                                         image["Config"])
+
+
+def check_render_matches_running(spec, service, info):
+    differences = differences_from(spec, spec["files"], service, info)
     if differences:
         raise Refused(f"the compose files of {service} no longer render what is running: {', '.join(differences[:12])}")
 
 
-def check_only_mounts_added(spec, service, overlay, targets):
+def check_overlay_adds_only(spec, service, overlay, targets, env):
+    """The overlay may add exactly these mounts and these settings, and change nothing else."""
     before = render(spec, base_files(spec["files"]), service)
     after = render(spec, base_files(spec["files"]) + [str(overlay)], service)
     mine = {v["target"]: v for v in after.get("volumes") or []}
     if not set(targets) <= set(mine):
         raise Refused(f"{service}: the overlay's mounts are not in the render")
     for key in set(before) | set(after):
-        if key != "volumes" and before.get(key) != after.get(key):
+        if key not in ("volumes", "environment") and before.get(key) != after.get(key):
             raise Refused(f"{service}: the overlay changes {key}, not only mounts")
+    if {**(before.get("environment") or {}), **env} != (after.get("environment") or {}):
+        raise Refused(f"{service}: the overlay changes environment beyond {', '.join(env) or 'nothing'}")
     kept = {v["target"]: v for v in before.get("volumes") or []}
     for target, volume in kept.items():
         if target not in targets and mine.get(target) != volume:
@@ -181,7 +244,7 @@ def write(path, text, mode=0o644):
     return path
 
 
-def prepare(payload, pack, mc_image):
+def prepare(payload, pack, mc_image, portal_image):
     digest = hashlib.sha256(payload.encode()).hexdigest()[:12]
     PACKS.mkdir(parents=True, exist_ok=True, mode=0o755)
     folder = PACKS / f"{pack}-{digest}"
@@ -194,15 +257,17 @@ def prepare(payload, pack, mc_image):
     write(folder / "openclaw.json", config_with_skills(from_image(mc_image, IMAGE_DIR + "/openclaw.json"),
                                                        manifest["skills"]))
     write(folder / "tools.json", tools_with_any_card_name(from_image(mc_image, PLUGIN_TOOLS)))
+    # the portal's own tool file, so tools a newer portal image added stay as they are
+    write(folder / "portal" / TOOLS_JSON, tools_with_any_card_name(from_image(portal_image, "/app/" + TOOLS_JSON)))
     mc_volumes = [bind(folder / "persona", IMAGE_DIR + "/persona"),
                   bind(folder / "openclaw.json", IMAGE_DIR + "/openclaw.json"),
                   bind(folder / "tools.json", PLUGIN_TOOLS)]
-    portal_volumes = [bind(folder / "portal" / name, "/app/" + name) for name in PORTAL_FILES]
-    portal_volumes.append(bind(folder / "portal/packs", "/app/services/mc_operations/packs"))
+    portal_volumes = [bind(folder / "portal" / name, "/app/" + name) for name in (CARDS_PY, TOOLS_JSON)]
+    portal_volumes.append(bind(folder / "portal/packs", PORTAL_ENV["MINIMOI_CARD_PACKS"]))
     overlays = {MC_SERVICE: write(folder / "overlay.mc.json",
                                   json.dumps({"services": {MC_SERVICE: {"volumes": mc_volumes}}})),
-                PORTAL_SERVICE: write(folder / "overlay.portal.json",
-                                      json.dumps({"services": {PORTAL_SERVICE: {"volumes": portal_volumes}}}))}
+                PORTAL_SERVICE: write(folder / "overlay.portal.json", json.dumps(
+                    {"services": {PORTAL_SERVICE: {"environment": PORTAL_ENV, "volumes": portal_volumes}}}))}
     targets = {MC_SERVICE: [v["target"] for v in mc_volumes], PORTAL_SERVICE: [v["target"] for v in portal_volumes]}
     return folder, manifest, overlays, targets
 
@@ -244,7 +309,16 @@ def wait_idle():
         if turns_claimed() == 0:
             return
         time.sleep(6)
-    raise Refused("Master Craftsman stayed busy for 4 minutes; nothing was recreated")
+    raise Refused("Master Craftsman stayed busy for 4 minutes; nothing more was recreated")
+
+
+def portal_answers():
+    probe = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=5)"
+    try:
+        run("docker", "exec", PORTAL, "python3", "-c", probe, timeout=30)
+    except (Refused, subprocess.TimeoutExpired):
+        return False
+    return True
 
 
 def persona_now():
@@ -257,112 +331,205 @@ def skills_now():
     return json.loads(run("docker", "exec", MC, "node", "-e", js))
 
 
-def wait_healthy(name, seconds=HEALTH_WAIT_S):
+def wait_healthy(service):
+    """MC has a health check. The portal has none, so it must answer on its health page."""
+    name, seconds = CONTAINERS[service], HEALTH_WAIT_S[service]
     deadline = time.time() + seconds
     while time.time() < deadline:
         state = inspect(name)["State"]
-        health = (state.get("Health") or {}).get("Status") or state.get("Status")
-        if health == "healthy" or (not state.get("Health") and health == "running"):
+        if state.get("Health"):
+            if state["Health"].get("Status") == "healthy":
+                return
+        elif state.get("Status") == "running" and (service != PORTAL_SERVICE or portal_answers()):
             return
         time.sleep(10)
     raise Refused(f"{name} was not healthy after {seconds} s")
 
 
-def recreate(spec, files, service, container):
+def recreate(spec, files, service):
     say("recreating", service=service, note="Master Craftsman is down while it starts" if service == MC_SERVICE else "")
-    compose(spec, files, "up", "-d", "--no-deps", "--no-build", service, timeout=900)
-    wait_healthy(container)
+    compose(spec, files, "up", "-d", "--no-deps", "--no-build", service, timeout=UP_TIMEOUT_S)
+    wait_healthy(service)
+
+
+def require_staging(spec, service):
+    """Production uses the same container names: refuse anywhere but the staging host's own compose projects."""
+    if spec["project"] != PROJECTS[service] or not (ROOT / "mc/RELEASE").exists():
+        raise Refused(f"this is not the staging host: {service} is not in the staging project; nothing was changed")
+
+
+def running(service):
+    """(container info, compose spec), or (None, None) when the container is not there."""
+    try:
+        info = inspect(CONTAINERS[service])
+    except Refused:
+        return None, None
+    spec = compose_of(info)
+    require_staging(spec, service)
+    return info, spec
+
+
+def on_pack(spec):
+    return spec["files"] != base_files(spec["files"])
+
+
+def state_file():
+    return PACKS / "state.json"
+
+
+def load_state():
+    try:
+        return json.loads(state_file().read_text())
+    except FileNotFoundError:
+        return None
+
+
+def as_before(spec, service):
+    """What this service was started from, without any pack: enough to start it again from the saved record alone."""
+    base = base_files(spec["files"])
+    return {"project": spec["project"], "files": base, "env_files": spec["env_files"],
+            "hash": service_hash(spec, base, service)}
 
 
 def status():
-    info = inspect(MC)
-    spec = compose_of(info)
-    overlays = [f for f in spec["files"] if f not in base_files(spec["files"])]
-    portal_overlays = [f for f in compose_of(inspect(PORTAL))["files"] if str(f).startswith(str(PACKS) + "/")]
+    out = {}
+    for service in (MC_SERVICE, PORTAL_SERVICE):
+        info, spec = running(service)
+        if not info:
+            out[service] = {"container": "missing"}
+            continue
+        out[service] = {"pack_overlay": [f for f in spec["files"] if f not in base_files(spec["files"])],
+                        "differs_from_compose": differences_from(spec, spec["files"], service, info)[:12]}
     say("status", persona=persona_now().split("persona ")[-1], skills=skills_now(),
-        health=(info["State"].get("Health") or {}).get("Status"), pack_overlay=overlays,
-        portal_pack_overlay=portal_overlays, claimed_turns=turns_claimed())
+        health=(inspect(MC)["State"].get("Health") or {}).get("Status"), portal_answers=portal_answers(),
+        claimed_turns=turns_claimed(), saved_state=load_state() is not None, services=out)
 
 
 # ── the switch ───────────────────────────────────────────────────────────────
 
 def to_pack(payload, pack, dry_run):
-    info = inspect(MC)
-    spec = compose_of(info)
+    info, spec = running(MC_SERVICE)
+    portal, portal_spec = running(PORTAL_SERVICE)
+    if not info or not portal:
+        raise Refused("Master Craftsman or the portal is not there; nothing was changed")
     check_render_matches_running(spec, MC_SERVICE, info)
-    folder, manifest, overlays, targets = prepare(payload, pack, info["Image"])
-    check_only_mounts_added(spec, MC_SERVICE, overlays[MC_SERVICE], targets[MC_SERVICE])
+    folder, manifest, overlays, targets = prepare(payload, pack, info["Image"], portal["Image"])
+    check_overlay_adds_only(spec, MC_SERVICE, overlays[MC_SERVICE], targets[MC_SERVICE], {})
     say("prepared", folder=str(folder), version=manifest["version"], skills=manifest["skills"])
 
-    portal = inspect(PORTAL)
-    portal_spec = compose_of(portal)
     need_portal = not portal_serves(manifest)
     if need_portal:
-        for name in PORTAL_FILES:
-            have = hashlib.sha256(from_image(portal["Image"], "/app/" + name).encode()).hexdigest()
-            wanted = json.loads((folder / "base_hashes.json").read_text())[name]
-            if have != wanted:
-                raise Refused(f"the portal image's {name} is not the one this was written against; "
-                              "build the portal from the staging line with this change instead")
+        have = hashlib.sha256(from_image(portal["Image"], "/app/" + CARDS_PY).encode()).hexdigest()
+        known = json.loads((folder / "base_hashes.json").read_text())[CARDS_PY]
+        if have not in (known, hashlib.sha256((folder / "portal" / CARDS_PY).read_bytes()).hexdigest()):
+            raise Refused(f"the portal image's {CARDS_PY} is not one this was written against; update the switch")
         check_render_matches_running(portal_spec, PORTAL_SERVICE, portal)
-        check_only_mounts_added(portal_spec, PORTAL_SERVICE, overlays[PORTAL_SERVICE], targets[PORTAL_SERVICE])
+        check_overlay_adds_only(portal_spec, PORTAL_SERVICE, overlays[PORTAL_SERVICE], targets[PORTAL_SERVICE],
+                                PORTAL_ENV)
     say("checked", portal_needs_change=need_portal)
     if dry_run:
         say("dry_run", note="nothing was recreated")
         return
 
+    # What ran before the first pack, written before anything is touched: the way back does not depend on this run.
+    if not (load_state() and (on_pack(spec) or on_pack(portal_spec))):
+        write(state_file(), json.dumps({MC_SERVICE: as_before(spec, MC_SERVICE),
+                                        PORTAL_SERVICE: as_before(portal_spec, PORTAL_SERVICE),
+                                        "persona": persona_now(), "skills": skills_now()}))
     wait_idle()
-    if need_portal:
-        portal_base = base_files(portal_spec["files"])
-        try:
-            recreate(portal_spec, portal_base + [str(overlays[PORTAL_SERVICE])], PORTAL_SERVICE, PORTAL)
+    changed = []
+    try:
+        if need_portal:
+            changed.append((PORTAL_SERVICE, portal_spec))
+            recreate(portal_spec, base_files(portal_spec["files"]) + [str(overlays[PORTAL_SERVICE])], PORTAL_SERVICE)
             if not portal_serves(manifest):
                 raise Refused("the portal still does not serve the pack's cards")
-        except Exception:
-            recreate(portal_spec, portal_base, PORTAL_SERVICE, PORTAL)
-            say("reverted", service=PORTAL_SERVICE)
-            raise
-    base = base_files(spec["files"])
-    try:
-        recreate(spec, base + [str(overlays[MC_SERVICE])], MC_SERVICE, MC)
+        wait_idle()
+        changed.append((MC_SERVICE, spec))
+        recreate(spec, base_files(spec["files"]) + [str(overlays[MC_SERVICE])], MC_SERVICE)
         if not persona_now().endswith("persona " + manifest["version"]):
             raise Refused(f"Master Craftsman did not load {manifest['version']}")
         if skills_now() != manifest["skills"]:
             raise Refused("Master Craftsman's live skill list is not the pack's")
     except Exception:
-        recreate(spec, base, MC_SERVICE, MC)
-        say("reverted", service=MC_SERVICE, persona=persona_now().split("persona ")[-1])
+        for service, was in reversed(changed):                   # everything this run touched, back as it was
+            try:
+                recreate(was, was["files"], service)
+                say("reverted", service=service)
+            except Exception as failed:
+                say("revert_failed", service=service, why=type(failed).__name__, next="run: mc_pack.py current --force")
         raise
     say("switched", persona=manifest["version"], skills=skills_now())
 
 
-def to_current(dry_run):
-    info = inspect(MC)
-    spec = compose_of(info)
-    base = base_files(spec["files"])
-    if base == spec["files"]:
+def to_current(dry_run, force):
+    state = load_state()
+    plan = []
+    for service in (MC_SERVICE, PORTAL_SERVICE):                 # MC first: it stops asking before cards stop
+        info, spec = running(service)
+        if info and not on_pack(spec):
+            continue
+        if not info:
+            if not state:
+                raise Refused(f"{service} is not there and there is no saved record to start it from")
+            plan.append((service, state[service]))
+            continue
+        if not force:
+            mine = {m["Destination"] for m in info.get("Mounts") or [] if str(m.get("Source", "")).startswith(str(PACKS) + "/")}
+            added = PORTAL_ENV if service == PORTAL_SERVICE else {}
+            differences = differences_from(spec, base_files(spec["files"]), service, info, mine, added)
+            if differences:
+                raise Refused(f"removing the pack from {service} would also change: {', '.join(differences[:12])}. "
+                              "Look, then add --force to do it anyway")
+        plan.append((service, {**spec, "files": base_files(spec["files"])}))
+    if not plan:
         say("already_current", persona=persona_now().split("persona ")[-1])
         return
-    check_render_matches_running(spec, MC_SERVICE, info)
-    render(spec, base, MC_SERVICE)
     if dry_run:
-        say("dry_run", note="nothing was recreated", compose_files=len(base))
+        say("dry_run", note="nothing was recreated", would_recreate=[service for service, _ in plan])
         return
-    wait_idle()
-    recreate(spec, base, MC_SERVICE, MC)
-    say("switched", persona=persona_now().split("persona ")[-1], skills=skills_now())
+    try:
+        wait_idle()
+    except Exception:
+        if not force:
+            raise
+    for service, target in plan:
+        recreate(target, target["files"], service)
+    result = {"persona": persona_now().split("persona ")[-1], "skills": skills_now()}
+    if state:
+        wrong = [n for n, now in (("persona", persona_now()), ("skills", skills_now())) if now != state[n]]
+        result["compose_definition_as_before"] = {
+            s: service_hash(running(s)[1], running(s)[1]["files"], s) == state[s]["hash"]
+            for s in (MC_SERVICE, PORTAL_SERVICE)}
+        if wrong:
+            raise Refused(f"recreated, but {' and '.join(wrong)} differ from before the switch; the record is kept")
+        state_file().unlink()
+    say("switched", **result)
 
 
-def main(op, payload, pack, dry_run, base_hashes):
+def lock():
+    """One switch at a time on the host."""
+    PACKS.mkdir(parents=True, exist_ok=True, mode=0o755)
+    PACKS.chmod(0o755)
+    handle = open(PACKS / ".lock", "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Refused("another switch is running on the host") from None
+    return handle
+
+
+def main(op, payload, pack, dry_run, base_hashes, force=False):
     if op == "status":
         status()
-    elif op == "current":
-        to_current(dry_run)
+        return
+    held = lock()                                                # noqa: F841 - held until the process ends
+    if op == "current":
+        to_current(dry_run, force)
     elif op == "pack":
         digest = hashlib.sha256(payload.encode()).hexdigest()[:12]
         folder = PACKS / f"{pack}-{digest}"
         folder.mkdir(parents=True, exist_ok=True)
-        PACKS.chmod(0o755)
         write(folder / "base_hashes.json", json.dumps(base_hashes))
         to_pack(payload, pack, dry_run)
     else:
@@ -373,7 +540,7 @@ if __name__ == "__main__":
     request = json.loads(base64.b64decode(os.environ["MC_PACK_REQUEST"]))
     try:
         main(request["op"], request.get("payload", ""), request.get("pack", ""), request.get("dry_run", False),
-             request.get("base_hashes", {}))
+             request.get("base_hashes", {}), request.get("force", False))
     except Refused as refused:
         say("refused", why=str(refused))
         raise SystemExit(1)

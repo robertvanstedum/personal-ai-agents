@@ -20,4 +20,4 @@ description: Open when Robert asks how things are or how it is going, where some
 "all well", "all green", "nothing waiting", "quiet", "on track".
 
 **Tell him**
-Two or three lines, at most three things that need him, as of when. One line if all is green and you read it. Name what you could not read.
+Two or three lines, what needs him first, as of when. Every approval waiting on him is listed, even past three. One line if all is green and you read it. Name what you could not read.

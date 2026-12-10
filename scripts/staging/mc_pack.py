@@ -3,11 +3,12 @@
 
   python3 scripts/staging/mc_pack.py status
   python3 scripts/staging/mc_pack.py light            # the pruned persona and its three skills
-  python3 scripts/staging/mc_pack.py current          # back, exactly as before
+  python3 scripts/staging/mc_pack.py current          # back as before: both overlays removed, then checked
+  python3 scripts/staging/mc_pack.py current --force  # back even if something else changed since the switch
   python3 scripts/staging/mc_pack.py light --dry-run  # every check, nothing recreated
 
-A switch recreates Master Craftsman's container, so it is down for a few minutes. The first "light" on a portal that
-does not yet serve the pack's skills also recreates the portal, once. Staging only: the one door used is the staging
+A switch recreates Master Craftsman's container, so it is down for a few minutes, and the portal's, to turn the pack's
+cards on (and "current" off again). Staging only: the one door used is the staging
 host's SSM runner. Nothing here builds an image, makes a persona release or touches production.
 """
 from __future__ import annotations
@@ -28,8 +29,9 @@ REPO = Path(__file__).resolve().parents[2]
 PACKS = REPO / "services/mc_operations/packs"
 HOST_PROGRAM = Path(__file__).with_name("mc_pack_host.py")
 SSM_RUN = Path("~/minimoi-runtime/operators/dev-to-aws-staging-20261030/ssm_run.sh").expanduser()
-PORTAL_FILES = ("core/mc_tools/cards.py", "core/mc_tools/tools.json")
+PORTAL_FILES = ("core/mc_tools/cards.py",)
 PORTAL_BASE_REF = "origin/main"
+SSM_TIMEOUT_S = "4500"  # more than the host's own waits added up, reverts included, so SSM never cuts a switch short
 
 
 def pack_files(pack: str) -> dict[str, bytes]:
@@ -77,9 +79,9 @@ def host_script(request: dict) -> str:
     return f"export MC_PACK_REQUEST={packed}\npython3 -I - <<'MCPACK'\n{HOST_PROGRAM.read_text()}\nMCPACK\n"
 
 
-def request_for(action: str, dry_run: bool) -> dict:
+def request_for(action: str, dry_run: bool, force: bool = False) -> dict:
     if action in ("status", "current"):
-        return {"op": action, "dry_run": dry_run}
+        return {"op": action, "dry_run": dry_run, "force": force}
     return {"op": "pack", "pack": action, "dry_run": dry_run, "payload": pack_payload(pack_files(action)),
             "base_hashes": base_hashes()}
 
@@ -89,11 +91,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["status", "current", *packs])
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--force", action="store_true", help="with current: recreate even if other things changed")
     args = parser.parse_args(argv)
     with tempfile.NamedTemporaryFile("w", suffix=".sh") as handle:
-        handle.write(host_script(request_for(args.action, args.dry_run)))
+        handle.write(host_script(request_for(args.action, args.dry_run, args.force)))
         handle.flush()
-        done = subprocess.run([str(SSM_RUN), handle.name, "2400"], env={**os.environ, "RAW_PUBLIC_OUTPUT": "1"},
+        done = subprocess.run([str(SSM_RUN), handle.name, SSM_TIMEOUT_S], env={**os.environ, "RAW_PUBLIC_OUTPUT": "1"},
                               capture_output=True, text=True)
     sys.stdout.write(done.stdout)
     sys.stderr.write(done.stderr)
