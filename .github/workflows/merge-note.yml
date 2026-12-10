@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   merge-note:
-    # "edited" is only for a pull request moved onto main; a title or text edit changes nothing here.
-    if: github.event.action != 'edited' || github.event.changes.base != null
+    # No condition on the event: "edited" is for a pull request moved onto main, and a title or text edit simply
+    # refreshes the note. Skipping those would show "skipped" on the pull request in place of the real result.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
