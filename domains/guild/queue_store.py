@@ -98,6 +98,16 @@ NOT_FOUND = "not_found"
 INVALID = "invalid"
 FAILED = "failed"            # an OS error; the live file was left untouched
 IDEMPOTENCY_MISMATCH = "idempotency_mismatch"  # key reused for another change
+UNCHANGED = "unchanged"      # the Save would change nothing; nothing was written
+
+
+class NoChange(Exception):
+    """Raised by a mutate when the Save would leave the item exactly as it is:
+    nothing is written, journaled or re-timed (last_transition_at stays)."""
+
+    def __init__(self, item: dict):
+        super().__init__("nothing changed")
+        self.item = item
 
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
 _THREAD_LOCKS_GUARD = threading.Lock()
@@ -745,6 +755,9 @@ class QueueStore:
                               reconciled=reconciled)
         try:
             planned = plan(items)
+        except NoChange as exc:
+            return SaveResult(UNCHANGED, item_id=item_id, op=op, current_item=exc.item,
+                              current_item_digest=item_digest(exc.item), reconciled=reconciled)
         except ValueError as exc:
             return SaveResult(INVALID, item_id=item_id, op=op, reason=str(exc),
                               reconciled=reconciled)
@@ -856,7 +869,8 @@ class QueueStore:
     def save_status(self, item_id: int, to: str, *, expect_item_digest: str | None,
                     principal: str, note: str | None = None, via: str = "legacy",
                     idempotency_key: str | None = None,
-                    audit: Callable[[dict, Any, Any], str] | None = None) -> SaveResult:
+                    audit: Callable[[dict, Any, Any], str] | None = None,
+                    stage: str | None = None) -> SaveResult:
         """A status Save, enforcing the trouble rules of spec §4.2:
 
         * non-trouble -> blocked or rework: a reason is required;
@@ -869,8 +883,23 @@ class QueueStore:
           trouble fields are cleared on the live item.
 
         ``blocked_reason`` keeps its legacy meaning: the reason while blocked,
-        cleared on leaving blocked. A rework reason lives only in trouble_reason."""
+        cleared on leaving blocked. A rework reason lives only in trouble_reason.
+
+        ``stage`` (Build Log item 177, condition model): with ``to`` blocked or
+        rework, the stage the item is in under that condition. It becomes
+        ``trouble_from``, so a stage change saved together with a condition is
+        kept, and a trouble row with no recorded stage can be given one. Without
+        it the rules above apply unchanged. It must be a stage, never blocked or
+        rework, and is ignored when ``to`` is not a trouble status (``to`` is
+        then the stage itself).
+
+        A Save that would change nothing (same status; for trouble, the same
+        reason and the same stage) writes nothing and returns ``unchanged``, so
+        last_transition_at is never re-timed by a no-op."""
         reason = note.strip() if isinstance(note, str) and note.strip() else None
+        if stage is not None and (stage not in STATUSES or stage in TROUBLE):
+            return SaveResult(INVALID, item_id=item_id, op="status",
+                              reason="the stage must be a stage, not blocked or rework")
 
         def mutate(item: dict):
             if to not in STATUSES:
@@ -885,15 +914,28 @@ class QueueStore:
                     raise ValueError("a reason is required for blocked or rework")
                 if len(reason) > REASON_MAX:
                     raise ValueError(f"the reason is longer than {REASON_MAX} characters")
+                stage_before = item.get("trouble_from") if old in TROUBLE else None
+                if stage:
+                    stage_after = stage
+                elif old not in TROUBLE:
+                    stage_after = old
+                else:
+                    stage_after = stage_before
+                if old == to and reason == reason_before and stage_after == stage_before:
+                    raise NoChange(item)
                 if old not in TROUBLE:
-                    item["trouble_from"] = old
                     item["trouble_since"] = now
-                # blocked <-> rework, or a reason edit: trouble_from and
-                # trouble_since stay as they are.
+                # blocked <-> rework, or a reason edit: trouble_since stays;
+                # trouble_from changes only when a stage was chosen.
+                if stage_after is not None:
+                    item["trouble_from"] = stage_after
                 item["trouble_reason"] = reason
                 detail.update({"reason_to": reason, "trouble_from": item.get("trouble_from"),
-                               "reason_edit": old == to})
+                               "reason_edit": old == to and reason != reason_before,
+                               "stage_edit": old in TROUBLE and stage_after != stage_before})
             else:
+                if old == to:
+                    raise NoChange(item)
                 if old in TROUBLE:
                     detail["left_trouble_from"] = item.get("trouble_from")
                 for name in TROUBLE_FIELDS:
@@ -1055,7 +1097,10 @@ class QueueStore:
                           "recovered": bool(record.get("recovered"))})
             if intent.get("op") == "status":
                 entry.update({"reason_from": intent.get("reason_from"), "reason_to": intent.get("reason_to"),
-                              "reason_edit": bool(intent.get("reason_edit"))})
+                              "reason_edit": bool(intent.get("reason_edit")),
+                              "trouble_from": intent.get("trouble_from"),
+                              "left_trouble_from": intent.get("left_trouble_from"),
+                              "stage_edit": bool(intent.get("stage_edit"))})
             elif intent.get("op") == "comment":
                 entry["comment"] = intent.get("comment")
             out.append(entry)

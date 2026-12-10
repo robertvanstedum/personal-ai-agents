@@ -138,6 +138,9 @@
     .s-in_build    { color: #1a5c8a; background: rgba(26,92,138,0.08);  border-color: rgba(26,92,138,0.25); }
     .s-blocked     { color: #8b2020; background: rgba(139,32,32,0.08);  border-color: rgba(139,32,32,0.25); }
     .s-rework      { color: #8a5a00; background: rgba(154,106,0,0.08);  border-color: rgba(154,106,0,0.3); }
+    /* A condition next to the stage: the condition's colour, so trouble still stands out. */
+    .s-condition-blocked { color: #8b2020; border-color: rgba(139,32,32,0.5); }
+    .s-condition-rework  { color: #8a5a00; border-color: rgba(154,106,0,0.55); }
     .s-idea, .s-design, .s-backlog { color: var(--text-muted); background: var(--surface2); border-color: var(--border); }
     .s-done        { color: var(--text-dim); background: rgba(0,0,0,0.04); border-color: var(--border); }
     .s-deferred, .s-cancelled, .s-superseded { color: var(--text-dim); background: rgba(0,0,0,0.03); border-color: var(--border); opacity: 0.7; }
@@ -229,11 +232,13 @@
     .hist-section { margin-top: 8px; font-size: 11px; }
     .hist-row {
       font-family: 'DM Mono', monospace; font-size: 9px; color: var(--text-dim);
-      display: grid; grid-template-columns: 80px 140px 60px; gap: 4px;
+      display: grid; grid-template-columns: 80px 1fr 80px; gap: 4px;
       padding: 2px 0; border-bottom: 1px solid rgba(221,214,200,0.3);
     }
     .hist-row:last-child { border-bottom: none; }
     .hist-reason { grid-column: 1/-1; font-size: 8px; padding-left: 4px; color: var(--text-dim); }
+    .hist-error { color: #8b2020; }
+    .stage-missing { font-size: 10px; color: #8b2020; margin-top: 3px; }
   </style>
 </head>
 <body>
@@ -285,6 +290,11 @@
         <select name="status">
           <option value="idea">Idea</option>
           <option value="design">Design</option>
+          <option value="backlog">Backlog</option>
+          <option value="spec_ready">Spec Ready</option>
+          <option value="in_build">In Build</option>
+          <option value="deferred">Deferred</option>
+          <option value="cancelled">Cancelled</option>
         </select>
       </div>
       <div style="padding-bottom:1px;">
@@ -308,11 +318,12 @@
   <a href="/guild/build?status=spec_ready" class="filter-btn {% if status_filter == 'spec_ready' %}active{% endif %}">Spec Ready</a>
   <a href="/guild/build?status=in_build"   class="filter-btn {% if status_filter == 'in_build' %}active{% endif %}">In Build</a>
   <a href="/guild/build?status=done"       class="filter-btn {% if status_filter == 'done' %}active{% endif %}">Done</a>
-  <a href="/guild/build?status=blocked"    class="filter-btn {% if status_filter == 'blocked' %}active{% endif %}">Blocked</a>
-  <a href="/guild/build?status=rework"     class="filter-btn {% if status_filter == 'rework' %}active{% endif %}">Rework</a>
   <a href="/guild/build?status=deferred"   class="filter-btn {% if status_filter == 'deferred' %}active{% endif %}">Deferred</a>
   <a href="/guild/build?status=cancelled"  class="filter-btn {% if status_filter == 'cancelled' %}active{% endif %}">Cancelled</a>
   <a href="/guild/build?status=superseded" class="filter-btn {% if status_filter == 'superseded' %}active{% endif %}">Superseded</a>
+  <span class="filter-label">Condition:</span>
+  <a href="/guild/build?status=blocked"    class="filter-btn {% if status_filter == 'blocked' %}active{% endif %}">Blocked</a>
+  <a href="/guild/build?status=rework"     class="filter-btn {% if status_filter == 'rework' %}active{% endif %}">Rework</a>
 </form>
 
 <div class="table-wrap">
@@ -329,6 +340,9 @@
     </thead>
     <tbody>
     {% for item in items %}
+      {% set dsp = display.get(item.id, {}) if display is defined else {} %}
+      {% set cond = dsp.get('condition', '') %}
+      {% set stage = dsp.get('stage', '') %}
       <tr>
         <td class="title-cell">
           <div class="title-main">
@@ -347,15 +361,16 @@
           {% set display_file = item.spec_file or (item.file_path or '' | replace('/Users/vanstedum/Projects/personal-ai-agents/', '')) %}
           {% if display_file %}
             {% if item.spec_file and spec_github_urls is defined and item.spec_file in spec_github_urls %}
-          <div class="title-file"><a href="{{ spec_github_urls[item.spec_file] }}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Opens on GitHub (planning specs are in a private repository)">{{ item.spec_file }} ↗ GitHub</a></div>
+          <div class="title-file"><a href="{{ spec_github_urls[item.spec_file] }}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Opens the spec on GitHub: robertvanstedum/personal-ai-agents, main">{{ item.spec_file }} ↗ GitHub · personal-ai-agents</a></div>
             {% elif item.spec_file %}
           <div class="title-file"><a href="/guild/build/spec/{{ item.spec_file }}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">{{ item.spec_file }} ↗</a></div>
             {% else %}
           <div class="title-file">{{ display_file }}</div>
             {% endif %}
           {% endif %}
-          {% if item.blocked_reason %}
-          <div style="font-size:11px;color:#8b2020;margin-top:3px;">⚠ {{ item.blocked_reason }}</div>
+          {% set trouble_reason = (item.trouble_reason or item.blocked_reason) if cond else '' %}
+          {% if trouble_reason %}
+          <div style="font-size:11px;color:#8b2020;margin-top:3px;">⚠ {{ cond }}: {{ trouble_reason }}</div>
           {% endif %}
           {% if item.comments is iterable and item.comments is not string %}
           {% for c in item.comments if c is mapping and c.text is string %}
@@ -364,24 +379,30 @@
           {% endif %}
         </td>
         <td>
-          {% set cond = item.get('condition', '') if item is mapping else '' %}
-          {% set display_status = item.status or 'unknown' %}
-          <span class="status-badge s-{{ display_status }}{% if cond %} s-condition-{{ cond }}{% endif %}">
-            {{ display_status.replace('_', ' ') }}{% if cond %} · {{ cond }}{% endif %}
+          {% if cond %}
+          <span class="status-badge s-{{ stage or cond }} s-condition-{{ cond }}"{% if not stage %} title="The stage before {{ cond }} was not recorded"{% endif %}>
+            {% if stage %}{{ stage.replace('_', ' ') }} · {% endif %}{{ cond }}
           </span>
+          {% else %}
+          <span class="status-badge s-{{ stage or 'unknown' }}">
+            {{ (stage or (item.status if item.status is string else '') or 'unknown').replace('_', ' ') }}
+          </span>
+          {% endif %}
         </td>
         <td class="age-cell">
           {% if item.last_transition_at %}
             {% set age_sec = (now() - parse_dt(item.last_transition_at)).total_seconds() if item.last_transition_at else 0 %}
             {% set age_d = (age_sec / 86400) | int %}
-            {% if age_d == 0 %}today{% elif age_d == 1 %}1d{% else %}{{ age_d }}d{% endif %}
+            <span title="{{ item.last_transition_at }}">{{ item.last_transition_at[:10] }}</span>
+            <span style="color:var(--text-dim)">· {% if age_d == 0 %}today{% elif age_d == 1 %}1d ago{% else %}{{ age_d }}d ago{% endif %}</span>
           {% else %}—{% endif %}
         </td>
         <td>
-          {% set gh = (item.github_issue if item.github_issue is not none and item.github_issue != '') %}
+          {% set gh = dsp.get('issue') %}
           {% if gh %}
-          <a href="https://github.com/robertvanstedum/personal-ai-agents/issues/{{ gh | string | replace('#','') }}"
-             target="_blank" rel="noopener noreferrer" class="gh-badge">#{{ gh | string | replace('#','') }}</a>
+          <a href="{{ gh.href }}" target="_blank" rel="noopener noreferrer" class="gh-badge">{{ gh.label }}</a>
+          {% elif item.github_issue is not none and item.github_issue != '' %}
+          <span class="gh-text" title="Not an issue of robertvanstedum/personal-ai-agents, so not linked">{{ item.github_issue }}</span>
           {% else %}<span style="color:var(--text-dim)">—</span>{% endif %}
         </td>
         <td>
@@ -401,17 +422,18 @@
                 <label for="ls-{{ item.id }}">Stage</label>
                 {% set stages = ['idea', 'design', 'backlog', 'spec_ready', 'in_build', 'done', 'deferred', 'cancelled', 'superseded'] %}
                 <select name="status" id="ls-{{ item.id }}">
-                  {% set current_stage = item.get('condition_from', item.status) if item is mapping and item.get('condition') else item.status %}
-                  {% if current_stage not in stages %}<option value="{{ current_stage }}" selected disabled>{{ (current_stage or '?').replace('_', ' ').title() }}</option>{% endif %}
+                  {% if stage not in stages %}<option value="" selected>Choose a stage</option>{% endif %}
                   {% for st in stages %}
-                  <option value="{{ st }}"{% if current_stage == st %} selected{% endif %}>{{ st.replace('_', ' ').title() }}</option>
+                  <option value="{{ st }}"{% if stage == st %} selected{% endif %}>{{ st.replace('_', ' ').title() }}</option>
                   {% endfor %}
                 </select>
+                {% if stage not in stages %}
+                <div class="stage-missing" data-stage-missing>{% if cond %}The stage before {{ cond }} was not recorded. Choose one to clear the condition.{% else %}This item's stage is not one the page knows. Choose one to save.{% endif %}</div>
+                {% endif %}
               </div>
               <div>
                 <label for="lc-cond-{{ item.id }}">Condition</label>
                 <select name="condition" id="lc-cond-{{ item.id }}">
-                  {% set cond = item.get('condition', '') if item is mapping else '' %}
                   <option value=""{% if not cond %} selected{% endif %}>None</option>
                   <option value="blocked"{% if cond == 'blocked' %} selected{% endif %}>Blocked</option>
                   <option value="rework"{% if cond == 'rework' %} selected{% endif %}>Rework</option>
@@ -419,7 +441,7 @@
               </div>
               <div>
                 <label for="ln-{{ item.id }}">Reason (required for Blocked or Rework)</label>
-                <input name="note" id="ln-{{ item.id }}" maxlength="500" value="" placeholder="Reason">
+                <input name="note" id="ln-{{ item.id }}" maxlength="500" value="{% if cond %}{{ item.trouble_reason or item.blocked_reason or '' }}{% endif %}" placeholder="Reason">
               </div>
               <div style="padding-bottom:1px;">
                 <button type="submit" class="edit-save">Save</button>
@@ -499,21 +521,33 @@ function loadLogHistory(id) {
   const el = document.getElementById('lhist-' + id);
   if (!el || el.dataset.loaded) return;
   fetch('/guild/build/items/' + id + '/history')
-    .then(r => r.json())
-    .then(rows => {
-      if (!rows.length) { el.textContent = 'no transitions yet'; el.dataset.loaded = '1'; return; }
-      el.innerHTML = rows.map(r => {
-        const reason = r.reason ? `<div class="hist-reason">${r.reason}</div>` : '';
-        return `<div class="hist-row">
-          <span>${r.at}</span>
-          <span>${r.from} → ${r.to}</span>
-          <span>${r.by}</span>
-          ${reason}
-        </div>`;
-      }).join('');
+    .then(r => r.json().then(body => ({ ok: r.ok, body })))
+    .then(({ ok, body }) => {
+      if (!ok || !Array.isArray(body)) {
+        el.textContent = (body && body.message) || 'History unknown: the journal could not be read.';
+        el.classList.add('hist-error');
+        return;
+      }
+      if (!body.length) { el.textContent = 'No journaled changes yet (changes from before the journal are not shown).'; el.dataset.loaded = '1'; return; }
+      el.replaceChildren(...body.map(r => {
+        const row = document.createElement('div');
+        row.className = 'hist-row';
+        for (const text of [r.at, r.what, r.by]) {
+          const span = document.createElement('span');
+          span.textContent = text == null ? '' : String(text);
+          row.append(span);
+        }
+        if (r.reason && r.op === 'status') {
+          const reason = document.createElement('div');
+          reason.className = 'hist-reason';
+          reason.textContent = r.reason;
+          row.append(reason);
+        }
+        return row;
+      }));
       el.dataset.loaded = '1';
     })
-    .catch(() => { el.textContent = 'unavailable'; });
+    .catch(() => { el.textContent = 'History unknown: the journal could not be read.'; el.classList.add('hist-error'); });
 }
 </script>
 </body>

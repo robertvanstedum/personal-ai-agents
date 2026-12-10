@@ -9,9 +9,9 @@ import { $, $$, el, announce } from './dom.js';
 import { apiGet, apiPost, recordMode } from './api.js';
 import { saveStatus, markChecked, kindOf, newKey } from './actions.js';
 import { load, save, isObj } from './state.js';
+import { TROUBLE, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
 
 const PHONE = '(max-width: 640px)';
-const TROUBLE = ['blocked', 'rework'];
 const VIEWS = {
   next: (r) => !!r.owner_rank,
   ready: (r) => r.status === 'spec_ready',
@@ -30,11 +30,10 @@ const COLS = [
   { k: 'author', label: 'Spec author', filter: 'select' },
   { k: 'updated', label: 'Updated', filter: 'select' },
   { k: 'github', label: 'GitHub', filter: 'text' },
-  { k: 'age', label: 'Updated', filter: 'text' },
   { k: 'release', label: 'Release', filter: 'text' },
 ];
 const PHONE_COLS = ['rank', 'title', 'status', 'notes'];
-const SETTLED = ['saved', 'conflict', 'idempotency_mismatch', 'invalid', 'not_found'];
+const SETTLED = ['saved', 'unchanged', 'conflict', 'idempotency_mismatch', 'invalid', 'not_found'];
 
 let page;
 let data;                 // { status, items, rank_digest, statuses, ... }
@@ -82,7 +81,7 @@ function passes(r) {
   if (f.rank === 'ranked' && !r.owner_rank) return false;
   if (f.rank === 'unranked' && r.owner_rank) return false;
   if (f.title && !`#${r.id} ${r.title}`.toLowerCase().includes(f.title.toLowerCase())) return false;
-  if (f.status && (f.status === 'unknown' ? r.status_known : r.status !== f.status)) return false;
+  if (f.status && !stageFilterPasses(r, f.status)) return false;
   if (f.priority && (r.priority || '(none)') !== f.priority) return false;
   if (f.notes && !(r.notes || '').toLowerCase().includes(f.notes.toLowerCase())) return false;
   if (f.author && (r.spec_author || '(blank)') !== f.author) return false;
@@ -90,8 +89,8 @@ function passes(r) {
     const a = age(r.last_transition_at);
     if (a == null || a > Number(f.updated) + (f.updated === '0' ? 1 : 0)) return false;
   }
-  for (const k of ['github', 'release', 'age']) {
-    if (f[k] && !String(k === 'github' ? r.github_issue : k === 'age' ? age(r.last_transition_at) == null ? 'unknown' : Math.max(0, Math.floor(age(r.last_transition_at))) : r.release || 'unassigned').toLowerCase().includes(f[k].toLowerCase())) return false;
+  for (const k of ['github', 'release']) {
+    if (f[k] && !String(k === 'github' ? (r.github_issue ?? '') : r.release || 'unassigned').toLowerCase().includes(f[k].toLowerCase())) return false;
   }
   if (ui.q) {
     const hay = [r.id, r.title, r.summary, r.notes, r.spec_author, r.status_label, r.trouble_reason, r.priority]
@@ -105,13 +104,12 @@ function sortValue(r, k) {
   switch (k) {
     case 'rank': return r.owner_rank || Number.POSITIVE_INFINITY;
     case 'title': return r.title.toLowerCase();
-    case 'status': return r.status_label;
+    case 'status': return r.status_known ? stageLabel(r) : r.status_label;
     case 'priority': return { critical: 0, high: 1, normal: 2, low: 3 }[r.priority] ?? 4;
     case 'notes': return (r.notes || '').toLowerCase();
     case 'author': return (r.spec_author || '￿').toLowerCase();
     case 'updated': return r.last_transition_at || '';
     case 'github': return r.github_issue || '';
-    case 'age': return age(r.last_transition_at) ?? -1;
     case 'release': return r.release || 'Unassigned';
     default: return '';
   }
@@ -137,7 +135,8 @@ function shown() {
 function options(k) {
   const all = rows();
   if (k === 'rank') return [['', 'Any'], ['ranked', 'Ranked'], ['unranked', 'Unranked']];
-  if (k === 'status') return [['', 'Any']].concat((data.statuses || []).map((s) => [s, nice(s)]), [['unknown', 'unknown row']]);
+  if (k === 'status') return [['', 'Any']].concat(stagesFrom(data.statuses).map((s) => [s, nice(s)]),
+    TROUBLE.filter((c) => (data.statuses || []).includes(c)).map((c) => [c, `${c} (condition)`]), [['unknown', 'unknown row']]);
   if (k === 'priority') return [['', 'Any']].concat([...new Set(all.map((r) => r.priority || '(none)'))].sort().map((p) => [p, p]));
   if (k === 'author') return [['', 'Any']].concat([...new Set(all.map((r) => r.spec_author || '(blank)'))].sort().map((a) => [a, a]));
   if (k === 'updated') return [['', 'Any time'], ['0', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days']];
@@ -180,12 +179,11 @@ function statusCell(r) {
     return td;
   }
   const cond = r.condition || '';
-  const stage = cond && r.condition_from ? r.condition_from : r.status;
-  const label = cond ? `${nice(stage)} · ${cond}` : nice(r.status);
-  const cls = cond ? `bl-st bl-st-${stage} bl-st-cond-${cond}` : `bl-st bl-st-${r.status}`;
-  td.append(el('span', { class: cls }, label));
+  const stage = stageOf(r);
+  const cls = cond ? `bl-st bl-st-${stage || cond} bl-st-cond-${cond}` : `bl-st bl-st-${r.status}`;
+  td.append(el('span', { class: cls }, stageLabel(r)));
   if (r.trouble && r.trouble_reason) {
-    td.title = `${nice(stage)}: ${r.trouble_reason}`;
+    td.title = `${cond}: ${r.trouble_reason}`;
   }
   return td;
 }
@@ -212,20 +210,24 @@ function cell(r, k) {
     case 'priority': return el('td', { 'data-col': 'priority', class: `bl-pr bl-pr-${r.priority || 'none'}` }, r.priority || '—');
     case 'notes': {
       const td = el('td', { 'data-col': 'notes' });
-      const text = r.trouble && r.trouble_reason ? `${nice(r.status)}: ${r.trouble_reason}` : (r.notes || '');
+      const text = r.trouble && r.trouble_reason ? `${r.condition || nice(r.status)}: ${r.trouble_reason}` : (r.notes || '');
       td.append(el('span', { class: 'bl-nx', title: text }, text || '—'));
       return td;
     }
     case 'author': return el('td', { 'data-col': 'author', class: r.spec_author ? '' : 'bl-blank' }, r.spec_author || '');
-    case 'updated': return el('td', { 'data-col': 'updated' }, day(r.last_transition_at));
-    case 'age': return el('td', { 'data-col': 'age' }, age(r.last_transition_at) == null ? 'Unknown' : `${Math.max(0, Math.floor(age(r.last_transition_at)))}d`);
+    case 'updated': {
+      // One Updated column: the date of the last change, with how long ago (Build Log item 177).
+      const a = age(r.last_transition_at);
+      const ago = a == null ? '' : (Math.floor(a) <= 0 ? ' · today' : ` · ${Math.floor(a)}d ago`);
+      return el('td', { 'data-col': 'updated', title: r.last_transition_at || '' }, r.last_transition_at ? `${day(r.last_transition_at)}${ago}` : 'Unknown');
+    }
     case 'release': return el('td', { 'data-col': 'release' }, r.release || 'Unassigned');
     case 'github': {
+      // The server decides what is an issue of this repository (queue_reader.issue_link); anything else is text.
       const td = el('td', { 'data-col': 'github' });
-      const raw = String(r.github_issue || '');
-      const num = raw.replace(/^#/, '');
-      const href = /^\d+$/.test(num) ? `https://github.com/robertvanstedum/personal-ai-agents/issues/${num}` : /^https:\/\/github\.com\/robertvanstedum\/personal-ai-agents\/issues\/\d+$/.test(raw) ? raw : null;
-      td.append(href ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, `#${num}`) : el('span', {}, raw || '—'));
+      const link = r.github_link;
+      td.append(link ? el('a', { href: link.href, target: '_blank', rel: 'noopener noreferrer' }, link.label)
+        : el('span', {}, String(r.github_issue ?? '') || '—'));
       return td;
     }
     default: return el('td');
@@ -336,10 +338,14 @@ function statusBlock(r) {
   }
   const form = el('form', { class: 'bl-status', 'data-bl-status': r.id });
   const sel = el('select', { id: 'bl-st-sel', 'data-bl-status-select': true, 'aria-label': `Stage of #${r.id}` });
-  for (const s of data.statuses) {
-    if (TROUBLE.includes(s)) continue;
+  const current = stageOf(r);
+  const stages = stagesFrom(data.statuses);
+  // A stage that was never recorded is never filled in with the first option:
+  // the owner chooses one (Build Log item 177).
+  if (!stages.includes(current)) sel.append(el('option', { value: '', selected: true }, 'Choose a stage'));
+  for (const s of stages) {
     const o = el('option', { value: s }, nice(s));
-    if (s === r.status || (r.condition && r.condition_from === s)) o.selected = true;
+    if (s === current) o.selected = true;
     sel.append(o);
   }
   const condSel = el('select', { 'data-bl-condition-select': true, 'aria-label': `Condition of #${r.id}` });
@@ -353,18 +359,21 @@ function statusBlock(r) {
     'aria-label': 'Reason', value: r.trouble ? r.trouble_reason : '' });
   const saveBtn = el('button', { type: 'submit', class: 'btn', 'data-bl-save': true }, 'Save');
   form.append(el('span', { class: 'small' }, 'Stage'), sel, el('span', { class: 'small' }, 'Condition'), condSel, reason, saveBtn);
-  if (r.trouble && r.trouble_from) {
-    const back = el('button', { type: 'button', class: 'btn-quiet', 'data-bl-back': r.trouble_from },
-      `Suggest: back to ${nice(r.trouble_from)}`);
+  if (!stages.includes(current)) {
+    form.append(el('p', { class: 'small bl-stage-missing', 'data-bl-stage-missing': true },
+      r.condition ? `The stage before ${r.condition} was not recorded. Choose one to clear the condition.`
+        : 'This item\'s stage is not one the page knows. Choose one to save.'));
+  }
+  if (r.trouble && r.condition_from) {
+    // Clears the condition and puts the stage back; Save still writes it.
+    const back = el('button', { type: 'button', class: 'btn-quiet', 'data-bl-back': r.condition_from },
+      `Suggest: clear ${r.condition}, back to ${nice(r.condition_from)}`);
     form.append(back);
   }
   form.append(el('p', { class: 'save-result', 'data-bl-status-result': true, role: 'status', hidden: true }));
   const sync = () => {
+    // With a condition the chosen stage is saved too (it becomes trouble_from).
     reason.hidden = !condSel.value;
-    // Fix #888-5: disable the stage select while a condition is chosen, so the
-    // two are never silently combined into a single save that drops one.
-    sel.disabled = !!condSel.value;
-    saveBtn.hidden = false;
   };
   sel.addEventListener('change', sync);
   condSel.addEventListener('change', sync);
@@ -372,7 +381,7 @@ function statusBlock(r) {
   sync();
   sec.append(form, el('p', { class: 'small' },
     'Save writes the live queue: locked, checked against the version you see, read back, with a receipt. '
-    + 'A condition (blocked, rework) is shown next to the stage.'));
+    + 'A condition (blocked, rework) is shown next to the stage; the stage you choose is kept with it.'));
   return sec;
 }
 
@@ -408,7 +417,9 @@ function historyLine(e) {
   const li = el('li', { 'data-bl-hist-op': e.op || '' });
   const at = el('span', { class: 'bl-hist-at' }, e.at ? when(e.at) : '');
   let what;
-  if (e.op === 'rank') {
+  if (typeof e.what === 'string') {
+    what = e.what;   // the server's wording (queue_reader.history_text), the same on both pages
+  } else if (e.op === 'rank') {
     what = e.shifted_by != null && e.shifted_by !== undefined
       ? `Rank ${e.from ?? 'none'} → ${e.to ?? 'none'} (moved by a rank on #${e.shifted_by})`
       : `Rank ${e.from ?? 'none'} → ${e.to ?? 'none'}`;
@@ -451,25 +462,20 @@ function renderDrawer() {
   if (!r) { d.hidden = true; layout.classList.remove('bl-drawer-open'); return; }
   const top = el('div', { class: 'bl-d-top' });
   top.append(el('span', { class: 'bl-id' }, `#${r.id}`),
-    el('span', { class: `bl-st bl-st-${r.status_known ? r.status : 'unknown'}` }, r.status_known ? nice(r.status) : r.status_label));
+    el('span', { class: `bl-st bl-st-${r.status_known ? (stageOf(r) || r.condition) : 'unknown'}${r.condition ? ` bl-st-cond-${r.condition}` : ''}` },
+      r.status_known ? stageLabel(r) : r.status_label));
   if (r.owner_rank) top.append(el('span', { class: 'bl-rank' }, String(r.owner_rank)));
   top.append(el('span', { class: 'bl-sp' }), el('button', { type: 'button', class: 'btn-quiet', 'data-bl-close': true }, 'Close ✕'));
   const dl = el('dl', { class: 'bl-facts' });
-  const drawerCond = r.condition || '';
-  const drawerStage = drawerCond && r.condition_from ? nice(r.condition_from) : (r.status_known ? nice(r.status) : r.status_label);
-  fact(dl, 'Stage', drawerCond ? `${drawerStage} · ${drawerCond}` : drawerStage);
+  fact(dl, 'Stage', r.status_known ? stageLabel(r) : r.status_label);
   fact(dl, 'Rank', r.owner_rank ? String(r.owner_rank) : 'none');
   fact(dl, 'Priority', r.priority || '—');
   fact(dl, 'Spec author', r.spec_author || 'blank: no author line in the spec', { class: r.spec_author ? '' : 'bl-blank-dd', 'data-bl-author': true });
   fact(dl, 'Updated', r.last_transition_at ? when(r.last_transition_at) : '—');
-  {
-    const ghRaw = String(r.github_issue || '');
-    const ghNum = ghRaw.replace(/^#/, '');
-    if (/^\d+$/.test(ghNum)) {
-      fact(dl, 'GitHub', el('a', { href: `https://github.com/robertvanstedum/personal-ai-agents/issues/${ghNum}`, target: '_blank', rel: 'noopener noreferrer' }, `#${ghNum}`));
-    } else {
-      fact(dl, 'GitHub', ghRaw || '—');
-    }
+  if (r.github_link) {
+    fact(dl, 'GitHub', el('a', { href: r.github_link.href, target: '_blank', rel: 'noopener noreferrer' }, r.github_link.label));
+  } else {
+    fact(dl, 'GitHub', String(r.github_issue ?? '') || '—');
   }
   const parts = [top, el('h2', { class: 'bl-d-title' }, r.title), dl];
   if (r.trouble) {
@@ -484,7 +490,8 @@ function renderDrawer() {
   const spec = el('section', { class: 'bl-dsec' });
   spec.append(el('h3', {}, 'Spec'));
   if (r.spec_file) {
-    if (r.spec_github) spec.append(h('p', {}, el('a', { href: r.spec_github, target: '_blank', rel: 'noopener noreferrer', 'data-bl-spec': true, title: 'Opens the spec on GitHub in a new tab' }, `${r.spec_file} ↗`)));
+    if (r.spec_github) spec.append(h('p', {}, el('a', { href: r.spec_github, target: '_blank', rel: 'noopener noreferrer', 'data-bl-spec': true, title: 'Opens the spec on GitHub (robertvanstedum/personal-ai-agents, main) in a new tab' }, `${r.spec_file} ↗`),
+      el('small', { class: 'small' }, ' · GitHub: personal-ai-agents')));
     else spec.append(h('p', {}, el('span', { 'data-bl-spec-name': true }, r.spec_file), el('small', { class: 'small' }, ' · not on GitHub (main) from here')));
   } else spec.append(el('p', { class: 'small' }, 'No spec file.'));
   parts.push(spec, statusBlock(r), commentBlock(r), rankBlock(r), historyBlock());
@@ -525,19 +532,18 @@ async function reload() {
 async function onSaveStatus(form) {
   const r = rows().find((x) => x.id === Number(form.dataset.blStatus));
   if (!r) return;
-  const to = $('[data-bl-status-select]', form).value;
-  const condition = ($('[data-bl-condition-select]', form) || {}).value || '';
-  const reason = $('[data-bl-reason]', form).value.trim();
   const out = $('[data-bl-status-result]', form);
-  if (condition && !reason) { result(out, 'warn', 'Blocked and Rework need a reason. Nothing was saved.'); return; }
-  // For backward compatibility with the existing API: if a condition is set,
-  // send the condition as the target status (the API still treats blocked/rework
-  // as statuses in the queue store). The stage is preserved via trouble_from.
-  const effectiveTo = condition || to;
-  const name = `status:${r.id}:${r.item_digest}:${effectiveTo}:${reason}`;
+  const plan = planStatusSave(r, {
+    stage: $('[data-bl-status-select]', form).value,
+    condition: ($('[data-bl-condition-select]', form) || {}).value || '',
+    reason: $('[data-bl-reason]', form).value,
+  });
+  if (plan.error) { result(out, 'warn', plan.error); return; }
+  if (plan.unchanged) { result(out, 'ok', 'Nothing changed, so nothing was saved.'); return; }
+  const name = `status:${r.id}:${r.item_digest}:${plan.to}:${plan.stage || ''}:${plan.note || ''}`;
   const btn = $('[data-bl-save]', form);
   btn.disabled = true;
-  const res = await saveStatus(r.id, effectiveTo, condition ? reason : null, r.item_digest, keyFor(name));
+  const res = await saveStatus(r.id, plan.to, plan.note, r.item_digest, keyFor(name), plan.stage);
   btn.disabled = false;
   if (SETTLED.includes(res.code)) keys.delete(name);
   await reload();
@@ -665,7 +671,9 @@ function bind() {
     if (back) {
       const form = back.closest('form');
       $('[data-bl-status-select]', form).value = back.dataset.blBack;
-      $('[data-bl-status-select]', form).dispatchEvent(new Event('change'));
+      const cond = $('[data-bl-condition-select]', form);
+      cond.value = '';
+      cond.dispatchEvent(new Event('change'));
     }
   });
   drawer.addEventListener('submit', (e) => {

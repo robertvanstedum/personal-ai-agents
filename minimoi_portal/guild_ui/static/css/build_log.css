@@ -171,3 +171,4 @@ body.gu[data-page="build_log"] .gu-main { padding: var(--gu-s3) var(--gu-s5) 96p
 .bl-matrix tbody tr[data-bl-row]:hover { background: var(--gu-surface-2); }
 .bl-matrix [data-col="notes"] .bl-nx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .bl-matrix [data-col="title"] { min-width: 170px; white-space: normal; } .bl-matrix tbody td { white-space: normal; } }
+.bl-stage-missing { color: var(--gu-light-red); }

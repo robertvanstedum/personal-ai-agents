@@ -46,8 +46,9 @@ SAVE_WORDS = {
     "failed": "The queue could not be written, so nothing was saved. The live queue is unchanged",
     "idempotency_mismatch": "This form was already used to save a different change. Nothing was saved; reload the page and try again",
     "not_listening": OFF_RECORD_TEXT,
+    "unchanged": "Nothing changed on #{item}, so nothing was saved",
 }
-SAVE_HTTP = {"saved": 200, "conflict": 409, "busy": 503, "uncertain": 500, "unavailable": 503,
+SAVE_HTTP = {"saved": 200, "unchanged": 200, "conflict": 409, "busy": 503, "uncertain": 500, "unavailable": 503,
              "refused": 503, "not_found": 404, "invalid": 422, "failed": 500, "idempotency_mismatch": 409}
 
 
@@ -142,7 +143,12 @@ def journal_view(item_id: int):
     """The item's history from the file journal (spec §4.4): from, to,
     principal, via, at and receipt, oldest first. Unknown when unreadable."""
     res = cfg()["services"].queue.journal(item_id)
-    return jsonify({**res.meta(), "journal": res.data if res.ok else None})
+    journal = None
+    if res.ok:
+        from .adapters.queue_reader import history_text
+        # "what": one plain line per entry, the same wording as the legacy page (Build Log item 177).
+        journal = [{**e, "what": history_text(e)} if isinstance(e, dict) else e for e in (res.data or [])]
+    return jsonify({**res.meta(), "journal": journal})
 
 
 RANK_WORDS = {
@@ -243,8 +249,14 @@ def save_status(item_id: int):
     note = body.get("note")
     expect = body.get("expect_item_digest")
     key = body.get("idempotency_key")
+    # Build Log item 177: with a condition (to = blocked or rework), "stage" is
+    # the stage the item is in under it; it becomes trouble_from. Optional.
+    stage = body.get("stage") or None
     if to not in STATUSES:
         return json_error("invalid", save_message("invalid", item_id), 422, result="invalid")
+    if stage is not None and (stage not in STATUSES or stage in TROUBLE):
+        return json_error("invalid", "The stage must be a stage, not blocked or rework. Nothing was saved.", 422,
+                          result="invalid")
     if note is not None and (not isinstance(note, str) or len(note) > 500):
         return json_error("invalid", "The note must be text of at most 500 characters.", 422, result="invalid")
     if not isinstance(expect, str) or not _HEX64.fullmatch(expect):
@@ -266,7 +278,8 @@ def save_status(item_id: int):
 
     result = services.store.save_status(
         item_id, to, expect_item_digest=expect, note=note, principal=_principal(),
-        via="guild-next", idempotency_key=key, audit=audit)
+        via="guild-next", idempotency_key=key, audit=audit,
+        stage=stage if to in TROUBLE else None)
     current = result.current_item
     payload = {
         "result": result.result,
