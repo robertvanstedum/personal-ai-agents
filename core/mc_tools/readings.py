@@ -608,7 +608,7 @@ class Readings:
                 asks, damaged = ledger["requests"], ledger.get("damaged") or 0
                 asks_total = len(asks)
                 if damaged:
-                    r.unseen(f"{damaged} request records that are damaged or unreadable, open or not")
+                    r.unseen(f"requests between agents: {damaged} records are damaged or unreadable, open or not")
                 if ledger.get("capped"):
                     r.unseen("requests older than the newest ones the ledger lists")
         if asks is not None:

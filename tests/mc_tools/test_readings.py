@@ -375,7 +375,7 @@ class NothingFalse(unittest.TestCase):
     def test_a_damaged_request_record_is_not_no_requests(self):
         message, out = readings(GitHub(), requests=lambda: {"requests": [], "damaged": 2}).work_status()
         self.assertIn("of those that could be read: 0", message)
-        self.assertIn("2 request records that are damaged", " ".join(out["could_not_see"]))
+        self.assertTrue(any(w.startswith("requests between agents: 2 records") for w in out["could_not_see"]))
 
     def test_unread_waiting_changes_are_unknown_not_none(self):
         stub = GitHub(change=["domains/german/app.py"], pending=["x"], fail={f"/compare/{DEPLOYED}": 500})
