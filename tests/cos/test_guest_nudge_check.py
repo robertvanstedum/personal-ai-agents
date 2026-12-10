@@ -508,3 +508,105 @@ class TestFailedSendLogging:
         assert module._run_guest_nudge_check()["nudged"] == 0
         assert logged == ["guest_nudge_check: send error: ConnectionError"]
         assert not any("SECRET123" in m for m in logged)
+
+
+# ── Snooze (#821, migration 011) ────────────────────────────────────────────
+
+class TestSnooze:
+    """A snoozed request is skipped by the SELECT; before migration 011 the reminder runs without the filter."""
+
+    @staticmethod
+    def _capture_db(stale_rows, *, missing_column=False):
+        executed, rollbacks = [], []
+
+        class MissingColumn(Exception):
+            pgcode = "42703"
+
+        class Cursor:
+            _rows = []
+
+            def execute(self, sql, params=None):
+                executed.append(sql)
+                if "SELECT" in sql:
+                    if missing_column and "snoozed_until" in sql:
+                        raise MissingColumn("column snoozed_until does not exist")
+                    self._rows = list(stale_rows)
+
+            def fetchall(self):
+                return self._rows
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        class Conn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def cursor(self):
+                return Cursor()
+
+            def rollback(self):
+                rollbacks.append(True)
+
+        @contextmanager
+        def db_ctx():
+            yield Conn()
+
+        return db_ctx, executed, rollbacks
+
+    def _run(self, monkeypatch, tmp_path, *, missing_column=False, error=None):
+        module = _load_module(monkeypatch, tmp_path)
+        db, executed, rollbacks = self._capture_db([{"id": 1, "name": "Alice"}], missing_column=missing_column)
+        monkeypatch.setattr(module, "_db", db)
+        monkeypatch.setattr("utils.role.is_production", lambda: False)
+        return module, module._run_guest_nudge_check(), executed, rollbacks
+
+    def test_select_skips_snoozed_requests(self, monkeypatch, tmp_path):
+        _, _, executed, rollbacks = self._run(monkeypatch, tmp_path)
+        selects = [" ".join(s.split()) for s in executed if "SELECT" in s]
+        assert len(selects) == 1
+        assert "AND (snoozed_until IS NULL OR snoozed_until <= NOW())" in selects[0]
+        assert "last_nudged_at < NOW() - INTERVAL '24 hours'" in selects[0], "the 24 h cooldown stays"
+        assert rollbacks == []
+
+    def test_before_migration_runs_without_the_snooze_filter(self, monkeypatch, tmp_path):
+        module, result, executed, rollbacks = self._run(monkeypatch, tmp_path, missing_column=True)
+        selects = [s for s in executed if "SELECT" in s]
+        assert len(selects) == 2 and "snoozed_until" in selects[0] and "snoozed_until" not in selects[1]
+        assert rollbacks == [True], "the failed statement is rolled back before the retry"
+        assert "error" not in result
+
+    def test_other_errors_are_reported_not_retried(self, monkeypatch, tmp_path):
+        module = _load_module(monkeypatch, tmp_path)
+
+        class Boom(Exception):
+            pgcode = "08006"   # connection failure
+
+        @contextmanager
+        def db():
+            class Conn:
+                def cursor(self):
+                    class C:
+                        def execute(self, sql, params=None):
+                            raise Boom("connection lost")
+
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *a):
+                            pass
+                    return C()
+
+                def rollback(self):
+                    raise AssertionError("must not retry on other errors")
+            yield Conn()
+
+        monkeypatch.setattr(module, "_db", db)
+        result = module._run_guest_nudge_check()
+        assert result["nudged"] == 0 and "connection lost" in result["error"]
