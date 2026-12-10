@@ -29,8 +29,19 @@ GATE_HOSTS = ("cli-chat-proxy.grok.com", "api.x.ai")
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 SECRET_READS = (".ssh", ".aws", ".config/gh", ".netrc", ".gnupg", ".docker/config.json", "minimoi-runtime/credentials",
                 ".claude", ".claude.json", ".codex")
-GROK_STATE_LOCKED = ("config.toml", "sandbox.toml", "hooks", "hooks-paths", "skills", "bin", "installed-plugins",
-                     "trusted_folders.toml", "managed_config.lock")
+# Grok's home (~/.grok) is writable only here: its sign-in (a token refresh rewrites auth.json), its run records and
+# caches. Everything else there (settings, hooks, skills, plugins, bundled agents, the updater's downloads, shell
+# completions the owner's shell loads) stays read-only, so a build cannot change what Grok or the shell runs later.
+GROK_STATE_FOLDERS = ("sessions", "logs", "process-records", "long-running-background-tasks", "memtrace")
+GROK_STATE_FILES = ("auth.json", "active_sessions", "models_cache.json", "campaigns_state.json", "announcements.json",
+                    "slash-mru.json", "tip_cursor.json", "worktrees.db", "agent_id")      # each also with its .lock etc.
+# macOS services a build must not reach: starting jobs or apps outside the sandbox (launchd, LaunchServices, Apple
+# Events) and the Keychain (cross review, 10 Dec).
+MACH_DENIED_PREFIXES = ("com.apple.coreservices.launchservicesd", "com.apple.lsd.", "com.apple.SecurityServer",
+                        "com.apple.securityd", "com.apple.secd", "com.apple.trustd.agent", "com.apple.security.",
+                        "com.apple.ctkd", "com.apple.coreservices.quarantine-resolver", "com.apple.pasteboard.",
+                        "com.apple.tccd", "com.apple.windowserver", "com.apple.dock.", "com.apple.ScreenCapture",
+                        "com.apple.screencapture", "com.apple.backgroundtaskmanagement", "com.apple.xpc.smd")
 # Grok's Claude Code and Cursor compatibility scans, memory, workflows and telemetry: all off for a build.
 CHILD_ENV = {f"GROK_{v}_{k}_ENABLED": "0" for v in ("CLAUDE", "CURSOR")
              for k in ("MCPS", "SKILLS", "HOOKS", "AGENTS", "RULES")}
@@ -116,26 +127,39 @@ def _q(path) -> str:
     return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _rx(text: str) -> str:
+    return "".join("\\" + c if c in ".^$*+?()[]{}|\\/" else c for c in text)
+
+
 def profile(checkout: Path, tmp: Path, grok_home: Path, gate_port: int, home: Path) -> str:
     """The sandbox-exec profile for the whole Grok process tree. Later rules win over earlier ones."""
     real = lambda p: Path(os.path.realpath(p))
+    gh, co = real(grok_home), real(checkout)
     # Grok's own cross-process lock slots live in /tmp/grok-file-lock-<uid> (debug log, 10 Dec).
-    writable = [real(checkout), real(tmp), real(grok_home), Path(f"/private/tmp/grok-file-lock-{os.getuid()}")]
+    writable = [co, real(tmp), Path(f"/private/tmp/grok-file-lock-{os.getuid()}")] + [gh / f for f in GROK_STATE_FOLDERS]
+    state_files = " ".join(f'(regex #"^{_rx(str(gh / f))}($|\\.)")' for f in GROK_STATE_FILES)
     rules = [
         "(version 1)",
         "(allow default)",
         # Network: nothing but the gate on 127.0.0.1 (no DNS, no Unix sockets, no other port).
         "(deny network*)",
         f'(allow network-outbound (remote ip "localhost:{gate_port}"))',
-        # Writes: the checkout, the job's temporary folder and Grok's state; not Grok's own settings, nor .git hooks.
+        # No way out through macOS itself: no launchd jobs, no apps or URLs opened, no Apple Events, no Keychain.
+        "(deny job-creation)",
+        "(deny lsopen)",
+        "(deny appleevent-send)",
+        "(deny mach-lookup " + " ".join(f'(global-name-prefix "{n}")' for n in MACH_DENIED_PREFIXES) + ")",
+        # Writes: the checkout, the job's temporary folder and Grok's run state only.
         "(deny file-write*)",
-        "(allow file-write* " + " ".join(f"(subpath {_q(p)})" for p in writable)
+        "(allow file-write* " + " ".join(f"(subpath {_q(p)})" for p in writable) + " " + state_files
         + ' (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper")'
         + ' (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
-        "(deny file-write* " + " ".join(f"(subpath {_q(real(grok_home) / p)})" for p in GROK_STATE_LOCKED)
-        + f" (subpath {_q(real(checkout) / '.git' / 'hooks')}) (literal {_q(real(checkout) / '.git' / 'config')}))",
-        # Reads: everything the runner can read today, except the credential folders.
-        "(deny file-read* " + " ".join(f"(subpath {_q(home / p)})" for p in SECRET_READS) + ")",
+        # Not .git itself (no swapping in another .git), nor its hooks or config.
+        f"(deny file-write* (literal {_q(co / '.git')}) (subpath {_q(co / '.git' / 'hooks')})"
+        f" (literal {_q(co / '.git' / 'config')}))",
+        # Reads: everything the runner can read today, except the credential folders and any .env file in the home.
+        "(deny file-read* " + " ".join(f"(subpath {_q(home / p)})" for p in SECRET_READS)
+        + f' (regex #"^{_rx(str(real(home)))}/.*/\\.env($|\\.)"))',
     ]
     return "\n".join(rules) + "\n"
 
@@ -145,7 +169,8 @@ def child_env(env: dict, tmp: Path, gate_port: int) -> dict:
     proxy = f"http://127.0.0.1:{gate_port}"
     out.update(CHILD_ENV)
     out.update({"HTTPS_PROXY": proxy, "https_proxy": proxy, "HTTP_PROXY": proxy, "http_proxy": proxy,
-                "ALL_PROXY": proxy, "all_proxy": proxy, "TMPDIR": str(tmp), "MINIMOI_GROK_FENCE": "1"})
+                "ALL_PROXY": proxy, "all_proxy": proxy, "TMPDIR": str(tmp),
+                "MINIMOI_GROK_FENCE": "1"})                 # builder_pytest.py's marker; its EPERM probe must agree
     return out
 
 

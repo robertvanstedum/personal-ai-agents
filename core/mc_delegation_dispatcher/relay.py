@@ -4,8 +4,8 @@ The portal's JobManager already gives a delegated job everything the owner sees:
 conversation, Stop, a durable lifecycle and exactly one result note. This relay puts the job in the
 dispatcher queue for the Mac runner instead of on MC's own runtime, and reports its state back.
 
-``RoutingRelay`` sends a job to this relay when its spec names a delegate agent ("claude-code" or
-"codex"), and everything else to MC's runtime relay, so ordinary MC jobs are unchanged.
+``RoutingRelay`` sends a job to this relay when its spec names a delegate agent ("claude-code", "codex" or
+"grok"), and everything else to MC's runtime relay, so ordinary MC jobs are unchanged.
 """
 from __future__ import annotations
 
@@ -15,9 +15,12 @@ from .store import LEASE_SECONDS, DispatcherStore
 
 _log = logging.getLogger("mc_delegation")
 
-DELEGATE_AGENTS = ("claude-code", "codex")
-# Codex runs on Robert's plan: research only, 30 minutes per job (Robert, 26 Oct; raise it here when he says so).
+DELEGATE_AGENTS = ("claude-code", "codex", "grok")
+# Codex runs on Robert's plan: research only, 30 minutes per job (Robert, 26 Oct). Codex builds are built on the Mac but
+# held until Codex runs under the builders' read rules (cross review, 10 Dec); add "build" here then. Grok CLI (10 Dec)
+# runs on his plan as well, fenced on the Mac: research at 30 minutes, builds at a build's 60.
 CODEX_SCOPES, CODEX_DEADLINE_S = ("research",), 30 * 60
+PLAN_AGENTS = ("codex", "grok")              # no dollar cap: the deadline (and Grok's turn limit) bound the job
 # A build (#693; Robert, 27 Nov 2026): 5 USD and 60 minutes. Research stays at 2 USD and what the job asks (30 min).
 BUILD_COST_CAP_USD, BUILD_DEADLINE_S = 5.0, 60 * 60
 _MAP = {"queued": "running", "claimed": "running", "running": "running", "completed": "completed",
@@ -50,7 +53,7 @@ class DelegationRelay:
             if scope not in ("research", "build") or (agent == "codex" and scope not in CODEX_SCOPES):
                 return "refused", {"reason": "scope_invalid"}
             deadline_s = spec.get("deadline_s") or 1800
-            if agent == "codex":
+            if agent in PLAN_AGENTS and scope == "research":
                 deadline_s = min(deadline_s, CODEX_DEADLINE_S)
             elif scope == "build":
                 # The queue's own deadline for a build is never under 60 minutes. The portal's job clock is separate
@@ -107,7 +110,7 @@ class DelegationRelay:
 
 
 def _plain_outcome(row) -> str:
-    who = "Claude Code" if row["actor"] == "claude-code" else "Codex"
+    who = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}.get(row["actor"], "The agent")
     code = (row["result_detail"] or {}).get("code")
     return f"{who} did not complete this ({row['state'].replace('_', ' ')}{': ' + code if code else ''})."
 

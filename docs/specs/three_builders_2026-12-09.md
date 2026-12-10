@@ -1,7 +1,10 @@
 # Three builders Master Craftsman can delegate to (INIT-0024, Mac runner), 9 Dec 2026
 
-Status: v0.1, design only. Not built. First cross review: Grok (below). Decision: the owner, 9 Dec ("needs to be all 3"; MC note
-n-20261210T020353Z-e9f3e6).
+Status: v0.3, built on branch `claude/three-builders` (10 Dec, the owner: "Yes, build it"), not installed anywhere, not
+deployed. Cross review 1: Grok, of the design. Cross review 2: a fresh Claude agent, of the build (Codex had no quota):
+four blockers, all fixed; Codex builds held (below). Decisions: the
+owner, 9 Dec ("needs to be all 3"; MC note n-20261210T020353Z-e9f3e6), 10 Dec (Grok must test its own work; the
+runner-side fence with an xAI-only network gate).
 
 ## Today
 
@@ -52,11 +55,71 @@ sandbox rules (`builder_tests_sandbox_2026-12-09.md`) and a cost limit the runne
 
 ## Steps, each waiting on the one before
 
-1. The owner's choice of Grok's cost limit (plan limit + deadline + turns, or a capped API key).
-2. Cross review of this note (Codex has quota again from 11 Dec 08:17 UTC).
-3. Codex builds first (smaller: one scope and one cost rule), then Grok.
-4. Each with tests, a staging runner install and one proof build (spend approval per proof).
-5. Production's runner on the owner's yes, with a ticket.
+1. ~~The owner's choice of Grok's cost limit~~: plan + deadline + `--max-turns` first; a capped API key later.
+2. ~~Cross review of this note~~: Grok, 10 Dec (below).
+3. ~~Build~~ and ~~its cross review~~: 10 Dec, v0.3 (above).
+4. Staging: the staging runner's install first, then the server side (dispatcher, migration 004, MC image), then one
+   Grok proof build. Codex builds: the read rules, a probe, the owner's word (after 11 Dec 08:17 UTC).
+5. Production's runner and server side on the owner's yes, with a ticket.
+
+## As built (v0.2, 10 Dec)
+
+```
+ dispatcher ──▶ Mac runner ──▶ cost.GrokPlanLimit (checks the argv) ──▶ python -I grok_fence.py
+                                                                          │ starts the gate: a CONNECT proxy on
+                                                                          │ 127.0.0.1 that tunnels only
+                                                                          │ cli-chat-proxy.grok.com:443, api.x.ai:443
+                                                                          ▼
+                                                     sandbox-exec (Seatbelt profile) ──▶ grok -p … (and its shells)
+```
+
+- **Fence** (`core/mc_delegation_runner/grok_fence.py`): the runner itself wraps Grok in `sandbox-exec`, so the rules
+  hold for Grok and every child, whatever Grok's own sandbox does on macOS (which is no network block, see the probe).
+  The profile: all network refused except the gate's port on localhost; no launchd jobs, no apps or URLs opened, no
+  Apple Events, no Keychain or LaunchServices (mach services refused); writes only in the checkout, its
+  temporary folder (`<work>-builder-tmp/<task>`, outside the checkout), Grok's lock folder and an allowlist in `~/.grok` (sign-in, sessions, logs, run records,
+  caches), so its settings, hooks, skills, plugins, bundled agents, downloads and shell completions stay read-only;
+  `.git` itself, `.git/hooks` and `.git/config` refused; the secret folders (`~/.ssh`, `~/.aws`, `~/.config/gh`,
+  `~/.netrc`, `~/.gnupg`, `~/.docker/config.json`, the runtime's credentials, `~/.claude*`, `~/.codex`) and every
+  `.env` file under the home unreadable. Keys are dropped from the
+  environment. No `sandbox-exec`: exit 70, nothing runs.
+- **Grok's flags** (`commands.grok_argv`): `--permission-mode bypassPermissions` inside the fence plus `--deny` rules
+  (pip, uv, git push/fetch/pull/remote/config, gh, curl, wget). The probe showed `dontAsk` cancels the whole headless
+  run at the first command that needs approval; under bypass a denied call is told to the model and the run goes on.
+  `--no-memory --no-subagents --disable-web-search`, `--max-turns` 30 (research) or 100 (build), tools limited to read,
+  list, grep (research) plus the shell, edit and write (build); MCP and web tools disallowed.
+- **Runner check** (`cost.GrokPlanLimit`): an allowlist. It admits exactly the shape `commands.grok_argv` builds: the
+  fence with only the checkout and its temporary folder, Grok's binary, each flag once with the expected value (tools
+  for the scope, the disallowed list, every deny rule, bypass mode, the turn limit), and no other flag. A Grok or Codex
+  build without the test command is refused.
+- **Tests on its own work:** the build prompt names the checked test command (`builder_pytest.py`), which now accepts
+  three sandbox markers (Claude Code's, the fence's, Codex's seatbelt), each only with a refused write to prove it.
+- **Codex builds: built, held.** `commands` builds `codex exec --sandbox workspace-write` with the test command in the
+  prompt, but `CodexPlanLimit` admits only research, in its exact shape, and the relay keeps Codex to research. Codex's
+  own sandbox lets it read `~/.ssh`, `~/.aws` and `.env` files and write `/tmp`, so a build could copy a key into the
+  checkout and the draft pull request. Opening them needs Codex under the same read rules (its own settings, if 0.172
+  has them, or the fence's profile), then a probe once Codex has quota (11 Dec 08:17 UTC), then the owner's word.
+- **Server side:** relay `DELEGATE_AGENTS` + grok; plan agents (Codex, Grok) get 30 minutes for research, Grok a
+  build's 60. Database: `dispatcher/sql/004_three_builders.sql` widens the actor check (added to
+  `mc_prod_db_migrate.sh`). MC's tools: research names all three; build names Claude Code and Grok (Claude Code when the owner
+  names none); the card says the right limit (dollar cap for Claude Code only). Jobs page and proposals name Grok.
+- **Install:** `scripts/mc_host/install_three_builders.sh dev|prod` on top of the sandbox install (PR 878): six files
+  by hash, backup, put-back on failure, idle check; `runner.py` unchanged. `install_builder_tests.sh` now installs the
+  sandbox commit's two files from git, so it still works from a later checkout.
+- **Temporary folder** (both builders, and Claude Code's sandbox): moved out of the checkout, after #177's builds failed
+  8 tests because `tmp_path` sat inside the code tree; see `builder_tests_sandbox_2026-12-09.md`.
+- **Deploy order:** the runner install first, then the server side; otherwise a Grok job reaches a runner that does not
+  know Grok and is refused after its workspace is made.
+- **Residuals:** Grok's `auth.json` is readable and writable by its children (a token refresh rewrites it); they can
+  reach only xAI. Through the xAI tunnel a build could still send data out with another xAI key of its own. The gate
+  drops bytes sent in the same packet as the CONNECT line (Grok does not do this). The runner's own test run, outside
+  any sandbox, runs tests the builder wrote: true for every builder today and to close before production (it outweighs
+  the rest). Grok's API-key failover waits on a capped key.
+- **Probe of v0.3 (10 Dec, shell inside the fence):** `open`, `launchctl submit`, `security` (Keychain), Apple Events,
+  reading `.env` and `~/.ssh`, writing `~/.grok/completions` and `bundled`, moving `.git`, writing `.git/config`, direct
+  network and other hosts through the gate: all refused. Writing the checkout, `git add`, `~/.grok/sessions` and
+  `api.x.ai` through the gate: allowed. Grok itself, fenced, fixed a broken test repo, ran the checked test command (1
+  passed) and had `pip install` and `curl` refused ($0.08 reported, on the plan).
 
 ## Probe on the Mac (10 Dec, Grok 1.0.104, headless, profile extends "strict", restrict_network = true)
 
@@ -121,3 +184,21 @@ Conflict: `10-hooks.md` says hook payloads emit only `default`, `auto`, `plan`, 
 - `strict` will not see a venv, Homebrew (`/opt/homebrew`), or `~/.gitconfig` outside its read set. `git add` can run repo hooks. User and project `sandbox.toml` disagreeing silently uses the user profile.
 
 Confidence: high on the quotes; medium on the Seatbelt sentence applying only to profiles that already grant all of `~/.grok`.
+
+## Cross review 2 (10 Dec): a fresh Claude agent, of the build (read-only)
+
+Verdict: four blockers, three should-fix, three nits. All blockers fixed in v0.3; the rest fixed or recorded.
+
+| Finding | Change |
+|---|---|
+| B1 `(allow default)` left launchd, LaunchServices, Apple Events and the Keychain open | denied: job-creation, lsopen, appleevent-send, the mach services; probed |
+| B2 all of `~/.grok` writable but a short list (completions the owner's shell loads, bundled agents, downloads) | allowlist of Grok's run state only |
+| B3 `.env` files readable (sandbox rule 2) | every `.env` under the home unreadable |
+| B4 Codex builds break rules 1 and 2 (reads secrets, writes /tmp) | Codex builds held at the runner and the relay; MC does not offer them |
+| S5 `.git` could be swapped by renaming | `.git` itself unwritable; probed |
+| S6 the plan limits were denylists (`--trust=x`, `--grok-home /`, `-c` overrides passed) | exact-shape allowlists for Grok and Codex; tests for each case |
+| S7 tool text and card claimed more than the code did; builds without the test command | wording corrected; Grok and Codex builds refuse without it |
+| N8 `V2_ACTORS` picked up grok | version 2 actors unchanged |
+| N9 gate drops early bytes; xAI tunnel exfiltration | recorded as residuals |
+| N10 deploy order | stated |
+

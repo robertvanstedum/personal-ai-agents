@@ -82,6 +82,13 @@ def excerpt(content: str) -> tuple[str, int]:
     return content[:EXCERPT_CHARS], max(0, len(content) - EXCERPT_CHARS)
 
 
+def limits(agent_name: str) -> str:
+    """Claude Code has a dollar cap; Codex and Grok run on the owner's plans, so the time limit is their bound."""
+    if agent_name == "Claude Code":
+        return f"Cost cap {COST_CAP_USD} USD, time limit {MINUTES} minutes."
+    return f"Time limit {MINUTES} minutes ({agent_name} runs on your plan, with no dollar cap)."
+
+
 def card_words(agent_name: str, job_title: str, design: dict) -> str:
     """What the platform shows Robert before his yes. Every sentence is something the path does."""
     shown, more = excerpt(design["content"])
@@ -93,8 +100,9 @@ def card_words(agent_name: str, job_title: str, design: dict) -> str:
     return (f"Hand this design to {agent_name} to build (“{job_title}”)?\n\n"
             f"Design: “{design['title']}”, revision {design['revision']} (sha256 {design['sha256'][:12]}). {lead}\n\n"
             f"{shown}{tail}\n\n"
-            f"What happens: {agent_name} builds it in a fresh copy of the repository on its own branch mc/…. The runner "
-            "runs the tests itself. A DRAFT pull request is opened only if the runner is set up to publish. Nothing is "
-            f"merged, released or deployed. Cost cap {COST_CAP_USD} USD, time limit {MINUTES} minutes. {PUBLIC} The "
+            f"What happens: {agent_name} builds it in a fresh copy of the repository on its own branch mc/…, in a "
+            "sandbox, and runs the tests on its own work. The runner runs the tests itself. A DRAFT pull request is "
+            "opened only if the runner is set up to publish. Nothing is merged, released or deployed. "
+            f"{limits(agent_name)} {PUBLIC} The "
             "brief is this design at this exact revision, with your own message; if the document changes before you "
             "answer, nothing starts.")

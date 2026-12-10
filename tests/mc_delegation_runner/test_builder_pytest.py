@@ -40,11 +40,10 @@ def checkout(tmp_path):
 
 
 def confined_run(top, *args, marker="1"):
-    """Close to Claude Code's sandbox: writes only in the checkout (its temp folder is .git/builder-tmp, inside it)."""
-    tmp = top / commands.BUILDER_TMP
-    tmp.mkdir(exist_ok=True)
+    """Close to Claude Code's sandbox: writes only in the checkout and the job's temporary folder beside it."""
+    tmp = commands.fresh_builder_tmp(top)
     profile = (f'(version 1)(allow default)(deny file-write* (subpath "{os.path.realpath(top.parent.parent)}"))'
-               f'(allow file-write* (subpath "{os.path.realpath(top)}"))')
+               f'(allow file-write* (subpath "{os.path.realpath(top)}") (subpath "{os.path.realpath(tmp)}"))')
     env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "TMPDIR": str(tmp)}
     if marker:
         env["SANDBOX_RUNTIME"] = marker
@@ -111,9 +110,10 @@ def test_the_build_command_line_carries_the_sandbox_rules(tmp_path):
     assert all(r.startswith("//") and not r.startswith("///") for r in reads)
     assert {f"/{home}/.ssh", f"/{home}/.aws", f"/{home}/.config/gh", f"/{home}/minimoi-runtime/credentials",
             f"/{home}/.claude/.credentials.json", f"/{home}/.codex", f"/{home}/Projects/**/.env"} <= set(reads)
-    assert "allowWrite" not in doc["filesystem"]                # nothing beyond the CLI's own defaults
-    tmp = str(tmp_path / ".git/builder-tmp")
-    assert settings["env"] == {"TMPDIR": tmp, "CLAUDE_TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp}
-    assert (tmp_path / ".git/builder-tmp").is_dir()
+    # Beyond the CLI's own defaults, only the job's temporary folder, outside the checkout (#177's builds, 10 Dec).
+    assert doc["filesystem"]["allowWrite"] == ["/" + str(commands.builder_tmp(tmp_path))]
+    tmp = commands.builder_tmp(tmp_path)                      # outside the checkout (#177's builds, 10 Dec)
+    assert settings["env"] == {"TMPDIR": str(tmp), "CLAUDE_TMPDIR": str(tmp), "CLAUDE_CODE_TMPDIR": str(tmp)}
+    assert tmp.is_dir() and tmp_path not in tmp.parents
     assert "sandbox" in c[2] and "$TMPDIR" in c[2]
     assert "--settings" not in commands.argv("claude-code", "build", "x", tmp_path / "other")   # unchanged without it

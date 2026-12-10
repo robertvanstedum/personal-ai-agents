@@ -67,7 +67,7 @@ def test_the_tool_takes_no_task_text_only_a_target_a_title_and_a_reference_to_th
     props = spec["parameters"]["properties"]
     assert set(props) == {"agent", "title", "design_artifact_id", "design_revision"}
     assert sorted(spec["parameters"]["required"]) == sorted(props)
-    assert props["agent"]["enum"] == ["claude-code"]
+    assert props["agent"]["enum"] == ["claude-code", "grok"]     # Grok since 10 Dec; Codex builds held
     assert spec["parameters"]["additionalProperties"] is False
     assert props["design_artifact_id"] == {"type": "string", "minLength": 35, "maxLength": 35, "pattern": "^wa-[0-9a-f]{32}$"}
     assert props["design_revision"] == {"type": "integer", "minimum": 1, "maximum": 1000000}
@@ -545,11 +545,13 @@ def test_every_claim_in_the_tool_text_matches_the_path():
     build, research = _tool("minimoi_delegate_build")["description"], _tool("minimoi_delegate_research")["description"]
     for claim in ("at that exact revision", "you pass no task text", "on its own branch mc/…", "the runner runs the tests itself",
                   "DRAFT pull request only if it is set up to publish", "Nothing is merged, released or deployed",
-                  "Cost cap 5 USD, time limit 60 minutes", "yes P-XXXX", "minimoi_delegate_result"):
+                  "Time limit 60 minutes (Claude Code also has a cost cap of 5 USD", "inside a sandbox (no network but its own model service",
+                  "runs the tests on its own work", "yes P-XXXX", "minimoi_delegate_result"):
         assert claim in build, claim
     for gone in ("no push", "His own message is the brief", "a branch of its own"):
         assert gone not in build, gone
-    assert "Claude Code: cost cap 2 USD; Codex: time limit 30 minutes" in research and "His own message is the brief" in research
+    assert "Claude Code: cost cap 2 USD; Codex and Grok, on his plans: time limit 30 minutes" in research
+    assert "His own message is the brief" in research
 
 
 def test_persona_0_1_37_is_a_whole_unpinned_candidate_that_gives_the_order_of_work():

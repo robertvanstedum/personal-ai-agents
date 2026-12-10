@@ -64,8 +64,11 @@ Every command the delegated builder starts runs inside the sandbox. For each com
   allowed domains, no local binding, and the secret folders unreadable. The paths are written with two slashes
   (`//Users/...`): Claude Code reads a one-slash path in `--settings` relative to the settings file's folder.
 - Temporary files: the settings' `env` points `TMPDIR`, `CLAUDE_TMPDIR` and `CLAUDE_CODE_TMPDIR` at
-  `<checkout>/.git/builder-tmp`, which the runner creates. It is inside the checkout, so it is writable, never committed,
-  and removed with the checkout. Without this, the CLI hands sandboxed commands `TMPDIR=/tmp/claude` (which does not
+  the job's own folder `<work>-builder-tmp/<task>`, beside the runner's work folder and outside the checkout, granted by
+  name with `sandbox.filesystem.allowWrite` and emptied when the next job starts (one job at a time per runner).
+  Changed 10 Dec (three builders, v0.3): it was `<checkout>/.git/builder-tmp`, inside the code tree, so code that
+  refuses to write there (QueueStore) failed in tests; #177's builds had 8 such failures. Probed under Claude Code and
+  the Grok fence: `tmp_path` lands outside the checkout, and a write elsewhere is still refused. Without this, the CLI hands sandboxed commands `TMPDIR=/tmp/claude` (which does not
   exist, so Python falls back to the checkout and pytest's files would be committed). It also kept the launchd TMPDIR's
   `/var/folders/<xx>/<yyy>` and the shared `/tmp/claude-<uid>` writable.
 - What stays writable, from the CLI's own defaults: the checkout (not `.git/hooks` or `.git/config`), `/tmp/claude`,

@@ -84,6 +84,8 @@ MIGRATIONS=(
   # The partnership worker's: after everything else, 002 then 003 (DispatcherStore needs 002's columns).
   core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql
   core/mc_delegation_dispatcher/sql/003_task_fences.sql
+  # Three builders (10 Dec): a job may name Grok; widens 002's actor check, after it.
+  core/mc_delegation_dispatcher/sql/004_three_builders.sql
 )
 # The host runtime's migrations (P1-a, then #778): never in the list above; added last, only by --host-runtime.
 # They must stay last (S1-G closure C-N7), 003 before 004.
@@ -92,7 +94,7 @@ HOST_RUNTIME_MIGRATIONS=(
   # #778: connection alerts and the health mirror; needs 003's outbox, so it comes after it.
   core/supervision/sql/004_connection_alerts.sql
 )
-VERSION="mc-migrate partnership-1 connection-alerts-1"
+VERSION="mc-migrate partnership-1 connection-alerts-1 three-builders-1"
 if [[ "${1:-}" == version && $# -eq 1 ]]; then echo "$VERSION"; exit 0; fi
 HOST_RUNTIME=0
 case "${2:-}" in

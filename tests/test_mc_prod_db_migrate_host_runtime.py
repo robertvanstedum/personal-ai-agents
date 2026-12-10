@@ -14,7 +14,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "operations" / "mc_prod_db_migrate.sh"
 PARTNERSHIP = ["core/mc_delegation_dispatcher/sql/002_host_runtime_v2.sql",
-               "core/mc_delegation_dispatcher/sql/003_task_fences.sql"]
+               "core/mc_delegation_dispatcher/sql/003_task_fences.sql",
+               "core/mc_delegation_dispatcher/sql/004_three_builders.sql"]       # three builders, 10 Dec
 HOST_RUNTIME = ["core/supervision/sql/003_runtime_decisions_and_watch.sql", "core/supervision/sql/004_connection_alerts.sql"]
 
 DOCKER = r'''#!/usr/bin/env python3
@@ -87,7 +88,7 @@ def test_a_plain_run_ends_with_the_workers_002_then_003_and_leaves_out_supervisi
     proc, calls = _run(sandbox, "rehearse")
     assert proc.returncode == 0, proc.stderr
     applied = _applied(calls)
-    assert applied[-2:] == PARTNERSHIP                                                  # 002's columns first, after all the rest
+    assert applied[-3:] == PARTNERSHIP                                                  # 002's columns first, after all the rest
     assert not set(HOST_RUNTIME) & set(applied)
     assert applied.index("core/mc_delegation_dispatcher/sql/001_delegations.sql") < applied.index(PARTNERSHIP[0])
     assert len(applied) == len(set(applied))
@@ -144,7 +145,7 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
     proc, calls = _run(sandbox, "rehearse", "--host-runtime")
     assert proc.returncode == 0, proc.stderr
     applied = _applied(calls)
-    assert applied[-4:] == [*PARTNERSHIP, *HOST_RUNTIME]                                # supervision 003 then 004 last (C-N7)
+    assert applied[-5:] == [*PARTNERSHIP, *HOST_RUNTIME]                                # supervision 003 then 004 last (C-N7)
     plain = _applied(_run(sandbox, "rehearse")[1])
     assert applied[:-len(HOST_RUNTIME)] == plain                                        # everything else unchanged
     assert [c for c in calls if any("supervision_outbox" in a for a in c)]             # the objects are checked
@@ -159,7 +160,7 @@ def test_the_opt_in_adds_supervision_003_last_and_checks_its_objects(sandbox):
 
 def test_the_version_names_a_copy_that_knows_the_opt_in(sandbox):
     proc, calls = _run(sandbox, "version")
-    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1", [])
+    assert (proc.returncode, proc.stdout.strip(), calls) == (0, "mc-migrate partnership-1 connection-alerts-1 three-builders-1", [])
     proc, _ = _run(sandbox, "version", "--host-runtime")
     assert proc.returncode == 2
 

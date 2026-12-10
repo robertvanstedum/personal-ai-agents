@@ -654,7 +654,7 @@
       "name": "minimoi_delegate_research",
       "capability": "delegate.propose_research",
       "label": "Propose delegated research",
-      "description": "Propose asking Claude Code or Codex to research what Robert asked in THIS message: read-only, in a fresh copy of the repository (Claude Code: cost cap 2 USD; Codex: time limit 30 minutes). His own message is the brief; you give only a short title. It starts only after he replies yes. Read its answer later with minimoi_delegate_result.",
+      "description": "Propose asking Claude Code, Codex or Grok to research what Robert asked in THIS message: read-only, in a fresh copy of the repository (Claude Code: cost cap 2 USD; Codex and Grok, on his plans: time limit 30 minutes). His own message is the brief; you give only a short title. It starts only after he replies yes. Read its answer later with minimoi_delegate_result.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -667,7 +667,8 @@
             "type": "string",
             "enum": [
               "claude-code",
-              "codex"
+              "codex",
+              "grok"
             ]
           },
           "title": {
@@ -682,7 +683,7 @@
       "name": "minimoi_delegate_build",
       "capability": "delegate.propose_build",
       "label": "Propose a build handoff",
-      "description": "Propose handing a design to Claude Code to BUILD. The brief is the working document you name, at that exact revision, together with Robert's own message; you pass no task text, only a short title. Save the design first with minimoi_work_save and tell him its title and revision. Claude Code works in a fresh copy of the repository on its own branch mc/\u2026; the runner runs the tests itself and opens a DRAFT pull request only if it is set up to publish. Nothing is merged, released or deployed. Cost cap 5 USD, time limit 60 minutes: split larger work or say it is too big. The branch and pull request are public, so never for private or professional material. It starts only after he replies yes with the proposal's code (yes P-XXXX); tell him that. Read the outcome later with minimoi_delegate_result.",
+      "description": "Propose handing a design to a builder to BUILD: Claude Code or Grok, whichever Robert names (Claude Code if he names none; Codex builds are not open yet, so offer Claude Code or Grok instead). The brief is the working document you name, at that exact revision, together with Robert's own message; you pass no task text, only a short title. Save the design first with minimoi_work_save and tell him its title and revision. The builder works in a fresh copy of the repository on its own branch mc/\u2026, inside a sandbox (no network but its own model service; it writes only in that copy and its own working files), and runs the tests on its own work; after it, the runner runs the tests itself and opens a DRAFT pull request only if it is set up to publish. Nothing is merged, released or deployed. Time limit 60 minutes (Claude Code also has a cost cap of 5 USD; Grok runs on his plan): split larger work or say it is too big. The branch and pull request are public, so never for private or professional material. It starts only after he replies yes with the proposal's code (yes P-XXXX); tell him that. Read the outcome later with minimoi_delegate_result.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -696,7 +697,8 @@
           "agent": {
             "type": "string",
             "enum": [
-              "claude-code"
+              "claude-code",
+              "grok"
             ]
           },
           "title": {

@@ -910,7 +910,7 @@ def test_production_configuration_is_version_1(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_run_v1", lambda argv=None: seen.append(argv) or 0)
     legacy = ["--door", "https://minimoi.ai/internal/mc/v1/delegation-runner", "--principal", "robert"]
     assert cli.main(legacy) == 0 and cli.main(["run", *legacy]) == 0 and seen == [legacy, legacy]
-    assert set(cost.ENFORCERS) == {"claude-code", "codex"} and "fakework" not in envelope.ACTORS
+    assert set(cost.ENFORCERS) == {"claude-code", "codex", "grok"} and "fakework" not in envelope.ACTORS   # grok: 10 Dec
     doc = {"schema": envelope.SCHEMA, "request_id": str(uuid.uuid4()), "work_id": "w", "generation": 1,
            "actor": "fakework", "principal_id": "robert", "environment": "dev", "scope": "build", "repository": "r",
            "ref": "a" * 40, "brief": "b", "input_artifacts": [],

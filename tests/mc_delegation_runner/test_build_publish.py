@@ -655,9 +655,9 @@ def test_a_test_interpreter_a_rule_cannot_hold_exactly_leaves_the_build_as_it_wa
                                                                                                     tmp_path)
 
 
-def test_codex_and_research_ignore_the_test_interpreter(tmp_path):
+def test_research_ignores_the_test_interpreter(tmp_path):
     py = "/v/bin/python"
-    for actor, scope in (("codex", "build"), ("codex", "research"), ("claude-code", "research")):
+    for actor, scope in (("codex", "research"), ("claude-code", "research")):     # a Codex build uses it (10 Dec)
         assert commands.argv(actor, scope, "x", tmp_path, test_python=py) == commands.argv(actor, scope, "x", tmp_path)
 
 
