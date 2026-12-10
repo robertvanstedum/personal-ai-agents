@@ -299,6 +299,11 @@ class Readers(unittest.TestCase):
         self.assertFalse(got["complete"])
         self.assertIn("Waiting for the owner: not read", got["lines"])
 
+    def test_a_cut_waiting_list_is_not_given_as_the_whole_count(self):
+        many = [{"kind": "card", "words": "w", "where": "Guild"}] * in_flight.WAITING_KEPT
+        got = in_flight.shape(*self.readings(waiting_for_owner=many))
+        self.assertTrue(got["needs_owner"][0].startswith("24 or more item(s)"))
+
     def test_unreadable_delegated_jobs_make_it_partial(self):
         got = in_flight.shape(*self.readings(could_not_see=["delegated jobs (no ledger)"], delegated_jobs=None,
                                              waiting_for_owner=[]))
