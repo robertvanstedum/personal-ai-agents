@@ -8,6 +8,7 @@
     {"host": "/opt/minimoi/scripts/backup_seal.py", "repo": "scripts/operations/backup_seal.py", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/host_script_parity.py", "repo": "scripts/operations/host_script_parity.py", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/install_mc_github_awareness_cron.sh", "repo": "scripts/operations/install_mc_github_awareness_cron.sh", "ship": true, "mode": "0755"},
+    {"host": "/opt/minimoi/scripts/mc_repo_refresh.sh", "repo": "scripts/operations/mc_repo_refresh.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/planning_mirror.sh", "repo": "scripts/operations/planning_mirror.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/vault_mc_index.sh", "repo": "scripts/operations/vault_mc_index.sh", "ship": true, "mode": "0755"},
     {"host": "/opt/minimoi/scripts/career_filter.default.json", "repo": "config/vault/career_filter.default.json", "ship": true, "mode": "0644"},

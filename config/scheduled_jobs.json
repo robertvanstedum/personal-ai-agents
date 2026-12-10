@@ -668,7 +668,7 @@
     },
     {
       "id": "mc-repo-refresh",
-      "name": "MC repo clone refresh (git pull, /etc/cron.d/minimoi-mc-judgment)",
+      "name": "MC repository copy refresh (nightly, /etc/cron.d/minimoi-mc-repo-refresh)",
       "host": "ec2",
       "schedule": {
         "text": "daily 04:40 Chicago",
@@ -681,14 +681,14 @@
       "stuck_after_s": 3600,
       "evidence": {
         "kind": "mtime",
-        "path": "/opt/minimoi/mc/repo/.git/FETCH_HEAD"
+        "path": "/opt/minimoi/mc/repo-source.git/FETCH_HEAD"
       },
       "active_from": "2026-11-13T15:00:00Z",
-      "healthy": "MC's clone fetched from GitHub today",
+      "healthy": "the repository MC's copy is made from was fetched from GitHub today",
       "owner": "robert",
-      "runbook": "scripts/operations/deploy_mc_container_ec2.sh",
+      "runbook": "scripts/operations/mc_repo_refresh.sh",
       "defined_in": [
-        "scripts/operations/deploy_mc_container_ec2.sh::pull -q --ff-only"
+        "scripts/operations/mc_repo_refresh.sh::mc_repo_refresh.sh refresh"
       ]
     },
     {
@@ -709,9 +709,9 @@
       },
       "healthy": "the last deploy refreshed MC's repository copy to the commit it deployed (status=ok, commit = wanted)",
       "owner": "robert",
-      "runbook": ".github/workflows/deploy.yml",
+      "runbook": "scripts/operations/mc_repo_refresh.sh",
       "defined_in": [
-        ".github/workflows/deploy.yml::REPO_COPY_STATUS.txt"
+        "scripts/operations/mc_repo_refresh.sh::REPO_COPY_STATUS.txt"
       ]
     },
     {

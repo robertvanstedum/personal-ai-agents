@@ -13,7 +13,8 @@ listed entry, the sha256 it must have at this commit. On the host, as root:
     the scheduled-jobs watchdog and daily health check (/etc/cron.d/minimoi-jobs-health, FF-19 #537) when the deploy has
     shipped their tools, so every deploy keeps them in place; and MC's read-only planning copy every 5 minutes
     (/etc/cron.d/minimoi-planning-mirror, #587) when the deploy has shipped scripts/operations/planning_mirror.sh; and MC's
-    Vault index every 15 minutes (/etc/cron.d/minimoi-vault-mc-index, #848) on a host that has one.
+    Vault index every 15 minutes (/etc/cron.d/minimoi-vault-mc-index, #848) on a host that has one; and the nightly refresh
+    of MC's repository copy (/etc/cron.d/minimoi-mc-repo-refresh) on a host that has a copy.
 
 Two parts (28 Nov 2026): the bundle travels base64 inside one SSM command each, and AWS refuses a command over ~97 KB. An
 entry with ``"part": 2`` (the jobs tools) ships in a second bundle (``bundle --part 2``), installed by its own SSM command
@@ -48,6 +49,8 @@ JOBS_HEALTH_INSTALLER = "/opt/minimoi/jobs-tools/scripts/jobs/install_host_watch
 PLANNING_MIRROR = "/opt/minimoi/scripts/planning_mirror.sh"
 VAULT_MC_INDEX = "/opt/minimoi/scripts/vault_mc_index.sh"
 VAULT_MC_INDEX_EXITS = {0: "installed", 3: "not_set_up", 4: "refused"}
+MC_REPO_REFRESH = "/opt/minimoi/scripts/mc_repo_refresh.sh"
+MC_REPO_REFRESH_EXITS = {0: "installed", 3: "not_set_up"}
 
 
 def sha256_file(path: Path) -> str:
@@ -219,6 +222,15 @@ def install_vault_mc_index(script: str = VAULT_MC_INDEX) -> str:
     return result
 
 
+def install_mc_repo_refresh(script: str = MC_REPO_REFRESH) -> str:
+    """The nightly refresh of MC's repository copy: its cron file, rewritten from the shipped script each deploy, and the
+    earlier refresh line taken out of the judgment cron file. Never fatal."""
+    if not os.path.isfile(script):
+        return "not_shipped"
+    done = subprocess.run(["/bin/bash", script, "install-cron"], capture_output=True, text=True)
+    return MC_REPO_REFRESH_EXITS.get(done.returncode, "failed")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -251,7 +263,8 @@ def main(argv=None) -> int:
             notify(res)
         return 0 if res["ok"] else 1
     print(json.dumps({"cron": install_cron(), "jobs_health": install_jobs_health(),
-                      "planning_mirror": install_planning_mirror(), "vault_mc_index": install_vault_mc_index()}))
+                      "planning_mirror": install_planning_mirror(), "vault_mc_index": install_vault_mc_index(),
+                      "mc_repo_refresh": install_mc_repo_refresh()}))
     return 0
 
 

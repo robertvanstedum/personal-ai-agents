@@ -120,7 +120,7 @@ def _repo_fields(path: Path) -> dict | None:
         key, sep, value = part.partition("=")
         if sep and key in ("status", "commit", "wanted", "at"):
             fields[key] = value
-    if fields.get("status") not in ("ok", "skipped"):
+    if fields.get("status") not in ("ok", "skipped", "held"):
         raise ValueError("no status")
     return fields
 
@@ -138,7 +138,7 @@ def repo_copy(path: Path):
     commit, wanted = sha(fields.get("commit")), sha(fields.get("wanted"))     # only a commit id reaches a report
     moment = status.iso(status.parse_time(fields.get("at")))
     short = lambda v: v[:12] if v else "unknown"                                              # noqa: E731
-    if fields["status"] == "skipped":
+    if fields["status"] in ("skipped", "held"):                 # held: frozen by the operator, so not at the release
         code = "repo_skipped"
     elif not commit or (wanted and commit != wanted):
         code = "repo_behind"
