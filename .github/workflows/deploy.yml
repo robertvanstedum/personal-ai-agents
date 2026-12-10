@@ -95,6 +95,9 @@ jobs:
           rc=0
           if [ -n "$UNREAD" ] && [ -z "${LAST:-}" ]; then
             echo "release base: the run history could not be read; full release"
+            # Which files changed is unknown here, so the workers' image is built too: skipped, a worker change would
+            # never be built, and this run would still become the next release's base.
+            FULL_STACKS="${FULL_STACKS/rooms_worker_image=false/rooms_worker_image=true}"
             rc=3
           else
             BEFORE=$(bash scripts/ci/release_base.sh "$PUSH_BEFORE" "${{ github.sha }}" "${{ github.base_ref }}") || rc=$?

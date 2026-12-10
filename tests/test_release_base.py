@@ -95,7 +95,7 @@ def _release_base_step(tmp_path, runs, jobs):
 
     main is a (deployed), b (its run failed or was cancelled), c (this push). ``runs`` lists the successful runs,
     newest first, as commit names, or is None when GitHub cannot be read; ``jobs`` gives each one's deploy job
-    conclusion, or None when it cannot be read. Returns (return code, base commit name, shas by name)."""
+    conclusion, or None when it cannot be read. Returns (return code, base commit name, the step's outputs)."""
     repo = tmp_path / "repo"
     (repo / "scripts/ci").mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
@@ -109,15 +109,22 @@ def _release_base_step(tmp_path, runs, jobs):
     fake.write_text(f'#!/bin/bash\ncase "$2" in\n  */workflows/*) {listing} ;;\n{cases}esac\n')
     fake.chmod(0o755)
     text = (REPO / ".github/workflows/deploy.yml").read_text()
-    script = text[text.index('          PUSH_BEFORE="${{ github.event.before }}"'):text.index('          if [ "$rc" = 3 ]')]
+    settings = "".join(line + "\n" for line in text.splitlines()
+                       if line.strip().startswith(('ALL_SERVICES="', "FULL_STACKS=$'")))
+    script = settings + text[text.index('          PUSH_BEFORE="${{ github.event.before }}"'):
+                             text.index('          [ "$rc" = 0 ] || exit "$rc"')]
     for expression, value in {"github.event.before": sha["b"], "github.event_name": "push", "github.sha": sha["c"],
                               "github.repository": "o/r", "github.base_ref": ""}.items():
         script = script.replace("${{ " + expression + " }}", value)
+    output = tmp_path / "output"
     done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script + 'echo "$rc ${BEFORE:-}"'],
                           cwd=repo, capture_output=True, text=True, check=True,
-                          env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}"})
+                          env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
+    if outputs.get("release_class") == "full":     # the step writes its full-release outputs and stops there
+        return 3, None, outputs
     rc, _, before = done.stdout.splitlines()[-1].partition(" ")
-    return int(rc), {value: key for key, value in sha.items()}.get(before), sha
+    return int(rc), {value: key for key, value in sha.items()}.get(before), outputs
 
 
 def test_a_failed_or_cancelled_runs_changes_are_still_counted(tmp_path):
@@ -127,6 +134,13 @@ def test_a_failed_or_cancelled_runs_changes_are_still_counted(tmp_path):
 
 def test_an_unreadable_run_history_is_a_full_release_not_the_previous_push(tmp_path):
     assert _release_base_step(tmp_path, None, {})[:2] == (3, None)
+
+
+def test_an_unreadable_history_also_builds_the_workers_image(tmp_path):
+    """Nothing says what changed, so the workers cannot be left on their old image (PR 901 review)."""
+    outputs = _release_base_step(tmp_path, None, {})[2]
+    assert (outputs["rooms_worker_image"], outputs["guildhall"]) == ("true", "true")
+    assert outputs["stacks"] == "main guildhall" and "portal" in outputs["services"]
 
 
 def test_unreadable_jobs_never_move_the_base_forward(tmp_path):
