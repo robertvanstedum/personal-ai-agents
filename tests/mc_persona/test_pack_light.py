@@ -56,7 +56,7 @@ def test_carried_cards_are_the_releases_own_and_delivery_is_folded_in():
     for name in own - NEW_SKILLS:
         assert (PACK / "skills" / name / "SKILL.md").read_bytes() == (release / name / "SKILL.md").read_bytes(), name
     folded = (PACK / "skills/mc-confirm-release/SKILL.md").read_text()
-    for kept in ("PRODUCTION.md", "PRODUCTION.json", "DEV.md", "actions/runs?status=in_progress", "rate_limited",
+    for kept in ("PRODUCTION.md", "PRODUCTION.json", "DEV.md", "actions/runs` and status `in_progress`", "rate_limited",
                  "cached repository-awareness"):
         assert kept in folded, kept
 
