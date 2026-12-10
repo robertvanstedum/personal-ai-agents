@@ -802,6 +802,20 @@ def board_adapter(app, environ, services, cfg):
                         item_allowed=item_allowed)
 
 
+RECALL_SWITCH = "MINIMOI_MC_RECALL"
+
+
+def recall_source_for(environ, services, principal):
+    """minimoi_recall's source wherever MINIMOI_MC_RECALL=1, on any environment, else None (the tool then refuses as
+    ``recall_off``, naming this switch). The switch is the operator's: docker-compose.prod.yml sets it with
+    MINIMOI_MC_TOOLS, and the prod policy admits recall_v1 (f0f3717f). Until #881 a leftover dev-only test here kept it
+    off on production and staging while MC was still offered the tool."""
+    if environ.get(RECALL_SWITCH) != "1":
+        return None
+    from .mc_recall import Source as RecallSource
+    return lambda: RecallSource(services, principal)
+
+
 def attach(app, blueprint_name, services):
     """Start the tool listener for this mount (once per process). Nothing happens while tools are off."""
     environ = app.extensions[blueprint_name].get("feature_environ") or {}
@@ -816,9 +830,7 @@ def attach(app, blueprint_name, services):
     lessons_env = environ.get("MINIMOI_MC_LESSONS_ENV") if environ.get("MINIMOI_MC_LESSONS") == "1" else None
     # Invites need the portal's own delivery (app.py); without it MC is told invites are off, never half-done.
     invites = cfg["invites"] and app.extensions.get("mc_invite_delivery") is not None
-    from .mc_recall import Source as RecallSource
-    recall_source = (lambda: RecallSource(services,cfg['principal'])) if environ.get('MINIMOI_MC_RECALL') == '1' and cfg['environment']=='dev' else None
-    service = build_service(cfg, recall_source=recall_source, lessons_root=environ.get("MINIMOI_MC_LESSONS_DIR"), lessons_env=lessons_env,
+    service = build_service(cfg, recall_source=recall_source_for(environ, services, cfg["principal"]), lessons_root=environ.get("MINIMOI_MC_LESSONS_DIR"), lessons_env=lessons_env,
                             board=board_adapter(app, environ, services, cfg),
                             invites=invites, show=proposal_shower(services, cfg["principal"]),
                             read_shown=proposal_reader(services, cfg["principal"]),

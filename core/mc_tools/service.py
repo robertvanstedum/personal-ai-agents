@@ -83,6 +83,13 @@ REFUSED_WORDS = {
     "tool_argument_invalid": "One of those tool arguments is not allowed. Nothing was done.",
     "host_observation_invalid": "The host measurement could not be checked, so I am not reporting it.",
     "tool_unavailable": "That tool is not switched on here. Nothing was done.",
+    # Recall's own reasons (#881): the switch, and where it is set, so an off switch is never mistaken for a fault.
+    "recall_off": "Recall is switched off on this host: the portal setting MINIMOI_MC_RECALL is not 1 (on production and "
+                  "staging docker-compose.prod.yml sets it from MINIMOI_MC_TOOLS). Nothing was read; tell Robert, "
+                  "and do not infer that no earlier conversation exists.",
+    "recall_not_offered": "This MC runtime did not list minimoi_recall among the tools it offered (the minimoi-tools "
+                          "plugin's tools list in the MC agent's openclaw.json), so the portal will not run it. Nothing "
+                          "was read; tell Robert.",
     "tool_run_missing": "MiniMoi could not tell which turn this call belongs to. Nothing was done.",
     "tool_run_not_bound": "This call does not belong to Robert's current turn. Nothing was done.",
     "tool_read_only": "Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
@@ -498,8 +505,10 @@ class ToolService:
     # ── read-only ───────────────────────────────────────────────────────────
     def _recall(self, args, caller, observation):
         from . import recall
-        if self.recall_source is None or caller.offered_tools is None or caller.tool not in caller.offered_tools:
-            return refused("tool_unavailable")
+        if self.recall_source is None:
+            return refused("recall_off")
+        if caller.offered_tools is None or caller.tool not in caller.offered_tools:
+            return refused("recall_not_offered")
         try:
             recall.request(args)
             with self._tx() as conn:
