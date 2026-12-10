@@ -1282,114 +1282,100 @@
    "class": "stays",
    "reason": "site_page",
    "used_by": [
-    "minimoi_portal/static/preview/assets/german.css",
-    "minimoi_portal/static/preview/german/landing.html"
+    "minimoi_portal/static/preview/assets/german.css"
    ]
   },
   "minimoi_portal/static/preview/assets/curator_landing-archive.jpg": {
    "bytes": 414691,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/curator/briefing.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/curator_landing-daily.jpg": {
    "bytes": 376391,
    "class": "stays",
    "reason": "site_page",
    "used_by": [
-    "minimoi_portal/static/preview/curator/briefing.html",
     "minimoi_portal/workspaces.py"
    ]
   },
   "minimoi_portal/static/preview/assets/curator_landing-leanings.jpg": {
    "bytes": 279131,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/curator/briefing.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/curator_landing-research.jpg": {
    "bytes": 324484,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/curator/briefing.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_Bookstore_2.jpg": {
    "bytes": 797397,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/lesen.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_Museum_2.jpg": {
    "bytes": 145249,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/lesen.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_Newspaper.jpg": {
    "bytes": 122939,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/lesen.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_Schnitzel_and_Beer.jpg": {
    "bytes": 90902,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/lesen.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_Vera_cafe_IMG_5211_2.jpg": {
    "bytes": 676639,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/schreiben.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_beer_coffee_IMG_5189.jpg": {
    "bytes": 343213,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/gesprache.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_bike_trail_IMG_5464.jpg": {
    "bytes": 1080154,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/worter.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_burggarten_2_IMG_5541.jpg": {
    "bytes": 858919,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/archiv.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/preview/assets/photos_croissant.jpg": {
    "bytes": 70828,
    "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/static/preview/german/lesen.html"
-   ]
+   "reason": "owner_kept",
+   "used_by": [],
+   "note": "Kept in git after its preview page was retired; no served page names it"
   },
   "minimoi_portal/static/tour/01-curator-landing-desktop.webp": {
    "bytes": 254498,
