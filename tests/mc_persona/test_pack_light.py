@@ -70,7 +70,7 @@ def test_a_new_skill_has_the_five_parts_and_names_no_runtime_tool(name):
         assert part in text, part
     tools = set(re.findall(r"`(minimoi_[a-z_]+)`", text))
     known = {t["name"] for t in json.loads((REPO / "core/mc_tools/tools.json").read_text())["tools"]}
-    planned = {"minimoi_merge_effect", "minimoi_live_state", "minimoi_work_state"}     # block 3's read tools
+    planned = {"minimoi_change_impact", "minimoi_live_status", "minimoi_work_status"}  # block 3's read tools
     assert tools - known <= planned, tools - known
     for line in text.splitlines():
         if any(t in line for t in planned):
