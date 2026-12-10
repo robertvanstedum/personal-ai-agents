@@ -100,6 +100,14 @@ def _text(value, *, allow_int: bool = False) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _comments(value) -> list[dict]:
+    """The owner's comments (#882), oldest first, as display text; an entry of the wrong shape is left out."""
+    if not isinstance(value, list):
+        return []
+    return [{"text": c["text"], "by": _text(c.get("by")), "at": _text(c.get("at"))}
+            for c in value if isinstance(c, dict) and isinstance(c.get("text"), str)]
+
+
 def normalize(item: dict) -> dict:
     raw = item.get("status")
     bad = field_problems(item)
@@ -135,6 +143,7 @@ def normalize(item: dict) -> dict:
             _text(item.get("blocked_reason")) if known and raw == "blocked" else ""),
         "trouble_from": _text(item.get("trouble_from")),
         "trouble_since": _text(item.get("trouble_since")),
+        "comments": _comments(item.get("comments")),
         "item_digest": qs.item_digest(item),
     }
 

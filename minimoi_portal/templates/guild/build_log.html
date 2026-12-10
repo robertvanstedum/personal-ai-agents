@@ -216,6 +216,15 @@
       padding: 4px 12px; border-radius: 3px;
       background: var(--accent); color: white; border: none; cursor: pointer; }
     .edit-save:hover { opacity: 0.85; }
+    .edit-row select {
+      font-family: 'DM Mono', monospace; font-size: 11px;
+      border: 1px solid var(--border); border-radius: 3px;
+      padding: 4px 7px; background: var(--bg); color: var(--text); width: 100%;
+    }
+    .edit-row form + form { margin-top: 8px; }
+    .edit-row .comment-inner { grid-template-columns: 1fr auto; }
+    .item-comment { font-size: 11px; color: var(--text); margin-top: 3px; white-space: pre-wrap; }
+    .item-comment-by { font-family: 'DM Mono', monospace; font-size: 9px; color: var(--text-dim); }
     /* history inside build log */
     .hist-section { margin-top: 8px; font-size: 11px; }
     .hist-row {
@@ -351,6 +360,11 @@
           {% if item.blocked_reason %}
           <div style="font-size:11px;color:#8b2020;margin-top:3px;">⚠ {{ item.blocked_reason }}</div>
           {% endif %}
+          {% if item.comments is iterable and item.comments is not string %}
+          {% for c in item.comments if c is mapping and c.text is string %}
+          <div class="item-comment" data-item-comment>{{ c.text }}{% if c.by is string %} <span class="item-comment-by">· {{ c.by }}{% if c.at is string %} · {{ c.at[:10] }}{% endif %}</span>{% endif %}</div>
+          {% endfor %}
+          {% endif %}
         </td>
         <td>
           <span class="status-badge s-{{ item.status or 'unknown' }}">
@@ -370,14 +384,53 @@
             <a href="https://github.com/robertvanstedum/personal-ai-agents/issues/{{ item.github_issue | replace('#','') }}"
                target="_blank" rel="noopener noreferrer" class="gh-badge">#{{ item.github_issue | replace('#','') }}</a>
             {% else %}<span style="color:var(--text-dim)">—</span>{% endif %}
-            <a class="edit-link" onclick="toggleEditRow({{ item.id }})">edit</a>
+            <a class="edit-link" onclick="toggleEditRow({{ item.id }})">status · comment · edit</a>
             <a class="edit-link" onclick="toggleHistRow({{ item.id }})">hist</a>
           </div>
         </td>
       </tr>
-      {# ── Inline edit row ── #}
+      {# ── Inline edit row: status Save, comment, metadata edit (#882) ── #}
       <tr class="edit-row" id="edit-row-{{ item.id }}">
         <td colspan="4">
+          <form method="POST" action="/guild/build/items/{{ item.id }}/status" class="status-row">
+            <input type="hidden" name="expect_item_digest" value="{{ queue_item_digest(item) }}">
+            <input type="hidden" name="csrf_token" value="{{ queue_csrf_token() }}">
+            <input type="hidden" name="idempotency_key" value="{{ queue_idempotency_key() }}">
+            <div class="edit-inner">
+              <div>
+                <label for="ls-{{ item.id }}">Status</label>
+                {% set statuses = ['idea', 'design', 'backlog', 'spec_ready', 'in_build', 'blocked', 'rework', 'deferred', 'cancelled', 'superseded', 'done'] %}
+                <select name="status" id="ls-{{ item.id }}">
+                  {% if item.status not in statuses %}<option value="" selected disabled>unknown status</option>{% endif %}
+                  {% for st in statuses %}
+                  <option value="{{ st }}"{% if item.status == st %} selected{% endif %}>{{ st.replace('_', ' ').title() }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div>
+                <label for="ln-{{ item.id }}">Reason (required for Blocked or Rework)</label>
+                <input name="note" id="ln-{{ item.id }}" maxlength="500" value="" placeholder="Reason">
+              </div>
+              <div></div>
+              <div style="padding-bottom:1px;">
+                <button type="submit" class="edit-save">Save status</button>
+              </div>
+            </div>
+          </form>
+          <form method="POST" action="/guild/build/items/{{ item.id }}/comment" class="comment-row">
+            <input type="hidden" name="expect_item_digest" value="{{ queue_item_digest(item) }}">
+            <input type="hidden" name="csrf_token" value="{{ queue_csrf_token() }}">
+            <input type="hidden" name="idempotency_key" value="{{ queue_idempotency_key() }}">
+            <div class="edit-inner comment-inner">
+              <div>
+                <label for="lc-{{ item.id }}">Comment</label>
+                <input name="comment" id="lc-{{ item.id }}" maxlength="2000" required placeholder="Why, what next, or what was wrong">
+              </div>
+              <div style="padding-bottom:1px;">
+                <button type="submit" class="edit-save">Add comment</button>
+              </div>
+            </div>
+          </form>
           <form method="POST" action="/guild/build/items/{{ item.id }}/edit">
             <input type="hidden" name="expect_item_digest" value="{{ queue_item_digest(item) }}">
             <input type="hidden" name="csrf_token" value="{{ queue_csrf_token() }}">

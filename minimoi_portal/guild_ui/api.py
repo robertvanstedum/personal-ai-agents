@@ -15,7 +15,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from . import cfg, floor_state, owner_api
 from .adapters import ACTIVE, STATUSES, normalize
-from domains.guild.queue_store import CREATE_STATUSES, valid_rank, TITLE_MAX, TROUBLE
+from domains.guild.queue_store import COMMENT_MAX, CREATE_STATUSES, valid_rank, TITLE_MAX, TROUBLE
 from .adapters.contract import now_iso
 from .markdown_render import with_html
 from .mc.turn_capture import capturer
@@ -291,6 +291,28 @@ def save_status(item_id: int):
     if result.result == "busy":
         response.headers["Retry-After"] = "5"
     return response
+
+
+@owner_api
+def add_comment(item_id: int):
+    """The owner's comment on an item (#882): the same guards as every write (CSRF, record mode, an idempotency key),
+    behind the item's digest, through the queue store's verified write with a receipt. The status is left as it is."""
+    refusal, body = _write_body()
+    if refusal is not None:
+        return refusal
+    text, bad = _clean_text(body.get("comment"), COMMENT_MAX, "comment")
+    if bad is not None:
+        return bad
+    expect = body.get("expect_item_digest")
+    if not isinstance(expect, str) or not _HEX64.fullmatch(expect):
+        return json_error("invalid", "This page was out of date; reload and try again", 422, result="invalid")
+    result = cfg()["services"].store.add_comment(item_id, text, expect_item_digest=expect, principal=_principal(),
+                                                 via="guild-next", idempotency_key=body["_key"])
+    current = result.current_item
+    item_out = normalize(current) if isinstance(current, dict) and isinstance(current.get("id"), int) else None
+    message = (f"Comment added to #{item_id} · verified · receipt {result.receipt_id}" if result.ok
+               else save_message(result.result, item_id, result.receipt_id))
+    return _store_answer(result, message, item_id=item_id, item=item_out, item_digest=result.current_item_digest)
 
 
 def _platform_line(text: str, receipt_id: str | None, item_id: int) -> str:
@@ -3480,6 +3502,7 @@ RULES = [
     ("/queue/items/<int:item_id>", "api_item", item_view, ["GET"]),
     ("/queue/items/<int:item_id>/history", "api_history", history_view, ["GET"]),
     ("/queue/items/<int:item_id>/status", "api_save_status", save_status, ["POST"]),
+    ("/queue/items/<int:item_id>/comment", "api_add_comment", add_comment, ["POST"]),
     # Guild 1.1 slice 2 (spec §4.3-4.5): rank, the file journal, and a new item.
     ("/queue/items", "api_create_item", create_item, ["POST"]),
     ("/queue/items/<int:item_id>/rank", "api_set_rank", set_rank, ["POST"]),

@@ -73,6 +73,7 @@ EXPECTED = {
     "/guild-next/api/v1/queue/items/<int:item_id>",
     "/guild-next/api/v1/queue/items/<int:item_id>/history",
     "/guild-next/api/v1/queue/items/<int:item_id>/status",
+    "/guild-next/api/v1/queue/items/<int:item_id>/comment",       # #882: the owner's comment on an item
     # Guild 1.1 slice 2 (spec §4.3-4.5): a new item, the rank, the file journal.
     "/guild-next/api/v1/queue/items",
     "/guild-next/api/v1/queue/items/<int:item_id>/rank",
