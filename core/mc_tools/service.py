@@ -48,7 +48,7 @@ _SPACED = re.compile(r"(?<![A-Za-z])(?:[A-Za-z][\s.\-_'*]+){2,}[A-Za-z](?![A-Za-
 # §2, §5): on prod MC may only offer these as a standard change Robert pre-approved, each use logged on its ticket.
 PROD_CHANGE_KINDS = {"guest_reject": "production data change", "access_invite": "production access change"}
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # no 0/O or 1/I/L: Robert types it back
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
 ASK_FOLLOW_UP = ("Pickup and each report come back into this conversation on their own. minimoi_agent_status and minimoi_agent_watch "
                  "are for minimoi_agent_contact requests and refuse these ids; that says nothing about this request.")
 _NOT_TEXT = frozenset({"revision", "sha256", "note", "conversation", "via", "kind", "by", "at", "status"})
@@ -2086,7 +2086,7 @@ class ToolService:
         if kept_here:
             return kept_here
         who = AGENT_NAMES[args["agent"]]
-        limit = "time limit 30 minutes" if args["agent"] == "codex" else "cost cap 2 USD"
+        limit = "time limit 30 minutes" if args["agent"] in ("codex", "grok") else "cost cap 2 USD"   # plans: time only
         words = (f"Ask {who} to research your message (“{args['title']}”), read-only in a fresh copy of the "
                  f"repository, {limit}? Your own message is the brief.")
         with self._tx() as conn:

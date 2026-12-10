@@ -186,7 +186,7 @@ def build_footer(text: str):
     return [line.rstrip()[:400] for line in tail[1:]], "\n".join(lines[:-6]).rstrip()
 
 
-AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex"}
+AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
 
 
 def result_words(tests) -> str:

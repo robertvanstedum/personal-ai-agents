@@ -1097,7 +1097,7 @@ def test_the_host_runtime_installer_redeploys_nothing_and_no_service_runs_it():
         assert classify([path]) == ("full", ALL_SERVICES), path               # neighbours keep the full fallback
     root = Path(__file__).resolve().parent.parent
     markers = ("install_delegation_runner", "runtime_install", "minimoi-runtime.service", "minimoi-authority.service",
-               "install_builder_tests", "builder_runs_tests_runner")
+               "install_builder_tests", "builder_runs_tests_runner", "install_three_builders")
     production = [root / "docker-compose.prod.yml", root / "scripts/operations/deploy_scoped_release.sh"]
     production.extend(p for p in (root / "docker").rglob("*") if p.is_file())
     production.extend((root / ".github" / "workflows").glob("*.yml"))

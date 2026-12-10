@@ -76,17 +76,17 @@ def set_cap(path: str, route: str, amount: float) -> tuple[float | None, float]:
             != {k: v for k, v in routes.items() if k != route} or json.loads(new_text).keys() != json.loads(text).keys():
         raise SystemExit("the edit would change more than this route's per_item; nothing written")
     st = os.stat(path)
-    shutil.copy2(path, f"{path}.before-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
+    if (st.st_uid, st.st_gid) != (os.getuid(), os.getgid()) and os.geteuid() != 0:
+        raise SystemExit("cannot keep the file's owner: run as its owner or with sudo; nothing written")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    shutil.copy2(path, "%s.before-%s-%d" % (path, stamp, os.getpid()))
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".authority-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(new_text)
         os.chmod(tmp, st.st_mode & 0o7777)
-        try:
+        if (st.st_uid, st.st_gid) != (os.getuid(), os.getgid()):
             os.chown(tmp, st.st_uid, st.st_gid)
-        except PermissionError:
-            if (st.st_uid, st.st_gid) != (os.getuid(), os.getgid()):
-                raise SystemExit("cannot keep the file's owner: run as its owner or with sudo; nothing written")
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
