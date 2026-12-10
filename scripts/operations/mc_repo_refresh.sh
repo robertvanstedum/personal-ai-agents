@@ -40,6 +40,8 @@ NR == FNR { want[$0] = 1; q = $0; while (sub(/\/[^\/]*$/, "", q)) parent[q] = 1;
 { if ($0 in parent) { print; next }
   q = $0; while (sub(/\/[^\/]*$/, "", q)) if (q in want) { print; break } }
 EOF
+# A folder made read-only inside a .git must not leave it there for good.
+clear_old() { chmod -R u+rwx "$@" 2>/dev/null; rm -rf "$@"; }
 there() { while IFS= read -r p; do if [ -f "$R/$p" ] || [ -L "$R/$p" ]; then printf "%s\n" "$p"; fi; done; }
 
 # Is there work that only the old .git holds, and a fresh one would lose? Read as plain files, never by running git on it.
@@ -70,7 +72,7 @@ own_work() {
 
 apply() {
   git init -q --bare "$G" && git --git-dir="$G" config core.bare false || return 1
-  rm -rf "$R/.git.new" "$R/.git.old" || return 1                     # left by a run that was cut off
+  clear_old "$R/.git.new" "$R/.git.old" || return 1                  # left by a run that was cut off
   printf "%s\n" "$S/objects" > "$G/objects/info/alternates" || return 1
   if [ -f "$S/shallow" ]; then cp "$S/shallow" "$G/shallow" || return 1; fi
   # Compare bytes: a .gitattributes in the copy must not make an edit look like no change.
@@ -100,7 +102,7 @@ apply() {
   cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
     && cp -R "$S/objects/." "$R/.git.new/objects/" && printf "%s\n" "$WANT" > "$R/.git.new/HEAD" \
     && { [ ! -e "$R/.git" ] && [ ! -L "$R/.git" ] || mv "$R/.git" "$R/.git.old"; } \
-    && mv "$R/.git.new" "$R/.git" && rm -rf "$R/.git.old" || { REASON=git_folder; return 1; }
+    && mv "$R/.git.new" "$R/.git" && clear_old "$R/.git.old" || { REASON=git_folder; return 1; }
 }
 
 if [ "$HELD" = 1 ]; then

@@ -473,3 +473,16 @@ def test_what_a_cut_off_run_left_beside_the_git_folder_is_cleared(host):
     assert run(host).returncode == 0
     assert not (host.repo / ".git.new").exists() and not (host.repo / ".git.old").exists()
     assert status(host)["untracked"] == "0"
+
+
+@pytest.mark.parametrize("mode", [0o500, 0o000])
+def test_a_locked_folder_inside_the_git_folder_does_not_stick(host, mode):
+    locked = host.repo / ".git/locked"
+    locked.mkdir()
+    (locked / "x").write_text("x\n")
+    locked.chmod(mode)
+    for n in range(2):
+        commit(host.src, {"two.md": f"{n}\n"})
+        done = run(host)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert not (host.repo / ".git.old").exists() and not (host.repo / ".git/locked").exists()
