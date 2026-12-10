@@ -366,7 +366,8 @@ def build_log():
     ctx = _context("build_log", "Build Log", "Build Log", page_open=True)
     data = {"status": res.status, "items": res.data if res.ok else None, "error": res.error,
             "observed_at": res.observed_at, "rank_digest": getattr(res, "rank_digest", None) if res.ok else None,
-            "statuses": list(STATUSES), "trouble_statuses": list(TROUBLE), "create_statuses": ["idea", "design", "backlog"],
+            "statuses": list(STATUSES), "trouble_statuses": list(TROUBLE),
+            "conditions": list(TROUBLE), "create_statuses": ["idea", "design", "backlog"],
             "note": res.note}
     return render_template("guild_floor/build_log.html", res=res, log_data=data, checks=checks_res.data or [],
                            checks_res=checks_res, **ctx)

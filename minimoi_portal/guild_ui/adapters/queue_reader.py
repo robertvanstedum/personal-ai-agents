@@ -119,6 +119,14 @@ def normalize(item: dict) -> dict:
         label = raw.replace("_", " ")
     else:
         label = _status_label(raw)
+    # Condition (#177 item 4): blocked and rework are shown as a condition next to
+    # the stage rather than as a stage that replaces it. The underlying queue file
+    # still stores them as a status (with trouble_from holding the real stage);
+    # the reader exposes ``condition`` and ``condition_from`` for the UI.
+    is_trouble = known and raw in TROUBLE
+    condition = raw if is_trouble else ""
+    condition_from = _text(item.get("trouble_from")) if is_trouble else ""
+
     return {
         "id": item["id"],
         "status": raw if known else None,
@@ -138,11 +146,13 @@ def normalize(item: dict) -> dict:
         "owner_rank": item.get("owner_rank") if qs.valid_rank(item.get("owner_rank")) else None,
         "spec_author": spec_author(item.get("spec_file")),       # read time, never stored; blank when absent
         "spec_github": spec_github(item.get("spec_file")),       # read time, never stored; None when the spec is not in the repository
-        "trouble": known and raw in TROUBLE,
+        "trouble": is_trouble,
         "trouble_reason": _text(item.get("trouble_reason")) or (
-            _text(item.get("blocked_reason")) if known and raw == "blocked" else ""),
+            _text(item.get("blocked_reason")) if is_trouble and raw == "blocked" else ""),
         "trouble_from": _text(item.get("trouble_from")),
         "trouble_since": _text(item.get("trouble_since")),
+        "condition": condition,
+        "condition_from": condition_from,
         "comments": _comments(item.get("comments")),
         "item_digest": qs.item_digest(item),
     }
