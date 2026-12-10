@@ -118,7 +118,10 @@ def test_off_even_when_todays_send_fails_nothing_new_happens(portal, monkeypatch
 def test_log_guest_request_returns_the_row_only_when_one_came_back(portal):
     row = portal.app._log_guest_request("Ann", "ann@x.test", "r")
     assert row == {"id": 41, "requested_at": datetime(2026, 10, 29, 19, 2, tzinfo=timezone.utc)}
-    assert "RETURNING id, requested_at" in portal.calls["sql"][-1]
+    inserted = [i for i, q in enumerate(portal.calls["sql"]) if "RETURNING id, requested_at" in q]
+    assert inserted                                            # the write is confirmed by RETURNING
+    # A re-opened request starts with no snooze (#821): that clear runs after the confirmed write, never before it.
+    assert any("snoozed_until = NULL" in q for q in portal.calls["sql"][inserted[-1] + 1:])
     portal.rows["value"] = []                                 # the email's row is requested or granted already
     assert portal.app._log_guest_request("Ann", "ann@x.test", "r") is None
     portal.rows["value"] = RuntimeError("db down")
