@@ -1,6 +1,6 @@
 # A sandbox around the delegated builder's commands (INIT-0024, Mac runner), 9 Dec 2026
 
-Status: v0, design only. Not built, not reviewed. Follows `builder_runs_tests_2026-12-09.md`, whose section "What this
+Status: v0.1, design only. Not built, not reviewed. The owner agreed the sandbox on 9 Dec; the rules below are the first list. Follows `builder_runs_tests_2026-12-09.md`, whose section "What this
 does not stop" this closes.
 
 ## The gap
@@ -19,6 +19,27 @@ the job's checkout. Permission rules cannot stop that: they decide which command
 - `sandbox.filesystem.allowWrite` / `denyWrite` / `denyRead`, `network.allowLocalBinding`, `excludedCommands`.
 - Not found: a setting that fails a command when the sandbox cannot start. Whether it then refuses or runs unsandboxed
   is not known.
+
+## The rules (v0, the owner agreed the sandbox on 9 Dec; these are the first list)
+
+Every command the delegated builder starts runs inside the sandbox. For each command:
+
+1. **Writing:** only the job's own checkout and the job's own temporary folder. Everything else on the Mac is
+   read-only to it, the owner's repository and the shared venv included.
+2. **Reading:** everything it can read today, except places that hold secrets: `~/.ssh`, `~/.aws`, `~/.config/gh`,
+   `~/.netrc`, `~/.gnupg`, `~/.docker/config.json`, `~/minimoi-runtime/credentials` and any `.env` file outside the
+   checkout.
+3. **Network:** none. No address is allowed out. Whether tests may listen on `127.0.0.1` is decided by the proof
+   build: off unless a test needs it.
+4. **No way out:** a command cannot ask to run outside the sandbox, and being sandboxed never lets a command start that
+   the permission rules refuse.
+5. **No sandbox, no build:** if the sandbox cannot start, the build stops and says so. It never runs unsandboxed.
+6. **What may start is unchanged:** the checked test command (`builder_pytest.py`), `git add`, `node --check`, and
+   Claude Code's own read-only git commands. pip, uv, fetch, push and the web stay refused.
+7. **Outside it, for now:** the Claude Code program itself (it needs the network for the model), and the runner's own
+   steps after the build: its commit, its own test run and the draft pull request.
+8. **Changing a rule:** a reviewed change to `commands.py` and this note, installed with the committed script, as any
+   runner change. The rules are written in one place in the code and are in every build's command line.
 
 ## Proposal
 
