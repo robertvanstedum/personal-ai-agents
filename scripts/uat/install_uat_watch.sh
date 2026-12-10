@@ -25,11 +25,11 @@ LOG=/opt/minimoi-staging/uat/watch.log
 [ ! -e /opt/minimoi/.env ] || { echo "refusing: /opt/minimoi/.env exists, so this looks like production" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "refusing: run as root (systemd units)" >&2; exit 2; }
 
-fresh=0
 if [ ! -d "$DIR/.git" ]; then
-  git clone -q --no-checkout "$URL" "$DIR"; fresh=1
+  git clone -q --no-checkout "$URL" "$DIR"
 fi
-if [ "$fresh" = 0 ] && [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; then
+# a clone that never got checked out (no index) has nothing local to lose; anything else must be clean
+if [ -f "$DIR/.git/index" ] && [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; then
   echo "refusing: $DIR has local changes; the watcher's code comes from git only" >&2
   git -C "$DIR" status --short --untracked-files=no >&2
   exit 1
@@ -38,6 +38,9 @@ git -C "$DIR" fetch -q origin "refs/heads/$BRANCH"
 target="${WANT:-$(git -C "$DIR" rev-parse FETCH_HEAD)}"
 git -C "$DIR" cat-file -e "$target^{commit}" 2>/dev/null || git -C "$DIR" fetch -q origin "$target"
 before="$(git -C "$DIR" rev-parse --short=12 HEAD 2>/dev/null || echo none)"
+# under the UAT lock, so no watcher tick or run starts on a half-written tree (waits for a run in progress)
+exec 9>"${UAT_LOCK:-/opt/minimoi-staging/uat/.uat.lock}"
+flock -w 900 9 || { echo "a UAT run held the lock for 15 minutes: try again later" >&2; exit 1; }
 git -C "$DIR" checkout -q --detach "$target"
 echo "watcher checkout $DIR: $before → $(git -C "$DIR" rev-parse --short=12 HEAD)"
 for f in uat_watch.sh uat_cases.sh run_staging_uat.sh; do
@@ -68,5 +71,5 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 EOF
 [ "$changed" = 0 ] || systemctl daemon-reload
-systemctl enable --now minimoi-uat-watch.timer >/dev/null 2>&1
+systemctl enable --now minimoi-uat-watch.timer
 echo "timer: $(systemctl is-enabled minimoi-uat-watch.timer) / $(systemctl is-active minimoi-uat-watch.timer)"

@@ -51,15 +51,23 @@ fi
 since=$(read_state seen_since); since=${since:-$now}
 [ $((now - since)) -lt "$STABLE_S" ] && exit 0               # not stable for long enough yet
 
-# the cases of the release that runs (UAT_REPO_DIR set by hand wins)
+# the cases of the release that runs (UAT_REPO_DIR set by hand wins). uat_cases.sh: 0 the release's own, 3 a fallback
+# (run, but the deploy does not count as tested), anything else none.
+cases_rc=0
 if [ -n "${UAT_REPO_DIR:-}" ]; then
   cases_dir="$UAT_REPO_DIR"; cases_note="UAT_REPO_DIR as set"
-elif cases_line=$("$HERE/uat_cases.sh"); then
+else
+  cases_line=$("$HERE/uat_cases.sh") || cases_rc=$?
+  if [ "$cases_rc" != 0 ] && [ "$cases_rc" != 3 ]; then
+    echo "$(date -u +%FT%TZ) containers changed and settled ($cur), but no UAT cases could be had: trying again next tick"
+    exit 0
+  fi
   read -r cases_dir cases_commit cases_from <<<"$cases_line"
   cases_note="${cases_commit:0:12} from $cases_from"
-else
-  echo "$(date -u +%FT%TZ) containers changed and settled ($cur), but no UAT cases could be had: trying again next tick"
-  exit 0
+  [ "$cases_rc" = 0 ] || cases_note="$cases_note (FALLBACK: not the release's own cases)"
+  if [ "$cases_rc" = 3 ] && [ "$(read_state fallback_hash)" = "$cur" ]; then
+    exit 0                                                   # already ran once on fallback cases; wait for its own
+  fi
 fi
 
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -74,7 +82,11 @@ fi
 OUT="$UAT_ROOT/$RUN_ID"
 
 after=$(container_hash)
-if [ "$after" = "$cur" ]; then
+if [ "$cases_rc" = 3 ]; then
+  echo "run $RUN_ID used fallback cases: the deploy is not counted as tested; the next tick tries its own cases again"
+  echo "$cases_note" > "$OUT/CASES_FALLBACK" 2>/dev/null || true
+  write_state fallback_hash "$cur"                             # one fallback run per container set, not one per tick
+elif [ "$after" = "$cur" ]; then
   write_state tested_hash "$cur"
   echo "$cur" > "$OUT/containers_hash" 2>/dev/null || true
 else
@@ -91,7 +103,7 @@ ls -1d "$UAT_ROOT"/20[0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9
 # optional: the report as a comment on the open release PR
 # The repo is PUBLIC: never post agent replies or evidence. Only the pass/fail table (everything before the first
 # "## " section after the table) goes out, and only when UAT_POST_PR=1 is set explicitly.
-if [ "${UAT_POST_PR:-0}" = "1" ] && [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null 2>&1 && [ -s "$OUT/report.md" ] && [ ! -e "$OUT/STALE" ]; then
+if [ "${UAT_POST_PR:-0}" = "1" ] && [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null 2>&1 && [ -s "$OUT/report.md" ] && [ ! -e "$OUT/STALE" ] && [ ! -e "$OUT/CASES_FALLBACK" ]; then
   awk 'NR>1 && /^## /{exit} {print}' "$OUT/report.md" > "$OUT/summary_public.md"
   printf '\n_Automatic staging UAT. Evidence stays on the staging host: %s_\n' "$OUT" >> "$OUT/summary_public.md"
   pr=$(gh pr list --repo "$GH_REPO" --state open --json number,title \

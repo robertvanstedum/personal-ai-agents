@@ -10,8 +10,11 @@
 # * The files: only what the runner reads (tests/uat, docker/Dockerfile.uat), exported with git archive from this
 #   checkout's object store into $UAT_ROOT/cases/<commit>/. The checkout's working files never change, so the watcher's
 #   own code stays as installed (scripts/uat/install_uat_watch.sh), whatever an older release branch holds.
-# * A deployed commit that is not on GitHub: origin/main, and it says so. No network: the newest earlier export, and it
-#   says so. None at all: exit 1, so the watcher starts nothing and tries again next tick.
+# * Exit 0: the deployed release's own cases (or origin/main when there is no deploy record at all).
+# * Exit 3, a fallback, said on stderr and in the third field: the deployed commit could not be had (not on GitHub, no
+#   network, nothing to export at it), so origin/main, or else the newest earlier export (STALE). The watcher runs it
+#   but does not count the deploy as tested.
+# * Exit 1: nothing at all, so the watcher starts nothing and tries again next tick.
 # * Keeps the last $UAT_KEEP_CASES exports (5).
 set -euo pipefail
 
@@ -20,7 +23,7 @@ SELF_REPO="${UAT_SELF_REPO:-$(cd "$HERE/../.." && pwd)}"
 UAT_ROOT="${UAT_ROOT:-/opt/minimoi-staging/uat}"
 OPERATORS="${UAT_OPERATORS_DIR:-/opt/minimoi-staging/operators}"
 CASES="${UAT_CASES_ROOT:-$UAT_ROOT/cases}"
-KEEP="${UAT_KEEP_CASES:-5}"
+KEEP="${UAT_KEEP_CASES:-5}"; [ "$KEEP" -ge 1 ] 2>/dev/null || KEEP=1
 FILES=(tests/uat docker/Dockerfile.uat)
 
 note() { echo "uat_cases: $*" >&2; }
@@ -58,15 +61,20 @@ export_at() {                                # $CASES/<commit>/ with the runner'
   fi
   echo "$commit" > "$tmp/.uat-commit"
   chmod 755 "$tmp"
-  rm -rf "$dir"; mv "$tmp" "$dir"
+  if [ -f "$dir/.uat-commit" ]; then rm -rf "$tmp"; return 0; fi   # another run made it meanwhile: never replace a folder in use
+  rm -rf "$dir"
+  mv "$tmp" "$dir" 2>/dev/null || true
+  rm -rf "$tmp" "$dir/$(basename "$tmp")"                      # a folder that appeared meanwhile keeps its own copy
+  [ -f "$dir/.uat-commit" ]
 }
 
-prune() {
+prune() {                                    # the newest $KEEP, plus temp folders a killed run left an hour ago
   ls -1td "$CASES"/*/ 2>/dev/null | tail -n +"$((KEEP + 1))" | xargs -r rm -rf --
+  find "$CASES" -maxdepth 1 -name '.tmp.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || true
 }
 
 mkdir -p "$CASES"
-commit="" branch="" release="" record="" from=""
+commit="" branch="" release="" record="" from="" fallback=0
 IFS=$'\t' read -r commit branch release record < <(deployed) || true
 
 if [ -n "$commit" ]; then
@@ -75,30 +83,28 @@ if [ -n "$commit" ]; then
     [ "$branch" != "-" ] && fetch "refs/heads/$branch" || true
     have "$commit" || fetch "$commit" || true
   fi
-  if [ ! -f "$CASES/$commit/.uat-commit" ] && ! have "$commit"; then
-    note "the deployed commit ${commit:0:12} ($from) is not on origin: using origin/main"
-    commit=""
+  if export_at "$commit"; then
+    prune; echo "$CASES/$commit $commit $from"; exit 0
   fi
-fi
-if [ -z "$commit" ]; then
-  if fetch refs/heads/main; then
-    commit=$(git_ rev-parse FETCH_HEAD)
-    from="${from:+origin/main in place of $from}"; from="${from:-origin/main (no deploy record)}"
-  fi
+  note "could not get the cases at the deployed commit ${commit:0:12} ($from): not on origin, origin unreachable, or nothing to export there"
+  fallback=1
 fi
 
-if [ -n "$commit" ] && export_at "$commit"; then
+if fetch refs/heads/main && main=$(git_ rev-parse FETCH_HEAD) && export_at "$main"; then
   prune
-  echo "$CASES/$commit $commit $from"
-  exit 0
+  if [ "$fallback" = 1 ]; then
+    note "using origin/main ${main:0:12} in place of the deployed commit"
+    echo "$CASES/$main $main origin/main in place of ${commit:0:12}, $from"; exit 3
+  fi
+  echo "$CASES/$main $main origin/main (no deploy record)"; exit 0
 fi
 
 last=$(ls -1td "$CASES"/*/ 2>/dev/null | head -n 1 || true)
 if [ -n "$last" ] && [ -f "$last/.uat-commit" ]; then
   last=${last%/}
-  note "could not export the cases (no network?): using the newest earlier export"
+  note "could not reach origin: using the newest earlier export"
   echo "$last $(cat "$last/.uat-commit") an earlier export, STALE: wanted ${commit:-origin/main}"
-  exit 0
+  exit 3
 fi
 note "no UAT cases to run: no export could be made and none is left from before"
 exit 1

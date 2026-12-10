@@ -94,7 +94,7 @@ def test_a_commit_that_is_not_on_origin_falls_back_to_main_and_says_so(world):
     w = world
     record(w["ops"], "slice-dev-only", "f" * 40, "dev/never-pushed", 2_000)
     rc, out, err = cases(w)
-    assert rc == 0, err
+    assert rc == 3, err                                          # a fallback: the watcher must not count it as tested
     assert out.split(" ")[1] == w["main"]
     assert "not on origin" in err and "origin/main in place of" in out
 
@@ -119,7 +119,7 @@ def test_no_network_uses_the_newest_earlier_export_or_runs_nothing(world):
     git(w["self"], "remote", "set-url", "origin", str(w["tmp"] / "gone"))
     record(w["ops"], "slice-b", newer, "claude/chain-staging-7", 2_000)
     rc, out, err = cases(w)
-    assert rc == 0 and out.split(" ")[1] == w["main"] and "STALE" in out
+    assert rc == 3 and out.split(" ")[1] == w["main"] and "STALE" in out
 
 
 def test_an_export_is_reused_without_the_network_and_only_the_last_ones_are_kept(world):
@@ -141,9 +141,7 @@ def _stub(path, body):
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
-def test_the_watcher_runs_the_release_cases(world, tmp_path):
-    w = world
-    record(w["ops"], "slice-43cb6655-partners", w["release"], "claude/chain-staging-7", 2_000)
+def _watcher(w, tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     _stub(bin_ / "docker", 'case "$1" in ps) echo c1;; inspect) echo "/minimoi-portal sha256:abc";; esac\n')
@@ -161,7 +159,29 @@ def test_the_watcher_runs_the_release_cases(world, tmp_path):
                   'cat "$UAT_REPO_DIR/tests/uat/staging_uat.py"\n')
     env = {**w["env"], "PATH": f"{bin_}:{os.environ['PATH']}", "UAT_STABLE_SECONDS": "0"}
     watch = w["self"] / "scripts" / "uat" / "uat_watch.sh"
-    subprocess.run(["bash", str(watch)], env=env, check=True)        # first tick: the set is new, it waits
-    out = subprocess.run(["bash", str(watch)], env=env, check=True, capture_output=True, text=True).stdout
+    return lambda: subprocess.run(["bash", str(watch)], env=env, check=True, capture_output=True, text=True).stdout
+
+
+def test_the_watcher_runs_the_release_cases(world, tmp_path):
+    w = world
+    record(w["ops"], "slice-43cb6655-partners", w["release"], "claude/chain-staging-7", 2_000)
+    tick = _watcher(w, tmp_path)
+    tick()                                                       # first tick: the set is new, it waits
+    out = tick()
     assert f"with the cases at {w['release'][:12]} from release slice-43cb6655-partners" in out
     assert '@case("C1", "release C1")' in out
+    assert (w["tmp"] / "uatroot" / ".state" / "tested_hash").exists()
+    assert tick() == ""                                          # tested: nothing more until the next deploy
+
+
+def test_a_fallback_run_is_not_counted_as_tested_and_not_repeated(world, tmp_path):
+    w = world
+    record(w["ops"], "slice-dev-only", "f" * 40, "dev/never-pushed", 2_000)
+    tick = _watcher(w, tmp_path)
+    tick()
+    out = tick()
+    assert "FALLBACK" in out and '@case("C1", "main C1")' in out and "not counted as tested" in out
+    state = w["tmp"] / "uatroot" / ".state"
+    assert not (state / "tested_hash").exists()
+    assert list((w["tmp"] / "uatroot").glob("20*Z/CASES_FALLBACK"))
+    assert "starting UAT run" not in tick()                     # the same set: no second fallback run
