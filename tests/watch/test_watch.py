@@ -155,6 +155,57 @@ class Report(unittest.TestCase):
         self.assertEqual(got["failed"][0]["detail"], "no_network")
 
 
+class Disk(unittest.TestCase):
+    DISK = {"id": "mac-disk", "path": "/data", "fail_below_gb": 5, "recover_above_gb": 7}
+
+    def setUp(self):
+        self.state = Path(tempfile.mkdtemp()) / "state.json"
+        self.said = []
+
+    def usage(self, free_gb):
+        return lambda path: mock.Mock(free=round(free_gb * 1024 ** 3))
+
+    def run_once(self, free_gb, minutes=0):
+        def sender(text):
+            self.said.append(text)
+            return alert.SENT
+
+        return watch.run({"disks": [self.DISK]}, self.state, send=True, now=NOW + timedelta(minutes=minutes),
+                         usage=self.usage(free_gb), sender=sender, out=lambda _: None)["sent"]
+
+    def test_fails_below_five_and_recovers_only_above_seven_with_the_figure(self):
+        self.assertEqual(self.run_once(5.0), "not_needed")
+        self.assertEqual(self.run_once(2.77, 15), "sent")
+        self.assertIn("mac-disk: 2.7 GB free, below 5", self.said[-1])
+        self.assertEqual(self.run_once(6.5, 30), "not_needed")
+        self.assertEqual(self.run_once(7.0, 45), "not_needed")
+        self.assertEqual(self.run_once(8.4, 60), "sent")
+        self.assertIn("OK again: mac-disk (8.4 GB free)", self.said[-1])
+        self.assertEqual([alert.clean(text) for text in self.said], self.said)
+
+    def test_once_a_day_while_it_lasts_with_the_figure_of_the_day(self):
+        self.run_once(4.0)
+        self.assertEqual(self.run_once(3.0, 15), "not_needed")
+        self.assertEqual(self.run_once(6.2, 24 * 60), "sent")
+        self.assertIn("mac-disk: 6.2 GB free, needs over 7", self.said[-1])
+
+    def test_the_recovery_figure_survives_a_long_message(self):
+        previews = {f"preview-curator-reading-room-{n}": "still_served" for n in range(18)}
+        state, failing, _ = watch.plan({}, previews, NOW)
+        for recovered in (["mac-disk"], ["mac-disk"] + [f"preview-german-{n}" for n in range(18)]):
+            message = watch.words(state, failing, recovered, NOW, notes={"mac-disk": "8.4 GB free"})
+            self.assertIn("mac-disk (8.4 GB free)", message)
+            self.assertLessEqual(len(message), alert.MAX_CHARS)
+        message = watch.words({}, [], ["mac-disk"] + list(previews), NOW, notes={"mac-disk": "8.4 GB free"})
+        self.assertIn("OK again: mac-disk (8.4 GB free), 18 check(s)", message)
+
+    def test_a_volume_that_cannot_be_read_is_not_fine(self):
+        def gone(path):
+            raise OSError
+
+        self.assertEqual(watch.check_disk(self.DISK, failing=False, usage=gone), ("unreadable", ""))
+
+
 class Alerts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -221,7 +272,7 @@ class ShippedConfigAndInstall(unittest.TestCase):
     def test_ids_are_unique_and_safe_to_send(self):
         for name in ("watch.json", "watch_drill.json"):
             config = json.loads((REPO / "config" / name).read_text("utf-8"))
-            cases = config["site"]["cases"] + config["records"]
+            cases = config["site"]["cases"] + config["records"] + config.get("disks", [])
             ids = [case["id"] for case in cases]
             self.assertEqual(len(ids), len(set(ids)), name)
             for case_id in ids:
