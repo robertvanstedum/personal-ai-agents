@@ -8,7 +8,7 @@
 # Copies the runner's code from origin/main into ~/minimoi-runtime/runner-prod/bundle (outside any checkout, so a
 # branch switch never changes what runs), makes a bare mirror of the public repository, and loads the launchd job
 # ai.minimoi.delegation-runner.prod. Research (read-only checkouts; Claude Code 2 USD per job, Codex 30 minutes per
-# job) and builds (Claude Code only, 5 USD and 60 minutes per job; the caps are set per job by the relay, and
+# job) and builds (Claude Code only, 10 USD and 60 minutes per job; the caps are set per job by the relay, and
 # --max-cost-usd 5 is this runner's own ceiling). One job at a time. Prints ONLY the runner token's SHA-256, for
 # `deploy_mc_container_ec2.sh runner on <sha256>`.
 #

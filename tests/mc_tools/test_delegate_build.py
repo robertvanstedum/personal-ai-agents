@@ -259,7 +259,7 @@ def test_the_card_shows_the_design_and_asks_for_a_yes_that_names_the_code():
     assert hashlib.sha256(DESIGN.encode()).hexdigest()[:12] in card
     for claim in ("on its own branch mc/…", "The runner runs the tests itself",
                   "A DRAFT pull request is opened only if the runner is set up to publish",
-                  "Nothing is merged, released or deployed", "Cost cap 5 USD, time limit 60 minutes",
+                  "Nothing is merged, released or deployed", "Cost cap 10 USD, time limit 60 minutes",
                   "The branch and pull request are public.", f"Reply “yes {code}” to start it"):
         assert claim in card, claim
     assert "Reply “yes” as your next message" not in card and "no push" not in card
@@ -336,7 +336,7 @@ def test_a_plain_yes_does_not_start_a_build_and_a_yes_with_the_code_does():
     assert w.granted["req"].operation == "delegate.start_build" and w.granted["req"].arguments == p["payload"]
     assert w.granted["execution_deadline"] - w.now == timedelta(minutes=5)
     for claim in ("on its own branch mc/…", "draft pull request only if it is set up to publish",
-                  "Nothing is merged, released or deployed", "Cost cap 5 USD, time limit 60 minutes",
+                  "Nothing is merged, released or deployed", "Cost cap 10 USD, time limit 60 minutes",
                   "“Planning mirror dry run”, revision 3"):
         assert claim in said["reply"], claim
     assert "no push" not in said["reply"]
@@ -545,7 +545,7 @@ def test_every_claim_in_the_tool_text_matches_the_path():
     build, research = _tool("minimoi_delegate_build")["description"], _tool("minimoi_delegate_research")["description"]
     for claim in ("at that exact revision", "you pass no task text", "on its own branch mc/…", "the runner runs the tests itself",
                   "DRAFT pull request only if it is set up to publish", "Nothing is merged, released or deployed",
-                  "Cost cap 5 USD, time limit 60 minutes", "yes P-XXXX", "minimoi_delegate_result"):
+                  "Cost cap 10 USD, time limit 60 minutes", "yes P-XXXX", "minimoi_delegate_result"):
         assert claim in build, claim
     for gone in ("no push", "His own message is the brief", "a branch of its own"):
         assert gone not in build, gone
