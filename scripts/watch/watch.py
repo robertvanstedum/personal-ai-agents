@@ -13,7 +13,7 @@ mini-moi's pages as a signed-out visitor. Each site case is one of
     gone      404 or 410
 
 each record case is a dated JSON file (a local path, or ``s3://``) that must be there by its due time, each release
-case fails when a release run on a branch failed or was cancelled and nothing after it deployed, and each disk
+case fails when the latest release run on a branch failed and nothing newer has deployed, and each disk
 case is a volume of this machine that fails below ``fail_below_gb`` free and recovers only above ``recover_above_gb``.
 
 An alert carries case ids, fixed codes and free-space figures only: no address, no page text. One goes out when a case starts failing,
@@ -176,11 +176,13 @@ def check_record(record: dict, now: datetime, *, read=read_record) -> str:
 
 
 def check_release(release: dict, now: datetime, *, get=fetch) -> str:
-    """"ok", "not_due" (a newer run may still deploy it), "unreadable", or the run whose changes are not deployed.
+    """"ok", "not_due" (a run is unfinished), "unreadable", or the latest run, which failed to deploy.
 
     Read from GitHub without signing in. The release workflow compares each push with the last one that deployed, so a
-    later successful run carries the changes of every failed or cancelled run before it. A run that failed after its
-    deploy job succeeded (the notice, say) is deployed. A run still going after ``wait_minutes`` is not waited for.
+    later successful run carries the changes of every run before it, and a run cancelled because a newer one replaced
+    it is normal. A cancelled run with nothing newer was not replaced (a job over its time limit ends that way) and
+    counts as failed. A run that failed after its deploy job succeeded (the notice, say) is deployed. While a run is
+    unfinished nothing is called recovered; one younger than ``wait_minutes`` is also waited for before a failure.
     """
     api = f"https://api.github.com/repos/{release['repo']}/actions"
 
@@ -190,32 +192,27 @@ def check_release(release: dict, now: datetime, *, get=fetch) -> str:
             raise ValueError(code)
         return json.loads(body)
 
-    waiting, undeployed = False, []
+    unfinished = waiting = False
     try:
-        runs = read(f"{api}/workflows/{release['workflow']}/runs?branch={release['branch']}&per_page=20")
-        for item in runs["workflow_runs"]:                                          # newest first
-            if item["event"] not in ("push", "workflow_dispatch"):
-                continue
+        listed = read(f"{api}/workflows/{release['workflow']}/runs?branch={release['branch']}&per_page=20")
+        runs = [r for r in listed["workflow_runs"] if r["event"] in ("push", "workflow_dispatch")]   # newest first
+        for position, item in enumerate(runs):
             if item["status"] != "completed":
-                age = now - status.parse_time(item["created_at"])
-                waiting = waiting or age <= timedelta(minutes=release["wait_minutes"])
+                started = status.parse_time(item.get("run_started_at") or item["created_at"])   # a re-run starts anew
+                unfinished = True
+                waiting = waiting or now - started <= timedelta(minutes=release["wait_minutes"])
                 continue
-            if item["conclusion"] == "success":
-                break
-            if item["conclusion"] not in NOT_DEPLOYED:
-                continue
-            jobs = read(f"{api}/runs/{item['id']}/jobs?per_page=50")["jobs"]
-            if any(job["name"] in ("deploy", "deploy-docs") and job["conclusion"] == "success" for job in jobs):
-                break
-            undeployed.append(item)
-        if not undeployed:
-            return "ok"
-        if waiting:
-            return "not_due"
-        newest = f"{undeployed[0]['head_sha'][:8]} {undeployed[0]['conclusion']}"
+            result = item["conclusion"]
+            if result != "success":
+                if result not in NOT_DEPLOYED or (result == "cancelled" and position):
+                    continue
+                jobs = read(f"{api}/runs/{item['id']}/jobs?per_page=50")["jobs"]
+                if not any(j["name"] in ("deploy", "deploy-docs") and j["conclusion"] == "success" for j in jobs):
+                    return "not_due" if waiting else f"{item['head_sha'][:8]} {result}, not deployed"
+            break
     except (ValueError, KeyError, TypeError):
         return "unreadable"
-    return f"{newest}, not deployed" if len(undeployed) == 1 else f"{newest}, {len(undeployed)} runs not deployed"
+    return "not_due" if unfinished else "ok"
 
 
 def check_disk(disk: dict, *, failing: bool, usage=shutil.disk_usage) -> tuple[str, str]:
@@ -333,7 +330,10 @@ def forgive_short_blindness(config: dict, results: dict, state_path: Path, now: 
         seen = state_path.with_name(f"{state_path.stem}-{case}.seen")
         if results[case] != "unreadable":
             if keep:
-                save_state(seen, {"read_at": status.iso(now)})
+                try:
+                    save_state(seen, {"read_at": status.iso(now)})
+                except OSError:     # a full disk must not stop the message that says so
+                    pass
             continue
         last = status.parse_time(load_state(seen).get("read_at"))
         if last and now - last < timedelta(seconds=BLIND_S):

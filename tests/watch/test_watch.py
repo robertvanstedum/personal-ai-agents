@@ -1,6 +1,7 @@
 """The outside watcher (INIT-2026-0029 block 4). No network: fetch, clock and sender are passed in."""
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -234,16 +235,27 @@ class Releases(unittest.TestCase):
         self.assertEqual(self.check([(3, "success", 5), (2, "cancelled", 20), (1, "failure", 40)]), "ok")
         self.assertEqual(len(self.asked), 1)
 
-    def test_failed_or_cancelled_with_nothing_after(self):
-        self.assertEqual(self.check([(2, "cancelled", 20), (1, "success", 40)]), "00000002 cancelled, not deployed")
-        self.assertEqual(self.check([(3, "failure", 5), (2, "cancelled", 20), (1, "success", 40)]),
-                         "00000003 failure, 2 runs not deployed")
+    def test_a_superseded_run_never_alerts(self):
+        self.assertEqual(self.check([(3, None, 5), (2, "cancelled", 6), (1, "success", 40)]), "not_due")
+        self.assertEqual(self.check([(3, None, 200), (2, "cancelled", 201), (1, "success", 300)]), "not_due")
+
+    def test_the_latest_run_failed(self):
+        self.assertEqual(self.check([(2, "failure", 20), (1, "success", 40)]), "00000002 failure, not deployed")
+        self.assertEqual(self.check([(3, "cancelled", 5), (2, "failure", 20), (1, "success", 40)]),
+                         "00000003 cancelled, not deployed")      # nothing newer, so nothing superseded it
+        self.assertEqual(self.check([(3, "failure", 20), (2, "cancelled", 25), (1, "success", 40)]),
+                         "00000003 failure, not deployed")
 
     def test_a_newer_run_still_going_is_waited_for_but_not_for_ever(self):
-        self.assertEqual(self.check([(3, None, 10), (2, "cancelled", 20), (1, "success", 40)]), "not_due")
-        self.assertEqual(self.check([(3, None, 91), (2, "cancelled", 95), (1, "success", 200)]),
-                         "00000002 cancelled, not deployed")
-        self.assertEqual(self.check([(2, None, 10), (1, "success", 40)]), "ok")
+        self.assertEqual(self.check([(3, None, 10), (2, "failure", 20), (1, "success", 40)]), "not_due")
+        self.assertEqual(self.check([(3, None, 91), (2, "failure", 95), (1, "success", 200)]),
+                         "00000002 failure, not deployed")
+
+    def test_a_re_run_is_not_a_recovery(self):
+        self.assertEqual(self.check([(2, None, 500), (1, "success", 900)]), "not_due")
+        state, _, _ = watch.plan({}, {"main-release": "00000002 failure, not deployed"}, NOW)
+        _, failing, recovered = watch.plan(state, {"main-release": "not_due"}, NOW)
+        self.assertEqual((failing, recovered), ([], []))
 
     def test_deployed_even_though_the_run_failed_afterwards(self):
         self.assertEqual(self.check([(2, "failure", 5), (1, "success", 40)], jobs={2: {"deploy": "success"}}), "ok")
@@ -252,6 +264,21 @@ class Releases(unittest.TestCase):
 
     def test_github_refusing_is_not_fine(self):
         self.assertEqual(self.check([(1, "success", 5)], code=403), "unreadable")
+
+    def test_a_full_disk_does_not_stop_the_message(self):
+        said = []
+
+        def sender(text):
+            said.append(text)
+            return alert.SENT
+
+        def full(path, state):
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(watch, "save_state", full), contextlib.suppress(OSError):
+            watch.run({"releases": [self.RELEASE]}, Path(tempfile.mkdtemp()) / "state.json", send=True, now=NOW,
+                      get=self.get([(2, "failure", 5), (1, "success", 40)]), sender=sender, out=lambda _: None)
+        self.assertEqual(len(said), 1)
 
     def test_one_refusal_is_not_told_but_a_long_silence_is(self):
         state, said = Path(tempfile.mkdtemp()) / "state.json", []
@@ -272,9 +299,9 @@ class Releases(unittest.TestCase):
         self.assertIn("OK again: main-release", said[-1])
 
     def test_the_message_survives_the_sender(self):
-        state, failing, _ = watch.plan({}, {"main-release": "5443273a cancelled, 2 runs not deployed"}, NOW)
+        state, failing, _ = watch.plan({}, {"main-release": "5443273a cancelled, not deployed"}, NOW)
         message = watch.words(state, failing, [], NOW)
-        self.assertIn("main-release: 5443273a cancelled, 2 runs not deployed", message)
+        self.assertIn("main-release: 5443273a cancelled, not deployed", message)
         self.assertEqual(alert.clean(message), message)
 
 
