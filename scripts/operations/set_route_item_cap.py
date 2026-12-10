@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -29,6 +30,29 @@ import time
 _PER_ITEM = re.compile(r'("per_item"\s*:\s*)(-?[0-9]+(?:\.[0-9]+)?)')
 
 
+def _object_span(text: str, route: str):
+    """(start, end) of the route's own object in ``routes``, by bracket matching outside strings; None if not found."""
+    routes_at = text.find('"routes"')
+    key = text.find(json.dumps(route) + ":", routes_at if routes_at >= 0 else 0)
+    start = text.find("{", key) if key >= 0 else -1
+    if start < 0:
+        return None
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            esc, in_str = (False, in_str) if esc else (c == "\\", c != '"')
+        elif c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return start, i + 1
+    return None
+
+
 def set_cap(path: str, route: str, amount: float) -> tuple[float | None, float]:
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -36,12 +60,14 @@ def set_cap(path: str, route: str, amount: float) -> tuple[float | None, float]:
     if not isinstance(routes, dict) or not isinstance(routes.get(route), dict):
         raise SystemExit(f"route {route!r} is not in {path}")
     r = routes[route]
-    if not amount > 0:
-        raise SystemExit("the cap must be above zero")
+    if not (math.isfinite(amount) and 0 < amount <= 10 ** 6) or round(amount, 4) != amount:
+        raise SystemExit("the cap must be above zero, at most 1000000, with at most four decimals")
     if r.get("per_day") is not None and amount > r["per_day"]:
         raise SystemExit(f"{amount} is above the route's per_day {r['per_day']}: the authority would refuse it")
-    start = text.find(json.dumps(route) + ":")
-    m = _PER_ITEM.search(text, start) if start >= 0 else None
+    if not isinstance(r.get("per_item"), (int, float)) or isinstance(r.get("per_item"), bool):
+        raise SystemExit(f"route {route!r} has no numeric per_item to change")
+    span = _object_span(text, route)
+    m = _PER_ITEM.search(text, *span) if span else None
     if m is None:
         raise SystemExit(f"route {route!r} has no per_item to change")
     new_text = text[:m.start(2)] + repr(float(amount)) + text[m.end(2):]
@@ -59,7 +85,8 @@ def set_cap(path: str, route: str, amount: float) -> tuple[float | None, float]:
         try:
             os.chown(tmp, st.st_uid, st.st_gid)
         except PermissionError:
-            pass
+            if (st.st_uid, st.st_gid) != (os.getuid(), os.getgid()):
+                raise SystemExit("cannot keep the file's owner: run as its owner or with sudo; nothing written")
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
