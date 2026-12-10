@@ -13,7 +13,7 @@ trap 'rm -f "$script"' EXIT
   echo 'work="$(mktemp -d)"; trap '\''rm -rf "$work"'\'' EXIT'
   echo 'base64 -d <<'\''BUNDLE'\'' | tar -xzf - -C "$work"'
   git archive --format=tar HEAD core/__init__.py core/jobs/__init__.py core/jobs/alert.py core/jobs/status.py \
-    core/morning scripts/watch/watch.py config/watch.json scripts/morning | gzip -9 | base64
+    core/morning utils/__init__.py utils/credential_scrub.py scripts/watch/watch.py config/watch.json scripts/morning | gzip -9 | base64
   echo 'BUNDLE'
   echo 'sh "$work/scripts/morning/install_staging.sh" --from "$work"'
   echo "echo from $commit"

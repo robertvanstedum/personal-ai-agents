@@ -43,7 +43,8 @@ def block(principal, owner_text, *, environ, now=None) -> str:
         if not root:
             return ""
         from core.morning import record
-        return record.words(root, now=now)
+        from utils.payment_scrub import scrub
+        return scrub(record.words(root, now=now))
     except Exception:                                   # noqa: BLE001 - the turn goes on
         return "[MiniMoi morning record: it could not be read on this turn. Say so if asked how things are.]"
 
@@ -54,4 +55,5 @@ def voice_summary(principal, *, environ, now=None) -> str:
     if not root:
         return ""
     from core.morning import record
-    return record.short(root, now=now)
+    from utils.payment_scrub import scrub
+    return scrub(record.short(root, now=now))

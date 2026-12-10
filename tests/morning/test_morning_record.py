@@ -111,9 +111,9 @@ class Record(unittest.TestCase):
             self.assertIn(f"- {key} 0 ", text)
         self.assertIn("more lines in the record", text)
 
-    def test_the_file_is_readable_by_the_portal(self):
+    def test_the_record_is_closed_to_other_users(self):
         path = R.write(self.root, a_record())
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o644)
+        self.assertEqual((os.stat(self.root).st_mode & 0o777, os.stat(path).st_mode & 0o777), (0o700, 0o600))
 
 
 class Turn(unittest.TestCase):
@@ -144,6 +144,39 @@ class Turn(unittest.TestCase):
         text = morning_brief.voice_summary("owner", environ=self.env, now=NOW)
         self.assertLessEqual(len(text), 220)
         self.assertIn("Not fully read: status page.", text)
+
+    def test_secrets_and_card_numbers_never_reach_the_turn(self):
+        token, card = "ghp_" + "a1" * 12, "4111 1111 1111 1111"
+        R.write(self.dir.name, a_record(status_page=R.part("ok", "p", lines=[f"key {token}", f"card {card}"],
+                                                           needs_owner=[f"rotate {token}"])))
+        stored = (Path(self.dir.name) / f"{R.day(NOW)}.json").read_text()
+        text = morning_brief.block("owner", "how are things", environ=self.env, now=NOW)
+        for out in (stored, text, morning_brief.voice_summary("owner", environ=self.env, now=NOW)):
+            self.assertNotIn(token, out)
+        self.assertIn("[credential removed]", text)
+        self.assertNotIn(card, text)
+
+    def digest(self, jobs, deploys, waiting):
+        from minimoi_portal.guild_ui import action_waiting, jobs_health, mc_voice_direct, release_context
+        host = mock.Mock(owner=lambda: ("owner",))
+        with mock.patch.object(jobs_health, "voice_summary", lambda *a, **k: jobs), \
+                mock.patch.object(release_context, "summary", lambda: deploys), \
+                mock.patch.object(mc_voice_direct, "_owner_waiting_summary", lambda *a: waiting), \
+                mock.patch.object(action_waiting, "voice_summary", lambda *a: ""), \
+                mock.patch.object(morning_brief, "voice_summary", lambda *a, **k: "05:30. Nothing read needs him."):
+            return mc_voice_direct._MasterCraftsman._status(host)
+
+    def test_the_voice_digest_takes_the_record_whole_or_not_at_all(self):
+        short = self.digest("green", "abc", "nothing")
+        self.assertIn("Morning record: 05:30. Nothing read needs him.", short)
+        # Live parts that leave 20 characters: the record's line does not fit, so nothing of it is sent.
+        from core.realtime_voice import status_digest
+        head = len(status_digest.HEAD.format(when="2026-12-10 22:14 UTC"))
+        fixed = len("\nJobs: " + "\nDeploys: " + "\nWaiting on Robert: waiting")
+        full = self.digest("j" * 100, "d" * (780 - head - fixed - 100), "waiting")
+        self.assertTrue(full.endswith("Waiting on Robert: waiting"), full[-80:])
+        self.assertNotIn("Morning record", full)
+        self.assertLessEqual(len(full), 800)
 
     def test_mc_turn_attaches_it(self):
         source = (ROOT / "minimoi_portal" / "guild_ui" / "api.py").read_text()
@@ -266,6 +299,12 @@ class Readers(unittest.TestCase):
         self.assertFalse(got["complete"])
         self.assertIn("Waiting for the owner: not read", got["lines"])
 
+    def test_unreadable_delegated_jobs_make_it_partial(self):
+        got = in_flight.shape(*self.readings(could_not_see=["delegated jobs (no ledger)"], delegated_jobs=None,
+                                             waiting_for_owner=[]))
+        self.assertFalse(got["complete"])
+        self.assertIn("delegated jobs", got["why"])
+
     def test_a_failed_deploy_is_named_first_even_with_a_retry_running(self):
         got = in_flight.shape(*self.readings())
         self.assertIn("finished as failure at deploy", got["urgent"][0])
@@ -330,6 +369,10 @@ class Install(unittest.TestCase):
                            check=True, capture_output=True, cwd=tmp)
             done = subprocess.run([sys.executable, "-I", "-B", "-c",
                                    f"import sys; sys.path[:0]=['{tmp}/tools','{tmp}/tools/scripts/watch']; import watch"],
+                                  capture_output=True, cwd=tmp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            old = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable   # the host has 3.9
+            done = subprocess.run([old, "-I", "-B", f"{tmp}/tools/scripts/morning/gather.py", "--help"],
                                   capture_output=True, cwd=tmp)
             self.assertEqual(done.returncode, 0, done.stderr)
             timer = Path(f"{tmp}/etc/systemd/system/minimoi-morning-record.timer").read_text()

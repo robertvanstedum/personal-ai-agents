@@ -427,13 +427,19 @@ class _MasterCraftsman(DirectVoiceAdapter):
         from . import action_waiting, feature_environ, jobs_health, morning_brief, release_context
         who = (self.owner() or ("",))[0]
         env = feature_environ()
-        return status_digest.safe(lambda: status_digest.compose([
+        live = status_digest.safe(lambda: status_digest.compose([
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
             ("Deploys", release_context.summary),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
-            ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who)),
-            # Last, so it never pushes a live part out of the digest's few characters (INIT-2026-0029 block 7).
-            ("Morning record", lambda: morning_brief.voice_summary(who, environ=env))]))
+            ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who))]))
+        # The morning record (INIT-2026-0029 block 7) goes in whole or not at all: it never pushes a live part out of
+        # the digest's few characters, and a half line is worse than none.
+        only = status_digest.safe(lambda: status_digest.compose(
+            [("Morning record", lambda: morning_brief.voice_summary(who, environ=env))]))
+        if not live:
+            return only
+        line = only.partition("\n")[2]
+        return f"{live}\n{line}" if line and len(live) + len(line) < status_digest.MAX_CHARS else live
 
     def forget(self, sids):
         """Sessions that ended long ago (the core prunes them): their tags and first consult words go too."""
