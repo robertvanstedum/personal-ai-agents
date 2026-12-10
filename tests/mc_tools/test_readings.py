@@ -240,6 +240,31 @@ class MergeImpact(unittest.TestCase):
         _, out = self.read(GitHub(change=["docs/a.md"], classifier_sha="0" * 40))
         self.assertTrue(any("classify_release.py differs" in w for w in out["could_not_see"]))
 
+    def test_an_older_copy_of_the_rules_is_said_with_the_class_not_after_it(self):
+        message, out = self.read(GitHub(change=["domains/german/app.py"], classifier_sha="0" * 40))
+        self.assertEqual((out["release_rules"], out["release_class"]), ("differ_from_main", "domain"))
+        self.assertIn("By the release rules deployed here, which are not main's, a merge to main deploys production: "
+                      "release class domain", message)
+
+    def test_a_change_to_the_release_rules_gets_no_class_and_no_restart_list(self):
+        # 10 Dec: a pull request that moved its own files out of "full" was reported as a full release.
+        for rules_file in ("scripts/ci/classify_release.py", ".github/workflows/deploy.yml"):
+            message, out = self.read(GitHub(change=[rules_file, "config/new_thing.json"]))
+            self.assertEqual([out[k] for k in ("release_rules", "release_class", "restarts", "guildhall",
+                                               "recreated_where_switched_on", "full_because")],
+                             ["edited_by_this_change", None, None, None, None, []])
+            self.assertEqual(out["by_the_rules_deployed_here"]["release_class"], "full")
+            self.assertIn("What this merge restarts cannot be said from here", message)
+            self.assertNotIn("deploys production: release class", message)
+            self.assertNotIn("Restarts:", message)
+            self.assertNotIn("Full because of", message)
+            self.assertTrue(any("edits the release rules" in w for w in out["could_not_see"]))
+
+    def test_an_ordinary_change_is_still_said_plainly(self):
+        message, out = self.read(GitHub(change=["domains/german/app.py"]))
+        self.assertEqual((out["release_rules"], out["release_class"]), ("as_deployed_here", "domain"))
+        self.assertIn("A merge to main deploys production: release class domain", message)
+
     def test_no_argument_reads_what_main_has_not_deployed(self):
         _, out = readings(GitHub(pending=["minimoi_portal/app.py"])).change_impact()
         self.assertEqual((out["subject"], out["restarts"], out["files_in_change"]), ({"branch": "main"}, ["portal"], 0))

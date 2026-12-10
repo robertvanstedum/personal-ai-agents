@@ -352,7 +352,9 @@ class Readings:
             lines.append("What it would deploy is unknown: the release rules could not be applied here.")
             return r.done(lines, subject=subject, deploys_production=None, release_class=None, restarts=None)
         r.source(CLASSIFIER, "read")
-        self._classifier_matches(gh, r, main_sha, own["files"])
+        same_as_main = self._classifier_matches(gh, r, main_sha, own["files"])
+        # A change to the release rules is released by the changed rules, which are not run here.
+        edits_rules = bool(held["rule_files"])
 
         release_class, services = effect["release_class"], effect["services"]
         deploys = release_class != "documents"
@@ -375,29 +377,45 @@ class Readings:
                  "main": main_sha, "files_shown": paths[:FILES_SHOWN],
                  "mc_image_files": None if mc is None else mc[:FILES_SHOWN], "database_files": migrations[:FILES_SHOWN]}
 
+        facts["release_rules"] = ("edited_by_this_change" if edits_rules else
+                                  "as_deployed_here" if same_as_main else "differ_from_main")
+        if edits_rules:
+            facts["by_the_rules_deployed_here"] = {"release_class": facts["release_class"], "restarts": facts["restarts"]}
+            facts.update(release_class=None, restarts=None, restarts_among_files_seen=None,
+                         recreated_where_switched_on=None, guildhall=None, guildhall_reasons=[], full_because=[],
+                         deploys_production=True if deploys else None)
+            r.unseen("the release class and what restarts: this change edits the release rules, and only the rules "
+                     "deployed here were run")
+
         restarted = ", ".join(services) if services else "no main service"
-        if not deploys:
-            lines.append("Release class: documents. A merge to main would deploy nothing and restart nothing."
-                         if not incomplete else "The files seen would deploy nothing, but the reading is incomplete: "
+        by = "" if same_as_main else "By the release rules deployed here, which are not main's, "
+        merge = f"{by}a merge" if by else "A merge"
+        if edits_rules:
+            before = f"release class {release_class}" if known else "not even a class: the file list is incomplete"
+            lines.append("What this merge restarts cannot be said from here: it edits the release rules or pipeline "
+                         f"({_names(held['rule_files'])}), and it is released by the changed rules. Do not give a "
+                         "release class or a restart list as what will happen. By the rules before this change it "
+                         f"would be {before}; the changed rules may say less or more.")
+        elif not deploys:
+            lines.append(f"{by + 'r' if by else 'R'}elease class: documents. A merge to main would deploy nothing and "
+                         "restart nothing." if not incomplete else "The files seen would deploy nothing, but the reading is incomplete: "
                                                 "do not say it deploys nothing.")
         elif not known:
-            lines.append("A merge to main deploys production. The list of changed files is incomplete, so the release "
+            lines.append(f"{merge} to main deploys production. The list of changed files is incomplete, so the release "
                          f"class and what restarts cannot be said. Among the files seen, these restart: {restarted}.")
         elif release_class == "host":
-            lines.append("A merge to main deploys production: release class host. It installs host scripts and "
+            lines.append(f"{merge} to main deploys production: release class host. It installs host scripts and "
                          "restarts no service.")
         else:
-            lines.append(f"A merge to main deploys production: release class {release_class}. Restarts: {restarted}.")
-        if known and effect["companions"]:
+            lines.append(f"{merge} to main deploys production: release class {release_class}. Restarts: {restarted}.")
+        if known and not edits_rules and effect["companions"]:
             lines.append(f"Recreated with them where switched on: {', '.join(effect['companions'])}.")
-        if effect["full_because"]:
+        if effect["full_because"] and not edits_rules:
             lines.append(f"Full because of: {_names(effect['full_because'])}.")
-        if effect["guildhall"]:
+        if effect["guildhall"] and not edits_rules:
             lines.append("Guildhall is refreshed too (" + "; ".join(effect["guildhall_reasons"]) + ").")
         if head_sha != main_sha:
             lines.append(f"The change itself touches {len(own['files'])} files.")
-        if held["rule_files"]:
-            lines.append(f"It edits the release rules or pipeline: {_names(held['rule_files'])}.")
         if held_unknown:
             lines.append("What main already holds that is not deployed yet was not read: more may go out with this.")
         if pending["files"] and deployed:
@@ -413,15 +431,18 @@ class Readings:
         return r.done(lines, **facts)
 
     def _classifier_matches(self, gh, r, main_sha, own_files):
-        """The reading used this deployment's classifier; the pipeline uses the merged commit's. Say when they differ."""
+        """The reading used this deployment's classifier; the pipeline uses the merged commit's. Say when they differ:
+        False when they are known to."""
         if CLASSIFIER in own_files:
             r.unseen("what the change does to the classifier itself: it changes classify_release.py, and this reading "
                      "used the copy deployed here")
-            return
+            return False
         got = r.read("GitHub: classifier on main", lambda: gh.get(f"/contents/{CLASSIFIER}", {"ref": main_sha}),
                      miss="whether the classifier here is the pipeline's")
         if got and got.get("sha") != _blob_sha(self.root / CLASSIFIER):
             r.unseen("the pipeline's own classification: main's classify_release.py differs from the copy deployed here")
+            return False
+        return True
 
     # ── 2. what is live ──
     def live_status(self):
