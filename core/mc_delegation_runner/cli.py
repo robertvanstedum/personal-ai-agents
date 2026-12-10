@@ -159,7 +159,7 @@ def _run_v1(argv=None) -> int:
     p.add_argument("--workspace-root", required=True, type=Path)
     p.add_argument("--artifact-root", required=True, type=Path)
     p.add_argument("--runner-id", default="mac-runner-1")
-    p.add_argument("--max-cost-usd", type=float, default=5.0)
+    p.add_argument("--max-cost-usd", type=float, default=10.0)
     p.add_argument("--interval", type=float, default=20.0)
     p.add_argument("--once", action="store_true")
     # research (read-only) by default; build only when the operator enables it here AND Robert confirmed a build

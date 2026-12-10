@@ -661,7 +661,7 @@ def test_codex_and_research_ignore_the_test_interpreter(tmp_path):
         assert commands.argv(actor, scope, "x", tmp_path, test_python=py) == commands.argv(actor, scope, "x", tmp_path)
 
 
-def test_the_relay_caps_a_build_at_5_usd_and_research_at_2():
+def test_the_relay_caps_a_build_at_10_usd_and_research_at_2():
     from core.mc_delegation_dispatcher.relay import DelegationRelay
     seen = []
 
@@ -675,7 +675,7 @@ def test_the_relay_caps_a_build_at_5_usd_and_research_at_2():
     relay.start({"agent": "claude-code", "job_id": "j3", "task": "t"})
     relay.start({"agent": "codex", "job_id": "j4", "task": "t"})
     assert [(s["scope"], s["cost_cap_usd"], s["deadline_s"]) for s in seen] == [
-        ("build", 5.0, 3600), ("research", 2.0, 1800), ("research", 2.0, 1800), ("research", 2.0, 1800)]
+        ("build", 10.0, 3600), ("research", 2.0, 1800), ("research", 2.0, 1800), ("research", 2.0, 1800)]
     assert relay.start({"agent": "codex", "job_id": "j5", "task": "t", "scope": "build"})[0] == "refused"
 
 
@@ -728,7 +728,7 @@ def test_a_build_with_no_publish_credential_still_completes_and_says_so(tmp_path
 def test_the_installer_turns_builds_on_and_never_reads_a_publish_credential():
     text = (Path(__file__).resolve().parents[2] / "scripts" / "mc_host" / "install_delegation_runner.sh").read_text()
     assert "<string>--scopes</string><string>research,build</string>" in text
-    assert "<string>--max-cost-usd</string><string>5</string>" in text
+    assert "<string>--max-cost-usd</string><string>10</string>" in text
     assert "<string>--publish-repo</string><string>$PUBLISH_REPO</string>" in text
     assert "PUBLISH_REPO=robertvanstedum/personal-ai-agents" in text
     assert "<string>--publish-credential</string><string>$PUBLISH_CREDENTIAL</string>" in text

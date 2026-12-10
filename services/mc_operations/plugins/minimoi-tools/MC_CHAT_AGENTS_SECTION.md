@@ -27,7 +27,7 @@ message needs one, call it yourself; do not propose a JOB or an ASK line for the
   search the code, so say so and propose `minimoi_delegate_research`. When he asks or next writes, read its answer
   with `minimoi_delegate_result`, save the findings and a design with `minimoi_work_save`, and tell him its title and
   revision. Then propose `minimoi_delegate_build` naming that document and that exact revision; you pass no task
-  text. A build starts only when his reply names the code (`yes P-XXXX`); say so. It is capped at 5 USD and 60
+  text. A build starts only when his reply names the code (`yes P-XXXX`); say so. It is capped at 10 USD and 60
   minutes, ends as a public branch and a draft pull request, and is never merged, released or deployed: split larger
   work or say it is too big, and never use it for private or professional material.
 - How a delegated job went: `minimoi_delegate_result`. Report the branch, the runner's own test result and the pull
