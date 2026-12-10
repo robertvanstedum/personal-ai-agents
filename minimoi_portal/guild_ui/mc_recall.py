@@ -14,7 +14,7 @@ _log = logging.getLogger("mc_tools")
 # A conversation file keeps documents, turn files, attachments and route turns beside the six fields recall needs, so an
 # active chat grows past the 16 KB this read once allowed (#881, staging 9 Dec: one file aborted every recall).
 METADATA_MAX = 1024 * 1024
-FIELDS = ('id', 'principal', 'legacy', 'archived', 'notes_floor', 'scope')   # all recall reads or compares
+FIELDS = ('id', 'principal', 'legacy', 'archived', 'notes_floor', 'scope', 'created_at')   # all recall reads or compares; created_at never changes
 
 class Excluded(Exception):
     pass
@@ -139,13 +139,14 @@ class Source:
         def work(q):
             remaining=max(1,int((self.deadline-time.monotonic())*1000))
             q("SELECT set_config('statement_timeout',%s,false)",[str(remaining)])
-            # Bound current conversation by a fresh server-resolved kept owner request on every page.
+            # Bound current conversation by a fresh server-resolved kept owner request on every page; the request itself is
+            # not history, so it is left out (#881: a word match would otherwise return the question being asked).
             rows=q("""WITH cap AS (
                 SELECT CASE WHEN %s THEN (SELECT id FROM guild.floor_messages
                   WHERE floor=%s AND request_id=%s AND author=%s AND author_kind='owner'
                   AND record_mode='on_record') ELSE 9223372036854775807 END AS id), scoped AS (
                 SELECT guild.floor_messages.id,author,author_kind,text,created_at FROM guild.floor_messages,cap
-                WHERE floor=%s AND record_mode='on_record' AND guild.floor_messages.id<=cap.id
+                WHERE floor=%s AND record_mode='on_record' AND guild.floor_messages.id<cap.id
                   AND guild.floor_messages.id<=coalesce(%s,9223372036854775807)), bounds AS (
                 SELECT count(*) AS n,coalesce(sum(octet_length(text)),0) AS size,
                   coalesce(bool_or(author_kind='owner' AND author<>%s),false) AS foreign_owner,

@@ -58,6 +58,7 @@ class RecallTests(Base,unittest.TestCase):
         for forbidden in ('forbidden','private','CoS'):self.assertNotIn(forbidden,texts)
         out=self.invoke(dict(action='open',conversation_ref=C));self.assertEqual(out['status'],'done',out)
         self.assertNotIn('forbidden',json.dumps(out))
+        self.assertNotIn('current owner request',json.dumps(out))       # the question being asked is not history (#881)
         self.assertTrue(self.one('SELECT untrusted_read FROM guild.mc_tool_turns WHERE ledger_id=%s',(self.ledger_id,))[0])
         self.assertEqual(self.one('SELECT count(*) FROM guild.mc_tool_conversation_taint WHERE conversation_id=%s',(C,))[0],1)
     def test_foreign_contamination_fails_closed(self):
@@ -101,6 +102,11 @@ class RecallTests(Base,unittest.TestCase):
         out=self.invoke(dict(action='find',query='needle'));self.assertEqual(out['status'],'refused');self.assertNotIn('historical',json.dumps(out))
     def test_continuation_rechecks_current_cap_and_changed_snapshot(self):
         args=dict(action='open',conversation_ref=C,limit=1)
+        # Two notes before the current request (which recall leaves out since #881), so one page cannot hold them.
+        with self.connect() as conn,conn.cursor() as q:
+            q.execute("""INSERT INTO guild.floor_messages(id,floor,request_id,author,author_kind,author_label,text,record_mode,created_at)
+                SELECT min(id)-1,%s,'older',%s,'owner','Owner','older note','on_record',now() FROM guild.floor_messages WHERE floor=%s""",
+                ('guild/'+C,OWNER,'guild/'+C))
         out=self.invoke(args);self.assertEqual(out['status'],'done',out)
         cursor=out['data']['continuation'];self.assertTrue(cursor)
         _,value=recall.request({**args,'continuation':cursor});value['b']=999999
