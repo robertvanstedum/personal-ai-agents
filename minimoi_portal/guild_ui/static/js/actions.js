@@ -3,7 +3,7 @@
 import { apiPost, recordMode } from './api.js';
 
 const KIND = {
-  saved: 'ok', checked: 'ok',
+  saved: 'ok', checked: 'ok', unchanged: 'ok',
   conflict: 'warn', busy: 'warn', not_found: 'warn', invalid: 'warn', idempotency_mismatch: 'warn',
   not_listening: 'warn', csrf: 'warn', not_signed_in: 'warn', not_allowed: 'warn',
   uncertain: 'bad', unavailable: 'bad', refused: 'bad', failed: 'bad', network: 'bad', unreadable: 'bad',
@@ -19,10 +19,12 @@ export function newKey() {
   return `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export async function saveStatus(itemId, to, note, digest, key) {
-  const r = await apiPost(`/queue/items/${itemId}/status`, {
-    to, note: note || null, expect_item_digest: digest, idempotency_key: key, record_mode: recordMode(),
-  });
+// stage (Build Log item 177): with to = blocked or rework, the stage the item
+// is in under that condition; the server keeps it as trouble_from.
+export async function saveStatus(itemId, to, note, digest, key, stage = null) {
+  const payload = { to, note: note || null, expect_item_digest: digest, idempotency_key: key, record_mode: recordMode() };
+  if (stage) payload.stage = stage;
+  const r = await apiPost(`/queue/items/${itemId}/status`, payload);
   const body = r.body || {};
   const code = body.result || body.error || 'failed';
   return { ...body, code, kind: kindOf(code), httpStatus: r.status };

@@ -42,16 +42,28 @@ def make(state: str, reason: str, res: SourceResult | None, detail=None) -> dict
     }
 
 
+def condition_of(row: dict) -> str:
+    """The row's condition (blocked or rework, else ""): the reader's derived
+    ``condition``, or the stored status for a row built without it."""
+    if "condition" in row:
+        return row.get("condition") or ""
+    return row.get("status") if row.get("status") in ("blocked", "rework") else ""
+
+
 def queue_light(res: SourceResult) -> dict:
     """Read failed → unknown; any blocked → red; any rework or unknown-status
     rows → yellow (amber); else green (rework: Guild 1.1 slice 2, spec §4.2)."""
     if res.status != "ok":
         return make("unknown", "queue read failed", res, [f"treat as unknown — {res.error or 'read failed'}"])
     rows = res.data or []
-    blocked = sum(1 for i in rows if i.get("status_known") and i.get("status") == "blocked")
+    # Condition model (Build Log item 177): blocked and rework are counted by the
+    # row's condition, as the Build Log shows them ("in build · blocked"); an
+    # item under a condition is not counted as active, whatever its stage.
+    known = [i for i in rows if i.get("status_known")]
+    blocked = sum(1 for i in known if condition_of(i) == "blocked")
     odd = sum(1 for i in rows if not i.get("status_known"))
-    active = sum(1 for i in rows if i.get("status_known") and i.get("status") in ("spec_ready", "in_build"))
-    rework = sum(1 for i in rows if i.get("status_known") and i.get("status") == "rework")
+    active = sum(1 for i in known if not condition_of(i) and i.get("status") in ("spec_ready", "in_build"))
+    rework = sum(1 for i in known if condition_of(i) == "rework")
     detail = [f"{active} active (Spec Ready + In Build)", f"{blocked} blocked", f"{len(rows)} rows in the queue file"]
     if rework:
         detail.insert(2, f"{rework} in rework")

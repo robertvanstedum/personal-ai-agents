@@ -287,5 +287,6 @@ def test_the_item_journal_is_the_real_principal_and_receipt(queue):
     entry = s.item_journal(2)[-1]
     assert entry == {"from": "spec_ready", "to": "in_build", "op": "status", "principal": "robert", "via": "test",
                      "at": entry["at"], "receipt_id": done.receipt_id, "recovered": False,
-                     "reason_from": None, "reason_to": None, "reason_edit": False}
+                     "reason_from": None, "reason_to": None, "reason_edit": False,
+                     "trouble_from": None, "left_trouble_from": None, "stage_edit": False}
     assert s.item_journal(1) == []

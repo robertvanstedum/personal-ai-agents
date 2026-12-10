@@ -19,10 +19,10 @@
   <span class="bl-views" role="group" aria-label="Saved views" data-bl-views>
     {% for key, label, help in [
       ('next', 'Ranked', 'All ranked items, grouped by rank; ties are allowed'),
-      ('ready', 'Ready', 'Status spec ready'),
-      ('progress', 'In progress', 'Status design or in build'),
-      ('trouble', 'Trouble', 'Blocked or rework: stays here until saved out of trouble'),
-      ('roadmap', 'Roadmap', 'Idea, backlog or deferred (deferred is paused, never done)'),
+      ('ready', 'Ready', 'Stage spec ready, with or without a condition'),
+      ('progress', 'In progress', 'Stage design or in build, with or without a condition'),
+      ('trouble', 'Trouble', 'Condition blocked or rework: stays here until the condition is cleared'),
+      ('roadmap', 'Roadmap', 'Stage idea, backlog or deferred, with or without a condition (deferred is paused, never done)'),
       ('unassigned', 'Unassigned release', 'No explicit release recorded'),
       ('all', 'All', 'Every item, including done, cancelled and superseded')] %}
     <button type="button" class="bl-view" data-bl-view="{{ key }}" aria-pressed="{{ 'true' if key == 'next' else 'false' }}" title="{{ help }}">{{ label }} <span class="bl-view-n" data-bl-view-n></span></button>
@@ -74,7 +74,7 @@
 <div class="bl-layout" data-bl-layout>
   <div class="bl-wrap" data-bl-wrap tabindex="0" role="region" aria-label="Build Log table">
     <table class="bl-matrix compact" data-bl-matrix>
-      <caption class="visually-hidden">Build items: rank, title, status, priority, notes, spec author, updated</caption>
+      <caption class="visually-hidden">Build items: rank, title, stage, priority, notes, spec author, updated</caption>
       <thead data-bl-head></thead>
       <tbody data-bl-body></tbody>
     </table>
