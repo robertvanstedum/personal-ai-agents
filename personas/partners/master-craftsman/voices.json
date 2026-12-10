@@ -1,0 +1,6 @@
+{
+  "openai": "marin",
+  "xai": "leo",
+  "source": "services/mc_operations/personas/mc-chat/releases/0.1.36/voice.json (pinned)",
+  "note": "the owner may change voices with the persona review"
+}
