@@ -24,13 +24,13 @@ const VIEWS = {
 const COLS = [
   { k: 'rank', label: 'Rank', filter: 'select' },
   { k: 'title', label: 'ID / title', filter: 'text', locked: true },
-  { k: 'status', label: 'Status', filter: 'select' },
+  { k: 'status', label: 'Stage', filter: 'select' },
   { k: 'priority', label: 'Priority', filter: 'select' },
   { k: 'notes', label: 'Notes · next', filter: 'text' },
   { k: 'author', label: 'Spec author', filter: 'select' },
   { k: 'updated', label: 'Updated', filter: 'select' },
   { k: 'github', label: 'GitHub', filter: 'text' },
-  { k: 'age', label: 'Age', filter: 'text' },
+  { k: 'age', label: 'Updated', filter: 'text' },
   { k: 'release', label: 'Release', filter: 'text' },
 ];
 const PHONE_COLS = ['rank', 'title', 'status', 'notes'];
@@ -179,9 +179,13 @@ function statusCell(r) {
     td.append(el('span', { class: 'bl-st bl-st-unknown', title: 'This row could not be read; check the queue file' }, r.status_label));
     return td;
   }
-  td.append(el('span', { class: `bl-st bl-st-${r.status}` }, nice(r.status)));
+  const cond = r.condition || '';
+  const stage = cond && r.condition_from ? r.condition_from : r.status;
+  const label = cond ? `${nice(stage)} · ${cond}` : nice(r.status);
+  const cls = cond ? `bl-st bl-st-${stage} bl-st-cond-${cond}` : `bl-st bl-st-${r.status}`;
+  td.append(el('span', { class: cls }, label));
   if (r.trouble && r.trouble_reason) {
-    td.title = `${nice(r.status)}: ${r.trouble_reason}`;
+    td.title = `${nice(stage)}: ${r.trouble_reason}`;
   }
   return td;
 }
@@ -219,8 +223,9 @@ function cell(r, k) {
     case 'github': {
       const td = el('td', { 'data-col': 'github' });
       const raw = String(r.github_issue || '');
-      const href = /^#?\d+$/.test(raw) ? `https://github.com/robertvanstedum/personal-ai-agents/issues/${raw.replace('#', '')}` : /^https:\/\/github\.com\/robertvanstedum\/personal-ai-agents\/issues\/\d+$/.test(raw) ? raw : null;
-      td.append(href ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, raw) : el('span', {}, raw || 'None'));
+      const num = raw.replace(/^#/, '');
+      const href = /^\d+$/.test(num) ? `https://github.com/robertvanstedum/personal-ai-agents/issues/${num}` : /^https:\/\/github\.com\/robertvanstedum\/personal-ai-agents\/issues\/\d+$/.test(raw) ? raw : null;
+      td.append(href ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, `#${num}`) : el('span', {}, raw || '—'));
       return td;
     }
     default: return el('td');
@@ -324,22 +329,30 @@ function rankBlock(r) {
 
 function statusBlock(r) {
   const sec = el('section', { class: 'bl-dsec', 'aria-labelledby': 'bl-status-h' });
-  sec.append(el('h3', { id: 'bl-status-h' }, 'Status'));
+  sec.append(el('h3', { id: 'bl-status-h' }, 'Stage'));
   if (!r.status_known) {
     sec.append(el('p', { class: 'small' }, 'This row could not be read, so it cannot be saved here. Check the queue file.'));
     return sec;
   }
   const form = el('form', { class: 'bl-status', 'data-bl-status': r.id });
-  const sel = el('select', { id: 'bl-st-sel', 'data-bl-status-select': true, 'aria-label': `Status of #${r.id}` });
+  const sel = el('select', { id: 'bl-st-sel', 'data-bl-status-select': true, 'aria-label': `Stage of #${r.id}` });
   for (const s of data.statuses) {
+    if (TROUBLE.includes(s)) continue;
     const o = el('option', { value: s }, nice(s));
-    if (s === r.status) o.selected = true;
+    if (s === r.status || (r.condition && r.condition_from === s)) o.selected = true;
     sel.append(o);
+  }
+  const condSel = el('select', { 'data-bl-condition-select': true, 'aria-label': `Condition of #${r.id}` });
+  condSel.append(el('option', { value: '' }, 'No condition'));
+  for (const c of TROUBLE) {
+    const o = el('option', { value: c }, nice(c));
+    if (r.condition === c) o.selected = true;
+    condSel.append(o);
   }
   const reason = el('input', { 'data-bl-reason': true, maxlength: '500', placeholder: 'Reason (required for blocked or rework)',
     'aria-label': 'Reason', value: r.trouble ? r.trouble_reason : '' });
   const saveBtn = el('button', { type: 'submit', class: 'btn', 'data-bl-save': true }, 'Save');
-  form.append(sel, reason, saveBtn);
+  form.append(el('span', { class: 'small' }, 'Stage'), sel, el('span', { class: 'small' }, 'Condition'), condSel, reason, saveBtn);
   if (r.trouble && r.trouble_from) {
     const back = el('button', { type: 'button', class: 'btn-quiet', 'data-bl-back': r.trouble_from },
       `Suggest: back to ${nice(r.trouble_from)}`);
@@ -347,15 +360,19 @@ function statusBlock(r) {
   }
   form.append(el('p', { class: 'save-result', 'data-bl-status-result': true, role: 'status', hidden: true }));
   const sync = () => {
-    reason.hidden = !TROUBLE.includes(sel.value);
-    saveBtn.hidden = sel.value === r.status && !(TROUBLE.includes(sel.value) && reason.value.trim() !== (r.trouble_reason || ''));
+    reason.hidden = !condSel.value;
+    // Fix #888-5: disable the stage select while a condition is chosen, so the
+    // two are never silently combined into a single save that drops one.
+    sel.disabled = !!condSel.value;
+    saveBtn.hidden = false;
   };
   sel.addEventListener('change', sync);
+  condSel.addEventListener('change', sync);
   reason.addEventListener('input', sync);
   sync();
   sec.append(form, el('p', { class: 'small' },
     'Save writes the live queue: locked, checked against the version you see, read back, with a receipt. '
-    + 'Leaving blocked or rework is only ever an explicit Save.'));
+    + 'A condition (blocked, rework) is shown next to the stage.'));
   return sec;
 }
 
@@ -438,12 +455,22 @@ function renderDrawer() {
   if (r.owner_rank) top.append(el('span', { class: 'bl-rank' }, String(r.owner_rank)));
   top.append(el('span', { class: 'bl-sp' }), el('button', { type: 'button', class: 'btn-quiet', 'data-bl-close': true }, 'Close ✕'));
   const dl = el('dl', { class: 'bl-facts' });
-  fact(dl, 'Status', r.status_known ? nice(r.status) : r.status_label);
+  const drawerCond = r.condition || '';
+  const drawerStage = drawerCond && r.condition_from ? nice(r.condition_from) : (r.status_known ? nice(r.status) : r.status_label);
+  fact(dl, 'Stage', drawerCond ? `${drawerStage} · ${drawerCond}` : drawerStage);
   fact(dl, 'Rank', r.owner_rank ? String(r.owner_rank) : 'none');
   fact(dl, 'Priority', r.priority || '—');
   fact(dl, 'Spec author', r.spec_author || 'blank: no author line in the spec', { class: r.spec_author ? '' : 'bl-blank-dd', 'data-bl-author': true });
   fact(dl, 'Updated', r.last_transition_at ? when(r.last_transition_at) : '—');
-  if (r.github_issue) fact(dl, 'GitHub', r.github_issue);
+  {
+    const ghRaw = String(r.github_issue || '');
+    const ghNum = ghRaw.replace(/^#/, '');
+    if (/^\d+$/.test(ghNum)) {
+      fact(dl, 'GitHub', el('a', { href: `https://github.com/robertvanstedum/personal-ai-agents/issues/${ghNum}`, target: '_blank', rel: 'noopener noreferrer' }, `#${ghNum}`));
+    } else {
+      fact(dl, 'GitHub', ghRaw || '—');
+    }
+  }
   const parts = [top, el('h2', { class: 'bl-d-title' }, r.title), dl];
   if (r.trouble) {
     const t = el('section', { class: 'bl-dsec bl-trouble-box', 'data-bl-trouble': true });
@@ -499,13 +526,18 @@ async function onSaveStatus(form) {
   const r = rows().find((x) => x.id === Number(form.dataset.blStatus));
   if (!r) return;
   const to = $('[data-bl-status-select]', form).value;
+  const condition = ($('[data-bl-condition-select]', form) || {}).value || '';
   const reason = $('[data-bl-reason]', form).value.trim();
   const out = $('[data-bl-status-result]', form);
-  if (TROUBLE.includes(to) && !reason) { result(out, 'warn', 'Blocked and Rework need a reason. Nothing was saved.'); return; }
-  const name = `status:${r.id}:${r.item_digest}:${to}:${reason}`;
+  if (condition && !reason) { result(out, 'warn', 'Blocked and Rework need a reason. Nothing was saved.'); return; }
+  // For backward compatibility with the existing API: if a condition is set,
+  // send the condition as the target status (the API still treats blocked/rework
+  // as statuses in the queue store). The stage is preserved via trouble_from.
+  const effectiveTo = condition || to;
+  const name = `status:${r.id}:${r.item_digest}:${effectiveTo}:${reason}`;
   const btn = $('[data-bl-save]', form);
   btn.disabled = true;
-  const res = await saveStatus(r.id, to, TROUBLE.includes(to) ? reason : null, r.item_digest, keyFor(name));
+  const res = await saveStatus(r.id, effectiveTo, condition ? reason : null, r.item_digest, keyFor(name));
   btn.disabled = false;
   if (SETTLED.includes(res.code)) keys.delete(name);
   await reload();

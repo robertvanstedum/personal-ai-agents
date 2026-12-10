@@ -2532,8 +2532,31 @@ def guild_build():
         items = [i for i in items if i.get('status') == status_filter]
     # Sort: most recently transitioned first (items without timestamp go last)
     items.sort(key=lambda i: i.get('last_transition_at') or '', reverse=True)
+    # Spec GitHub URLs: resolve each spec_file to its GitHub address (read time, no network).
+    from minimoi_portal.guild_ui.adapters.queue_reader import spec_github as _spec_github
+    spec_github_urls = {}
+    for item in items:
+        sf = item.get("spec_file")
+        if sf and isinstance(sf, str):
+            url = _spec_github(sf)
+            if url:
+                spec_github_urls[sf] = url
+    # Derive condition / condition_from for raw queue items (fix #888-2):
+    # the legacy page reads items via _read_build_queue which returns raw dicts,
+    # not through queue_reader.normalize. Derive the same fields here so the
+    # template can display condition badges and avoid selecting a disabled option.
+    from minimoi_portal.guild_ui.adapters.queue_reader import TROUBLE as _TROUBLE
+    for item in items:
+        raw_st = item.get("status")
+        if raw_st in _TROUBLE:
+            item.setdefault("condition", raw_st)
+            item.setdefault("condition_from", item.get("trouble_from", ""))
+        else:
+            item.setdefault("condition", "")
+            item.setdefault("condition_from", "")
     return render_template("guild/build_log.html", items=items,
                            status_filter=status_filter, user=_current_user(),
+                           spec_github_urls=spec_github_urls,
                            queue_state=_queue_state(unreadable), save_banner=_queue_banner())
 
 
@@ -2743,7 +2766,8 @@ def update_build_status(item_id):
     """Owner status Save through the queue store: verified, with a receipt."""
     if not _queue_csrf_ok():
         return _queue_redirect("csrf", item_id)
-    new_status = request.form.get('status')
+    condition = (request.form.get('condition') or '').strip()
+    new_status = condition if condition and condition in _BUILD_QUEUE_STATUSES else request.form.get('status')
     note = request.form.get('note') or None
     if new_status not in _BUILD_QUEUE_STATUSES:
         return _queue_redirect("invalid", item_id)
@@ -2848,25 +2872,42 @@ def mark_build_queue_check(op_id):
 @app.route("/guild/build/items/<int:item_id>/history")
 @_require_owner
 def build_item_history(item_id):
-    """Return transition history for a design_log item as JSON."""
+    """Return transition history for a design_log item as JSON.
+
+    Uses the queue store's file journal (the same source the Shop floor Build
+    Log uses) so an item created by queue_store.create_item() shows only its
+    own history, not transitions from an older database row that happened to
+    share the same numeric id (#177 item 6).
+    """
     try:
-        rows = _guild_db_query(
-            "SELECT from_status, to_status, triggered_by, reason, created_at "
-            "FROM guild.design_log_transitions "
-            "WHERE design_log_id = %s ORDER BY created_at ASC",
-            (item_id,)
-        )
+        entries = _queue_store().item_journal(item_id)
         history = []
-        for r in rows:
+        trouble_statuses = set(_qstore.TROUBLE)
+        for e in entries:
+            at_raw = e.get("at") or ""
+            try:
+                from datetime import datetime
+                at_text = datetime.fromisoformat(at_raw.replace("Z", "+00:00")).strftime("%b %d %H:%M") if at_raw else "—"
+            except (ValueError, AttributeError):
+                at_text = at_raw or "—"
+            from_st = e.get("from") or "—"
+            to_st = e.get("to") or "—"
+            # Fix #888-6: show 'set condition' and 'cleared condition' labels
+            if isinstance(to_st, str) and to_st in trouble_statuses:
+                to_label = f"set condition {to_st}"
+            elif isinstance(from_st, str) and from_st in trouble_statuses and to_st not in trouble_statuses:
+                to_label = f"cleared condition · {to_st}"
+            else:
+                to_label = to_st
             history.append({
-                "from":    r['from_status'] or '—',
-                "to":      r['to_status'],
-                "by":      r['triggered_by'] or '—',
-                "reason":  r['reason'] or '',
-                "at":      r['created_at'].strftime('%b %d %H:%M') if r['created_at'] else '—',
+                "from": from_st,
+                "to":   to_label,
+                "by":   e.get("principal") or "—",
+                "reason": e.get("reason_to") or "",
+                "at":   at_text,
             })
         return jsonify(history)
-    except Exception as e:
+    except Exception:
         return jsonify([])
 
 

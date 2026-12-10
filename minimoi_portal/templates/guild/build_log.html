@@ -281,16 +281,10 @@
         <input name="github_issue" placeholder="#41">
       </div>
       <div>
-        <label>Status</label>
+        <label>Stage</label>
         <select name="status">
           <option value="idea">Idea</option>
           <option value="design">Design</option>
-          <option value="backlog">Backlog</option>
-          <option value="spec_ready">Spec Ready</option>
-          <option value="in_build">In Build</option>
-          <option value="blocked">Blocked</option>
-          <option value="deferred">Deferred</option>
-          <option value="cancelled">Cancelled</option>
         </select>
       </div>
       <div style="padding-bottom:1px;">
@@ -305,20 +299,20 @@
 </div>
 
 <form class="filters" method="GET" action="/guild/build">
-  <span class="filter-label">Status:</span>
+  <span class="filter-label">Stage:</span>
   <a href="/guild/build" class="filter-btn {% if status_filter == 'active' %}active{% endif %}">Active</a>
   <a href="/guild/build?status=all" class="filter-btn {% if status_filter == 'all' %}active{% endif %}">All</a>
   <a href="/guild/build?status=idea"       class="filter-btn {% if status_filter == 'idea' %}active{% endif %}">Idea</a>
   <a href="/guild/build?status=design"     class="filter-btn {% if status_filter == 'design' %}active{% endif %}">Design</a>
   <a href="/guild/build?status=backlog"    class="filter-btn {% if status_filter == 'backlog' %}active{% endif %}">Backlog</a>
-  <a href="/guild/build?status=in_build"   class="filter-btn {% if status_filter == 'in_build' %}active{% endif %}">In Build</a>
   <a href="/guild/build?status=spec_ready" class="filter-btn {% if status_filter == 'spec_ready' %}active{% endif %}">Spec Ready</a>
+  <a href="/guild/build?status=in_build"   class="filter-btn {% if status_filter == 'in_build' %}active{% endif %}">In Build</a>
+  <a href="/guild/build?status=done"       class="filter-btn {% if status_filter == 'done' %}active{% endif %}">Done</a>
   <a href="/guild/build?status=blocked"    class="filter-btn {% if status_filter == 'blocked' %}active{% endif %}">Blocked</a>
   <a href="/guild/build?status=rework"     class="filter-btn {% if status_filter == 'rework' %}active{% endif %}">Rework</a>
   <a href="/guild/build?status=deferred"   class="filter-btn {% if status_filter == 'deferred' %}active{% endif %}">Deferred</a>
   <a href="/guild/build?status=cancelled"  class="filter-btn {% if status_filter == 'cancelled' %}active{% endif %}">Cancelled</a>
   <a href="/guild/build?status=superseded" class="filter-btn {% if status_filter == 'superseded' %}active{% endif %}">Superseded</a>
-  <a href="/guild/build?status=done"       class="filter-btn {% if status_filter == 'done' %}active{% endif %}">Done</a>
 </form>
 
 <div class="table-wrap">
@@ -327,9 +321,10 @@
     <thead>
       <tr>
         <th>Spec</th>
-        <th>Status</th>
-        <th>Age</th>
+        <th>Stage</th>
+        <th>Updated</th>
         <th>Issue</th>
+        <th></th>
       </tr>
     </thead>
     <tbody>
@@ -351,7 +346,9 @@
           {% endif %}
           {% set display_file = item.spec_file or (item.file_path or '' | replace('/Users/vanstedum/Projects/personal-ai-agents/', '')) %}
           {% if display_file %}
-            {% if item.spec_file %}
+            {% if item.spec_file and spec_github_urls is defined and item.spec_file in spec_github_urls %}
+          <div class="title-file"><a href="{{ spec_github_urls[item.spec_file] }}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'" title="Opens on GitHub (planning specs are in a private repository)">{{ item.spec_file }} ↗ GitHub</a></div>
+            {% elif item.spec_file %}
           <div class="title-file"><a href="/guild/build/spec/{{ item.spec_file }}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">{{ item.spec_file }} ↗</a></div>
             {% else %}
           <div class="title-file">{{ display_file }}</div>
@@ -367,8 +364,10 @@
           {% endif %}
         </td>
         <td>
-          <span class="status-badge s-{{ item.status or 'unknown' }}">
-            {{ (item.status or '—').replace('_', ' ') }}
+          {% set cond = item.get('condition', '') if item is mapping else '' %}
+          {% set display_status = item.status or 'unknown' %}
+          <span class="status-badge s-{{ display_status }}{% if cond %} s-condition-{{ cond }}{% endif %}">
+            {{ display_status.replace('_', ' ') }}{% if cond %} · {{ cond }}{% endif %}
           </span>
         </td>
         <td class="age-cell">
@@ -379,41 +378,51 @@
           {% else %}—{% endif %}
         </td>
         <td>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            {% if item.github_issue %}
-            <a href="https://github.com/robertvanstedum/personal-ai-agents/issues/{{ item.github_issue | replace('#','') }}"
-               target="_blank" rel="noopener noreferrer" class="gh-badge">#{{ item.github_issue | replace('#','') }}</a>
-            {% else %}<span style="color:var(--text-dim)">—</span>{% endif %}
-            <a class="edit-link" onclick="toggleEditRow({{ item.id }})">status · comment · edit</a>
-            <a class="edit-link" onclick="toggleHistRow({{ item.id }})">hist</a>
-          </div>
+          {% set gh = (item.github_issue if item.github_issue is not none and item.github_issue != '') %}
+          {% if gh %}
+          <a href="https://github.com/robertvanstedum/personal-ai-agents/issues/{{ gh | string | replace('#','') }}"
+             target="_blank" rel="noopener noreferrer" class="gh-badge">#{{ gh | string | replace('#','') }}</a>
+          {% else %}<span style="color:var(--text-dim)">—</span>{% endif %}
+        </td>
+        <td>
+          <a class="edit-link" onclick="toggleEditRow({{ item.id }})">status · comment · edit</a>
+          <a class="edit-link" onclick="toggleHistRow({{ item.id }})">hist</a>
         </td>
       </tr>
       {# ── Inline edit row: status Save, comment, metadata edit (#882) ── #}
       <tr class="edit-row" id="edit-row-{{ item.id }}">
-        <td colspan="4">
+        <td colspan="5">
           <form method="POST" action="/guild/build/items/{{ item.id }}/status" class="status-row">
             <input type="hidden" name="expect_item_digest" value="{{ queue_item_digest(item) }}">
             <input type="hidden" name="csrf_token" value="{{ queue_csrf_token() }}">
             <input type="hidden" name="idempotency_key" value="{{ queue_idempotency_key() }}">
             <div class="edit-inner">
               <div>
-                <label for="ls-{{ item.id }}">Status</label>
-                {% set statuses = ['idea', 'design', 'backlog', 'spec_ready', 'in_build', 'blocked', 'rework', 'deferred', 'cancelled', 'superseded', 'done'] %}
+                <label for="ls-{{ item.id }}">Stage</label>
+                {% set stages = ['idea', 'design', 'backlog', 'spec_ready', 'in_build', 'done', 'deferred', 'cancelled', 'superseded'] %}
                 <select name="status" id="ls-{{ item.id }}">
-                  {% if item.status not in statuses %}<option value="" selected disabled>unknown status</option>{% endif %}
-                  {% for st in statuses %}
-                  <option value="{{ st }}"{% if item.status == st %} selected{% endif %}>{{ st.replace('_', ' ').title() }}</option>
+                  {% set current_stage = item.get('condition_from', item.status) if item is mapping and item.get('condition') else item.status %}
+                  {% if current_stage not in stages %}<option value="{{ current_stage }}" selected disabled>{{ (current_stage or '?').replace('_', ' ').title() }}</option>{% endif %}
+                  {% for st in stages %}
+                  <option value="{{ st }}"{% if current_stage == st %} selected{% endif %}>{{ st.replace('_', ' ').title() }}</option>
                   {% endfor %}
+                </select>
+              </div>
+              <div>
+                <label for="lc-cond-{{ item.id }}">Condition</label>
+                <select name="condition" id="lc-cond-{{ item.id }}">
+                  {% set cond = item.get('condition', '') if item is mapping else '' %}
+                  <option value=""{% if not cond %} selected{% endif %}>None</option>
+                  <option value="blocked"{% if cond == 'blocked' %} selected{% endif %}>Blocked</option>
+                  <option value="rework"{% if cond == 'rework' %} selected{% endif %}>Rework</option>
                 </select>
               </div>
               <div>
                 <label for="ln-{{ item.id }}">Reason (required for Blocked or Rework)</label>
                 <input name="note" id="ln-{{ item.id }}" maxlength="500" value="" placeholder="Reason">
               </div>
-              <div></div>
               <div style="padding-bottom:1px;">
-                <button type="submit" class="edit-save">Save status</button>
+                <button type="submit" class="edit-save">Save</button>
               </div>
             </div>
           </form>
@@ -457,7 +466,7 @@
       </tr>
       {# ── History row ── #}
       <tr class="edit-row" id="hist-row-{{ item.id }}">
-        <td colspan="4">
+        <td colspan="5">
           <div class="hist-section">
             <div id="lhist-{{ item.id }}" style="font-family:'DM Mono',monospace;font-size:10px;color:var(--text-dim);">loading…</div>
           </div>
