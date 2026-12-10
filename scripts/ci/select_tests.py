@@ -51,6 +51,8 @@ CORE_TESTS = (
     "tests/test_release_classifier.py",
     "tests/test_select_tests.py",
     "tests/test_release_base.py",
+    # What the pull request's note says a merge deploys, and that it agrees with the release itself.
+    "tests/test_merge_effect.py",
     "tests/test_document_release_pipeline.py",
     "tests/test_immutable_production_deploy.py",
     "tests/test_deploy_keeps_live_queue.py",
