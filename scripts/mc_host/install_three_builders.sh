@@ -5,7 +5,7 @@
 # delegation runners (docs/specs/three_builders_2026-12-09.md). It goes on top of the builder sandbox
 # (install_builder_tests.sh, PR 878), which must be installed first. It changes six files in the installed bundle and
 # nothing else (runner.py stays as it is):
-#   commands.py, builder_pytest.py, cost.py, envelope.py, dispatcher_adapter.py   replaced by this checkout's files
+#   commands.py, builder_pytest.py, cost.py, envelope.py, dispatcher_adapter.py   replaced by SOURCE's files
 #   grok_fence.py                                                                new: the fence around a Grok build
 # Every installed file must have the hash below before anything changes, and every result the hash after; anything else
 # stops the script with nothing changed. If any step fails, the old files are put back. They are kept in
@@ -18,7 +18,10 @@
 #
 # It runs only while the runner holds no job (as install_builder_tests.sh). The production runner needs the owner's yes
 # and a tracking ticket before this runs (AGENTS.md).
+# The files come from SOURCE, the reviewed three-builders commit, not from the working tree: a release branch that also
+# carries other runner work (the staging line's version 2 lane) still installs exactly these files on the Mac.
 set -euo pipefail
+SOURCE=f082ea3e02929c850f5f18fb481b3352115cd05b
 
 RUNNER=c5bdb60fdb89d951f3bc12d6bf5766a8df7c293ae8f0099e40a8c5fe2be6e87d       # the builder-tests runner.py, unchanged
 FILES=(commands.py builder_pytest.py cost.py envelope.py dispatcher_adapter.py grok_fence.py)
@@ -28,7 +31,7 @@ FROM=(2bc4833e3971f87d31e83c883725c032b01ae3cd94fe42a219e1a277da64ab65          
       ec11d1b57b634bada29b0b182a961e157aea53d1af1e7044f26077863a89b3cc
       4581a230b089e561e63edd1e9cc500f30b71d19974b8348f930ea660008b1d0d
       absent)
-TO=(0d9c2739a196aeaf86906f6fa5c4bec74e9b097fd1b01034f0cba8a5283c4304
+TO=(d3188d5c5a3172e107895e9d070b0e821e6ac9741650491157d30f8ffb2d1509
     95e5d345c7733536b73bbfbcf6309606959fb87f36571d54d2c6514ae960d880
     46fad7716c6ae33b8263649ea48f76b8f694fb70889d1eedb9e3698d92da588e
     ff494aa0258ad43ca33d5c8ce453d4490c8262fa8a45f8fca0aa2e51c41a6fa1
@@ -78,8 +81,11 @@ else
   [[ ${have[*]} == ${TO[*]} ]] && { say "already installed; nothing to do"; exit 0 }
   [[ ${have[*]} == ${FROM[*]} ]] \
     || { say "installed files are not the expected version ($(for i in {1..${#FILES}}; do [[ ${have[$i]} == ${FROM[$i]} ]] || echo -n "${FILES[$i]} ${have[$i][1,12]} "; done)); nothing changed"; exit 1 }
-  [[ "$(state $repo/core/mc_delegation_runner)" == "${TO[*]}" ]] \
-    || { say "this checkout's files are not the reviewed ones; nothing changed"; exit 1 }
+  src=$(mktemp -d); trap 'rm -rf $src' EXIT
+  for f in $FILES; do
+    git -C $repo show ${SOURCE}:core/mc_delegation_runner/$f > $src/$f 2>/dev/null || { say "commit $SOURCE is not in this checkout; nothing changed"; exit 1 }
+  done
+  [[ "$(state $src)" == "${TO[*]}" ]] || { say "the files of $SOURCE are not the reviewed ones; nothing changed"; exit 1 }
   [[ -n ${check:-} ]] && { say "would install $(for i in {1..${#FILES}}; do echo -n "${FILES[$i]} ${TO[$i][1,12]} "; done)then restart $label"; exit 0 }
   backup=$root/backup-three-builders-$(date +%Y%m%dT%H%M%S); mkdir -m 700 $backup
   for f in $FILES; do [[ -f $pkg/$f ]] && cp -p $pkg/$f $backup/; done
@@ -90,7 +96,7 @@ else
     say "a step failed: the old files are back, nothing else changed"
   }
   trap 'put_back; exit 1' ERR
-  put $repo/core/mc_delegation_runner
+  put $src
   [[ "$(state $pkg)" == "${TO[*]}" ]] || false
   trap - ERR
   say "installed; old files kept in $backup"

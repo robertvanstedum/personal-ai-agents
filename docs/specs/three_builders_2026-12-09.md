@@ -105,7 +105,9 @@ sandbox rules (`builder_tests_sandbox_2026-12-09.md`) and a cost limit the runne
   names none); the card says the right limit (dollar cap for Claude Code only). Jobs page and proposals name Grok.
 - **Install:** `scripts/mc_host/install_three_builders.sh dev|prod` on top of the sandbox install (PR 878): six files
   by hash, backup, put-back on failure, idle check; `runner.py` unchanged. `install_builder_tests.sh` now installs the
-  sandbox commit's two files from git, so it still works from a later checkout.
+  sandbox commit's two files from git, so it still works from a later checkout. Likewise `install_three_builders.sh` installs its six files from a
+  pinned three-builders commit (`SOURCE`), so a release branch that also carries other runner work (the staging line's
+  version 2 lane, 4 Dec WIP) still puts exactly the reviewed files on the Mac.
 - **Temporary folder** (both builders, and Claude Code's sandbox): moved out of the checkout, after #177's builds failed
   8 tests because `tmp_path` sat inside the code tree; see `builder_tests_sandbox_2026-12-09.md`.
 - **Deploy order:** the runner install first, then the server side; otherwise a Grok job reaches a runner that does not
