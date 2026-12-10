@@ -56,20 +56,27 @@ BUILD_INSTALL_DENIED = ("Bash(pip:*)", "Bash(pip3:*)", "Bash(uv:*)", "Bash(pytho
 
 
 # The sandbox around every command the builder starts (docs/specs/builder_tests_sandbox_2026-12-09.md, rules 1-5).
-# Claude Code runs each shell command under macOS sandbox-exec: writes only in the checkout and the per-command temporary
-# folder it sets as TMPDIR (.git/hooks and .git/config stay protected), no network, and none of these readable.
-# builder_pytest.py refuses to run tests when it finds itself outside a sandbox (rule 5).
+# Claude Code (2.1.76) runs each shell command under macOS sandbox-exec. Writes: the checkout ("."), its own temporary
+# folder and a few fixed paths of its own (/tmp/claude, ~/.npm/_logs, ~/.claude/debug); .git/hooks and .git/config stay
+# protected. TMPDIR, CLAUDE_TMPDIR and CLAUDE_CODE_TMPDIR all point at <checkout>/.git/builder-tmp: inside the checkout,
+# so writable, never committed and removed with it; this also keeps the launchd TMPDIR (/var/folders/..) and the shared
+# /tmp/claude-<uid> out of the write list. Paths in --settings need two slashes to be absolute: one slash is read
+# relative to the settings file's folder. builder_pytest.py refuses to run tests outside a sandbox (rule 5).
 SECRET_READS = (".ssh", ".aws", ".config/gh", ".netrc", ".gnupg", ".docker/config.json", "minimoi-runtime/credentials",
                 ".claude/.credentials.json", ".claude.json", ".codex", "Projects/**/.env")
+BUILDER_TMP = ".git/builder-tmp"
 
 
-def sandbox_settings(home: Path | None = None) -> str:
+def sandbox_settings(task_dir: Path, home: Path | None = None) -> str:
     """The --settings document for a Claude Code build: the sandbox on, no way out, nothing allowed out."""
-    home = Path(home or Path.home())
-    return json.dumps({"sandbox": {
-        "enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False,
-        "network": {"allowedDomains": [], "allowLocalBinding": False},
-        "filesystem": {"denyRead": [str(home / p) for p in SECRET_READS]}}}, sort_keys=True, separators=(",", ":"))
+    home, tmp = Path(home or Path.home()), str(Path(task_dir) / BUILDER_TMP)
+    return json.dumps({
+        "env": {"TMPDIR": tmp, "CLAUDE_TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp},
+        "sandbox": {
+            "enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False,
+            "network": {"allowedDomains": [], "allowLocalBinding": False},
+            "filesystem": {"denyRead": ["/" + str(home / p) for p in SECRET_READS]}}},
+        sort_keys=True, separators=(",", ":"))
 
 
 def test_command(test_python) -> str | None:
@@ -123,7 +130,10 @@ def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None 
         allowed = BUILD_ALLOWED if test is None else (f"Bash({test}:*)", *BUILD_ALLOWED_CHECKED)
         denied = BUILD_DISALLOWED if test is None else (*BUILD_DISALLOWED, *BUILD_INSTALL_DENIED,
                                                         f"Bash({test_python} -m pip:*)")
-        sandbox = [] if test is None else ["--settings", sandbox_settings()]     # with the checked command only
+        sandbox = []
+        if test is not None:                                                     # with the checked command only
+            (Path(task_dir) / BUILDER_TMP).mkdir(parents=True, exist_ok=True)
+            sandbox = ["--settings", sandbox_settings(task_dir)]
         return [binary or "claude", "-p", PREAMBLE + build_preamble(test) + brief, "--output-format", "json",
                 "--permission-mode", "acceptEdits", *sandbox, "--allowedTools", *allowed, "--disallowedTools", *denied]
     if actor == "fakework":

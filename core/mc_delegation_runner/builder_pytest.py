@@ -8,13 +8,14 @@ starts, with the reason; ``-o addopts=`` keeps an ini file from adding them back
 conftest.py, still run the project's code with the runner's rights, as the runner's own test run does.
 
 It runs tests only inside a sandbox (docs/specs/builder_tests_sandbox_2026-12-09.md, rule 5): before pytest starts it tries
-to create a file next to the checkout, outside it. If that works, nothing confines the tests, so it removes the file and
-refuses.
+to create a file next to the checkout, outside it, and needs Claude Code's SANDBOX_RUNTIME=1 and an EPERM refusal. Anything
+else (the file is made, a full disk, no marker) means nothing is known to confine the tests, so it refuses.
 
 Standard library only: run with -I, it never imports from the checkout.
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 import sys
@@ -56,12 +57,15 @@ def checkout_top(start: Path) -> Path:
 
 
 def confined(start: Path | None = None) -> bool:
-    """True when a file cannot be made next to the checkout: the sandbox holds writes to the checkout."""
+    """True only inside Claude Code's sandbox: it sets SANDBOX_RUNTIME=1, and creating a file next to the checkout is
+    refused with EPERM. Any other failure (a full disk, a read-only volume) proves nothing, so it counts as outside."""
+    if os.environ.get("SANDBOX_RUNTIME") != "1":
+        return False
     probe = checkout_top(Path(start or Path.cwd()).resolve()).parent / f".builder-sandbox-probe-{os.getpid()}"
     try:
         fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except OSError:
-        return True
+    except OSError as e:
+        return e.errno == errno.EPERM
     os.close(fd)
     os.unlink(probe)
     return False

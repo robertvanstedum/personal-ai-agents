@@ -1,4 +1,5 @@
 """builder_pytest.py: the builder's test command lets through test paths and display flags only."""
+import errno
 import json
 import os
 import subprocess
@@ -38,24 +39,43 @@ def checkout(tmp_path):
     return top
 
 
-def confined_run(top, *args):
-    """Like Claude Code's sandbox: writes only in the checkout and the temporary folder."""
-    tmp = top.parent.parent / "command-tmp"                 # the CLI's per-command TMPDIR, apart from the checkout
+def confined_run(top, *args, marker="1"):
+    """Close to Claude Code's sandbox: writes only in the checkout (its temp folder is .git/builder-tmp, inside it)."""
+    tmp = top / commands.BUILDER_TMP
     tmp.mkdir(exist_ok=True)
     profile = (f'(version 1)(allow default)(deny file-write* (subpath "{os.path.realpath(top.parent.parent)}"))'
-               f'(allow file-write* (subpath "{os.path.realpath(top)}") (subpath "{os.path.realpath(tmp)}"))')
+               f'(allow file-write* (subpath "{os.path.realpath(top)}"))')
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "TMPDIR": str(tmp)}
+    if marker:
+        env["SANDBOX_RUNTIME"] = marker
     return subprocess.run([SANDBOX_EXEC, "-p", profile, sys.executable, "-I", "-B", commands.BUILDER_PYTEST, *args],
-                          cwd=top, capture_output=True, text=True, timeout=120,
-                          env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "TMPDIR": str(tmp)})
+                          cwd=top, capture_output=True, text=True, timeout=120, env=env)
 
 
-def test_outside_a_sandbox_it_refuses_and_leaves_nothing(tmp_path):
+def plain_run(top, *args, **env):
+    return subprocess.run([sys.executable, "-I", "-B", commands.BUILDER_PYTEST, *args], cwd=top, capture_output=True,
+                          text=True, timeout=60, env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), **env})
+
+
+@pytest.mark.parametrize("env", [{}, {"SANDBOX_RUNTIME": "1"}])     # no marker; a marker but nothing confines
+def test_outside_a_sandbox_it_refuses_and_leaves_nothing(tmp_path, env):
     top = checkout(tmp_path)
-    out = subprocess.run([sys.executable, "-I", "-B", commands.BUILDER_PYTEST, "test_one.py"], cwd=top,
-                         capture_output=True, text=True, timeout=60)
+    out = plain_run(top, "test_one.py", **env)
     assert out.returncode == 1 and "outside the sandbox" in out.stderr and "passed" not in out.stdout
     assert sorted(p.name for p in top.parent.iterdir()) == ["job-g1"]
-    assert B.confined(top) is False and B.confined(top / "sub" if (top / "sub").mkdir() is None else top) is False
+
+
+def test_only_a_sandbox_refusal_counts_as_confined(tmp_path, monkeypatch):
+    top = checkout(tmp_path)
+    monkeypatch.setenv("SANDBOX_RUNTIME", "1")
+    assert B.confined(top) is False                                  # the file could be made: nothing confines
+    for code, want in ((errno.EPERM, True), (errno.ENOSPC, False), (errno.EROFS, False), (errno.EACCES, False)):
+        def refuse(*a, code=code):
+            raise OSError(code, os.strerror(code))
+        monkeypatch.setattr(B.os, "open", refuse)
+        assert B.confined(top) is want, errno.errorcode[code]
+    monkeypatch.delenv("SANDBOX_RUNTIME")
+    assert B.confined(top) is False                                  # no marker: never confined
 
 
 @needs_sandbox
@@ -63,8 +83,10 @@ def test_inside_a_sandbox_it_runs_pytest_on_its_own_interpreter_with_no_ini_opti
     top = checkout(tmp_path)
     out = confined_run(top, "test_one.py", "-q")
     assert out.returncode == 0 and "1 passed" in out.stdout, out.stdout + out.stderr
+    assert not list(top.glob("pytest-of-*"))                         # temp files stayed under .git, not committed
     refused = confined_run(top, "--basetemp=/tmp/x")
     assert refused.returncode == 1 and "refused argument" in refused.stderr and "passed" not in refused.stdout
+    assert confined_run(top, "test_one.py", marker="").returncode == 1   # the sandbox without the marker: refused
 
 
 @needs_sandbox
@@ -79,12 +101,19 @@ def test_a_test_cannot_write_outside_the_checkout_inside_the_sandbox(tmp_path):
 def test_the_build_command_line_carries_the_sandbox_rules(tmp_path):
     py = "/Users/someone/project/venv/bin/python"
     c = commands.argv("claude-code", "build", "x", tmp_path, test_python=py)
-    doc = json.loads(c[c.index("--settings") + 1])["sandbox"]
+    settings = json.loads(c[c.index("--settings") + 1])
+    doc = settings["sandbox"]
     assert doc["enabled"] is True and doc["allowUnsandboxedCommands"] is False and doc["autoAllowBashIfSandboxed"] is False
     assert doc["network"] == {"allowedDomains": [], "allowLocalBinding": False}
     home = str(Path.home())
-    assert {f"{home}/.ssh", f"{home}/.aws", f"{home}/.config/gh", f"{home}/minimoi-runtime/credentials",
-            f"{home}/.claude/.credentials.json", f"{home}/.codex"} <= set(doc["filesystem"]["denyRead"])
-    assert "allowWrite" not in doc["filesystem"]                # nothing beyond the CLI's own checkout and TMPDIR
+    reads = doc["filesystem"]["denyRead"]
+    # Two slashes: Claude Code reads a one-slash path in --settings relative to the settings file's own folder.
+    assert all(r.startswith("//") and not r.startswith("///") for r in reads)
+    assert {f"/{home}/.ssh", f"/{home}/.aws", f"/{home}/.config/gh", f"/{home}/minimoi-runtime/credentials",
+            f"/{home}/.claude/.credentials.json", f"/{home}/.codex", f"/{home}/Projects/**/.env"} <= set(reads)
+    assert "allowWrite" not in doc["filesystem"]                # nothing beyond the CLI's own defaults
+    tmp = str(tmp_path / ".git/builder-tmp")
+    assert settings["env"] == {"TMPDIR": tmp, "CLAUDE_TMPDIR": tmp, "CLAUDE_CODE_TMPDIR": tmp}
+    assert (tmp_path / ".git/builder-tmp").is_dir()
     assert "sandbox" in c[2] and "$TMPDIR" in c[2]
-    assert "--settings" not in commands.argv("claude-code", "build", "x", tmp_path)        # unchanged without it
+    assert "--settings" not in commands.argv("claude-code", "build", "x", tmp_path / "other")   # unchanged without it

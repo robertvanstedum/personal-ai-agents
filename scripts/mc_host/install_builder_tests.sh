@@ -25,8 +25,8 @@ set -euo pipefail
 FROM_RUNNER=64dc69e700021541f307f4013c887f230217b4c80f6190e18f198deb48fdce26
 FROM_COMMANDS=6c0efda054d86d0879cf09fda63437d0e404b9aae5b9c02def2471269a13fbe8
 TO_RUNNER=c5bdb60fdb89d951f3bc12d6bf5766a8df7c293ae8f0099e40a8c5fe2be6e87d
-TO_COMMANDS=47669cde32a60a84e5c65cfd11e02fac386b0eba0576c6dd75a3d6d1bfc99ae1
-TO_PYTEST=6d8c8a43fc141a6083da9fd15b6933c882f9d15fec0758f21aac38cfdb99eb92
+TO_COMMANDS=2bc4833e3971f87d31e83c883725c032b01ae3cd94fe42a219e1a277da64ab65
+TO_PYTEST=9a740d5575bb6631a7bf610b9302151fed3579828bd83f2675155a7c8e36455a
 # Earlier builder-tests versions already installed somewhere (commands.py:builder_pytest.py, runner.py as TO_RUNNER):
 # v0.2 (both runners, 9 Dec) and v0.3, git read rules (the staging runner, 9 Dec). They get the new two files only.
 EARLIER=(792219d1d1ccd4d457dfd7f932d00eb1113b07f4b6de4e08213cdb4fc3f8cbcd:4b3321c2a0bb0604f692ac19b4c6e541816458017c0633424b1273d952bc5f4b
