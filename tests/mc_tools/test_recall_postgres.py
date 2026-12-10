@@ -113,11 +113,21 @@ class RecallTests(Base,unittest.TestCase):
         self.assertNotIn('skipped_unreadable',d)                       # left out by rule, quietly, not as a fault
     def test_the_search_index_migration_applies_twice_and_search_stays_correct(self):
         sql=(Path(__file__).resolve().parents[2]/'minimoi_portal/guild_ui/sql/010_floor_messages_search.sql').read_text()
-        with self.connect() as conn,conn.cursor() as q:
-            q.execute(sql);q.execute(sql)
-            q.execute("SELECT indexname FROM pg_indexes WHERE schemaname='guild' AND tablename='floor_messages'")
-            names={r[0] for r in q.fetchall()}
-        self.assertTrue({'floor_messages_text_trgm','floor_messages_created'}<=names)
+        # As psql runs it: one statement at a time, outside a transaction (CREATE INDEX CONCURRENTLY needs that), twice.
+        statements=[x.strip() for x in '\n'.join(l for l in sql.splitlines() if not l.startswith('--')).split(';') if x.strip()]
+        self.assertEqual(len(statements),3)
+        conn=self.connect();conn.autocommit=True
+        try:
+            with conn.cursor() as q:
+                for _ in range(2):
+                    for statement in statements:q.execute(statement)
+                q.execute("""SELECT c.relname,i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                    JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+                    WHERE n.nspname='guild' AND t.relname='floor_messages'""")
+                valid=dict(q.fetchall())
+        finally:conn.close()
+        self.assertEqual({k:valid.get(k) for k in ('floor_messages_text_trgm','floor_messages_author_created')},
+                         {'floor_messages_text_trgm':True,'floor_messages_author_created':True})
         out=self.invoke(dict(action='find',query='HISTORICAL needle'));self.assertEqual(out['status'],'done',out)
         self.assertEqual([i['conversation_ref'] for i in out['data']['items']],[D])
     def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
