@@ -18,6 +18,7 @@ build     workspace-write: edits only inside the fresh checkout; no network for 
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -54,6 +55,23 @@ _TEST_PYTHON = re.compile(r"^/[A-Za-z0-9_./+-]+$")     # an absolute path a perm
 BUILD_INSTALL_DENIED = ("Bash(pip:*)", "Bash(pip3:*)", "Bash(uv:*)", "Bash(python -m pip:*)", "Bash(python3 -m pip:*)")
 
 
+# The sandbox around every command the builder starts (docs/specs/builder_tests_sandbox_2026-12-09.md, rules 1-5).
+# Claude Code runs each shell command under macOS sandbox-exec: writes only in the checkout and the per-command temporary
+# folder it sets as TMPDIR (.git/hooks and .git/config stay protected), no network, and none of these readable.
+# builder_pytest.py refuses to run tests when it finds itself outside a sandbox (rule 5).
+SECRET_READS = (".ssh", ".aws", ".config/gh", ".netrc", ".gnupg", ".docker/config.json", "minimoi-runtime/credentials",
+                ".claude/.credentials.json", ".claude.json", ".codex", "Projects/**/.env")
+
+
+def sandbox_settings(home: Path | None = None) -> str:
+    """The --settings document for a Claude Code build: the sandbox on, no way out, nothing allowed out."""
+    home = Path(home or Path.home())
+    return json.dumps({"sandbox": {
+        "enabled": True, "autoAllowBashIfSandboxed": False, "allowUnsandboxedCommands": False,
+        "network": {"allowedDomains": [], "allowLocalBinding": False},
+        "filesystem": {"denyRead": [str(home / p) for p in SECRET_READS]}}}, sort_keys=True, separators=(",", ":"))
+
+
 def test_command(test_python) -> str | None:
     """The builder's own test command for ``test_python``, or None when there is none or a path cannot sit in a rule."""
     path = str(test_python or "")
@@ -75,7 +93,8 @@ def build_preamble(test: str | None) -> str:
         "Tests that need a database or a service this machine does not give you are skipped; say which. "
         "git status, git diff, git log, git show and git add are also available, and no other shell command is. "
         "The checkout has no remote, so do not fetch or pull: commits the brief names are already here, so read them "
-        "with git show or git log. Do not commit: the runner commits your changes after you finish, runs the tests "
+        "with git show or git log. Every command runs in a sandbox: it may write only in this checkout and in $TMPDIR, "
+        "and has no network; a test that needs more fails, so say which and why. Do not commit: the runner commits your changes after you finish, runs the tests "
         "itself and reports its own result. End your answer with a short summary: what you changed, and which tests you "
         "ran with their real results. If you ran none, or any failed, say so plainly.\n\n"
     )
@@ -104,8 +123,9 @@ def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None 
         allowed = BUILD_ALLOWED if test is None else (f"Bash({test}:*)", *BUILD_ALLOWED_CHECKED)
         denied = BUILD_DISALLOWED if test is None else (*BUILD_DISALLOWED, *BUILD_INSTALL_DENIED,
                                                         f"Bash({test_python} -m pip:*)")
+        sandbox = [] if test is None else ["--settings", sandbox_settings()]     # with the checked command only
         return [binary or "claude", "-p", PREAMBLE + build_preamble(test) + brief, "--output-format", "json",
-                "--permission-mode", "acceptEdits", "--allowedTools", *allowed, "--disallowedTools", *denied]
+                "--permission-mode", "acceptEdits", *sandbox, "--allowedTools", *allowed, "--disallowedTools", *denied]
     if actor == "fakework":
         # Its program is the brief itself (no preamble: it must start with "fakework/1"). It has no tools, no network
         # and no provider client; the runtime adds its channel, sink and cap (runner._launch, cost.UNIT_ENFORCERS). A

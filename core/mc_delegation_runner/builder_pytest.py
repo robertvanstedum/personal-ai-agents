@@ -7,6 +7,10 @@ Anything else (``--basetemp``, ``-p``, ``-o``, ``-c``, ``--rootdir``, absolute o
 starts, with the reason; ``-o addopts=`` keeps an ini file from adding them back. The tests themselves, and any
 conftest.py, still run the project's code with the runner's rights, as the runner's own test run does.
 
+It runs tests only inside a sandbox (docs/specs/builder_tests_sandbox_2026-12-09.md, rule 5): before pytest starts it tries
+to create a file next to the checkout, outside it. If that works, nothing confines the tests, so it removes the file and
+refuses.
+
 Standard library only: run with -I, it never imports from the checkout.
 """
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from pathlib import Path
 
 FLAGS = frozenset({"-q", "-qq", "-v", "-vv", "-x", "-rA", "-rf", "--no-header", "--tb=short", "--tb=line", "--tb=no",
                    "--lf", "--co", "--collect-only"})
@@ -43,8 +48,30 @@ def check(args: list[str]) -> list[str]:
     return out
 
 
+def checkout_top(start: Path) -> Path:
+    for d in (start, *start.parents):
+        if (d / ".git").exists():
+            return d
+    return start
+
+
+def confined(start: Path | None = None) -> bool:
+    """True when a file cannot be made next to the checkout: the sandbox holds writes to the checkout."""
+    probe = checkout_top(Path(start or Path.cwd()).resolve()).parent / f".builder-sandbox-probe-{os.getpid()}"
+    try:
+        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        return True
+    os.close(fd)
+    os.unlink(probe)
+    return False
+
+
 def main(argv: list[str]) -> None:
     args = check(argv)
+    if not confined():
+        raise SystemExit("builder_pytest: refused: these tests would run outside the sandbox (rule 5: no sandbox, no "
+                         "tests). Say so in your summary; the runner's own test run still checks the build.")
     os.execv(sys.executable, [sys.executable, *BASE, *args])
 
 

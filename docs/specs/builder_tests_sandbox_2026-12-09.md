@@ -1,6 +1,6 @@
 # A sandbox around the delegated builder's commands (INIT-0024, Mac runner), 9 Dec 2026
 
-Status: v0.1, design only. Not built, not reviewed. The owner agreed the sandbox on 9 Dec; the rules below are the first list. Follows `builder_runs_tests_2026-12-09.md`, whose section "What this
+Status: v0.2, built (owner's yes, 9 Dec), cross review below. Not yet on any Mac runner. Follows `builder_runs_tests_2026-12-09.md`, whose section "What this
 does not stop" this closes.
 
 ## The gap
@@ -56,6 +56,28 @@ Every command the delegated builder starts runs inside the sandbox. For each com
   read-only git commands.
 - The runner's own test run after the build is not inside it. It runs the same tests with the runner's rights, as
   today. A follow-up could run that inside `sandbox-exec` too.
+
+## As built
+
+- `commands.py`: `SECRET_READS` and `sandbox_settings()` hold the rules; a Claude Code build with the checked test
+  command gets `--settings` with `sandbox.enabled`, `allowUnsandboxedCommands: false`, `autoAllowBashIfSandboxed:
+  false`, no allowed domains, no local binding and the secret folders unreadable. Writes stay at the CLI's own defaults:
+  the checkout and the per-command `TMPDIR` it creates; `.git/hooks` and `.git/config` stay protected.
+- Rule 5: the CLI has no setting to refuse when the sandbox cannot start, so `builder_pytest.py` checks for itself. It
+  tries to create a file next to the checkout; if that works, nothing confines the tests and it refuses to run them.
+  `git add` and `node --check` start no project code.
+- The preamble tells the builder about the sandbox, so a test that needs more is reported, not worked around.
+- Tests: `tests/mc_delegation_runner/test_builder_pytest.py` runs `builder_pytest.py` under the real macOS
+  `sandbox-exec`: it runs inside, refuses outside, and a test that writes outside the checkout gets `PermissionError`.
+  The command line carries the rules. The installer upgrades both earlier versions (v0.2, v0.3).
+- Still open: test code could start `security` (the Keychain) as a subprocess; the sandbox does not limit Keychain
+  calls. `~/.claude.json` is unreadable, but the Keychain item behind the Claude sign-in is not a file.
+
+## For the overall document (ARCHITECTURE, after it has run in production)
+
+"Agents that Master Craftsman starts on the Mac run in a sandbox as a precaution. Codex uses its own sandbox; a Claude
+Code build runs each of its commands under macOS `sandbox-exec`, which lets them write only in the job's checkout and a
+temporary folder, with no network and no access to credential folders. Tests run only inside it."
 
 ## Open questions only a live build answers
 
