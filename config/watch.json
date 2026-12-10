@@ -19,7 +19,14 @@
       {"id": "app-cos-work-cards", "path": "/app/cos/work-cards", "expect": "private"},
       {"id": "app-german", "path": "/app/german", "expect": "private"},
       {"id": "app-portuguese", "path": "/app/portuguese", "expect": "private"},
-      {"id": "app-guild", "path": "/app/guild", "expect": "private"},
+      {"id": "guild", "path": "/guild", "expect": "private"},
+      {"id": "guild-career", "path": "/guild/career", "expect": "private"},
+      {"id": "guild-users", "path": "/guild/users", "expect": "private"},
+      {"id": "guild-next", "path": "/guild-next/", "expect": "private"},
+      {"id": "guild-next-api", "path": "/guild-next/api/v1/session", "expect": "private"},
+      {"id": "account-password", "path": "/account/password", "expect": "private"},
+      {"id": "curator-library", "path": "/curator_library.html", "expect": "private"},
+      {"id": "records", "path": "/app/records/", "expect": "private"},
       {"id": "app-iotconnect", "path": "/app/iotconnect", "expect": "private"},
       {"id": "api", "path": "/api/watch-check", "expect": "private"},
       {"id": "research", "path": "/research", "expect": "private"},
@@ -47,5 +54,7 @@
       {"id": "preview-german-worter", "path": "/static/preview/german/worter.html", "expect": "gone"}
     ]
   },
-  "records": []
+  "records": [
+    {"id": "morning-record", "path": "s3://minimoi-backups/vault/health/dev/morning-record.json", "due": "06:30", "tz": "America/Chicago", "active_from": "2026-12-11"}
+  ]
 }
