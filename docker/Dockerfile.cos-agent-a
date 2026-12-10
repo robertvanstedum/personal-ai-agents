@@ -30,6 +30,8 @@ RUN node /opt/minimoi/cos-agent-a/build-mc-role.mjs /opt/minimoi/cos-agent-a/AGE
 COPY --chown=root:root services/mc_operations/handbook /opt/minimoi/cos-agent-a/handbook
 COPY --chown=root:root docker/cos-agent-a/build-mc-handbook.mjs /opt/minimoi/cos-agent-a/build-mc-handbook.mjs
 RUN node /opt/minimoi/cos-agent-a/build-mc-handbook.mjs /opt/minimoi/cos-agent-a/AGENTS.md /opt/minimoi/cos-agent-a/handbook /opt/minimoi/cos-agent-a/AGENTS.md /opt/minimoi/cos-agent-a/ROLE_LOAD.json
+# The Prototype Lab keeps its own path, as a link into the repository mount (never a mount of its own).
+RUN mkdir -p /minimoi && ln -s repo/prototype-lab /minimoi/prototype-lab
 USER node
 
 # Seed a newly created state volume (config + agent workspace policy).

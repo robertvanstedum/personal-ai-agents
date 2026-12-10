@@ -42,7 +42,7 @@ def test_cos_agent_folders_and_modes():
     assert m["/minimoi/cos/outbox"] == ("/opt/minimoi/cos/outbox", False)
     assert m["/minimoi/cos/conversations"] == ("/opt/minimoi/cos/conversations", True)
     assert m["/minimoi/planning-studio"] == ("/opt/minimoi/planning/tree", True)
-    assert m["/minimoi/prototype-lab"] == ("/opt/minimoi/mc/repo/prototype-lab", True)
+    assert "/minimoi/prototype-lab" not in m               # a link in the image, into the /minimoi/repo mount
     assert m["/minimoi/repo"] == ("/opt/minimoi/mc/repo", True)
     assert m["/run/cos-key"] == ("/opt/minimoi/cos/agent-key", True)
     for t in ("/minimoi/mc/work", "/minimoi/mc/workshops", "/minimoi/mc/artifacts"):
