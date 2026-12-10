@@ -30,6 +30,8 @@ PARTS = (
     ("in_flight", "In flight and waiting"),
     ("status_page", "Apprentice level status page"),
 )
+SHORT = {"public_site": "public site", "system": "system", "readings": "jobs", "in_flight": "in flight",
+         "status_page": "status page"}
 STATES = ("ok", "partial", "stale", "missing")
 FILE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 RECORD_STALE_S = 26 * 3600
@@ -69,14 +71,17 @@ def clean(text, limit: int = LINE_MAX) -> str:
     return out if len(out) <= limit else out[:limit - 1].rstrip() + "…"
 
 
-def part(state: str, source: str, *, as_of: Optional[datetime] = None, why: str = "", lines=(), needs_owner=()) -> dict:
+def part(state: str, source: str, *, as_of: Optional[datetime] = None, why: str = "", lines=(), needs_owner=(),
+         urgent=()) -> dict:
+    """``urgent`` items are named before any part's ``needs_owner``: they must not fall out of the first three."""
     if state not in STATES:
         raise ValueError("state")
     lines = [clean(line) for line in lines]
     if len(lines) > LINES_MAX:
         lines = lines[:LINES_MAX] + [f"{len(lines) - LINES_MAX} more lines not kept"]
     return {"state": state, "source": clean(source), "as_of": iso(as_of) if as_of else None, "why": clean(why),
-            "lines": lines, "needs_owner": [clean(item) for item in list(needs_owner)[:NEEDS_MAX]]}
+            "lines": lines, "needs_owner": [clean(item) for item in list(needs_owner)[:NEEDS_MAX]],
+            "urgent": [clean(item) for item in list(urgent)[:NEEDS_MAX]]}
 
 
 def build(parts: dict, now: datetime, host: str) -> dict:
@@ -85,7 +90,7 @@ def build(parts: dict, now: datetime, host: str) -> dict:
         whole[key] = parts.get(key) or part("missing", "not gathered", why="no reader ran for this part")
     # One item from each part before any part's second, so one long list can't hide another's only item.
     queues = [list(whole[key]["needs_owner"]) for key, _title in PARTS]
-    needs = []
+    needs = [item for key, _title in PARTS for item in whole[key].get("urgent") or []][:CANDIDATES_MAX]
     while any(queues) and len(needs) < CANDIDATES_MAX:
         for queue in queues:
             if queue and len(needs) < CANDIDATES_MAX:
@@ -179,7 +184,9 @@ def words(root, now: Optional[datetime] = None) -> str:
         top.append("Candidates for the owner, most urgent first (name at most three):")
         top.extend(f"{n}. {item}" for n, item in enumerate(needs[:CANDIDATES_MAX], 1))
     else:
-        top.append("Nothing in the parts that were read needs the owner.")
+        whole = all((parts.get(key) or {}).get("state") == "ok" for key, _title in PARTS)
+        top.append("Nothing in what was read needs the owner." if whole else
+                   "Nothing in what was read needs the owner, but not everything was read: say so.")
     blocks = []
     for key, title in PARTS:
         entry = parts.get(key) or {}
@@ -209,17 +216,18 @@ def words(root, now: Optional[datetime] = None) -> str:
     return "\n".join(out)
 
 
-def short(root, now: Optional[datetime] = None) -> str:
-    """The same record in a few words, for the voice status digest."""
+def short(root, now: Optional[datetime] = None, limit: int = 220) -> str:
+    """The same record in a few words, for the voice status digest: what was not read comes first, so a cut can't
+    turn it into silence."""
     now = now or datetime.now(timezone.utc)
     record, why = latest(root)
     if record is None or record["date"] != day(now):
-        return f"no morning record for today; {why or 'the last one is old'}."
+        return clean(f"no morning record for today; {why or 'the last one is old'}.", limit)
     gathered = parse_time(record["gathered_at"])
-    missing = [title for key, title in PARTS if (record["parts"].get(key) or {}).get("state") != "ok"]
-    needs = [clean(item, 110) for item in (record.get("needs_owner") or [])[:3]]
-    out = f"gathered {local(gathered)}. "
-    out += "Needs him: " + "; ".join(needs) + ". " if needs else "Nothing read needs him. "
-    if missing:
-        out += "Not read or stale: " + ", ".join(missing) + "."
-    return out
+    unread = [SHORT[key] for key, _title in PARTS if (record["parts"].get(key) or {}).get("state") != "ok"]
+    needs = [clean(item, 70) for item in (record.get("needs_owner") or [])[:3]]
+    out = f"{gathered.astimezone(ZONE):%H:%M}. "
+    if unread:
+        out += "Not fully read: " + ", ".join(unread) + ". "
+    out += f"{len(needs)} for him: " + "; ".join(needs) if needs else "Nothing read needs him."
+    return clean(out, limit)

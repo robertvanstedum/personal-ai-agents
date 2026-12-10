@@ -428,11 +428,12 @@ class _MasterCraftsman(DirectVoiceAdapter):
         who = (self.owner() or ("",))[0]
         env = feature_environ()
         return status_digest.safe(lambda: status_digest.compose([
-            ("Morning record", lambda: morning_brief.voice_summary(who, environ=env)),
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
             ("Deploys", release_context.summary),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
-            ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who))]))
+            ("Waiting on Robert", lambda: _owner_waiting_summary(who, env) or action_waiting.voice_summary(who)),
+            # Last, so it never pushes a live part out of the digest's few characters (INIT-2026-0029 block 7).
+            ("Morning record", lambda: morning_brief.voice_summary(who, environ=env))]))
 
     def forget(self, sids):
         """Sessions that ended long ago (the core prunes them): their tags and first consult words go too."""

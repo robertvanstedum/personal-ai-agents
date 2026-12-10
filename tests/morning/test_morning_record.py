@@ -142,8 +142,8 @@ class Turn(unittest.TestCase):
     def test_voice_gets_a_short_form(self):
         R.write(self.dir.name, a_record(status_page=R.part("missing", "p", why="gone")))
         text = morning_brief.voice_summary("owner", environ=self.env, now=NOW)
-        self.assertLessEqual(len(text), 420)
-        self.assertIn("Not read or stale: Apprentice level status page.", text)
+        self.assertLessEqual(len(text), 220)
+        self.assertIn("Not fully read: status page.", text)
 
     def test_mc_turn_attaches_it(self):
         source = (ROOT / "minimoi_portal" / "guild_ui" / "api.py").read_text()
@@ -236,28 +236,76 @@ class Readers(unittest.TestCase):
         got = gather.in_flight_part(NOW, runner=lambda args, timeout, stdin: "noise\n" + json.dumps(reading) + "\n")
         self.assertEqual((got["state"], got["lines"]), ("partial", ["2 pull requests"]))
 
-    def test_waiting_items_and_a_failed_deploy_are_what_needs_the_owner(self):
-        work = ("Read at x (UTC).\nOpen pull requests: 1.\nSources: a.\nCould not see: unpushed work.",
-                {"observed_at": R.iso(NOW), "sources": [{"state": "read"}],
-                 "waiting_for_owner": [{"kind": "card", "words": "approve it", "where": "Guild"}]})
-        live = ("Read at x (UTC).\nProduction: deployed abc.", {"observed_at": R.iso(NOW),
-                "sources": [{"state": "failed: unreachable"}],
-                "production": {"newer_runs": [{"status": "completed", "conclusion": "failure",
-                                               "failed_at": ["deploy"]}]}})
-        got = in_flight.shape(work, live)
-        self.assertFalse(got["complete"])
-        self.assertIn("1 item(s) wait for you", got["needs_owner"][0])
-        self.assertIn("finished as failure at deploy", got["needs_owner"][1])
-        self.assertEqual(got["lines"], ["Production: deployed abc.", "Open pull requests: 1.",
-                                        "Could not see: unpushed work."])
+    def readings(self, **work):
+        facts = {"observed_at": R.iso(NOW), "sources": [{"state": "read"}], "could_not_see": ["unpushed work"],
+                 "waiting_for_owner": [{"kind": "card", "words": "approve it", "where": "Guild"}],
+                 "open_pull_requests": [{"number": n, "title": f"change {n}"} for n in range(30)],
+                 "workflow_runs": [], "agent_requests": [], "delegated_jobs": [], **work}
+        live = ("Read at x (UTC).\nProduction: deployed abc.\nSources: a.\nCould not see: x.",
+                {"observed_at": R.iso(NOW), "sources": [{"state": "read"}], "could_not_see": [],
+                 "production": {"newer_runs": [
+                     {"status": "in_progress"},
+                     {"status": "completed", "conclusion": "failure", "failed_at": ["deploy"]}]}})
+        return ("words", facts), live
 
-    def test_the_marker_carries_the_day_and_states_and_no_content(self):
+    def test_waiting_comes_first_however_many_pull_requests_there_are(self):
+        got = in_flight.shape(*self.readings())
+        self.assertTrue(got["complete"])
+        self.assertEqual(got["lines"][:2], ["Waiting for the owner: 1", "- card “approve it” since unknown"])
+        kept = R.part("ok", "s", lines=got["lines"])["lines"]
+        self.assertIn("Production: deployed abc.", kept)
+        self.assertIn("Not seen: unpushed work", kept)
+        self.assertIn("1 item(s) wait for you", got["needs_owner"][0])
+
+    def test_unreadable_waiting_records_make_it_partial(self):
+        got = in_flight.shape(*self.readings(could_not_see=["waiting records: notices (service is off)"],
+                                             waiting_for_owner=[]))
+        self.assertEqual((got["complete"], got["why"]), (False, "not read: waiting records: notices (service is off)"))
+        got = in_flight.shape(*self.readings(could_not_see=["what is waiting for the owner (not kept)"],
+                                             waiting_for_owner=None))
+        self.assertFalse(got["complete"])
+        self.assertIn("Waiting for the owner: not read", got["lines"])
+
+    def test_a_failed_deploy_is_named_first_even_with_a_retry_running(self):
+        got = in_flight.shape(*self.readings())
+        self.assertIn("finished as failure at deploy", got["urgent"][0])
+        self.assertIn("still going", got["urgent"][0])
+        doc = a_record(public_site=R.part("ok", "s", needs_owner=["site"]), system=R.part("ok", "s", needs_owner=["sys"]),
+                       readings=R.part("ok", "s", needs_owner=["job"]),
+                       in_flight=R.part("ok", "s", needs_owner=got["needs_owner"], urgent=got["urgent"]))
+        self.assertEqual(doc["needs_owner"][0], got["urgent"][0])
+
+    def test_a_hanging_site_is_partial_and_does_not_run_past_its_limit(self):
+        ticks = iter(range(0, 100000, 20))
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return (200, "", b"") if "apple.com" in url else (None, "", b"")
+        import watch
+        with mock.patch.object(watch, "RETRY_S", 0):
+            got = gather.public_site_part(NOW, ROOT / "config" / "watch.json", fetch=fetch, clock=lambda: next(ticks))
+        self.assertEqual(got["state"], "partial")
+        self.assertLessEqual(len(calls), gather.SITE_BUDGET_S // 20 + 2)
+        self.assertTrue(any("NOT made" in line for line in got["lines"]))
+        self.assertTrue(got["needs_owner"])   # what really did not answer is still reported
+        self.assertIn("no_answer", got["needs_owner"][0])
+
+    def test_a_page_without_a_readable_date_is_stale(self):
+        tree = self.tree(NOW)
+        page = tree / gather.STATUS_PAGE
+        page.write_text(PAGE.replace("Updated 10 Dec 2026", "Updated recently"))
+        self.assertEqual(gather.status_page_part(NOW, tree)["why"], "the page's own date can't be read")
+        page.write_text(PAGE.replace("Updated 10 Dec 2026", "Updated 1 September 2026"))
+        self.assertEqual(gather.status_page_part(NOW, tree)["state"], "stale")
+
+    def test_the_marker_carries_the_day_and_time_and_no_content(self):
         sent = {}
 
         def runner(args, timeout, stdin):
             sent.update(args=args, body=json.loads(stdin))
         self.assertTrue(gather.put_marker(a_record(), runner=runner))
-        self.assertEqual(sorted(sent["body"]), ["date", "gathered_at", "parts"])
+        self.assertEqual(sorted(sent["body"]), ["date", "gathered_at", "schema"])
         self.assertNotIn("line of", json.dumps(sent["body"]))
         self.assertIn(gather.MARKER, sent["args"])
 

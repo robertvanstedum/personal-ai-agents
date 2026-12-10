@@ -13,32 +13,57 @@ import sys
 
 SOURCE = "block 3's live-status and work-status readings, taken in the staging portal"
 APP = "/app"
-WAITING_SHOWN = 5
+SHOWN = 5
+# Block 3 names what it could not see. Some of that is true of every reading (another machine's unpushed work, the
+# Build Log); these starts are records that should have been read, so the part is only partly read.
+GAPS = ("waiting records:", "delegated jobs", "what is waiting", "requests between agents")
+
+
+def _listed(title: str, items, show) -> list:
+    if items is None:
+        return [f"{title}: not read"]
+    out = [f"{title}: {len(items)}"] + [f"- {show(item)}" for item in items[:SHOWN]]
+    if len(items) > SHOWN:
+        out.append(f"- and {len(items) - SHOWN} more")
+    return out
 
 
 def shape(work: tuple, live: tuple) -> dict:
-    """``work`` and ``live`` are the readings' (words, facts). Waiting items first: they are what needs the owner."""
-    lines, needs, complete = [], [], True
-    for words, facts in (work, live):
-        complete = complete and not any(str(s.get("state", "")).startswith("failed") for s in facts.get("sources", []))
-    waiting = work[1].get("waiting_for_owner")
+    """``work`` and ``live`` are the readings' (words, facts). What waits on the owner comes first, so a long list of
+    pull requests can never push it out of the record."""
+    facts = work[1]
+    failed = [str(s.get("source")) for _w, f in (work, live) for s in f.get("sources", [])
+              if str(s.get("state", "")).startswith("failed")]
+    unseen = [str(u) for _w, f in (work, live) for u in f.get("could_not_see", [])]
+    gaps = [u for u in unseen if u.startswith(GAPS)]
+    waiting = facts.get("waiting_for_owner")
+    needs, urgent = [], []
     if waiting:
         first = waiting[0]
         needs.append(f"{len(waiting)} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
                      f"(act: {first.get('where')})")
-    newest = ((live[1].get("production") or {}).get("newer_runs") or [None])[0]
-    if newest and newest.get("status") == "completed":
-        at = f" at {', '.join(newest['failed_at'])}" if newest.get("failed_at") else ""
-        needs.append(f"The newest production deploy run finished as {newest.get('conclusion')}{at}: production may be "
-                     "partly updated")
-    for words, _facts in (live, work):
-        body = [line for line in str(words).splitlines()
-                if line.strip() and not line.startswith(("Read at ", "Sources: "))]
-        unseen = [line for line in body if line.startswith("Could not see: ")]
-        kept = [line for line in body if line not in unseen]
-        lines += kept[:WAITING_SHOWN + 4] + unseen
-    return {"read_at": work[1].get("observed_at"), "source": SOURCE, "lines": lines, "needs_owner": needs,
-            "complete": complete}
+    newer = (live[1].get("production") or {}).get("newer_runs") or []
+    ended = next((run for run in newer if run.get("status") == "completed"), None)
+    if ended:
+        at = f" at {', '.join(ended['failed_at'])}" if ended.get("failed_at") else ""
+        again = "; a newer run is still going" if any(run.get("status") != "completed" for run in newer) else ""
+        urgent.append(f"A production deploy run finished as {ended.get('conclusion')}{at}: production may be partly "
+                      f"updated{again}")
+    lines = _listed("Waiting for the owner", waiting,
+                    lambda i: f"{i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}")
+    lines += [line for line in str(live[0]).splitlines()
+              if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
+    pulls = facts.get("open_pull_requests")
+    lines += _listed("Open pull requests", pulls, lambda p: f"#{p.get('number')} “{p.get('title')}”")[:4]
+    for title, key in (("Workflow runs running or queued", "workflow_runs"),
+                       ("Open requests between agents", "agent_requests"),
+                       ("Delegated jobs open or lately ended", "delegated_jobs")):
+        items = facts.get(key)
+        lines.append(f"{title}: {'not read' if items is None else len(items)}")
+    lines += [f"Not seen: {u}" for u in gaps + [u for u in unseen if u not in gaps]]
+    why = "not read: " + "; ".join(gaps or failed) if gaps or failed else ""
+    return {"read_at": facts.get("observed_at"), "source": SOURCE, "lines": lines, "needs_owner": needs,
+            "urgent": urgent, "complete": not (failed or gaps), "why": why}
 
 
 def main() -> int:

@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -44,7 +45,8 @@ REPORT_STALE_S = 3 * 3600
 MIRROR_STALE_S = 2 * 3600
 PAGE_STALE_DAYS = 2
 DISK_LOW = 0.10
-# Block 4's watcher reads this to know today's record arrived (config/watch.json "records"). Date, time and part states
+SITE_BUDGET_S = 180          # a hanging site must not cost the whole record (the unit is killed at 600 s)
+# Block 4's watcher reads this to know today's record arrived (config/watch.json "records"). The date and the time
 # only: nothing the record says leaves this host.
 MARKER = "s3://minimoi-backups/vault/health/dev/morning-record.json"
 # Containers this host can't do without: absent counts as down.
@@ -153,19 +155,31 @@ def readings_part(now, health_dir, *, docker=run) -> dict:
                   lines=lines, needs_owner=needs)
 
 
-def public_site_part(now, config_path, *, check=None) -> dict:
+def public_site_part(now, config_path, *, check=None, fetch=None, clock=time.monotonic) -> dict:
     import watch  # block 4's checks, reused as they are
     config = json.loads(Path(config_path).read_text("utf-8"))
-    results = (check or watch.check_site)(config["site"])
-    source = f"signed-out fetch of {config['site']['base']} from the staging host (block 4's checks)"
+    site = config["site"]
+    deadline, cut, made = clock() + SITE_BUDGET_S, set(), {}
+
+    def get(url):
+        # Past the limit nothing more is fetched; the machine's own network test is always made, so a slow site is
+        # never mistaken for "this host is offline".
+        if url != site.get("offline_reference") and clock() >= deadline:
+            cut.add(url)
+            return made.get(url, (None, "", b""))  # a retry past the limit keeps the answer already got
+        made[url] = (fetch or watch.fetch)(url)
+        return made[url]
+    results = check(site) if check else watch.check_site(site, get=get)
+    source = f"signed-out fetch of {site['base']} from the staging host (block 4's checks)"
     if results is None:
         return R.part("missing", source, why="this host had no network, so the site was not judged")
-    bad = {case: code for case, code in results.items() if code != "ok"}
-    lines = [f"{len(results)} checks, {len(bad)} failing"]
+    base = site["base"].rstrip("/")
+    unchecked = {c["id"] for c in site.get("cases", []) if base + c["path"] in cut - set(made)}
+    bad = {case: code for case, code in results.items() if code != "ok" and case not in unchecked}
+    lines = [f"{len(results) - len(unchecked)} checks made, {len(bad)} failing"]
     groups = {}
     for case, code in sorted(bad.items()):
-        kind = "preview page" if case.startswith("preview-") else None
-        groups.setdefault((kind, code) if kind else (case, code), []).append(case)
+        groups.setdefault(("preview page" if case.startswith("preview-") else case, code), []).append(case)
     for (name, code), cases in groups.items():
         label = f"{len(cases)} preview pages" if name == "preview page" else name
         lines.append(f"FAILING {label}: {code}")
@@ -173,7 +187,11 @@ def public_site_part(now, config_path, *, check=None) -> dict:
     if bad:
         needs.append(f"Public site: {len(bad)} signed-out check(s) failing on the live site: "
                      + "; ".join(line.replace("FAILING ", "") for line in lines[1:4]))
-    return R.part("ok", source, as_of=now, lines=lines, needs_owner=needs)
+    if unchecked:
+        lines.insert(1, f"{len(unchecked)} checks NOT made: the site was too slow and the time limit ran out")
+    return R.part("partial" if unchecked else "ok", source, as_of=now,
+                  why="the site was too slow for every check to be made" if unchecked else "",
+                  lines=lines, needs_owner=needs)
 
 
 def in_flight_part(now, *, runner=run) -> dict:
@@ -190,8 +208,8 @@ def in_flight_part(now, *, runner=run) -> dict:
         return R.part("missing", source, why="the portal gave no reading")
     whole = bool(doc.get("complete"))
     return R.part("ok" if whole else "partial", doc.get("source") or source, as_of=as_of,
-                  why="" if whole else "some of its sources failed", lines=doc["lines"],
-                  needs_owner=doc.get("needs_owner") or [])
+                  why="" if whole else str(doc.get("why") or "some of it could not be read"), lines=doc["lines"],
+                  needs_owner=doc.get("needs_owner") or [], urgent=doc.get("urgent") or [])
 
 
 def _cells(line: str) -> list:
@@ -216,15 +234,19 @@ def status_page_part(now, tree) -> dict:
     except OSError:
         why.append("the planning copy's own status is unreadable")
     lines, needs, rows = [], [], False
-    updated = re.search(r"Updated (\d{1,2} \w{3} \d{4})", text)
-    if updated:
-        lines.append(f"Page last updated {updated.group(1)}")
+    updated = re.search(r"Updated (\d{1,2} [A-Za-z]+ \d{4})", text)
+    edited = None
+    for form in ("%d %b %Y", "%d %B %Y"):
         try:
-            edited = datetime.strptime(updated.group(1), "%d %b %Y").date()
-            if (now.astimezone(R.ZONE).date() - edited).days > PAGE_STALE_DAYS:
-                why.append(f"the page was last updated {updated.group(1)}")
+            edited = datetime.strptime(updated.group(1), form).date() if updated and not edited else edited
         except ValueError:
             pass
+    if edited is None:
+        why.append("the page's own date can't be read")
+    else:
+        lines.append(f"Page last updated {updated.group(1)}")
+        if (now.astimezone(R.ZONE).date() - edited).days > PAGE_STALE_DAYS:
+            why.append(f"the page was last updated {updated.group(1)}")
     for line in text.splitlines():
         cells = _cells(line)
         if len(cells) >= 6 and cells[0].isdigit():
@@ -270,8 +292,7 @@ def gather(now, observations: Path) -> dict:
 
 
 def put_marker(doc: dict, destination: str = MARKER, *, runner=run) -> bool:
-    body = json.dumps({"date": doc["date"], "gathered_at": doc["gathered_at"],
-                       "parts": {key: part["state"] for key, part in doc["parts"].items()}})
+    body = json.dumps({"schema": "minimoi.morning.marker.v1", "date": doc["date"], "gathered_at": doc["gathered_at"]})
     try:
         runner(["aws", "s3", "cp", "-", destination, "--sse", "AES256", "--region", "us-east-1", "--only-show-errors"],
                timeout=60, stdin=body)
