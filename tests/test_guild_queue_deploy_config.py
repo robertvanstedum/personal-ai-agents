@@ -74,6 +74,7 @@ def test_dockerignore_excludes_only_the_queue_and_curator_runtime_data():
     assert not _ignored(patterns, "data/guild/experiment_projection.json")
     assert not _ignored(patterns, "data/guild/cos_context.json")
     data_patterns = [p for p in patterns if p.startswith("data")]
-    assert data_patterns == ["data/guild/build_queue.json", "data/research-intelligence/"]
+    assert data_patterns == ["data/guild/build_queue.json", "data/research-intelligence/",
+                             "data/guild/private/", "data/guild/career_opportunities.json"]  # private files
     assert _ignored(patterns, "data/research-intelligence/synthetic-runtime.json")
     assert not _ignored(patterns, "data/unrelated/synthetic.json")

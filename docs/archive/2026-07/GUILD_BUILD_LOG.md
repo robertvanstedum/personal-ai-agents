@@ -107,7 +107,7 @@ Fresh-first sorting with tiered Telegram thresholds:
 - URL: https://jobs.comcast.com/job/philadelphia/principal-engineer-agentic-ai/45483/94521326256
 - Why 9.0: exact title match, major US telecom (30-year background transfers directly),
   role is explicitly about reusable agents + multi-agent orchestration + LLM-as-a-Judge,
-  Chicago metro presence, T-Mobile end date aligns with hiring window
+  Chicago metro presence, timing fits
 - Genuine gap: no Google ADK or Gemini Enterprise background (Comcast is Google-ecosystem)
 - Applied: 2026-06-09
 

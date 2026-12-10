@@ -136,6 +136,7 @@ app.jinja_env.filters['clean_spec_title'] = _clean_spec_title
 
 # Load config
 from minimoi_portal import config as _cfg  # noqa: E402
+from domains.guild.private_paths import cos_context_path, cos_context_write_path  # noqa: E402
 
 app.secret_key = _cfg.SECRET_KEY
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=_cfg.SESSION_LIFETIME_DAYS)
@@ -282,23 +283,6 @@ def requires_domain(domain: str):
 
 from minimoi_portal import uat_signin as _uat_signin  # noqa: E402
 _uat_signin.install(app, session)  # staging-only UAT door; 404 everywhere else (SPEC_AUTOMATIC_UAT §2)
-
-
-@app.route("/capture-auth")
-def capture_auth():
-    """Snapshot-tooling session bootstrap for capture_snapshot.py.
-
-    SECURITY: gated on a pre-shared secret, NOT on remote_addr. The prior
-    remote_addr==127.0.0.1 check was unsafe here: behind nginx/Cloudflare the
-    app sees the proxy's loopback address as remote_addr for *all* traffic
-    (no ProxyFix), so that check could hand an owner session to the public.
-    This route is DISABLED unless CAPTURE_AUTH_SECRET is explicitly set
-    (never set in production) and the caller presents the matching token."""
-    secret = os.environ.get("CAPTURE_AUTH_SECRET")
-    if not secret or not secrets.compare_digest(request.args.get("token", ""), secret):
-        return "Forbidden", 403
-    session["user"] = {"username": "robert", "tier": "owner", "display_name": "Robert"}
-    return "ok", 200
 
 
 @app.route("/preview/")
@@ -2313,10 +2297,7 @@ def guild_career():
     # Read targeting criteria from cos_context.json (read-only, no fallback needed)
     try:
         import json as _json
-        _ctx = _json.loads(
-            (__import__('pathlib').Path(__file__).parent.parent /
-             "domains/guild/config/cos_context.json").read_text()
-        )
+        _ctx = _json.loads(cos_context_path().read_text())
         targeting = _ctx.get("career_focus", {})
     except Exception:
         targeting = {}
@@ -2357,10 +2338,7 @@ def guild_career_active():
 
     try:
         import json as _json
-        _cf = _json.loads(
-            (__import__('pathlib').Path(__file__).parent.parent /
-             "domains/guild/config/cos_context.json").read_text()
-        ).get("career_focus", {})
+        _cf = _json.loads(cos_context_path().read_text()).get("career_focus", {})
     except Exception:
         _cf = {}
 
@@ -2450,7 +2428,7 @@ def add_position():
 @app.route("/guild/career-focus/edit")
 @_require_owner
 def guild_career_focus_edit():
-    ctx_path = REPO_DIR / "domains/guild/config/cos_context.json"
+    ctx_path = cos_context_path()
     try:
         ctx = json.loads(ctx_path.read_text())
     except Exception:
@@ -2469,7 +2447,7 @@ def guild_career_focus_edit():
 @app.route("/guild/career-focus/save", methods=["POST"])
 @_require_owner
 def guild_career_focus_save():
-    ctx_path = REPO_DIR / "domains/guild/config/cos_context.json"
+    ctx_path = cos_context_path()
     try:
         ctx = json.loads(ctx_path.read_text())
     except Exception:
@@ -2511,7 +2489,9 @@ def guild_career_focus_save():
     cf["milestones"] = clean_milestones
 
     try:
-        ctx_path.write_text(json.dumps(ctx, indent=2, ensure_ascii=False))
+        target = cos_context_write_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(ctx, indent=2, ensure_ascii=False))
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 

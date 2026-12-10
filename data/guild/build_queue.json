@@ -642,7 +642,7 @@
     "spec_file": "spec_career_two_page_2026-06-11.md",
     "status": "deferred",
     "github_issue": null,
-    "blocked_reason": "Robert decision 2026-06-24 — job search focus shifted, defer until further notice",
+    "blocked_reason": "Owner decision 2026-06-24 — priorities shifted, defer until further notice",
     "last_transition_at": "2026-06-24T04:19:53.793989+00:00"
   },
   {
@@ -889,7 +889,7 @@
     "github_issue": null,
     "blocked_reason": "Open questions on what to surface publicly",
     "last_transition_at": "2026-07-06T00:51:24Z",
-    "notes": "README rewrite (portfolio quality), archive old docs and superseded specs, stale issue cleanup, remove sensitive references. Goal: repo presentable for T-Mobile AI team review. Design doc: design_github_docs_cleanup_2026-07-04.md."
+    "notes": "README rewrite (portfolio quality), archive old docs and superseded specs, stale issue cleanup, remove sensitive references. Goal: repo presentable for external review. Design doc: design_github_docs_cleanup_2026-07-04.md."
   },
   {
     "id": 127,
@@ -911,7 +911,7 @@
     "priority": "normal",
     "blocked_reason": "Gates on #117 Guild navigation redesign completion — do not start before #117 is done",
     "last_transition_at": "2026-07-07T00:00:00Z",
-    "notes": "Guild currently does three jobs: Build (specs, queue, roadmap — shareable with collaborators), CoS (career, operations, agent coordination — private to Robert), and navigation container. Separate into two standalone domains. Build domain becomes shareable — appropriate for external review by collaborators or the T-Mobile AI team. CoS domain stays private, owns the memory layer and OpenClaw integration."
+    "notes": "Guild currently does three jobs: Build (specs, queue, roadmap — shareable with collaborators), CoS (operations, agent coordination — private to Robert), and navigation container. Separate into two standalone domains. Build domain becomes shareable — appropriate for external review by collaborators. CoS domain stays private, owns the memory layer and OpenClaw integration."
   },
   {
     "id": 129,

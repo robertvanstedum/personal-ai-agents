@@ -77,14 +77,6 @@ coordination partner, not just a command responder.
 Target: next month.
 Gate: design session first → docs/design/cos_page_[date].md
 
-### Career focus active through August
-Job search is the near-term forcing function. Career Two-Page
-Redesign (#7) is spec_ready. The Guild career pipeline needs to
-surface the right things at the right time through August 3.
-
-Target: before Aug 3.
-Spec: docs/specs/spec_career_two_page_2026-06-11.md
-
 ---
 
 ## Directional — clear intent, timeline not locked

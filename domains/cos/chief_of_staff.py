@@ -57,6 +57,7 @@ from domains.cos.confer_service import (
     parse_explicit_reminder,
 )
 from domains.cos.cost_checkpoint import run_cost_checkpoint
+from domains.guild.private_paths import cos_context_path
 from domains.cos import conversation_log
 from domains.cos import history as cos_history
 from domains.cos.store import memory as cos_memory_store
@@ -71,7 +72,7 @@ from services.model_gateway.cost_reporting import checkpoint_from_files
 # ── Paths ─────────────────────────────────────────────────────────────────────
 
 BASE_DIR        = Path(__file__).parent.parent.parent   # repo root
-COS_CONTEXT_FILE = BASE_DIR / "domains/guild/config/cos_context.json"
+COS_CONTEXT_FILE = cos_context_path()
 COS_SOUL_FILE    = BASE_DIR / "domains/guild/config/cos_soul.md"
 COS_MEMORY_FILE  = BASE_DIR / "data/cos_memory.md"
 AGENDA_FILE      = BASE_DIR / "data/guild/cos_agenda.json"

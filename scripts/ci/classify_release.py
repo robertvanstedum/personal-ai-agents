@@ -43,6 +43,9 @@ def _is_release_only(path: str) -> bool:
         # A nightly full-suite run on GitHub's runners; it deploys nothing.
         ".github/workflows/nightly-tests.yml",
         ".github/workflows/branch-guards.yml",
+        # The pull request's note on what a merge deploys, and its workflow: CI only, they deploy nothing.
+        "scripts/ci/merge_effect.py",
+        ".github/workflows/merge-note.yml",
     }
     return (
         path in exact

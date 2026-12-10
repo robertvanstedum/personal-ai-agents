@@ -112,7 +112,7 @@ for LLM inference), one-time cost.
 > case for spot pricing. Don't buy fixed infrastructure for variable
 > demand.]
 
-> [FLAG: constraint — contract ends August 3. The Learning System cannot
+> [FLAG: constraint — a near-term date. The Learning System cannot
 > wait for a hardware purchase cycle. AWS spot is available immediately.]
 
 ---
@@ -144,7 +144,7 @@ Year 1 actual cost (free tier on web apps): ~$20-40/month.**
 
 ## Constraints that shaped this
 
-**Contract ends August 3 (~7 weeks from decision date).** The
+**A near-term date (~7 weeks from decision date).** The
 Learning System roadmap could not wait for a hardware purchase,
 setup, and configuration cycle. AWS is operational within hours.
 The Mac Mini would take a week of setup before it's production-ready.

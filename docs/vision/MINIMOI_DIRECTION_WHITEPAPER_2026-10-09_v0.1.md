@@ -20,7 +20,7 @@ Three things in mini-moi are durable because the whole industry is now building 
 Four findings matter for the next quarter.
 
 1. **The Vault is the most leverageable thing in mini-moi.** Every major assistant added memory in the first half of 2026, none of it portable, and a research and standards push (Stanford HAI with the Gates Foundation, Mozilla and AWS; MacPaw's Portable Memory proposal; Vana) is now arguing for exactly what the Vault is: a user-governed memory layer in plain files that moves across tools. thinkingstore.ai is a real position, and the owner page should say so.
-2. **The journal already implements the four rules the field just wrote down for shared agent memory.** A 2026 paper on governed shared memory names four failure modes: unauthorized leakage, stale propagation, contradiction persistence, provenance collapse. mini-moi's scope tags, freshness fields, supersedes links and source hashes answer them one for one. That is a defensible story in any interview.
+2. **The journal already implements the four rules the field just wrote down for shared agent memory.** A 2026 paper on governed shared memory names four failure modes: unauthorized leakage, stale propagation, contradiction persistence, provenance collapse. mini-moi's scope tags, freshness fields, supersedes links and source hashes answer them one for one. That is a defensible story.
 3. **The main risk is not technical.** It is building more coordination than one person's use justifies. Grok said it and Claude Code's review shows it: the use side (Vault coverage, backup, CoS context) is thinner than the build side. The use-week test is the governor.
 4. **Five ideas are worth borrowing now,** all small: time-validity on decisions, lessons written as skill files, scheduled reflection with owner review, verifiable deletion in the Vault, and spend per topic in the brief. None changes the architecture.
 
@@ -76,7 +76,7 @@ Against that, a distinct movement argues that memory belongs to the user. Stanfo
 
 The Vault is this movement's artifact, built by one person for his own use. Its design choices match the proposals point for point: plain Markdown/JSON/JSONL files, content-addressed editions, provenance and coverage, readable without the application, export with schema. Where the proposals are still papers, the Vault has a shelf with roughly 900 records and 100,000 turns captured since October 3, and headless tools in the beta plan.
 
-**What this means:** thinkingstore.ai should be described in the field's words, "portable memory you own," and the Vault's owner page should name the Stanford and MacPaw work as fellow travellers. For the job search, this is the sentence: *I built a user-owned portable memory layer across four AI vendors before the standards existed, and it is the record my agents work from.*
+**What this means:** thinkingstore.ai should be described in the field's words, "portable memory you own," and the Vault's owner page should name the Stanford and MacPaw work as fellow travellers. In one sentence: *I built a user-owned portable memory layer across four AI vendors before the standards existed, and it is the record my agents work from.*
 
 ### 3.3 Governed shared memory for multiple agents: we already follow the rules
 
@@ -166,11 +166,9 @@ What would turn it into a dead end, and the guardrail for each:
 
 ## 7. Where the leverage is, near term
 
-**Job search.** The reorganization gives a story that maps to the roles being hired for in 2026: harness engineering, agent memory, multi-agent governance, portable personal data. Told in Robert's own frame, integration seams and provenance in a billing-grade system, it is distinctive rather than generic. Three sentences, each true and each verifiable in the public repo: *I built a harness that lets four vendors' agents build and review production code with attributed receipts. I built a user-owned portable memory layer before the standards existed. I run the whole thing for my own daily use and judge it by whether it makes me better.*
-
 **Thinking Store as a product.** The Stanford/Mozilla/AWS report, MacPaw's open format and startup pitches for a "personal AI memory vault" show demand forming on the user-owned side. thinkingstore.ai can be positioned as the reference implementation for one person, with the Vault's owner page as its manifesto and T1's headless tools as its proof. Whether it becomes a product is a later decision; being able to describe it as one is leverage now.
 
-**Prototype Lab and Connect HQ.** These are the demonstrations that make the harness tangible to a telecom employer: a build loop that produced a synthetic BSS demo with Zuora and Salesforce adapters, reviewed by several agents, with the decision trail in the Vault.
+**Prototype Lab and Connect HQ.** These are the demonstrations that make the harness tangible to an outside reader: a build loop that produced a synthetic BSS demo with Zuora and Salesforce adapters, reviewed by several agents, with the decision trail in the Vault.
 
 **The GitHub release.** The README's outward paragraph should carry the translation (harness, portable memory, governed shared memory, cross-agent review) once, with the plain-English version beside it, and point to this paper for the longer argument.
 
