@@ -209,7 +209,7 @@ def test_production_deploy_refreshes_host_curator_cron_scripts():
     ):
         assert f"{variable}=$(base64 -w 0 {path})" in workflow
 
-    assert "SCOPED_DEPLOY=$(base64 -w 0 scripts/operations/deploy_scoped_release.sh)" in workflow
+    assert "SCOPED_DEPLOY=$(gzip -9 -c scripts/operations/deploy_scoped_release.sh | base64 -w 0)" in workflow
     assert "runuser -u ec2-user -- /opt/minimoi/scripts/setup_ec2_cron.sh" in scoped_deploy
     assert "python -m scripts.x.x_pull_incremental" in curator_cron
     assert "python domains/curator/curator_rss_v2.py" in curator_cron
