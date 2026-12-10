@@ -43,10 +43,10 @@ def test_each_file_arrives_byte_for_byte(tmp_path):
     assert len(commands) >= 9
     for command in commands:
         variable = re.match(r"echo \$([A-Z_]+)", command).group(1)
-        source = re.search(rf"^\s*{variable}=\$\((?:base64 -w 0|gzip -9 -c) ([^\s)]+)", assignments, re.M).group(1)
         target = re.search(r"> (/opt/minimoi/\S+)$", command)
         if target is None:      # the release manifest is piped into the installer, not written to a file
             continue
+        source = re.search(rf"^\s*{variable}=\$\((?:base64 -w 0|gzip -9 -c) ([^\s)]+)", assignments, re.M).group(1)
         arrived = tmp_path / variable
         bash(assignments + command.replace(target.group(1), str(arrived)))
         assert arrived.read_bytes() == (ROOT / source).read_bytes(), variable
