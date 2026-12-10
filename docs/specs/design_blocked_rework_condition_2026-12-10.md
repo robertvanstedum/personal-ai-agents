@@ -44,6 +44,16 @@ Both pages post a stage and a condition. One rule, on both pages:
 `QueueStore.save_status` takes an optional `stage` for this. It must be a
 stage, never blocked or rework. Without it the earlier rules apply unchanged.
 
+**Idempotency.** When a stage is sent with a condition, it is part of the
+Save's request hash. The same idempotency key resubmitted with another stage
+or another condition is refused as `idempotency_mismatch` (nothing written);
+the identical request gets the first receipt back. A Save without a stage
+hashes exactly as before.
+
+**Saved views** (Shop floor: Ready, In progress, Roadmap) read the stage an
+item holds, like the Stage filter: an item blocked in build is in In progress
+and in Trouble.
+
 **No-op Save.** A Save that changes nothing (same status; for a condition,
 the same reason and the same stage) writes nothing, adds no journal entry and
 returns `unchanged`. `last_transition_at` is never re-timed by a no-op.
@@ -62,6 +72,9 @@ the stage before the condition was not recorded.
   `trouble_from`.
 - Clearing the condition without choosing: refused with "Choose a stage for
   #N …. Nothing was saved". The item is never written as idea.
+- An item whose stored status is not a known stage (for example "shipped"),
+  saved with no stage and no condition, is refused with its own message:
+  "its stored status is not a stage the page knows".
 
 ## Display
 

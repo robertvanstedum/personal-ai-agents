@@ -19,10 +19,10 @@
   <span class="bl-views" role="group" aria-label="Saved views" data-bl-views>
     {% for key, label, help in [
       ('next', 'Ranked', 'All ranked items, grouped by rank; ties are allowed'),
-      ('ready', 'Ready', 'Stage spec ready'),
-      ('progress', 'In progress', 'Stage design or in build'),
+      ('ready', 'Ready', 'Stage spec ready, with or without a condition'),
+      ('progress', 'In progress', 'Stage design or in build, with or without a condition'),
       ('trouble', 'Trouble', 'Condition blocked or rework: stays here until the condition is cleared'),
-      ('roadmap', 'Roadmap', 'Idea, backlog or deferred (deferred is paused, never done)'),
+      ('roadmap', 'Roadmap', 'Stage idea, backlog or deferred, with or without a condition (deferred is paused, never done)'),
       ('unassigned', 'Unassigned release', 'No explicit release recorded'),
       ('all', 'All', 'Every item, including done, cancelled and superseded')] %}
     <button type="button" class="bl-view" data-bl-view="{{ key }}" aria-pressed="{{ 'true' if key == 'next' else 'false' }}" title="{{ help }}">{{ label }} <span class="bl-view-n" data-bl-view-n></span></button>

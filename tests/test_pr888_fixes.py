@@ -392,6 +392,52 @@ class TestHistory:
         assert "no transitions yet" not in script
 
 
+# ── Second review of PR 891 ─────────────────────────────────────────────────
+
+class TestSecondReview:
+    def test_same_key_with_another_stage_is_refused_not_answered_with_the_first_receipt(
+            self, portal_client, queue_file):
+        path = queue_file([_item(1, "blocked", trouble_from="in_build", trouble_reason="waiting",
+                                 blocked_reason="waiting", trouble_since="2026-09-01T00:00:00Z")])
+        fields = _form(_page(portal_client, "?status=all"), 1, "status")
+        first = dict(fields, status="design")
+        assert "save=saved" in _post(portal_client, 1, "status", first)
+        assert _stored(path)["trouble_from"] == "design"
+        # The same rendered form (same key, old digest) resubmitted with another stage.
+        before = path.read_text()
+        again = dict(fields, status="spec_ready")
+        assert "save=idempotency_mismatch" in _post(portal_client, 1, "status", again)
+        assert path.read_text() == before and _stored(path)["trouble_from"] == "design"
+        # The identical request is a repeat: the first receipt, nothing written twice.
+        location = _post(portal_client, 1, "status", first)
+        assert "save=saved" in location and path.read_text() == before
+
+    def test_same_key_with_another_condition_is_refused(self, portal_client, queue_file):
+        path = queue_file([_item(1, "in_build")])
+        fields = _form(_page(portal_client, "?status=all"), 1, "status")
+        assert "save=saved" in _post(portal_client, 1, "status", dict(fields, condition="blocked", note="w"))
+        before = path.read_text()
+        assert "save=idempotency_mismatch" in _post(portal_client, 1, "status",
+                                                   dict(fields, condition="rework", note="w"))
+        assert path.read_text() == before
+
+    def test_unknown_status_without_a_stage_gets_an_accurate_message(self, portal_client, queue_file):
+        path = queue_file([_item(1, "shipped")])
+        before = path.read_text()
+        page = _page(portal_client, "?status=all")
+        fields = _form(page, 1, "status")
+        assert fields["status"] == "" and fields["condition"] == ""
+        assert "stage is not one the page knows" in page
+        location = _post(portal_client, 1, "status", fields)
+        assert "save=pick_stage_unknown" in location and path.read_text() == before
+        banner = portal_client.get(location.replace("http://localhost", "")).get_data(as_text=True)
+        assert "its stored status is not a stage the page knows" in banner
+        assert "never recorded" not in banner
+        assert "save=saved" in _post(portal_client, 1, "status", dict(_form(_page(portal_client, "?status=all"),
+                                                                             1, "status"), status="backlog"))
+        assert _stored(path)["status"] == "backlog"
+
+
 # ── Reader ───────────────────────────────────────────────────────────────────
 
 class TestNormalizeConditionFields:

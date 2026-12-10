@@ -1569,7 +1569,10 @@ _QUEUE_BANNERS = {
     "idempotency_mismatch": ("warn", "This form was already used to save a different change. Nothing was saved; reload the page and try again"),
     "invalid": ("warn", "That change is not allowed. Nothing was saved"),
     "unchanged": ("ok", "Nothing changed on #{item}, so nothing was saved"),
+    # No stage was chosen: clearing blocked/rework whose stage was never
+    # recorded, or an item whose stored status is not one the page knows.
     "pick_stage": ("warn", "Choose a stage for #{item}: the stage before blocked or rework was never recorded. Nothing was saved"),
+    "pick_stage_unknown": ("warn", "Choose a stage for #{item}: its stored status is not a stage the page knows. Nothing was saved"),
     "checked": ("ok", "Marked checked"),
 }
 _QUEUE_RESULT_PARAMS = ("save", "receipt", "item", "audit")
@@ -2798,7 +2801,10 @@ def update_build_status(item_id):
             return _queue_redirect("invalid", item_id)
         new_status, stage_arg = condition, (stage or None)
     elif not stage:
-        return _queue_redirect("pick_stage", item_id)
+        items, _unreadable = _read_build_queue()
+        current = next((i for i in items if i.get("id") == item_id), None)
+        held = isinstance(current, dict) and current.get("status") in trouble
+        return _queue_redirect("pick_stage" if held else "pick_stage_unknown", item_id)
     else:
         # A plain status post (older forms that still list blocked) works as before.
         new_status = stage

@@ -40,7 +40,11 @@ export function planStatusSave(r, { stage = '', condition = '', reason = '' } = 
     if (same) return { unchanged: true };
     return { to: condition, stage: chosen || null, note: why };
   }
-  if (!chosen) return { error: 'Choose a stage: the stage before blocked or rework was never recorded. Nothing was saved.' };
+  if (!chosen) {
+    return { error: r.condition
+      ? `Choose a stage: the stage before ${r.condition} was never recorded. Nothing was saved.`
+      : 'Choose a stage: this item has no stage the page knows. Nothing was saved.' };
+  }
   if (chosen === r.status) return { unchanged: true };
   return { to: chosen, stage: null, note: null };
 }
@@ -62,3 +66,15 @@ export function stageLabel(r) {
   if (r.condition) return stage ? `${nice(stage)} · ${r.condition}` : r.condition;
   return nice(stage);
 }
+
+// The saved views, by the stage an item holds (an item blocked in build is in
+// "In progress" and in "Trouble"), the same way the Stage filter reads it.
+export const VIEWS = {
+  next: (r) => !!r.owner_rank,
+  ready: (r) => stageOf(r) === 'spec_ready',
+  progress: (r) => ['design', 'in_build'].includes(stageOf(r)),
+  trouble: (r) => TROUBLE.includes(r.condition || r.status),
+  roadmap: (r) => ['idea', 'backlog', 'deferred'].includes(stageOf(r)),
+  unassigned: (r) => !r.release,
+  all: () => true,
+};

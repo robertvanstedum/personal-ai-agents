@@ -948,6 +948,12 @@ class QueueStore:
         change = {"status": to, "blocked_reason": reason if to == "blocked" else None}
         if to == "rework":
             change["trouble_reason"] = reason
+        if stage and to in TROUBLE:
+            # Part of the request hash (Build Log item 177): the same key with
+            # another stage is a different change, so it is refused as
+            # idempotency_mismatch rather than answered with the first receipt.
+            # Added only when sent, so earlier hashes stay the same.
+            change["stage"] = stage
         return self._update(op="status", item_id=item_id, expect_item_digest=expect_item_digest,
                             mutate=mutate, change=change, principal=principal, via=via,
                             idempotency_key=idempotency_key, audit=audit)

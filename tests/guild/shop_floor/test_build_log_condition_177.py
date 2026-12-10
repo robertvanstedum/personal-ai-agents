@@ -117,6 +117,44 @@ def test_the_queue_read_carries_the_issue_link(load_portal):
     assert rows[12]["github_link"] is None
 
 
+def test_api_same_key_with_another_stage_is_a_mismatch(staging):
+    client = staging.owner()
+    token = staging.csrf(client)
+    assert _save(staging, client, token, 12, "blocked", "waiting").status_code == 200
+    digest = qs.item_digest(_items(staging)[12])
+    body = {"to": "blocked", "note": "waiting", "stage": "design", "expect_item_digest": digest,
+            "idempotency_key": "c177-same-key-0001"}
+    first = client.post(f"{API}/queue/items/12/status", json=body, headers=write_headers(token))
+    assert first.get_json()["result"] == "saved" and _items(staging)[12]["trouble_from"] == "design"
+    before = staging.queue_path.read_bytes()
+    other = client.post(f"{API}/queue/items/12/status", json=dict(body, stage="spec_ready"),
+                        headers=write_headers(token))
+    assert other.status_code == 409 and other.get_json()["result"] == "idempotency_mismatch"
+    assert staging.queue_path.read_bytes() == before
+    repeat = client.post(f"{API}/queue/items/12/status", json=body, headers=write_headers(token)).get_json()
+    assert repeat["result"] == "saved" and repeat["repeated"] and repeat["receipt_id"] == first.get_json()["receipt_id"]
+
+
+def test_store_hash_includes_the_stage_only_when_sent(tmp_path):
+    s, path = _store_with(tmp_path, [{"id": 1, "spec_title": "T", "status": "in_build",
+                                      "last_transition_at": "2026-09-01T00:00:00Z"}])
+    d = _digest(path)
+    assert s.save_status(1, "blocked", expect_item_digest=d, note="w", principal="r", idempotency_key="k-stage-1",
+                         stage="design").ok
+    other = s.save_status(1, "blocked", expect_item_digest=d, note="w", principal="r", idempotency_key="k-stage-1",
+                          stage="spec_ready")
+    assert other.result == qs.IDEMPOTENCY_MISMATCH
+    # A Save without a stage hashes as before, so older keys and receipts still match.
+    intents = [json.loads(line) for line in (tmp_path / qs.JOURNAL_NAME).read_text().splitlines()]
+    first = next(r for r in intents if r.get("kind") == "intent")
+    assert first["change_hash"] == qs.change_hash("status", 1, {"status": "blocked", "blocked_reason": "w",
+                                                                "stage": "design"})
+    assert s.save_status(1, "done", expect_item_digest=_digest(path), principal="r", idempotency_key="k-plain-1").ok
+    intents = [json.loads(line) for line in (tmp_path / qs.JOURNAL_NAME).read_text().splitlines()]
+    plain = [r for r in intents if r.get("kind") == "intent"][-1]
+    assert plain["change_hash"] == qs.change_hash("status", 1, {"status": "done", "blocked_reason": None})
+
+
 # ── Lights and Needs you count by condition ──────────────────────────────────
 
 def test_lights_and_needs_count_the_condition(load_portal):
@@ -228,6 +266,12 @@ const out = {
     orphan_in_build: b.stageFilterPasses(orphan, 'in_build'),
   },
 };
+const ranked = { ...blocked, owner_rank: 1 };
+out.views = Object.fromEntries(Object.keys(b.VIEWS).map((k) => [k, {
+  blocked_in_build: b.VIEWS[k](blocked), orphan: b.VIEWS[k](orphan), plain: b.VIEWS[k](plain),
+  blocked_ready: b.VIEWS[k]({ ...blocked, condition_from: 'spec_ready' }),
+  rework_backlog: b.VIEWS[k]({ ...blocked, status: 'rework', condition: 'rework', condition_from: 'backlog' }),
+}]));
 console.log(JSON.stringify(out));
 """
 
@@ -270,9 +314,27 @@ def test_js_stage_filter_follows_the_condition_model(js):
                             "plain_in_build": True, "orphan_in_build": False}
 
 
+def test_js_views_use_the_held_stage(js):
+    v = js["views"]
+    assert v["progress"] == {"blocked_in_build": True, "orphan": False, "plain": True, "blocked_ready": False,
+                             "rework_backlog": False}
+    assert v["ready"]["blocked_ready"] and not v["ready"]["blocked_in_build"]
+    assert v["roadmap"]["rework_backlog"] and not v["roadmap"]["plain"]
+    assert v["trouble"] == {"blocked_in_build": True, "orphan": True, "plain": False, "blocked_ready": True,
+                            "rework_backlog": True}
+    assert all(v["all"].values())
+
+
+def test_view_tooltips_say_the_stage_counts_with_a_condition(staging):
+    page = staging.owner().get("/guild-next/guild/build/log").get_data(as_text=True)
+    assert "Stage design or in build, with or without a condition" in page
+    assert "Stage spec ready, with or without a condition" in page
+
+
 def test_the_drawer_uses_the_rules_and_never_disables_the_stage():
     page_js = (JS.parent / "build_log.js").read_text()
     assert "planStatusSave(" in page_js and "stageFilterPasses(" in page_js
+    assert "const VIEWS" not in page_js and "VIEWS }" not in page_js.replace("VIEWS, ", "")
     assert "sel.disabled" not in page_js and "effectiveTo" not in page_js
     # "Suggest: back to" clears the condition as well as setting the stage.
     back = page_js[page_js.index("const back = e.target.closest('[data-bl-back]')"):]

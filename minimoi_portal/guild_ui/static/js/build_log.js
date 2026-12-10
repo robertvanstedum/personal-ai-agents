@@ -9,18 +9,9 @@ import { $, $$, el, announce } from './dom.js';
 import { apiGet, apiPost, recordMode } from './api.js';
 import { saveStatus, markChecked, kindOf, newKey } from './actions.js';
 import { load, save, isObj } from './state.js';
-import { TROUBLE, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
+import { TROUBLE, VIEWS, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
 
 const PHONE = '(max-width: 640px)';
-const VIEWS = {
-  next: (r) => !!r.owner_rank,
-  ready: (r) => r.status === 'spec_ready',
-  progress: (r) => ['design', 'in_build'].includes(r.status),
-  trouble: (r) => TROUBLE.includes(r.status),
-  roadmap: (r) => ['idea', 'backlog', 'deferred'].includes(r.status),
-  unassigned: (r) => !r.release,
-  all: () => true,
-};
 const COLS = [
   { k: 'rank', label: 'Rank', filter: 'select' },
   { k: 'title', label: 'ID / title', filter: 'text', locked: true },
