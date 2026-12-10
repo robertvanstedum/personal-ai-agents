@@ -1,5 +1,6 @@
 """The note on a pull request must say what the release will really do (INIT-2026-0029 block 1)."""
 
+import os
 import re
 import subprocess
 from datetime import datetime, timezone
@@ -139,7 +140,71 @@ def test_a_merge_also_deploys_what_is_on_main_and_not_yet_live(repo):
     assert result["deploys"]["services"] == ["portal", "german", "system-bot"]
     assert result["waiting_paths"] == 1 and result["read_at"] == "2026-12-10T12:00Z"
     note = me.render(result)
-    assert "Already on main, not yet deployed" in note and "This change alone: 2 of 9 services restart" in note
+    assert "Already on main, not yet recorded as deployed" in note and "This change alone: 2 of 9 services restart" in note
+
+
+def test_reverting_a_change_that_is_still_deploying_is_not_documents_only(repo):
+    root, deployed = repo
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    compose = root / "docker-compose.prod.yml"
+    compose.write_text("services:\n  curator:\n    image: one\n")
+    git("add", "-A")
+    git("commit", "-qm", "compose")
+    deployed = git("rev-parse", "HEAD")
+    compose.write_text("services:\n  curator:\n    image: two\n")
+    (root / "minimoi_portal/app.py").write_text("changed")
+    git("commit", "-qam", "waiting")
+    git("checkout", "-qb", "revert")
+    git("revert", "--no-edit", "HEAD")
+    result = me.merge_reading("revert", "main", repository="o/r", root=root, fetch=runs_for(deployed), now=NOW)
+    # Against the last deploy the two changes cancel out; if the waiting deploy finishes first, the revert restarts both.
+    assert result["deploys"]["services"] == ["portal", "curator"] == result["own"]["services"]
+    assert "2 of 9 services restart: portal, curator" in me.render(result)
+
+
+def test_a_rerun_reads_main_as_it_is_now(tmp_path):
+    def git(where, *args):
+        return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(where, name):
+        (where / name).write_text(name)
+        git(where, "add", "-A")
+        git(where, "commit", "-qm", name)
+        return git(where, "rev-parse", "HEAD")
+
+    origin, runner = tmp_path / "origin", tmp_path / "runner"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    commit(origin, "start")
+    git(origin, "checkout", "-qb", "change")
+    head = commit(origin, "theirs")
+    git(origin, "checkout", "-q", "main")
+    subprocess.run(["git", "clone", "-q", str(origin), str(runner)], check=True)
+    git(runner, "checkout", "-q", "--detach", "origin/main")
+    git(runner, "merge", "-q", "--no-ff", "--no-edit", head)       # what the run was first given
+    first = git(runner, "rev-parse", "HEAD")
+    moved = commit(origin, "landed-since")
+
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["merge-note"]["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "trial")
+    output = tmp_path / "output"
+
+    def run():
+        git(runner, "checkout", "-q", "--detach", first)           # a re-run checks the same commit out again
+        subprocess.run(["bash", "-e", "-c", script], cwd=runner, check=True, capture_output=True,
+                       env={**os.environ, "GITHUB_OUTPUT": str(output)})
+
+    run()
+    assert git(runner, "rev-parse", "HEAD^1") == moved and git(runner, "rev-parse", "HEAD^2") == head
+    assert not output.exists()
+    git(origin, "merge", "-q", "--no-ff", "--no-edit", "change")    # once merged there is nothing to say
+    run()
+    assert output.read_text() == "on_main=true\n"
 
 
 def test_an_unreadable_deploy_history_is_said_not_guessed(repo):
