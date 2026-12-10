@@ -34,7 +34,10 @@ LABELS = {
     "memory_search": "Searched memory", "memory_get": "Read from memory", "image": "Looked at an image",
     "message": "Sent a message", "cron": "Checked the schedule",
     "minimoi_vault_search": "Searched the Vault",
-    "minimoi_github_issues": "Looked up GitHub issues", "minimoi_github_get": "Read GitHub", "minimoi_web_fetch": "Read a web page",
+    "minimoi_github_issues": "Looked up GitHub issues", "minimoi_github_get": "Read GitHub",
+    "minimoi_change_impact": "Checked what a merge deploys", "minimoi_live_status": "Checked what is live",
+    "minimoi_work_status": "Checked what is open and waiting",
+    "minimoi_web_fetch": "Read a web page",
     "minimoi_issue_comment": "Proposed an issue comment", "minimoi_issue_create": "Proposed a new issue",
     "minimoi_issue_update": "Proposed an issue change",
     "minimoi_host_health": "Checked the host's health", "minimoi_host_read": "Read a file",
@@ -74,7 +77,9 @@ KINDS = {
     "read": "file_read", "minimoi_host_read": "file_read",
     "write": "file_change", "edit": "file_change", "apply_patch": "file_change", "minimoi_working_write": "file_change",
     "web_search": "web_search", "web_fetch": "web_page",
-    "minimoi_github_issues": "github", "minimoi_github_get": "github", "minimoi_web_fetch": "web_page",
+    "minimoi_github_issues": "github", "minimoi_github_get": "github",
+    "minimoi_change_impact": "github", "minimoi_live_status": "github", "minimoi_work_status": "github",
+    "minimoi_web_fetch": "web_page",
 }
 HEADLINES = {
     "command": ("Ran a command", "Ran {n} commands"),

@@ -54,6 +54,27 @@
       "status": "implemented"
     },
     {
+      "id": "delivery.change_impact.read",
+      "kind": "read",
+      "label": "Say what a merge to main would deploy",
+      "mc_tool": "minimoi_change_impact",
+      "status": "implemented"
+    },
+    {
+      "id": "delivery.live_status.read",
+      "kind": "read",
+      "label": "Say what is live on production and staging",
+      "mc_tool": "minimoi_live_status",
+      "status": "implemented"
+    },
+    {
+      "id": "work.status.read",
+      "kind": "read",
+      "label": "Say what is in flight and what is waiting",
+      "mc_tool": "minimoi_work_status",
+      "status": "implemented"
+    },
+    {
       "id": "web.page.read",
       "kind": "read",
       "label": "Read a public web page",
