@@ -301,6 +301,9 @@
               <div class="req-meta">
                 <span>{{ req.domain or '—' }}</span>
                 <span>{{ req.requested_at | string | truncate(10, true, '') }}</span>
+                {% if req.snoozed_until and req.snoozed_until > now_utc %}
+                  <span class="req-snoozed">Snoozed until {{ req.snoozed_until | string | truncate(10, true, '') }}</span>
+                {% endif %}
               </div>
             </div>
             <div class="req-actions">
@@ -312,6 +315,12 @@
                 <input type="hidden" name="status" value="rejected">
                 <button type="submit" class="btn-reject">Reject</button>
               </form>
+              {% if snooze_ready %}
+              <form method="POST" action="/guild/guest-requests/{{ req.id }}/snooze">
+                <input type="hidden" name="csrf_token" value="{{ queue_csrf_token() }}">
+                <button type="submit" class="btn-dismiss" title="Chief of Staff stops reminding you about this request for {{ snooze_days }} days">Snooze {{ snooze_days }}d</button>
+              </form>
+              {% endif %}
             </div>
           </div>
         {% endfor %}
