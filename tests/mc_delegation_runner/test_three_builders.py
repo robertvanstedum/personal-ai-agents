@@ -96,10 +96,13 @@ def test_the_temporary_folder_is_outside_the_checkout_and_starts_empty(tmp_path)
     assert list((tmp_path / "work").iterdir()) == [task]          # the work folder holds only the job (installers' idle check)
 
 
-def test_grok_and_codex_builds_need_the_test_command(tmp_path):
-    for actor in ("grok", "codex"):
-        with pytest.raises(ValueError):
-            commands.argv(actor, "build", "x", tmp_path)
+def test_a_grok_build_needs_the_test_command_and_a_held_codex_build_gets_no_shell_words(tmp_path):
+    with pytest.raises(ValueError):
+        commands.argv("grok", "build", "x", tmp_path)
+    c = commands.argv("codex", "build", "x", tmp_path)             # refused by CodexPlanLimit in any case
+    assert "only inside the sandbox" not in c[-1] and "no other shell command" not in c[-1]
+    with pytest.raises(ValueError):
+        cost.ENFORCERS["codex"].apply(c, {}, None)
 
 
 def test_grok_answers_are_read_and_named():

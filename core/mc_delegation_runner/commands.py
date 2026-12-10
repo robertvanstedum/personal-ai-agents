@@ -162,9 +162,8 @@ def argv(actor: str, scope: str, brief: str, task_dir: Path, binary: str | None 
         sandbox = "read-only" if scope == "research" else "workspace-write"
         # --ignore-user-config: none of the Mac user's Codex settings, MCP servers or model choice (his configured
         # model needs a newer CLI, 26 Oct); --json: events, from which the answer is read (dispatcher_adapter.readable).
-        if scope == "build":                    # Codex's sandbox: writes in the checkout and TMPDIR, no network
-            if test_command(test_python) is None:
-                raise ValueError("codex_build_needs_the_test_command")
+        # Codex's sandbox: writes in the checkout and TMPDIR, no network. Codex builds are held by CodexPlanLimit for now.
+        if scope == "build" and test_command(test_python) is not None:
             prompt = PREAMBLE + build_preamble(test_command(test_python), shell="codex") + brief
         return [binary or "codex", "exec", "--sandbox", sandbox, "--cd", str(task_dir), "--skip-git-repo-check", "--ephemeral",
                 "--ignore-user-config", "--json", "--color", "never", prompt]
