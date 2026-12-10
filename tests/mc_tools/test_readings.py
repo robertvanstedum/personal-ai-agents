@@ -190,6 +190,15 @@ class MergeImpact(unittest.TestCase):
         _, out = self.read(stub)
         self.assertEqual((out["files_shown"], out["release_class"]), (["docs/moved.py"], "documents"))
 
+    def test_reverting_what_main_still_waits_to_deploy_is_not_nothing(self):
+        # main holds a change not yet deployed and the pull request takes it back: end to end the files are as
+        # deployed, but if the waiting deploy lands first, the revert restarts the service again.
+        _, out = self.read(GitHub(change=["domains/german/app.py"], pending=["domains/german/app.py"]))
+        self.assertEqual((out["release_class"], out["restarts"], out["deploys_production"]),
+                         ("domain", ["german", "system-bot"], True))
+        compose = self.read(GitHub(change=["docker-compose.prod.yml"], pending=["docker-compose.prod.yml"]))[1]
+        self.assertEqual(compose["release_class"], "full")     # which services it takes back cannot be told: all
+
     def test_it_answers_as_block_1_s_module_does(self):
         paths = ["domains/german/app.py", "minimoi_portal/app.py"]
         effect = merge_effect.merge_effect(paths, root=ROOT)

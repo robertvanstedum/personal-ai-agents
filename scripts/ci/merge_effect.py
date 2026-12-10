@@ -5,8 +5,8 @@ The rules are classify_release.py's, the same ones deploy.yml applies; this modu
 It is read-only: it runs ``git`` to list changed paths and may read GitHub's public run list. Importable:
 
 * ``merge_effect(paths)``: the effect of a list of changed paths.
-* ``merge_reading(head, main, repository=...)``: the effect of merging ``head`` into ``main``, measured as deploy.yml
-  will measure it (from the last successful deploy), with the time and source of the reading.
+* ``merge_reading(head, main, repository=...)``: the most that merging ``head`` into ``main`` can deploy, counting
+  what is on main since the last successful deploy, with the time and source of the reading.
 * ``render(reading)``: that reading as a short Markdown note.
 
 merge-note.yml puts the note on every pull request to main.
@@ -89,10 +89,24 @@ def _merged(root: Path, main: str, head: str) -> str:
     return _git(root, "merge-tree", "--write-tree", main, head).splitlines()[0]
 
 
-def _effect_between(root: Path, base: str, head: str) -> dict:
-    # The same listing deploy.yml gives the classifier.
-    paths = _git(root, "diff", "--name-only", base, head).splitlines()
-    return merge_effect(paths, rules.git_compose_diff(base, head, cwd=root), root)
+def _effect_since(root: Path, bases: list[str], head: str) -> dict:
+    """The effect of releasing everything in ``head`` that differs from any of ``bases``."""
+    paths: dict[str, None] = {}                            # an ordered set
+    composed = []
+    for base in bases:
+        # The same listing deploy.yml gives the classifier.
+        changed = _git(root, "diff", "--name-only", base, head).splitlines()
+        paths.update(dict.fromkeys(changed))
+        if rules.PROD_COMPOSE in changed:
+            composed.append(rules.git_compose_diff(base, head, cwd=root))
+
+    def compose_diff() -> Optional[tuple[str, ...]]:
+        found = [diff() for diff in composed]
+        if any(services is None for services in found):
+            return None
+        return tuple(s for s in rules.ALL_SERVICES if any(s in services for services in found))
+
+    return merge_effect(list(paths), compose_diff, root)
 
 
 def _fetch_json(url: str) -> dict:
@@ -123,9 +137,11 @@ def merge_reading(head: str = "HEAD", main: str = "origin/main", *, repository: 
                   now: Optional[datetime] = None) -> dict:
     """What merging ``head`` into ``main`` will deploy.
 
-    ``deploys`` is measured from the last successful deploy, so it includes anything already on main and not yet live.
-    ``own`` is this change alone. ``deployed_commit`` is None when it could not be established (``deployed_note`` says
-    why), and ``deploys`` then equals ``own``, which is also what deploy.yml falls back to.
+    ``own`` is this change alone. ``deploys`` is the most the merge can deploy: this change together with everything
+    on main since the last successful deploy. Both count, because a deploy of main may still be running: if it
+    succeeds first, only ``own`` is deployed (a revert of it restarts what it restarted); if it does not, everything
+    since the last successful one is. ``deployed_commit`` is None when it could not be established (``deployed_note``
+    says why), and ``deploys`` then equals ``own``, which is also what deploy.yml falls back to.
     """
     main_sha = _git(root, "rev-parse", f"{main}^{{commit}}")
     head_sha = _git(root, "rev-parse", f"{head}^{{commit}}")
@@ -141,8 +157,8 @@ def merge_reading(head: str = "HEAD", main: str = "origin/main", *, repository: 
             note = f"GitHub could not be read ({type(error).__name__})"
     if deployed and not _is_ancestor(root, deployed, main_sha):
         deployed, note = None, "the last deployed commit is not part of main"
-    own = _effect_between(root, main_sha, merged)
-    deploys = _effect_between(root, deployed, merged) if deployed and deployed != main_sha else own
+    own = _effect_since(root, [main_sha], merged)
+    deploys = _effect_since(root, [deployed, main_sha], merged) if deployed and deployed != main_sha else own
     return {
         "deploys": deploys,
         "own": own,
@@ -205,7 +221,8 @@ def render(reading: dict) -> str:
         lines.append(f"- **Master Craftsman's image:** a merge does **not** release it. It holds {len(held)} changed "
                      f"file(s) ({_listed(held, 3)}), which need an `mc-agent-v*` tag.")
     if reading["deployed_commit"] and reading["waiting_paths"]:
-        lines.append(f"- **Already on main, not yet deployed:** {reading['waiting_paths']} changed file(s). This merge "
+        lines.append(f"- **Already on main, not yet recorded as deployed:** {reading['waiting_paths']} changed file(s). "
+                     "The headline counts them as well as this change: unless their deploy finishes first, this merge "
                      f"deploys them too. This change alone: {headline(own)}.")
     if not reading["deployed_commit"]:
         lines.append(f"- **Last deploy not established** ({reading['deployed_note']}): measured against `main` only.")
