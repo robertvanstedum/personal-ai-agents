@@ -407,6 +407,68 @@ class TestBuildDisciplineTitles:
         assert "&lt;b&gt;evil&lt;/b&gt;" in sent_messages[0]
 
 
+# ── SELECT cooldown filter ────────────────────────────────────────────────────
+
+class TestSelectCooldownFilter:
+    """The SELECT in _run_guest_nudge_check must filter on the 24 h cooldown."""
+
+    def test_select_filters_on_last_nudged_at(self, monkeypatch, tmp_path):
+        """Assert the SQL includes the last_nudged_at IS NULL / 24-hour clause."""
+        import re
+
+        module = _load_module(monkeypatch, tmp_path)
+
+        executed_sqls = []
+
+        class CaptureCursor:
+            def execute(self, sql, params=None):
+                executed_sqls.append(sql)
+                if "SELECT" in sql:
+                    self._rows = []
+                else:
+                    self._rows = []
+
+            def fetchall(self):
+                return self._rows
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        class FakeConn:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def cursor(self):
+                return CaptureCursor()
+
+            def commit(self):
+                pass
+
+        @contextmanager
+        def db_ctx():
+            yield FakeConn()
+
+        monkeypatch.setattr(module, "_db", db_ctx)
+
+        module._run_guest_nudge_check()
+
+        select_sqls = [s for s in executed_sqls if "SELECT" in s]
+        assert select_sqls, "expected at least one SELECT"
+        sql_normalised = " ".join(select_sqls[0].split())
+        assert "last_nudged_at IS NULL" in sql_normalised, \
+            "SELECT must include last_nudged_at IS NULL"
+        assert re.search(
+            r"last_nudged_at\s*<\s*NOW\(\)\s*-\s*INTERVAL\s+'24 hours'",
+            sql_normalised,
+        ), "SELECT must include last_nudged_at < NOW() - INTERVAL '24 hours'"
+
+
 # ── Failed-send logging safety ───────────────────────────────────────────────
 
 class TestFailedSendLogging:
