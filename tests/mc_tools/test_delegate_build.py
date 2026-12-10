@@ -115,6 +115,7 @@ class Db:
 
     def __init__(self):
         self.proposal, self.untrusted, self.tainted, self.result = None, False, False, None
+        self.locked = False
 
     # the connection
     autocommit = False
@@ -123,6 +124,7 @@ class Db:
         return self
 
     def __exit__(self, *exc):
+        self.locked = False
         return False
 
     def close(self):
@@ -176,7 +178,7 @@ class Db:
         elif "FROM guild.mc_turn_ledger" in q:                   # the owner's very next turn, after the card was shown
             row = {"note_request_id": self.next_turn, "created_at": NOW + timedelta(seconds=30)}
         elif q.startswith(("SELECT pg_advisory_xact_lock", "SAVEPOINT", "RELEASE", "ROLLBACK")):
-            pass
+            self.locked = self.locked or q.startswith("SELECT pg_advisory_xact_lock")
         else:
             raise AssertionError("unexpected statement: " + q[:120])
         self.result = dict(row) if row is not None else None
@@ -373,6 +375,15 @@ def test_a_yes_while_the_job_cannot_be_taken_is_not_used(held):
     assert w.db.proposal["state"] == "pending" and w.started == [] and not hasattr(w, "granted")
     w.blocked = None
     assert w.say(f"yes {code}", turn="n-later")["operation"]["state"] == "verified" and len(w.started) == 1
+
+
+def test_the_job_is_checked_with_no_conversation_lock_held():
+    """A build's check reads its design over the network; another yes or no gives up on the lock after 3 seconds."""
+    w = World()
+    code = w.propose()["data"]["code"]
+    seen = []
+    w.proposals.job_blocked = lambda p: seen.append(w.db.locked)
+    assert w.say(f"yes {code}")["operation"]["state"] == "verified" and seen == [False]
 
 
 def test_a_check_that_fails_leaves_the_start_to_decide():
