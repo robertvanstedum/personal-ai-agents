@@ -5,9 +5,9 @@ Made by `packs/make_table.py`. For the owner's approval; nothing here is release
 | File | Current | Light |
 |---|---|---|
 | SOUL.md | 2999 | 1118 |
-| AGENTS.md | 4963 | 3807 |
+| AGENTS.md | 4963 | 3750 |
 | RUNTIME.openclaw.md | 1418 | 1137 |
-| **All three** | **9380** | **6062** |
+| **All three** | **9380** | **6005** |
 
 A handbook block of about 600 characters is added to AGENTS.md at start, for both packs.
 
