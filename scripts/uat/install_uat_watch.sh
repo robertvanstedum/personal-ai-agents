@@ -38,7 +38,8 @@ git -C "$DIR" fetch -q origin "refs/heads/$BRANCH"
 target="${WANT:-$(git -C "$DIR" rev-parse FETCH_HEAD)}"
 git -C "$DIR" cat-file -e "$target^{commit}" 2>/dev/null || git -C "$DIR" fetch -q origin "$target"
 before="$(git -C "$DIR" rev-parse --short=12 HEAD 2>/dev/null || echo none)"
-# under the UAT lock, so no watcher tick or run starts on a half-written tree (waits for a run in progress)
+# under the UAT lock, so no UAT run starts on a half-written tree (waits for a run in progress)
+mkdir -p /opt/minimoi-staging/uat
 exec 9>"${UAT_LOCK:-/opt/minimoi-staging/uat/.uat.lock}"
 flock -w 900 9 || { echo "a UAT run held the lock for 15 minutes: try again later" >&2; exit 1; }
 git -C "$DIR" checkout -q --detach "$target"
