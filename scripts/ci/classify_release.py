@@ -118,7 +118,10 @@ MC_HOST_INSTALL_FILES = frozenset({"scripts/mc_host/install_delegation_runner.sh
                                    "scripts/mc_host/minimoi-runtime.service.in",
                                    "scripts/mc_host/minimoi-authority.service.in",
                                    # P1-a: production's Mac worker's host.yaml template, read only by the installer.
-                                   "scripts/mc_host/host.mac-prod-1.json"})
+                                   "scripts/mc_host/host.mac-prod-1.json",
+                                   # The builder-runs-tests install (9 Dec): run by hand on the Mac, changes only the runner's bundle.
+                                   "scripts/mc_host/install_builder_tests.sh",
+                                   "scripts/mc_host/patches/builder_runs_tests_runner.patch"})
 
 
 # MC's own container: built and deployed only by deploy-mc-agent.yml on an mc-agent-v* tag. The portal image copies the
@@ -436,7 +439,9 @@ MC_RUNNER_LOCAL_FILES = frozenset({"core/mc_delegation_runner/cli.py", "core/mc_
                                    "core/mc_delegation_runner/publish.py",
                                    # INIT-2026-0024's new worker: starting a job in its own container, and reading its
                                    # subscription result. An operator installs that worker; no release carries it.
-                                   "core/mc_delegation_runner/container_backend.py", "core/mc_delegation_runner/subscription.py"})
+                                   "core/mc_delegation_runner/container_backend.py", "core/mc_delegation_runner/subscription.py",
+                                   # The builder's checked test command (9 Dec): started by the Mac runner's builder only.
+                                   "core/mc_delegation_runner/builder_pytest.py"})
 # The portal files the scheduler image loads too: its task service and partnership worker run the dispatcher's store and door
 # (services/partnership_tasks). A change to one rebuilds both images, so the two never disagree about a job.
 MC_RUNNER_SCHEDULER_FILES = frozenset({"core/mc_delegation_runner/__init__.py", "core/mc_delegation_runner/envelope.py",

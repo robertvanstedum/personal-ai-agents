@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "persona": "chief-of-staff",
+  "version": "0.1.0",
+  "status": "draft",
+  "wired": false,
+  "owner_review": "pending (5 Dec 2026)",
+  "layers": {
+    "invariants": "invariants.json",
+    "identity": "identity.md",
+    "role": "role.md",
+    "tone": "tone/",
+    "voices": "voices.json"
+  },
+  "house": "../../house/manner.md",
+  "surfaces": [
+    "../../surfaces/voice.md",
+    "../../surfaces/chat.md"
+  ]
+}

@@ -27,14 +27,8 @@ vector and no career turn is embedded on MC's behalf. With ``--release-from`` th
 memory.sqlite``; it is never named separately, so the shelf and the donor are always the same release. While the full index is
 still keyword-only, MC's index stays keyword-only (``meaning: meaning_waits_for_full_index``). A change of kind is a fresh build.
 
-Production (root cron on EC2, every 15 min, offset from vault-apply), inside the current portal image with no network (with the
-meaning embedder: ``--network minimoi-vault-embed`` instead of ``none``, and ``--embedder-url http://vault-embedder:11434``):
-
-    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m \\
-      -v /opt/minimoi/vault:/vault:ro -v /opt/minimoi/vault-mc:/vault-mc \\
-      "$(docker inspect minimoi-portal --format '{{.Image}}')" python -m core.memory_index.mc_index build \\
-      --shelf /vault/current/shelf --release-from /vault/current --out /vault-mc/index/memory-mc.sqlite \\
-      --rules /vault-mc/rules.mc.json --private /vault-mc/career_filter.private.json --require-private
+Production: ``scripts/operations/vault_mc_index.sh`` (every 15 min, offset from vault-apply), which each deploy installs. It runs this
+module inside the current portal image, on the embedder's internal network only, with that release's rules and the host's private file.
 """
 from __future__ import annotations
 

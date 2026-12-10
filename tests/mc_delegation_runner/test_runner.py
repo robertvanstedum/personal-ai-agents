@@ -92,7 +92,7 @@ def cfg(tmp_path, mirror_path, **over):
 
 
 def fake_cli(monkeypatch, script):
-    monkeypatch.setattr(commands, "argv", lambda actor, scope, brief, task_dir: [sys.executable, "-c", script])
+    monkeypatch.setattr(commands, "argv", lambda actor, scope, brief, task_dir, **kw: [sys.executable, "-c", script])
 
 
 # ── envelope ────────────────────────────────────────────────────────────────

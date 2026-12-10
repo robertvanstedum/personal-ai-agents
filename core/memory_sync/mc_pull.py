@@ -10,7 +10,7 @@ which ``vault-sync``/``vault-apply`` then carry back to production as versions.
 text lives in memory and, for the one ``age -d`` call, in a 0600 file that ``B.decrypt`` wipes. It is never logged, never in status.
 
 launchd runs it every 2 h while the Mac is awake (``StartInterval`` 7200 plus ``RunAtLoad``), from the pinned runtime. One run, under the
-shared ``<jobs_root>/vault-batch.lock`` taken WITHOUT waiting and FIRST, held across the job-status start, the work and the finish (busy:
+shared ``<jobs_root>/vault-batch.lock`` taken FIRST (the scheduled run waits up to 10 minutes for it, ``batch_lock.WAIT_S``), held across the job-status start, the work and the finish (busy:
 ``pull=busy`` returned, state None, exit 0, and nothing written, not even a status, so the active run's receipt stays its own):
 
   1. **List.** ``mc_batch.complete_batches`` minus ``pulled.json``, oldest first. An orphan (no COMPLETE: an upload killed part way) is
@@ -56,7 +56,6 @@ Every entry point takes an optional ``fam``; without one it is MC's, exactly as 
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import os
 import re
@@ -71,6 +70,7 @@ from core.jobs import alert, registry, schedule, status
 from core.memory_backup import backup as B
 from core.memory_backup.backup import BackupError
 from core.memory_sync import mc_batch as MB
+from core.memory_sync import batch_lock
 from core.memory_sync import versions as V
 
 JOB_ID = "vault-mc-pull"
@@ -451,14 +451,15 @@ class _Run:
 
 
 def run_pull(*, dest, identity_spec, age_bin, expect_age, jobs_root, watch=None, state_dir=None, config_path=None,
-             registry_path=None, take_lock: bool = True, now=utcnow, usage=shutil.disk_usage, fetch_identity=B.fetch_identity,
+             registry_path=None, take_lock: bool = True, lock_wait_s: float = 0, now=utcnow, usage=shutil.disk_usage, fetch_identity=B.fetch_identity,
              alert_send=None, fam: PullFamily | None = None) -> dict:
     """One ``vault-mc-pull`` run. Returns ``{"exit", "state", "results", "summary"}``; writes the job status throughout. ``config_path`` is
     the shelf config (``MOI_CONFIG``; ``None`` is ``config.load``'s own default). ``now``, ``usage``, ``fetch_identity`` and ``alert_send``
     are injected in tests.
 
     **One admission for the whole run** (the ``vault-sync`` pattern, Codex 17 Oct). The shared ``vault-batch`` lock is taken FIRST and held
-    across the job-status start, the work and the job-status finish, so the status file always describes the run that holds the lock. A
+    across the job-status start, the work and the job-status finish, so the status file always describes the run that holds the lock.
+    ``lock_wait_s``: how long to wait for it (0: not at all). A
     competitor refused at the lock writes nothing at all, not even a status: it returns ``state`` None and ``pull=busy`` (exit 0); the next
     2-hourly run catches up."""
     alert_send = alert_send or alert.send
@@ -474,9 +475,7 @@ def run_pull(*, dest, identity_spec, age_bin, expect_age, jobs_root, watch=None,
             fd = os.open(str(Path(jobs_root) / LOCK_NAME), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         except Exception:                                                   # noqa: BLE001
             return {"exit": EXIT_REFUSED, "state": None, "results": {}, "summary": "refused: lock_not_openable"}
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not batch_lock.acquire(fd, lock_wait_s):
             os.close(fd)
             return {"exit": EXIT_OK, "state": None, "results": {"pull": "busy"}, "summary": "busy: another vault batch job holds the lock"}
     try:

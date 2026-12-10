@@ -62,7 +62,7 @@ class DelegationTests(PostgresFixture, unittest.TestCase):
         self.tmp.cleanup()
 
     def fake_cli(self, script):
-        commands.argv = lambda actor, scope, brief, task_dir: [sys.executable, "-c", script]
+        commands.argv = lambda actor, scope, brief, task_dir, **kw: [sys.executable, "-c", script]
 
     def start(self, job_id="j-0123456789abcdef", agent="claude-code", task="Ask Claude Code to research: what is in README?"):
         return self.relay.start({"job_id": job_id, "agent": agent, "task": task, "deadline_s": 600})
