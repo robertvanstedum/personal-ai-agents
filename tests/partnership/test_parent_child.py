@@ -6,7 +6,14 @@ import pytest
 
 from core.canonical_json import digest
 from services.partnership_tasks.service import MAX_CHILD_ROUNDS
-from tests.partnership.synth import Flow, cmd, ref, service, drain, approve_admission
+from tests.partnership import synth
+from tests.partnership.synth import Flow, ref, service, drain, approve_admission
+
+
+def cmd(*args, **kwargs):
+    """synth.cmd as it is at the time of the call. Dev-environment suites patch it, and they import helpers from this
+    module inside a test: a name bound at import kept the patched function for every later synthetic test."""
+    return synth.cmd(*args, **kwargs)
 
 
 @pytest.fixture
