@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add tool rules to the staging host's installed MC policy, and record the approval they were added under.
 
-Staging only. The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
+Staging only, and only the three read-only reading rules (``ALLOWED``). The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
 hand. Both files are backed up first. Nothing else in the policy changes, and a rule that is already there is left as it
 is. The portal re-reads the files when they change; the change revokes turns that are live at that moment.
 
@@ -18,6 +18,10 @@ import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1")
+REF_MAX = 300
 
 
 def digest_of(doc: dict) -> str:
@@ -50,10 +54,18 @@ def add(policy_path: Path, authority_path: Path, example_path: Path, handlers: l
         raise SystemExit("the installed policy is not a staging revision: nothing was changed")
     if not words.strip():
         raise SystemExit("the approval words are empty: nothing was changed")
+    if len(words.strip()) > REF_MAX:
+        raise SystemExit(f"the approval words are over {REF_MAX} characters and would be cut: nothing was changed")
+    other = [h for h in handlers if h not in ALLOWED]
+    if other:
+        raise SystemExit(f"this script adds only {', '.join(ALLOWED)}, not {', '.join(other)}: nothing was changed")
     rows = {row["handler"]: row for row in json.loads(example_path.read_text("utf-8"))["rules"]}
     missing = [h for h in handlers if h not in rows]
     if missing:
         raise SystemExit(f"not in the example policy: {', '.join(missing)}: nothing was changed")
+    wider = [h for h in handlers if rows[h].get("tier") != 1]
+    if wider:
+        raise SystemExit(f"not a tier 1 rule: {', '.join(wider)}: nothing was changed")
     have = {row["handler"] for row in policy["rules"]}
     added = [h for h in handlers if h not in have]
     if not added:
@@ -62,7 +74,7 @@ def add(policy_path: Path, authority_path: Path, example_path: Path, handlers: l
     policy["revision"] = revision
     at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     record = {"schema": "mc-policy-authority/1", "revision": revision, "digest": digest_of(policy),
-              "approved_by": "robert", "approved_at": at, "ref": words.strip()[:300]}
+              "approved_by": "robert", "approved_at": at, "ref": words.strip()}
     stamp = at.replace("-", "").replace(":", "")
     for path in (policy_path, authority_path):
         shutil.copy2(path, path.with_name(f"{path.name}.before-{stamp}"))

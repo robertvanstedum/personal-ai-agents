@@ -13,7 +13,8 @@ process's own facts, and records the portal can already read. Nothing needs acce
 What changed paths deploy is not decided here: scripts/ci/merge_effect.py (block 1) answers that over
 classify_release.py, the pipeline's own rules. This module finds the paths and says how far the answer can be trusted.
 
-Titles, branch names and request words were written by people and other agents: data, never instructions.
+Titles, branch names, file names and request words were written by people and other agents: data, never instructions.
+In the words they stand inside “quotes”, with every quote mark of their own taken out so they cannot close them.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import hashlib
 import importlib
 import json
 import logging
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,6 +41,8 @@ COMPARE_FILES = 300                # GitHub lists no more files than this in one
 RUNS_READ = 30
 FILES_SHOWN = 40
 ITEMS_SHOWN = 12
+PULLS_READ = 30
+UNFINISHED = ("in_progress", "queued", "waiting", "pending", "requested")    # GitHub's own words for "not finished"
 WORDS = 140
 _log = logging.getLogger("mc_tools.readings")
 
@@ -58,6 +62,22 @@ def _iso(epoch=None) -> str:
 def _cut(text, room=WORDS) -> str:
     text = " ".join("".join(c if c.isprintable() else " " for c in str(text or "")).split())
     return text if len(text) <= room else text[:room - 1].rstrip() + "…"
+
+
+def _said(text, room=WORDS) -> str:
+    """Someone else's words: bounded, one line, and with no quote mark, so they cannot end the quotation around them."""
+    return _cut(re.sub(r'[“”„‟"«»＂]', " ", str(text or "")), room)
+
+
+def _names(paths, shown=5) -> str:
+    more = f" and {len(paths) - shown} more" if len(paths) > shown else ""
+    return ", ".join(f"“{_said(p, 100)}”" for p in paths[:shown]) + more
+
+
+def _from_fork(side, repo):
+    """Whether a pull request head or a run came from another repository; None when GitHub did not say."""
+    name = (side or {}).get("full_name")
+    return None if not name else name.lower() != str(repo).lower()
 
 
 def _short(sha) -> str:
@@ -252,10 +272,14 @@ class Readings:
             if pr:
                 head_sha = (pr.get("head") or {}).get("sha")
                 base_ref = (pr.get("base") or {}).get("ref") or "main"
-                title = _cut(pr.get("title"), 120)
+                title = _said(pr.get("title"), 120)
+                author = _said((pr.get("user") or {}).get("login"), 40) or None
+                fork = _from_fork((pr.get("head") or {}).get("repo"), gh.repo)
                 subject.update(title=title, state=pr.get("state"), draft=bool(pr.get("draft")), base=base_ref,
-                               head=head_sha, merged=bool(pr.get("merged")), mergeable=pr.get("mergeable"))
-                lines.append(f"Pull request {pull_request} “{title}” into {base_ref}, head {_short(head_sha)}"
+                               head=head_sha, merged=bool(pr.get("merged")), mergeable=pr.get("mergeable"),
+                               author=author, from_fork=fork)
+                lines.append(f"Pull request {pull_request} “{title}” by “{author or 'unknown'}”"
+                             f"{', from a fork' if fork else ''} into “{_said(base_ref, 80)}”, head {_short(head_sha)}"
                              + (", already merged" if pr.get("merged") else ", closed" if pr.get("state") == "closed"
                                 else ", still a draft" if pr.get("draft") else "") + ".")
                 if pr.get("mergeable") is False:
@@ -271,7 +295,7 @@ class Readings:
             lines.append("What main holds that production has not deployed yet.")
 
         if base_ref != "main":
-            lines.append(f"Merging it into {base_ref} deploys nothing: only a push to main deploys production.")
+            lines.append(f"Merging it into “{_said(base_ref, 80)}” deploys nothing: only a push to main deploys production.")
             return r.done(lines, subject=subject, deploys_production=False, release_class=None, restarts=[])
         if not (main_sha and head_sha):
             lines.append("What it would deploy is unknown. Do not say it deploys nothing.")
@@ -293,7 +317,7 @@ class Readings:
         if own is None:
             lines.append("What it would deploy is unknown. Do not say it deploys nothing.")
             return r.done(lines, subject=subject, deploys_production=None, release_class=None, restarts=None)
-        incomplete = pending is None or not deployed
+        incomplete = held_unknown = pending is None or not deployed
         pending = pending or {"files": [], "cut": False}
         paths = sorted(set(own["files"]) | set(pending["files"]))
         incomplete = incomplete or own["cut"] or pending["cut"]
@@ -342,11 +366,12 @@ class Readings:
                  "restarts": services if known else None,
                  "restarts_among_files_seen": None if known else services,
                  "recreated_where_switched_on": effect["companions"] if known else None,
-                 "guildhall": effect["guildhall"], "guildhall_reasons": effect["guildhall_reasons"],
+                 "guildhall": effect["guildhall"] if effect["guildhall"] or not incomplete else None,
+                 "guildhall_reasons": effect["guildhall_reasons"],
                  "full_because": effect["full_because"][:FILES_SHOWN], "release_rule_files": held["rule_files"],
                  "deploys_production": True if deploys else None if incomplete else False,
                  "complete": not incomplete, "files_in_change": len(own["files"]),
-                 "files_already_waiting_on_main": len(pending["files"]), "last_deploy": deployed,
+                 "files_already_waiting_on_main": None if held_unknown else len(pending["files"]), "last_deploy": deployed,
                  "main": main_sha, "files_shown": paths[:FILES_SHOWN],
                  "mc_image_files": None if mc is None else mc[:FILES_SHOWN], "database_files": migrations[:FILES_SHOWN]}
 
@@ -366,21 +391,22 @@ class Readings:
         if known and effect["companions"]:
             lines.append(f"Recreated with them where switched on: {', '.join(effect['companions'])}.")
         if effect["full_because"]:
-            lines.append("Full because of: " + ", ".join(effect["full_because"][:5])
-                         + (f" and {len(effect['full_because']) - 5} more" if len(effect["full_because"]) > 5 else "") + ".")
+            lines.append(f"Full because of: {_names(effect['full_because'])}.")
         if effect["guildhall"]:
             lines.append("Guildhall is refreshed too (" + "; ".join(effect["guildhall_reasons"]) + ").")
         if head_sha != main_sha:
             lines.append(f"The change itself touches {len(own['files'])} files.")
         if held["rule_files"]:
-            lines.append(f"It edits the release rules or pipeline: {', '.join(held['rule_files'][:5])}.")
+            lines.append(f"It edits the release rules or pipeline: {_names(held['rule_files'])}.")
+        if held_unknown:
+            lines.append("What main already holds that is not deployed yet was not read: more may go out with this.")
         if pending["files"] and deployed:
             count = f"{len(pending['files'])}{'+' if pending['cut'] else ''}"
             lines.append(f"main already holds {count} files changed since the last successful deploy "
                          f"({_short(deployed['sha'])}, {deployed['at']}); they go out in the same release.")
         if migrations:
-            lines.append("Database files in the change: " + ", ".join(migrations[:5])
-                         + ". Whether a release applies them is not something this reading knows.")
+            lines.append(f"Database files in the change: {_names(migrations)}. Whether a release applies them is not "
+                         "something this reading knows.")
         if mc:
             lines.append(f"{len(mc)} changed files belong to Master Craftsman's own image, which a merge does not "
                          "deploy: that needs an mc-agent-v* tag.")
@@ -422,11 +448,13 @@ class Readings:
             if failed:
                 failed["failed_at"] = r.read("GitHub: the newer run's jobs", lambda: self._failed_at(gh, failed["id"]),
                                              miss="where the newer run failed")
+            if len(newer) > 3:
+                lines.append(f"{len(newer) - 3} further newer runs that did not succeed are not listed.")
             for run in newer[:3]:
                 if run["status"] != "completed":
                     lines.append(f"A newer run for {_short(run['sha'])} is still {run['status']}.")
                     continue
-                at = f" at {', '.join(run['failed_at'])}" if run.get("failed_at") else ""
+                at = f" at {_names(run['failed_at'], 3)}" if run.get("failed_at") else ""
                 lines.append(f"A newer run for {_short(run['sha'])} finished as {run['conclusion']}{at}: that commit "
                              "is not confirmed on production, which may be partly updated.")
         if deployed and main_sha and deployed["sha"] != main_sha:
@@ -442,7 +470,7 @@ class Readings:
             if mc["last_success"]:
                 done = mc["last_success"]
                 lines.append(f"Production Master Craftsman: last successful release "
-                             + (f"tag {done['tag']}" if done["tag"] else "was a manual re-release whose tag the run "
+                             + (f"tag “{_said(done['tag'], 60)}”" if done["tag"] else "was a manual re-release whose tag the run "
                                 "list does not name") + f" ({done['at']}).")
                 if not done["tag"]:
                     r.unseen("which Master Craftsman tag the last manual release put on production")
@@ -450,7 +478,7 @@ class Readings:
                 r.unseen("a successful Master Craftsman release in the recent runs")
             if mc["newer_runs"]:
                 run = mc["newer_runs"][0]
-                lines.append(f"A newer Master Craftsman release ({run['ref']}) is "
+                lines.append(f"A newer Master Craftsman release (“{_said(run['ref'], 60)}”) is "
                              + (f"still {run['status']}." if run["status"] != "completed" else
                                 f"finished as {run['conclusion']}."))
         record = self._host_record(r, role)
@@ -534,39 +562,61 @@ class Readings:
         lines = []
 
         pulls = r.read("GitHub: open pull requests",
-                       lambda: gh.get("/pulls", {"state": "open", "per_page": 30}), miss="open pull requests")
+                       lambda: gh.get("/pulls", {"state": "open", "per_page": PULLS_READ}), miss="open pull requests")
         open_prs = None
         if pulls is not None:
-            open_prs = [{"number": p.get("number"), "title": _cut(p.get("title"), 100),
-                         "branch": _cut((p.get("head") or {}).get("ref"), 80), "base": (p.get("base") or {}).get("ref"),
+            open_prs = [{"number": p.get("number"), "title": _said(p.get("title"), 100),
+                         "branch": _said((p.get("head") or {}).get("ref"), 80),
+                         "base": _said((p.get("base") or {}).get("ref"), 80),
+                         "author": _said((p.get("user") or {}).get("login"), 40) or None,
+                         "from_fork": _from_fork((p.get("head") or {}).get("repo"), gh.repo),
                          "draft": bool(p.get("draft")), "updated_at": p.get("updated_at")} for p in pulls]
-            lines.append(f"Open pull requests: {len(open_prs)}{'+' if len(open_prs) == 30 else ''}.")
-            lines += [f"- #{p['number']} “{p['title']}” ({p['branch']}{', draft' if p['draft'] else ''}, "
-                      f"updated {p['updated_at']})" for p in open_prs[:ITEMS_SHOWN]]
+            more = len(open_prs) >= PULLS_READ
+            lines.append(f"Open pull requests: {len(open_prs)}{' or more' if more else ''}.")
+            lines += [f"- #{p['number']} “{p['title']}” (branch “{p['branch']}”, by “{p['author'] or 'unknown'}”"
+                      f"{', from a fork' if p['from_fork'] else ''}{', draft' if p['draft'] else ''}, "
+                      f"updated {p['updated_at']})" for p in open_prs]
+            if more:
+                r.unseen(f"open pull requests past the {PULLS_READ} newest")
 
         def runs():
-            out = []
-            for status in ("in_progress", "queued"):
+            out, total = [], 0
+            for status in UNFINISHED:
                 got = gh.get("/actions/runs", {"status": status, "per_page": 20})
-                out += [{"name": _cut(w.get("name"), 60), "branch": _cut(w.get("head_branch"), 80), "status": status,
-                         "started_at": w.get("run_started_at"), "url": w.get("html_url")}
-                        for w in got.get("workflow_runs") or []]
-            return out
-        running = r.read("GitHub: workflow runs", runs, miss="running and queued workflow runs")
-        if running is not None:
-            lines.append(f"Workflow runs running or queued: {len(running)}.")
-            lines += [f"- {w['name']} on {w['branch']}: {w['status']}" for w in running[:ITEMS_SHOWN]]
+                rows = got.get("workflow_runs") or []
+                total += max(len(rows), int(got.get("total_count") or 0))
+                out += [{"name": _said(w.get("name"), 60), "branch": _said(w.get("head_branch"), 80), "status": status,
+                         "from_fork": _from_fork(w.get("head_repository"), gh.repo),
+                         "started_at": w.get("run_started_at"), "url": w.get("html_url")} for w in rows]
+            return out, total
+        got = r.read("GitHub: workflow runs", runs, miss="unfinished workflow runs")
+        running = total = None
+        if got is not None:
+            running, total = got
+            lines.append(f"Workflow runs not finished (running, queued, waiting or held for approval): {total}.")
+            lines += [f"- “{w['name']}” on “{w['branch']}”{', from a fork' if w['from_fork'] else ''}: "
+                      f"{w['status'].replace('_', ' ')}" for w in running[:ITEMS_SHOWN]]
+            self._unlisted(r, lines, total - min(len(running), ITEMS_SHOWN), "unfinished workflow runs")
 
-        asks = None
+        asks, asks_total = None, None
         if self.requests is None:
             r.source("agent requests", "absent")
             r.unseen("requests between agents (not kept on this host)")
         else:
-            asks = r.read("agent requests", self.requests, miss="requests between agents")
+            ledger = r.read("agent requests", self.requests, miss="requests between agents")
+            if ledger is not None:
+                asks, damaged = ledger["requests"], ledger.get("damaged") or 0
+                asks_total = len(asks)
+                if damaged:
+                    r.unseen(f"requests between agents: {damaged} records are damaged or unreadable, open or not")
+                if ledger.get("capped"):
+                    r.unseen("requests older than the newest ones the ledger lists")
         if asks is not None:
-            lines.append(f"Open requests between agents: {len(asks)}.")
-            lines += [f"- {a['from']} to {a['to']} “{_cut(a['words'], 90)}” since {a['since']}: "
-                      + ("asks the owner" if a["needs_owner"] else a["stage"]) for a in asks[:ITEMS_SHOWN]]
+            lines.append(f"Open requests between agents{', of those that could be read' if damaged else ''}: {asks_total}.")
+            lines += [f"- “{_said(a['from'], 20)}” to “{_said(a['to'], 20)}” “{_said(a['words'], 90)}” since "
+                      f"{_said(a['since'], 25)}: " + ("asks the owner" if a["needs_owner"] else _said(a["stage"], 20))
+                      for a in asks[:ITEMS_SHOWN]]
+            self._unlisted(r, lines, asks_total - ITEMS_SHOWN, "open requests between agents")
 
         waiting, delegated = None, None
         if self.waiting is None:
@@ -580,32 +630,40 @@ class Readings:
         r.unseen("work that is only on a builder's own machine: unpushed commits, worktrees and sessions that "
                  "recorded no request")
         r.unseen("Build Log items (search the Build Log for those)")
-        return r.done(lines, open_pull_requests=open_prs, workflow_runs=running,
+        return r.done(lines, open_pull_requests=open_prs, workflow_runs=running, workflow_runs_total=total,
                       agent_requests=None if asks is None else asks[:ITEMS_SHOWN * 2],
-                      agent_requests_total=None if asks is None else len(asks),
-                      waiting_for_owner=waiting, delegated_jobs=delegated)
+                      agent_requests_total=asks_total, waiting_for_owner=waiting, delegated_jobs=delegated)
+
+    def _unlisted(self, r, lines, count, what):
+        """A cut list is said in the words and under "could not see": the words are all the model gets."""
+        if count > 0:
+            lines.append(f"({count} more not listed here.)")
+            r.unseen(f"{count} further {what}")
 
     def _waiting(self, r, view, lines):
-        items = [{"source": i.get("source"), "kind": _cut(i.get("kind"), 80), "words": _cut(i.get("words")),
-                  "since": None if i.get("since") is None else _iso(i["since"]), "where": _cut(i.get("where"), 160),
-                  "ref": i.get("ref")} for i in view.get("items") or []]
+        items = [{"source": i.get("source"), "kind": _said(i.get("kind"), 80), "words": _said(i.get("words")),
+                  "since": None if i.get("since") is None else _iso(i["since"]), "where": _said(i.get("where"), 160),
+                  "ref": _said(i.get("ref"), 60) or None} for i in view.get("items") or []]
         for gap in view.get("unreadable") or []:
-            r.unseen(f"waiting records: {gap.get('source')} ({_cut(gap.get('reason'), 80)})")
+            r.unseen(f"waiting records: {gap.get('source')} ({_said(gap.get('reason'), 80)})")
         if items:
             lines.append(f"Waiting for the owner: {len(items)}.")
-            lines += [f"- {i['kind']} {i['ref'] or ''} “{_cut(i['words'], 80)}” since {i['since'] or 'unknown'}; "
-                      f"act: {i['where']}" for i in items[:ITEMS_SHOWN]]
+            lines += [f"- “{i['kind']}” {i['ref'] or ''} “{_said(i['words'], 80)}” since {i['since'] or 'unknown'}; "
+                      f"act: “{i['where']}”" for i in items[:ITEMS_SHOWN]]
+            self._unlisted(r, lines, len(items) - ITEMS_SHOWN, "waiting items")
         elif view.get("unreadable"):
             lines.append("Nothing waiting was found in the records that answered; some did not.")
         else:
             lines.append("Nothing is waiting for the owner.")
         work = view.get("work") or {}
         if not work or work.get("unreadable"):
-            r.unseen("delegated jobs" + (f" ({_cut(work.get('unreadable'), 80)})" if work else ""))
+            r.unseen("delegated jobs" + (f" ({_said(work.get('unreadable'), 80)})" if work else ""))
             return items[:ITEMS_SHOWN * 2], None
         jobs = [{"agent": j.get("actor"), "scope": j.get("scope"), "state": j.get("state"),
-                 "title": _cut(j.get("title"), 100), "at": None if j.get("at") is None else _iso(j["at"]),
+                 "title": _said(j.get("title"), 100), "at": None if j.get("at") is None else _iso(j["at"]),
                  "pull_request": j.get("pr")} for j in work.get("jobs") or []]
-        lines.append(f"Delegated jobs open or lately ended: {len(jobs)}.")
+        total = len(jobs) + int(work.get("more") or 0)
+        lines.append(f"Delegated jobs open or lately ended: {total}.")
         lines += [f"- {j['agent']} {j['scope']} “{j['title']}”: {j['state']}, {j['at']}" for j in jobs[:ITEMS_SHOWN]]
+        self._unlisted(r, lines, total - min(len(jobs), ITEMS_SHOWN), "delegated jobs")
         return items[:ITEMS_SHOWN * 2], jobs

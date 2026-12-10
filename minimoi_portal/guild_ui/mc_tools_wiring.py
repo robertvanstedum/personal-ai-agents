@@ -21,7 +21,6 @@ import logging
 import os
 import re
 import uuid
-from pathlib import Path
 
 FLAG = "MINIMOI_MC_TOOLS"
 _log = logging.getLogger("guild_ui.mc_tools")
@@ -825,21 +824,17 @@ def recall_source_for(environ, services, principal):
     return lambda: RecallSource(services, principal)
 
 
-def host_facts(environ, base_url, build_file=None):
+def host_facts(environ, base_url):
     """What this portal process knows about itself, for the live-status reading: which host it is (from its own public
-    address) and which commit it was built from. A build that records neither is said to be unknown, never guessed."""
+    address) and which commit its image build was given (docker/Dockerfile.portal's MINIMOI_BUILD_COMMIT argument; a
+    file in the code folder could be left over from an earlier build). A build given none is said to be unknown, never
+    guessed."""
     from urllib.parse import urlparse
     name = (urlparse(base_url or environ.get("BASE_URL", "") or "").hostname or "").lower()
     role = ("production" if name in ("minimoi.ai", "www.minimoi.ai") else
             "staging" if name == "dev.minimoi.ai" else "unknown")
-    build_file = build_file or Path(__file__).resolve().parents[2] / "BUILD_COMMIT"
-    try:
-        from_file = build_file.read_text("utf-8").strip()
-    except OSError:
-        from_file = ""
     for value, source in ((environ.get("MINIMOI_BUILD_COMMIT") or os.environ.get("MINIMOI_BUILD_COMMIT"),
-                           "the build's recorded commit"),
-                          (from_file, "the build's recorded commit"),
+                           "what the image build recorded; files layered on it later are not counted"),
                           (environ.get("PARTNERSHIP_CARD_REF"),
                            "the release reference setting, which can be older than the code")):
         if re.fullmatch(r"[0-9a-f]{40}", str(value or "").strip()):
@@ -863,19 +858,28 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
 
 
 def open_agent_requests(root):
-    """Requests between agents that are not closed, newest first, in the few words a reading needs."""
+    """Requests between agents that are not closed, newest first, in the few words a reading needs:
+    {"requests", "damaged", "capped"}. A folder that cannot be listed raises, so it is never read as "no requests", and
+    a record that cannot be read is counted."""
     from core.agent_requests import ledger
-    out = []
-    for rid in ledger._all_ids(root):
+    folder = os.path.join(root, "requests")
+    if os.path.lexists(folder):
+        os.listdir(folder)                          # raises when it cannot be read; the ledger itself would say empty
+    ids = ledger._all_ids(root)
+    out, damaged = [], 0
+    for rid in ids:
         doc = ledger.load(root, rid)
-        if not doc or doc["closed"] is not None:
+        if not doc:
+            damaged += 1
+            continue
+        if doc["closed"] is not None:
             continue
         req = doc["request"]
         out.append({"id": rid, "from": str(req.get("from"))[:20], "to": str(req.get("to"))[:20],
                     "words": str(req.get("title") or req.get("action") or "")[:140],
                     "since": str(req.get("created_at"))[:25], "stage": str(doc.get("stage"))[:20],
                     "needs_owner": doc.get("needs_you") is not None})
-    return out
+    return {"requests": out, "damaged": damaged, "capped": len(ids) >= ledger.LIST_MAX}
 
 
 def attach(app, blueprint_name, services):
