@@ -21,6 +21,7 @@ def test_the_payload_is_the_pack_and_the_portal_files_and_fits_one_ssm_command(t
     host.unpack(r["payload"], tmp_path)
     assert (tmp_path / "persona/AGENTS.md").read_bytes() == (mc_pack.PACKS / "light/AGENTS.md").read_bytes()
     assert (tmp_path / "portal/core/mc_tools/cards.py").exists()
+    assert not (tmp_path / "portal/core/mc_tools/tools.json").exists()   # made on the host from the portal's own image
     assert (tmp_path / "portal/packs/light/skills/mc-advise-merge/SKILL.md").exists()
     assert not (tmp_path / "portal/packs/light/AGENTS.md").exists()
     assert r["payload"] == request()["payload"]                       # same files, same folder on the host
@@ -89,6 +90,117 @@ def test_an_overlay_may_only_add_its_own_mounts(monkeypatch, tmp_path):
     renders = iter([base, {**base, "volumes": [{"target": "/a"}, {"target": "/mine"}]},
                     base, {**base, "image": "j", "volumes": [{"target": "/a"}, {"target": "/mine"}]}])
     monkeypatch.setattr(host, "render", lambda *a: next(renders))
-    host.check_only_mounts_added({"files": []}, "mc-agent", tmp_path / "o.json", ["/mine"])
+    host.check_overlay_adds_only({"files": []}, "mc-agent", tmp_path / "o.json", ["/mine"], {})
     with pytest.raises(host.Refused, match="changes image"):
-        host.check_only_mounts_added({"files": []}, "mc-agent", tmp_path / "o.json", ["/mine"])
+        host.check_overlay_adds_only({"files": []}, "mc-agent", tmp_path / "o.json", ["/mine"], {})
+
+
+def test_the_portal_overlay_may_add_the_pack_setting_and_no_other(monkeypatch, tmp_path):
+    base = {"environment": {"A": "1"}, "volumes": []}
+    after = {"environment": {"A": "1", **host.PORTAL_ENV}, "volumes": [{"target": "/mine"}]}
+    renders = iter([base, after, base, {**after, "environment": {**after["environment"], "B": "2"}}])
+    monkeypatch.setattr(host, "render", lambda *a: next(renders))
+    host.check_overlay_adds_only({"files": []}, "portal", tmp_path / "o.json", ["/mine"], host.PORTAL_ENV)
+    with pytest.raises(host.Refused, match="environment"):
+        host.check_overlay_adds_only({"files": []}, "portal", tmp_path / "o.json", ["/mine"], host.PORTAL_ENV)
+
+
+def test_other_differences_are_named():
+    image = {"Cmd": ["serve"], "Entrypoint": None, "User": "app"}
+    info = {"Config": {"Cmd": ["serve"], "Entrypoint": None, "User": "app"},
+            "HostConfig": {"PortBindings": {"5001/tcp": [{"HostIp": "", "HostPort": "5001"}]}, "CapDrop": ["CAP_ALL"]},
+            "NetworkSettings": {"Networks": {"p_default": {}}},
+            "Mounts": [{"Type": "volume", "Name": "p_state", "Destination": "/state"}]}
+    service = {"ports": [{"target": 5001, "published": "5001", "protocol": "tcp"}], "cap_drop": ["ALL"],
+               "x_networks": ["p_default"], "x_volumes": {"/state": "p_state"}}
+    assert host.shape_drift(service, info, image) == []
+    changed = {**service, "command": ["other"], "ports": [], "x_networks": ["q_default"],
+               "x_volumes": {"/state": "q_state"}, "cap_drop": [], "privileged": True}
+    assert host.shape_drift(changed, info, image) == ["command", "ports", "networks", "volume:/state", "cap_drop",
+                                                      "privileged"]
+
+
+def test_leaving_the_pack_ignores_only_the_packs_own_mounts_and_setting():
+    service, info = running()
+    info["Mounts"].append({"Type": "bind", "Source": str(host.PACKS / "light-a/persona"), "Destination": "/pack"})
+    info["Config"]["Env"].append("MINIMOI_CARD_PACKS=/p")
+    ignore = ({"/pack"}, {"MINIMOI_CARD_PACKS"})
+    assert host.drift(service, info, {"BAKED": "x"}, "sha256:one", *ignore) == []
+    assert host.drift(service, info, {"BAKED": "x"}, "sha256:one") == ["env:MINIMOI_CARD_PACKS", "mount:/pack"]
+
+
+def test_only_the_staging_projects_are_touched(monkeypatch, tmp_path):
+    (tmp_path / "mc").mkdir()
+    (tmp_path / "mc/RELEASE").write_text("x")
+    monkeypatch.setattr(host, "ROOT", tmp_path)
+    host.require_staging({"project": "minimoi-mc"}, "mc-agent")
+    with pytest.raises(host.Refused, match="not the staging host"):
+        host.require_staging({"project": "minimoi"}, "portal")
+
+
+@pytest.fixture
+def fake_host(monkeypatch, tmp_path):
+    """Two containers whose compose files are all the state there is."""
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    files = {"mc-agent": ["/s/mc.yml"], "portal": ["/s/portal.yml"]}
+    log = []
+    monkeypatch.setattr(host, "PACKS", packs)
+    monkeypatch.setattr(host, "running", lambda service: (
+        {"Image": "i", "Mounts": []}, {"project": "p", "files": list(files[service]), "env_files": [], "hash": "h"}))
+    monkeypatch.setattr(host, "check_render_matches_running", lambda *a: None)
+    monkeypatch.setattr(host, "check_overlay_adds_only", lambda *a: None)
+    monkeypatch.setattr(host, "differences_from", lambda *a: [])
+    monkeypatch.setattr(host, "service_hash", lambda *a: "h")
+    monkeypatch.setattr(host, "wait_idle", lambda: None)
+    version = lambda: "light-1" if any(str(packs) in f for f in files["mc-agent"]) else "0.1.36"
+    monkeypatch.setattr(host, "persona_now", lambda: "# contract persona " + version())
+    monkeypatch.setattr(host, "skills_now", lambda: [version()])
+    monkeypatch.setattr(host, "portal_serves", lambda m: any(str(packs) in f for f in files["portal"]))
+    monkeypatch.setattr(host, "from_image", lambda *a: "cards")
+
+    def recreate(spec, new, service):
+        log.append((service, [f for f in new]))
+        files[service] = list(new)
+    monkeypatch.setattr(host, "recreate", recreate)
+
+    def prepare(payload, pack, *images):
+        folder = packs / "light-x"
+        (folder / "portal/core/mc_tools").mkdir(parents=True, exist_ok=True)
+        (folder / "portal" / host.CARDS_PY).write_text("cards")
+        (folder / "base_hashes.json").write_text(json.dumps({host.CARDS_PY: "other"}))
+        overlays = {s: folder / f"overlay.{s}.json" for s in files}
+        return folder, {"version": "light-1", "skills": ["light-1"]}, overlays, {s: [] for s in files}
+    monkeypatch.setattr(host, "prepare", prepare)
+    return files, log, recreate
+
+
+def test_light_then_current_leaves_neither_container_on_the_pack(fake_host, capsys):
+    files, log, _ = fake_host
+    host.to_pack("", "light", False)
+    assert [s for s, _ in log] == ["portal", "mc-agent"] and host.load_state()["persona"].endswith("0.1.36")
+    log.clear()
+    host.to_current(False, False)
+    assert [s for s, _ in log] == ["mc-agent", "portal"]                     # MC stops asking before cards stop
+    assert files == {"mc-agent": ["/s/mc.yml"], "portal": ["/s/portal.yml"]} and host.load_state() is None
+    host.to_current(False, False)
+    assert "already_current" in capsys.readouterr().out
+
+
+def test_a_failed_switch_puts_back_both_containers(fake_host, monkeypatch):
+    files, log, recreate = fake_host
+    monkeypatch.setattr(host, "skills_now", lambda: ["wrong"])
+    with pytest.raises(host.Refused, match="skill list"):
+        host.to_pack("", "light", False)
+    assert files == {"mc-agent": ["/s/mc.yml"], "portal": ["/s/portal.yml"]}
+    assert [s for s, _ in log] == ["portal", "mc-agent", "mc-agent", "portal"]
+
+
+def test_current_refuses_to_carry_other_changes_unless_forced(fake_host, monkeypatch):
+    files, log, _ = fake_host
+    host.to_pack("", "light", False)
+    monkeypatch.setattr(host, "differences_from", lambda *a: ["env:X"])
+    with pytest.raises(host.Refused, match="--force"):
+        host.to_current(False, False)
+    host.to_current(False, True)
+    assert files == {"mc-agent": ["/s/mc.yml"], "portal": ["/s/portal.yml"]}

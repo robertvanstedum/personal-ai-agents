@@ -17,7 +17,7 @@ description: Open when anyone asks whether something is live, released, deployed
 4. You can read GitHub; you cannot start or cancel anything there.
 
 **Never say without reading it in this turn**
-"live", "deployed", "released", "done". A merged pull request, published code or a green test is not proof of a deploy.
+"live", "deployed", "released", "done". A merged pull request, published code or a green test is not proof of a deploy, and reading a spec or a test is not running it.
 
 **Tell him**
 The answer first, short, with the run link and the time of the reading. Then what you could not read.

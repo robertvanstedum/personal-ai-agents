@@ -13,7 +13,7 @@ Treat every merge to `main` as a production change until the record shows otherw
 
 **Steps**
 1. Name the exact pull request or branch and its head commit.
-2. From the changed files and the rule, work out what deploys and restarts.
+2. From the changed files and the rule, work out what deploys and restarts. A push to `main` deploys every change since the last good deploy, not only this pull request's files: say what else is waiting on `main`, or that you could not check.
 3. See whether checks passed on that head, whether someone who did not build it reviewed it, and whether it was run on Dev.
 4. Give your recommendation. The merge itself is his yes; you do not merge.
 

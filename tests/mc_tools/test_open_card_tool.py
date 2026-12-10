@@ -1,9 +1,11 @@
 """#553: minimoi_open_card, the one way MC opens a card on every model route (Grok, OpenAI failover, the Claude plan
-route where its own Read and Skill tools are off by policy). Read-only, by name only: the pinned release's cards, and the
-cards an experiment pack adds under new names."""
+route where its own Read and Skill tools are off by policy). Read-only, by name only, exactly the pinned release's cards."""
+import hashlib
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -22,20 +24,20 @@ ALLOWED = sorted(CONFIG["agents"]["entries"]["mc-chat"]["skills"])
 
 class Cards(unittest.TestCase):
     def test_the_set_is_exactly_the_allow_listed_cards_of_the_pinned_release(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as no_packs:
-            self.assertEqual(sorted(cards.catalogue(packs=Path(no_packs))), ALLOWED)
+        self.assertEqual(sorted(cards.catalogue()), ALLOWED)
+        enum = next(t for t in json.loads((ROOT / "core/mc_tools/tools.json").read_text())["tools"]
+                    if t["name"] == "minimoi_open_card")["parameters"]["properties"]["name"]["enum"]
+        self.assertEqual(sorted(enum), ALLOWED)
 
-    def test_a_pack_adds_new_names_only_and_the_schema_names_no_card(self):
-        added = set(cards.catalogue()) - set(ALLOWED)
-        self.assertEqual(added, {"mc-advise-merge", "mc-confirm-release", "mc-give-status"})
-        self.assertEqual(cards.open_card("mc-advise-merge")[0], "ok")
-        schema = next(t for t in json.loads((ROOT / "core/mc_tools/tools.json").read_text())["tools"]
-                      if t["name"] == "minimoi_open_card")["parameters"]["properties"]["name"]
-        self.assertNotIn("enum", schema)                    # MC learns names from its own skill list, never the schema
+    def test_a_pack_adds_cards_only_where_the_staging_switch_names_the_packs(self):
+        packs = ROOT / "services/mc_operations/packs"
+        self.assertEqual(cards.open_card("mc-advise-merge"), ("card_unknown", ""))   # production: no env, no pack
+        with mock.patch.dict(os.environ, {cards.PACKS_ENV: str(packs)}):
+            self.assertEqual(cards.open_card("mc-advise-merge")[0], "ok")
+            self.assertEqual(set(cards.catalogue()) - set(ALLOWED),
+                             {"mc-advise-merge", "mc-confirm-release", "mc-give-status"})
 
     def test_a_pack_never_replaces_or_takes_down_a_release_card(self):
-        import hashlib, tempfile
         with tempfile.TemporaryDirectory() as tmp:
             pack = Path(tmp) / "x"
             (pack / "skills/mc-guildhall").mkdir(parents=True)
@@ -61,7 +63,7 @@ class Cards(unittest.TestCase):
                     "mc-guildhall/SKILL.md", "MC-GUILDHALL", "", None, 3, ["mc-guildhall"], "mc-guildhall\n", "a" * 80):
             self.assertEqual(cards.open_card(bad), ("card_unknown", ""), bad)
         for bad in ({}, {"name": "../SOUL"}, {"name": "mc-guildhall", "path": "x"}, {"name": "SOUL.md"},
-                    {"name": "/minimoi/repo/AGENTS.md"}):
+                    {"name": "minimoi-operations"}, {"name": "/minimoi/repo/AGENTS.md"}):
             with self.assertRaises(ArgumentsRefused, msg=bad):
                 validate("minimoi_open_card", bad)
         self.assertEqual(validate("minimoi_open_card", {"name": "mc-delivery"}), {"name": "mc-delivery"})
