@@ -337,8 +337,10 @@ def test_work_only_the_copys_git_holds_is_not_destroyed(host, work, first_run):
     if not first_run:
         assert run(host).returncode == 0
         git("checkout", "-q", "-B", "main", cwd=host.repo)
-    if work == "branch":
-        git("branch", "mine", cwd=host.repo)
+    if work == "branch":                                              # a commit of its own, on a branch not checked out
+        git("checkout", "-q", "-b", "mine", cwd=host.repo)
+        git("commit", "-q", "--allow-empty", "-m", "mine", cwd=host.repo)
+        git("checkout", "-q", "-" if first_run else host.first, cwd=host.repo)
     if work == "stash":
         (host.repo / "README.md").write_text("mine\n")
         git("stash", "-q", cwd=host.repo)
@@ -412,3 +414,62 @@ def test_the_release_scripts_first_copy(tmp_path, refresh_rc, mounted_folder, ok
     done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert (done.returncode == 0) is ok, done.stderr
     assert (tmp_path / "calls").read_text().startswith("refresh reg/minimoi/cos-scheduler:v1\n")
+
+
+@pytest.mark.parametrize("work", ["tag", "worktree", "main_then_detached"])
+def test_work_held_anywhere_in_the_copys_git_is_kept(host, work):
+    if work != "main_then_detached":                                  # tags and worktrees: once a fresh .git exists
+        assert run(host).returncode == 0
+        git("checkout", "-q", "--detach", cwd=host.repo)
+    before = git("rev-parse", "HEAD", cwd=host.repo)
+    if work == "worktree":
+        git("worktree", "add", "-q", "--detach", str(host.tmp / "wt"), cwd=host.repo)
+        git("commit", "-q", "--allow-empty", "-m", "mine", cwd=host.tmp / "wt")
+        mine = git("rev-parse", "HEAD", cwd=host.tmp / "wt")
+    else:
+        git("commit", "-q", "--allow-empty", "-m", "mine", cwd=host.repo)
+        mine = git("rev-parse", "HEAD", cwd=host.repo)
+        if work == "tag":
+            git("tag", "mine", cwd=host.repo)
+        git("checkout", "-q", "--detach", before, cwd=host.repo)
+    commit(host.src, {"two.md": "two\n"})
+    done = run(host)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert status(host)["reason"] == "local_commits"
+    assert git("cat-file", "-t", mine, cwd=host.repo) == "commit"
+
+
+@pytest.mark.parametrize("first_run", [True, False])
+@pytest.mark.parametrize("state", ["empty_branch", "orphan_branch", "no_head"])
+def test_a_git_folder_with_nothing_of_its_own_does_not_stick(host, state, first_run):
+    if not first_run:
+        assert run(host).returncode == 0
+    if state == "empty_branch":
+        git("checkout", "-q", "-b", "idea", cwd=host.repo)
+    if state == "orphan_branch":
+        git("symbolic-ref", "HEAD", "refs/heads/nothing", cwd=host.repo)
+    if state == "no_head":
+        (host.repo / ".git/HEAD").unlink()
+    sha = commit(host.src, {"two.md": "two\n"})
+    done = run(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert head(host) == sha
+
+
+def test_a_first_run_with_a_stale_main_and_a_newer_detached_head_applies(host):
+    newer = commit(host.src, {"README.md": "two\n"})                  # as production is: releases left HEAD ahead of main
+    git("fetch", "-q", "origin", cwd=host.repo)
+    git("checkout", "-q", "--detach", newer, cwd=host.repo)
+    sha = commit(host.src, {"two.md": "two\n"})
+    done = run(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert head(host) == sha and not (host.repo / ".git.old").exists()
+
+
+def test_what_a_cut_off_run_left_beside_the_git_folder_is_cleared(host):
+    for name in (".git.new", ".git.old"):
+        (host.repo / name).mkdir()
+        (host.repo / name / "x").write_text("x\n")
+    assert run(host).returncode == 0
+    assert not (host.repo / ".git.new").exists() and not (host.repo / ".git.old").exists()
+    assert status(host)["untracked"] == "0"

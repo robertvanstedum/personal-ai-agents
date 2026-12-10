@@ -43,29 +43,34 @@ EOF
 there() { while IFS= read -r p; do if [ -f "$R/$p" ] || [ -L "$R/$p" ]; then printf "%s\n" "$p"; fi; done; }
 
 # Is there work that only the old .git holds, and a fresh one would lose? Read as plain files, never by running git on it.
-# Before the first applied run the clone has its own main branch; after it, a fresh .git has no branch at all.
+# Every commit it names (branches, detached heads, linked worktrees, and tags once a fresh .git has been written) must be
+# one the store holds, which means a public one.
+named() {
+  d="$R/.git"
+  kinds=refs/heads
+  [ "$PREV" = unknown ] || kinds="refs/heads refs/tags"                # the first clone may carry public tags
+  for f in "$d/HEAD" "$d"/worktrees/*/HEAD; do [ ! -f "$f" ] || printf "%s\n" "$(head -c 200 "$f")"; done
+  for k in $kinds; do
+    [ ! -d "$d/$k" ] || find "$d/$k" -type f | while IFS= read -r f; do printf "%s\n" "$(head -c 200 "$f")"; done
+    [ ! -f "$d/packed-refs" ] || awk -v k="$k/" "index(\$2, k) == 1 { print \$1 }" "$d/packed-refs"
+  done
+}
 own_work() {
   d="$R/.git"
   [ -d "$d" ] || return 1
   if [ -e "$d/refs/stash" ] || grep -q " refs/stash$" "$d/packed-refs" 2>/dev/null; then return 0; fi
-  refs=$( { if [ -d "$d/refs/heads" ]; then (cd "$d" && find refs/heads -type f); fi
-            awk "\$2 ~ /^refs\/heads\// { print \$2 }" "$d/packed-refs" 2>/dev/null; } )
-  [ "$PREV" != unknown ] || refs=$(printf "%s\n" "$refs" | grep -vx refs/heads/main)
-  [ -z "$refs" ] || return 0
-  h=$(head -c 200 "$d/HEAD" 2>/dev/null)
-  case $h in
-    "ref: refs/heads/"*)
-      r=${h#ref: }
-      case $r in *..*) return 0 ;; esac
-      if [ -f "$d/$r" ]; then h=$(head -c 200 "$d/$r")
-      else h=$(awk -v r="$r" "\$2 == r { print \$1 }" "$d/packed-refs" 2>/dev/null); fi ;;
-  esac
-  for c in $BASES $WANT; do [ "$h" != "$c" ] || return 1; done
-  return 0
+  named | while IFS= read -r v; do
+    case $v in
+      ""|"ref: "*) ;;                                                 # a branch is listed by itself
+      *[!0-9a-f]*) echo own ;;
+      *) git --git-dir="$G" cat-file -e "$v^{commit}" 2>/dev/null || echo own ;;
+    esac
+  done | grep -q own
 }
 
 apply() {
   git init -q --bare "$G" && git --git-dir="$G" config core.bare false || return 1
+  rm -rf "$R/.git.new" "$R/.git.old" || return 1                     # left by a run that was cut off
   printf "%s\n" "$S/objects" > "$G/objects/info/alternates" || return 1
   if [ -f "$S/shallow" ]; then cp "$S/shallow" "$G/shallow" || return 1; fi
   # Compare bytes: a .gitattributes in the copy must not make an edit look like no change.
@@ -91,9 +96,11 @@ apply() {
   g checkout-index -a -f || { REASON=checkout_failed; return 1; }
   g update-index -q --refresh >/dev/null 2>&1
   # Always a fresh .git: one the agent wrote, whatever commit it names, never survives.
-  rm -rf "$R/.git.new" && cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
+  # Moved aside whole, then removed: a cut-off removal never leaves a half .git in place.
+  cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
     && cp -R "$S/objects/." "$R/.git.new/objects/" && printf "%s\n" "$WANT" > "$R/.git.new/HEAD" \
-    && rm -rf "$R/.git" && mv "$R/.git.new" "$R/.git" || { REASON=git_folder; return 1; }
+    && { [ ! -e "$R/.git" ] && [ ! -L "$R/.git" ] || mv "$R/.git" "$R/.git.old"; } \
+    && mv "$R/.git.new" "$R/.git" && rm -rf "$R/.git.old" || { REASON=git_folder; return 1; }
 }
 
 if [ "$HELD" = 1 ]; then
@@ -110,18 +117,17 @@ echo "mc-repo-refresh: $line"
 exit 1
 '
 
-# Run in the container, once, while nothing is recorded as applied: the commit the copy says it is at, read as plain text
-# (no git). A wrong answer can only name another public commit.
+# Run in the container, once, while nothing is recorded as applied: the commit the copy says it is at and the one its
+# clone's main branch names, one per line, read as plain text (no git). A wrong answer can only name another public commit.
 HEAD_OF_COPY='
 d=${R:-/repo}/.git
-h=$(head -c 200 "$d/HEAD" 2>/dev/null) || exit 0
-case $h in
-  "ref: refs/heads/"*)
-    r=${h#ref: }
-    case $r in *..*) exit 0 ;; esac
-    if [ -f "$d/$r" ]; then h=$(head -c 200 "$d/$r"); else h=$(awk -v r="$r" "\$2 == r { print \$1 }" "$d/packed-refs" 2>/dev/null); fi ;;
-esac
-printf "%s\n" "$h"
+ref() {
+  case $1 in *..*) return ;; esac
+  if [ -f "$d/$1" ]; then head -c 200 "$d/$1"; else awk -v r="$1" "\$2 == r { print \$1 }" "$d/packed-refs" 2>/dev/null; fi
+}
+h=$(head -c 200 "$d/HEAD" 2>/dev/null)
+case $h in "ref: refs/heads/"*) h=$(ref "${h#ref: }") ;; esac
+printf "%s\n%s\n" "$h" "$(ref refs/heads/main)"
 '
 
 REPORT=""        # set once there is a copy and a work folder: from then on a failure is written where job health reads it
@@ -152,7 +158,7 @@ confined() { timeout -k 10 "$1" docker run --rm --init --name "$UNIT" --network 
     --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 100 --memory 512m -e HOME=/tmp "${@:3}"; }
 
 refresh() {
-  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown bases="" head="" spec sha image owner added=0 rc=0
+  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown bases="" head="" main="" found="" spec sha image owner added=0 rc=0
   [[ -d "$repo" ]] || die "no repository copy at $repo"
   [[ -d "$work" ]] || die "no work folder at $work"
   REPORT=1
@@ -180,8 +186,12 @@ refresh() {
     # The first run here has no record, and the copy is usually behind: start from the commit the copy names.
     # An operator can also add the commit a copy holds to repo-source.git/pending, to let it catch up.
     if [[ ! -f "$src/applied" ]]; then
-      head="$(confined 60 "$owner" -v "$repo:/repo:ro" --entrypoint /bin/sh "$image" -c "$HEAD_OF_COPY")" || head=""
+      found="$(confined 60 "$owner" -v "$repo:/repo:ro" --entrypoint /bin/sh "$image" -c "$HEAD_OF_COPY")" || found=""
+      head="$(sed -n 1p <<<"$found")"; main="$(sed -n 2p <<<"$found")"
       [[ $head =~ ^[0-9a-f]{40}$ ]] || head=""
+      # Fetched only to know it is public: the copy's files are not expected to match it, so it is no baseline.
+      [[ ! $main =~ ^[0-9a-f]{40}$ ]] || git --git-dir="$src" cat-file -e "$main^{commit}" 2>/dev/null \
+        || timeout -k 10 120 git --git-dir="$src" -c gc.auto=0 fetch -q --depth=1 "$URL" "$main" || true
     fi
     for sha in $head $( { cat "$src/applied" 2>/dev/null; tail -n 4 "$src/pending" 2>/dev/null; } || true ); do
       [[ $sha =~ ^[0-9a-f]{40}$ ]] || continue
