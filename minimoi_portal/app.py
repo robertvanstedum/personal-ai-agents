@@ -1568,7 +1568,11 @@ _QUEUE_BANNERS = {
     "failed": ("bad", "The queue could not be written, so nothing was saved. The live queue is unchanged"),
     "idempotency_mismatch": ("warn", "This form was already used to save a different change. Nothing was saved; reload the page and try again"),
     "invalid": ("warn", "That change is not allowed. Nothing was saved"),
-    "unchanged": ("ok", "Nothing to save"),
+    "unchanged": ("ok", "Nothing changed on #{item}, so nothing was saved"),
+    # No stage was chosen: clearing blocked/rework whose stage was never
+    # recorded, or an item whose stored status is not one the page knows.
+    "pick_stage": ("warn", "Choose a stage for #{item}: the stage before blocked or rework was never recorded. Nothing was saved"),
+    "pick_stage_unknown": ("warn", "Choose a stage for #{item}: its stored status is not a stage the page knows. Nothing was saved"),
     "checked": ("ok", "Marked checked"),
 }
 _QUEUE_RESULT_PARAMS = ("save", "receipt", "item", "audit")
@@ -2528,12 +2532,48 @@ def guild_build():
         # rework (Guild 1.1 slice 2) is trouble, not terminal: it stays in Active.
         terminal = {'done', 'cancelled', 'superseded', 'deferred'}
         items = [i for i in items if i.get('status') not in terminal]
-    elif status_filter != 'all':
+    elif status_filter in _qstore.TROUBLE:
         items = [i for i in items if i.get('status') == status_filter]
+    elif status_filter != 'all':
+        # A stage filter also lists the items held at that stage by a
+        # condition ("in build · blocked" is in build), as the Shop floor does.
+        items = [i for i in items if i.get('status') == status_filter
+                 or (i.get('status') in _qstore.TROUBLE and i.get('trouble_from') == status_filter)]
     # Sort: most recently transitioned first (items without timestamp go last)
     items.sort(key=lambda i: i.get('last_transition_at') or '', reverse=True)
-    return render_template("guild/build_log.html", items=items,
+    # Spec GitHub URLs: resolve each spec_file to its GitHub address (read time, no network).
+    from minimoi_portal.guild_ui.adapters.queue_reader import spec_github as _spec_github
+    spec_github_urls = {}
+    for item in items:
+        sf = item.get("spec_file")
+        if sf and isinstance(sf, str):
+            url = _spec_github(sf)
+            if url:
+                spec_github_urls[sf] = url
+    # Derive condition / condition_from for raw queue items (fix #888-2):
+    # the legacy page reads items via _read_build_queue which returns raw dicts,
+    # not through queue_reader.normalize. Derive the same fields here so the
+    # template can display condition badges and avoid selecting a disabled option.
+    # The display fields go into a separate map, never onto the item: the forms'
+    # unchanged-check digest is item_digest(item) and must hash the stored item
+    # exactly as it is in the file (an extra key makes every Save a conflict).
+    from minimoi_portal.guild_ui.adapters.queue_reader import TROUBLE as _TROUBLE
+    from minimoi_portal.guild_ui.adapters.queue_reader import issue_link as _issue_link
+    display = {}
+    for item in items:
+        raw_st = item.get("status")
+        trouble_from = item.get("trouble_from")
+        known_from = trouble_from if isinstance(trouble_from, str) and trouble_from in _BUILD_QUEUE_STATUSES \
+            and trouble_from not in _TROUBLE else ""
+        if raw_st in _TROUBLE:
+            cond, stage = raw_st, known_from
+        else:
+            cond, stage = "", (raw_st if raw_st in _BUILD_QUEUE_STATUSES else "")
+        display[item.get("id")] = {"condition": cond, "stage": stage,
+                                   "issue": _issue_link(item.get("github_issue"))}
+    return render_template("guild/build_log.html", items=items, display=display,
                            status_filter=status_filter, user=_current_user(),
+                           spec_github_urls=spec_github_urls,
                            queue_state=_queue_state(unreadable), save_banner=_queue_banner())
 
 
@@ -2743,8 +2783,38 @@ def update_build_status(item_id):
     """Owner status Save through the queue store: verified, with a receipt."""
     if not _queue_csrf_ok():
         return _queue_redirect("csrf", item_id)
-    new_status = request.form.get('status')
+    # Build Log item 177, condition model: the form posts a stage ("status") and
+    # a condition. With a condition, the item is saved as blocked or rework and
+    # the chosen stage becomes its trouble_from, so a stage change made in the
+    # same Save is kept. Without one, the stage is saved (which clears any
+    # condition). An empty stage is only allowed while a condition is kept: it
+    # leaves an unrecorded trouble_from as it is.
+    condition = (request.form.get('condition') or '').strip()
+    stage = (request.form.get('status') or '').strip()
     note = request.form.get('note') or None
+    trouble = set(_qstore.TROUBLE)
+    stage_arg = None
+    if condition:
+        if condition not in trouble:
+            return _queue_redirect("invalid", item_id)
+        if stage and (stage not in _BUILD_QUEUE_STATUSES or stage in trouble):
+            return _queue_redirect("invalid", item_id)
+        if not stage:
+            # A condition holds a stage. With none chosen, the current status is
+            # used; an unknown one is never stored as trouble_from.
+            items, _unreadable = _read_build_queue()
+            current = next((i for i in items if i.get("id") == item_id), None)
+            if isinstance(current, dict) and current.get("status") not in _BUILD_QUEUE_STATUSES:
+                return _queue_redirect("pick_stage_unknown", item_id)
+        new_status, stage_arg = condition, (stage or None)
+    elif not stage:
+        items, _unreadable = _read_build_queue()
+        current = next((i for i in items if i.get("id") == item_id), None)
+        held = isinstance(current, dict) and current.get("status") in trouble
+        return _queue_redirect("pick_stage" if held else "pick_stage_unknown", item_id)
+    else:
+        # A plain status post (older forms that still list blocked) works as before.
+        new_status = stage
     if new_status not in _BUILD_QUEUE_STATUSES:
         return _queue_redirect("invalid", item_id)
     expect = request.form.get('expect_item_digest') or None
@@ -2759,6 +2829,7 @@ def update_build_status(item_id):
         via="legacy",
         idempotency_key=request.form.get("idempotency_key") or None,
         audit=lambda _item, old, new: _queue_audit_insert(item_id, old, new, note),
+        stage=stage_arg,
     )
 
     # On done/deferred, ask dev_agent to archive the spec file. Runs after the
@@ -2848,26 +2919,36 @@ def mark_build_queue_check(op_id):
 @app.route("/guild/build/items/<int:item_id>/history")
 @_require_owner
 def build_item_history(item_id):
-    """Return transition history for a design_log item as JSON."""
+    """Return transition history for a design_log item as JSON.
+
+    Uses the queue store's file journal (the same source the Shop floor Build
+    Log uses) so an item created by queue_store.create_item() shows only its
+    own history, not transitions from an older database row that happened to
+    share the same numeric id (#177 item 6).
+    """
+    from datetime import datetime
+    from minimoi_portal.guild_ui.adapters.queue_reader import history_text
     try:
-        rows = _guild_db_query(
-            "SELECT from_status, to_status, triggered_by, reason, created_at "
-            "FROM guild.design_log_transitions "
-            "WHERE design_log_id = %s ORDER BY created_at ASC",
-            (item_id,)
-        )
-        history = []
-        for r in rows:
-            history.append({
-                "from":    r['from_status'] or '—',
-                "to":      r['to_status'],
-                "by":      r['triggered_by'] or '—',
-                "reason":  r['reason'] or '',
-                "at":      r['created_at'].strftime('%b %d %H:%M') if r['created_at'] else '—',
-            })
-        return jsonify(history)
-    except Exception as e:
-        return jsonify([])
+        entries = _queue_store().item_journal(item_id)
+    except Exception as exc:  # an unreadable journal is an error, never "no history"
+        app.logger.warning("build_item_history: journal unreadable for #%s: %s", item_id, exc)
+        return jsonify({"error": "unreadable",
+                        "message": "History unknown: the journal could not be read."}), 503
+    history = []
+    for e in entries:
+        at_raw = e.get("at") or ""
+        try:
+            at_text = datetime.fromisoformat(at_raw.replace("Z", "+00:00")).strftime("%b %d %H:%M") if at_raw else "—"
+        except (ValueError, AttributeError, TypeError):
+            at_text = str(at_raw) or "—"
+        history.append({
+            "op": e.get("op") or "",
+            "what": history_text(e),       # always text: edit rows' dicts are spelled out
+            "by": e.get("principal") or "—",
+            "reason": e.get("reason_to") or "",
+            "at": at_text,
+        })
+    return jsonify(history)
 
 
 @app.route("/guild/build/items/new", methods=["POST"])

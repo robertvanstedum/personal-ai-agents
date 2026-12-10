@@ -14,6 +14,9 @@ The journal's open Checks are a read of their own: an unreadable journal is
 """
 from __future__ import annotations
 
+import json
+import re
+
 from domains.guild import queue_store as qs
 
 from .contract import INVALID, READ_FAILED, SourceResult, live_ok, live_unknown
@@ -31,9 +34,104 @@ def spec_github(spec_file):
         if not path:
             return None
         from urllib.parse import quote
-        return "https://github.com/robertvanstedum/personal-ai-agents/blob/main/" + quote(path.relative_to(ROOT).as_posix())
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.split("/", 1)[0] == "_working":
+            return None             # private working files are never on GitHub
+        return f"https://github.com/{REPO}/blob/main/" + quote(rel)
     except Exception:
         return None
+
+
+REPO = "robertvanstedum/personal-ai-agents"
+_ISSUE_URL = re.compile(r"https://github\.com/robertvanstedum/personal-ai-agents/issues/([0-9]{1,9})/?")
+_ISSUE_NUMBER = re.compile(r"#?([0-9]{1,9})")
+
+
+def issue_link(value):
+    """The item's GitHub issue as ``{"href", "label"}``, or None when it is not
+    an issue of this repository (Build Log item 177).
+
+    Linked: a whole number (41), "41", "#41", or a full issues URL of this
+    repository; all are labelled "#41". Anything else (another repository's
+    URL, free text) is not turned into a link: the page shows it as text."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        number = str(value) if value > 0 else None
+    elif isinstance(value, str):
+        text = value.strip()
+        m = _ISSUE_NUMBER.fullmatch(text) or _ISSUE_URL.fullmatch(text)
+        number = m.group(1) if m else None
+    else:
+        number = None
+    if not number or int(number) == 0:
+        return None
+    number = str(int(number))
+    return {"href": f"https://github.com/{REPO}/issues/{number}", "label": f"#{number}"}
+
+
+def _nice(value) -> str:
+    return value.replace("_", " ") if isinstance(value, str) and value else "—"
+
+
+def _fields_text(value) -> str:
+    """An edit's before/after fields as text: 'title "a", issue "#4"'."""
+    if isinstance(value, dict):
+        parts = [f"{k.replace('_', ' ')} {json.dumps(v, ensure_ascii=False) if v is not None else 'empty'}"
+                 for k, v in value.items()]
+        return ", ".join(parts) or "nothing"
+    if value is None:
+        return "none"
+    return str(value)
+
+
+def history_text(e: dict) -> str:
+    """One journal entry as a line of plain text (both Build Log pages; the
+    legacy page prints it as text, never as HTML). Blocked and rework read as
+    a condition: "set condition blocked (stage in build)", "cleared condition
+    · in build"."""
+    op = e.get("op")
+    frm, to = e.get("from"), e.get("to")
+    if op == "rank":
+        line = f"Rank {frm if frm is not None else 'none'} → {to if to is not None else 'none'}"
+        if e.get("shifted_by") is not None:
+            line += f" (moved by a rank on #{e.get('shifted_by')})"
+        return line
+    if op == "create":
+        return f"Created as {_nice(to)}"
+    if op == "comment":
+        return f"Comment: {e.get('comment') or ''}"
+    if op == "edit":
+        if isinstance(frm, dict) and isinstance(to, dict):
+            # Only the fields that changed (the legacy form sends every filled field).
+            changed = [k for k in to if frm.get(k) != to.get(k)]
+            if not changed:
+                return "Edited: no field changed"
+            frm = {k: frm.get(k) for k in changed}
+            to = {k: to.get(k) for k in changed}
+        return f"Edited: {_fields_text(frm)} → {_fields_text(to)}"
+    if op == "status":
+        trouble_to = to in TROUBLE
+        trouble_from = frm in TROUBLE
+        stage = e.get("trouble_from")
+        if trouble_to and frm == to:
+            bits = []
+            if e.get("stage_edit"):
+                bits.append(f"stage now {_nice(stage)}")
+            if e.get("reason_edit"):
+                bits.append(f"reason {e.get('reason_from') or '—'} → {e.get('reason_to') or '—'}")
+            return f"{_nice(to)}: " + ("; ".join(bits) or "saved again")
+        if trouble_to:
+            line = f"set condition {to}"
+            if trouble_from:
+                line = f"{frm} → {to}"
+            if stage:
+                line += f" (stage {_nice(stage)})"
+            return line
+        if trouble_from:
+            return f"cleared condition {frm} · {_nice(to)}"
+        return f"{_nice(frm)} → {_nice(to)}"
+    return f"{op or 'change'}: {_fields_text(frm)} → {_fields_text(to)}"
 
 STATUSES = qs.STATUSES
 ACTIVE = ("spec_ready", "in_build")
@@ -119,6 +217,17 @@ def normalize(item: dict) -> dict:
         label = raw.replace("_", " ")
     else:
         label = _status_label(raw)
+    # Condition (#177 item 4): blocked and rework are shown as a condition next to
+    # the stage rather than as a stage that replaces it. The underlying queue file
+    # still stores them as a status (with trouble_from holding the real stage);
+    # the reader exposes ``condition`` and ``condition_from`` for the UI.
+    is_trouble = known and raw in TROUBLE
+    condition = raw if is_trouble else ""
+    # Only a real stage counts; a missing or odd trouble_from leaves it blank,
+    # and the pages then ask the owner to choose one (never a silent default).
+    tf = _text(item.get("trouble_from"))
+    condition_from = tf if is_trouble and tf in STATUSES and tf not in TROUBLE else ""
+
     return {
         "id": item["id"],
         "status": raw if known else None,
@@ -138,11 +247,16 @@ def normalize(item: dict) -> dict:
         "owner_rank": item.get("owner_rank") if qs.valid_rank(item.get("owner_rank")) else None,
         "spec_author": spec_author(item.get("spec_file")),       # read time, never stored; blank when absent
         "spec_github": spec_github(item.get("spec_file")),       # read time, never stored; None when the spec is not in the repository
-        "trouble": known and raw in TROUBLE,
+        "trouble": is_trouble,
         "trouble_reason": _text(item.get("trouble_reason")) or (
-            _text(item.get("blocked_reason")) if known and raw == "blocked" else ""),
+            _text(item.get("blocked_reason")) if is_trouble and raw == "blocked" else ""),
         "trouble_from": _text(item.get("trouble_from")),
         "trouble_since": _text(item.get("trouble_since")),
+        "condition": condition,
+        "condition_from": condition_from,
+        # The stage shown and saved: under a condition, the stage it holds.
+        "stage": condition_from if is_trouble else (raw if known else ""),
+        "github_link": issue_link(item.get("github_issue")),
         "comments": _comments(item.get("comments")),
         "item_digest": qs.item_digest(item),
     }

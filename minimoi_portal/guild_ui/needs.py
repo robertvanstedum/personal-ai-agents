@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from .adapters.contract import SourceResult, live_ok, now_iso
 from .adapters.queue_reader import JOURNAL_EVIDENCE, by_recent
+from .lights import condition_of
 
 
 def _approve_items(approvals_res: SourceResult | None) -> list[dict]:
@@ -44,10 +45,12 @@ def needs_you(queue_res: SourceResult, checks_res, cap: int = 3, approvals_res: 
     if not queue_res.ok:
         return {"status": "unknown", "items": items[:cap], "total": None, "observed_at": observed_at,
                 "text": "Needs you · unknown — read failed", "error": queue_res.error}
-    trouble = [i for i in (queue_res.data or []) if i.get("status_known") and i.get("status") in ("blocked", "rework")]
+    # Condition model (Build Log item 177): the same rows the Build Log shows
+    # with a blocked or rework condition (and the light counts).
+    trouble = [i for i in (queue_res.data or []) if i.get("status_known") and condition_of(i)]
     trouble.sort(key=by_recent, reverse=True)
     for i in trouble:
-        if i["status"] == "blocked":
+        if condition_of(i) == "blocked":
             reason = i.get("blocked_reason") or i.get("trouble_reason") or "no reason given"
             items.append({"tag": "Decide", "item_id": i["id"], "op_id": None,
                           "text": f"#{i['id']} {i['title']} — blocked: {reason}", "at": i.get("last_transition_at")})
