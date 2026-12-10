@@ -150,6 +150,27 @@ def test_only_the_newest_ten_and_only_from_a_room_still_his_own(met):
     assert len(m.host.told) == 9 and "one more" not in str(m.rows())
 
 
+def test_what_was_said_while_a_guest_was_there_never_reaches_his_chats(met):
+    """Review before the 10 December release: the guest had left by the next telling, and the earlier lines went with it."""
+    m, guest = met, "rooms-worker-cos"
+
+    def membership(change):
+        with m.e.store.connect() as db:
+            if change == "joins":
+                db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,?)", (m.e.room, guest, "observer"))
+            else:
+                db.execute("DELETE FROM members WHERE room=? AND actor=?", (m.e.room, guest))
+            m.e.store._event(db, m.e.room, "robert", "membership", f"{guest}: {change}", guest)
+    membership("joins")
+    m.e.say("Everyone, this is said with a guest here")
+    idle(m)
+    assert m.rows() == []
+    membership("leaves")
+    m.e.say("Everyone, this is said after the guest left")
+    idle(m)
+    assert "after the guest left" in str(m.rows()) and "with a guest here" not in str(m.rows())
+
+
 @pytest.mark.parametrize("mode,speaker,text", [
     ("platform_acknowledgement", "Platform", "Everyone, good morning"),
     ("relay", "Robert", "(shared from elsewhere, not necessarily the speaker's own words) Everyone, good morning")])
