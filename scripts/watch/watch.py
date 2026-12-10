@@ -246,6 +246,8 @@ def run_checks(config: dict, now: datetime, *, failing=frozenset(), notes: dict 
             results[release["id"]] = check_release(release, now, get=get)
         results.update(site)
     for record in config.get("records", []):
+        if offline and record["path"].startswith("s3://"):
+            continue                            # not judged: without a network it cannot be read, which says nothing
         results[record["id"]] = check_record(record, now)
     return results, offline
 

@@ -305,6 +305,29 @@ class Releases(unittest.TestCase):
         self.assertEqual(alert.clean(message), message)
 
 
+class Offline(unittest.TestCase):
+    def test_a_remote_record_is_not_judged_without_a_network(self):
+        def down(url):
+            raise OSError("no network")
+
+        config = {"site": {"base": "https://x", "offline_reference": "https://y",
+                           "cases": [{"id": "home", "path": "/", "expect": "public"}]},
+                  "records": [{"id": "remote", "path": "s3://b/k.json", "due": "00:00"},
+                              {"id": "local", "path": "/nowhere/k.json", "due": "00:00"}]}
+        state, said = Path(tempfile.mkdtemp()) / "state.json", []
+
+        def sender(text):
+            said.append(text)
+            return alert.NOT_SENT
+
+        with mock.patch.object(watch.subprocess, "run", side_effect=AssertionError("must not read")):
+            outcome = watch.run(config, state, send=True, now=NOW, get=lambda url: (None, "", b""),
+                                sleep=lambda _: None, sender=sender, out=lambda _: None)
+        self.assertTrue(outcome["offline"])
+        self.assertEqual(outcome["results"], {"local": "missing"})
+        self.assertNotIn("remote", watch.load_state(state))
+
+
 class Alerts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())

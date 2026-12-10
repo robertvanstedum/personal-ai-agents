@@ -46,12 +46,16 @@ def _is_release_only(path: str) -> bool:
         # The pull request's note on what a merge deploys, and its workflow: CI only, they deploy nothing.
         "scripts/ci/merge_effect.py",
         ".github/workflows/merge-note.yml",
+        # The outside watcher's settings (INIT-2026-0029 block 4); see scripts/watch/ below.
+        "config/watch.json", "config/watch_drill.json",
     }
     return (
         path in exact
         or path.startswith("docs/")
         or path.startswith("scripts/docs/")
         or path.startswith("tests/")
+        # The outside watcher runs on the owner's Mac from its own installed copy; no service runs it.
+        or path.startswith("scripts/watch/")
         # Prototype Lab and Planning Studio project homes are documentation:
         # briefs, specifications, decision records, and preserved evidence. A
         # promoted prototype's runnable code lives with it (for example
