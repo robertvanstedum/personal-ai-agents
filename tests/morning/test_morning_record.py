@@ -251,6 +251,20 @@ class Readers(unittest.TestCase):
         self.assertEqual(got["lines"], ["Production: deployed abc.", "Open pull requests: 1.",
                                         "Could not see: unpushed work."])
 
+    def test_the_marker_carries_the_day_and_states_and_no_content(self):
+        sent = {}
+
+        def runner(args, timeout, stdin):
+            sent.update(args=args, body=json.loads(stdin))
+        self.assertTrue(gather.put_marker(a_record(), runner=runner))
+        self.assertEqual(sorted(sent["body"]), ["date", "gathered_at", "parts"])
+        self.assertNotIn("line of", json.dumps(sent["body"]))
+        self.assertIn(gather.MARKER, sent["args"])
+
+        def fails(args, timeout, stdin):
+            raise RuntimeError("aws exited 1")
+        self.assertFalse(gather.put_marker(a_record(), runner=fails))
+
     def test_the_job_status_file_follows_the_contract(self):
         gather.write_status(self.root, a_record(in_flight=R.part("missing", "x", why="no")), NOW)
         doc = status.read_status(self.root, "morning-record.json", "morning-record")

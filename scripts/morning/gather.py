@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Gather the morning record on AWS staging (INIT-2026-0029 block 7). Plain code: no model, no partner, nothing sent.
 
-    gather.py [--print]        write <mc-observations volume>/morning/YYYY-MM-DD.json and the job's status file
+    gather.py [--print]        write <mc-observations volume>/morning/YYYY-MM-DD.json and the job's status file, and
+                               put the arrival marker where the outside watcher looks (block 4)
 
 Run daily by minimoi-morning-record.timer (scripts/morning/install_staging.sh). Each part is read on its own: one that
 fails is written as missing, with a fixed phrase for why, and the others are still gathered. It reads:
@@ -43,6 +44,9 @@ REPORT_STALE_S = 3 * 3600
 MIRROR_STALE_S = 2 * 3600
 PAGE_STALE_DAYS = 2
 DISK_LOW = 0.10
+# Block 4's watcher reads this to know today's record arrived (config/watch.json "records"). Date, time and part states
+# only: nothing the record says leaves this host.
+MARKER = "s3://minimoi-backups/vault/health/dev/morning-record.json"
 # Containers this host can't do without: absent counts as down.
 CORE = ("minimoi-portal", "minimoi-mc-agent", "minimoi-mc-relay", "minimoi-mc-tools-door", "minimoi-model-gateway",
         "minimoi-supervisor", "minimoi-cos-scheduler", "minimoi-cos-agent-a", "postgres-ai-agents")
@@ -265,14 +269,26 @@ def gather(now, observations: Path) -> dict:
     return R.build(parts, now, HOST)
 
 
-def write_status(root: Path, doc: dict, started: datetime) -> None:
+def put_marker(doc: dict, destination: str = MARKER, *, runner=run) -> bool:
+    body = json.dumps({"date": doc["date"], "gathered_at": doc["gathered_at"],
+                       "parts": {key: part["state"] for key, part in doc["parts"].items()}})
+    try:
+        runner(["aws", "s3", "cp", "-", destination, "--sse", "AES256", "--region", "us-east-1", "--only-show-errors"],
+               timeout=60, stdin=body)
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def write_status(root: Path, doc: dict, started: datetime, *, marked: bool = True) -> None:
     now = datetime.now(timezone.utc)
     states = {key.replace("_", "-"): part["state"] for key, part in doc["parts"].items()}
-    state = "ok" if all(s == "ok" for s in states.values()) else "warn"
+    state = "ok" if marked and all(s == "ok" for s in states.values()) else "warn"
     read = sum(1 for s in states.values() if s == "ok")
     status.write_status(root, f"{JOB_ID}.json", status.build(
         job_id=JOB_ID, host="dev", run_id=started.strftime("%Y%m%dT%H%M%SZ"), state=state, started_at=started,
-        finished_at=now, exit_code=0, summary=f"{read} of {len(states)} parts read", results=states,
+        finished_at=now, exit_code=0, summary=f"{read} of {len(states)} parts read",
+        results={**states, "marker": "ok" if marked else "failed"},
         next_due_by=now + timedelta(hours=25), last_success_at=now, alert="not_needed"))
 
 
@@ -284,8 +300,10 @@ def main(argv=None) -> int:
     observations = observations_dir()
     doc = gather(started, observations)
     path = R.write(observations / "morning", doc)
-    write_status(STAGING / "data" / "jobs", doc, started)
-    print(f"{R.iso(started)} wrote {path.name}: " + " ".join(f"{k}={v['state']}" for k, v in doc["parts"].items()))
+    marked = put_marker(doc)
+    write_status(STAGING / "data" / "jobs", doc, started, marked=marked)
+    print(f"{R.iso(started)} wrote {path.name}: " + " ".join(f"{k}={v['state']}" for k, v in doc["parts"].items())
+          + f" marker={'ok' if marked else 'failed'}")
     if args.print:
         print(R.words(observations / "morning"))
     return 0
