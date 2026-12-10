@@ -8,6 +8,10 @@ The set is exactly what the container lays out: the persona release named by pin
 copies; the persona tests check they agree), its skills/<name>/SKILL.md files, and the handbook's own
 minimoi-engineering skill that release pins (handbook.load "skill"). A card is returned only when its bytes match the
 release or handbook manifest. Names only: no path is ever taken from the caller.
+
+An experiment pack (services/mc_operations/packs/<pack>/, tried on staging by scripts/staging/mc_pack.py) may add cards
+under new names. A name the pinned release ships is always the release's card. MC learns a pack's names only from the
+skill list of the pack it is running.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PERSONA = ROOT / "services/mc_operations/personas/mc-chat"
 HANDBOOK = ROOT / "services/mc_operations/handbook"
+PACKS = ROOT / "services/mc_operations/packs"
 HANDBOOK_CARD = "minimoi-engineering"
 MAX_CARD = 32768
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -34,7 +39,23 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK) -> dict:
+def _pack_cards(packs: Path, taken: set) -> dict:
+    """{name: (file, sha256)} the experiment packs add. A pack that can't be read adds nothing: it never takes the
+    pinned release's cards down with it."""
+    added = {}
+    for manifest in sorted(packs.glob("*/manifest.json")):
+        try:
+            files = json.loads(manifest.read_text())["files"]
+            for name, digest in files.items():
+                m = _OWN.fullmatch(name)
+                if m and m.group(1) not in taken and m.group(1) not in added:
+                    added[m.group(1)] = (manifest.parent / name, digest)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return added
+
+
+def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path = PACKS) -> dict:
     """{card name: (file, sha256)} for the pinned release. Raises Unavailable."""
     try:
         release = json.loads((persona / "pin.json").read_text())["release"]
@@ -58,17 +79,17 @@ def catalogue(persona: Path = PERSONA, handbook: Path = HANDBOOK) -> dict:
         if HANDBOOK_CARD in cards or skill not in hb["files"]:
             raise Unavailable("handbook_card")
         cards[HANDBOOK_CARD] = (handbook / skill, hb["files"][skill])
-        return cards
+        return {**_pack_cards(packs, set(cards)), **cards}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise Unavailable("unreadable") from exc
 
 
-def open_card(name, persona: Path = PERSONA, handbook: Path = HANDBOOK) -> tuple[str, str]:
+def open_card(name, persona: Path = PERSONA, handbook: Path = HANDBOOK, packs: Path = PACKS) -> tuple[str, str]:
     """("ok", text) or (refusal code, ""). Codes: card_unknown, cards_unavailable, card_unverified."""
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         return "card_unknown", ""
     try:
-        cards = catalogue(persona, handbook)
+        cards = catalogue(persona, handbook, packs)
     except Unavailable:
         return "cards_unavailable", ""
     if name not in cards:
