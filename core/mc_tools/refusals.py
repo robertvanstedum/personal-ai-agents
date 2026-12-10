@@ -7,6 +7,7 @@ admits a call, consumes quota, creates a proposal, or invokes a tool again.
 from __future__ import annotations
 
 import logging
+import re
 from uuid import uuid4
 
 from . import binding, catalogue
@@ -18,13 +19,22 @@ def _identifier(value, pattern):
     return value if isinstance(value, str) and pattern.fullmatch(value) else None
 
 
-def record(service, name, answer, **context):
-    from .service import REFUSED_WORDS
+CODE = re.compile(r"[a-z0-9_]{1,64}")      # the table's own check on code
+# A code with no words of its own is kept and named; the answer's text is not (it may hold provider output), so the room
+# and the platform note say only this (chain break 72: a refused GitHub read showed only "tool_refused ... Nothing was
+# done", and seven of eight staging refusals had lost their code).
+OTHER_WORDS = "MiniMoi refused that safely; the code names the reason. Nothing was done."
 
-    code = answer.get("code")
-    code = code if code in REFUSED_WORDS else "tool_refused"
+
+def reason_words(code):
+    from .service import REFUSED_WORDS
+    return REFUSED_WORDS.get(code, OTHER_WORDS)
+
+
+def record(service, name, answer, **context):
+    code = _identifier(answer.get("code"), CODE) or "tool_refused"
     tool = name if isinstance(name, str) and name in catalogue.TOOLS else "unknown"
-    reason = REFUSED_WORDS.get(code, "MiniMoi refused that safely. Nothing was done.")
+    reason = reason_words(code)
     refusal_id, live = str(uuid4()), None
     try:
         with service._tx() as conn:
@@ -67,7 +77,6 @@ def record(service, name, answer, **context):
 
 def for_turn(conn, *, principal, environment, ledger_id, generation, conversation_id, note_id):
     """Fixed reasons for exactly one owner turn, never another turn or raw tool output."""
-    from .service import REFUSED_WORDS
     with conn.cursor() as cur:
         cur.execute("""SELECT r.code FROM guild.mc_tool_refusals r
             JOIN guild.mc_tool_turns t ON t.ledger_id=r.ledger_id AND t.claim_generation=r.claim_generation
@@ -76,5 +85,5 @@ def for_turn(conn, *, principal, environment, ledger_id, generation, conversatio
             ORDER BY r.recorded_at, r.refusal_id LIMIT 20""",
             (principal, environment, ledger_id, generation, principal, conversation_id, note_id))
         codes = [row[0] for row in cur.fetchall()]
-    return [f"Platform: tool request refused ({code}): {REFUSED_WORDS[code]}"
-            for code in dict.fromkeys(codes) if code in REFUSED_WORDS]
+    return [f"Platform: in this reply, a tool request of MC's was refused ({code}): {reason_words(code)}"
+            for code in dict.fromkeys(codes) if _identifier(code, CODE)]

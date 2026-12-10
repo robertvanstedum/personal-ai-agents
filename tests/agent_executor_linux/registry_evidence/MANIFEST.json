@@ -1,0 +1,20 @@
+{
+  "files": {
+    "services/agent_executor_linux/registry.py": "7d7bdc1375b3dc3c6737d7605996f5855ded49f9287b775757c2d19f6853c615",
+    "services/agent_executor_linux/adapter.py": "73b06fae814fa9bd3ae7a176225e4b26772e3f89e50059a6cf13c0baf8bd133a",
+    "services/agent_executor_linux/ADAPTER_CONTRACT.md": "d8c9ba07a1230815422a75ddc18ac5468e08bead37cbe8b6efafeed880b19e71",
+    "tests/agent_executor_linux/test_registry.py": "4c1fe7278470504aa3f2f9c751e00ec037270de38686cee050446f9ddc7d1236",
+    "tests/agent_executor_linux/test_adapter.py": "381cf72b70d3ebae573958d6716c51e344caec2c08b55085bd7ba6adae63eea6"
+  },
+  "tests": {
+    "passed": 94,
+    "failed": 0,
+    "skipped": 0,
+    "evidence": "tests/agent_executor_linux/registry_evidence/pytest.xml"
+  },
+  "scope": "registry implementation + mandatory prepare new-create hook; baseline adapter correction remains unchanged otherwise",
+  "real_size_timing": "tests/agent_executor_linux/registry_evidence/metadata_timing_target.json",
+  "live_qualified": false,
+  "deployed": false,
+  "independent_review": "pending root reviewer"
+}

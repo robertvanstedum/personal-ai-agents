@@ -1,0 +1,118 @@
+"""Chain break 72: a refusal keeps its own code in the record, the room note and the platform note (no database)."""
+import contextlib
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from core.mc_tools import refusals
+from core.mc_tools.service import REFUSED_WORDS
+
+
+class _Cursor:
+    def __init__(self, store, rows=()):
+        self.store, self.rows = store, list(rows)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params):
+        if sql.lstrip().startswith("INSERT"):
+            self.store.append(params)
+
+    def fetchone(self):
+        return ("11111111-1111-1111-1111-111111111111",)
+
+    def fetchall(self):
+        return [(code,) for code in self.rows]
+
+
+class _Conn:
+    def __init__(self, rows=()):
+        self.inserted, self.rows = [], rows
+
+    def cursor(self):
+        return _Cursor(self.inserted, self.rows)
+
+
+class RefusalCodesKept(unittest.TestCase):
+    def record(self, answer):
+        conn, shown = _Conn(), []
+
+        @contextlib.contextmanager
+        def tx():
+            yield conn
+
+        service = SimpleNamespace(_tx=tx, allowed_agents=("mc-chat",), principal="owner", environment="dev",
+                                  show=object(), _show=lambda conv, key, text, owner_turn: shown.append(text))
+        live = SimpleNamespace(ledger_id=7, generation=1, conversation_id="conv", note_request_id="note")
+        with patch.object(refusals.binding, "resolve", return_value=live):
+            refusals.record(service, "minimoi_github_issues", answer, run_id=None, tool_call_id=None)
+        return conn.inserted[0][4], shown[0]
+
+    def test_tool_own_code_is_kept_with_fixed_words(self):
+        code, note = self.record({"status": "refused", "code": "not_found", "message": "provider text kept out"})
+        self.assertEqual(code, "not_found")
+        self.assertIn("(not_found)", note)
+        self.assertIn(refusals.OTHER_WORDS, note)
+        self.assertNotIn("provider text", note)
+
+    def test_worded_code_keeps_its_words(self):
+        code, note = self.record({"status": "refused", "code": "tool_unknown"})
+        self.assertEqual(code, "tool_unknown")
+        self.assertIn(REFUSED_WORDS["tool_unknown"], note)
+
+    def test_odd_code_falls_back(self):
+        for odd in (None, 12, "Not Valid!", "x" * 65, ""):
+            code, note = self.record({"status": "refused", "code": odd})
+            self.assertEqual(code, "tool_refused")
+            self.assertIn(REFUSED_WORDS["tool_refused"], note)
+
+    def test_platform_note_names_every_kept_code(self):
+        conn = _Conn(rows=["not_found", "tool_unknown", "not_found", "Bad Code"])
+        lines = refusals.for_turn(conn, principal="owner", environment="dev", ledger_id=7, generation=1,
+                                  conversation_id="conv", note_id="note")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("(not_found): " + refusals.OTHER_WORDS, lines[0])
+        self.assertIn("(tool_unknown): " + REFUSED_WORDS["tool_unknown"], lines[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TaskServiceRefusalCode(unittest.TestCase):
+    """The answer's code is the task service's code; its detail (a scope word or contract text) stays in data."""
+
+    def test_detail_is_not_the_code(self):
+        from core.mc_tools import tasks_adapter
+
+        class Seat:
+            def submit(self, cmd):
+                return {"outcome": "refused", "code": "not_authorized", "detail": "scope"}
+
+        class Effect:
+            def finish(self, conn, kind, outcome, *, verified):
+                self.outcome = outcome
+                return {"receipt_id": "r-1"}
+
+        effect = Effect()
+
+        @contextlib.contextmanager
+        def tx():
+            yield object()
+
+        host = SimpleNamespace(_tx=tx, _bind_again=lambda conn, caller, b: b, principal="owner", environment="dev",
+                               worker="mc-tools")
+        adapter = tasks_adapter.TasksAdapter.__new__(tasks_adapter.TasksAdapter)
+        adapter.client = Seat()
+        with patch.object(tasks_adapter.effects, "request", return_value={}), \
+             patch.object(tasks_adapter.effects, "receipt_exists", return_value=False), \
+             patch.object(tasks_adapter.effects, "begin_standing_effect", return_value=effect):
+            out = adapter._effect(host, None, SimpleNamespace(), "task.update", {}, "op-1",
+                                  [lambda: {"kind": "x"}], lambda: True, "done")
+        self.assertEqual((out["status"], out["code"]), ("refused", "not_authorized"))
+        self.assertEqual(out["data"]["code"], "scope")
+        self.assertEqual(effect.outcome["code"], "scope")      # the evidence record keeps what it kept before

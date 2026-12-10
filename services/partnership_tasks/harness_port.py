@@ -8,7 +8,7 @@
   ``admit_card_for_task`` with that approval. The authority re-checks the approval inside its own transaction (digest,
   15 minutes by its clock, single use, this operation). Ids are uuid5 of the operation (v0.5 M1), so a resend under
   the same operation proposes the same grant and only one attempt can commit.
-- ``lookup``: the authority's own answer for an admission (applied with its receipt, or absent; absent kills every
+- ``lookup``: the authority's own answer for an admission or fence (applied with its receipt, or absent; absent kills every
   attempt up to the one asked about, so it stays true).
 - ``set_fence``: raises the authority's fence for the task (a later admission below it is refused there).
 
@@ -46,27 +46,63 @@ def _receipt(op_receipt: dict) -> dict:
 
 class HarnessDispatcher:
     def __init__(self, store, read_outbox, *, owner: str = "robert", catalogue=None, clock=None,
-                 unreachable=(ConnectionError, TimeoutError)):
+                 unreachable=(ConnectionError, TimeoutError), root_admission=None):
         """``read_outbox(operation_id) -> dict`` returns the task service's outbox entry (drainer seat).
         ``unreachable`` are the exception types that mean the authority could not be reached (psycopg2's
         OperationalError and InterfaceError on Dev)."""
         from core.mc_delegation_dispatcher import cards as card_mod
         from core.mc_delegation_dispatcher.store import AuthorityRefused
         self.store, self.read_outbox, self.owner = store, read_outbox, owner
+        if root_admission is not None:
+            from services.partnership_tasks.root_admission import JournalRootAdmission
+            if type(root_admission) is not JournalRootAdmission:
+                raise ValueError("trusted JournalRootAdmission required")
+        self.root_admission = root_admission
         self.catalogue = catalogue or card_mod.Catalogue.load()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._refused, self._card_refused, self._unreachable = AuthorityRefused, card_mod.CardRefused, tuple(unreachable)
 
     def _call(self, fn):
+        from core.minimoi_actions.context import ActionContractError
         try:
             return fn()
-        except self._refused as exc:
+        except (self._refused, ActionContractError) as exc:
             raise HarnessRefused(str(exc).split(":")[0].strip() or "refused") from None
         except self._unreachable:
             raise DestinationUnreachable() from None
 
+    def _admission(self, fn):
+        try:
+            return self._call(fn)
+        except HarnessRefused as exc:
+            # The board was switched to enrolled executors after this pass began. Nothing was admitted and the card is
+            # still good, so it is left to the host's lookup (absent, then pending for a fresh approval), not refused.
+            if exc.code == "dispatcher_enrollment_required":
+                raise DestinationUnreachable() from None
+            raise
+
     def admit(self, operation_id, bundle_digest, *, task_id, fence_generation, attempt):
-        ob = self.read_outbox(operation_id)
+        scope = getattr(self.store, '_scope_adapter', None)
+        if scope is not None:
+            from core.mc_delegation_dispatcher.scoped_execution import JournalDispatcherScope
+            from services.partnership_tasks.root_admission import JournalRootAdmission
+            if (type(scope) is not JournalDispatcherScope
+                    or type(self.root_admission) is not JournalRootAdmission
+                    or self.root_admission.service is not scope.service):
+                raise HarnessRefused('dispatcher_lineage_required')
+            # The real root adapter owns the Journal lock. Borrow that guard
+            # through its trusted callback instead of locking the Journal twice.
+            return scope.through_root_admission(
+                self.root_admission, self.store, operation_id, bundle_digest,
+                task_id, fence_generation, attempt,
+                lambda ob, proof: self._admit(operation_id, bundle_digest, task_id,
+                                              fence_generation, attempt, ob, proof))
+        if self.root_admission is not None:
+            return self.root_admission.run(self.store,operation_id,bundle_digest,task_id,fence_generation,attempt,
+                lambda ob,proof:self._admit(operation_id,bundle_digest,task_id,fence_generation,attempt,ob,proof))
+        return self._admit(operation_id,bundle_digest,task_id,fence_generation,attempt,self.read_outbox(operation_id))
+
+    def _admit(self, operation_id, bundle_digest, task_id, fence_generation, attempt, ob, proof=None):
         if ob is None or ob.get("operation") != "admit_bundle" or ob.get("bundle_digest") != bundle_digest:
             raise HarnessRefused("entry_not_found")
         card, approval = ob.get("packet"), ob.get("approval")
@@ -86,17 +122,21 @@ class HarnessDispatcher:
             raise HarnessRefused("approval_expired")
         ids = dict(grant_id=str(uuid.uuid5(NS_GRANT, operation_id)),
                    proposal_id=str(uuid.uuid5(NS_PROPOSAL, operation_id)))
-        answer = self._call(lambda: self.store.admit_card_for_task(
+        answer = self._admission(lambda: self.store.admit_card_for_task(
             operation_id, card, task_id=task_id, fence=fence_generation, attempt=attempt,
             grant_id=ids["grant_id"], owner_turn_ids=(approval["event_id"],), proposal_id=ids["proposal_id"],
-            approved_operation_id=ids["proposal_id"], approval_expires_at=expires, by=self.owner,
-            note=f"partnership task {task_id}; approval {approval['event_id']}",
+            approved_operation_id=ids["proposal_id"], approval_expires_at=expires, by=proof.principal if proof is not None else self.owner,
+            note=f"partnership task {task_id}; approval {approval['event_id']}", root_admission=proof,
             approval={"event_id": approval["event_id"], "operation_id": operation_id,
                       "card_digest": compiled.digest, "approved_at": approval["approved_at"]}))
         return {"receipt": _receipt(answer["receipt"]), "state": answer.get("state")}
 
     def lookup(self, operation_id, *, attempt):
-        found = self._call(lambda: self.store.lookup_task_operation(operation_id, attempt=attempt))
+        ob = self.read_outbox(operation_id)
+        if ob is None or ob.get("operation") not in ("admit_bundle", "set_fence"):
+            raise HarnessRefused("entry_not_found")
+        found = self._call(lambda: self.store.lookup_task_operation(operation_id, attempt=attempt,
+                                                                   kind=ob["operation"]))
         if found.get("state") == "applied":
             return {"state": "applied", "receipt": _receipt(found["receipt"])}
         return {"state": found.get("state", "absent")}
@@ -108,8 +148,16 @@ class HarnessDispatcher:
         if ob is None or ob.get("operation") != "set_fence" or ob.get("task_id") != task_id:
             raise HarnessRefused("entry_not_found")
         answer = self._call(lambda: self.store.set_task_fence(operation_id, task_id=task_id, fence=fence_generation,
-                                                              digest=ob["bundle_digest"]))
+                                                              digest=ob["bundle_digest"], attempt=attempt))
         return {"receipt": _receipt(answer["receipt"])}
+
+    def admits_elsewhere(self) -> bool:
+        """True once the board is switched to enrolled executors and this port holds the ordinary store. Admitting a
+        card then needs the executor's own credential, and stopping a stale one the canonical question records, so
+        both belong to services.agent_executor_runtime.admissions on the executor's host. The switch is permanent."""
+        if self.store._scope_adapter is not None:
+            return False
+        return self._call(self.store.enrolled_installation) is not None
 
     def stop_stale_cards(self) -> list:
         """v0.5 S3 and the increment-2 review S1/S2: running work admitted under an older fence stops. Every pass, each

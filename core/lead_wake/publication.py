@@ -25,12 +25,17 @@ class Publication:
         if row is None:
             raise StaleWake('publication unavailable')
         p=row['packet']
+        from services.partnership_tasks.terminal_return import valid as valid_status
+        status = p.get('kind') == 'task_terminal_status'
+        content_valid = (valid_status(p, operation_id) if status else
+            p.get('kind') == 'helper_return_committed'
+            and p['review_digest'] == digest(p['review'])
+            and p['text'] == displayed_text(p['lead'], p['drafted_by'], p['review']['answer']))
         if (row['operation_id'] != operation_id or row['operation'] != 'publish_return'
                 or row['destination'] != 'lead_publication' or row['bundle_digest'] != digest(p)
-                or p['kind'] != 'helper_return_committed' or p['principal'] != self.principal
+                or not content_valid or p['principal'] != self.principal
                 or p['lead'] != self.lead or p['environment'] != self.environment
-                or p['data_scope'] != 'personal' or p['review_digest'] != digest(p['review'])
-                or p['text'] != displayed_text(p['lead'],p['drafted_by'],p['review']['answer']) or p['id'] != 'consult:'+operation_id
+                or p['data_scope'] != 'personal' or p['id'] != 'consult:'+operation_id
                 or p['source_ref']['store'] != {'mc':'mc-floor','cos':'cos-history'}[self.lead]
                 or p['source_ref']['id'] != p['conversation_id']+':'+p['source_turn_id']):
             raise Conflict('publication binding differs')
@@ -69,11 +74,14 @@ class Publication:
                 # Both canonical writers validate ownership/privacy at write and
                 # compare actual persisted text/id. No receipt from a queue.
                 lane.check()
+                current = self.resolve(operation_id)
+                self.attempted(current, attempt)
+                if current['bundle_digest'] != row['bundle_digest']:
+                    raise Conflict('publication changed before write')
                 self.host.write(row['packet'])
                 if not self.host.read(row['packet']):
                     raise RuntimeError('publication readback unconfirmed')
-        self.journal.mark_presented(row['packet']['wake_operation_id'],
-            {k:row['packet'][k] for k in ('store','id','result_digest')})
+        self._mark_presented(row)
         return {'receipt':self.receipt(row)}
 
     def lookup(self, operation_id, *, attempt):
@@ -87,7 +95,13 @@ class Publication:
             if not applied:
                 db.execute('INSERT OR IGNORE INTO publication_absent VALUES(?,?)',(operation_id,attempt))
         if applied:
-            self.journal.mark_presented(row['packet']['wake_operation_id'],
-                {k:row['packet'][k] for k in ('store','id','result_digest')})
+            self._mark_presented(row)
             return {'state':'applied','receipt':self.receipt(row)}
         return {'state':'absent'}
+
+    def _mark_presented(self, row):
+        # Status has no wake/model-review inbox entry. Canonical readback and the
+        # existing task outbox receipt are its delivery truth.
+        if row['packet']['kind'] == 'helper_return_committed':
+            self.journal.mark_presented(row['packet']['wake_operation_id'],
+                {k: row['packet'][k] for k in ('store', 'id', 'result_digest')})

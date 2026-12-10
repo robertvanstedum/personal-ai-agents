@@ -541,6 +541,103 @@ def test_a_relay_that_has_forgotten_a_running_job_makes_it_unknown(w):
     assert w.get(job)["state"] == "unknown" and w.get(job)["error_class"] == "relay_lost_job"
 
 
+def _delegated_unknown(w):
+    """Staging, 7 Dec 2026: the portal was away for a minute, the lease lapsed, the job was shown as unknown for good."""
+    w.clock.advance(1)
+    n = w.note("Ask Claude Code to look at the links.")
+    job, refusal = w.manager.start(w.conv, w.principal, n, n["request_id"], agent="claude-code")
+    assert refusal is None
+    w.manager.tick()
+    w.clock.advance(60)
+    w.relay.jobs[job["id"]].update(state="unknown", elapsed_s=60)
+    w.manager.tick()
+    assert state(w, job) == "unknown"
+    return job
+
+
+def _agent_notes(w):
+    return [r["text"] for r in w.notes() if r["author_kind"] == "agent"]
+
+
+def test_a_delegated_job_shown_as_unknown_takes_its_recorded_result_once(w):
+    job = _delegated_unknown(w)
+    v = w.manager.view(w.get(job))
+    assert v["settling"] is True and "keeps checking the record" in v["message"] and "Check before asking" not in v["message"]
+    w.clock.advance(120)
+    w.manager.tick()
+    assert state(w, job) == "unknown"                                             # no outcome recorded yet
+    w.relay.finish(job["id"], "The links are fine.")
+    w.relay.progress(job["id"], 90)
+    w.clock.advance(60)
+    w.make_manager().tick()                                                       # another worker, at the same time
+    w.manager.tick()
+    done = w.get(job)
+    assert done["state"] == "completed" and _agent_notes(w) == ["The links are fine."]
+    assert len(w.relay.starts) == 1                                               # nothing ran again
+    v = w.manager.view(done)
+    assert v["settling"] is False and v["elapsed_s"] == 90 and v["error_class"] is None
+    asked = len(w.relay.calls)
+    w.clock.advance(60)
+    w.manager.tick()
+    assert len(w.relay.calls) == asked and len(_agent_notes(w)) == 1              # settled: not asked about again
+
+
+@pytest.mark.parametrize("recorded,error,words", [("failed", "interrupted", "interrupted before it finished"),
+                                                  ("stopped", None, "confirmed it cancelled")])
+def test_an_unknown_delegated_job_takes_a_recorded_failure_or_stop(w, recorded, error, words):
+    job = _delegated_unknown(w)
+    w.relay.jobs[job["id"]].update(state=recorded, error_class=error)
+    w.clock.advance(60)
+    w.manager.tick()
+    done = w.get(job)
+    assert done["state"] == recorded and words in w.manager.view(done)["message"] and done.get("error_class") == error
+    assert _agent_notes(w) == [] and len(w.relay.starts) == 1
+
+
+def test_a_crash_while_settling_posts_one_note(w, monkeypatch):
+    job = _delegated_unknown(w)
+    w.relay.finish(job["id"], "The links are fine.")
+    real = J._set_state
+    def crash(j, new, now):
+        if new == "completed":
+            raise RuntimeError("killed here")
+        return real(j, new, now)
+    monkeypatch.setattr(J, "_set_state", crash)
+    w.clock.advance(60)
+    w.manager.tick()
+    assert state(w, job) == "unknown" and _agent_notes(w) == ["The links are fine."]
+    monkeypatch.setattr(J, "_set_state", real)
+    w.clock.advance(60)
+    w.make_manager().tick()
+    assert state(w, job) == "completed" and _agent_notes(w) == ["The links are fine."]
+
+
+def test_the_record_is_asked_slowly_and_not_for_ever(w):
+    job = _delegated_unknown(w)
+    asked = len(w.relay.calls)
+    w.clock.advance(60)
+    for _ in range(5):
+        w.manager.tick()
+    assert len(w.relay.calls) == asked + 1
+    w.clock.advance(J.SETTLE_FOR_S)
+    w.relay.finish(job["id"], "too late")
+    w.manager.tick()
+    assert len(w.relay.calls) == asked + 1 and state(w, job) == "unknown"
+    v = w.manager.view(w.get(job))
+    assert v["settling"] is False and "Check before asking" in v["message"]
+
+
+def test_master_craftsmans_own_unknown_job_stays_as_it_is(w):
+    job = w.go()
+    w.manager.tick()
+    w.relay.jobs[job["id"]].update(state="unknown")
+    w.manager.tick()
+    w.relay.finish(job["id"], "late")
+    w.clock.advance(60)
+    w.manager.tick()
+    assert state(w, job) == "unknown" and w.manager.view(w.get(job))["settling"] is False
+
+
 def test_a_garbled_status_is_treated_as_no_answer_not_as_a_result(w):
     job = w.go()
     w.manager.tick()
@@ -675,7 +772,8 @@ def test_the_lifecycle_refuses_every_move_it_does_not_allow(old, new):
 
 
 @pytest.mark.parametrize("old,new", [("queued", "dispatching"), ("dispatching", "running"), ("dispatching", "queued"), ("running", "completed"),
-                                      ("running", "stopped"), ("dispatching", "not_started"), ("running", "unknown")])
+                                      ("running", "stopped"), ("dispatching", "not_started"), ("running", "unknown"),
+                                      ("unknown", "completed"), ("unknown", "failed"), ("unknown", "stopped")])
 def test_the_lifecycle_allows_exactly_its_moves(old, new):
     job = {"state": old}
     J._set_state(job, new, 5.0)

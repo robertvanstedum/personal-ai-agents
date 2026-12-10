@@ -175,11 +175,53 @@ def test_default_transport_elapsed_progress_timeout_closes_and_never_retries(mon
     assert s.closed and s.response.closed and len(s.calls)==1
 
 
-def test_default_transport_tcp_failure_is_unavailable_not_grant_failure(monkeypatch):
+def test_default_transport_tcp_failure_is_named_and_not_a_grant_failure(monkeypatch):
     import requests
     s=Session(Response(boom=ConnectionError("synthetic failure")));monkeypatch.setattr(requests,"Session",lambda:s)
     r=C.retrieve("q",CFG,post=C.default_post)
-    assert r.code=="unavailable" and s.closed and s.response.closed and len(s.calls)==1
+    assert r.code=="connection_failed" and s.closed and s.response.closed and len(s.calls)==1
+
+
+def slow_server(*, before=0.0, middle=0.0):
+    """A real local Ask that waits before its answer, or in the middle of it."""
+    import threading, time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    body = json.dumps(GOOD).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(before)
+            try:
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+                self.wfile.write(body[:5]); self.wfile.flush(); time.sleep(middle); self.wfile.write(body[5:])
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, C.Config(f"http://127.0.0.1:{server.server_port}", TOKEN, timeout_s=1.2)
+
+
+@pytest.mark.parametrize("slow,code", [({"before": 0.9}, ""), ({"before": 2}, "timeout"), ({"middle": 2}, "timeout")])
+def test_the_whole_limit_is_for_the_answer_and_a_late_one_is_a_timeout(slow, code):
+    """Connecting used to take its share of the limit even when it was instant: an answer after 0.9 of 1.2 s was lost (#863)."""
+    server, config = slow_server(**slow)
+    try:
+        r = C.retrieve("q", config)
+    finally:
+        server.shutdown(); server.server_close()
+    assert (r.status, r.code) == (("unavailable", code) if code else ("ok", ""))
+
+
+def test_a_vault_that_is_not_there_is_a_failed_connection():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    r = C.retrieve("q", C.Config(f"http://127.0.0.1:{port}", TOKEN))
+    assert (r.status, r.code) == ("unavailable", "connection_failed") and str(port) not in r.prompt_block
 
 
 def test_default_transport_concurrent_calls_do_not_share_sessions(monkeypatch):

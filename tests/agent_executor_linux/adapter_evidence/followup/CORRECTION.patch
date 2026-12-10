@@ -1,0 +1,291 @@
+--- a/services/agent_executor_linux/config.py
++++ b/services/agent_executor_linux/config.py
+@@ -11,7 +11,7 @@
+ import os
+ import re
+ 
+-from services.agent_executor_operator.engine import CLI_ARGV, TOOLS_ARGV, TOOLS_PYTHON_ENV
++from services.agent_executor_operator.engine import TOOLS_ARGV, TOOLS_PYTHON_ENV
+ from .docker_api import EngineUnavailable
+ 
+ DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+@@ -102,7 +102,7 @@
+ def approved_environment(entries,role):
+     need(type(entries) is tuple and len(entries)<=8)
+     fixed={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+-           'LANG':'C.UTF-8','HOME':'/tmp' if role=='tools' else '/worker-home',
++           'LANG':'C.UTF-8','LC_ALL':'C.UTF-8','HOME':'/tmp' if role=='tools' else '/work',
+            'PYTHONDONTWRITEBYTECODE':'1','PYTHONSAFEPATH':'1'}
+     if role=='tools':fixed['PYTHONPATH']='/app'
+     out={}
+@@ -126,17 +126,17 @@
+     if tools:
+         mount(resolved.checkout,'/checkout',True)
+     else:
+-        mount(resolved.auth_home,'/worker-home',False)
++        mount(resolved.auth_home,'/work',False)
+         mount(resolved.relay_directory,'/run/research',True)
+-        mount(resolved.brief_file,'/run/executor/brief',True)
++        mount(resolved.brief_file,'/run/research/brief.txt',True)
+     env=approved_environment(resolved.image_environment,p['role'])
+-    env.update(dict(TOOLS_PYTHON_ENV) if tools else {'HOME':'/worker-home','PYTHONSAFEPATH':'1','PYTHONDONTWRITEBYTECODE':'1'})
++    env.update(dict(TOOLS_PYTHON_ENV) if tools else {'HOME':'/work','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PYTHONSAFEPATH':'1','PYTHONDONTWRITEBYTECODE':'1'})
+     return {'Image':p['image'],'Hostname':p['name'],'Domainname':'','User':f"{p['uid']}:{p['uid']}",
+         'AttachStdin':tools,'AttachStdout':True,'AttachStderr':True,'Tty':False,
+         'OpenStdin':tools,'StdinOnce':tools,'Env':[f'{k}={v}' for k,v in sorted(env.items())],
+-        'Entrypoint':[TOOLS_ARGV[0]] if tools else ['/opt/executor-tools/brief-entrypoint'],
+-        'Cmd':list(TOOLS_ARGV[1:]) if tools else list(CLI_ARGV),
+-        'WorkingDir':'/app' if tools else '/','Labels':p['labels'],
++        'Entrypoint':list(TOOLS_ARGV) if tools else ['/opt/executor-tools/cli-entrypoint'],
++        'Cmd':[],
++        'WorkingDir':'/work','Labels':p['labels'],
+         'Healthcheck':{'Test':['NONE']},'StopSignal':'SIGKILL','NetworkDisabled':tools,
+         'HostConfig':{'ReadonlyRootfs':True,'Privileged':False,'CapDrop':['ALL'],'CapAdd':[],
+             'SecurityOpt':['no-new-privileges:true'],'RestartPolicy':{'Name':'no','MaximumRetryCount':0},
+@@ -165,6 +165,9 @@
+     need(not c.get('Volumes') and not c.get('OnBuild'))
+     need(c.get('Healthcheck') in (None,{}, {'Test':['NONE']}))
+     need(not c.get('ExposedPorts'))
++    expected=create_body(resolved)
++    for key in ('Entrypoint','Cmd','WorkingDir','User'):
++        need(key in c and _same(c[key],expected[key]))
+ 
+ 
+ def _same(actual,expected):
+--- a/services/agent_executor_linux/adapter.py
++++ b/services/agent_executor_linux/adapter.py
+@@ -8,6 +8,7 @@
+ from dataclasses import dataclass
+ from functools import wraps
+ import json
++import math
+ import time
+ from typing import Protocol
+ 
+@@ -63,13 +64,15 @@
+ 
+ 
+ class LinuxEngine:
+-    def __init__(self,*,api,ownership,registry,custodian,evidence,kernel):
++    def __init__(self,*,api,ownership,registry,custodian,evidence,kernel,clock):
+         need(type(api) is DockerAPI and type(ownership) is Store
+              and type(evidence) is PhysicalEvidence and type(kernel) is LinuxCgroups)
+         need(callable(getattr(registry,'resolve',None)))
+         need(all(callable(getattr(custodian,n,None)) for n in ('prepare','submit_brief','status','close_input','snapshot')))
+         self.api,self.ownership,self.registry,self.custodian=api,ownership,registry,custodian
+-        self.evidence,self.kernel=evidence,kernel
++        need(callable(getattr(clock,'now',None)) and callable(getattr(clock,'monotonic_ns',None))
++             and type(getattr(clock,'boot_id',None)) is str and bool(clock.boot_id))
++        self.evidence,self.kernel,self.clock=evidence,kernel,clock
+ 
+     @staticmethod
+     def _remaining(deadline):
+@@ -100,6 +103,17 @@
+         need(entry['create'] is True)
+         return row,entry,plan
+ 
++    def _live_allocation(self,row):
++        # Same trusted clock basis as Operator._expired. Never let registry,
++        # spool or attach preparation spend the remaining lease and then start.
++        now=self.clock.now();mono=self.clock.monotonic_ns()
++        need(now.utcoffset() is not None and type(mono) is int and mono>=0)
++        wall=row.get('until_wall');until=row.get('until_ns')
++        need(type(wall) in (int,float) and math.isfinite(wall)
++             and type(until) is int and until>=0)
++        need(row.get('boot')==self.clock.boot_id and now.timestamp()<wall and mono<until
++             and not row['stop'] and not row['ambiguous'] and row['terminal'] is None)
++
+     def _resolved(self,plan,deadline):
+         resolved=self.registry.resolve(plan_copy(plan),deadline=deadline)
+         need(type(resolved) is ResolvedLaunch and resolved.checked()==plan)
+@@ -133,6 +147,9 @@
+         reply=self._request('GET','/images/'+plan['image']+'/json',deadline);need(reply.status==200)
+         verify_image(self._json(reply),resolved)
+         # No image pull endpoint exists. A timeout is UNKNOWN, never retried here.
++        latest,latest_entry,latest_plan=self._ownership(plan['name'])
++        need(latest_plan==plan and latest_entry['id'] is None and not latest_entry['start'])
++        self._live_allocation(latest)
+         reply=self._request('POST','/containers/create?name='+plan['name'],deadline,create_body(resolved))
+         need(reply.status==201);body=self._json(reply);cid=body.get('Id')
+         need(type(cid) is str and CID.fullmatch(cid) and not body.get('Warnings'))
+@@ -175,7 +192,7 @@
+              and not row['stop'] and not row['ambiguous'] and row['terminal'] is None)
+         need(actual['State'].get('Status')=='created' and actual['State'].get('Running') is False)
+         if plan['role']=='cli':
+-            need(type(brief) is str and 0<len(brief.encode())<=65536)
++            need(type(brief) is str and 0<len(brief.encode())<=32768 and '\x00' not in brief)
+             self.custodian.submit_brief(resolved,container_id,brief,deadline=deadline)
+         else:need(brief is None)
+         self.custodian.prepare(resolved,container_id,deadline=deadline)
+@@ -183,8 +200,10 @@
+         need(status.prepared and status.from_start and status.healthy and not status.truncated)
+         # Recheck durable Stop immediately before the side effect, never hold
+         # SQLite locks across daemon IO. Core handles overlapping Stop as unknown.
+-        latest,_,_=self._ownership(plan['name'])
+-        need(not latest['stop'] and not latest['ambiguous'] and latest['terminal'] is None)
++        latest,latest_entry,latest_plan=self._ownership(plan['name'])
++        need(latest_plan==plan and latest_entry['id']==container_id and latest_entry['start']
++             and not latest_entry['started'])
++        self._live_allocation(latest)
+         reply=self._request('POST','/containers/'+container_id+'/start',deadline)
+         need(reply.status==204) # 304 was already started: not this start acknowledgment.
+         actual,_,_,plan,resolved=self._actual(container_id,deadline)
+--- a/services/agent_executor_linux/ADAPTER_CONTRACT.md
++++ b/services/agent_executor_linux/ADAPTER_CONTRACT.md
+@@ -4,15 +4,15 @@
+ 
+ ## Required composition
+ 
+-`LinuxEngine(api=DockerAPI(...qualified version...), ownership=Store(...), registry=..., custodian=..., evidence=PhysicalEvidence(private_existing_root), kernel=LinuxCgroups())`.
++`LinuxEngine(api=DockerAPI(...qualified version...), ownership=Store(...), registry=..., custodian=..., evidence=PhysicalEvidence(private_existing_root), kernel=LinuxCgroups(), clock=the_same_trusted_operator_clock)`.
+ 
+ The registry has **no default**. `resolve(plan, deadline=absolute_monotonic)` returns an exact `ResolvedLaunch` only after verifying retained registration, real no-symlink path identities, immutable checkout/commit, image import closure/code/config digest binding, isolated worker-auth reference and qualified network/egress binding. These are trusted installer/controller inputs, never task JSON or worker assertions. Resolving retained physical identity must remain possible after execution qualification expires or is revoked, so Stop can still act; current execution authority remains the operator's separate live qualification check. Returning a matching dataclass alone is not such qualification. Concrete registry installation and retained attestations remain root integration work.
+ 
+ `ResolvedLaunch` binds a canonical exact Plan, dedicated persistent role systemd slice, and either retained readonly checkout (tools) or fresh isolated worker home, per-launch relay directory, fixed brief spool and exact network ID (CLI). Private paths may not come from the model. Registry must verify real filesystem paths and artifact qualification on each resolution within the deadline. CLI auth home is intentionally writable only by the fresh worker identity for its own session state; it must not be the owner's home or an inherited sign-in.
+ 
+-Source-reviewed image environment allowlist: fixed PATH, LANG=C.UTF-8, role HOME, PYTHONSAFEPATH=1, PYTHONDONTWRITEBYTECODE=1, tools PYTHONPATH=/app, retained Python3.12/13/14 patch-version and SHA256 metadata. Entries are exact, no duplicates, no arbitrary variable map. The actual image Config.Env must equal the registry's approved entries. Image volumes, OnBuild, exposed ports and active healthchecks refuse. Create specifies full entrypoint/arguments/environment, two nonroot IDs, bounded tmpfs/resource limits, no privileges/caps/restart/auto-remove, explicit masked/readonly proc/sys paths, private namespaces, no extra devices/groups/binds/ports/annotations and no Docker logging driver. Actual daemon inspect must match; an unrecognized normalization is a qualification failure, not an opportunity to drop checks.
++Source-reviewed image environment allowlist: fixed PATH, LANG/LC_ALL=C.UTF-8, role HOME, PYTHONSAFEPATH=1, PYTHONDONTWRITEBYTECODE=1, tools PYTHONPATH=/app, retained Python3.12/13/14 patch-version and SHA256 metadata. Entries are exact, no duplicates, no arbitrary variable map. The actual image Config.Env must equal the registry's approved entries. Image volumes, OnBuild, exposed ports and active healthchecks refuse. Create specifies full entrypoint/arguments/environment, two nonroot IDs, bounded tmpfs/resource limits, no privileges/caps/restart/auto-remove, explicit masked/readonly proc/sys paths, private namespaces, no extra devices/groups/binds/ports/annotations and no Docker logging driver. Actual daemon inspect must match; an unrecognized normalization is a qualification failure, not an opportunity to drop checks.
+ 
+-CLI entrypoint is `/opt/executor-tools/brief-entrypoint` with the immutable hardened CLI_ARGV passed as its arguments, reading only `/run/executor/brief`. Tools entrypoint is the fixed Python3 module under `/app`, readonly `/checkout`, no network/auth/relay socket. Host relay owns tools attach streams; the CLI sees only its per-launch `/run/research/bridge.sock`. These new task images are distinct from the earlier controller Dockerfile.
++CLI entrypoint is `/opt/executor-tools/cli-entrypoint` with NO appended arguments: the retained helper hardcodes the exact hardened CLI_ARGV and sealed-memfd stdin, reading only readonly `/run/research/brief.txt` (at most32768 UTF-8bytes, no NUL). Fresh worker auth HOME is mounted at `/work`, never the owner home. Tools entrypoint is the full fixed TOOLS_ARGV, with empty Cmd and working directory `/work`, readonly `/checkout`, no network/auth/relay socket. Actual image entrypoint/Cmd/User/working directory must match these same fixed values. Host relay owns tools attach streams; the CLI sees only its per-launch `/run/research/bridge.sock`. These new task images are distinct from the earlier controller Dockerfile.
+ 
+ ## Stream custodian v1
+ 
+@@ -26,6 +26,10 @@
+ 
+ CLI capture may be complete while the healthy tools process is still running, allowing the operator's bounded EOF grace. Once tools exits, its final drain must also be complete. Tool protocol bytes never become the published CLI answer. Bad/overflowed tools transport makes CLI logs incomplete/truncated. Real stream custodian and host relay are required dependencies; this candidate does not simulate them in production.
+ 
++## Final execution-time guard
++
++The engine requires the same trusted operator-consistent clock (`now`, `monotonic_ns`, `boot_id`), with no implicit wall-clock fallback. After image preflight for create and after registry/spool/attach/status work for start, it rereads the exact original allocation, verifies phase/ID/plan, then checks retained boot, until_wall and until_ns immediately before the side effect. Expiry while Stop is still false cannot create/start work. This is a last-moment check, not an atomic transaction with the external daemon; an already-dispatched start still follows original ambiguity/containment rules. Physical Stop and readback do not require a live lease and remain usable after expiry.
++
+ ## Physical evidence and containment
+ 
+ Systemd/cgroupv2 host only. Each role needs a pre-existing root-owned persistent slice such as `minimoi-exec-cli.slice`, with no reuse while its original allocation is unresolved. The slice must outlive Docker's per-container scope. The engine captures boot UUID, exact cgroup2 mount identity, persistent parent device/inode, original PID/start ticks and exact `/docker-<container_id>.scope` membership after acknowledged start. It fsyncs immutable witnesses into a private operator-owned evidence directory; shared/exclusive bounded locks prevent readers seeing the temporary two-link publication window. A changed witness cannot overwrite the original.
+@@ -36,7 +40,7 @@
+ 
+ ## Validation and remaining qualification
+ 
+-47 local tests pass (no skips): synthetic Docker inspect/state and explicit fake registry/custody, real private evidence files, synthetic kernel read cases. They cover configuration substitution, credentials/socket-related mount substitution, private namespaces, image environment/import defaults, original-ID lifecycle/no retry, missing capture, PID/cgroup/boot/parent binding, immutable durable witnesses and reader/writer publication race. They do not establish actual Docker field normalization, Linux cgroup/namespace isolation, stream/relay supervision, provider authentication, egress denial, image closure, watchdog timing or staging readiness.
++55 local tests pass (no skips): synthetic Docker inspect/state and explicit fake registry/custody, real private evidence files, synthetic kernel read cases. They cover configuration substitution, credentials/socket-related mount substitution, private namespaces, image environment/import defaults, original-ID lifecycle/no retry, missing capture, PID/cgroup/boot/parent binding, immutable durable witnesses and reader/writer publication race. They do not establish actual Docker field normalization, Linux cgroup/namespace isolation, stream/relay supervision, provider authentication, egress denial, image closure, watchdog timing or staging readiness.
+ 
+ Actual qualified Docker API version is an installer input. Historical staging Docker25 usually supports API1.44; fixture1.45 is only a synthetic transport value. Re-inventory rather than assuming version compatibility. Local filesystem fsync and required registry/custodian calls are not an OS-enforced Python sandbox; all timing bounds must be measured under the real supervised runtime.
+ 
+--- a/tests/agent_executor_linux/test_config.py
++++ b/tests/agent_executor_linux/test_config.py
+@@ -90,7 +90,8 @@
+ 
+ def test_image_import_defaults_cannot_add_authority():
+     _,pair=resolved_pair();r=pair['cli']
+-    img={'Id':r.plan['image'],'Config':{'Env':['LANG=C.UTF-8']}}
++    img={'Id':r.plan['image'],'Config':copy.deepcopy(inspect_document(r)['Config'])}
++    img['Config']['Env']=list(r.image_environment)
+     verify_image(img,r)
+     for key,value in [('Env',['TOKEN=secret']),('Volumes',{'/new':{}}),('OnBuild',['RUN unexpected']),('Healthcheck',{'Test':['CMD','sh']})]:
+         bad=copy.deepcopy(img);bad['Config'][key]=value
+@@ -103,3 +104,14 @@
+     assert verify_container(actual,r)==r.plan
+     del actual['HostConfig']['ReadonlyRootfs']
+     with pytest.raises(EngineUnavailable):verify_container(actual,r)
++
++
++def test_actual_pair_helper_paths_and_zero_extra_arguments():
++    from services.agent_executor_operator.engine import TOOLS_ARGV
++    _,pair=resolved_pair();cli=create_body(pair['cli']);tools=create_body(pair['tools'])
++    assert cli['Entrypoint']==['/opt/executor-tools/cli-entrypoint'] and cli['Cmd']==[]
++    assert tools['Entrypoint']==list(TOOLS_ARGV) and tools['Cmd']==[]
++    assert cli['WorkingDir']==tools['WorkingDir']=='/work'
++    assert 'HOME=/work' in cli['Env'] and 'LC_ALL=C.UTF-8' in cli['Env']
++    assert {m['Target']:m['ReadOnly'] for m in cli['HostConfig']['Mounts']}=={
++        '/work':False,'/run/research':True,'/run/research/brief.txt':True}
+--- a/tests/agent_executor_linux/test_adapter.py
++++ b/tests/agent_executor_linux/test_adapter.py
+@@ -2,6 +2,8 @@
+ from datetime import datetime,timezone
+ import copy
+ import json
++import time
++from types import SimpleNamespace
+ 
+ import pytest
+ from services.agent_executor_operator.store import Store
+@@ -26,7 +28,9 @@
+ @pytest.fixture
+ def engine(tmp_path,monkeypatch):
+     intent,pair=resolved_pair();owned=Store(tmp_path/'owner');cid={'cli':'a'*64,'tools':'b'*64}
++    clock=SimpleNamespace(boot_id='synthetic-boot',now=lambda:datetime.now(timezone.utc),monotonic_ns=time.monotonic_ns)
+     row={'digest':intent.digest,'operator':'operator','stop':False,'ambiguous':False,'terminal':None,
++         'boot':clock.boot_id,'until_wall':clock.now().timestamp()+300,'until_ns':clock.monotonic_ns()+300_000_000_000,
+          'roles':{role:{'spec':r.plan,'create':True,'id':cid[role],'start':True,'started':False} for role,r in pair.items()}}
+     owned.insert(intent.launch_id,row)
+     docs={cid[role]:inspect_document(r,cid[role]) for role,r in pair.items()};calls=[]
+@@ -34,7 +38,8 @@
+         calls.append((method,path,kwargs))
+         if path.startswith('/images/'):
+             r=next(r for r in pair.values() if r.plan['image'] in path)
+-            return Reply(200,json.dumps({'Id':r.plan['image'],'Config':{'Env':['LANG=C.UTF-8']}}).encode())
++            config=copy.deepcopy(inspect_document(r)['Config']);config['Env']=list(r.image_environment)
++            return Reply(200,json.dumps({'Id':r.plan['image'],'Config':config}).encode())
+         if '/create?' in path:return Reply(201,json.dumps({'Id':'c'*64,'Warnings':[]}).encode())
+         selected=path.split('/')[2]
+         if selected not in docs:
+@@ -61,7 +66,7 @@
+     monkeypatch.setattr(kernel,'capture',capture)
+     monkeypatch.setattr(kernel,'empty',lambda witness,cid,plan,r:witness is not None and witness.container_id==cid)
+     custody=TestCustody(pair)
+-    eng=LinuxEngine(api=api,ownership=owned,registry=Registry(),custodian=custody,evidence=physical,kernel=kernel)
++    eng=LinuxEngine(api=api,ownership=owned,registry=Registry(),custodian=custody,evidence=physical,kernel=kernel,clock=clock)
+     return eng,intent,pair,cid,docs,calls,custody
+ 
+ 
+@@ -149,3 +154,50 @@
+     eng,i,p,ids,docs,calls,custody=engine
+     monkeypatch.setattr(eng.registry,'resolve',lambda plan,deadline:p['tools'])
+     with pytest.raises(EngineUnavailable):eng.inspect(ids['cli'])
++
++
++@pytest.mark.parametrize('expiry',['wall','monotonic','boot'])
++def test_prepare_cannot_start_after_allocation_expires(engine,monkeypatch,expiry):
++    eng,i,p,ids,docs,calls,custody=engine;prepare=custody.prepare
++    def crosses_boundary(resolved,cid,*,deadline):
++        prepare(resolved,cid,deadline=deadline)
++        def expire(row):
++            assert row['stop'] is False
++            if expiry=='wall':row['until_wall']=eng.clock.now().timestamp()-1
++            elif expiry=='monotonic':row['until_ns']=eng.clock.monotonic_ns()-1
++            else:row['boot']='prior-boot'
++        eng.ownership.update(i.launch_id,expire)
++    monkeypatch.setattr(custody,'prepare',crosses_boundary)
++    with pytest.raises(EngineUnavailable):eng.start(ids['cli'],'brief')
++    assert not [c for c in calls if c[1].endswith('/start')]
++    assert docs[ids['cli']]['State']['Status']=='created'
++    assert eng.ownership.get(i.launch_id)['stop'] is False
++
++
++def test_physical_stop_remains_possible_after_lease_expiry(engine):
++    eng,i,p,ids,docs,calls,custody=engine
++    eng.start(ids['cli'],'brief')
++    eng.ownership.update(i.launch_id,lambda row:row.update(until_wall=0,until_ns=0))
++    eng.stop(ids['cli'])
++    assert docs[ids['cli']]['State']['ExitCode']==137
++    assert eng.inspect(ids['cli'])['descendants_empty'] is True
++
++
++def test_create_rechecks_expiry_after_image_preflight(engine,monkeypatch):
++    eng,i,p,ids,docs,calls,custody=engine;request=eng.api.request
++    eng.ownership.update(i.launch_id,lambda row:row['roles']['cli'].update(id=None,start=False))
++    def expires_during_image(method,path,**kwargs):
++        result=request(method,path,**kwargs)
++        if path.startswith('/images/'):
++            eng.ownership.update(i.launch_id,lambda row:row.update(until_wall=0))
++        return result
++    monkeypatch.setattr(eng.api,'request',expires_during_image)
++    with pytest.raises(EngineUnavailable):eng.create(p['cli'].plan)
++    assert not [c for c in calls if c[0]=='POST']
++
++
++@pytest.mark.parametrize('brief',['x'*32769,'contains\x00nul'])
++def test_brief_matches_actual_sealed_helper_bounds(engine,brief):
++    eng,i,p,ids,docs,calls,custody=engine
++    with pytest.raises(EngineUnavailable):eng.start(ids['cli'],brief)
++    assert not custody.briefs and not [c for c in calls if c[0]=='POST']

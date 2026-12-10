@@ -1,0 +1,6 @@
+# INERT TEMPLATE. The reviewer seat: a second installation of the same retained runtime. See REVIEWER_SETUP.md.
+[Unit]
+Description=MiniMoi reviewer seat: tools containers
+Before=slices.target
+[Install]
+WantedBy=multi-user.target

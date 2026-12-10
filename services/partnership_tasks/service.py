@@ -40,16 +40,17 @@ class StoreUnavailable(Exception):
 
 RESULT = "minimoi.partnership.result/1"
 DIRS = {"source_event": "source_events", "interpretation": "interpretations", "request": "requests", "task": "tasks",
-        "outbox": "outbox"}
+        "outbox": "outbox", "question": "questions", "question_answer": "question_answers"}
 SCHEMAS = {t: f"minimoi.partnership.{t}/1" for t in DIRS}
 ID_FIELD = {"source_event": "source_event_id", "interpretation": "interpretation_id", "request": "request_id",
-            "task": "task_id", "outbox": "operation_id"}
+            "task": "task_id", "outbox": "operation_id", "question": "question_id", "question_answer": "answer_id"}
 ACTIVE_TASK = ("submitted", "working", "waiting")
 TERMINAL_TASK = ("completed", "failed", "canceled", "rejected")
 SINGLE_HOLDER_ROLES = ("lead", "holder", "verifier", "duty")
 FENCE_OP_PREFIX = "OB-fence-"
 NOTICE_OP_PREFIX = "OB-notice-"
 WAKE_OP_PREFIX = "OB-wake-"
+PUBLICATION_OP_PREFIX = "OB-publish-"
 MAX_CHILD_ROUNDS = 3          # J3: bounded revision of a delegated step
 REPORTS_EFFECTS = ("task.transition", "task.assign", "task.reopen", "task.adopt_interpretation", "correction.apply")
 
@@ -64,11 +65,16 @@ def path_of(target_type: str, target_id: str) -> str:
 
 class TaskService:
     def __init__(self, root: Path | str, environment: str, bindings: Bindings, *, grants: Grants | None = None,
-                 clock: Callable[[], str] = _now, charters=None, helper_returns: bool = False):
+                 clock: Callable[[], str] = _now, charters=None, helper_returns: bool = False,
+                 terminal_returns=()):
         if environment not in ("synthetic", "dev", "staging", "prod"):
             raise ValueError("environment")
         self.environment = environment
         self.helper_returns = helper_returns
+        # The leads whose end-of-task receiver is running. Without one, no message is queued: nothing could take it.
+        self.terminal_returns = frozenset(terminal_returns)
+        if self.terminal_returns - {"mc", "cos"}:
+            raise ValueError("terminal_returns")
         self.bindings = bindings
         self.grants = grants or Grants()
         from services.partnership_tasks.charters import SCHEDULE_STORE, Charters
@@ -78,9 +84,20 @@ class TaskService:
 
     # ---- commands ------------------------------------------------------------------------------------------------
 
+    def record_publication_candidate(self, writer, raw, *, author_token, test_token, review_tokens):
+        """Internal authenticated broker entry; never accepted by generic submit."""
+        from services.partnership_tasks.publication_candidates import PublicationCandidates
+        if type(writer) is not PublicationCandidates or writer.service is not self:
+            raise ValueError('publication_candidate_writer_required')
+        return writer.record(raw, author_token=author_token, test_token=test_token, review_tokens=review_tokens)
+
     def submit(self, command: dict, token: str) -> dict:
         command_id = command.get("command_id") if isinstance(command, dict) else None
         command_id = command_id if isinstance(command_id, str) else "unknown"
+        if isinstance(command, dict) and command.get('kind') in {'task.question_open','task.question_answer','task.question_select','task.question_resume','task.question_ack','task.question_consume'}:
+            return _result(command_id, 'refused', code='trusted_question_service_required')
+        if isinstance(command, dict) and command.get('kind') == 'task.record_publication_candidate':
+            return _result(command_id, "refused", code="trusted_candidate_writer_required")
         binding = self.bindings.resolve(token, self._clock())
         if binding is None:
             return _result(command_id, "refused", code="not_authenticated")
@@ -124,6 +141,8 @@ class TaskService:
             out = []
             for path in sorted(folder.glob("OB-*.json")) if folder.is_dir() else []:
                 ob = self.journal.read(f"{DIRS['outbox']}/{path.name}")
+                if ob and ob["reason"] == "task_terminal_status" and ob["state"] == "pending" and not ob["attempts"]:
+                    continue                    # the report that this task ended, never sent: no effect can exist of it
                 if ob and ob["task_id"] in task_ids and ((ob["operation"] == "admit_bundle" and ob["state"] in ("attempted", "unknown", "conflict"))
                              or (ob["operation"] == "publish_return" and ob["state"] in ("pending", "attempted", "unknown", "conflict"))) \
                         and ob["data_scope"] in binding.read_scopes:
@@ -154,6 +173,8 @@ class TaskService:
         except (JournalDamaged, OSError) as exc:
             raise StoreUnavailable(type(exc).__name__) from exc
         if record is None or record.get("data_scope") not in binding.read_scopes:
+            return None
+        if target_type in ('question','question_answer') and record.get('principal_id') != binding.principal:
             return None
         return record
 
@@ -191,6 +212,12 @@ class TaskService:
             task = self.journal.read(path_of("task", task_id))
             if task is None or task["data_scope"] not in binding.read_scopes:
                 return {"dispatch": "refused", "code": "not_found"}
+            from services.partnership_tasks.question_service import pending_resume
+            try:
+                if pending_resume(self.journal,task):
+                    return {"dispatch":"refused","code":"question_resume_pending"}
+            except Refused:
+                return {"dispatch":"refused","code":"question_ancestry_invalid"}
             if task["fence_generation"] != fence_generation or task["interpretation_ref"] != interpretation_id:
                 return {"dispatch": "refused", "code": "fenced", "current_fence": task["fence_generation"],
                         "current_interpretation": task["interpretation_ref"]}
@@ -221,15 +248,24 @@ def lineage(req: dict) -> set:
             | {e["source_event_id"] for e in req["refinements"]})
 
 
-def unreconciled(journal: Journal, readable, source_ids, cited) -> list[str]:
-    """C06: corrections (transitively: corrections of corrections) of these source events, visible to the caller,
-    that ``cited`` does not include. Out-of-scope corrections are neither counted nor revealed."""
+def correction_events(journal: Journal, readable) -> list[dict]:
+    """Every recorded correction the caller may see. Out-of-scope corrections are neither counted nor revealed."""
     folder = journal.root / DIRS["source_event"]
     events = []
     for path in sorted(folder.glob("SE-*.json")) if folder.is_dir() else []:
         ev = journal.read(f"{DIRS['source_event']}/{path.name}")
         if ev and ev["data_scope"] in readable and ev["correction_of"]:
             events.append(ev)
+    return events
+
+
+def unreconciled(journal: Journal, readable, source_ids, cited) -> list[str]:
+    """C06: corrections (transitively: corrections of corrections) of these source events, visible to the caller,
+    that ``cited`` does not include."""
+    return unreconciled_in(correction_events(journal, readable), source_ids, cited)
+
+
+def unreconciled_in(events, source_ids, cited) -> list[str]:
     targets, found, changed = set(source_ids) | set(cited), [], True
     while changed:
         changed = False
@@ -342,6 +378,19 @@ class _Planner:
         return record
 
     def finish(self, writes: list[tuple[str, dict]], revision: int) -> Plan:
+        # Terminal facts and their original-conversation return intent share the
+        # journal transaction, including correction/cascade paths. No inference.
+        from services.partnership_tasks.terminal_return import intent
+        from services.partnership_tasks.question_service import protect
+        writes = protect(self, writes)
+        returns = []
+        for path, rec in writes:
+            if rec.get("schema") != SCHEMAS["task"] or rec["state"] not in TERMINAL_TASK:
+                continue
+            previous = self.svc.journal.read(path)
+            if previous is not None and previous["state"] not in TERMINAL_TASK:
+                returns.extend(intent(self, rec))
+        writes = writes + returns
         for _, rec in writes:
             if rec["data_scope"] != self.cmd["data_scope"]:
                 raise Refused("wrong_scope", "write_outside_command_scope")      # S1-b: one scope per command
@@ -1311,7 +1360,7 @@ class _Planner:
         if self.open_effects(task["task_id"], ("unknown", "conflict")):
             raise Refused("fenced", "effects_unreconciled")     # Q05: no new admission over an uncertain one
         op = self.p["operation_id"]
-        if op.startswith((FENCE_OP_PREFIX, NOTICE_OP_PREFIX, WAKE_OP_PREFIX)):
+        if op.startswith((FENCE_OP_PREFIX, NOTICE_OP_PREFIX, WAKE_OP_PREFIX, PUBLICATION_OP_PREFIX)):
             raise Refused("payload_invalid", "reserved_operation_id")
         if self.svc.journal.read(path_of("outbox", op)) is not None:
             raise Refused("id_taken", "operation")

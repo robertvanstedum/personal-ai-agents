@@ -373,3 +373,74 @@ def test_refusal_lookup_failure_does_not_replay_room_turn(world, monkeypatch):
     assert output['outcome'] == 'done'
     assert w.bridge.run(IDS) == output
     assert w.backend.calls == 1
+
+
+# ---- slice 9 (replay on staging, 8 December): what was just said in MC's chats comes into the owner's meeting ----
+def _with_chats(world, tmp_path, floor):
+    from minimoi_portal.guild_ui.conversations import ConversationStore
+    world.bridge.services.store = NS(folder=str(tmp_path/'chats'), path=str(tmp_path/'chats'/'x'))
+    world.bridge.services.floor = floor
+    chats = ConversationStore(str(tmp_path/'chats'), base_floor=floor.floor)
+    def chat(title, *said, **kw):
+        conv, _ = chats.create('robert', key='key-' + title.replace(' ', '-'), **kw)
+        chats.rename(conv['id'], 'robert', title)
+        for n, (text, author) in enumerate(said):
+            assert floor.for_floor(conv['notes_floor']).add_note(f"{conv['id']}-{n}", text, author).outcome == 'kept'
+        chats.touch(conv['id'], 'robert')
+    seen, stream = [], world.backend.stream_turn
+    world.backend.stream_turn = lambda req, cancel=None: (seen.append(req.text), stream(req, cancel=cancel))[1]
+    return chat, seen
+
+
+def test_the_meeting_gets_what_came_through_cos_but_no_other_meeting_and_no_test_chat(world, tmp_path):
+    from floor_db_helpers import SqliteFloor
+    from minimoi_portal.guild_ui.stores import Author, GUILD_PLATFORM, MASTER_CRAFTSMAN
+    chat, seen = _with_chats(world, tmp_path, SqliteFloor(tmp_path/'floor').store())
+    owner = Author('robert', 'owner', 'Robert, through CoS')
+    chat('Through CoS', ('CoS wrote: the Vault search timed out', GUILD_PLATFORM), ('yes', owner),
+         ('Registered as Build Log item 175.', MASTER_CRAFTSMAN))
+    chat('Guildhall · Another meeting', ('other meeting words', owner))
+    chat('A test', ('uat words', owner), uat=True)
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    quoted, message = seen[0].split('\n\nOwner message for this turn:\n')
+    assert quoted.index('the Vault search timed out') < quoted.index('"speaker": "Robert, through CoS", "text": "yes"') \
+        < quoted.index('Registered as Build Log item 175.')
+    assert 'other meeting words' not in seen[0] and 'uat words' not in seen[0]
+    assert message.startswith(TURN['trigger']['text'])
+    assert len(world.notes) == 1                              # quoted for the turn, never saved as new notes
+
+
+def test_unreadable_chats_are_said_and_the_meeting_goes_on(world, tmp_path):
+    from core.recent_talk import UNREAD
+    from floor_db_helpers import DownFloor
+    chat, seen = _with_chats(world, tmp_path, DownFloor())
+    from minimoi_portal.guild_ui.conversations import ConversationStore
+    ConversationStore(str(tmp_path/'chats'), base_floor='guild').list('robert')
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    assert UNREAD in seen[0]
+
+
+def test_one_damaged_chat_is_said_beside_the_others(world, tmp_path):
+    from core.recent_talk import PART_UNREAD
+    from floor_db_helpers import SqliteFloor
+    from minimoi_portal.guild_ui.stores import MASTER_CRAFTSMAN
+    chat, seen = _with_chats(world, tmp_path, SqliteFloor(tmp_path/'floor').store())
+    chat('Through CoS', ('Registered as Build Log item 175.', MASTER_CRAFTSMAN))
+    (tmp_path/'chats'/'conversations'/'c-00000000dead.json').write_text('{')
+    assert world.bridge.run(IDS)['outcome'] == 'done'
+    assert PART_UNREAD in seen[0] and 'item 175' in seen[0]
+
+
+def test_a_guest_who_joins_while_the_last_words_are_written_never_gets_the_answer(world):
+    """Grok's review of slice 9: the watcher looks once a second, and the answer may hold the owner's private chats."""
+    w, collect = world, world.bridge.collect
+    def joined(*a, **k):
+        answer = collect(*a, **k)
+        w.records.turn['room_members'].append({'id': 'guest'})
+        return answer
+    w.bridge.collect = joined
+    output = w.bridge.run(IDS)
+    assert output['outcome'] == 'error' and output['detail'] == 'stopped_outcome_uncertain'
+    assert 'Issue read' not in str(output) and not w.notes and w.backend.calls == 1
+    w.records.turn['room_members'].pop()
+    assert 'Issue read' not in str(w.bridge.run(IDS)) and w.backend.calls == 1

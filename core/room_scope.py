@@ -4,6 +4,10 @@ A room is owner-private when it has members and every member is the owner, MC or
 bridge has applied since its first deployment; CoS uses the same function so the two cannot drift. Members must come
 from the authoritative Records snapshot, never from a worker's request body or a model.
 
+One exception, for the other direction (core/recent_talk.py, slice 12): what was said in a meeting is quoted in the owner's own chats
+later. Records gives a host no snapshot of a finished turn, so the members come from the meeting worker, which read them in Records
+together with the messages. That opens nothing to the room: no private context, no tools.
+
 F2 meeting scopes for CoS:
 - ``owner_private``: owner-private reads, no writes;
 - ``closed``: any other room, or one whose members were not verified. No tools and no owner context, until F10 adds

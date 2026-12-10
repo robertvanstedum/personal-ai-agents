@@ -40,6 +40,11 @@ DISPATCH_FRESH_S = 5
 BUSY_RETRY_S = 5
 HEARTBEAT_S = 1
 HOSTED_EVERY_S = 10
+# After a reply: the meeting's newest messages go to the partner's host, for the owner's next chat (core/recent_talk.py).
+TELL_ROWS, TELL_TRIES, TELL_AGAIN_S = 10, 12, 5          # twelve tries take about five and a half minutes
+TELL_LOOK_S, TELL_LOOK_FOR_S = 5, 3600                    # then: is there anything new in that meeting?
+TEAM_IDS = ("robert", "mc", "cos")                    # as core/room_scope: anyone else in the room is a guest
+TELL_KINDS = ("message", "proposal", "decision", "task", "task_update", "checkpoint", "document")       # as in Records' snapshot
 
 
 def log(**fields):
@@ -73,6 +78,17 @@ def note_unavailable(last_at, error, now, stream=1):
     return now
 
 
+def told_row(event):
+    """One message for the owner's chats. A platform post in his name is the platform's (as in Records' snapshot), and what he shared
+    from elsewhere may be someone else's words."""
+    who, text, mode = event["actor"], event["body"], (event.get("origin") or {}).get("mode")
+    if who == "robert" and mode == "platform_acknowledgement":
+        who = "platform"
+    elif mode == "relay":
+        text = "(shared from elsewhere, not necessarily the speaker's own words) " + text
+    return {"created": event["created"], "speaker_id": who, "text": f"(shared a file: {text})" if event["kind"] == "document" else text}
+
+
 def journal_key(turn_id):
     return "rooms:" + turn_id
 
@@ -100,6 +116,7 @@ class Worker:
         self._inflight = set()
         self._lock = threading.Lock()
         self._housekeeper = None
+        self._untold = {}                 # room -> the last posted reply there, and what the host was told since
         self.on_committed = None          # optional callback(turn) after Records accepted a reply
 
     def start_housekeeping(self, every=None):
@@ -133,6 +150,7 @@ class Worker:
             self.housekeeping()
         status, data = self.work.call("POST", "/turns/claim", {"addressees": [self.teammate], "discussion_protocol": 1}, key=str(uuid4()))
         if status != 200 or not data.get("turn"):
+            self.tell_host()                 # only when nobody waits for an answer
             return False
         turn = data["turn"]
         with self._lock:
@@ -331,6 +349,11 @@ class Worker:
             return
         if status in (200, 201):
             log(event="committed", turn=turn["id"], record=data.get("result", {}).get("id"))
+            if hasattr(self.relay, "said") and (turn.get("brief") or {}).get("kind") != "proof":
+                with self._lock:
+                    seen = [r["seq"] for r in turn.get("transcript") or []][-TELL_ROWS:]
+                    self._untold[turn["room"]] = {"turn": turn, "claim_id": claim_id, "tries": 0, "at": 0, "last": None, "until": 0,
+                                                  "after": seen[0] - 1 if len(seen) == TELL_ROWS else 0}
             if self.on_committed:
                 try:
                     self.on_committed(turn)
@@ -343,6 +366,49 @@ class Worker:
             _, hb = self.work.call("POST", f"/turns/{turn['id']}/heartbeat", {"claim_id": claim_id}, key=str(uuid4()))
             if (hb or {}).get("state") == "cancel_requested":
                 self.ack(turn, claim_id, late_output=True)
+
+    def tell_host(self):
+        """One meeting this partner replied in: read its members and newest messages with the partner's own credential and hand them
+        to the host, after the reply and again when something new was said there, until the meeting was quiet for an hour. Whoever
+        answers first in a round learns the other's answer this way. A read after the fact: it cannot change, stop or repeat a reply.
+        The host decides what it keeps, and keeps nothing while a guest is in the room. CoS's service answers one request at a time
+        and a release restarts both, so whatever went wrong is tried again, a few times; then it is let go until the next reply there."""
+        with self._lock:
+            room = next((r for r, w in self._untold.items() if w["at"] <= self.clock.time()), None)
+            if room is None:
+                return
+            waiting = self._untold.pop(room)
+        turn, status = waiting["turn"], 0
+        try:
+            status, data = self.mc.call("GET", f"/rooms/{room}?after={waiting['after']}")
+            fetched = data["events"] if status == 200 else []
+            # A guest who was here and has left: nothing said before their last change of membership goes on to his chats.
+            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in TEAM_IDS), default=0)
+            events = [e for e in fetched if e["kind"] in TELL_KINDS and e["seq"] > floor][-TELL_ROWS:]
+            if events and events[-1]["seq"] != waiting["last"]:
+                status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
+                                          "members": [{"id": m["id"]} for m in data["members"]], "rows": [told_row(e) for e in events]})
+                if status == 200:
+                    waiting.update(last=events[-1]["seq"], until=self.clock.time() + TELL_LOOK_FOR_S)
+                    if len(events) == TELL_ROWS:
+                        waiting["after"] = events[0]["seq"] - 1
+        except Unavailable:
+            status = 0
+        except Exception as error:           # never print payloads or secrets
+            log(event="tell_host_error", turn=turn["id"], kind=type(error).__name__)
+            status = 0
+        now = self.clock.time()              # after the calls: a slow one must not use up the wait before the next
+        if status == 200:
+            waiting.update(tries=0, at=now + TELL_LOOK_S)
+            again = now < waiting["until"]
+        else:
+            waiting["tries"] += 1
+            waiting["at"] = now + TELL_AGAIN_S * waiting["tries"]
+            again = waiting["tries"] < TELL_TRIES
+            log(event="host_not_told", turn=turn["id"], status=status, again=again)
+        if again:
+            with self._lock:
+                self._untold.setdefault(room, waiting)                  # a newer reply there goes first
 
     def recover(self, item):
         """Receipt-first recovery of an uncertain turn (ROOMS_R1.md §3.7)."""

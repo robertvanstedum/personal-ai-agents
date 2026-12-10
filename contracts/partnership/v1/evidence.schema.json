@@ -59,7 +59,6 @@
             },
             "writes": {
               "type": "array",
-              "minItems": 1,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -85,7 +84,47 @@
             "evidence": {
               "$ref": "#/$defs/evidence"
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "task.record_publication_candidate"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "writes": {
+                    "maxItems": 0
+                  },
+                  "evidence": {
+                    "required": [
+                      "publication_candidate"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "writes": {
+                    "minItems": 1
+                  },
+                  "evidence": {
+                    "not": {
+                      "required": [
+                        "publication_candidate"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -180,7 +219,6 @@
             },
             "targets": {
               "type": "array",
-              "minItems": 1,
               "items": {
                 "type": "string"
               }
@@ -240,13 +278,68 @@
             "revisions": {
               "description": "Each written document's new revision (Q01: every target, not only the first).",
               "type": "object",
-              "minProperties": 1,
               "additionalProperties": {
                 "type": "integer",
                 "minimum": 1
               }
+            },
+            "publication_candidate": {
+              "$ref": "urn:minimoi:contract:partnership:command#/$defs/publication_candidate"
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "publication_candidate"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "targets": {
+                    "maxItems": 0
+                  },
+                  "revisions": {
+                    "maxProperties": 0
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "targets": {
+                    "minItems": 1
+                  },
+                  "revisions": {
+                    "minProperties": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "task.record_publication_candidate"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              "then": {
+                "required": [
+                  "publication_candidate"
+                ]
+              },
+              "else": {
+                "not": {
+                  "required": [
+                    "publication_candidate"
+                  ]
+                }
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -486,7 +579,6 @@
         },
         "targets": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "string"
           }
@@ -540,13 +632,44 @@
         "revisions": {
           "description": "Each written document's new revision (Q01: every target, not only the first).",
           "type": "object",
-          "minProperties": 1,
           "additionalProperties": {
             "type": "integer",
             "minimum": 1
           }
+        },
+        "publication_candidate": {
+          "$ref": "urn:minimoi:contract:partnership:command#/$defs/publication_candidate"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "publication_candidate"
+            ]
+          },
+          "then": {
+            "properties": {
+              "targets": {
+                "maxItems": 0
+              },
+              "revisions": {
+                "maxProperties": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "targets": {
+                "minItems": 1
+              },
+              "revisions": {
+                "minProperties": 1
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

@@ -144,6 +144,7 @@ def test_it_records_his_words_and_the_exact_revision_and_starts_nothing(rig):
     r = propose(rig)
     assert r["status"] == "done", r
     assert "Nothing has started" in r["message"]
+    assert "confirms it on Tracked work" in r["message"] and "work card on Chief of Staff's Actions page" in r["message"]
     iid = interpretation_id(rig)
     rec = rig.svc.get("interpretation", iid, "tok-mc")
     item = json.loads(rig.path.read_text())[0]

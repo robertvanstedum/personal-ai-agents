@@ -1,0 +1,5 @@
+#!/usr/local/bin/python3 -I
+import sys
+sys.path.insert(0,'/opt/minimoi-host')
+from services.agent_executor_streams.__main__ import main
+main()

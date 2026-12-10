@@ -30,7 +30,7 @@ import os
 import re
 import secrets
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -108,33 +108,36 @@ class Journal:
 
     # ---- public --------------------------------------------------------------------------------------------------
 
-    def run(self, command_id: str, payload_digest: str, plan: Callable[[], Plan]) -> dict:
-        """Apply one command under the lock: replay, refusal, conflict, or a new accepted receipt."""
+    def run(self, command_id: str, payload_digest: str, plan: Callable[[], Plan], *, admission_context=None) -> dict:
+        """Apply under the writer guard; trusted admission spans replay and fsync.
+
+        admission_context is internal composition, never deserialized command data.
+        Its yielded validator runs immediately before a new durable intent.
+        Recovery completes previously durable intents before new admission.
+        """
         with self._locked():
             try:
                 self._refresh()
             except (JournalDamaged, OSError):
                 return self._result(command_id, "failed", code="store_unavailable")
             seen = self._index.get(command_id)
-            if seen is not None:
-                if seen[0] != payload_digest:
-                    return self._result(command_id, "refused", code="command_id_reused")
-                return dict(seen[1], replayed=True)
             try:
-                p = plan()
-            except JournalDamaged:
-                return self._result(command_id, "failed", code="store_unavailable")
+                with admission_context(seen) if admission_context is not None else nullcontext() as validate:
+                    if seen is not None:
+                        if seen[0] != payload_digest:
+                            return self._result(command_id, "refused", code="command_id_reused")
+                        return dict(seen[1], replayed=True)
+                    p = plan()
+                    if validate is not None:
+                        validate(p)
+                    return self._apply(command_id, payload_digest, p)
             except Refused as exc:
                 return self._result(command_id, "refused", code=exc.code, **({"detail": exc.detail} if exc.detail else {}))
             except Conflict as exc:
                 return self._result(command_id, "conflict", current_revision=exc.current_revision)
-            try:
-                return self._apply(command_id, payload_digest, p)
             except JournalDamaged:
-                return self._result(command_id, "failed", code="store_unavailable")       # stays held
+                return self._result(command_id, "failed", code="store_unavailable")
             except OSError:
-                # The intent may be on disk: the next process to take the lock finishes it forward, and a receipt
-                # lookup for this id answers from the journal. Never reported as saved here.
                 self._reset_view()
                 return self._result(command_id, "failed", code="store_unavailable")
 
@@ -316,7 +319,10 @@ class Journal:
 
     def _apply(self, command_id: str, payload_digest: str, plan: Plan) -> dict:
         paths = [w.path for w in plan.writes]
-        if (not paths or len(set(paths)) != len(paths) or not all(_PATH.match(p) for p in paths)
+        if not paths:
+            from services.partnership_tasks.publication_candidates import validate_plan
+            validate_plan(plan)  # only the bounded typed candidate may write zero documents
+        if (len(set(paths)) != len(paths) or not all(_PATH.match(p) for p in paths)
                 or (self._doc_dirs and not all(p.split("/")[0] in self._doc_dirs for p in paths))):
             raise ValueError("plan paths must be unique store-relative document paths")
         writes = []

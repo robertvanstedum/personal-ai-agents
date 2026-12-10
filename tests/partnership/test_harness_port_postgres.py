@@ -17,7 +17,7 @@ from core.mc_delegation_dispatcher import cards as card_mod  # noqa: E402
 from core.mc_delegation_dispatcher.store import DispatcherStore  # noqa: E402
 from services.partnership_tasks.harness_port import HarnessDispatcher  # noqa: E402
 from services.partnership_tasks.outbox import drain_once  # noqa: E402
-from tests.partnership.synth import Flow, approve_admission, cmd, service  # noqa: E402
+from tests.partnership.synth import Flow, approve_admission, cmd, ref, service  # noqa: E402
 
 if DSN:
     from test_cards_postgres import AUTH, GRANTS  # noqa: E402
@@ -68,6 +68,39 @@ class HarnessPortEndToEnd(PostgresFixture, unittest.TestCase):
         self.assertEqual(res["outcome"], "accepted", res)
         return d
 
+    def worker_flow(self, n):
+        from types import SimpleNamespace
+        from services.partnership_tasks import worker
+        from services.partnership_tasks.reconstruct import outbox_queue
+        op = "OB-pass-" + n
+        go = lambda: worker.one_pass(drainer=SimpleNamespace(outbox_pending=lambda: outbox_queue(self.svc, D)), svc=self.svc,  # noqa: E731
+                                     harness=self.port, notices=None, door=None, token=D)
+        self.request(card("C-pass-" + n), op=op)
+        self.assertEqual(go()["drained"], [])
+        self.assertEqual(approve_admission(self.svc, op)["outcome"], "accepted")
+        self.assertEqual(go()["drained"], [(op, "acknowledged")])
+        self.flow.transition(self.tid, "canceled", reason="stop", evidence=[ref("records", "stop")])
+        self.assertEqual([s for _, s in go()["revoked"]], ["revoked"])
+
+    def without_marker_table(self):
+        """Disposable database only: other suites leave theirs behind, and each makes its own again."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("DROP TABLE IF EXISTS guild.mc_dispatcher_cutovers")
+
+    def test_the_worker_admits_and_stops_cards_where_the_cutover_table_does_not_exist(self):
+        self.without_marker_table()
+        self.worker_flow("absent")
+
+    def test_the_worker_admits_and_stops_cards_while_only_other_boards_are_switched(self):
+        self.without_marker_table()
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TABLE guild.mc_dispatcher_cutovers (principal_id text, environment text, installation text)")
+            cur.execute("INSERT INTO guild.mc_dispatcher_cutovers VALUES ('someone','dev','x'),('robert','prod','y')")
+        try:
+            self.worker_flow("present")
+        finally:
+            self.without_marker_table()
+
     def cards(self):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT DISTINCT card_id FROM guild.mc_delegations")
@@ -102,4 +135,69 @@ class HarnessPortEndToEnd(PostgresFixture, unittest.TestCase):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT fence FROM guild.mc_task_fences WHERE task_id=%s", (self.tid,))
             self.assertGreaterEqual(cur.fetchone()[0], 1)
+        self.assertEqual(self.cards(), [])
+
+    def test_init0024_lost_fence_ack_is_reconciled_by_its_own_operation_kind(self):
+        """AT-07 partial: commit in PostgreSQL, lose reply, recover through the real journal/adapter."""
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        real_send = self.port.set_fence
+        def lose_ack(*args, **kwargs):
+            real_send(*args, **kwargs)
+            raise DestinationUnreachable()
+        with patch.object(self.port, "set_fence", side_effect=lose_ack):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "acknowledged")
+        self.assertEqual(self.svc.get("outbox", op, D)["attempts"][-1]["method"], "destination_lookup")
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchall(), [("set_fence", True)])
+        self.assertEqual(self.cards(), [])
+
+    def test_init0024_lost_fence_request_lookup_fences_delayed_attempt_and_allows_retry(self):
+        """AT-09 partial: absent is durable; a delayed first send cannot contradict recovery."""
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable, HarnessRefused
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        with patch.object(self.port, "set_fence", side_effect=DestinationUnreachable):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "pending")
+        ob = self.svc.get("outbox", op, D)
+        with self.assertRaisesRegex(HarnessRefused, "attempt_declared_absent"):
+            self.port.set_fence(op, task_id=self.tid, fence_generation=ob["fence_generation"], attempt=1)
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "acknowledged")
+        ob = self.svc.get("outbox", op, D)
+        self.assertEqual([a["send_attempt"] for a in ob["attempts"] if a["observation"] == "attempted"], [1, 2])
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied, dead_through FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchone(), ("set_fence", True, 1))
+        self.assertEqual(self.cards(), [])
+
+    def test_init0024_lookup_type_conflict_is_recorded_without_overwriting_the_operation(self):
+        from unittest.mock import patch
+        from services.partnership_tasks.outbox import DestinationUnreachable
+        from services.partnership_tasks.reconstruct import outbox_queue
+        self.request(card())
+        approve_admission(self.svc, "OB-e2e-0001", event="SE-regression-ok")
+        result = self.flow.transition(self.tid, "canceled", reason="Stop", evidence=[{"store": "records", "id": "evt-stop", "edition": None, "digest": None}])
+        self.assertEqual(result["outcome"], "accepted", result)
+        op = next(r["operation_id"] for r in outbox_queue(self.svc, D) if r["operation"] == "set_fence")
+        with patch.object(self.port, "set_fence", side_effect=DestinationUnreachable):
+            self.assertEqual(drain_once(self.svc, D, self.port, op), "unknown")
+        self.store.lookup_task_operation(op, attempt=1)  # legacy corrupt admission tombstone
+        self.assertEqual(drain_once(self.svc, D, self.port, op), "conflict")
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT kind, applied FROM guild.mc_task_operations WHERE operation_id=%s", (op,))
+            self.assertEqual(cur.fetchone(), ("admit_bundle", False))
         self.assertEqual(self.cards(), [])

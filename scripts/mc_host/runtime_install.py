@@ -58,7 +58,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-BUNDLE_PATHS = ("core/__init__.py", "core/mc_delegation_runner", "core/mc_delegation_dispatcher", "core/minimoi_actions")
+BUNDLE_PATHS = ("core/__init__.py", "core/canonical_json.py", "core/mc_delegation_runner", "core/mc_delegation_dispatcher", "core/minimoi_actions")
 RUN_RUNNER = '''import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))

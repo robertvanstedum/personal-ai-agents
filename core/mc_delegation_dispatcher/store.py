@@ -151,7 +151,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
 
@@ -167,6 +167,10 @@ OUTPUT_MAX = 64 * 1024
 # ── version 2 ──────────────────────────────────────────────────────────────
 AUTHORITY_SCHEMA = "minimoi.authority.v1"
 EVENT_SCHEMA = "minimoi.runtime.event.v1"
+PAID_FALLBACK_ROUTE = "metered.fallback.usd"
+PAID_TASK_USD = Decimal("2")
+PAID_DAY_USD = Decimal("10")
+
 UNITS = ("usd", "usd_notional", "minutes", "test_units")
 TEST_FAMILY = ("fakework", "fakejudge")       # R6.7-l: the test routes carry no key, and acceptance runs on them
 TEST_ACTORS = ("fakework",)                   # the only worker a test route may run (fakejudge is MC's, never a worker)
@@ -413,6 +417,16 @@ def route_refusal(authority: Authority, route: str, actor: str) -> dict | None:
         return {"code": "route_supervised_only", "reason": "route_configured"}
     if not (in_test_family(route) and actor in TEST_ACTORS) and authority.launch_closure != "verified":
         return {"code": "route_supervised_only", "reason": "closure_pending"}            # R6.7-l
+    if r is not None and route == PAID_FALLBACK_ROUTE and r.unit != "usd":
+        return {"code": "paid_route_unit_required"}
+    if r is not None and r.unit == "usd":
+        # One fixed route name across configurations/principals: its existing
+        # environment-scoped route mutex is the shared staging envelope.
+        if authority.environment != "dev" or route != PAID_FALLBACK_ROUTE:
+            return {"code": "paid_route_not_allowed"}
+        if ([name for name,cfg in authority.routes.items() if cfg.unit == "usd"] != [PAID_FALLBACK_ROUTE]
+                or (authority.judgment is not None and authority.judgment.unit == "usd")):
+            return {"code": "paid_route_configuration_conflict"}
     if r.per_day is None or r.per_item is None:
         return {"code": "route_cap_missing"}
     return None
@@ -692,7 +706,7 @@ _WAITING_SQL = """WITH pairs AS (SELECT * FROM jsonb_to_recordset(%(pairs)s::jso
         LEFT JOIN pairs p ON p.route = d.route AND p.actor = d.actor
         LEFT JOIN today t ON t.route = d.route
         WHERE d.state = 'queued' AND d.route IS NOT NULL AND d.principal_id = %(principal)s
-          AND d.environment = %(env)s AND d.runner_id IS NULL)"""
+          AND d.environment = %(env)s AND d.runner_id IS NULL AND NOT COALESCE(d.facts ? 'owner_question', FALSE))"""
 # Each waiting item's reason, written where it changed (and cleared when it no longer waits); rows another claim is
 # judging right now are skipped, so this never waits on a lock.
 _MARK_SQL = """,
@@ -703,17 +717,27 @@ UPDATE guild.mc_delegations d SET reservation = CASE WHEN chg.wait IS NULL THEN 
                                                 ELSE d.reservation || jsonb_build_object('held', chg.wait) END
 FROM chg WHERE d.request_id = chg.request_id
 RETURNING d.request_id, d.generation, d.route, chg.wait"""
+def _seats(caps) -> list:
+    """A ``seat:`` capability is exclusive: a host that offers one takes only items that require it."""
+    return [c for c in caps if c.startswith("seat:")]
+
+
 # The oldest item this host can run that doesn't wait. state is checked again here, on the row as locked. Oldest is
 # the order the rows were written in (queue_seq, migration 002), never created_at: the database's wall clock can step
 # back, and a row written after that step would read older than one written before it.
 _CANDIDATE_SQL = """
 SELECT d.*, clock_timestamp() AS now FROM guild.mc_delegations d JOIN w ON w.request_id = d.request_id
 WHERE w.wait IS NULL AND d.state = 'queued' AND d.route IS NOT NULL AND NOT d.cancel_requested
-  AND d.deadline > clock_timestamp() AND NOT (d.request_id = ANY(%(seen)s::uuid[]))
+  AND d.deadline > clock_timestamp() AND d.queue_seq > %(after_seq)s
+  AND NOT (d.request_id = ANY(%(seen)s::uuid[]))
   AND (d.required_capabilities || jsonb_build_array('actor:' || d.actor, 'scope:' || d.scope,
                                                     'repo:' || d.repository)) <@ %(caps)s::jsonb
+  AND d.required_capabilities @> %(seats)s::jsonb
 ORDER BY d.queue_seq LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
 
+
+from .scoped_execution import mode as _scope_mode
+from .question_parking import held as _question_held, fact as _question_fact, live as _question_live
 
 class DispatcherStore:
     def __init__(self, connect, *, principal: str, environment: str, authority: Authority | None = None, grants=None,
@@ -723,6 +747,10 @@ class DispatcherStore:
         delegate.card's row among it: cards.grant_rows()). ``cards`` is the card class catalogue (cards.Catalogue);
         a version 2 store without one reads the one shipped beside this file (card_classes.json)."""
         self._connect, self.principal, self.environment = connect, principal, environment
+        self._scope_adapter = None
+        self._question_parking = None
+        self._scan_after = {}  # bounded volatile per-host paging, never execution authority
+        self._handover_after = {}
         self._v2 = authority is not None and authority.speaks_v2
         if authority is not None and authority.environment != environment:
             raise ValueError("authority_environment_mismatch")
@@ -747,6 +775,84 @@ class DispatcherStore:
         self._sweeper_id = f"sweeper/{environment}/{principal}"
         self._census_retained = None            # monotonic time of this store's last census retention
 
+    def configure_question_parking(self, observer):
+        """Trusted host composition only. No activation by worker request/config default."""
+        from .question_parking import QuestionParking
+        _need(self._question_parking is None,"question_bridge_already_configured")
+        self._question_parking=QuestionParking(self,observer)
+
+    def _questions(self):
+        _need(self._question_parking is not None,"question_bridge_unavailable")
+        return self._question_parking
+
+    @_scope_mode("observe")
+    def begin_question_park(self,operation_id):
+        return self._questions().begin(operation_id)
+
+    @_scope_mode("observe")
+    def park_question(self,operation_id,observation):
+        return self._questions().park(operation_id,observation)
+
+    def prepare_question_resume(self,operation_id):
+        return self._questions().prepare(operation_id)
+
+    def activate_question_resume(self,operation_id):
+        return self._questions().activate(operation_id)
+
+    @_scope_mode("observe")
+    def question_resumes_to_consume(self) -> list:
+        """Read-only: resumed items whose exact continuation was handed out (claimed at the activated generation) and
+        whose canonical resume barrier still waits for consumption. [{question_id, operation_id, request_id}] for the
+        question bridge, which calls QuestionService.complete_consumption for each. Writes nothing."""
+        with self._tx() as cur:
+            cur.execute("""SELECT d.request_id, d.facts->'owner_question' AS q FROM guild.mc_delegations d
+                WHERE d.principal_id=%s AND d.environment=%s AND d.facts->'owner_question'->>'phase'='resume_ready'
+                  AND EXISTS (SELECT 1 FROM guild.mc_delegation_events e WHERE e.principal_id=d.principal_id
+                      AND e.environment=d.environment AND e.kind='item.claimed' AND e.item_id=d.request_id
+                      AND e.generation=d.generation)
+                ORDER BY d.queue_seq LIMIT 200""", (self.principal, self.environment))
+            return [{"question_id": r["q"]["question_id"], "operation_id": r["q"]["resume_operation_id"],
+                     "request_id": str(r["request_id"])} for r in cur.fetchall()]
+
+    def _canonical_question_hold(self,cur,row):
+        if self._scope_adapter is None or not row.get('card_id'):return False
+        cur.execute("""SELECT task_id FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
+            AND card_id=%s AND kind='admit_bundle' AND applied""",(self.principal,self.environment,row['card_id']))
+        mappings=cur.fetchall()
+        if len(mappings)!=1:return False
+        task=self._scope_adapter.service.journal.read('tasks/'+mappings[0]['task_id']+'.json')
+        if not task or not task.get('active_question_ref'):return None
+        try:
+            if not self._scope_adapter.question_hold(task):return None   # closed history, not a live hold
+        except ValueError:
+            pass   # a missing or damaged question record stays a hold for this item only, never an error to the caller
+        q=self._scope_adapter.service.journal.read('questions/'+task['active_question_ref']+'.json')
+        return {'question_id':task['active_question_ref'],'park_operation_id':q.get('park_operation_id') if isinstance(q,dict) else None}
+
+    def _question_contained(self,cur,row):
+        from core.canonical_json import digest
+        q=_question_fact(row)
+        if not q or q['phase']=='parking':return False
+        cur.execute("""SELECT digest,context FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
+            AND operation_id=%s AND kind='question_park' AND applied""",
+            (self.principal,self.environment,q['park_operation_id']))
+        op=cur.fetchone()
+        return bool(op and digest(op['context'])==op['digest']
+            and op['context']['request_id']==str(row['request_id'])
+            and op['context']['generation']==q['item_generation']
+            and op['context']['observation_ref']==q['observation_ref'])
+
+    @_scope_mode("observe")
+    def read_question_operation(self,operation_id):
+        _need(type(operation_id) is str and 4<=len(operation_id)<=70,"operation_id_invalid")
+        with self._tx() as cur:
+            cur.execute("SELECT * FROM guild.mc_task_operations WHERE principal=%s AND environment=%s AND operation_id=%s",
+                        (self.principal,self.environment,operation_id))
+            row=cur.fetchone()
+            if row is None or not row['applied']:return None
+            _need(row['kind'] in ('question_park','question_resume_prepare','question_resume_activate'),"question_operation_invalid")
+            return {k:row[k] for k in ('operation_id','kind','digest','context')}
+
     @property
     def sweeps(self) -> bool:
         """A sweeper runs for this authority (every version 2 one): it, not relay.status, writes lapse transitions."""
@@ -760,12 +866,93 @@ class DispatcherStore:
         finally:
             conn.close()
 
+    @classmethod
+    def enrolled(cls, connect, *, scope_adapter, **kwargs):
+        from .scoped_execution import JournalDispatcherScope
+        _need(type(scope_adapter) is JournalDispatcherScope,"dispatcher_scope_required")
+        store=cls(connect,**kwargs)
+        _need(store._v2 and (store.principal,store.environment)==(scope_adapter.principal,scope_adapter.pin.environment),
+              "dispatcher_scope_mismatch")
+        store._scope_adapter=scope_adapter
+        return store
+
     @staticmethod
+    def _cutover(cur,principal,environment):
+        cur.execute("SELECT to_regclass('guild.mc_dispatcher_cutovers') AS name")
+        if cur.fetchone()["name"] is None:
+            return None
+        cur.execute("SELECT installation FROM guild.mc_dispatcher_cutovers WHERE principal_id=%s AND environment=%s",
+                    (principal,environment))
+        row=cur.fetchone()
+        return row["installation"] if row else None
+
+    @_scope_mode("observe")
+    def enrolled_installation(self) -> str | None:
+        """The installation this board's permanent cutover names, or None while ordinary stores may still admit."""
+        with self._tx() as cur:
+            return self._cutover(cur,self.principal,self.environment)
+
     @contextmanager
-    def _txn(conn):
+    def _txn(self,conn):
+        from contextlib import nullcontext
         from psycopg2.extras import RealDictCursor
-        with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
-            yield cur
+        from .scoped_execution import gate,_MODE
+        # Never acquire a Journal after a borrowed caller already took PG locks.
+        _need(not conn.autocommit and conn.get_transaction_status()==0,"dispatcher_transaction_required")
+        guard=nullcontext() if self._scope_adapter is None else self._scope_adapter.guard()
+        with guard:
+            with conn,conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute('SHOW transaction_isolation')
+                _need(cur.fetchone()['transaction_isolation']=='read committed','dispatcher_isolation_required')
+                gate(cur,self.principal,self.environment)
+                cutover=self._cutover(cur,self.principal,self.environment)
+                if self._scope_adapter is None:
+                    _need(cutover is None or _MODE.get()=='observe','dispatcher_enrollment_required')
+                else:
+                    _need(cutover is None or cutover==self._scope_adapter.pin.installation,'dispatcher_cutover_conflict')
+                    self._scope_adapter.check_transaction(conn,self)
+                with (self._scope_adapter.transaction_checks(conn) if self._scope_adapter else nullcontext()):
+                    yield cur
+
+    def _execution_checks(self,cur,*,retain=False):
+        from contextlib import nullcontext
+        return self._scope_adapter.transaction_checks(cur.connection,retain=retain) if self._scope_adapter else nullcontext()
+
+    def _execution(self,cur,item,runner_id=None):
+        """Already under Journal/gate/installation; candidate controls are plain reads.
+        No new Journal or out-of-order installation acquisition is allowed here.
+        """
+        _need(not _question_held(item),"question_execution_held")
+        if _question_live(item):
+            check=getattr(self._scope_adapter,'check_question_continuation',None)
+            _need(callable(check),"question_continuation_authority_unavailable")
+            check(cur,self,item,runner_id)
+        cutover=self._cutover(cur,self.principal,self.environment)
+        if self._scope_adapter is None:
+            _need(cutover is None,'dispatcher_enrollment_required')
+            return
+        _need(cutover==self._scope_adapter.pin.installation,'dispatcher_cutover_required')
+        try:
+            self._scope_adapter.check_item(cur,self,item,runner_id)
+        except ValueError as exc:
+            raise AuthorityRefused(str(exc)) from None
+
+    def _vacated(self, cur, row) -> bool:
+        """After the permanent cutover only an enrolled store may report on an item that is still open. The switch waits
+        until no item is open, so every open item is the enrolled executor's; on an ended one a late report is still
+        answered as before."""
+        return row["state"] not in TERMINAL and self._outside(cur)
+
+    def _outside(self, cur) -> bool:
+        return self._scope_adapter is None and self._cutover(cur, self.principal, self.environment) is not None
+
+    def _not_for_enrolled(self, cur, runner_id):
+        """After the switch only the enrolled executor takes work, so a runner with open work, paused or lapsed too, is
+        that one (as in _vacated). No other store speaks for it: not that it is there, and not that it stopped."""
+        if self._outside(cur):
+            cur.execute("""SELECT 1 FROM guild.mc_delegations WHERE principal_id=%s AND environment=%s AND runner_id=%s
+                AND NOT state=ANY(%s) LIMIT 1""", (self.principal, self.environment, runner_id, list(TERMINAL)))
+            _need(cur.fetchone() is None, "dispatcher_enrollment_required")
 
     @contextmanager
     def _tx(self):
@@ -844,6 +1031,7 @@ class DispatcherStore:
         and whether it arrives solo, R7.4-c), one decision is queued for it. None when the job id is already known:
         a retry of the same item uses nothing. ``facts`` is the authority's record of a card step; a card step's
         operation is bound to that step (_use)."""
+        self._execution(cur,item)
         cur.execute("""INSERT INTO guild.mc_delegations (request_id, job_id, principal_id, environment, actor, scope,
             repository, ref, brief, cost_cap_usd, deadline, state, route, reservation, grant_id,
             required_capabilities, input_artifacts, card_id, step, created_by, facts)
@@ -887,11 +1075,13 @@ class DispatcherStore:
         return {"request_id": str(rid), "job_id": item["job_id"], "state": state, "code": code,
                 "decision_id": decision_id}
 
+    @_scope_mode("observe")
     def by_job(self, job_id) -> dict | None:
         with self._tx() as cur:
             cur.execute("SELECT *, clock_timestamp() AS now FROM guild.mc_delegations WHERE job_id=%s", (job_id,))
             return cur.fetchone()
 
+    @_scope_mode("observe")
     def reap_lapsed(self, job_id) -> bool:
         """A claim whose runner stopped renewing for a full extra lease is ended as interrupted (runner_lost), so
         the job and its Stop never hang on a dead runner. A late result for the same generation still records.
@@ -904,6 +1094,7 @@ class DispatcherStore:
                         + (" AND route IS NULL" if self._v2 else ""), (job_id, LEASE_SECONDS))
             return cur.rowcount == 1
 
+    @_scope_mode("observe")
     def stop(self, job_id) -> str:
         """'confirmed' (never started), 'requested' (the runner stops at its next check), 'not_running', 'not_found'."""
         with self._tx() as cur:
@@ -913,6 +1104,9 @@ class DispatcherStore:
             if row is None:
                 return "not_found"
             audited = self._v2 and row["route"] is not None
+            if audited and _question_held(row) and row["state"] not in TERMINAL:
+                cur.execute("UPDATE guild.mc_delegations SET cancel_requested=TRUE WHERE request_id=%s",(row['request_id'],))
+                return "requested"
             if row["state"] == "queued" and audited and "reserved" in (row["reservation"] or {}):
                 # A reassigned item waiting for its new owner: it never ran there, and holds its reservation.
                 self._close(cur, row, "cancelled", {"code": "owner_stop"}, children_stopped=True, source="owner")
@@ -935,10 +1129,12 @@ class DispatcherStore:
             return "not_running"
 
     # ── runner protocol ────────────────────────────────────────────────────
+    @_scope_mode("observe")
     def heartbeat(self, runner_id, state, capabilities, *, protocol=1, facts=None, census=None):
         if self._protocol(protocol, (facts, census)):
             return self._heartbeat_v2(runner_id, state, capabilities, facts, census)
         with self._tx() as cur:
+            self._not_for_enrolled(cur, runner_id)
             # With version 2 on, the row also says the runner last spoke version 1 (so it claims nothing as a host).
             cur.execute("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
                 VALUES (%s,%s,%s::jsonb, clock_timestamp()) ON CONFLICT (runner_id) DO UPDATE
@@ -999,6 +1195,7 @@ class DispatcherStore:
                     started_at=COALESCE(started_at, clock_timestamp()), heartbeat_at=clock_timestamp()
                     WHERE request_id=%s""", (str(request_id),))
 
+    @_scope_mode("observe")
     def cancel_requested(self, request_id, generation, *, protocol=1) -> bool:
         v2 = self._protocol(protocol, ())
         with self._tx() as cur:
@@ -1025,6 +1222,7 @@ class DispatcherStore:
                 heartbeat_at=clock_timestamp() WHERE request_id=%s""", (LEASE_SECONDS, str(request_id)))
             return True
 
+    @_scope_mode("observe")
     def result(self, request_id, generation, *, event_id, status, artifacts, detail, output_text=None, protocol=1,
                runner_id=None, at=None, route=None, usage=None) -> dict:
         if self._protocol(protocol, (runner_id, at, route, usage)):
@@ -1037,6 +1235,8 @@ class DispatcherStore:
             row = cur.fetchone()
             if row is None:
                 return {"state": "refused", "event_id": event_id, "code": "unknown_request"}
+            if self._vacated(cur, row):
+                return {"state": "refused", "event_id": event_id, "code": "dispatcher_enrollment_required"}
             if self._v2 and row["route"] is not None:
                 return {"state": "refused", "event_id": event_id, "code": "protocol_mismatch"}
             if row["state"] == "interrupted" and (row["result_detail"] or {}).get("code") == "runner_lost":
@@ -1060,6 +1260,7 @@ class DispatcherStore:
             return {"state": "accepted", "event_id": event_id}
 
     # ── version 2: the owner's acts at the authority ──────────────────────────
+    @_scope_mode("observe")
     def resolve_usage_hold(self, route, *, note, by) -> bool:
         """Lift the unknown-usage hold on ``route``, on the record (as connection.resolve_usage_hold): who and what was
         reconciled go into the audit, then the hold is cleared. The unknown usage itself stays unknown: those items'
@@ -1152,6 +1353,7 @@ class DispatcherStore:
         _need(type(state) is str and _WORD.match(state), "state_invalid")
         caps, facts = check_capabilities(capabilities), check_facts(facts)
         with self._tx() as cur:
+            self._not_for_enrolled(cur, runner_id)
             cur.execute("SELECT * FROM guild.mc_delegation_runners WHERE runner_id=%s FOR UPDATE", (runner_id,))
             old = cur.fetchone()
             # The owner identity is the runner id: another host, or another environment, never takes it over.
@@ -1188,7 +1390,7 @@ class DispatcherStore:
             if changed or old is None or old["protocol"] != 2:
                 self._event(cur, "host.facts", host_id=facts["host_id"], source="host",
                             body={"runner_id": runner_id, "changed": changed, **facts})
-            if facts["announced"] == "stopped":
+            if facts["announced"] == "stopped" and not self._outside(cur):      # work claimed since the check above too
                 # The owner stopped its children at a checkpoint and said so (G4; E2, E9, E14): each item it holds is
                 # paused, owner unchanged, its lease ended now, and it reconciles on its return. Said here, not at a
                 # sweep, so a restart quicker than a sweep still shows it.
@@ -1251,6 +1453,7 @@ class DispatcherStore:
                         "body": r["body"]}, r["host_id"])
         return fold
 
+    @_scope_mode("observe")
     def agents(self) -> list:
         """The census as R7.6-b's ``agents`` field, every R6.6-a field, derived now (R6.6-b): an agent of a host whose
         contact is older than contact_timeout_s is unknown: host_unreachable, never running; an ended parent with no
@@ -1269,6 +1472,7 @@ class DispatcherStore:
                  for h in hosts}
         return fold.rows(reachability=reach, environment=self.environment)
 
+    @_scope_mode("observe")
     def census_retention(self, *, days=census_mod.RETENTION_DAYS) -> dict:
         """N3: the census events of every agent tree whose agents have all ended (their own end, or end_unobserved)
         more than ``days`` ago, and capture gaps that old which no host's latest gap is. Census events only: the
@@ -1298,6 +1502,7 @@ class DispatcherStore:
         waits on the owner, not on the host, and does not count."""
         cur.execute("""SELECT request_id, generation FROM guild.mc_delegations
             WHERE principal_id=%s AND environment=%s AND runner_id=%s
+              AND COALESCE(facts->'owner_question'->>'phase','') NOT IN ('parked','resume_pending')
               AND (state IN ('lapsed','paused')
                    OR (state IN ('claimed','running') AND lease_until <= clock_timestamp()))
             ORDER BY request_id""", (self.principal, self.environment, runner_id))
@@ -1358,7 +1563,9 @@ class DispatcherStore:
                     again = self._claim_replay(cur, runner_id, claim_id)
                     if again is not None:
                         return again
-                self._mark_waiting(cur, open_pairs)
+                if self._scope_adapter is None:
+                    self._mark_waiting(cur, open_pairs)
+            scanned=[]
             with self._txn(conn) as cur:
                 if exact:
                     owed = self._owed(cur, runner_id, host["host_id"], held)
@@ -1366,13 +1573,18 @@ class DispatcherStore:
                         return owed
                 elif self._withheld(cur, runner_id, host["host_id"]):
                     return None
-                handed = self._hand_over(cur, runner_id, host["host_id"], caps)
+                handed = self._hand_over(cur, runner_id, host["host_id"], caps, scanned)
                 if handed is not None and exact:
                     handed = self._bind(cur, handed, runner_id, host["host_id"], claim_id)
+            if self._scope_adapter:
+                self._advance_scan(runner_id,scanned[-1][1] if scanned and handed is None else 0,handover=True)
             if handed is not None:
                 return handed
-            seen = []
-            for _ in range(CLAIM_SCAN):
+            seen = [rid for rid,_ in scanned]
+            after_seq=self._scan_after.get(runner_id,0) if self._scope_adapter else 0
+            wrapped=False
+            for _ in range(CLAIM_SCAN-len(scanned)):
+                empty=False;reset=False
                 # One candidate per transaction: a competing host locks (and judges) the next one, not the same one; a
                 # refusal commits on its own; and no transaction ever holds two items' grants, so two claims never wait
                 # on each other. Waiting items are left out in SQL, so each candidate is claimed or ended.
@@ -1385,14 +1597,26 @@ class DispatcherStore:
                         return None
                     cur.execute(_WAITING_SQL + _CANDIDATE_SQL, {
                         "pairs": open_pairs, "env": self.environment, "principal": self.principal, "seen": seen,
-                        "caps": json.dumps(caps)})
+                        "caps": json.dumps(caps), "seats": json.dumps(_seats(caps)), "after_seq": after_seq})
                     row = cur.fetchone()
                     if row is None:
-                        return nothing
-                    seen.append(str(row["request_id"]))
-                    claimed = self._admit(cur, row, runner_id, host["host_id"])
-                    if claimed is not None and exact:
-                        claimed = self._bind(cur, claimed, runner_id, host["host_id"], claim_id)
+                        if self._scope_adapter and after_seq and not wrapped:
+                            after_seq=0;wrapped=True;reset=True
+                        else:empty=True
+                    else:
+                        seen.append(str(row["request_id"]))
+                        if self._scope_adapter:
+                            after_seq=row['queue_seq']
+                        claimed = self._candidate(cur, lambda:self._admit(cur, row, runner_id, host["host_id"]))
+                        if claimed is not None and exact:
+                            claimed = self._bind(cur, claimed, runner_id, host["host_id"], claim_id)
+                if reset:
+                    self._scan_after.pop(runner_id,None)
+                    continue  # preserve wrap progress even if this was the final query slot
+                if empty:
+                    if self._scope_adapter:self._scan_after.pop(runner_id,None)
+                    return nothing
+                if self._scope_adapter:self._advance_scan(runner_id,after_seq)
                 if claimed is not None:
                     return claimed
         return nothing
@@ -1401,6 +1625,7 @@ class DispatcherStore:
     # An ended item whose kept reservation waits on the owner's decision (_decide_ended) is the owner's, not the host's.
     _OWNED_SQL = """SELECT *, clock_timestamp() AS now FROM guild.mc_delegations
         WHERE principal_id=%s AND environment=%s AND runner_id=%s AND route IS NOT NULL
+          AND COALESCE(facts->'owner_question'->>'phase','') NOT IN ('parked','resume_pending')
           AND (state IN ('claimed','running','lapsed','paused')
                OR (finished_at IS NOT NULL AND reservation->>'state' = 'kept'
                    AND reservation->>'kept' IS DISTINCT FROM 'owner_decision'))
@@ -1411,6 +1636,7 @@ class DispatcherStore:
         claim only (a second binding aborts the claim), and the event keeps the answer's fields for a replay."""
         env = claimed["envelope"]
         keep = {k: claimed[k] for k in ("route", "unit", "reserved", "card_id", "step", "attempt", "resume_from")}
+        if claimed.get('continuation') is not None:keep['continuation']=claimed['continuation']
         if not self._event(cur, "item.claim_bound", item=env["request_id"], generation=env["generation"],
                            host_id=host_id, once=_once("claim_bound", runner_id, claim_id),
                            body={"runner_id": runner_id, "claim_id": claim_id, **keep}):
@@ -1430,8 +1656,9 @@ class DispatcherStore:
         if (row is not None and row["runner_id"] == runner_id and row["generation"] == bound["generation"]
                 and row["state"] in ("claimed", "running") and row["lease_until"] is not None
                 and row["lease_until"] > row["now"]):
+            self._execution(cur,row,runner_id)
             keep = {k: bound["body"].get(k) for k in ("route", "unit", "reserved", "card_id", "step", "attempt",
-                                                      "resume_from")}
+                                                      "resume_from","continuation")}
             return {"state": "claimed", "claim_id": claim_id, "replayed": True,
                     "envelope": self._envelope(row, row["generation"], list(row["input_artifacts"] or [])),
                     "lease_until": _iso(row["lease_until"]), **keep}
@@ -1525,6 +1752,7 @@ class DispatcherStore:
                     body={"code": code, "route": row["route"]})
 
     def _admit(self, cur, row, runner_id, host_id):
+        self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
         if code is not None:                 # W-EXP: expired before the claim, so never claimed
             state = {"grant_expired": "expired", "grant_revoked": "cancelled", "card_ended": "cancelled"}.get(
@@ -1544,7 +1772,17 @@ class DispatcherStore:
         if refusal is not None:
             self._end(cur, row, "refused", refusal, host_id)
             return None
-        hold, day = self._reserve(cur, row["route"], route, amount)
+        if route.unit == "usd":
+            cur.execute("SAVEPOINT paid_admission")
+        hold, day = self._reserve(cur, row["route"], route, amount, item=row)
+        if hold is None and route.unit == "usd":
+            cur.execute("SELECT clock_timestamp() AS now")
+            now = cur.fetchone()["now"]
+            hold = self._grant_refusal(cur,row) or ("deadline_passed" if row["deadline"] <= now else None)
+        if route.unit == "usd":
+            if hold is not None:
+                cur.execute("ROLLBACK TO SAVEPOINT paid_admission")
+            cur.execute("RELEASE SAVEPOINT paid_admission")
         if hold is not None:                 # another host took the last amount since this poll's query
             self._hold(cur, row, hold, host_id)
             return None
@@ -1565,24 +1803,70 @@ class DispatcherStore:
                 "route": row["route"], "unit": route.unit, "reserved": float(amount), "lease_until": _iso(lease_until),
                 "card_id": row["card_id"], "step": row["step"], "attempt": _attempt(row), "resume_from": None}
 
-    def _hand_over(self, cur, runner_id, host_id, caps):
+    def _advance_scan(self,runner_id,sequence,*,handover=False):
+        # Update only after a successful transaction, never on global refusal.
+        hints=self._handover_after if handover else self._scan_after
+        if runner_id not in hints and len(hints)>=1024:
+            hints.pop(next(iter(hints)))
+        hints[runner_id]=sequence
+
+    def _candidate(self,cur,attempt):
+        """Skip only explicit candidate scope refusals; never mask global authority.
+        Successful registrations survive to commit (including later claim binding).
+        Rolled-back candidates leave neither DB writes nor Python registrations.
+        """
+        cur.execute('SAVEPOINT mc_scoped_candidate')
+        try:
+            with self._execution_checks(cur,retain=True):
+                result=attempt()
+        except AuthorityRefused as exc:
+            cur.execute('ROLLBACK TO SAVEPOINT mc_scoped_candidate')
+            # Item-specific refusals skip this candidate only. The question codes mean this item's own canonical
+            # question moved after activation (for example a conflicting owner answer): its continuation is no longer
+            # valid, so it stays queued and unclaimed until the owner resolves it or Stop ends it, while the runner's
+            # other work goes on.
+            allowed=self._scope_adapter is not None and str(exc) in {
+                'executor_runner_mismatch','executor_mapping_missing','dispatcher_task_fenced',
+                'dispatcher_task_not_executable','dispatcher_lead_unavailable',
+                'question_ack_missing','question_activation_missing','question_resume_changed',
+                'question_assignment_or_intent_changed'}
+            if self._scope_adapter is not None and str(exc)=='scoped_control_stopped':
+                pin=self._scope_adapter.pin
+                cur.execute("""SELECT 1 FROM guild.mc_scoped_controls WHERE installation=%s
+                    AND environment=%s AND principal_id='*' AND scope_kind='installation'
+                    AND scope_id=%s AND desired='stopped'""",(pin.installation,pin.environment,pin.installation))
+                allowed=cur.fetchone() is None
+            if not allowed:
+                cur.execute('RELEASE SAVEPOINT mc_scoped_candidate')
+                raise
+            result=None
+        cur.execute('RELEASE SAVEPOINT mc_scoped_candidate')
+        return result
+
+    def _hand_over(self, cur, runner_id, host_id, caps, scanned):
         """An item waiting, queued, for this runner alone: one the owner reassigned to it (R5.1-d), or a card step it
         failed definitely and the authority gave a retry from its last checkpoint (R4.3-d). Its claim takes it at the
         generation already set, and only now does its lease start. Either keeps the item's one reservation and gets
         what remains of it. The claim's own admission is judged again at pickup, with this claim's capabilities
         (_pickup_wait); an item that can't be taken now waits, marked with why. None if none can be taken now."""
-        cur.execute("""SELECT d.*, clock_timestamp() AS now FROM guild.mc_delegations d
+        after=self._handover_after.get(runner_id,0) if self._scope_adapter else 0
+        order='d.queue_seq' if self._scope_adapter else 'd.request_id'
+        cur.execute(f"""SELECT d.*, clock_timestamp() AS now FROM guild.mc_delegations d
             WHERE d.principal_id=%s AND d.environment=%s AND d.runner_id=%s AND d.route IS NOT NULL
-              AND d.state = 'queued' AND (d.facts ? 'reassigned' OR d.facts ? 'retry')
-            ORDER BY d.request_id LIMIT %s FOR UPDATE SKIP LOCKED""",
-                    (self.principal, self.environment, runner_id, CLAIM_SCAN))
+              AND d.state = 'queued' AND (d.facts ? 'reassigned' OR d.facts ? 'retry'
+                   OR d.facts->'owner_question'->>'phase'='resume_ready')
+              AND d.queue_seq > %s
+            ORDER BY {order} LIMIT %s FOR UPDATE SKIP LOCKED""",
+                    (self.principal, self.environment, runner_id, after, CLAIM_SCAN))
         for row in cur.fetchall():
-            taken = self._hand_over_one(cur, row, runner_id, host_id, caps)
+            scanned.append((str(row['request_id']),row['queue_seq']))
+            taken = self._candidate(cur, lambda:self._hand_over_one(cur,row,runner_id,host_id,caps))
             if taken is not None:
                 return taken
         return None
 
     def _hand_over_one(self, cur, row, runner_id, host_id, caps):
+        self._execution(cur,row,runner_id)
         code = self._grant_refusal(cur, row) or self._card_refusal(cur, row)
         if code is None and row["deadline"] <= row["now"]:
             code = "deadline_passed"
@@ -1595,6 +1879,14 @@ class DispatcherStore:
                         {"code": code}, children_stopped=True, host_id=host_id)
             return None
         wait = self._pickup_wait(cur, row, res, caps)
+        if wait is None and _question_live(row):
+            # A resumed owner-question item keeps its one reservation; what remains of it moves to the day it is
+            # actually picked up, read under the route lock _pickup_wait holds (activation may be a day earlier).
+            try:
+                self._questions()._roll_day(cur, row)
+            except AuthorityRefused as exc:
+                wait = str(exc)
+            res = row["reservation"] or {}
         if wait is not None:                  # neither dropped nor granted: it waits for this runner, marked
             self._hold(cur, row, wait, host_id)
             return None
@@ -1609,10 +1901,17 @@ class DispatcherStore:
                     once=_once("claimed", row["request_id"], row["generation"]),
                     body={"runner_id": runner_id, "lease_until": _iso(lease_until), "route": row["route"],
                           "handover": True, **({"retry": retry} if retry else {}), **res})
+        continuation=None
+        if _question_live(row):
+            binding=self._scope_adapter.check_question_continuation(cur,self,row,runner_id)
+            q=_question_live(row)
+            continuation={"schema":"dispatcher.question_execution/1","input":binding.continuation,
+                          "prepare_receipt_digest":q['prepare_receipt_digest'],"activation_digest":q['activation_digest']}
         return {"envelope": self._envelope(row, row["generation"], list(row["input_artifacts"] or [])),
                 "route": row["route"], "unit": res["unit"], "reserved": res["reserved"], "lease_until": _iso(lease_until),
                 "card_id": row["card_id"], "step": row["step"], "attempt": _attempt(row),
-                "resume_from": None if retry is None else retry["checkpoint"]}
+                "resume_from": row['checkpoint'] if continuation else None if retry is None else retry["checkpoint"],
+                **({"continuation":continuation} if continuation else {})}
 
     def _pickup_wait(self, cur, row, res, caps) -> str | None:
         """Why an item waiting for this runner can't be picked up now, or None. A reassignment or a retry is no
@@ -1624,7 +1923,7 @@ class DispatcherStore:
         (R8.3-c). Its one reservation is kept as it is, never charged again."""
         needs = {f"actor:{row['actor']}", f"scope:{row['scope']}", f"repo:{row['repository']}",
                  *(row["required_capabilities"] or [])}
-        if not needs <= set(caps):
+        if not set(_seats(caps)) <= needs <= set(caps):
             return "capability_missing"
         gate = route_refusal(self.authority, row["route"], row["actor"])
         if gate is not None:
@@ -1635,14 +1934,116 @@ class DispatcherStore:
         if Decimal(str(res.get("requested", res["reserved"]))) > route.per_item:
             return "item_cap_exceeded"
         self._lock_route(cur, row["route"])
+        if route.unit == "usd":
+            hold = self._paid_ceiling(cur, row, Decimal(0)) or self._paid_invocation_refusal()
+            if hold:
+                return hold
+            cur.execute("SELECT clock_timestamp() AS now")
+            now=cur.fetchone()["now"]
+            code=self._grant_refusal(cur,row) or ("deadline_passed" if row["deadline"] <= now else None)
+            if code:
+                return code
         cur.execute("""SELECT 1 FROM guild.mc_delegation_reservations WHERE environment=%s AND route=%s
             AND usage_hold IS NOT NULL LIMIT 1""", (self.environment, row["route"]))
         return "usage_unknown" if cur.fetchone() is not None else None
 
-    def _reserve(self, cur, route_name, route, amount):
+    def _paid_ceiling(self, cur, item, additional):
+        """Borrowed READ COMMITTED transaction under the route mutex, no other
+        item row locks. Original allocations count once per item, never refunded.
+        No lineage writer exists yet: unbound legacy/standalone cards fail closed.
+        This accounting is not a provider invocation/containment guarantee.
+        """
+        cur.execute("SHOW transaction_isolation")
+        if cur.fetchone()["transaction_isolation"] != "read committed":
+            return "paid_isolation_required"
+        if item is None or not item.get("card_id"):
+            return "paid_root_unverified"
+        cur.execute("SELECT to_regclass('guild.mc_task_operations') AS table_name")
+        if cur.fetchone()["table_name"] is None:
+            return "paid_root_unverified"
+        cur.execute("""SELECT count(*) AS n FROM information_schema.columns
+            WHERE table_schema='guild' AND table_name='mc_task_operations'
+              AND column_name IN ('budget_root_task_id','budget_lineage_ref')""")
+        if cur.fetchone()["n"] != 2:
+            return "paid_root_unverified"
+        cur.execute("""SELECT task_id,budget_root_task_id,budget_lineage_ref FROM guild.mc_task_operations
+            WHERE principal=%s AND environment=%s AND card_id=%s AND applied AND kind='admit_bundle'""",
+            (item["principal_id"],self.environment,item["card_id"]))
+        mappings=cur.fetchall()
+        if (len(mappings)!=1 or not mappings[0]["budget_lineage_ref"]
+                or not mappings[0]["budget_root_task_id"]
+                or mappings[0]["task_id"]!=mappings[0]["budget_root_task_id"]):
+            return "paid_root_unverified"
+        root=mappings[0]["budget_root_task_id"]
+        cur.execute("""SELECT 1 FROM guild.mc_delegation_events WHERE environment=%s
+            AND kind='judgment.reserved' AND body->>'unit'='usd' LIMIT 1""",(self.environment,))
+        if cur.fetchone() is not None:
+            return "paid_legacy_judgment_unbounded"
+        # Sample DB day after acquiring the route mutex. Aggregate all principals
+        # and all real-USD historical routes, including removed route configs.
+        cur.execute("SELECT (clock_timestamp() AT TIME ZONE 'America/Chicago')::date AS day")
+        today=cur.fetchone()["day"]
+        cur.execute("""SELECT d.request_id,d.principal_id,d.card_id,d.state,d.finished_at,d.facts,d.reservation,
+            (SELECT array_agg(o.budget_root_task_id) FROM guild.mc_task_operations o
+             WHERE o.principal=d.principal_id AND o.environment=d.environment AND o.card_id=d.card_id
+              AND o.applied AND o.kind='admit_bundle') AS roots
+            FROM guild.mc_delegations d WHERE d.environment=%s
+              AND d.reservation ? 'reserved' AND (d.reservation->>'unit'='usd' OR d.route=%s)""",
+            (self.environment,PAID_FALLBACK_ROUTE))
+        lifetime,daily=Decimal(0),Decimal(0)
+        for row in cur.fetchall():
+            res=row["reservation"]
+            if res.get("unit") != "usd":
+                return "paid_history_invalid"
+            try:
+                original=_amount(res.get("requested"))
+                known=_amount(res.get("spent",0),zero=True)
+                seen=res.get("observed")
+                if seen is not None:  # paid_completion records its exact amounts as text
+                    known+=_amount(Decimal(seen) if type(seen) is str else seen,zero=True)
+                if known>original:
+                    return "paid_observed_overrun"
+            except (AuthorityRefused,InvalidOperation):
+                return "paid_history_invalid"
+            roots=row["roots"] or []
+            if len(roots)!=1 or not roots[0]:
+                return "paid_history_unbound"
+            if roots[0]==root:
+                lifetime+=original
+            include=True
+            if res.get("state")=="settled" and res.get("observed") is not None and row["state"] in TERMINAL:
+                try:
+                    finished=row["finished_at"]
+                    released=parse_at((row["facts"] or {})["released_at"])
+                    if finished is not None and finished.utcoffset() is not None:
+                        from zoneinfo import ZoneInfo
+                        include=max(finished,released).astimezone(ZoneInfo("America/Chicago")).date()>=today
+                except (KeyError,TypeError,ValueError,AuthorityRefused):
+                    pass  # Missing/malformed closure remains counted indefinitely.
+            if include:
+                daily+=original
+        if lifetime+additional>PAID_TASK_USD:
+            return "paid_task_lifetime_cap"
+        if daily+additional>PAID_DAY_USD:
+            return "paid_staging_daily_cap"
+        return None
+
+    def _paid_invocation_refusal(self):
+        # Root lineage and a ledger ceiling are not qualified cost containment.
+        # No paid provider route may activate until a reviewed bounded invoker exists.
+        return "paid_provider_unqualified"
+
+    def _reserve(self, cur, route_name, route, amount, *, item=None):
         """(hold code, None) or (None, day): ``amount`` reserved on today's row, under the route's lock, so two hosts
         competing for the last amount get one claim between them (R8.3-b)."""
         self._lock_route(cur, route_name)
+        if route.unit == "usd" or route_name == PAID_FALLBACK_ROUTE:
+            gate = route_refusal(self.authority, route_name, item["actor"] if item else "")
+            if gate:
+                return gate["code"], None
+            hold = self._paid_ceiling(cur, item, amount) or self._paid_invocation_refusal()
+            if hold:
+                return hold, None
         cur.execute("""SELECT 1 FROM guild.mc_delegation_reservations WHERE environment=%s AND route=%s
             AND usage_hold IS NOT NULL LIMIT 1""", (self.environment, route_name))
         if cur.fetchone() is not None:
@@ -1667,6 +2068,8 @@ class DispatcherStore:
         """Why an owner write (progress, renew, result, a new effect) is refused, or None (R4.4): the current
         generation, its owner, and a lease still running by the database clock. ``lease_lapsed`` is final for renew and
         a new effect; progress and a result may still be a record from before the lapse (_pre_lapse)."""
+        if _question_held(row):
+            return "question_execution_held"
         if row["generation"] != generation:
             return "stale_generation"
         if row["runner_id"] != runner_id:
@@ -1686,6 +2089,7 @@ class DispatcherStore:
         to the moment it ended, each bound widened by clock_skew_s, both on the database's clock (§2.5 bounds the
         host's offset). Otherwise ``lease_lapsed``, or ``grace_ended`` past the grace, as R5.1-c's interrupted row
         says. None: take it."""
+        if _question_held(row):return "question_execution_held"
         skew = timedelta(seconds=self.authority.clock_skew_s)
         facts = row["facts"] or {}
         start = facts.get("leased_at") or facts.get("picked_up_at")
@@ -1717,6 +2121,7 @@ class DispatcherStore:
         if row is None or row["route"] is None:
             return {"state": "refused", "event_id": eid,
                     "code": "unknown_request" if row is None else "protocol_mismatch"}
+        self._execution(cur,row,runner_id)
         code = self._owner_refusal(row, generation, runner_id)
         if code == "lease_lapsed":
             code = self._pre_lapse(cur, row, when)
@@ -1761,7 +2166,14 @@ class DispatcherStore:
             if (row is None or row["route"] is None or row["cancel_requested"]
                     or self._owner_refusal(row, generation, runner_id) is not None):
                 return False
+            self._execution(cur,row,runner_id)
             code = self._grant_refusal(cur, row)          # revoked or expired since the claim: read in this transaction
+            if code is None and (row["reservation"] or {}).get("unit") == "usd":
+                code = self._budget_refusal(cur,row)
+                if code is None:
+                    cur.execute("SELECT clock_timestamp() AS now")
+                    row = {**row,"now":cur.fetchone()["now"]}
+                    code = self._owner_refusal(row,generation,runner_id) or self._grant_refusal(cur,row)
             if code is not None:
                 self._event(cur, "lease.renew_refused", item=rid, generation=generation,
                             host_id=self._host_id(cur, runner_id), once=_once("renew_refused", rid, generation, code),
@@ -1786,15 +2198,28 @@ class DispatcherStore:
         with self._session() as conn:
             self._account_outage(conn)
             with self._txn(conn) as cur:
+                row = self._item(cur, rid)
+                if row is not None and self._vacated(cur, row):
+                    return {"state": "refused", "event_id": eid, "code": "dispatcher_enrollment_required"}
                 return self._result_in(cur, rid, generation, runner_id, eid, when, status, artifacts, detail,
                                        output_text, route, used)
 
     def _result_in(self, cur, rid, generation, runner_id, eid, when, status, artifacts, detail, output_text, route,
-                   used) -> dict:
+                   used, *, _paid=None) -> dict:
         row = self._item(cur, rid)
         if row is None or row["route"] is None:
             return {"state": "refused", "event_id": eid,
                     "code": "unknown_request" if row is None else "protocol_mismatch"}
+        if _question_held(row) or self._canonical_question_hold(cur,row):
+            return {"state":"refused","event_id":eid,"code":"question_execution_held"}
+        from .paid_completion import PaidCompletionProof, has_paid_receipt
+        paid = row['route'] == PAID_FALLBACK_ROUTE or has_paid_receipt(self,cur,row)
+        if paid:
+            if type(_paid) is not PaidCompletionProof:
+                return {'state':'refused','event_id':eid,'code':'paid_broker_required'}
+            _paid.check(self,cur,row,generation,runner_id,status,output_text,route,used)
+        elif _paid is not None:
+            return {'state':'refused','event_id':eid,'code':'paid_completion_scope_invalid'}
         retried = self._retried(cur, eid, rid, generation, when, status, route, used, detail, artifacts, output_text)
         if retried is not None:      # a definite failure already given its retry (R4.3-d), whatever came after: DUP-5
             return retried
@@ -1840,7 +2265,7 @@ class DispatcherStore:
         elif row["cancel_requested"] and status == "completed":
             status = "cancelled"                       # Stop was pressed: the result is kept, not claimed as done
         no_retry = None
-        if status == "failed" and not open_ops and _attempt(row) is not None:
+        if status == "failed" and not paid and not open_ops and _attempt(row) is not None:
             failed_ops = self._failed_operations(cur, rid)
             if failed_ops:
                 # An effect of this step failed for good (its receipt is failed, and an operation id is the item's
@@ -1852,7 +2277,19 @@ class DispatcherStore:
             else:
                 no_retry = self._retry_refusal(cur, row, detail, used)
                 if no_retry is None:
-                    return self._retry(cur, row, eid, when, host_id, route, used, detail, artifacts, output_text)
+                    from core.minimoi_actions.context import ActionContractError
+                    cur.execute("SAVEPOINT mc_scoped_retry")
+                    try:
+                        with self._execution_checks(cur):
+                            self._execution(cur,row,row["runner_id"])
+                            retried = self._retry(cur,row,eid,when,host_id,route,used,detail,artifacts,output_text)
+                    except (AuthorityRefused,ActionContractError) as exc:
+                        cur.execute("ROLLBACK TO SAVEPOINT mc_scoped_retry")
+                        no_retry = str(exc)
+                    else:
+                        cur.execute("RELEASE SAVEPOINT mc_scoped_retry")
+                        return retried
+                    cur.execute("RELEASE SAVEPOINT mc_scoped_retry")
         body = {"status": status, "route": route,
                 "usage": {**used, "amount": None if used["amount"] is None else float(used["amount"])},
                 "report": report}
@@ -1860,7 +2297,7 @@ class DispatcherStore:
                                    at=when, body=body)
         if written is not None:
             return {"state": "refused", "event_id": eid, "code": "event_id_conflict"}
-        res = self._settle(cur, row, res, used, eid, host_id)
+        res = res if paid else self._settle(cur, row, res, used, eid, host_id)
         text = output_text[:OUTPUT_MAX] if isinstance(output_text, str) else None
         fact = "jsonb_build_object('reported_at', clock_timestamp())" + (
             " || jsonb_build_object('released_at', clock_timestamp())" if res["state"] == "settled" else "")
@@ -1957,6 +2394,7 @@ class DispatcherStore:
         with self._tx() as cur:
             if precheck is not None:
                 precheck(cur, compiled)          # partnership v1.1: task fence + operation checks in THIS transaction
+            self._execution(cur,{"card_id":compiled.card_id})
             found = self._recorded(cur, _once("card", compiled.card_id))
             if found is not None:
                 _need(found.get("card_digest") == compiled.digest, "card_id_reused")
@@ -1964,10 +2402,15 @@ class DispatcherStore:
             cur.execute("SELECT clock_timestamp() AS now")
             now = cur.fetchone()["now"]
             try:
-                self._grants.issue(cur.connection, card_mod.card_grant(
+                definition=card_mod.card_grant(
                     compiled, grant_id=grant_id, principal=self.principal, environment=self.environment,
                     owner_turn_ids=owner_turn_ids, proposal_id=proposal_id,
-                    approved_operation_id=approved_operation_id, approval_expires_at=approval_expires_at, now=now))
+                    approved_operation_id=approved_operation_id, approval_expires_at=approval_expires_at, now=now)
+                if self._scope_adapter is None:
+                    self._grants.issue(cur.connection,definition)
+                else:
+                    from core.minimoi_actions.installation import InstallationAuthority
+                    InstallationAuthority().issue_grant(cur.connection,self._scope_adapter.pin,self._grants,definition)
             except ActionContractError as exc:
                 raise AuthorityRefused(str(exc)) from None
             self._event(cur, "card.admitted", source="owner", once=_once("card", compiled.card_id),
@@ -1987,19 +2430,25 @@ class DispatcherStore:
 
     _FENCE_MAX = 2**63 - 1
 
-    def set_task_fence(self, operation_id, *, task_id, fence, digest) -> dict:
+    @_scope_mode("observe")
+    def set_task_fence(self, operation_id, *, task_id, fence, digest, attempt=1) -> dict:
         """Raise the authority's fence for a task (monotonic maximum) under one operation id. Only the task service
         issues fences. The same operation (same task, fence and digest) answers duplicate; anything else under that id
-        is refused operation_id_reused."""
+        is refused operation_id_reused. An absent lookup fences attempts through the number observed, just as for
+        admission; a delayed fence send cannot contradict that durable absent answer."""
+        _need(type(attempt) is int and 1 <= attempt <= 2**31 - 1, "attempt_invalid")
         _need(type(fence) is int and 0 <= fence <= self._FENCE_MAX, "fence_invalid")
         _need(type(task_id) is str and 1 <= len(task_id) <= 200, "task_id_invalid")
         _need(type(digest) is str and 1 <= len(digest) <= 200, "digest_invalid")
         with self._tx() as cur:
             op, fresh = self._claim_operation(cur, operation_id, "set_fence")
             if not fresh:
-                _need(op["kind"] == "set_fence" and op["applied"] and op["task_id"] == task_id
-                      and op["fence"] == fence and op["digest"] == digest, "operation_id_reused")
-                return {"state": "duplicate", "receipt": self._op_receipt(op)}
+                _need(op["kind"] == "set_fence", "operation_id_reused")
+                if op["applied"]:
+                    _need(op["task_id"] == task_id and op["fence"] == fence and op["digest"] == digest,
+                          "operation_id_reused")
+                    return {"state": "duplicate", "receipt": self._op_receipt(op)}
+                _need(attempt > op["dead_through"], "attempt_declared_absent")
             cur.execute("""INSERT INTO guild.mc_task_fences (principal, environment, task_id, fence)
                 VALUES (%s,%s,%s,%s) ON CONFLICT (principal, environment, task_id)
                 DO UPDATE SET fence = GREATEST(guild.mc_task_fences.fence, EXCLUDED.fence), updated_at = clock_timestamp()""",
@@ -2012,7 +2461,8 @@ class DispatcherStore:
     APPROVAL_WINDOW = "15 minutes"
 
     def admit_card_for_task(self, operation_id, card, *, task_id, fence, attempt, grant_id, owner_turn_ids,
-                            proposal_id, approved_operation_id, approval_expires_at, by, approval, note=None) -> dict:
+                            proposal_id, approved_operation_id, approval_expires_at, by, approval, note=None,
+                            root_admission=None) -> dict:
         """admit_card under a task-service operation id, inside admit_card's own transaction. Lock order is always
         operation row, then fence row (as in set_task_fence), so the two never deadlock.
         - An applied operation answers duplicate when it is the same task, card and digest (no fence check, nothing
@@ -2024,6 +2474,8 @@ class DispatcherStore:
           and never have admitted anything before (refused approval_digest_mismatch / approval_expired /
           approval_already_used). It is recorded with the operation, unique, in this same transaction (v0.5 M2).
         - Otherwise the operation is bound to this task, fence and card once, and the card is admitted."""
+        if self._scope_adapter is not None and root_admission is not None:
+            _need(self._scope_adapter._held.get(),"dispatcher_borrowed_guard_required")
         _need(type(approval) is dict and set(approval) >= {"event_id", "operation_id", "card_digest", "approved_at"}
               and approval["operation_id"] == operation_id
               and type(approval["event_id"]) is str and 1 <= len(approval["event_id"]) <= 80
@@ -2033,12 +2485,27 @@ class DispatcherStore:
         _need(type(task_id) is str and 1 <= len(task_id) <= 200, "task_id_invalid")
 
         def precheck(cur, compiled):
+            root_ref=None
+            if root_admission is not None:
+                from services.partnership_tasks.root_admission import RootAdmission
+                _need(type(root_admission) is RootAdmission and root_admission.check(
+                    self.principal,self.environment,task_id,operation_id,compiled.card_id,compiled.digest),
+                    "root_admission_invalid")
+                root_ref=root_admission.reference
+            cur.execute("SELECT pg_advisory_xact_lock(%s,hashtext(%s))",
+                (_ROUTE_LOCK,"lineage-card:"+self.principal+":"+self.environment+":"+compiled.card_id))
+            cur.execute("""SELECT operation_id FROM guild.mc_task_operations WHERE principal=%s AND environment=%s
+                AND card_id=%s AND applied AND kind='admit_bundle'""",(self.principal,self.environment,compiled.card_id))
+            _need(all(r["operation_id"]==operation_id for r in cur.fetchall()),"lineage_card_conflict")
             op, fresh = self._claim_operation(cur, operation_id, "admit_bundle")
             if not fresh:
                 _need(op["kind"] == "admit_bundle", "operation_id_reused")
                 if op["applied"]:
                     _need(op["task_id"] == task_id and op["digest"] == compiled.digest
                           and op["card_id"] == compiled.card_id, "operation_id_reused")
+                    if root_admission is not None:
+                        _need(op.get("budget_root_task_id")==task_id and op.get("budget_lineage_ref")==root_ref,
+                              "lineage_binding_conflict")
                     return                                 # admit_card answers duplicate for the recorded card
                 _need(attempt > op["dead_through"], "attempt_declared_absent")
             cur.execute("""INSERT INTO guild.mc_task_fences (principal, environment, task_id, fence) VALUES (%s,%s,%s,0)
@@ -2059,6 +2526,10 @@ class DispatcherStore:
                     WHERE principal=%s AND environment=%s AND operation_id=%s""",
                             (task_id, compiled.digest, fence, compiled.card_id, approval["event_id"],
                              approval["approved_at"], self.principal, self.environment, operation_id))
+                if root_admission is not None:
+                    cur.execute("""UPDATE guild.mc_task_operations SET budget_root_task_id=%s,budget_lineage_ref=%s
+                        WHERE principal=%s AND environment=%s AND operation_id=%s""",
+                        (task_id,root_ref,self.principal,self.environment,operation_id))
             except Exception as exc:
                 # Two operations citing one approval can both pass the read above; the partial unique index decides,
                 # and the loser is a refusal, never a raw database error (v0.5 diff check S4).
@@ -2073,15 +2544,18 @@ class DispatcherStore:
         return dict(answer, receipt={"store": "harness", "id": operation_id, "edition": answer["card_id"],
                                      "digest": answer["card_digest"]})
 
-    def lookup_task_operation(self, operation_id, *, attempt) -> dict:
-        """E03, for admissions only: applied (with its receipt) or absent. Answering absent for attempt n makes every
-        attempt <= n dead for this operation, so a late send can never contradict the answer."""
+    @_scope_mode("observe")
+    def lookup_task_operation(self, operation_id, *, attempt, kind="admit_bundle") -> dict:
+        """E03: applied (with its receipt) or absent for the specified operation kind. Answering absent for attempt n
+        makes every attempt <= n dead, so a late send cannot contradict the answer. Preserve admission as the
+        default for existing callers; fence recovery must explicitly name set_fence."""
         _need(type(attempt) is int and 1 <= attempt <= 2**31 - 1, "attempt_invalid")
+        _need(kind in ("admit_bundle", "set_fence"), "operation_kind_invalid")
         with self._tx() as cur:
-            op, fresh = self._claim_operation(cur, operation_id, "admit_bundle", dead_through=attempt)
+            op, fresh = self._claim_operation(cur, operation_id, kind, dead_through=attempt)
             if fresh:
                 return {"state": "absent"}
-            _need(op["kind"] == "admit_bundle", "operation_id_reused")
+            _need(op["kind"] == kind, "operation_id_reused")
             if op["applied"]:
                 return {"state": "applied", "receipt": self._op_receipt(op)}
             cur.execute("""UPDATE guild.mc_task_operations SET dead_through=GREATEST(dead_through,%s)
@@ -2089,6 +2563,7 @@ class DispatcherStore:
                         (attempt, self.principal, self.environment, operation_id))
             return {"state": "absent"}
 
+    @_scope_mode("observe")
     def stale_task_cards(self) -> list:
         """Partnership v1.1 (v0.5 S3, increment-2 review S1/S2): cards admitted for a task under a fence lower than the
         task's current authority fence that still have open items, read-only: [{operation_id, card_id, task_id,
@@ -2096,17 +2571,28 @@ class DispatcherStore:
         work Robert approved."""
         open_states = ("proposed", "queued", "claimed", "running", "lapsed", "paused", "unknown")
         with self._tx() as cur:
-            cur.execute("""SELECT o.operation_id, o.card_id, o.task_id, o.fence FROM guild.mc_task_operations o
+            # A card's fence is its effective fence: its admission fence raised by each owner-question round
+            # consumed on that card (question_parking.EFFECTIVE_FENCE_SQL). Any other fence rise still stales it.
+            from .question_parking import EFFECTIVE_FENCE_SQL
+            eff = EFFECTIVE_FENCE_SQL.format(o="o")
+            cur.execute(f"""SELECT o.operation_id, o.card_id, o.task_id, {eff} AS fence, f.fence AS current_fence
+                FROM guild.mc_task_operations o
                 JOIN guild.mc_task_fences f ON f.principal=o.principal AND f.environment=o.environment
                     AND f.task_id=o.task_id
                 WHERE o.principal=%s AND o.environment=%s AND o.kind='admit_bundle' AND o.applied
-                  AND o.card_id IS NOT NULL AND o.fence < f.fence
+                  AND o.card_id IS NOT NULL AND {eff} < f.fence
                   AND EXISTS (SELECT 1 FROM guild.mc_delegations d WHERE d.card_id=o.card_id AND d.principal_id=%s
                               AND d.environment=%s AND d.state = ANY(%s))
                 ORDER BY o.recorded_at""",
                         (self.principal, self.environment, self.principal, self.environment, list(open_states)))
-            return [dict(r) for r in cur.fetchall()]
+            from .question_parking import suppress_stale_card
+            result=[]
+            for row in cur.fetchall():
+                if not suppress_stale_card(self,cur,row):
+                    result.append({k:row[k] for k in ('operation_id','card_id','task_id','fence')})
+            return result
 
+    @_scope_mode("observe")
     def peek_task_operation(self, operation_id) -> str:
         """Read-only status for audits: applied or absent. Writes nothing and kills no attempt."""
         _need(type(operation_id) is str and 4 <= len(operation_id) <= 70, "operation_id_invalid")
@@ -2152,6 +2638,7 @@ class DispatcherStore:
 
     def _admit_in(self, cur, row, gid, by, note) -> dict:
         """admit's transaction body, for the owner path's own transactions too (resolve)."""
+        self._execution(cur,{**row,"grant_id":gid})
         rid = str(row["request_id"])
         _need(row["state"] == "proposed", "item_not_proposed")
         _need(not self._card_finished(cur, row), "card_ended")
@@ -2290,8 +2777,9 @@ class DispatcherStore:
         from core.minimoi_actions.context import ActionContractError
         cur.execute("SAVEPOINT mc_card_next")
         try:
-            out = self._write_step(cur, compiled, nxt, record["grant_id"], created_by="authority",
-                                   earlier=self._card_done(cur, card_id))
+            with self._execution_checks(cur):
+                out = self._write_step(cur, compiled, nxt, record["grant_id"], created_by="authority",
+                                       earlier=self._card_done(cur, card_id))
         except (card_mod.CardRefused, AuthorityRefused, ActionContractError) as exc:
             cur.execute("ROLLBACK TO SAVEPOINT mc_card_next")     # a refusal, never a fault: the result stands
             out = {"code": str(exc)}
@@ -2411,6 +2899,7 @@ class DispatcherStore:
         return {"state": "accepted", "event_id": eid, "code": "retry", "attempt": n + 1, "generation": g + 1}
 
     # ── version 2: recovery (spec v0.5 §5): reconcile, effect, the authority's liveness, the sweeper, the owner's acts ──
+    @_scope_mode("observe")
     def reconcile(self, runner_id, request_id, generation, stage, open_operations, *, protocol=2) -> dict:
         """The owner host's question for one item it holds, after a restart, a wake or a reconnect (§5.5 step 4), once
         it has frozen its child, replayed its pending records and read back its open effects. One answer, decided in
@@ -2435,6 +2924,8 @@ class DispatcherStore:
                 row = self._item(cur, rid)
                 if row is None or row["route"] is None:
                     return _stop("identity", "unknown_request" if row is None else "protocol_mismatch")
+                if self._vacated(cur, row):
+                    return _stop("authority", "dispatcher_enrollment_required")
                 answer = self._reconcile(cur, row, runner_id, generation, stage, told)
                 self._event(cur, "item.reconciled", item=rid, generation=generation,
                             host_id=self._host_id(cur, runner_id),
@@ -2442,6 +2933,13 @@ class DispatcherStore:
                 return answer
 
     def _reconcile(self, cur, row, runner_id, g, stage, told) -> dict:
+        if _question_held(row):
+            q=_question_fact(row)
+            return {"answer":"owner_question","phase":q['phase'],"question_id":q['question_id'],
+                    "park_operation_id":q['park_operation_id'],"lease_until":None}
+        pending=self._canonical_question_hold(cur,row)
+        if pending and row['state'] not in TERMINAL:
+            return {"answer":"owner_question","phase":"parking","lease_until":None,**pending}
         rid = row["request_id"]
         if row["generation"] > g:
             # This very decision, asked again (X5): answered as made, even if that generation has lapsed since (the
@@ -2449,6 +2947,10 @@ class DispatcherStore:
             done = self._recorded(cur, _once("resumed", rid, g))
             if (done is not None and done.get("runner_id") == runner_id and row["generation"] == g + 1
                     and row["runner_id"] == runner_id and row["state"] in ("claimed", "running", "lapsed", "paused")):
+                try:
+                    self._execution(cur,row,runner_id)
+                except AuthorityRefused as exc:
+                    return _stop("authority",str(exc))
                 return {"answer": "resume", "generation": row["generation"], "lease_until": _iso(row["lease_until"]),
                         "checkpoint": done.get("checkpoint"), **_remaining(row)}
             return _stop("identity", "reassigned" if row["runner_id"] != runner_id else "superseded")
@@ -2484,6 +2986,10 @@ class DispatcherStore:
             return self._stop_item(cur, row, "interrupted", "authority", code, stopped)
         lapsed = state in ("lapsed", "paused") or row["lease_until"] <= row["now"]
         if not lapsed and stage["child"] == "frozen":
+            try:
+                self._execution(cur,row,runner_id)
+            except AuthorityRefused as exc:
+                return self._stop_item(cur,row,"interrupted","authority",str(exc),stopped)
             return {"answer": "continue", "generation": g, "lease_until": _iso(row["lease_until"])}
         # Resume: a lapsed lease, or a child no longer running. The other three conditions must hold.
         if row["deadline"] <= row["now"]:
@@ -2494,11 +3000,16 @@ class DispatcherStore:
         held = row["checkpoint"]
         if (None if held is None else {"name": held["name"], "digest": held["digest"]}) != stage["checkpoint"]:
             return self._stop_item(cur, row, "interrupted", "checkpoint", "checkpoint_mismatch", stopped)
-        return self._resume(cur, row, runner_id)
+        try:
+            return self._resume(cur, row, runner_id)
+        except AuthorityRefused as exc:
+            return self._stop_item(cur,row,"interrupted","authority",str(exc),stopped)
 
     def _resume(self, cur, row, runner_id) -> dict:
         """reconcile's ``resume``: generation + 1, a fresh lease, the same owner, from the last checkpoint the
         authority holds. The once-key makes a second rise for the same decision impossible."""
+        _need(not _question_live(row),"question_resume_handshake_required")
+        self._execution(cur,row,runner_id)
         g, cp = row["generation"], row["checkpoint"]
         checkpoint = None if cp is None else {"name": cp["name"], "digest": cp["digest"]}
         cur.execute("""UPDATE guild.mc_delegations SET state='claimed', generation=%s,
@@ -2620,6 +3131,18 @@ class DispatcherStore:
         gate = route_refusal(self.authority, row["route"], row["actor"])
         if gate is not None:
             return gate["code"]
+        if res.get("unit") != self.authority.routes[row["route"]].unit:
+            return "route_unit_changed"
+        if self.authority.routes[row["route"]].unit == "usd":
+            self._lock_route(cur,row["route"])
+            hold=self._paid_ceiling(cur,row,Decimal(0)) or self._paid_invocation_refusal()
+            if hold:
+                return hold
+            cur.execute("SELECT clock_timestamp() AS now")
+            now=cur.fetchone()["now"]
+            code=self._grant_refusal(cur,row) or ("deadline_passed" if row["deadline"] <= now else None)
+            if code:
+                return code
         cur.execute("""SELECT 1 FROM guild.mc_delegation_reservations WHERE environment=%s AND route=%s
             AND usage_hold IS NOT NULL LIMIT 1""", (self.environment, row["route"]))
         return "usage_unknown" if cur.fetchone() is not None else None
@@ -2640,6 +3163,7 @@ class DispatcherStore:
                 out.append({"operation_id": op, "state": state})
         return out
 
+    @_scope_mode("observe")
     def open_operations(self, request_id) -> list:
         """The item's effects whose outcome is not established. Re-admitting work from an item (S1-C, S1-G) must refuse
         while this is not empty, so an effect is never sent twice under a new item's operation ids."""
@@ -2663,6 +3187,8 @@ class DispatcherStore:
     def _close(self, cur, row, state, detail, *, children_stopped, source="authority", host_id=None):
         """End a version 2 item. A reservation it holds stays reserved until its children are confirmed stopped.
         Callers end an item only with no receipt of it open (_open_receipts); with one open it goes to _decide."""
+        if _question_held(row) and self._question_contained(cur,row):
+            children_stopped=True
         res = self._release(cur, row, children_stopped)
         released = res.get("state") == "settled" and (row["reservation"] or {}).get("state") != "settled"
         cur.execute("""UPDATE guild.mc_delegations SET state=%s, result_detail=%s::jsonb, finished_at=clock_timestamp(),
@@ -2679,7 +3205,13 @@ class DispatcherStore:
         it is ``kept``. Once they are, usage a result already reported is settled; with no report, the amount stays
         counted on its day as ``unreported``, never released as zero (§8.1). Every route that can be claimed bounds a
         launch by the item's cap, which the claim reserved in full, so the route stays open."""
+        self._lock_route(cur, row["route"])
         res = dict(row["reservation"] or {})
+        from .paid_completion import has_paid_receipt
+        if row['route'] == PAID_FALLBACK_ROUTE or has_paid_receipt(self,cur,row):
+            # Only the broker can settle paid exposure. A worker's stopped child,
+            # supplied observed amount or retry marker proves nothing upstream.
+            return res
         if "reserved" not in res or res.get("state") in ("settled", "usage_unknown", "unreported"):
             return res
         if res.get("accounted") and children_stopped:
@@ -2726,6 +3258,7 @@ class DispatcherStore:
             WHERE request_id=%s""", (json.dumps(res), res["state"] == "settled", str(row["request_id"])))
 
     # ── effects (R3.2-a, §4.5) ──
+    @_scope_mode("observe")
     def effect(self, runner_id, request_id, generation, effect, *, protocol=2) -> dict:
         """One step of an effect, run inside the authority and mapped one to one onto the existing receipts and grants:
           prepare    GrantStore.prepare_effect: one of the effect grant's operations used, and the receipt prepared
@@ -2760,10 +3293,29 @@ class DispatcherStore:
             raise AuthorityRefused("effect_invalid") from None
         op, op_id = eff["op"], effect_operation_id(rid, eff["key"])
         answer = {"op": op, "operation_id": op_id}
+        from .paid_invocation import CAPABILITY as PAID_CAPABILITY
+        if req.operation == PAID_CAPABILITY:
+            return {"state":"refused", **answer, "code":"paid_broker_required"}
         with self._tx() as cur:
             row = self._item(cur, rid)
             if row is None or row["route"] is None:
                 return {"state": "refused", **answer, "code": "unknown_request" if row is None else "protocol_mismatch"}
+            if self._vacated(cur, row):
+                return {"state": "refused", **answer, "code": "dispatcher_enrollment_required"}
+            # The caller may substitute a zero-spend request while naming an
+            # existing paid operation. Never let generic finish/readback bypass
+            # the paid broker's evidence boundary via the grant-change fallback.
+            cur.execute("""SELECT capability FROM guild.mc_action_receipts
+                WHERE principal_id=%s AND environment=%s AND operation_id=%s""",
+                (self.principal,self.environment,op_id))
+            retained=cur.fetchone()
+            if retained is not None and retained['capability']==PAID_CAPABILITY:
+                return {"state":"refused", **answer, "code":"paid_broker_required"}
+            if op in ("prepare","claim","dispatch"):
+                self._execution(cur,row,runner_id)
+                if self._scope_adapter is not None:
+                    from core.minimoi_actions.installation import InstallationAuthority
+                    InstallationAuthority().check_grant(cur.connection,self._scope_adapter.pin,eff["grant_id"],self.principal)
             host_id = self._host_id(cur, runner_id)
             carried = (((row["facts"] or {}).get("card") or {}).get("carried") or {}).get(eff["key"])
             if carried is not None:
@@ -2883,6 +3435,12 @@ class DispatcherStore:
                 code = "cancel_requested"
             if code is None:
                 code = self._grant_refusal(cur, row)          # the item's own grant: a revocation refuses at once
+            if code is None and (row["reservation"] or {}).get("unit") == "usd":
+                code = self._budget_refusal(cur,row)
+                if code is None:
+                    cur.execute("SELECT clock_timestamp() AS now")
+                    row = {**row,"now":cur.fetchone()["now"]}
+                    code = self._owner_refusal(row,generation,runner_id) or self._grant_refusal(cur,row)
             if code is not None:
                 return code
         elif row["runner_id"] != runner_id:                  # recording an outcome: the owner, whatever else changed
@@ -2949,6 +3507,7 @@ class DispatcherStore:
         return {"receipt_state": eff["state"], "recorded_as": "readback"}
 
     # ── the authority's own liveness (R5.2-a, R2.4-b) and the sweeper (§5.1, §5.2) ──
+    @_scope_mode("observe")
     def authority_beat(self) -> dict | None:
         """The authority records that it is serving, on a timer of its own (run_liveness), whatever hosts or the
         sweeper are doing. A gap in these beats longer than gap_threshold_s is the authority's own outage: it was down
@@ -3040,6 +3599,7 @@ class DispatcherStore:
         cur.execute("UPDATE guild.mc_delegation_runners SET seen_at=%s, last_gap_s=%s WHERE runner_id=%s", (b, gap, me))
         return suspended
 
+    @_scope_mode("observe")
     def sweep(self) -> dict:
         """One pass of the sweeper. run_sweeper repeats it every sweep_s; S1-H runs that beside door.handle.
         1. The authority's liveness (its heartbeat is one input to it) and the sweeper's own heartbeat, its age.
@@ -3092,6 +3652,7 @@ class DispatcherStore:
                 _log.warning("census retention failed (%s)", type(exc).__name__)
         return {"suspended": suspended, **done}
 
+    @_scope_mode("observe")
     def sweeper_status(self) -> dict | None:
         """The sweeper's heartbeat as read (S1-G's sweeper_age_s; a witness's check, R5.6-a). None before its first pass."""
         _need(self.sweeps, "sweeper_not_configured")
@@ -3125,6 +3686,18 @@ class DispatcherStore:
         - lapsed or paused past its grace deadline: with a receipt still open, unknown and one decision listing it;
           otherwise interrupted (owner_unreachable, or owner_stopped_past_grace for a paused item), or as the
           owner's will says. A reservation is kept while children are not confirmed stopped."""
+        if _question_held(row):
+            if row["state"] in TERMINAL:return None
+            ending=self._ending(cur,row)
+            if ending is None and row['deadline']<=row['now']:
+                ending=('timed_out','deadline','deadline_passed')
+            if ending is not None and not self._open_receipts(cur,row['request_id']):
+                self._close(cur,row,ending[0],{"code":ending[2]},children_stopped=self._question_contained(cur,row))
+                return ending[0]
+            return None
+        if (self._canonical_question_hold(cur,row) and row['deadline']>row['now']
+                and self._ending(cur,row) is None):
+            return None
         if row["route"] is None or row["state"] not in ("claimed", "running", "lapsed", "paused"):
             return None
         owned = row["state"] in ("claimed", "running")
@@ -3161,6 +3734,7 @@ class DispatcherStore:
     def _lapse(self, cur, row, since, *, paused=False) -> str:
         """lapsed (the lease ran out at ``since``) or paused (its owner announced a stop at ``since``): owner unchanged,
         the lease ended, a grace deadline from the owner's grace (none stated: none given) less any outage."""
+        if _question_held(row):return row['state']
         deadline, down, grace_s, owner = self._grace(cur, row, since)
         state = "paused" if paused else "lapsed"
         cause = "owner_stopped" if paused else lapse_cause(down, None if owner is None else owner["seen_at"], since)
@@ -3197,6 +3771,8 @@ class DispatcherStore:
             return self._reassign_in(cur, row, runner_id, by, note)
 
     def _reassign_in(self, cur, row, runner_id, by, note) -> dict:
+        _need(not _question_live(row),"question_resume_handshake_required")
+        self._execution(cur,row,runner_id)
         """reassign's transaction body, for the owner path's own transactions too (resolve)."""
         rid = str(row["request_id"])
         _need(row["state"] in ("claimed", "running", "lapsed", "paused", "unknown") or _awaiting(row),
@@ -3236,6 +3812,7 @@ class DispatcherStore:
         self._resolve_decision(cur, row, "reassigned", by)
         return {"state": "reassigned", "generation": g + 1, "runner_id": runner_id}
 
+    @_scope_mode("observe")
     def end(self, request_id, *, by, note) -> dict:
         """The owner's "end" for an item no host may continue on its own: lapsed, paused or unknown, or claimed with
         its lease already past (R5.1-c). It ends interrupted: owner_decision, workspace and checkpoint kept, its
@@ -3259,6 +3836,10 @@ class DispatcherStore:
         _need(row["state"] not in ("claimed", "running") or row["lease_until"] <= row["now"], "lease_current")
         row = self._lapse_written(cur, row)
         open_ops = self._open_receipts(cur, rid)
+        if _question_held(row) and open_ops:
+            cur.execute("""UPDATE guild.mc_delegations SET facts=facts||jsonb_build_object('ending',%s::jsonb)
+                WHERE request_id=%s""",(json.dumps({'state':'interrupted','code':'owner_decision','by':by}),rid))
+            return {"state":"paused","code":"question_effect_readback_required","operations":open_ops}
         if open_ops and row["state"] != "unknown":
             d = self._decide(cur, row, "effect_unknown", open_ops, [], ("interrupted", None, "owner_decision"))
             return {"state": "unknown", "decision_id": d["decision_id"], "operations": open_ops}
@@ -3268,6 +3849,7 @@ class DispatcherStore:
         self._resolve_decision(cur, row, "end", by)
         return {"state": "interrupted", "code": "owner_decision"}
 
+    @_scope_mode("observe")
     def revoke(self, grant_id, *, by, note) -> dict:
         """Revocation end to end (R4.3-e, E13). One transaction: every open item under the grant is locked first (items
         before grants, as every path takes them), then GrantStore.revoke. From then on renew is false and any new
@@ -3338,6 +3920,7 @@ class DispatcherStore:
     STATE_HISTORY_DAYS = 30            # authority events read for the snapshot (and every event of a live item)
     STATE_RECENT_HOURS = 24            # ended items shown, as the check-in shows them today
 
+    @_scope_mode("observe")
     def state_records(self, *, endpoint_id=None, host_id=None) -> dict:
         """Every authority record the snapshot reads, in two short read-only transactions (the census fold is its
         own): items live or ended in the last day, the cards they belong to, hosts and the authority's own rows, the
@@ -3434,10 +4017,12 @@ class DispatcherStore:
                 "codes": codes, "agents": agents, "agents_unknown": agents_unknown,
                 "authority": {"endpoint_id": endpoint_id, "host_id": host_id}}
 
+    @_scope_mode("observe")
     def snapshot(self, *, endpoint_id=None, host_id=None) -> dict:
         """``minimoi.runtime.state.v1``, built live from the authority's records (``state --json``, R7.6-a)."""
         return snap.build(self.state_records(endpoint_id=endpoint_id, host_id=host_id))
 
+    @_scope_mode("observe")
     def publish(self, state_dir=None, *, endpoint_id=None, host_id=None) -> dict:
         """One sweep's snapshot, published (R7.6-a, R7.4-c/d): each notice not yet raised is recorded once
         (notice.raised, under a once-key on its key: DUP-7), with the items, step, card and decisions it names (so
@@ -3523,6 +4108,7 @@ class DispatcherStore:
                 out.append(did)
         return out
 
+    @_scope_mode("observe")
     def note_read(self, reader, role) -> None:
         """A read of the snapshot through the read path (R7.6-a): the reader's last contact, as a reserved row
         (``reader/<env>/<name>``: never a host), and, for the owner's own credential, an owner.read event, which C counts
@@ -3538,6 +4124,7 @@ class DispatcherStore:
                 self._event(cur, "owner.read", source="owner", body={"reader": reader})
 
     # ── the owner path for queued decisions (R4.3-b, R7.4-c; spec §7.2's A and J) ──
+    @_scope_mode("observe")
     def resolve(self, decision_id, answer, *, by, receipt) -> dict:
         """Robert's verified answer to one queued decision, on any item, ended ones included. ``receipt`` is the owner
         path's proof: {channel, turn_id, words, decision_sha256}; ``decision_sha256`` must be the digest of the
@@ -3660,15 +4247,21 @@ class DispatcherStore:
         work = row["card_id"] or row["job_id"]
         capability = "delegate.start_build" if row["scope"] == "build" else "delegate.start_research"
         try:
-            self._grants.issue(cur.connection, GrantDefinition(
+            definition=GrantDefinition(
                 gid, self.principal, self.environment, work, (turn_id,), (card_mod.CARD_ACTOR,), card_mod.CARD_POLICY,
                 capability, 1, (subject,), 1, now + timedelta(seconds=life), work_id=work, proposal_id=decision_id,
                 approved_operation_id=str(uuid.uuid5(uuid.UUID(decision_id), "approved-operation")),
-                approval_expires_at=now + timedelta(minutes=15)))
+                approval_expires_at=now + timedelta(minutes=15))
+            if self._scope_adapter is None:
+                self._grants.issue(cur.connection,definition)
+            else:
+                from core.minimoi_actions.installation import InstallationAuthority
+                InstallationAuthority().issue_grant(cur.connection,self._scope_adapter.pin,self._grants,definition)
         except ActionContractError as exc:
             raise AuthorityRefused(str(exc)) from None
         return gid
 
+    @_scope_mode("observe")
     def accept(self, request_id, *, by, note) -> dict:
         """The owner accepts the result an item reported while an effect of it was open (S1-B's effects_open), once
         none is open: the item ends as reported, and a card step's card goes on (_card_advance), in one transaction."""
@@ -3681,6 +4274,7 @@ class DispatcherStore:
             return self._accept_in(cur, row, by, note)
 
     def _accept_in(self, cur, row, by, note) -> dict:
+        _need(not _question_live(row),"question_resume_handshake_required")
         rid = str(row["request_id"])
         detail = row["result_detail"] or {}
         reported = detail.get("reported")
@@ -3781,6 +4375,7 @@ class DispatcherStore:
             decision_id = str(cur.fetchone()["event_id"])
         return decision_id
 
+    @_scope_mode("observe")
     def decisions_status(self, decision_ids) -> dict:
         """{decision_id: {open, class, solo, answer?, action?, by?, superseded_by?, code?, generation_now?, turn_id?,
         item_state, words?, text_sha256?}}
@@ -3822,6 +4417,7 @@ class DispatcherStore:
                 out[did] = status
         return out
 
+    @_scope_mode("observe")
     def notices_since(self, after_seq=0, *, hours=24) -> list:
         """The outbox (SF5): notice.raised events after ``after_seq``, recorded in the last ``hours`` (None: whatever
         their age, as the runtime link reads it, C-SF1), oldest first, a page of at most 500: [{seq, at, notice}]. The
@@ -3836,6 +4432,7 @@ class DispatcherStore:
                         (self.principal, self.environment, after_seq) + (() if hours is None else (hours,)))
             return [{"seq": r["seq"], "at": _iso(r["at"]), "notice": r["body"]} for r in cur.fetchall()]
 
+    @_scope_mode("observe")
     def record_owner_act(self, card_id, act, *, by, note) -> dict:
         """O (§7.2): a merge, push or deploy of a card's work, recorded by the owner path. Counted, not targeted."""
         _need(self._v2, "protocol_not_enabled")
@@ -3858,6 +4455,7 @@ class DispatcherStore:
         The effects the failed step committed are carried into the redo under the operation ids they were committed
         with (sweep A13: facts.card.carried, named in the decision's words), so the redo never sends one again. True
         once written; False when this authority refuses to write it now (the card then ends with the reason)."""
+        _need(not _question_live(row),"question_resume_handshake_required")
         from core.minimoi_actions.context import ActionContractError
         rid, card_id = str(row["request_id"]), row["card_id"]
         cur.execute("""SELECT count(*) AS n FROM guild.mc_delegations WHERE principal_id=%s AND environment=%s
@@ -3866,10 +4464,11 @@ class DispatcherStore:
         committed = self._committed_effects(cur, row)
         cur.execute("SAVEPOINT mc_card_redo")
         try:
-            out = self._write_step(cur, compiled, step, grant_id, created_by="authority",
-                                   earlier=self._card_done(cur, card_id), job=f"{card_id}.{step.name}.redo{k}",
-                                   redo_of={"redo_of": rid, "operations": self._failed_operations(cur, rid),
-                                            **({"carried": committed} if committed else {})})
+            with self._execution_checks(cur):
+                out = self._write_step(cur, compiled, step, grant_id, created_by="authority",
+                                       earlier=self._card_done(cur, card_id), job=f"{card_id}.{step.name}.redo{k}",
+                                       redo_of={"redo_of": rid, "operations": self._failed_operations(cur, rid),
+                                                **({"carried": committed} if committed else {})})
         except (card_mod.CardRefused, AuthorityRefused, ActionContractError):
             cur.execute("ROLLBACK TO SAVEPOINT mc_card_redo")
             out = None
@@ -3886,6 +4485,7 @@ class DispatcherStore:
         a decision whose yes ends it. Once the last of those effects is decided (its finish, or its readback), the
         question changes: that decision is withdrawn (superseded), and one new solo decision asks Robert to accept
         the reported result (his yes: accept, and the card goes on) or end it. Once per item and generation."""
+        _need(not _question_live(row),"question_resume_handshake_required")
         detail = row["result_detail"] or {}
         if row["state"] != "unknown" or not detail.get("reported") or detail.get("reason") == "result_reported":
             return
@@ -3935,6 +4535,7 @@ class DispatcherStore:
         calls_per_day calls and less than per_day in the route's unit, else refused mc_judgment_cap. Otherwise one
         call is reserved, in the same transaction, covering the items not coalesced.
         -> {state: reserved, reservation_id, amount, unit} | {state: coalesced, reservation_ids} | {state: refused, code}"""
+        _need(self._scope_adapter is None,"dispatcher_judgment_unqualified")
         _need(self._v2, "protocol_not_enabled")
         _need(type(by) is str and _ID.match(by), "owner_invalid")
         _need(type(items) is list and 1 <= len(items) <= 8 and len(set(items)) == len(items), "items_invalid")
@@ -3947,6 +4548,8 @@ class DispatcherStore:
                 return {"state": "refused", "code": code}
             if j is None:
                 return refused("judgment_not_configured")
+            if j.unit == "usd":
+                return refused("paid_judgment_not_allowed")
             kind = _trigger_kind(trigger)
             if kind not in ("owner", "card_slot"):
                 return refused("judgment_trigger_not_allowed")       # a flag, detector, nudge or timer starts nothing
@@ -4099,6 +4702,7 @@ class DispatcherStore:
 
     def _resolve_decision(self, cur, row, answer, by):
         """An owner act that settles an unknown item's queued decision records that it did."""
+        _need(answer=="end" or not _question_live(row),"question_resume_handshake_required")
         decision = (row["result_detail"] or {}).get("decision_id") if row["state"] == "unknown" else None
         if decision is not None:
             self._event(cur, "decision.resolved", item=row["request_id"], generation=row["generation"], source="owner",
@@ -4113,7 +4717,8 @@ _EFFECT_EVENT = {"prepare": "prepared", "claim": "claimed", "dispatch": "dispatc
 def _awaiting(row) -> bool:
     """An item waiting, queued, for its named runner's pickup: reassigned (R5.1-d), or a card step's retry (R4.3-d)."""
     facts = row["facts"] or {}
-    return row["state"] == "queued" and row["runner_id"] is not None and ("reassigned" in facts or "retry" in facts)
+    return row["state"] == "queued" and row["runner_id"] is not None and ("reassigned" in facts or "retry" in facts
+        or (facts.get("owner_question") or {}).get("phase")=="resume_ready")
 
 
 def _remaining(row) -> dict:

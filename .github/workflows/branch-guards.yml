@@ -1,0 +1,41 @@
+name: Branch guards
+
+# The release and deploy guards (scripts/ci/select_tests.py, CORE_TESTS) on every branch push. deploy.yml runs them only for
+# a pull request to main and on main, so a long-lived branch could drift for weeks before anyone saw it (INIT-2026-0024:
+# four guards failed unseen until 7 Dec 2026). Deploys nothing, writes nothing, opens no issue: red or green on the branch.
+# Documents alone don't start it.
+
+on:
+  push:
+    branches-ignore: [main]
+    paths-ignore: ['**/*.md', 'docs/**', 'planning-studio/**']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: pip install -r requirements.test.txt
+
+      - name: Run the release and deploy guards
+        run: |
+          CORE=$(python3 -c "import os,sys; sys.path.insert(0, 'scripts/ci'); import select_tests as s; print(' '.join(t for t in s.CORE_TESTS if os.path.isfile(t)))")
+          # shellcheck disable=SC2086 # space-separated repository paths
+          pytest $CORE -q

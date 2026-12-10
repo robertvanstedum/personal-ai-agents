@@ -1,0 +1,20 @@
+{
+  "schema": "minimoi.subscription-executor-qualification.v1",
+  "route": "claude-code.subscription",
+  "unit": "minutes",
+  "scope": "research",
+  "state": "BLOCKED",
+  "required": {
+    "retained_linux_binary_and_base_digest": "NOT_RUN",
+    "worker_local_subscription_login": "NOT_RUN",
+    "pinned_cli_flags_and_auth_protocol": "NOT_RUN",
+    "provider_egress_allowlist_and_metadata_denial": "NOT_RUN",
+    "separate_executor_credentials_and_read_denials": "NOT_RUN",
+    "container_descendant_termination": "NOT_RUN",
+    "worker_door_route_qualification": "NOT_RUN",
+    "trustworthy_usage_and_completion": "BLOCKED"
+  },
+  "build_scope": "BLOCKED",
+  "api_routes": "BLOCKED",
+  "publication_credentials": "PROHIBITED"
+}

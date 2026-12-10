@@ -18,8 +18,8 @@ import {createRequire} from 'node:module';
 export const ENDPOINT_PATH = '/internal/cos/v1';
 export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process']);
 // Meeting entries (review S2/S3): the hook is the second gate behind the config deny list. cos-meeting may call only
-// the bound tool and bounded search; cos-closed (a room with anyone outside Robert's team) may call nothing.
-export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'web_search']), 'cos-closed': new Set()});
+// the bound tools named here, bounded search and public issue reads; cos-closed (a room with anyone outside Robert's team) may call nothing.
+export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'cos_vault', 'cos_github_issues', 'web_search']), 'cos-closed': new Set()});
 export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault']);
 const STATE = Symbol.for('cos-bound/process-state/v1');
 globalThis[STATE] ??= Object.freeze({instance: randomBytes(16).toString('hex'), sealKey: randomBytes(32)});
@@ -106,7 +106,7 @@ export const SEND_TELEGRAM_SPEC = {
     operation: {type: 'string', enum: ['send']}, text: {type: 'string', minLength: 1, maxLength: 4000}}},
 };
 
-// #841: the Vault on demand. The host decides which turns may search (the owner's own chats on the CoS page), marks a
+// #841: the Vault on demand. The host decides which turns may search (the owner's own chats on the CoS page and his own meetings), marks a
 // Private chat's query private, and checks the reply's citations against what came back.
 export const VAULT_SPEC = {
   name: 'cos_vault', label: 'Search the Vault',

@@ -661,9 +661,9 @@ class AgentAsker:
             return "owner_files_unsupported", FILES_BY_TOOL_REFUSED
         return None
 
-    def typed(self, conversation_id, to, request_id, action, envelope):
-        """A typed review or analysis request (MC front door spec §4.2)."""
-        return self.asks.ask_typed(conversation_id, to, request_id, action, envelope)
+    def typed(self, conversation_id, to, request_id, action, envelope, attachment=None):
+        """A typed review or analysis request (MC front door spec §4.2); a pull request review carries its diff (chain break 18)."""
+        return self.asks.ask_typed(conversation_id, to, request_id, action, envelope, attachment=attachment)
 
     def scrub(self, text):
         return self.asks.scrub(text)
@@ -671,7 +671,7 @@ class AgentAsker:
     def withdraw(self, conversation_id, request_id):
         return self.asks.withdraw_typed(conversation_id, request_id)
 
-    def __call__(self, conversation_id, note_text, note_request_id, to):
+    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None):
         attachment = None
         if self.handoffs is not None:
             from .agent_ask import HANDOFF_TRUNCATED
@@ -684,7 +684,14 @@ class AgentAsker:
             except Exception:
                 words = "Not sent. Your message speaks of a pasted hand-off, and it could not be read just now. Nothing was put to any agent."
                 return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
+        if attachment is None and pr_attachment is not None:   # a pasted hand-off wins; else the named PR's diff (break 49)
+            attachment = pr_attachment
         made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
+        if pr_attachment is not None and attachment is pr_attachment:     # what went, for MC's words (finding 1)
+            name = pr_attachment.get("name")
+            for m in made:
+                if m.get("ok") and (m.get("attached") or {}).get("name") == name:
+                    m["pr_attached"] = True
         return made, self.asks.words(made)
 
 
@@ -1025,7 +1032,7 @@ def proposal_status(environ, conversation_id):
         conn.close()
 
 
-def proposals(environ, *, start_research, delivery, lessons=None, read_shown=None, start_build=None):
+def proposals(environ, *, start_research, delivery, lessons=None, read_shown=None, start_build=None, lookup_job=None):
     """The ToolProposals handler for this mount, or None when tools are off."""
     cfg = settings(environ)
     if cfg is None:
@@ -1034,6 +1041,7 @@ def proposals(environ, *, start_research, delivery, lessons=None, read_shown=Non
     invite = invite_runner(*delivery) if cfg["invites"] and delivery else None
     return ToolProposals(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
                          start_research=start_research if cfg["delegation"] else None, invite=invite,
+                         lookup_job=lookup_job,
                          start_build=start_build if cfg["delegation"] and cfg["build_jobs"] else None,
                          file_issue=issue_filer(cfg), comment_issue=issue_commenter(cfg),
                          update_issue=issue_updater(cfg),

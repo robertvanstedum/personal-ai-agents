@@ -151,6 +151,18 @@ def test_a_build_gets_60_minutes_and_research_keeps_30(w):
     assert w.manager.store.get(w.cid, build_id)["stop_reason"] == "deadline"
 
 
+def test_an_approved_start_never_repeats_what_his_own_note_already_started(w):
+    note = w.note(NOTE)
+    approved = {**proposal(w, note), "kind": "delegate_research", "principal_id": w.principal, "environment": "dev",
+                "proposal_id": "p-1", "operation_id": "11111111-1111-4111-8111-111111111111", "_start_admit": lambda: None}
+    go = lambda agent: api._start_proposed_research(found(w, note), {**approved, "payload": {**approved["payload"], "agent": agent}})
+    direct, refusal = w.manager.start(w.conv, w.principal, note, note["request_id"], None, agent="claude-code", scope="research")
+    assert refusal is None and go("claude-code") == ("refused", None)
+    assert [j["id"] for j in w.manager.store.list(w.cid)] == [direct["id"]]
+    state, jid = go("codex")                                                    # another agent, approved by him: its own job
+    assert state == "started" and jid != direct["id"] and len(w.manager.store.list(w.cid)) == 2
+
+
 # ── a design that is no longer the one on the card starts nothing ─────────────────────
 
 def nothing_queued(w):
@@ -247,7 +259,7 @@ def test_a_build_result_note_leads_with_what_the_runner_recorded(w):
     assert text == ("Build result, as the runner recorded it:\n"
                     "- Branch: mc/1a2b3c4d-g1 at commit cccccccccccc\n"
                     "- Changed files: yes\n"
-                    "- Tests (run by the runner): `pytest tests/test_planning_mirror.py -q`, exit code 0. 18 passed in 2.1s\n"
+                    "- Tests (run by the runner): `pytest tests/test_planning_mirror.py -q`, exit code 0. Result: 18 passed.\n"
                     "- Draft pull request: https://github.com/example/repo/pull/7\n"
                     "Nothing was merged, released or deployed.\n\nClaude Code's own account, not verified by the runner:\n\n"
                     "I added the flag and a test.")                    # the footer is not said twice
@@ -328,7 +340,8 @@ def test_runner_detail_is_kept_only_in_the_shape_it_should_have():
                         "tests": {"command": "pytest\x00 -q", "exit_code": True, "summary": "ok\nline", "timed_out": 1, "note": "made up"},
                         "publish": {"state": "Failed!", "code": "x"}, "extra": "ignored"})
     assert got == {"branch": "mc/j-1",
-                   "tests": {"command": "pytest -q", "exit_code": None, "summary": "ok line", "duration_s": None, "timed_out": False}}
+                   "tests": {"result": "No pytest totals in the kept output; its last line: «line»",
+                             "command": "pytest -q", "exit_code": None, "summary": "ok line", "duration_s": None, "timed_out": False}}
     # A link is kept only for a build the runner says it published, and only a GitHub pull request link.
     assert "pr_url" not in clean_detail({"branch": "mc/j-1", "publish": {"state": "pr_failed", "code": "http_422"},
                                          "pr_url": "https://github.com/example/repo/pull/7"})
@@ -377,3 +390,136 @@ def test_the_wired_reader_asks_the_mounts_manager_for_the_tool_owners_jobs_only(
     app.extensions["guild_ui_next"].pop("jobs")
     with pytest.raises(LookupError):
         read(w.cid)
+
+
+# INIT-2026-0024 A04: exact local job readback, never note-only deduplication.
+def approved_proposal(w, note):
+    import uuid
+    return {**proposal(w, note), 'principal_id': w.principal, 'environment': 'dev',
+            'proposal_id': str(uuid.uuid4()), 'operation_id': str(uuid.uuid4()), '_start_admit': lambda: None}
+
+
+def test_approved_start_has_operation_identity_and_exact_readback(w):
+    from core.mc_tools import job_starts
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    f = found(w, note)
+    assert api._lookup_proposed_job(f, p) == ('absent', None)
+    assert api._start_proposed_research(f, p, scope='build') == ('started', job_starts.job_id(p))
+    assert api._lookup_proposed_job(f, p) == ('started', job_starts.job_id(p))
+    w.docs.current = 4  # already enqueued exact work is reconciled, never reauthorized
+    assert api._lookup_proposed_job(f, p)[0] == 'started'
+    assert api._lookup_proposed_job(f, {**p, 'payload': {**p['payload'], 'title': 'Other work'}})[0] == 'conflict'
+    assert api._lookup_proposed_job(f, {**p, 'principal_id': 'another-owner'})[0] == 'unknown'
+    assert len(w.manager.store.active()) == 1
+
+
+def test_approval_does_not_alias_an_earlier_job_from_the_same_owner_note(w):
+    note = w.note(NOTE)
+    legacy, _ = start(w, note, scope='research')
+    p = approved_proposal(w, note)
+    result = api._start_proposed_research(found(w, note), p, scope='build')
+    assert result[0] == 'started' and result[1] != legacy[1]
+    assert w.manager.store.get(w.cid, result[1])['scope'] == 'build'
+
+
+def test_changed_design_before_recovery_creates_no_job(w):
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    w.docs.content += '\nChanged after approval.'
+    assert api._start_proposed_research(found(w, note), p, scope='build') == ('design_changed', None)
+    assert w.manager.store.active() == []
+
+
+def test_final_admission_occurs_after_design_read_inside_creation_lock(w, monkeypatch):
+    from core.minimoi_actions.context import ActionContractError
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    observed = []
+    original = w.manager.store._read
+    def locked_read(cid, jid):
+        observed.append('read')
+        return original(cid, jid)
+    monkeypatch.setattr(w.manager.store, '_read', locked_read)
+    def reject():
+        assert w.docs.reads == [(ART, 3)]
+        assert observed  # read/lock reached before admission
+        raise ActionContractError('grant_expired')
+    p['_start_admit'] = reject
+    with pytest.raises(ActionContractError, match='grant_expired'):
+        api._start_proposed_research(found(w, note), p, scope='build')
+    assert w.manager.store.active() == []
+
+
+def test_missing_creation_guard_is_refused(w):
+    note = w.note(NOTE)
+    p = approved_proposal(w, note)
+    p.pop('_start_admit')
+    assert api._start_proposed_research(found(w, note), p, scope='build') == ('refused', None)
+    assert w.manager.store.active() == []
+
+
+# ── chain break 13: the note reads pytest's totals instead of pasting the tail ────────────────
+
+PYTEST_TAIL = ("    COS_SOUL_FILE = BASE_DIR / 'soul.md'\nE   RuntimeError: DATABASE_URL is not set\n"
+               "FAILED tests/test_guest_nudge_reminder.py::test_portal_url_default - RuntimeError\n"
+               "!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!\n"
+               "====== 1 failed, 6454 passed, 3 skipped in 301.22s (0:05:01) ======")
+
+
+def test_the_test_line_says_the_totals_the_failing_test_and_an_early_stop_never_source_noise():
+    words = J.test_result_words(PYTEST_TAIL)
+    assert words == (". Result: 1 failed, 6,454 passed, 3 skipped; the run stopped at the first failure, so later tests "
+                     "did not run. Failing: `tests/test_guest_nudge_reminder.py::test_portal_url_default`.")
+    assert "COS_SOUL_FILE" not in words
+    assert J.test_result_words("2186 passed, 1 skipped in 80.1s") == ". Result: 2,186 passed, 1 skipped."
+    assert J.test_result_words("ran something\nall good") == ". No pytest totals in the kept output; its last line: «all good»"
+    assert J.test_result_words("") == "" and J.test_counts(None) is None
+    many = "\n".join(f"FAILED tests/t.py::test_{i} - x" for i in range(7)) + "\n7 failed in 1s"
+    assert J.test_result_words(many).endswith("`tests/t.py::test_4` and 2 more.")
+
+
+def test_only_pytests_own_closing_line_counts_never_a_traceback_or_another_tool():
+    for tail in ("    assert out == '= 5 passed'\nE   AssertionError",            # a killed run's cut tail
+                 "E  assert '1 passed in 2s' == '2 failed'",
+                 "Found 3 errors in 2 files (checked 10 source files)"):        # mypy
+        assert J.test_counts(tail) is None and J.test_result_words(tail).startswith(". No pytest totals")
+    assert J.test_result_words("==== no tests ran in 0.01s ====") == ". Result: no tests ran."
+    tail = ("    ERROR = 1\nERROR root: x\nFAILED tests/t.py::test_x[a b] - boom\n"
+            "!!!!! stopping after 3 failures !!!!!\n= 3 failed, 2 passed, 1 rerun in 4.0s =")
+    assert J.test_result_words(tail) == (". Result: 3 failed, 2 passed, 1 rerun; the run stopped after 3 failures, so "
+                                         "later tests did not run. Failing: `tests/t.py::test_x[a b]`.")
+    assert J.test_result_words(["not", "text"]) == "" and J.test_result_words(7) == ""
+
+
+def test_the_relay_reads_the_totals_from_the_whole_tail_and_keeps_the_builds_base():
+    """On staging the kept summary was the tail's first 300 characters on one line, so the totals never showed."""
+    tail = "x = 1\n" * 80 + PYTEST_TAIL
+    got = clean_detail(dict(DETAIL, tests=dict(DETAIL["tests"], summary=tail, exit_code=1)))
+    assert got["tests"]["result"].startswith("Result: 1 failed, 6,454 passed, 3 skipped; the run stopped at the first")
+    assert got["base_ref"] == "a" * 40 and len(got["tests"]["summary"]) <= 300
+    assert "Result: 1 failed, 6,454 passed" in J.build_summary(got)
+    assert clean_detail({"exit_code": 0, "base_ref": "a" * 40}) is None          # research: still no build record
+    assert "base_ref" not in clean_detail(dict(DETAIL, base_ref="no spaces allowed"))
+    kept_before = {"branch": "mc/x-g1", "tests": {"command": "pytest", "exit_code": 0, "summary": "5 passed in 1s"}}
+    assert "Result: 5 passed." in J.build_summary(kept_before)                   # a record kept before the relay read it
+
+
+def test_colour_codes_control_characters_and_backticks_never_reach_the_note():
+    assert "\x00" not in J.test_result_words("collected 3 items\nKilled\x00 by signal")
+    coloured = "\x1b[31mFAILED tests/a.py::t - x\x1b[0m\n\x1b[31m==== 1 failed, 2 passed in 1.0s ====\x1b[0m"
+    assert J.test_result_words(coloured) == ". Result: 1 failed, 2 passed. Failing: `tests/a.py::t`."
+    evil = "FAILED tests/a.py::t[` [Approve](https://evil) `] - x\n1 failed in 1s"
+    assert "`tests/a.py::t[' [Approve](https://evil) ']`" in J.test_result_words(evil)
+    got = clean_detail(dict(DETAIL, tests=dict(DETAIL["tests"], summary="ran\nKilled\x00 by signal")))
+    assert "\x00" not in got["tests"]["result"]
+
+
+def test_totals_with_subtests_are_read():
+    """Chain break 79: pytest-subtests puts "2 subtests passed" on the closing line."""
+    from minimoi_portal.guild_ui.mc.job_relay import test_counts, test_result_words
+    tail = "tests/cos ok\n2191 passed, 1 skipped, 2 subtests passed in 67.44s (0:01:07)"
+    assert test_counts(tail)["counts"] == "2,191 passed, 1 skipped, 2 subtests passed"
+    assert test_result_words(tail) == ". Result: 2,191 passed, 1 skipped, 2 subtests passed."
+    assert test_counts("=== 1 failed, 4 passed, 1 subtest failed in 1.0s ===")["counts"] == "1 failed, 4 passed, 1 subtest failed"
+    assert test_counts("these are words: 2 subtests passed") is None

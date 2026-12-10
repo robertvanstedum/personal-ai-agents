@@ -1,0 +1,49 @@
+# Offline boundary fixture, NOT a real publication service. No [Install] section.
+[Unit]
+Description=MiniMoi separately privileged publisher isolation fixture
+ConditionPathIsDirectory=/var/lib/minimoi-publisher-fixture/publisher-root
+
+[Service]
+Type=oneshot
+User=minimoi-publisher-fixture
+Group=minimoi-publisher-fixture
+RootDirectory=/var/lib/minimoi-publisher-fixture/publisher-root
+WorkingDirectory=/state
+ExecStart=/usr/bin/python3 -I /opt/fixture/probe.py publisher
+Environment=HOME=/state
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/state
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+DevicePolicy=closed
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @privileged @reboot @swap @raw-io
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+LimitNOFILE=128
+TasksMax=32
+MemoryMax=256M
+RuntimeMaxSec=30
+TimeoutStartSec=30
+KillMode=control-group
+TimeoutStopSec=5
+StandardInput=null
+StandardOutput=journal
+StandardError=journal

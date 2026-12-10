@@ -2,6 +2,7 @@
 here, wired to each other by a test client; the ledger, notes and MC's model turn are stood in for."""
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from flask import Flask
 
 from core import agent_requests as ar
 from core import portal_assertion as PA
+from domains.cos import mc_send
 from domains.cos.binding import Binding, BindingStore
 from domains.cos.history import History
 from domains.cos.mc_send import CosMcSend, HEADER, TARGET_PATH, delivery_id, parse
@@ -618,3 +620,107 @@ def test_a_note_between_her_offer_and_his_yes_sends_nothing(rig):
                           "created_at": "2999-01-01T00:00:00+00:00", "text": "MC said hello"})
     rig.history._clock = lambda: "2999-01-02T00:00:00.000+00:00"
     assert rig.send("Yes", tid="2")["body"]["error"] == "not_asked" and not rig.posts
+
+
+# ── the replay of 8 December: what CoS says when a send is refused, and that CoS sees MC's answers ──
+
+def test_after_not_asked_the_question_cos_is_told_to_end_with_is_one_whose_yes_sends(rig):
+    asked = "My view is that Master Craftsman should open a ticket for this"
+    told = rig.send(asked, tid="1")["body"]
+    assert told["error"] == "not_asked" and mc_send.OFFER in told["message"] and not rig.posts
+    reply = "It has not gone yet. The Vault search timed out twice. " + mc_send.OFFER
+    rig.history.answer(rig.cid, "t-" + "1" * 32, reply)
+    assert rig.send("Yes", tid="2")["body"]["state"] == "sent"
+    sent = json.loads(rig.posts[0])
+    assert sent["words"] == asked and sent["attachment"]["text"] == reply
+
+
+def test_on_telegram_cos_is_not_told_to_make_an_offer_whose_yes_would_not_send(rig):
+    told = rig.send("MC should open a ticket", origin="service:telegram")["body"]
+    assert told["error"] == "not_asked" and mc_send.OFFER not in told["message"] and "Tell MC" in told["message"]
+
+
+def test_a_pause_says_where_continue_is_also_when_the_tool_is_called_again(rig):
+    rig.ledger.paused = True
+    b = rig.bound(ASK_CLAUDE)
+    for _ in range(2):
+        words = rig.tool.serve(b, "send", {})["body"]["message"]
+        assert "Craft" in words and "press Continue" in words and "he can send it again" not in words
+    assert len(rig.posts) == 1
+
+
+class Chat:
+    """A chat with a clock the test sets: messages, answers, and MC's notes as ``reply`` writes them."""
+
+    def __init__(self, tmp_path):
+        self.history, self.minute, self.n = History(tmp_path / "chat", "dev", clock=self.at), 0, 0
+        self.cid = self.history.ensure_default()["conversation_id"]
+
+    def at(self):
+        return f"2026-12-08T18:{self.minute:02d}:00.000+00:00"
+
+    def message(self, minute, text="Any news?"):
+        self.minute, self.n = minute, self.n + 1
+        turn, _ = self.history.begin({"schema": "minimoi.cos.send/1", "conversation_id": self.cid, "turn_id": f"t-{self.n:032x}",
+                                      "text": text, "channel": "web"})
+        return {"conversation_id": self.cid, "turn_id": turn["turn_id"]}
+
+    def answered(self, ref, minute):
+        self.minute = minute
+        self.history.answer(self.cid, ref["turn_id"], "Here it is.")
+
+    def note(self, minute, text, head=mc_send.ANSWERED_HEAD, prefix=mc_send.NOTE_PREFIX):
+        self.history.add_note({"schema": "minimoi.cos.stream_note/1", "note_id": f"{prefix}{minute:040x}", "conversation_id": self.cid,
+                               "kind": "consult", "created_at": f"2026-12-08T18:{minute:02d}:00.000+00:00", "text": head + text})
+
+    def brings(self, ref):
+        return mc_send.answers_for(self.history, ref)
+
+
+@pytest.fixture
+def chat(tmp_path):
+    return Chat(tmp_path)
+
+
+def test_mcs_answer_goes_with_the_next_message_once_marked_as_data(chat):
+    first = chat.message(1)
+    assert chat.brings(first) == ""
+    chat.answered(first, 2)
+    chat.note(3, "The Vault timed out. It is issue 12.")
+    second = chat.message(4)
+    text = chat.brings(second)
+    assert text.startswith(mc_send.ANSWERS_PREFACE) and "MC answered at 12:03 on 2026-12-08 Chicago time" in text
+    code = re.search(r"BEGIN ([0-9a-f]{12})\n", text).group(1)
+    assert f"BEGIN {code}\nThe Vault timed out. It is issue 12.\nEND {code}" in text
+    chat.answered(second, 5)
+    assert chat.brings(chat.message(6)) == ""
+
+
+def test_an_answer_that_came_while_cos_was_writing_or_before_a_failed_message_is_not_lost(chat):
+    first = chat.message(1)
+    chat.note(2, "Came while CoS was writing")
+    chat.answered(first, 3)
+    second = chat.message(4)
+    assert "Came while CoS was writing" in chat.brings(second)
+    chat.history.fail(chat.cid, second["turn_id"], "backend_failed")
+    assert "Came while CoS was writing" in chat.brings(chat.message(5))
+
+
+def test_no_answer_is_told_as_no_answer_and_other_notes_are_not_mcs(chat):
+    chat.note(1, "It stopped.", head=mc_send.NOT_ANSWERED_HEAD)
+    chat.note(2, "A briefing", head="", prefix="consult:other-")
+    text = chat.brings(chat.message(3))
+    assert "MC did not answer at" in text and "It stopped." in text and "A briefing" not in text
+
+
+def test_many_or_long_answers_stay_bounded_and_say_so(chat):
+    for minute in range(1, 6):
+        chat.note(minute, f"Answer {minute}. " + "x" * 7000)
+    text = chat.brings(chat.message(7))
+    assert "(2 earlier, not shown here" in text and "Answer 2." not in text and "Answer 3." in text and "Answer 5." in text
+    assert text.count("[Cut here:") == 3 and len(text) < 3 * mc_send.ANSWER_MAX + 1500
+
+
+@pytest.mark.parametrize("history, ref", [(None, {}), (object(), None), (object(), {"conversation_id": "c", "turn_id": "t"})])
+def test_a_chat_that_cannot_be_read_brings_nothing_and_never_raises(history, ref):
+    assert mc_send.answers_for(history, ref) == ""

@@ -154,7 +154,8 @@ class ReceiptStore:
         # Lazy import avoids the receipt/grant definition cycle. This is a
         # trusted service object, never a model argument or an approval boolean.
         from .grants import GrantExecution
-        if type(authority) is not GrantExecution:
+        from core.mc_delegation_dispatcher.paid_invocation import PaidGrantExecution
+        if type(authority) not in (GrantExecution, PaidGrantExecution):
             raise ActionContractError('receipt_execution_authority_required')
         authority.check(conn, scope)
 

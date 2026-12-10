@@ -1,5 +1,9 @@
 # Dev fast update: a small change to Dev in minutes
 
+**Last used 17 November 2026; that run ended in `recovery_required`.** Staging has since run whole images built from the
+repository's Dockerfiles, so this tool's record no longer matches what runs. Do not use it for the agent framework: see
+"Switching the board over, once" in `services/agent_executor_runtime/EXECUTOR_SETUP.md`.
+
 Dev only (`dev.minimoi.ai`, the EC2 staging host). Production still deploys from `main` through GitHub, on Robert's go
 for an exact commit; nothing here touches it.
 

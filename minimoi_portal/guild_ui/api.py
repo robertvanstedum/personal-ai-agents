@@ -480,8 +480,8 @@ def _write_body():
     if not isinstance(key, str) or not _IDEMPOTENCY.fullmatch(key):
         return json_error("invalid", "Every write needs an idempotency key (8 to 64 letters, digits, - or _).",
                           422), None
-    if key.startswith(("receipt-", "mc-")):
-        return json_error("invalid", "Keys starting with receipt- or mc- are the platform's own.", 422), None
+    if key.startswith(("receipt-", "mc-", "wake-")):        # wake-: a platform note that starts MC's turn (mc_wake.py)
+        return json_error("invalid", "Keys starting with receipt-, mc- or wake- are the platform's own.", 422), None
     if "request_id" in body and "idempotency_key" in body and body["request_id"] != body["idempotency_key"]:
         return json_error("invalid", "request_id and idempotency_key disagree.", 422), None
     body["_key"] = key
@@ -848,8 +848,9 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id):
         environ = feature_environ()
     except RuntimeError:                              # an operator probe with no mount: no tools
         return NO_BINDING
-    from flask import has_request_context
-    if has_request_context() and getattr(g, "mc_platform_outcome", None) is not None:
+    from flask import has_app_context
+    # g lives in the app context: a worker's voiced turn (mc_wake.py) has no request, and must not get tools either.
+    if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
         return NO_BINDING                             # a voiced platform outcome only speaks (review P2-1): no tools
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
                   note_id=note_id, session_conversation_id=session_conversation_id(conv, principal))
@@ -1562,6 +1563,7 @@ def _owner_tool_proposal_command(found):
     kind, code = parsed
     handler = proposals(environ, start_research=lambda p: _start_proposed_research(found, p),
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
+                        lookup_job=lambda p: _lookup_proposed_job(found, p),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:
@@ -1652,6 +1654,30 @@ def _approved_design(proposal):
     return design, None
 
 
+def _lookup_proposed_job(found, proposal):
+    """Trusted local readback only: absence never authorizes another dispatch."""
+    from .jobs_api import manager
+    from core.mc_tools.job_starts import identity, job_id
+    _services, principal, conv, *_rest = found
+    mgr = manager()
+    if (mgr is None or proposal.get("principal_id") != principal
+            or proposal["conversation_id"] != conv["id"]):
+        return "unknown", None
+    job = mgr.store.get(conv["id"], job_id(proposal))
+    if job is None:
+        return "absent", None
+    expected = {"operation_id": str(proposal["operation_id"]), "identity": identity(proposal)}
+    scope = "build" if proposal["kind"] == "delegate_build" else "research"
+    if (job.get("start_intent") != expected or job.get("principal") != principal
+            or job.get("conversation_id") != conv["id"] or job.get("note_id") != proposal["owner_turn_id"]
+            or job.get("scope") != scope or job.get("agent") != proposal["payload"]["agent"]):
+        return "conflict", None
+    if scope == "build" and any(job.get(k) != proposal["payload"].get(k)
+                               for k in ("design_artifact_id", "design_revision", "design_sha256")):
+        return "conflict", None
+    return "started", job["id"]
+
+
 def _start_proposed_research(found, proposal, scope="research"):
     """Start the research (or, scope="build", the build) MC proposed and the owner confirmed. Research: the brief is the
     owner's own kept note from the proposing turn, exactly as for "Ask Claude Code to research: …"; MC's title only
@@ -1669,17 +1695,32 @@ def _start_proposed_research(found, proposal, scope="research"):
     agent, title = proposal["payload"]["agent"], proposal["payload"]["title"]
     who = "Claude Code" if agent == "claude-code" else "Codex"
     extra = {}
+    if "operation_id" in proposal:
+        from core.mc_tools.job_starts import identity
+        outcome, jid = _lookup_proposed_job(found, proposal)
+        if outcome == "started":
+            return outcome, jid
+        if outcome != "absent":
+            return "refused", None
+        from .jobs import job_id_for
+        direct = mgr.store.get(conv["id"], job_id_for(proposal["owner_turn_id"]))
+        if direct is not None and (direct.get("agent"), direct.get("scope")) == (agent, scope):
+            return "refused", None              # the owner's own note already started this work: never a second one
+        extra["start_admit"] = proposal.get("_start_admit")
+        if not callable(extra["start_admit"]):
+            return "refused", None
+        extra["start_intent"] = {"operation_id": str(proposal["operation_id"]), "identity": identity(proposal)}
     if scope == "build":
         from core.mc_tools import build_brief
         from .jobs import job_id_for
         running = mgr.store.get(conv["id"], job_id_for(proposal["owner_turn_id"]))
-        if running is not None:                 # this note's job already exists: never a second one, never re-judged
+        if "operation_id" not in proposal and running is not None:  # legacy note's job already exists: never a second one, never re-judged
             return "started", running["id"]
         design, code = _approved_design(proposal)
         if design is None:
             return code, None
-        extra = {"brief": build_brief.compose(asked.get("text") or "", design),
-                 "design": {k: design[k] for k in ("artifact_id", "revision", "sha256", "title")}}
+        extra.update({"brief": build_brief.compose(asked.get("text") or "", design),
+                 "design": {k: design[k] for k in ("artifact_id", "revision", "sha256", "title")}})
     job, refusal = mgr.start(conv, principal, asked, proposal["owner_turn_id"], None, title=f"{who}: {title}"[:80],
                              agent=agent, scope=scope, **extra)
     if refusal is not None:
@@ -2785,7 +2826,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         staged_copy = getattr(files, "staged", None)
         # Each conversation is its own session in the backend (the adapter maps
         # the id: OpenClaw hashes it into its `user` field). Only this note is
-        # sent: other conversations never reach the model's context.
+        # sent, with a short quoted record of what was said elsewhere since (said_elsewhere.py); never from a Private chat.
         sent_text = _owner_words(note["text"])      # the owner's own words, as he wrote them (#406); a file-only note has none (#335)
         if note["text"] == ATTACHMENT_ONLY and files is None:
             DISPATCHED.forget(request_id)
@@ -2796,7 +2837,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc import board_outcomes
         from . import feature_environ
         board_plan, board_proposal = None, None
-        if not delivery and services.mc.kind == "cos" and feature_environ().get("MINIMOI_MC_BOARD_OUTCOMES") == "1":
+        # voice_only: a platform outcome is only told; no Board outcome is prepared, so none can be committed.
+        if not delivery and not voice_only and services.mc.kind == "cos" and feature_environ().get("MINIMOI_MC_BOARD_OUTCOMES") == "1":
             try:
                 board_plan = board_outcomes.prepare(sent_text, _floor(), note_id)
             except Exception:
@@ -2895,8 +2937,9 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                         text="The proposed Board outcome could not be validated. Nothing was saved on the Board.",
                                         usage=result.usage, trace=result.trace)
         if result.status == "answered":
-            if agent_state is not None and (result.trace or {}).get("finish_reason", "stop") == "stop":
+            if agent_state is not None and not voice_only and (result.trace or {}).get("finish_reason", "stop") == "stop":
                 agent_state.mark()                              # a complete ("stop") answer: MC has seen the status. A failure, timeout, cancel or cut-off reply consumes nothing
+                # voice_only: MC was told to say only the platform outcome, so nothing in the status counts as told by it
             from .jobs_api import make_hook
             hook = (make_hook(services, conv, principal, note, note_id, attachment_ids)
                     if board_plan is None and not delivery and not voice_only else None)
@@ -2975,7 +3018,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                     pending.mark_partner_line(conv["id"])
             except Exception:
                 pass
-        if board_plan is not None:
+        if board_plan is not None and not voice_only:
             try:
                 receipt = board_outcomes.commit(board_plan, board_proposal, _floor(),
                     clean=(result.trace or {}).get("finish_reason") == "stop", answer_kept=True)
@@ -3225,18 +3268,28 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # Recent voice evidence is continuity for ordinary follow-up questions too.
     # It remains bounded DATA, never complete native history or write authority.
     from . import mc_voice_transcripts
+    here = None                                         # this chat as it stands: his, open and on the record
     if conv:
         try:
             fresh = _conversations().get(conv['id'], principal)
             if (fresh.get('principal') == principal and not fresh.get('archived')
                     and fresh.get('record_mode', 'on_record') == 'on_record'
                     and fresh.get('notes_floor') == conv.get('notes_floor')):
+                here = fresh
                 block = mc_voice_transcripts.block(owner_text, _conv_floor(fresh), scrub=scrub, include_recent=True,
                                                    since_last_reply=trim)
                 if block:
                     extra.append(block)
         except Exception:
             extra.append('[Retained voice notes unavailable; no complete conversation history verified.]')
+    if here is not None:
+        try:
+            from . import said_elsewhere
+            elsewhere = said_elsewhere.block(cfg()["services"], here, principal, _conv_floor(here), environ=feature_environ())
+            if elsewhere:
+                extra.append(scrub(elsewhere))
+        except Exception:
+            _mc_log().warning("what was said elsewhere was not added to a message")
     try:
         block = mc_context.board_block(owner_text, _floor(), scrub=scrub)
         if block:

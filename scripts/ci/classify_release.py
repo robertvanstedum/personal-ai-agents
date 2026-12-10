@@ -42,6 +42,7 @@ def _is_release_only(path: str) -> bool:
         "scripts/ci/ssm_run.sh", "scripts/ci/release_summary.py", "scripts/ci/nightly_report.py",
         # A nightly full-suite run on GitHub's runners; it deploys nothing.
         ".github/workflows/nightly-tests.yml",
+        ".github/workflows/branch-guards.yml",
     }
     return (
         path in exact
@@ -409,7 +410,8 @@ GUILD_BACKEND_FILES = frozenset({"core/limits.py", "core/github_awareness.py", "
 GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_requests.py",
                                "scripts/rooms/production_connector.py"})
 
-# The MC delegation runner (core/mc_delegation_runner/). Its one production consumer is the portal image, through:
+# The MC delegation runner (core/mc_delegation_runner/). Its production consumers are the portal image and, for the four
+# MC_RUNNER_SCHEDULER_FILES, the scheduler image. The portal reads it through:
 # - the delegation dispatcher the portal runs (core/mc_delegation_dispatcher: store.py reads envelope.py, door.py reads
 #   dispatcher_adapter.py), and
 # - the front-door connections' code in core/agent_requests/ (portal-owned above), which reads the launch contract:
@@ -437,10 +439,17 @@ MC_RUNNER_LOCAL_FILES = frozenset({"core/mc_delegation_runner/cli.py", "core/mc_
                                    "core/mc_delegation_runner/otel.py", "core/mc_delegation_runner/claude_hook.py",
                                    # The runner-side push and draft pull request (#693): runs on the Mac only.
                                    "core/mc_delegation_runner/publish.py",
+                                   # INIT-2026-0024's new worker: starting a job in its own container, and reading its
+                                   # subscription result. An operator installs that worker; no release carries it.
+                                   "core/mc_delegation_runner/container_backend.py", "core/mc_delegation_runner/subscription.py",
                                    # The builder's checked test command (9 Dec): started by the Mac runner's builder only.
                                    "core/mc_delegation_runner/builder_pytest.py",
                                    # The fence around a Grok build (10 Dec): started by the Mac runner only.
                                    "core/mc_delegation_runner/grok_fence.py"})
+# The portal files the scheduler image loads too: its task service and partnership worker run the dispatcher's store and door
+# (services/partnership_tasks). A change to one rebuilds both images, so the two never disagree about a job.
+MC_RUNNER_SCHEDULER_FILES = frozenset({"core/mc_delegation_runner/__init__.py", "core/mc_delegation_runner/envelope.py",
+                                       "core/mc_delegation_runner/census.py", "core/mc_delegation_runner/dispatcher_adapter.py"})
 
 
 # The Guildhall stack (#550): minimoi-records runs the portal image (so every portal release moves it onto the new digest),
@@ -634,6 +643,8 @@ def classify(paths: list[str],
             services.add("portal")
         elif path in MC_RUNNER_PORTAL_FILES:
             services.add("portal")                                   # the portal's dispatcher and agent_requests read these
+            if path in MC_RUNNER_SCHEDULER_FILES:
+                services.add("cos-scheduler")                        # the task service and worker load these with the dispatcher
         elif path.startswith(("core/", "utils/")):
             services.update(PYTHON_SERVICES)
         elif path == "docker/Dockerfile.portal" or path == "docker/requirements.portal.txt":

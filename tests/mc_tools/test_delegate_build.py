@@ -583,3 +583,12 @@ def test_persona_0_1_37_is_a_whole_unpinned_candidate_that_gives_the_order_of_wo
         assert said in section, said
     for text in (section, (ROOT / "services/mc_operations/plugins/minimoi-tools/MC_CHAT_AGENTS_SECTION.md").read_text()):
         assert "minimoi_delegate_result" in text and "yes P-XXXX" in text
+
+
+def test_the_read_back_says_the_relays_totals_and_what_the_build_started_from():
+    detail = {"branch": "mc/x-g1", "commit": "c" * 40, "base_ref": "49f0d5bf" + "0" * 32,
+              "tests": {"command": "pytest tests/cos", "exit_code": 1, "summary": "    COS_SOUL_FILE = BASE_DIR",
+                        "result": "Result: 1 failed, 6,454 passed."}}
+    text, data = delegated_job_words(job_record(scope="build", detail=detail, design=None), 6000)
+    assert "(Result: 1 failed, 6,454 passed.)" in text and "COS_SOUL_FILE" not in text
+    assert "It was built from 49f0d5bf" in text and data["base_ref"] == detail["base_ref"]

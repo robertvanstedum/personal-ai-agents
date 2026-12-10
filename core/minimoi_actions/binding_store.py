@@ -6,7 +6,7 @@ ledger's per-claim counter). The unique constraints and session row lock enforce
 this across workers. Instances/references come from authenticated server code;
 neither knowledge of a run ID nor a global runtime token is owner authority.
 
-No listener or runtime adapter imports this yet. Execution also needs current
+Explicit admission composes this authority. Execution also needs current
 grant/policy checks and an operation receipt in the yielded transaction. Keep
 terminal rows until a separately reviewed replay-retention policy permits GC.
 """
@@ -21,6 +21,8 @@ import secrets
 
 from .bindings import RunBinding, RuntimeCall, RuntimeIdentity, bind_run, check_bound_call
 from .context import ActionContext, ActionContractError, _identifier
+from .agent_directory import AgentDirectory, cutover_required, transaction
+from .installation import EpochPin, InstallationAuthority
 
 _REFERENCE = re.compile(r'[A-Za-z0-9_-]{43}')
 _MAX_GENERATION = 2**63 - 1
@@ -68,13 +70,56 @@ def _decode(row) -> RunBinding:
 
 
 class BindingStore:
-    def __init__(self, connect):
+    def __init__(self, connect, *, directory=None, pin=None, principal=None,
+                 parent_session_id=None, work_kind=None, observation_only=False):
         """Factory must return a fresh psycopg2 connection with autocommit off.
 
         Configure bounded connection/statement/lock timeouts in the factory.
         No default DATABASE_URL: deployment must choose the environment.
         """
+        if type(observation_only) is not bool or (observation_only and directory is None):
+            raise ActionContractError('binding_observation_mode')
+        self.observation_only=observation_only
+        values=(directory,pin,principal,parent_session_id,work_kind)
+        if any(v is not None for v in values) and not (type(directory) is AgentDirectory
+                and type(pin) is EpochPin and _identifier(principal)
+                and type(parent_session_id) is str and work_kind in ('agent_request','task')):
+            raise ActionContractError('binding_directory_required')
+        self.directory,self.pin,self.principal=directory,pin,principal
+        self.parent_session_id,self.work_kind=parent_session_id,work_kind
         self._connect = connect
+
+    def _prefix(self,conn,identity,session_key,*,execute=True):
+        transaction(conn)
+        if self.directory is None:
+            if execute:
+                if cutover_required(conn,identity.environment):
+                    raise ActionContractError('binding_directory_required')
+                with conn.cursor() as cur:
+                    cur.execute("SELECT to_regclass('guild.mc_agent_directory_cutovers')")
+                    if cur.fetchone()[0] is not None:
+                        cur.execute('SELECT enrollment_session_id FROM guild.mc_runtime_sessions WHERE environment=%s AND runtime_id=%s AND session_key=%s',
+                            (identity.environment,identity.runtime_id,session_key))
+                        row=cur.fetchone()
+                        if row is not None and row[0] is not None:
+                            raise ActionContractError('binding_directory_required')
+            return None
+        if identity.environment!=self.pin.environment:
+            raise ActionContractError('binding_directory_scope')
+        if execute:
+            parent,expiry=self.directory.check_session(conn,self.pin,self.principal,self.parent_session_id,
+                runtime_id=identity.runtime_id,instance_id=identity.instance_id,
+                session_key=session_key,seat_id=identity.actor_id,work_kind=self.work_kind,execute=not self.observation_only)
+            if self.observation_only and not parent.observation_only:
+                raise ActionContractError('binding_observation_parent')
+            return expiry
+        # Containment/closeout retains historical identity, never execution.
+        InstallationAuthority().check(conn,self.pin,execute=False)
+        with conn.cursor() as cur:
+            _,row=self.directory._session(cur,self.pin,self.principal,self.parent_session_id)
+            if (row[1],row[3],row[4],row[5])!=(identity.actor_id,identity.runtime_id,identity.instance_id,session_key):
+                raise ActionContractError('binding_identity_mismatch')
+        return None
 
     @contextmanager
     def _transaction(self):
@@ -103,6 +148,9 @@ class BindingStore:
         scope = _scope(identity, session_key)
         reference = secrets.token_urlsafe(32)
         with self._transaction() as conn, conn.cursor() as cur:
+            parent_expiry=self._prefix(conn,identity,session_key)
+            if self.directory is not None and (context.principal_id!=self.principal or context.expires_at>parent_expiry):
+                raise ActionContractError('binding_parent_scope')
             cur.execute('SELECT clock_timestamp()')
             if context.has_expired(cur.fetchone()[0]):
                 raise ActionContractError('binding_expired')
@@ -113,6 +161,7 @@ class BindingStore:
             cur.execute('''SELECT principal_id,actor_id,generation FROM guild.mc_runtime_sessions
                 WHERE environment=%s AND runtime_id=%s AND session_key=%s FOR UPDATE''', scope)
             principal, actor, generation = cur.fetchone()
+            if self.directory is None:self._prefix(conn,identity,session_key)
             if (principal, actor) != (context.principal_id, context.actor_id):
                 raise ActionContractError('binding_session_owner_conflict')
             if context.generation <= generation:
@@ -124,49 +173,74 @@ class BindingStore:
             cur.execute('''UPDATE guild.mc_runtime_bindings SET state='revoked',
                 updated_at=clock_timestamp() WHERE environment=%s AND runtime_id=%s
                 AND session_key=%s AND state IN ('awaiting_run','bound')''', scope)
-            cur.execute('''INSERT INTO guild.mc_runtime_bindings
+            columns=',parent_enrollment_session_id,work_kind,observation_only' if self.directory is not None else ''
+            placeholders=',%s,%s,%s' if self.directory is not None else ''
+            cur.execute(f'''INSERT INTO guild.mc_runtime_bindings
                 (dispatch_id,reference_hash,environment,runtime_id,instance_id,session_key,
-                 generation,context,state,expires_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s)''',
+                 generation,context,state,expires_at{columns})
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s{placeholders})''',
                 (context.dispatch_id, _digest(reference), identity.environment,
                  identity.runtime_id, identity.instance_id, session_key, context.generation,
-                 _encode(context), binding.state, context.expires_at))
+                 _encode(context), binding.state, context.expires_at)
+                 + ((self.parent_session_id,self.work_kind,self.observation_only) if self.directory is not None else ()))
             cur.execute('''UPDATE guild.mc_runtime_sessions SET generation=%s,dispatch_id=%s
                 WHERE environment=%s AND runtime_id=%s AND session_key=%s''',
                 (context.generation, context.dispatch_id) + scope)
         return RegisteredDispatch(context.dispatch_id, reference)
 
-    @staticmethod
-    def _locked(cur, reference: str, call: RuntimeCall):
+    def _locked(self,cur, reference: str, call: RuntimeCall, *, mode='execute'):
+        if mode not in ('execute','reconcile') or (self.observation_only and mode!='reconcile'):
+            raise ActionContractError('binding_observation_only')
         if type(call) is not RuntimeCall:
             raise ActionContractError('runtime_call_invalid')
+        parent_expiry=self._prefix(cur.connection,call.identity,call.session_key)
         scope = _scope(call.identity, call.session_key)
         digest = _digest(reference)
         # All paths take session then binding locks, including cancellation.
         cur.execute('''SELECT dispatch_id,generation FROM guild.mc_runtime_sessions
             WHERE environment=%s AND runtime_id=%s AND session_key=%s FOR UPDATE''', scope)
         current = cur.fetchone()
+        if self.directory is None:self._prefix(cur.connection,call.identity,call.session_key)
         if current is None:
             raise ActionContractError('binding_not_registered')
-        cur.execute('''SELECT context,runtime_id,instance_id,session_key,state,run_id
+        extra=',parent_enrollment_session_id::text,work_kind,observation_only' if self.directory is not None else ''
+        cur.execute(f'''SELECT context,runtime_id,instance_id,session_key,state,run_id{extra}
             FROM guild.mc_runtime_bindings WHERE reference_hash=%s
             AND environment=%s AND runtime_id=%s AND session_key=%s FOR UPDATE''',
             (digest,) + scope)
         row = cur.fetchone()
         if row is None:
             raise ActionContractError('binding_not_registered')
+        if self.directory is not None and ((row[6],row[7],row[8])!=(self.parent_session_id,self.work_kind,self.observation_only) or row[0]['principal_id']!=self.principal):
+            raise ActionContractError('binding_parent_scope')
         cur.execute('SELECT clock_timestamp()')
         live = dict(now=cur.fetchone()[0], current_dispatch_id=current[0], current_generation=current[1])
-        return _decode(row), live
+        if parent_expiry is not None and parent_expiry<=live['now']:
+            raise ActionContractError('agent_session_unavailable')
+        return _decode(row[:6]), live
 
     def bind(self, reference: str, call: RuntimeCall) -> None:
         """Dispatch adapter only, after authenticating the runtime response."""
         with self._transaction() as conn, conn.cursor() as cur:
-            binding, live = self._locked(cur, reference, call)
+            binding, live = self._locked(cur, reference, call,mode='reconcile' if self.observation_only else 'execute')
             bound = bind_run(binding, call, **live)
             cur.execute('''UPDATE guild.mc_runtime_bindings SET state='bound',run_id=%s,
                 updated_at=clock_timestamp() WHERE dispatch_id=%s''',
                 (bound.run_id, bound.context.dispatch_id))
+
+    def borrowed_context(self, conn, reference: str, call: RuntimeCall, *, mode='execute'):
+        """Validate current binding on the caller transaction; never commit/close.
+
+        Linked callers acquire installation, parent seat/session, and any task
+        enrollment before binding; bound all DB waits. Parent/session and binding
+        locks remain held until that caller commits/rolls
+        back. Repeat after later waits before a real mutation; no cached grant.
+        """
+        if conn.autocommit:
+            raise RegistryUnavailable('binding_transaction_required')
+        with conn.cursor() as cur:
+            binding, live = self._locked(cur, reference, call,mode=mode)
+            return check_bound_call(binding, call, **live)
 
     @contextmanager
     def locked_context(self, reference: str, call: RuntimeCall):
@@ -177,10 +251,8 @@ class BindingStore:
         the caller. External effects require their separate prepared-intent
         protocol; this context manager does not make external writes atomic.
         """
-        with self._transaction() as conn, conn.cursor() as cur:
-            binding, live = self._locked(cur, reference, call)
-            context = check_bound_call(binding, call, **live)
-            yield conn, context
+        with self._transaction() as conn:
+            yield conn, self.borrowed_context(conn, reference, call)
 
     def end(self, identity: RuntimeIdentity, session_key: str, dispatch_id: str,
             generation: int, *, cancelled: bool) -> bool:
@@ -190,6 +262,7 @@ class BindingStore:
                 or not 0 < generation <= _MAX_GENERATION or type(cancelled) is not bool):
             raise ActionContractError('binding_terminal_invalid')
         with self._transaction() as conn, conn.cursor() as cur:
+            self._prefix(conn,identity,session_key,execute=False)
             cur.execute('''SELECT actor_id FROM guild.mc_runtime_sessions
                 WHERE environment=%s AND runtime_id=%s AND session_key=%s FOR UPDATE''', scope)
             session = cur.fetchone()

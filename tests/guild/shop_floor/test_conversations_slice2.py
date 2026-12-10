@@ -222,7 +222,8 @@ def _ask(client, token, note_id, cid=None):
     return client.post(f"{API}/mc/turns", json=body, headers=write_headers(token))
 
 
-def test_each_conversation_is_its_own_session_and_sends_only_its_own_note(turned):
+def test_each_conversation_is_its_own_session_and_quotes_the_others_only_as_a_record(turned):
+    from core.recent_talk import ELSEWHERE
     client = turned.owner()
     token = turned.csrf(client)
     a, b = _new(client, token), _new(client, token)
@@ -240,11 +241,14 @@ def test_each_conversation_is_its_own_session_and_sends_only_its_own_note(turned
     assert users[3] == users[0]                                             # the same conversation, the same session
     assert all(u.startswith("guild-mc:") for u in users)
     for s, own in zip(sent, ("about the relay", "about the rooms spec", "on the old thread", "and again on the relay")):
-        text = json.dumps(s["body"]["messages"])
-        assert own in text                                                  # only this note is sent:
-        for other in {"about the relay", "about the rooms spec", "on the old thread", "and again on the relay"} - {own}:
-            assert other not in text                                        # never another conversation's text
         assert len(s["body"]["messages"]) == 1
+        before, _, record = s["body"]["messages"][0]["content"].partition(ELSEWHERE)
+        assert own in before and own not in record                          # his message is this note, never quoted back to him
+        for other in {"about the relay", "about the rooms spec", "on the old thread", "and again on the relay"} - {own}:
+            assert other not in before                                      # another chat's text only as quoted rows (8 December)
+            assert all(json.loads(row)["speaker"] for row in record.splitlines() if other in row)
+    assert "about the rooms spec" in sent[0]["body"]["messages"][0]["content"]
+    assert "about the relay" not in sent[3]["body"]["messages"][0]["content"]   # this chat's own session has it already
     # MC's replies are kept in their own conversation.
     texts = lambda cid: [n["text"] for n in client.get(f"{API}/notes?conversation={cid}").get_json()["notes"]]  # noqa: E731
     assert texts(a["id"]).count("Item 12 is in build.") == 2 and texts(b["id"]).count("Item 12 is in build.") == 1
@@ -336,7 +340,7 @@ def test_the_thread_keeps_its_daily_session_and_new_conversations_keep_theirs():
 def test_mcs_context_policy_is_explicit_in_its_openclaw_config():
     from pathlib import Path
     cfg = json.loads((Path(__file__).resolve().parents[3] / "docker/mc-agent/openclaw.json").read_text())
-    assert cfg["session"] == {"reset": {"mode": "none"}}                  # the portal decides when a session is new
+    assert cfg["session"] == {"reset": {"mode": "none"}, "maintenance": {"pruneAfter": "3650d"}}   # the portal decides when a session is new or over
     comp = cfg["agents"]["defaults"]["compaction"]
     window = cfg["models"]["providers"]["minimoi-gateway-mc"]["models"][0]["contextWindow"]
     assert comp["enabled"] is True and comp["keepRecentTokens"] < window // 2   # below the trigger, so it cannot loop

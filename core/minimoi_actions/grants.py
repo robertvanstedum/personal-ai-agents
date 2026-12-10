@@ -19,8 +19,9 @@ Receipt execution transitions require GrantExecution and repeat that check.
 Run the local domain operation in that transaction.
 For an external send commit dispatch first, then reconcile all uncertainty.
 
-These grants cover ZERO-SPEND product actions only. Paid capabilities and their
-shared spend admission are deliberately refused until the budget seam exists.
+Ordinary grant APIs cover ZERO-SPEND product actions only. Explicit paid APIs
+require the concrete transaction-local enrolled dispatcher binding; they cannot
+open its provider gate or create another budget reservation.
 """
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -199,6 +200,25 @@ class GrantStore:
         if type(grant) is not GrantDefinition:
             raise ActionContractError('grant_definition_invalid')
         self._rule(grant)
+        return self._issue_checked(conn, grant)
+
+    def issue_paid(self, conn, grant, *, authority):
+        """Only the concrete enrolled dispatcher binding can issue a paid grant."""
+        self._paid_rule(conn, grant, authority)
+        return self._issue_checked(conn, grant)
+
+    def _paid_rule(self, conn, grant, authority):
+        from core.mc_delegation_dispatcher.paid_invocation import PaidGrantExecution, CAPABILITY
+        if type(authority) is not PaidGrantExecution or type(grant) is not GrantDefinition:
+            raise ActionContractError('paid_execution_authority_required')
+        rule = self._catalogue.get(grant.capability)
+        if (grant.capability != CAPABILITY or rule != CapabilityRule(1, True, False)
+                or grant.capability_version != 1 or grant.max_operations != 1
+                or grant.proposal_id is None):
+            raise ActionContractError('paid_grant_capability_refused')
+        authority.authorize_grant(conn, self, grant)
+
+    def _issue_checked(self, conn, grant):
         with _cursor(conn) as cur:
             cur.execute('SELECT clock_timestamp() AS now')
             now = cur.fetchone()['now']
@@ -217,8 +237,16 @@ class GrantStore:
             if row['revoked_at'] is not None:
                 raise ActionContractError('grant_revoked')
 
-    def _check(self, row, grant, now, context, intent, current_policy_version):
-        self._rule(grant)
+    def _check(self, row, grant, now, context, intent, current_policy_version, *, paid=None, conn=None):
+        if paid is None:
+            self._rule(grant)
+        else:
+            self._paid_rule(conn, grant, paid)
+            # Paid qualification/current binding may wait after _locked sampled
+            # time. Re-sample AFTER that wait before any grant/approval checks.
+            with _cursor(conn) as cur:
+                cur.execute('SELECT clock_timestamp() AS now')
+                now = cur.fetchone()['now']
         if row['revoked_at'] is not None:
             raise ActionContractError('grant_revoked')
         if context.has_expired(now) or grant.expires_at <= now:
@@ -234,7 +262,7 @@ class GrantStore:
                 or intent.expected_target_version != grant.expected_target_version
                 or intent.proposal_id != grant.proposal_id):
             raise ActionContractError('grant_effect_not_covered')
-        if intent.reservation_ids:
+        if intent.reservation_ids and paid is None:
             raise ActionContractError('grant_spend_not_supported')
         if grant.proposal_id is not None:
             if intent.operation_id != grant.approved_operation_id:
@@ -248,10 +276,21 @@ class GrantStore:
             raise ActionContractError('grant_request_invalid')
 
     def prepare_effect(self, conn, context, intent, *, current_policy_version):
+        return self._prepare_effect(conn, context, intent, current_policy_version=current_policy_version)
+
+    def prepare_paid_effect(self, conn, context, intent, *, current_policy_version, authority):
+        from core.mc_delegation_dispatcher.paid_invocation import PaidGrantExecution
+        if type(authority) is not PaidGrantExecution:
+            raise ActionContractError('paid_execution_authority_required')
+        if context != authority.context or intent != authority.intent:
+            raise ActionContractError('paid_execution_binding_mismatch')
+        return self._prepare_effect(conn, context, intent, current_policy_version=current_policy_version, paid=authority)
+
+    def _prepare_effect(self, conn, context, intent, *, current_policy_version, paid=None):
         self._inputs(context, intent)
         with _cursor(conn) as cur:
             row, grant, now = self._locked(cur, intent.grant_id, context.principal_id, context.environment)
-            self._check(row, grant, now, context, intent, current_policy_version)
+            self._check(row, grant, now, context, intent, current_policy_version, paid=paid, conn=conn)
             cur.execute('''SELECT intent_digest FROM guild.mc_action_grant_consumptions
                 WHERE grant_id=%s AND operation_id=%s''', (grant.grant_id, intent.operation_id))
             consumed = cur.fetchone()
@@ -275,10 +314,21 @@ class GrantStore:
         prepared earlier. Recovery reads of already-dispatched effects use the
         reconciler's separate read authority, never a renewed mutation grant.
         """
+        return self._recheck_execution(conn, context, intent, current_policy_version=current_policy_version)
+
+    def recheck_paid_execution(self, conn, context, intent, *, current_policy_version, authority):
+        from core.mc_delegation_dispatcher.paid_invocation import PaidGrantExecution
+        if type(authority) is not PaidGrantExecution:
+            raise ActionContractError('paid_execution_authority_required')
+        if context != authority.context or intent != authority.intent:
+            raise ActionContractError('paid_execution_binding_mismatch')
+        return self._recheck_execution(conn, context, intent, current_policy_version=current_policy_version, paid=authority)
+
+    def _recheck_execution(self, conn, context, intent, *, current_policy_version, paid=None):
         self._inputs(context, intent)
         with _cursor(conn) as cur:
             row, grant, now = self._locked(cur, intent.grant_id, context.principal_id, context.environment)
-            self._check(row, grant, now, context, intent, current_policy_version)
+            self._check(row, grant, now, context, intent, current_policy_version, paid=paid, conn=conn)
             cur.execute('''SELECT intent_digest FROM guild.mc_action_grant_consumptions
                 WHERE grant_id=%s AND principal_id=%s AND environment=%s AND operation_id=%s''',
                 (grant.grant_id, context.principal_id, context.environment, intent.operation_id))

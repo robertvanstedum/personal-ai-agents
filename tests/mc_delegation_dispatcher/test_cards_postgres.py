@@ -51,6 +51,11 @@ def art(kind, task):
             "bytes": 10, "author": "fakework", "review_status": "unreviewed"}
 
 
+# A second vendor's route for the review step. Real US dollars run on the one paid route only, so this one is notional.
+CROSS_VENDOR = Authority.parse({**TEST_VALUES, "launch_closure": "verified", "routes": {
+    **TEST_VALUES["routes"], "anthropic.api": {**TEST_VALUES["routes"]["anthropic.api"], "unit": "usd_notional"}}})
+
+
 def card(card_id="C-17", *, attempts=2, fix=1, reviewer=None, **over):
     worker = {"actor": "fakework", "route": "fakework", "amount": AMOUNT, "cost_cap_usd": 1}
     doc = {"schema": "minimoi.card.v1", "card_id": card_id, "class": "build", "class_version": 1,
@@ -456,7 +461,7 @@ class Cards(PostgresFixture, unittest.TestCase):
 
     # ── T13 ──
     def test_t13_a_cross_vendor_review_is_proposed_with_one_solo_decision_and_claimed_only_after_its_admission(self):
-        verified = self.make_store(Authority.parse({**TEST_VALUES, "launch_closure": "verified"}))
+        verified = self.make_store(CROSS_VENDOR)
         codex_like = {"actor": "claude-code", "route": "anthropic.api", "amount": 1, "cost_cap_usd": 1}
         admitted = self.admit(card(reviewer=codex_like), store=verified)
         self.assertEqual([(s["step"], s["on_card"]) for s in admitted["steps"]],
@@ -487,7 +492,7 @@ class Cards(PostgresFixture, unittest.TestCase):
                          [str(decisions[0]["event_id"])])
         got, env = self.claim("mac-c", claude, store=verified)
         self.assertEqual((got["step"], got["envelope"]["actor"]), ("review", "claude-code"))
-        self.result(env, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd",
+        self.result(env, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd_notional",
                     store=verified)
         fix = self.item("C-17.fix-1")                       # the fix is a card step again: under the card's grant
         self.assertEqual((fix["state"], str(fix["grant_id"])), ("queued", admitted["grant_id"]))
@@ -536,7 +541,7 @@ class Cards(PostgresFixture, unittest.TestCase):
         card ends once (grant_revoked), the review is ended as revocation ends any item, its late result writes no
         next step, and no routine decision appears. A card whose review is still proposed has that decision
         withdrawn."""
-        verified = self.make_store(Authority.parse({**TEST_VALUES, "launch_closure": "verified"}))
+        verified = self.make_store(CROSS_VENDOR)
         cross = {"actor": "claude-code", "route": "anthropic.api", "amount": 1, "cost_cap_usd": 1}
         claude = CAPS + ["actor:claude-code"]
         admitted = self.admit(card(reviewer=cross), store=verified)
@@ -550,7 +555,7 @@ class Cards(PostgresFixture, unittest.TestCase):
         out = verified.revoke(admitted["grant_id"], by="robert", note="stop the card")
         self.assertEqual((out["items"], out["cards"]), ([renv["request_id"]], ["C-17"]))
         self.assertEqual(self.item("C-17.review")["result_detail"]["code"], "grant_revoked")
-        late = self.result(renv, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd",
+        late = self.result(renv, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd_notional",
                            store=verified)
         self.assertEqual((late["state"], late["code"]), ("refused", "item_ended"))
         self.assertIsNone(self.item("C-17.fix-1"))
@@ -568,7 +573,7 @@ class Cards(PostgresFixture, unittest.TestCase):
         self.assertEqual({d["body"]["class"] for d in self.events("decision.queued")}, {"cross_vendor_admission"})
 
     def test_sf2_a_step_of_a_revoked_card_with_an_effect_open_waits_then_ends_and_writes_nothing_after(self):
-        verified = self.make_store(Authority.parse({**TEST_VALUES, "launch_closure": "verified"}))
+        verified = self.make_store(CROSS_VENDOR)
         self.store = verified                     # the effect helper speaks to self.store
         cross = {"actor": "claude-code", "route": "anthropic.api", "amount": 1, "cost_cap_usd": 1}
         admitted = self.admit(card(reviewer=cross))
@@ -583,7 +588,7 @@ class Cards(PostgresFixture, unittest.TestCase):
         self.assertFalse(verified.renew(renv["request_id"], 1, protocol=2, runner_id="mac-c"))
         refused = verified.effect("mac-c", renv["request_id"], 1, {**e, "key": "e2", "op": "prepare"})
         self.assertEqual((refused["state"], refused["code"]), ("refused", "grant_revoked"))
-        late = self.result(renv, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd")
+        late = self.result(renv, runner="mac-c", artifacts=[art("findings", "r")], route="anthropic.api", unit="usd_notional")
         self.assertEqual((late["state"], late["code"]), ("refused", "grant_revoked"))
         self.assertEqual(verified.effect("mac-c", renv["request_id"], 1, {**e, "op": "finish", "lease": lease,
                                                                          "state": "verified",
@@ -679,7 +684,7 @@ class Cards(PostgresFixture, unittest.TestCase):
         revokes its card, so it is marked ending. Reassigning it is refused (it would clear that mark and hand the work
         out again); it can only be ended. A step of an ended card that reaches a hand-out by any path is refused there.
         An item a revocation is ending, card or not, is never reassigned."""
-        verified = self.make_store(Authority.parse({**TEST_VALUES, "launch_closure": "verified"}))
+        verified = self.make_store(CROSS_VENDOR)
         self.store = verified
         cross = {"actor": "claude-code", "route": "anthropic.api", "amount": 1, "cost_cap_usd": 1}
         claude = CAPS + ["actor:claude-code"]

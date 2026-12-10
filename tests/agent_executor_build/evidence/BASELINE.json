@@ -1,0 +1,54 @@
+{
+  "services/agent_executor_operator/core.py": {
+    "sha256": "ea0a2e1fcd88e61038a69fd30291650510c37ed8c150b79a84b61ed053c10894",
+    "snapshot": "baseline/services__agent_executor_operator__core.py.txt"
+  },
+  "services/agent_executor_operator/store.py": {
+    "sha256": "308aca45e6b0dbf56f7dee6e8025214983d5dcc772bbc8363c0dc8b949bef64c",
+    "snapshot": "baseline/services__agent_executor_operator__store.py.txt"
+  },
+  "services/agent_executor_operator/profile.py": {
+    "sha256": "3cc4c8c921af6f5272db7d69185f4c72884a19f931a67e68ea3c9f795e940eb7",
+    "snapshot": "baseline/services__agent_executor_operator__profile.py.txt"
+  },
+  "services/agent_executor_linux/registry.py": {
+    "sha256": "6252fc88e4d171432cdb0c9424f08b8c49de8886566280539d834d1dd1cb4271",
+    "snapshot": "baseline/services__agent_executor_linux__registry.py.txt"
+  },
+  "services/agent_executor_linux/config.py": {
+    "sha256": "508acb9260a4be8446eaa630a1df800e0ddf6ee984e7a2f6dfac0d92059e07c3",
+    "snapshot": "baseline/services__agent_executor_linux__config.py.txt"
+  },
+  "services/agent_executor_linux/adapter.py": {
+    "sha256": "8a782f9639ceb8d3735f9711440446c656ba6a976be4d29ccfc5616d74e6c7e8",
+    "snapshot": "baseline/services__agent_executor_linux__adapter.py.txt"
+  },
+  "services/agent_executor_runtime/authority.py": {
+    "sha256": "6c75252d1b87a1a85911b13bcbabe641bc1815c1ae1e606469c970fd5187268a",
+    "snapshot": "baseline/services__agent_executor_runtime__authority.py.txt"
+  },
+  "services/agent_executor_runtime/configuration.py": {
+    "sha256": "4fcf40829756086d5209206c47050a22e2690c2faa03072a7e7f532c889ded0e",
+    "snapshot": "baseline/services__agent_executor_runtime__configuration.py.txt"
+  },
+  "services/agent_executor_runtime/factory.py": {
+    "sha256": "ac2fb3253dc2bc6c08bc9e9a78435e5595b8f429ccc361aba8f1273f8ca623b4",
+    "snapshot": "baseline/services__agent_executor_runtime__factory.py.txt"
+  },
+  "services/agent_executor_runtime/closure.py": {
+    "sha256": "9eb0afb2594b3cf2139d5a947eb08c4f32dfb0513fceca977e790204839415fe",
+    "snapshot": "baseline/services__agent_executor_runtime__closure.py.txt"
+  },
+  "core/mc_delegation_runner/container_backend.py": {
+    "sha256": "75f1aff731893a2558a163d091b0546465cac2ef703423a858db9fdf31035bf7",
+    "snapshot": "baseline/core__mc_delegation_runner__container_backend.py.txt"
+  },
+  "core/mc_delegation_runner/runner.py": {
+    "sha256": "724dbe376d5c71b9fb702e3997bbc7656c2ac03f7620a82ae927197f40dd9636",
+    "snapshot": "baseline/core__mc_delegation_runner__runner.py.txt"
+  },
+  "core/mc_delegation_runner/cli.py": {
+    "sha256": "85c8c853f65c5184afb1d6bca67e855750eb40888b0b79ff83dba497dccccfba",
+    "snapshot": "baseline/core__mc_delegation_runner__cli.py.txt"
+  }
+}

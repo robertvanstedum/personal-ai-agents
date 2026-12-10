@@ -29,13 +29,23 @@ from .stores import CLAUDE_CODE, CODEX, GROK, GUILD_PLATFORM
 
 REPORT_NOTE_MAX = 4000                 # existing guild.floor_messages SQL constraint, not the owner's input limit
 
-def report_note(name: str, request_id: str, text: str) -> str:
+def report_link(base: str | None, conversation_id: str, request_id: str) -> str | None:
+    """The owner's page with one report in full (chain break 6, 9 Dec), or None where no base is known."""
+    if not base or not conversation_id or not request_id:
+        return None
+    return f"{base}/api/v1/conversations/{conversation_id}/agent-requests/{request_id}/report"
+
+
+def report_note(name: str, request_id: str, text: str, link: str | None = None) -> str:
     """Bound only the conversation presentation. The original ledger is never cut."""
     header = f"**{name}'s report** (agent-authored; not a verification and not an approval)\n\n"
+    if link:
+        header += f"[Open the whole report]({link})\n\n"
     if len(header) + len(text) <= REPORT_NOTE_MAX:
         return header + text
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    notice = (f"**Excerpt only — full report retained in the request ledger; it is not available in full here.**\n\n"
+    where = "the link above opens it in full" if link else "it is not available in full here"
+    notice = (f"**Excerpt only — full report retained in the request ledger; {where}.**\n\n"
               f"Request: `{request_id}` · Full report: {len(text):,} characters · SHA-256: `{digest}`\n\n---\n\n")
     available = max(0, REPORT_NOTE_MAX - len(header) - len(notice))
     return header + notice + text[:available]
@@ -50,8 +60,10 @@ GROUPS = {"both": ["claude-code", "codex"], "all": ["claude-code", "codex", "gro
           "claude": ["claude-code"]}
 _ASK = re.compile(r"^ASK (claude-code|claude|codex|grok|both|all)(?: \+files(:latest)?)?: ([^\x00-\x1f\x7f]{1,%d})$" % TITLE_ACCEPT_MAX)
 OFF_WORDS = "Asking the agents is not switched on. Nothing was sent."
-BLOCK_CHARS = 8000                     # the whole status block, for one turn
-REPORT_CHARS = 3000                    # one agent report inside it (cut visibly)
+# A report reaches MC whole: the ledger keeps at most 16 KiB of it (ledger.TEXT_MAX), so nothing it holds is cut here.
+# Chain break 6, 9 Dec: a 3,000-character cut hid the reviewer's main warning. The block makes room for one whole report.
+BLOCK_CHARS = 20000                    # the whole status block, for one turn
+REPORT_CHARS = 16 * 1024               # one agent report or question inside it (cut visibly only past the ledger's own limit)
 PROGRESS_CHARS = 300
 OPEN_MAX = 5                           # open requests listed (newest first)
 TOLD_MAX = 600                         # event ids remembered per conversation
@@ -279,6 +291,12 @@ _OWNER_AGENT = r"(?:claude[ -]code|claude|codex|grok|both|all|everyone)"       #
 _OWNER_VERB = r"(?:ask|tell|task|contact|message|ping|notify|send|write\s+to|reach(?:\s+out\s+to)?|get\s+in\s+touch\s+with|pull\s+in|bring\s+in|loop\s+in|get(?=\s+(?:claude\s+code|\S+)\s+to\b))"
 _OWNER_DIRECT = re.compile(r"\b" + _OWNER_VERB + r"\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
 _OWNER_TO = re.compile(r"\b(?:hand|send|pass|forward|give|assign)\b[^.!?;\n]{0,250}?\bto\s+(?P<agent>" + _OWNER_AGENT + r")\b", re.I)
+# Speaking to the agent directly: "Claude Code, please review PR 870" (chain break 53, 9 Dec: refused as unclear). Only at the
+# start of a clause, or after a colon behind a plain "send it / use the ask route" frame, and only before a request verb.
+_OWNER_VOCATIVE = re.compile(r"(?:^|:)\s*(?P<agent>claude[ -]code|claude|codex|grok)\s*,\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?"
+                             r"(?=(?:review|check|look|read|investigate|analy[sz]e|answer|confirm|explain|test|verify|assess|"
+                             r"compare|summari[sz]e|find|fix|build|write|draft|run|take\s+a\s+look|give|tell|say|reply|respond)\b)", re.I)
+_OWNER_VOCATIVE_FRAME = re.compile(r"\s*(?:please\s+)?(?:send|pass|route|put|use|go\s+through|forward)\b[^:]{0,80}:\s*", re.I)
 _OWNER_NEGATIVE = re.compile(r"\b(?:not|never|without|don't|do not|do\s+not)\b", re.I)
 _OWNER_CONDITION = re.compile(r"\b(?:if|when|unless|once|after|before|should|might|maybe|would|could)\b", re.I)
 _OWNER_FILE = re.compile(r"\b(?:files?|attachments?|diffs?|patch(?:es)?|screenshots?|images?|documents?)\b", re.I)
@@ -364,8 +382,21 @@ def owner_ask_proposal(owner_text, proposal, current_doc_ids):
     clauses = list(_owner_clauses(owner_text))
     for clause in clauses:
         matches = sorted([* _OWNER_DIRECT.finditer(clause), * _OWNER_TO.finditer(clause)], key=lambda m: m.start())
+        vocative = _OWNER_VOCATIVE.search(clause)
+        if vocative and not matches:
+            before = clause[:vocative.start() + (1 if vocative[0].startswith(':') else 0)]
+            # Empty, or a plain routing frame with no agent, negation or condition in it; never reported speech.
+            # A group name is never a vocative ("Everyone, please check" may be a greeting); a second agent anywhere in the
+            # clause, or a time in the frame, makes it unclear (review findings).
+            if _OWNER_ANY_AGENT.search(clause[vocative.end():]) or re.search(r"\b(?:all|both)\b", clause[vocative.end():], re.I):
+                pass
+            elif not before.strip() or (_OWNER_VOCATIVE_FRAME.fullmatch(before) and not _OWNER_ANY_AGENT.search(before)
+                                      and not _OWNER_NEGATIVE.search(before) and not _OWNER_CONDITION.search(before)
+                                      and not re.search(r"\b(?:tomorrow|tonight|later|next|today|morning|afternoon|evening|"
+                                                        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|in\s+\d)", before, re.I)):
+                matches = [vocative]
         for match in matches:
-            prefix = clause[:match.start()].strip()
+            prefix = "" if match is vocative else clause[:match.start()].strip()
             who = match['agent'].lower().replace(' ', '-')
             if _OWNER_NEGATIVE.search(prefix) or re.search(r'\bno\b', prefix, re.I):
                 excluded |= set(recipients(who))
@@ -555,6 +586,8 @@ def answered_ask(current_text, earlier, to):
 
 
 class AskService:
+    link_base = None                       # the portal's mount ("/guild-next"), set at attach: reports carry the owner's link
+
     def __init__(self, root: str, *, scrub=lambda t: t):
         self.root, self.scrub = root, scrub
 
@@ -619,10 +652,15 @@ class AskService:
             else:
                 planned.append((who, action, None))
         seen = set()
+        from .agent_availability import refusal as _unavailable
         for who, action, routed_from in planned:
             if who in seen:
                 continue
             seen.add(who)
+            gone = _unavailable(who, self.root, NAMES)          # chain break 16: an agent at its limit is never sent work
+            if gone:
+                made.append({"request_id": None, "to": who, "ok": False, "unavailable": True, "error": gone})
+                continue
             held = held_for_hands(action, who, managed)
             if held:
                 made.append({"request_id": None, "to": who, "ok": False, "held": True, "error": held})
@@ -645,6 +683,17 @@ class AskService:
                 action = action + "\n\n" + evidence_lines(manifest)
             expected = dict(frm="mc", to=who, action=action, conversation_id=conv.get("id"), origin="owner_message_via_mc",
                             **({"attachment": attachment} if attachment is not None else {}))     # #756: the pasted hand-off rides beside the request
+            try:
+                first = (ar.load(self.root, rid) or {}).get("request")
+            except Exception:
+                first = None                                 # unreadable: the write below refuses and reconciles, as before
+            if first is not None and first.get("action") == action:
+                # A retry of this note: the first accepted request is frozen, even if what would be attached has changed since
+                # (a new push, GitHub down), so a retry never reads as "could not confirm" (review of chain fixes, finding 2).
+                made.append({"request_id": first["request_id"], "to": who, "created": False, "listening": self.listening(who), "ok": True,
+                             **({"routed_from": routed_from} if routed_from else {}),
+                             **({"attached": {"name": first["attachment"]["name"], "bytes": first["attachment"]["bytes"]}} if first.get("attachment") else {})})
+                continue
             try:
                 req, created = ar.create_request(self.root, request_id=rid, **{k: v for k, v in expected.items() if k != "action"}, action=action)
                 made.append({"request_id": req["request_id"], "to": who, "created": created, "listening": self.listening(who), "ok": True,
@@ -671,10 +720,15 @@ class AskService:
                 made.append({"request_id": rid, "to": who, "ok": None, "error": "I could not confirm whether it was recorded."})
         return made
 
-    def ask_typed(self, conversation_id: str, to: str, request_id: str, action: str, envelope: dict) -> dict:
+    def ask_typed(self, conversation_id: str, to: str, request_id: str, action: str, envelope: dict, attachment=None) -> dict:
         """One typed request (MC front door spec §4.2, A6). A review is read-only and can run beside other work; anything else
         waits while that builder has one open. The check and the write happen under one lock, so two can't both pass."""
-        expected = dict(frm="mc", to=to, action=action, conversation_id=conversation_id, origin="owner_message_via_mc", envelope=envelope)
+        expected = dict(frm="mc", to=to, action=action, conversation_id=conversation_id, origin="owner_message_via_mc", envelope=envelope,
+                        **({"attachment": attachment} if attachment is not None else {}))
+        from .agent_availability import refusal as _unavailable
+        gone = _unavailable(to, self.root, NAMES)
+        if gone and ar.load(self.root, request_id) is None:          # chain break 16; a retry of an accepted request still answers
+            return {"request_id": None, "to": to, "ok": False, "unavailable": True, "error": gone}
         os.makedirs(self.root, exist_ok=True)
         fd = os.open(os.path.join(self.root, ".pacing.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
@@ -778,7 +832,8 @@ class AskService:
                 out.append((f"reqnu-{r['request_id']}-{e['event_id']}", f"**{name} needs you:** {e['text']}", AUTHORS[to]))
         res = next((e for e in doc["events"] if e["kind"] == "result"), None)
         if res is not None:
-            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"]), AUTHORS[to]))
+            link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
+            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"], link), AUTHORS[to]))
         return out
 
     def sync(self, conv: dict, floor) -> dict:
@@ -858,6 +913,13 @@ class AskService:
         reminder = ((REMINDER + extra_reminder, [REMINDER_ID]) if REMINDER_ID not in told and teach
                     else (extra_reminder, []))     # once per conversation, so chats that began before the new instructions learn ASK
         limits = self._limits_part(told)
+        try:
+            from .agent_availability import status_line
+            avail, avail_id = status_line(self.root, NAMES)
+        except Exception:
+            avail, avail_id = "", ""
+        if avail and avail_id not in told:                  # told once per conversation, and again when the record changes
+            limits = self._join(limits, (avail, [avail_id]))
         if not docs:
             return self._join(reminder, limits)
         code = secrets.token_hex(6)
@@ -888,9 +950,12 @@ class AskService:
                     label = "report" if e["kind"] == "result" else "question for the owner"
                     body = self.scrub(e["text"])
                     cut = len(body) - REPORT_CHARS
-                    body = body[:REPORT_CHARS] + (f"\n[cut: {cut} more characters; the whole text is in the conversation]" if cut > 0 else "")
+                    link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
+                    body = body[:REPORT_CHARS] + (f"\n[cut: {cut} more characters, also not in the conversation note]" if cut > 0 else "")
                     line = (f"- {r['request_id']}: {who} sent a {label} at {e['at']}:\n"
                             f"BEGIN {code}\n{body}\nEND {code}")
+                    if link and label == "report":      # written by the platform, outside the agent's text
+                        line += f"\n  (Platform: the owner's link to this whole report is {link}. Give it with your summary.)"
                 news.append((e["event_id"], line))
         for d in open_docs:
             blocked = self.blocked_words(d["request"]["to"])
@@ -997,9 +1062,11 @@ class TurnState:
     """What the next MC turn carries about this conversation's agent requests: ``text`` is appended after the owner's words (and any files), and
     ``mark()`` is called only when MC's answer to the turn is confirmed (a complete, kept answer), never at dispatch, so a refused, failed, timed-out or cancelled turn consumes nothing."""
 
-    def __init__(self, svc, conversation_id, text, included, finished=()):
+    def __init__(self, svc, conversation_id, text, included, finished=(), work=None, work_snapshot=None):
         self.svc, self.conversation_id, self.text, self.included = svc, conversation_id, text, included
         self.finished = list(finished)          # #585: MC's finished handoffs, across conversations, named in ``text``
+        self.work = work                        # chain break 7: tracked-work signatures named in ``text`` (work_changes)
+        self.work_snapshot = work_snapshot
 
     def mark(self):
         try:
@@ -1013,6 +1080,13 @@ class TurnState:
         except Exception:
             import logging
             logging.getLogger("guild_ui.agent_ask").warning("finished handoffs not marked as told")
+        if self.work:
+            try:
+                from .work_changes import save
+                save(self.svc.root, self.work, self.work_snapshot)
+            except Exception:
+                import logging
+                logging.getLogger("guild_ui.agent_ask").warning("tracked-work changes not marked as told")
 
 
 def turn_state(conv) -> TurnState | None:
@@ -1029,8 +1103,14 @@ def turn_state(conv) -> TurnState | None:
             finished, finished_ids = finished_line(svc.root, conversation_id=conv["id"])
         except Exception:
             finished, finished_ids = "", []          # the turn goes on exactly as before
-        joined = "\n\n".join(x for x in (text, finished) if x)   # after this conversation's status; MC opens its answer with it
-        return TurnState(svc, conv["id"], joined, included, finished_ids) if joined else None
+        try:
+            from . import feature_environ
+            from .work_changes import client_from, line as work_line
+            work, work_sigs, work_now = work_line(svc.root, client_from(feature_environ()))
+        except Exception:
+            work, work_sigs, work_now = "", None, None   # the turn goes on exactly as before
+        joined = "\n\n".join(x for x in (text, finished, work) if x)   # after this conversation's status; MC opens its answer with it
+        return TurnState(svc, conv["id"], joined, included, finished_ids, work_sigs, work_now) if joined else None
     except Exception:
         return None
 
@@ -1049,6 +1129,7 @@ def attach(app, blueprint_name: str, services, environ=None):
         return None
     from .payment_scrub import scrub
     svc = AskService(os.path.join(folder, "agent_requests"), scrub=scrub)
+    svc.link_base = app.extensions[blueprint_name].get("url_prefix") or None
     app.extensions[blueprint_name]["agent_asks"] = svc
     return svc
 
@@ -1099,7 +1180,34 @@ def requests_sync(cid):
     return jsonify(out)
 
 
+def request_report(cid, rid):
+    """One report of this conversation's request, whole, as plain text for the owner (chain break 6, 9 Dec). Read-only. The
+    text is another agent's: served as text/plain, never as a page, so nothing in it can run."""
+    from flask import Response
+    api = _api()
+    svc = service()
+    if svc is None:
+        return json_error("agent_requests_off", OFF_WORDS, 409)
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    doc = ar.load(svc.root, rid) if re.fullmatch(r"r-[0-9a-f]{20,40}", rid or "") else None
+    if doc is None or doc["request"].get("conversation_id") != conv["id"]:
+        return json_error("not_found", "There is no such request in this conversation.", 404)
+    parts = [e for e in doc["events"] if e["kind"] in ("result", "needs_you", "progress")]
+    if not parts:
+        return json_error("no_report", "That request has no report yet.", 404)
+    name = NAMES.get(doc["request"]["to"], doc["request"]["to"])
+    label = {"result": "Report", "needs_you": "Question for the owner", "progress": "Progress"}
+    text = "\n\n".join(f"== {label[e['kind']]} from {name}, {e['at']} ==\n\n{e['text']}" for e in parts)
+    head = (f"{name} on request {rid}: \"{doc['request'].get('action', '')[:200]}\"\n"
+            "Written by the agent: not a verification and not an approval.\n\n")
+    return Response(head + text, mimetype="text/plain", headers={"X-Content-Type-Options": "nosniff",
+                                                                 "Content-Disposition": "inline", "Cache-Control": "no-store"})
+
+
 RULES = [
     ("/conversations/<cid>/agent-requests", "api_agent_requests", requests_list, ["GET"]),
+    ("/conversations/<cid>/agent-requests/<rid>/report", "api_agent_request_report", request_report, ["GET"]),
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),
 ]

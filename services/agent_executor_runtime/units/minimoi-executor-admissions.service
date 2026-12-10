@@ -1,0 +1,16 @@
+# INERT TEMPLATE. Retain reviewed concrete interpreter/source closure before installation.
+[Unit]
+Description=MiniMoi enrolled executor: admits approved cards after the dispatcher cutover
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0027
+WorkingDirectory=/opt/minimoi/executor
+ExecStart=/opt/minimoi/executor/venv/bin/python -m services.agent_executor_runtime admissions
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+[Install]
+WantedBy=multi-user.target

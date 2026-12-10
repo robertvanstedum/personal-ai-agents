@@ -1,0 +1,18 @@
+# INERT TEMPLATE. Retain reviewed concrete interpreter/source closure before installation.
+[Unit]
+Description=MiniMoi enrolled executor controller
+After=minimoi-executor-streams.service minimoi-executor-watchdog.service
+Wants=minimoi-executor-streams.service minimoi-executor-watchdog.service
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/opt/minimoi/executor
+ExecStart=/opt/minimoi/executor/venv/bin/python -m services.agent_executor_runtime controller
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillMode=control-group
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+{
+  "schema": "research-executor/1",
+  "installation": null,
+  "restore_epoch": null,
+  "principal": null,
+  "data_scope": "personal",
+  "host_id": "staging-executor",
+  "operator_id": "staging-executor-operator",
+  "seat": "claude-code",
+  "worker_ref": "claude-code",
+  "worker_identity_ref": null,
+  "repository_id": null,
+  "commit": null,
+  "mirror": null,
+  "journal": null,
+  "docker_api_version": "1.44"
+}

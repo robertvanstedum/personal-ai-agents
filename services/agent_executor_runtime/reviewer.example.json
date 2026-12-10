@@ -1,0 +1,8 @@
+{
+  "schema": "reviewer-seat/1",
+  "host_id": "staging-reviewer",
+  "operator_id": "staging-reviewer-operator",
+  "seat": "claude-reviewer",
+  "worker_ref": "claude-reviewer",
+  "worker_identity_ref": null
+}

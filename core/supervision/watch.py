@@ -28,6 +28,8 @@ REPO = "robertvanstedum/personal-ai-agents"
 RELEASE_WORKFLOWS = ("deploy.yml", "deploy-mc-agent.yml", "deploy-iotconnect.yml")
 STALL_AFTER = timedelta(minutes=20)        # a turn that ended with no stop line, or open work, and nothing since: Robert hears
 REVIEW_WAIT = timedelta(minutes=60)
+RUNNER_SILENT, RUNNER_SILENT_DAY, RUNNER_RETIRED = timedelta(minutes=15), timedelta(hours=24), timedelta(days=7)
+MAC_AWAKE = timedelta(minutes=3)           # the Mac's sync calls every 30 seconds
 GREEN_SETTLE = timedelta(minutes=10)
 # A green PR is "ready for your merge" only when GitHub says it merges cleanly and it has changed lately. One that
 # conflicts with main says it needs a rebase; one untouched this long says to check it still applies.
@@ -213,6 +215,12 @@ def check_in(store, github, *, now=None, since=None, runtime=None, sync_view_bou
         runners = [{"id": r["runner_id"], "state": r["state"],
                     "seen_minutes_ago": int((r["now"] - r["seen_at"]).total_seconds() // 60)}
                    for r in work["runners"]]
+    try:     # with a runtime too: its snapshot watches its own hosts, not the version 1 runner on the Mac
+        if runtime is not None:
+            work = store.delegations() if hasattr(store, "delegations") else {"runners": []}
+        items.extend(_silent_runners(store, work["runners"]))
+    except Exception as exc:
+        errors.append(f"runner contact unreadable ({type(exc).__name__})")
     try:     # an agent asking Robert through the ledger (needs-you) reaches him once, word for word
         for e in (store.recent_exchanges(kinds=["needs_you"], limit=10)
                   if hasattr(store, "recent_exchanges") and not view_stale else []):
@@ -231,6 +239,29 @@ def check_in(store, github, *, now=None, since=None, runtime=None, sync_view_bou
                "pending_decisions": [d["code"] for d in pending], "errors": errors,
                "running": running, "runners": runners}
     return summary, items
+
+
+def _silent_runners(store, runners):
+    """The runner that does Claude Code's and Codex's jobs on the Mac stopped reporting: told once per silence. A Mac that is
+    asleep or offline is no fault, so a short silence counts only while the Mac's own sync still reports; a whole day always
+    counts. One quiet for more than RUNNER_RETIRED is no longer in use."""
+    quiet = [(r, r["now"] - r["seen_at"]) for r in runners if r.get("should_report")]
+    quiet = [(r, age) for r, age in quiet if RUNNER_SILENT <= age < RUNNER_RETIRED]
+    if not quiet:
+        return []
+    sync = (store.contacts() or {}).get("worker")
+    awake = sync is not None and sync["now"] - sync["last_at"] <= MAC_AWAKE
+    out = []
+    for r, age in quiet:
+        if awake or age >= RUNNER_SILENT_DAY:
+            minutes = int(age.total_seconds() // 60)
+            out.append({"key": f"runner-silent:{r['runner_id']}:{r['seen_at'].isoformat()}", "kind": "error",
+                        "text": f"The runner {r['runner_id']} has not reported for "
+                                + (f"{minutes} min" if minutes < 120 else f"{minutes // 60} hours")
+                                + (", though the Mac is on" if awake else "")
+                                + ". Work handed to Claude Code or Codex waits until it runs again "
+                                  "(docs/runbooks/delegation_runner.md)."})
+    return out
 
 
 def _sync_view_stale(store, bound_s):

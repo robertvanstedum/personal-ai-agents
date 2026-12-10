@@ -15,6 +15,7 @@ import os
 from datetime import datetime
 
 from core import owner_waiting as ow
+from core.owner_waiting import agent_work
 from domains.cos.background_copy import BackgroundCopy
 from domains.cos.in_flight import _TZ
 
@@ -70,6 +71,15 @@ def _own_saved():
                                                   + ": say yes there, or tap Approve"))
 
 
+# Said here because the tool's own description names only an id; the server takes all of these (task_tools._status).
+FIND_TASKS = ("To find tracked work Robert means, use cos_tasks with operation status and, as task_id, a few of his own words, the "
+              "proposal's id or the task's id; without task_id it lists the recent work. Never ask him for an id.")
+
+
+def _work(work) -> str:
+    return "\n\n" + agent_work.block(work) + "\n" + FIND_TASKS
+
+
 def block(environ=None, portal: BackgroundCopy | None = None) -> str:
     """CoS's per-turn block: "" when off; never raises, and never asks the portal."""
     environ = os.environ if environ is None else environ
@@ -81,10 +91,13 @@ def block(environ=None, portal: BackgroundCopy | None = None) -> str:
         if held is not None:
             at = datetime.fromtimestamp(held.read_at, _TZ).strftime("%H:%M:%S on %d %B")
             return (ow.block(ow.merge(mine, held.value))
-                    + f"\nThe portal's part of this list was read at {at} (Chicago time); CoS's own saved items, just now.")
+                    + f"\nThe portal's part of this list was read at {at} (Chicago time); CoS's own saved items, just now."
+                    + _work(held.value.get("work")))
         reason = ("not loaded: no read of the portal in the last 5 minutes" if _door(environ) is not None
                   else "the portal is not configured for her here")
-        return ow.block(ow.merge(mine, ow.unreadable_view([s for s in ow.SOURCES if s != "cos_saved"], reason)))
+        return (ow.block(ow.merge(mine, ow.unreadable_view([s for s in ow.SOURCES if s != "cos_saved"], reason)))
+                + _work({"unreadable": reason}))
     except Exception as exc:  # noqa: BLE001 - never fail her turn; never say nothing either
         _log.exception("owner waiting view failed")
-        return ow.block(ow.unreadable_view(list(ow.SOURCES), f"the view failed ({type(exc).__name__})"))
+        reason = f"the view failed ({type(exc).__name__})"
+        return ow.block(ow.unreadable_view(list(ow.SOURCES), reason)) + _work({"unreadable": reason})

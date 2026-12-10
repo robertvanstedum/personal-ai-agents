@@ -233,7 +233,9 @@
           "alsoAllow": [
             "web_search",
             "cos_actions",
-            "cos_tasks"
+            "cos_tasks",
+            "cos_vault",
+            "cos_github_issues"
           ],
           "deny": [
             "gateway",
@@ -254,9 +256,7 @@
             "view_image",
             "cos_board",
             "cos_send_to_mc",
-            "cos_send_telegram",
-            "cos_vault",
-            "cos_github_issues"
+            "cos_send_telegram"
           ],
           "fs": {
             "workspaceOnly": true
@@ -322,6 +322,14 @@
           }
         }
       }
+    }
+  },
+  "session": {
+    "reset": {
+      "mode": "none"
+    },
+    "maintenance": {
+      "pruneAfter": "3650d"
     }
   }
 }

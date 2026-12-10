@@ -59,6 +59,8 @@ CORE_TESTS = (
     "tests/test_guildhall_release_pipeline.py",
     # Fails when a new image enters git, whatever else the release touches.
     "tests/test_photo_inventory.py",
+    # Fails when a task command is new and nobody decided whether a production seat may hold it.
+    "tests/test_minimoi_1_2_prod_bind.py",
 )
 
 # The test harness: every test depends on these, so a change runs everything.

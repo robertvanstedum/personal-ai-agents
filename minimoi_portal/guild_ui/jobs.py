@@ -16,7 +16,8 @@ The contract this module keeps (amendment B1 and B2):
   post two different texts.
 * **Honest ends.** completed (the relay said so; "verified" is claimed only for files the relay checked), failed, stopped
   (confirmed by the relay) versus a stop that was only requested, and unknown (this page lost track). A refusal is a
-  valid completed answer.
+  valid completed answer. A delegated job (Claude Code, Codex) has its own lasting record, so one shown as unknown takes
+  the end that record gets, once, for two days; nothing is run again.
 * **Bounds.** One running job per conversation, two overall, three waiting, a 30 minute deadline, a 64 KB result.
 * **The task is the owner's own words**: the kept note, verbatim (scrubbed like any note sent out). A model's text is only
   ever a *proposal* to run one (``parse_proposal``), decided by the server.
@@ -37,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from . import job_inbox
-from .mc.job_relay import RESULT_MAX_CHARS
+from .mc.job_relay import RESULT_MAX_CHARS, test_counts, test_result_words  # noqa: F401 (test_counts: tests)
 
 log = logging.getLogger("guild_ui.jobs")
 
@@ -51,7 +52,9 @@ TERMINAL = frozenset({"completed", "failed", "stopped", "unknown", "not_started"
 ACTIVE = frozenset({"queued", "dispatching", "running"})
 ALLOWED = {"queued": {"dispatching", "stopped", "not_started"},
            "dispatching": {"queued", "running", "completed", "failed", "stopped", "unknown", "not_started"},
-           "running": {"completed", "failed", "stopped", "unknown"}}
+           "running": {"completed", "failed", "stopped", "unknown"},
+           "unknown": {"completed", "failed", "stopped"}}           # only a delegated job's recorded end (JobManager._settle)
+SETTLE_EVERY_S, SETTLE_FOR_S = 30, 48 * 3600
 AGENT = "mc-agent"
 TITLE_MAX = 80
 RESULT_CUT_NOTE = "\n\n[The result was cut at 64 KB; the rest was not kept.]"
@@ -88,6 +91,8 @@ MESSAGES = {
     "stopped_before_start": "Stopped before it started. Nothing was run.",
     "unknown": ("Outcome unknown: this page lost track of the job. It may still be running, or it may have finished or failed. "
                 "Nothing was cancelled or run again. Check before asking again."),
+    "unknown_settling": ("Outcome unknown for now: contact with the job was lost, so it may still be running or may have ended. "
+                         "This page keeps checking the record and shows the outcome here once there is one. Nothing was run again."),
     "not_started": "Not started: the relay never ran this job, so nothing was changed. You can ask again.",
     "writes_verified": "The relay checked the files it recognised the run writing: they exist, with the sizes and fingerprints shown. A shell command can also change files in ways it cannot see.",
     "writes_unverified": "The relay did not confirm every file it recognised the run writing. Check them before relying on them.",
@@ -99,6 +104,7 @@ MESSAGES = {
     "empty_result": "The job finished but returned no text, so there is no answer to keep.",
 }
 ERROR_WORDS = {"relay_unreachable": "the relay could not be reached", "relay_lost_job": "the relay no longer knows this job",
+               "interrupted": "it was interrupted before it finished",
                "stop_unconfirmed": "a requested stop was never confirmed", "deadline": "the job's time limit was reached",
                "brief_missing": "the approved design kept for this job could not be read back unchanged",
                "refused": "the relay refused to start it", "relay_busy": "the relay stayed busy", "note_missing": "the kept note could not be read",
@@ -183,6 +189,14 @@ def build_footer(text: str):
 AGENT_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
 
 
+def result_words(tests) -> str:
+    """The test line's ending: the totals the relay read from the runner's whole tail (clean_detail's ``result``), or,
+    for a record kept before that, what the kept summary still shows."""
+    if isinstance(tests, dict) and isinstance(tests.get("result"), str):
+        return ". " + tests["result"] if tests["result"] else ""
+    return test_result_words(tests.get("summary") if isinstance(tests, dict) else None)
+
+
 def build_summary(detail) -> str:
     """The lead of a build's result note (#693) from the runner's structured record: what the RUNNER recorded, never the
     agent's own account. "" when the runner supplied nothing usable. A fact that was not recorded is said as missing."""
@@ -197,7 +211,7 @@ def build_summary(detail) -> str:
     if isinstance(tests, dict) and tests.get("command"):
         code = tests.get("exit_code")
         how = "timed out" if tests.get("timed_out") else f"exit code {code}" if code is not None else "no exit code recorded"
-        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + (f". {tests['summary']}" if tests.get("summary") else ""))
+        lines.append(f"- Tests (run by the runner): `{tests['command']}`, {how}" + result_words(tests))
     else:
         why = (tests or {}).get("note") if isinstance(tests, dict) else None
         lines.append("- Tests: not run by the runner" + (f" ({why.replace('_', ' ')})" if why else "") + ".")
@@ -294,13 +308,18 @@ class JobStore:
         finally:
             os.close(dfd)
 
-    def create(self, job: dict) -> tuple[dict, bool]:
+    def create(self, job: dict, *, admit=None, brief=None) -> tuple[dict, bool]:
         """(job, created). A job id that already exists is returned as it is."""
         cid, jid = job["conversation_id"], job["id"]
         with self._lock(cid, jid):
             existing = self._read(cid, jid)
             if existing is not None:
                 return existing, False
+            if admit is not None:
+                admit()  # final authority check after the job lock, immediately before local creation
+            if brief is not None:
+                self.write_brief(cid, jid, brief)
+                admit()  # recheck expiry/Stop after brief fsync and before publishing the job
             self._write(cid, jid, job)
             return job, True
 
@@ -380,13 +399,26 @@ class JobStore:
         return sorted(rows, key=lambda j: (j.get("created_at", 0), j["id"]), reverse=True)
 
     def active(self) -> list:
+        return self.in_states(ACTIVE)
+
+    def in_states(self, states) -> list:
         out = []
         if not self.root or not os.path.isdir(self.root):
             return out
         for cid in sorted(os.listdir(self.root)):
             if CONV_RE.fullmatch(cid):
-                out.extend(j for j in self.list(cid) if j.get("state") in ACTIVE)
+                out.extend(j for j in self.list(cid) if j.get("state") in states)
         return sorted(out, key=lambda j: (j.get("created_at", 0), j["id"]))
+
+
+def _settling(job: dict, now: float) -> bool:
+    """A delegated job whose end this page missed, and whose own record may still say it."""
+    return (job.get("state") == "unknown" and job.get("agent") in AGENT_NAMES
+            and now - (job.get("t_unknown") or 0) < SETTLE_FOR_S)
+
+
+def _closed(job: dict, settle: bool) -> bool:
+    return job["state"] in TERMINAL and not (settle and job["state"] == "unknown")
 
 
 def _set_state(job: dict, new: str, now: float):
@@ -419,10 +451,11 @@ class JobManager:
         self.touch = touch or (lambda conv, principal: None)
         self._tick_lock = threading.Lock()
         self.wake = threading.Event()
+        self._settle_next = 0.0
 
     # ── starting ──
     def start(self, conv: dict, principal: str, note: dict, note_id: str, doc_ids=None, title: str | None = None,
-              agent: str = AGENT, scope: str = "research", brief: str | None = None, design: dict | None = None):
+              agent: str = AGENT, scope: str = "research", brief: str | None = None, design: dict | None = None, start_intent: dict | None = None, start_admit=None, execution_hold: bool = False):
         """(job, refusal). A refusal is (code, plain message) and means nothing was created and nothing was sent.
         ``scope``: research (read-only) by default; build only from Robert's confirmed build proposal. A build's
         ``brief`` is the whole task text (the approved design with his own note, #693) and ``design`` names what it was
@@ -441,9 +474,27 @@ class JobManager:
             return None, ("not_a_conversation", "Open a conversation to run a job; the old Shop floor thread does not run jobs.")
         if not self.relay.connected:
             return None, ("not_connected", "Master Craftsman is not connected, so no job was started.")
-        jid = job_id_for(note_id)
+        if start_intent is not None:
+            from uuid import UUID
+            try:
+                valid = (callable(start_admit) and set(start_intent) == {"operation_id", "identity"}
+                         and str(UUID(start_intent["operation_id"])) == start_intent["operation_id"]
+                         and re.fullmatch(r"[0-9a-f]{64}", start_intent["identity"]))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                valid = False
+            if not valid:
+                return None, ("start_intent_invalid", "The job approval identity is invalid.")
+            from core.mc_tools.job_starts import job_id
+            jid = job_id(start_intent)
+        else:
+            jid = job_id_for(note_id)
+        def matches(job):
+            return (job.get("start_intent") == start_intent and job.get("principal") == principal
+                    and job.get("note_id") == note_id and job.get("scope") == scope and job.get("agent") == agent)
         existing = self.store.get(cid, jid)
         if existing is not None:
+            if start_intent is not None and not matches(existing):
+                return None, ("start_intent_conflict", "That job belongs to a different approval.")
             return existing, None
         if sum(1 for j in self.store.active() if j["state"] == "queued") >= self.limits.queue:
             return None, ("queue_full", "Three jobs are already waiting. Wait for one to finish, then ask again. Nothing was started.")
@@ -464,11 +515,18 @@ class JobManager:
                "created_at": now, "t_queued": now, "updated_at": now, "files": files, "inbox": bool(files), "attempts": 0,
                "deadline_s": BUILD_DEADLINE_S if scope == "build" else self.limits.deadline_s, "stop_requested_at": None, "stop_outcome": None, "tools": [], "tools_truncated": False,
                "writes": [], "error_class": None, "result_note_id": None, "result_truncated": False, "result_chars": 0}
+        if execution_hold:
+            job["execution_hold"] = True
+        if start_intent is not None:
+            job["start_intent"] = dict(start_intent)
         if brief is not None:
             job.update(design_artifact_id=design["artifact_id"], design_revision=design["revision"],
                        design_sha256=design["sha256"], design_title=design["title"][:160], brief_kept=True)
-            self.store.write_brief(cid, jid, brief)          # on disk before the job exists, so a job never lacks it
-        job, created = self.store.create(job)
+            if start_intent is None:
+                self.store.write_brief(cid, jid, brief)          # legacy admission
+        job, created = self.store.create(job, admit=start_admit, brief=brief) if start_intent is not None else self.store.create(job)
+        if start_intent is not None and not matches(job):
+            return None, ("start_intent_conflict", "That job belongs to a different approval.")
         if not created and files:
             job_inbox.remove_inbox(self.folder, jid)       # a racing duplicate staged nothing of its own
         self.wake.set()
@@ -483,9 +541,14 @@ class JobManager:
             for j in jobs:
                 if j["state"] in ("dispatching", "running"):
                     self._guard(self._poll, j)
+            if self.clock() >= self._settle_next:
+                self._settle_next = self.clock() + SETTLE_EVERY_S
+                for j in self.store.in_states(("unknown",)):
+                    if _settling(j, self.clock()):
+                        self._guard(self._settle, j)
             jobs = self.store.active()
             running = [j for j in jobs if j["state"] in ("dispatching", "running")]
-            for j in [j for j in jobs if j["state"] == "queued"]:           # oldest first (active() is sorted)
+            for j in [j for j in jobs if j["state"] == "queued" and not j.get("execution_hold")]:           # oldest first (active() is sorted)
                 per_conv = sum(1 for r in running if r["conversation_id"] == j["conversation_id"])
                 if len(running) >= self.limits.overall or per_conv >= self.limits.per_conversation:
                     continue
@@ -614,6 +677,12 @@ class JobManager:
         self.store.mutate(cid, jid, lost)
         self._enforce_time(self.store.get(cid, jid), now)
 
+    def _settle(self, job):
+        """Read the record of a job shown as unknown. Only a recorded end changes it; it is never started or stopped."""
+        kind, st = self.relay.status(job["id"])
+        if kind == "ok" and st["state"] in ("completed", "failed", "stopped"):
+            self._apply(job, st, self.clock(), settle=True)
+
     def _enforce_time(self, job, now):
         if not job or job["state"] != "running":
             return
@@ -622,8 +691,13 @@ class JobManager:
         elif not job.get("stop_requested_at") and now - (job.get("t_running") or now) > job["deadline_s"]:
             self._request_stop(job, reason="deadline")
 
-    def _apply(self, job, st, now):
+    def _apply(self, job, st, now, settle=False):
         cid, jid = job["conversation_id"], job["id"]
+
+        def ended(j):                       # a late end: the time it took is the record's, not the time until we heard
+            began = j.get("t_running") or j.get("t_dispatching")
+            if settle and began and st["elapsed_s"] is not None:
+                j["finished_at"] = min(now, began + st["elapsed_s"])
 
         def snapshot(j):
             j["tools"], j["tools_truncated"], j["writes"] = st["tools"], st["tools_truncated"], st["writes"]
@@ -644,32 +718,37 @@ class JobManager:
             self._enforce_time(job, now)
             return job
         if state == "completed":
-            return self._finalize_completed(job, st, now, snapshot)
+            return self._finalize_completed(job, st, now, snapshot, settle, ended)
         if state in ("failed", "stopped", "unknown"):
             def end(j):
-                if j["state"] in TERMINAL:
+                if _closed(j, settle):
                     raise _Skip
                 snapshot(j)
                 if state == "stopped":
                     j["stop_outcome"] = "confirmed"
-                self._end(j, state, st["error_class"] if state != "stopped" else None)
+                _set_state(j, state, now)
+                ended(j)
+                if settle or st["error_class"]:
+                    j["error_class"] = st["error_class"] if state != "stopped" else None
             return self.store.mutate(cid, jid, end)
 
-    def _finalize_completed(self, job, st, now, snapshot):
+    def _finalize_completed(self, job, st, now, snapshot, settle=False, ended=lambda j: None):
         cid, jid = job["conversation_id"], job["id"]
         text = st["result_text"] if isinstance(st["result_text"], str) else ""
         if not text.strip():
             def empty(j):
-                if j["state"] in TERMINAL:
+                if _closed(j, settle):
                     raise _Skip
                 snapshot(j)
-                self._end(j, "failed", "empty_result")
+                _set_state(j, "failed", now)
+                ended(j)
+                j["error_class"] = "empty_result"
             return self.store.mutate(cid, jid, empty)
         truncated = len(text) > RESULT_MAX_CHARS
         frozen = (text[:RESULT_MAX_CHARS] + RESULT_CUT_NOTE) if truncated else text
 
         def freeze(j):                                              # 1: the text is decided and saved first
-            if j["state"] in TERMINAL:
+            if _closed(j, settle):
                 raise _Skip
             snapshot(j)
             if "result_pending" not in j:
@@ -691,7 +770,7 @@ class JobManager:
                 j["result_pending"] = (lead + "\n\n" + shown_in_note(body, NOTE_SHOWN_MAX - len(lead) - 2)) if lead else shown_in_note(frozen)
                 j["result_truncated"], j["result_chars"], j["result_in_note_cut"] = truncated, len(frozen), not j["result_pending"].endswith(body)
         job = self.store.mutate(cid, jid, freeze)
-        if job["state"] in TERMINAL:
+        if _closed(job, settle):
             return job
         from .stores import MASTER_CRAFTSMAN
         note = self._note(job)
@@ -712,11 +791,12 @@ class JobManager:
         note_id = kept.value.get("request_id") or kept.value.get("id")
 
         def done(j):                                                # 3: only now is it completed
-            if j["state"] in TERMINAL:
+            if _closed(j, settle):
                 raise _Skip
-            j["result_note_id"] = note_id
-            j.pop("result_pending", None)
             _set_state(j, "completed", now)
+            ended(j)
+            j["result_note_id"], j["error_class"] = note_id, None
+            j.pop("result_pending", None)
         job = self.store.mutate(cid, jid, done)
         try:
             self.touch(self.conversations.get(cid, job["principal"]), job["principal"])
@@ -816,6 +896,8 @@ class JobManager:
             message = MESSAGES["stopped_before_start"]
         elif state in ("running", "dispatching") and stop_req:
             message = MESSAGES["stop_requested"]
+        elif _settling(job, now):
+            message = MESSAGES["unknown_settling"]
         else:
             message = MESSAGES.get(state, "")
         if state in ("failed", "unknown", "not_started") and job.get("error_class"):
@@ -835,6 +917,7 @@ class JobManager:
             message += " " + MESSAGES["audit_unavailable"]
         return {"id": job["id"], "conversation_id": job["conversation_id"], "title": job.get("title") or "Job", "state": state,
                 "message": message, "created_at": job.get("created_at"), "elapsed_s": max(0, elapsed), "active": state in ACTIVE,
+                "settling": _settling(job, now),
                 "can_stop": state in ACTIVE, "stop_requested": stop_req, "stop_outcome": job.get("stop_outcome"),
                 "files": [{"name": f["name"], "bytes": f["bytes"]} for f in job.get("files") or []],
                 "tools": job.get("tools") or [], "tools_truncated": bool(job.get("tools_truncated")), "flagged": flagged,

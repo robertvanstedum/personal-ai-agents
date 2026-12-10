@@ -11,6 +11,7 @@ import { el, announce, toast } from './dom.js';
 import { apiGet, apiStop } from './api.js';
 
 const POLL_MS = 3000;
+const SETTLE_POLL_MS = 30000;         // a job whose outcome is unknown for now: the server keeps checking its record
 const LABELS = { queued: 'Job waiting', dispatching: 'Job starting', running: 'Job running', completed: 'Job done', failed: 'Job failed',
   stopped: 'Job stopped', unknown: 'Job outcome unknown', not_started: 'Job not started' };
 
@@ -137,6 +138,7 @@ export function initJobs({ page, thread, noteLine, follow }) {
     if (before && before !== v.state) {
       announce(`${LABELS[v.state] || 'Job'}: ${v.title}`);
       if (v.state === 'completed') addResultNote(v);
+      if (!v.active) document.dispatchEvent(new CustomEvent('guild:work-ended', { detail: { job: v.id } }));   // MC may speak up (break 51)
     } else if (!before && v.state === 'completed' && !fresh) {
       // a job that finished while this page was closed: its result note is already in the server-rendered thread
     }
@@ -156,7 +158,8 @@ export function initJobs({ page, thread, noteLine, follow }) {
     window.clearTimeout(timer);
     timer = null;
     const active = Array.from(cards.values()).some((c) => c.view.active);
-    if (active) timer = window.setTimeout(refresh, POLL_MS);
+    const settling = Array.from(cards.values()).some((c) => c.view.settling);
+    if (active || settling) timer = window.setTimeout(refresh, active ? POLL_MS : SETTLE_POLL_MS);
     if (active && !ticker) ticker = window.setInterval(tick, 1000);
     if (!active && ticker) { window.clearInterval(ticker); ticker = null; }
   }

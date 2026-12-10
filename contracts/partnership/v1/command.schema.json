@@ -28,7 +28,14 @@
         "task.record_review",
         "task.delegate",
         "task.lead_unavailable",
-        "task.commit_helper_return"
+        "task.commit_helper_return",
+        "task.record_publication_candidate",
+        "task.question_open",
+        "task.question_answer",
+        "task.question_select",
+        "task.question_resume",
+        "task.question_ack",
+        "task.question_consume"
       ]
     },
     "command": {
@@ -685,6 +692,139 @@
             "properties": {
               "payload": {
                 "$ref": "#/$defs/payload.task.commit_helper_return"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.record_publication_candidate"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.record_publication_candidate"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_open"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_open"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_answer"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_answer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_select"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_select"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_resume"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_resume"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_ack"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_ack"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.question_consume"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/payload.task.question_consume"
               }
             }
           }
@@ -1527,7 +1667,11 @@
         "answer"
       ],
       "properties": {
-        "existing_review_id": {"type": "string", "minLength": 1, "maxLength": 100},
+        "existing_review_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
         "wake_operation_id": {
           "type": "string",
           "pattern": "^OB-wake-[0-9a-f]{40}$"
@@ -1550,6 +1694,906 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 7000
+        }
+      }
+    },
+    "payload.task.record_publication_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publication",
+        "author_id",
+        "test_id",
+        "original_author_id",
+        "reviewer_ids"
+      ],
+      "properties": {
+        "publication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "principal_id",
+            "installation_id",
+            "restore_epoch",
+            "task_id",
+            "control_version",
+            "base_revision",
+            "result_revision",
+            "target",
+            "target_version",
+            "operation_id",
+            "quality_ref",
+            "environment",
+            "artifact_sha256",
+            "draft",
+            "required_checks"
+          ],
+          "properties": {
+            "principal_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "installation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "restore_epoch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "control_version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "base_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "result_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "target_version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "quality_ref": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "environment": {
+              "enum": [
+                "dev",
+                "prod"
+              ]
+            },
+            "artifact_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "required_checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+              },
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true
+            }
+          }
+        },
+        "author_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "test_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "original_author_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "reviewer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "publication_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "publication",
+        "author_id",
+        "test_id",
+        "original_author_id",
+        "reviewer_ids",
+        "request_sha256",
+        "policy_version",
+        "assignments",
+        "broker_credential_id",
+        "command_sha256"
+      ],
+      "properties": {
+        "schema": {
+          "const": "minimoi.publication_candidate/1"
+        },
+        "publication": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "principal_id",
+            "installation_id",
+            "restore_epoch",
+            "task_id",
+            "control_version",
+            "base_revision",
+            "result_revision",
+            "target",
+            "target_version",
+            "operation_id",
+            "quality_ref",
+            "environment",
+            "artifact_sha256",
+            "draft",
+            "required_checks"
+          ],
+          "properties": {
+            "principal_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "installation_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "restore_epoch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "task_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "control_version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "base_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "result_revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "target_version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+            },
+            "operation_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "quality_ref": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "environment": {
+              "enum": [
+                "dev",
+                "prod"
+              ]
+            },
+            "artifact_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "required_checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+              },
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true
+            }
+          }
+        },
+        "author_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "test_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "original_author_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "reviewer_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "policy_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,255}$"
+        },
+        "assignments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "publisher",
+            "author",
+            "test",
+            "review"
+          ],
+          "properties": {
+            "publisher": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "author": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "test": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "review": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "broker_credential_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "command_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "owner_question.open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "text",
+        "choices"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        }
+      }
+    },
+    "payload.task.question_open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "text",
+        "choices",
+        "request_sha256"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "owner_question.answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "text",
+        "choice"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choice": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "payload.task.question_answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "text",
+        "choice",
+        "request_sha256"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "choice": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "owner_question.select": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "answer_id"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "answer_id": {
+          "type": "string",
+          "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "payload.task.question_select": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "answer_id",
+        "request_sha256"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "answer_id": {
+          "type": "string",
+          "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "owner_question.resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "answer_id"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "answer_id": {
+          "type": "string",
+          "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "payload.task.question_resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "question_id",
+        "task_id",
+        "data_scope",
+        "task_revision",
+        "task_fence",
+        "question_revision",
+        "intent_anchor",
+        "prompt_digest",
+        "answer_id",
+        "request_sha256"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "question_id": {
+          "type": "string",
+          "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "task_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/task_id"
+        },
+        "data_scope": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/data_scope"
+        },
+        "task_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "task_fence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "question_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "intent_anchor": {
+          "$ref": "urn:minimoi:contract:partnership:records#/$defs/question_intent_anchor"
+        },
+        "prompt_digest": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/digest"
+        },
+        "answer_id": {
+          "type": "string",
+          "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "payload.task.question_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question_id",
+        "operation_id"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/question_id"
+        },
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
+        }
+      }
+    },
+    "payload.task.question_consume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question_id",
+        "operation_id"
+      ],
+      "properties": {
+        "question_id": {
+          "$ref": "urn:minimoi:contract:partnership:common#/$defs/question_id"
+        },
+        "operation_id": {
+          "type": "string",
+          "pattern": "^OB-qresume-[0-9a-f]{40}$"
         }
       }
     }

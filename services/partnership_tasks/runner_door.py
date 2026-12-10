@@ -90,9 +90,13 @@ class RunnerDoor:
             return [dict(r) for r in cur.fetchall()]
 
     def admitted(self):
-        return self._rows("""SELECT operation_id, task_id, card_id, digest, fence FROM guild.mc_task_operations
-            WHERE principal=%s AND environment=%s AND kind='admit_bundle' AND applied AND card_id IS NOT NULL
-            ORDER BY recorded_at""", (self.principal, self.environment))
+        # ``fence`` is the card's effective fence: its admission fence, raised by each owner-question round consumed
+        # on that card (the round's own fence rises are not a correction). Any other fence rise still stales it.
+        from core.mc_delegation_dispatcher.question_parking import EFFECTIVE_FENCE_SQL
+        return self._rows("""SELECT o.operation_id, o.task_id, o.card_id, o.digest, """ + EFFECTIVE_FENCE_SQL.format(o="o")
+            + """ AS fence FROM guild.mc_task_operations o
+            WHERE o.principal=%s AND o.environment=%s AND o.kind='admit_bundle' AND o.applied AND o.card_id IS NOT NULL
+            ORDER BY o.recorded_at""", (self.principal, self.environment))
 
     def items(self, card_id):
         return self._rows("""SELECT request_id, job_id, step, actor, state, generation, result_event_id, artifacts,

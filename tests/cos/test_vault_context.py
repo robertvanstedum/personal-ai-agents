@@ -57,7 +57,10 @@ class Rig:
         self.evidence = V.TurnEvidence()
         self.vault = vault or Vault()
         tool = V.CosVault(evidence=self.evidence, history=self.history, retrieve=self.vault, wait_s=wait_s)
+        self.meeting_open, self.checked = True, []
         self.client = create_app(bindings=self.bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, vault=tool,
+                                 meeting_open=lambda b: self.checked.append((b.turn_id, b.claim_id, b.room_generation))
+                                 or self.meeting_open,
                                  token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
         self.client.post("/internal/cos/v1/instance", json={"instance": INST}, headers={"Authorization": "Bearer " + TOKEN})
         self.binder, self.n = TurnBinder(self.bindings), 0
@@ -167,13 +170,38 @@ def test_a_typed_turn_and_a_spoken_lookup_may_search(rig):
     ({"origin": "service:telegram"}, "vault_not_here"), ({"origin": "service:mc"}, "vault_not_here"),
     ({"origin": "owner"}, "vault_not_here"),                                              # no source_ref
     ({"origin": None}, "run_unattached"),
-    ({"origin": "meeting", "scope": "owner_private", **{k: MEETING[k] for k in ("audience", "claim_id", "room_generation")}},
-     "vault_not_here"),
+    ({**MEETING, "scope": "closed"}, "run_unattached"),                                   # someone else is in the room
 ])
 def test_other_turns_are_refused(rig, turn, code):
     out = []
     rig.turn(ask(out), **turn)
     assert (out[0]["status"], out[0]["code"]) == ("refused", code) and rig.vault.asked == []
+
+
+def test_a_meeting_of_the_owner_and_both_partners_may_search_and_its_reply_is_checked(rig):
+    """8 and 9 December: in a meeting, Chief of Staff retold a search from memory and could not look anything up."""
+    out = []
+
+    def agent(call):
+        out.extend(call(call_id=c) for c in ("c1", "c2", "c3"))
+        return "[VAULT_SYNTHESIS]This claim has no source.[/VAULT_SYNTHESIS]"
+    reply = rig.turn(agent, scope="owner_private", **MEETING)
+    assert [o["code"] for o in out] == ["ok", "ok", "quota_exceeded"] and "Earlier decision" in out[0]["message"]
+    assert rig.vault.asked == [("voice in October 2026", False)] * 2
+    assert "VAULT_SYNTHESIS" not in reply and "[unsupported" in reply
+
+
+def test_passages_stay_out_of_a_meeting_that_changed_during_the_search(rig):
+    """An invitation is seen when the search returns, not a second later (Grok's review)."""
+    out = []
+
+    def joined():
+        rig.meeting_open = False
+        return found([hit()])
+    rig.vault.answers = [joined]
+    rig.turn(ask(out), scope="owner_private", **MEETING)
+    assert (out[0]["status"], out[0]["code"], out[0]["data"]) == ("refused", "meeting_changed", {})
+    assert "Earlier decision" not in str(out[0]) and len(rig.vault.asked) == 1 and rig.checked == [("turn-1", "c", "g")]
 
 
 def test_telegram_is_refused_even_if_it_named_a_chat(rig):
@@ -277,12 +305,31 @@ def test_an_agent_failure_is_passed_on_and_drops_the_evidence(rig):
 # ── failure and time ──
 
 def test_an_unreadable_vault_is_never_an_empty_one(tmp_path):
-    rig, out = Rig(tmp_path, Vault(Retrieved("unavailable", "bad_config"), Retrieved("unavailable", "rate_limited"))), []
+    kinds = {"bad_config": "vault_unavailable", "rate_limited": "vault_rate_limited", "timeout": "vault_timeout",
+             "connection_failed": "vault_connection_failed", "unauthorized": "vault_unauthorized",
+             "index_missing": "vault_index_unavailable", "unavailable": "vault_unavailable"}
+    rig, out = Rig(tmp_path, Vault(*(Retrieved("unavailable", code) for code in kinds))), []
     chat = rig.history.create("Plans")["conversation_id"]
-    rig.turn(ask(out), chat=chat)
-    rig.turn(ask(out), chat=chat)
-    assert [(o["status"], o["code"]) for o in out] == [("refused", "vault_unavailable"), ("refused", "vault_rate_limited")]
-    assert all(o["message"] == V.UNAVAILABLE for o in out)
+    for _ in kinds:
+        rig.turn(ask(out), chat=chat)
+    assert [(o["status"], o["code"]) for o in out] == [("refused", code) for code in kinds.values()]
+    assert all(o["message"].endswith(V.UNAVAILABLE) for o in out)
+
+
+def test_a_slow_vault_is_called_slow_and_never_refused():
+    """8 Dec 2026 (#863): two searches ran and were answered too late; one code for everything let them be reported as refused."""
+    code, why = V.KINDS["timeout"]
+    assert code == "vault_timeout" and "did not answer within 15 seconds" in why and "not a refusal" in why
+
+
+def test_the_time_limits_agree():
+    from pathlib import Path
+
+    from core.mc_tools import vault_search
+    from core.memory_ask import consumer
+    plugin = (Path(__file__).parents[2] / "docker/cos-agent-a/plugins/cos-bound/index.mjs").read_text()
+    assert V.WAIT_S == consumer.TIMEOUT_S == vault_search.TIMEOUT_S == 15             # both partners wait as long
+    assert "AbortSignal.timeout(30000)" in plugin                                     # and the agent waits longer than the tool
 
 
 def test_a_blocked_search_is_given_up_and_its_late_result_dropped(tmp_path):
@@ -300,8 +347,7 @@ def test_a_blocked_search_is_given_up_and_its_late_result_dropped(tmp_path):
         assert finished.wait(5)
         return "[VAULT_SYNTHESIS]The first choice was made early (a/one.md:2).[/VAULT_SYNTHESIS]"
     reply = rig.turn(agent, chat=rig.history.create("Plans")["conversation_id"])
-    assert out[0]["code"] == "vault_unavailable" and "VAULT_SYNTHESIS" not in reply
-    assert V.WAIT_S == 8.0
+    assert out[0]["code"] == "vault_timeout" and "VAULT_SYNTHESIS" not in reply
 
 
 def test_a_search_that_outlives_its_turn_is_dropped():

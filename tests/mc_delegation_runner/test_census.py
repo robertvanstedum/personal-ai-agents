@@ -311,6 +311,53 @@ def test_cen3_a_wake_freezes_root_and_subagent_then_reconcile_thaws_and_the_next
     t.join(60)
 
 
+def test_cen3_a_checkpoint_answered_after_the_freeze_leaves_the_agent_frozen(tmp_path, mirror, monkeypatch):
+    """The wake lands while the runtime collects a checkpoint the child asked for before it was stopped."""
+    fake = H.FakeAuthority(mirror[1])
+    rt = H.make_rt(tmp_path, mirror[0], fake)
+    rid = fake.add(H.program("checkpoint s1", "result ok"))
+    root, seen = runner.census_agent_id(f"{rid}-g1"), []
+    collect, owner_write = runner.workspace.collect_diff, rt._owner_write
+
+    def wake_while_collecting(*a, **k):
+        out = collect(*a, **k)
+        if not seen:
+            rt.on_wake({"gap_s": 120.0, "wall_minus_mono_s": 0.0, "hint": None})
+            seen.append((rt.child.frozen, rows_of(rt.census.root)[root]))
+        return out
+
+    def after_the_activity(task, kind, *a, **k):
+        if kind == "progress" and len(seen) == 1:
+            seen.append((rt.child.frozen, rows_of(rt.census.root)[root]))
+        return owner_write(task, kind, *a, **k)
+
+    monkeypatch.setattr(runner.workspace, "collect_diff", wake_while_collecting)
+    monkeypatch.setattr(rt, "_owner_write", after_the_activity)
+    assert H.run_pass(rt)["state"] == "completed"
+    assert [(frozen, row["state"], row["reason"]) for frozen, row in seen] == [(True, "idle", "frozen")] * 2
+    assert seen[1][1]["last_activity_at"] > seen[0][1]["last_activity_at"]      # the activity itself is kept
+    assert rows_of(rt.census.root)[root]["state"] == "done"
+
+
+def test_cen3_activity_waits_for_a_freeze_under_way(tmp_path, mirror):
+    """Between the stop signal and the frozen event, no activity may be written as running."""
+    rt = H.make_rt(tmp_path, mirror[0], H.FakeAuthority(mirror[1]))
+    child = type("Child", (), {"lock": threading.RLock(), "frozen": False, "agent_id": "r1", "census_started": True,
+                               "census_ended": False})()
+    rt.census.append("census.start", root_start("r1"))
+    with child.lock:
+        t = threading.Thread(target=rt.census_child, args=(child, "activity"), daemon=True)
+        t.start()
+        t.join(0.5)
+        assert t.is_alive()
+        child.frozen = True
+        rt.census_child(child, "frozen")
+    t.join(10)
+    assert not t.is_alive()
+    row = rows_of(rt.census.root)["r1"]
+    assert (row["state"], row["reason"]) == ("idle", "frozen")
+
+
 # ── CEN-6 at the host: seeing grants nothing ───────────────────────────────────────────────────────────────────────
 def test_cen6_census_events_change_no_item_and_never_cost_the_contact(tmp_path, mirror):
     fake = H.FakeAuthority(mirror[1])

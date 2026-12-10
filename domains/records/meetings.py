@@ -304,6 +304,41 @@ PLANNING_TOPICS = re.compile(r"\b(?:plan|plans|planning|priorit\w*|schedule\w*|r
 EVERYONE_SPOKEN = re.compile(r"(?<!\w)@?(?:everyone|everybody)\b|(?<!\w)@all\b|\b(?:all|both) of you\b|\byou (?:both|two|all)\b", re.I)
 
 
+# "MC, thanks. Which tool would you bring?" (staging, 8 December): CoS answered, because the thanks hid the question after it.
+_POLITE = r"(?:(?:please|just|now|then|and|also|but|(?:can|could|would|will)[ \t]+you)[ \t]+)*"
+# Asking someone to wait is no request for an answer, however it is put. "Stop the deploy" is one.
+WAIT_CLAUSE = re.compile(r"(?:^|(?<=[.!?;:,\n]))[ \t]*" + _POLITE + r"(?:(?:wait|stay|hold)\b[^.!?;,\n]*(?:,[ \t]*please[ \t]*(?=[.!?;\n]|$))?|(?:pause|stop)(?:[ \t,]+(?:now|please|here))*[ \t]*(?=[.!?;\n]|$))[?]?", re.I)
+ASKS = re.compile(r"(?:^|[.!?;:\n])[ \t]*" + _POLITE + r"(?:" + IMPERATIVE.pattern[1:] + r"|" + QUESTION.pattern.replace("^", "") + r")"
+                  r"|,[ \t]*(?:and[ \t]+|but[ \t]+)?(?:please|(?:can|could|would|will)[ \t]+you)[ \t]+\w|\w[^.!?\n]*\?", re.I)
+
+
+def asks(text):
+    """Does something follow the courtesy that wants an answer or an action?"""
+    rest = COURTESY.sub("", text.strip(" \t\n,;:—–-"), count=1).lstrip(" \t,;:—–-")
+    return bool(ASKS.search(WAIT_CLAUSE.sub("", rest)))
+
+
+def thanked(db, room, prose):
+    """(teammate, what follows the name) when he thanks or greets exactly one teammate by name and names nobody else, or None."""
+    if EVERYONE_SPOKEN.search(prose):
+        return None
+    found = []
+    for row in db.execute("SELECT p.id,p.label FROM principals p JOIN members m ON m.actor=p.id WHERE m.room=? AND p.id<>'robert'", (room,)):
+        name = r"(?<!\w)(?P<name>@?(?:" + "|".join(re.escape(a) for a in sorted(aliases(row), key=len, reverse=True)) + r"))(?!\w)"
+        hits = [h for h in re.finditer(name, prose, re.I) if h.group("name") != "cos" or h.start() == 0
+                or re.match(r"[ \t]*(?:[.!?,;:\n]|$)", prose[h.end():])]                # conversational "cos it's late"
+        if not hits:
+            continue
+        first = hits[0]
+        before, after = prose[:first.start()], prose[first.end():]
+        courtesy = COURTESY.pattern[1:]
+        named_first = re.fullmatch(LEAD, before, re.I) and re.match(r"[ \t,;:—–-]*" + courtesy, after, re.I)
+        named_last = (re.fullmatch(LEAD + courtesy + r"(?:[ \t]*,?[ \t]*|[^.!?;\n]*,[ \t]*)", before, re.I)
+                      and (re.match(r"[ \t]*(?:[.!?,;:—–\n-]|$)", after) or QUESTION.match(after.lstrip()) or re.match(r"[ \t]+(?:please|for)\b", after, re.I)))
+        found.append((row["id"], after.lstrip(" \t,;:—–-") if named_first else after) if named_first or named_last else None)
+    return found[0] if len(found) == 1 else None
+
+
 def auto_responder(text, available):
     """The one teammate who answers an unaddressed message: CoS unless the message is plainly build or technical."""
     prose = owner_prose(text)
@@ -382,6 +417,10 @@ def addressed_names(db, room, text):
                         + re.escape(alias) + r"(?!\w)[ \t]*[,;:—–-]", text, re.I):
                     names.append(row["id"])
                     break
+    if not names:
+        one = thanked(db, room, text)
+        if one and asks(one[1]):
+            names.append(one[0])
     return names
 
 
@@ -428,7 +467,8 @@ def routing_names(db, room, body, target, meeting):
         for row in db.execute("SELECT p.id,p.label FROM principals p JOIN members m ON m.actor=p.id WHERE m.room=?", (room,)):
             for alias in sorted(aliases(row), key=len, reverse=True):
                 courtesy_body = re.sub(r"(?<!\w)@?" + re.escape(alias) + r"(?!\w)", "", courtesy_body, flags=re.I)
-        courtesy = COURTESY.match(courtesy_body.lstrip(" ,;:—–"))
+        courtesy_body = courtesy_body.lstrip(" ,;:—–")
+        courtesy = COURTESY.match(courtesy_body) and not asks(courtesy_body)
         return spoken or selected, set(spoken or ([] if courtesy else selected))
     if not spoken:
         # A message that names only waiting teammates ("Thanks, CoS." while CoS waits) is addressed to them,
@@ -462,7 +502,8 @@ def routing_names(db, room, body, target, meeting):
             # FF-09: Automatic picks one responder (see auto_responder). It stays discussion, like the open question it
             # replaces: a keyword pick is not someone being named, so it gets no action turn. Waiting teammates stay in
             # the audience only so their waiting note still shows; the others step back unless named or Everyone is chosen.
-            chosen = auto_responder(body, available)
+            one = thanked(db, room, prose)                   # plain thanks: if anyone answers, the one he thanked
+            chosen = one[0] if one and one[0] in available else auto_responder(body, available)
             waiting = [row["actor"] for row in db.execute("SELECT actor FROM meeting_waits WHERE room=?", (room,))]
             return [chosen, *waiting], set()
     # Naming someone, typed or spoken, makes them the audience: the others step back rather than discuss

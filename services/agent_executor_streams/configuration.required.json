@@ -1,0 +1,8 @@
+{
+  "ownership_directory": null,
+  "registry_directory": null,
+  "evidence_directory": null,
+  "state_directory": null,
+  "docker_socket": null,
+  "docker_api_version": null
+}

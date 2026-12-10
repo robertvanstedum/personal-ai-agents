@@ -1,6 +1,11 @@
 """Real scoped task records, reload/recovery, and the portal's owner guard."""
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 from test_tasks_owner_api import rig, post
+from tests.partnership.synth import Flow, cmd
 from floor_helpers import load_portal
 from minimoi_portal.guild_ui import task_view as V, tasks_owner_api as T
 from services.partnership_tasks.client import TaskServiceUnavailable
@@ -30,6 +35,64 @@ def test_view_confirm_reload_cancel(view):
     assert post(c, '/tasks/cancel', task_id=tid, text='Cancel this synthetic task.').status_code == 200
     assert c.get('/tasks/item/' + tid).json['task']['state'] == 'canceled'
     assert all(r['id'] != tid for r in c.get('/tasks/view').json['work'])
+
+
+def test_a_step_says_what_cancel_stops_and_cancel_stops_exactly_that(view):
+    """F6 (staging, 7 Dec 2026): Cancel on a step ended the whole task and its other steps, and the page had not said so."""
+    svc, c = view
+    p = c.get('/tasks/view').json['proposals'][0]
+    tid = post(c, '/tasks/confirm', interpretation_id=p['interpretation_id'], proposal_digest=p['proposal_digest']).json['task_id']
+    assert c.get('/tasks/item/' + tid).json['cancels'] == {
+        'task_id': tid, 'title': p['proposed']['task']['outcome'], 'open_steps': []}
+    flow = Flow(svc)
+    for n, words in (('a', 'Read the code.'), ('b', 'Write the list.')):
+        main = svc.get('task', tid, 'tok-principal')
+        flow.ok(cmd('task.delegate', 'task', tid, dict(child_task_id='TK-step-000' + n, holder='codex', outcome=words, done_when='Done.',
+                    return_window=None, fence_generation=main['fence_generation']), expected=main['revision']), 'tok-mc')
+    shown = c.get('/tasks/item/TK-step-000a').json
+    assert shown['task']['parent_ref'] == tid
+    assert shown['cancels'] == {'task_id': tid, 'title': p['proposed']['task']['outcome'], 'open_steps': [
+        {'task_id': 'TK-step-000a', 'title': 'Read the code.'}, {'task_id': 'TK-step-000b', 'title': 'Write the list.'}]}
+    assert post(c, '/tasks/cancel', task_id='TK-step-000a', text='Stop this.').status_code == 200
+    stopped = {shown['cancels']['task_id'], *(s['task_id'] for s in shown['cancels']['open_steps'])}
+    assert {t for t in (tid, 'TK-step-000a', 'TK-step-000b') if svc.get('task', t, 'tok-principal')['state'] == 'canceled'} == stopped
+
+
+def test_every_open_step_is_named_also_past_the_last_few(view):
+    svc, c = view
+    p = c.get('/tasks/view').json['proposals'][0]
+    tid = post(c, '/tasks/confirm', interpretation_id=p['interpretation_id'], proposal_digest=p['proposal_digest']).json['task_id']
+    ids = [f'TK-step-{n:04d}' for n in range(11)]
+    for step in ids:
+        main = svc.get('task', tid, 'tok-principal')
+        Flow(svc).ok(cmd('task.delegate', 'task', tid, dict(child_task_id=step, holder='codex', outcome='Do ' + step, done_when='Done.',
+                         return_window=None, fence_generation=main['fence_generation']), expected=main['revision']), 'tok-mc')
+    first = svc.get('task', ids[0], 'tok-principal')
+    Flow(svc).ok(cmd('task.transition', 'task', ids[0], dict(to='canceled', reason='not needed', waiting=None,
+                     evidence_refs=[{'store': 'task_service', 'id': ids[0], 'edition': None, 'digest': None}],
+                     fence_generation=first['fence_generation']), expected=first['revision']), 'tok-mc')
+    shown = c.get('/tasks/item/' + ids[5]).json['cancels']['open_steps']
+    assert sorted(s['task_id'] for s in shown) == ids[1:]                # the ended one is not named, the older open ones are
+    assert {s['title'] for s in shown} == {'Do ' + i for i in ids[1:]}
+
+
+def test_a_task_still_opens_when_what_cancel_stops_cannot_be_read(view, monkeypatch):
+    class Client:
+        def get(self, kind, tid): return {'task_id': tid, 'state': 'working', 'parent_ref': 'TK-main-0001'}
+        def find_work(self, query): raise TaskServiceUnavailable('find failed')
+    monkeypatch.setattr(T, '_client', lambda: Client())
+    r = view[1].get('/tasks/item/TK-step-0001')
+    assert r.status_code == 200 and r.json['cancels'] is None and r.json['task']['parent_ref'] == 'TK-main-0001'
+
+
+def test_the_page_itself():
+    """The page's own checks (tests/guild/task_view.mjs). Until 8 Dec 2026 no test run started them."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    root = Path(__file__).resolve().parents[3]
+    run = subprocess.run([node, 'tests/guild/task_view.mjs'], cwd=root, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 def test_reload_of_partial_confirmation_does_not_resume_it(view, monkeypatch):

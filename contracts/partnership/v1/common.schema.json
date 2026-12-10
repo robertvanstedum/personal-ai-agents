@@ -142,7 +142,9 @@
             "cos_in_flight",
             "build_log",
             "lead_wake",
-            "lead_publication"
+            "lead_publication",
+            "question_bridge",
+            "owner_question_delivery"
           ]
         },
         "id": {
@@ -269,6 +271,14 @@
       "description": "E01-E03. One identity for an outbound operation across stores; the destination dedups on it.",
       "type": "string",
       "pattern": "^OB-[A-Za-z0-9_-]{4,64}$"
+    },
+    "question_id": {
+      "type": "string",
+      "pattern": "^Q-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "question_answer_id": {
+      "type": "string",
+      "pattern": "^QA-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     }
   }
 }

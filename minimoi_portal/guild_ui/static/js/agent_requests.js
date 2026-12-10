@@ -68,7 +68,10 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
           if (news) document.dispatchEvent(new CustomEvent('guild:call-news', { detail: news }));
           added = true;
         }
-        if (added) follow();
+        if (added) {
+          follow();
+          document.dispatchEvent(new CustomEvent('guild:work-ended', { detail: { requests: true } }));   // MC may speak up about a report (break 51)
+        }
         if (r.body.unkept > 0) {
           retry = true;
           say('An agent update is kept in the request ledger but could not yet be added here. Retrying.');

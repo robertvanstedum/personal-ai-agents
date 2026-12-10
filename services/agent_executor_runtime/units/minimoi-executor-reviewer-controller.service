@@ -1,0 +1,18 @@
+# INERT TEMPLATE. The reviewer seat: a second installation of the same retained runtime. See REVIEWER_SETUP.md.
+[Unit]
+Description=MiniMoi reviewer seat: enrolled executor controller
+After=minimoi-executor-reviewer-streams.service minimoi-executor-reviewer-watchdog.service
+Wants=minimoi-executor-reviewer-streams.service minimoi-executor-reviewer-watchdog.service
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+WorkingDirectory=/opt/minimoi/executor
+ExecStart=/opt/minimoi/executor/venv/bin/python -m services.agent_executor_runtime controller reviewer
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+KillMode=control-group
+[Install]
+WantedBy=multi-user.target

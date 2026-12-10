@@ -16,9 +16,12 @@ import sqlite3
 from pathlib import Path
 from uuid import UUID
 from flask import Blueprint, jsonify, request
+from core.recent_talk import MeetingTalk, told
 from domains.cos.files import FileRefused
 
 _log = logging.getLogger('cos.guildhall')
+HELD_BACK = ('This meeting changed while I was answering, so I kept my answer back: it may hold private records. '
+             'Please ask me again.')
 
 
 def validate(turn):
@@ -132,6 +135,20 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             return jsonify(state='not_bound'),202
         stop_turn(turn_id,'meeting_stop')
         return jsonify(state='tools_revoked'),202
+    @bp.post('/internal/guildhall/said')
+    def said():
+        # Slice 12: his next chat with CoS knows what was said in his meetings, short replies included (core/recent_talk). The
+        # worker read it in Records after the reply; Records confirms here that this claim's reply was posted.
+        if request.content_length is None or request.content_length>1_000_000:return jsonify(error='Too large'),413
+        try:body=told(request.get_json(silent=True))
+        except ValueError:return jsonify(error='Invalid meeting messages'),400
+        try:
+            posted=verifier.posted(body['turn_id'],body['claim_id']) if verifier is not None else False
+            if not posted:return jsonify(error='No posted reply confirmed'),503 if posted is None else 409
+            return jsonify(kept=MeetingTalk(root).keep(body))
+        except (OSError,ValueError) as exc:
+            _log.warning('a meeting was not kept for his chats: %s',type(exc).__name__)
+            return jsonify(error='Not kept'),503
     @bp.post('/internal/guildhall/turn')
     def turn():
         if request.content_length is None or request.content_length>256_000:return jsonify(error='Turn too large'),413
@@ -200,11 +217,13 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
                     result=run_turn(text,meeting_context=prompt,channel='guildhall',conversation_id='guildhall:'+value['room']+':'+value['id'],request_id=value['id'],turn_id=value['id'],meeting_scope=scope,binding=binding)
                 finally:
                     stop_watch()
-            answer={'text':result.reply,'turn_id':value['id'],'room':value['room']}
+            # An answer made with the owner's records goes only into the room it was made for. MC's bridge holds its own back too.
+            held=binding is not None and facts is not None and not verifier.still_admitted(value['id'],facts['claim_id'],facts['room_generation'])
+            answer={'text':HELD_BACK if held else result.reply,'turn_id':value['id'],'room':value['room']}
             if not isinstance(answer['text'],str) or not answer['text'].strip():raise ValueError('Empty reply')
             # Lane G: a proposal this owner-private turn made goes to Records as a platform card (the stored task terms,
             # with the digest Robert's room "yes" must match). Kept with the result, so a replay returns the same card.
-            card=room_proposal(value['room']) if room_proposal is not None and facts is not None and binding is not None else None
+            card=room_proposal(value['room']) if room_proposal is not None and facts is not None and binding is not None and not held else None
             if card is not None:answer['room_proposal']=card
             with db() as c:c.execute('UPDATE turns SET state=?,result=? WHERE id=?',('done',json.dumps(answer),value['id']))
             return jsonify(answer)

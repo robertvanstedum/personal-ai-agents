@@ -31,6 +31,10 @@ class InProcess:
         from services.partnership_tasks.reconstruct import open_work
         return open_work(self.svc, self.token)
 
+    def find_work(self, query=""):
+        from services.partnership_tasks.find_work import find_work
+        return find_work(self.svc, self.token, query)
+
 
 @unittest.skipUnless(DSN, "requires disposable MC_BINDING_TEST_DSN")
 class TaskToolTests(Base, unittest.TestCase):
@@ -72,6 +76,7 @@ class TaskToolTests(Base, unittest.TestCase):
         r = self.delegate()
         self.assertEqual(r["status"], "done", r)
         self.assertIn("Robert must approve its work card", r["message"])
+        self.assertIn("Chief of Staff's Actions page (/app/cos/ui/flight)", r["message"])      # the only place it is shown
         children = [t for t in self.tasks.get("task", self.parent, "tok-principal")["assignments"] if t["role"] == "delegate"]
         self.assertEqual([c["seat"] for c in children], ["codex"])
         from services.partnership_tasks.reconstruct import outbox_queue

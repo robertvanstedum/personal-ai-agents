@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:minimoi:git-artifact:2",
+  "type": "object",
+  "additionalProperties": false,
+  "description": "Canonical content wire schema, not authority. GitDeltaArtifact.parse requires independently bound BaseSnapshot and explicit limits, exact complete result-tree/diff validation.",
+  "required": [
+    "schema",
+    "base",
+    "result_commit",
+    "result_tree",
+    "effect",
+    "objects"
+  ],
+  "properties": {
+    "schema": {
+      "const": "minimoi.git-artifact/2"
+    },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository_id",
+        "base_commit",
+        "snapshot_sha256",
+        "tree_oid"
+      ],
+      "properties": {
+        "repository_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "base_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tree_oid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "result_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "result_tree": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "effect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "operation_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "branch": {
+          "type": "string",
+          "pattern": "^refs/heads/publisher/[0-9a-f-]{36}$"
+        },
+        "marker": {
+          "type": "string",
+          "pattern": "^refs/minimoi-effects/[0-9a-f-]{36}$"
+        },
+        "expected_branch": {
+          "const": "absent"
+        },
+        "expected_marker": {
+          "const": "absent"
+        },
+        "atomic": {
+          "const": true
+        },
+        "marker_format": {
+          "const": "minimoi.git-effect/1"
+        }
+      },
+      "required": [
+        "repository_id",
+        "operation_id",
+        "branch",
+        "marker",
+        "expected_branch",
+        "expected_marker",
+        "atomic",
+        "marker_format"
+      ]
+    },
+    "objects": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8192,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "oid",
+          "kind",
+          "data_base64"
+        ],
+        "properties": {
+          "oid": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "kind": {
+            "enum": [
+              "commit",
+              "tree",
+              "blob"
+            ]
+          },
+          "data_base64": {
+            "type": "string",
+            "maxLength": 22369624,
+            "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+          }
+        }
+      }
+    }
+  }
+}

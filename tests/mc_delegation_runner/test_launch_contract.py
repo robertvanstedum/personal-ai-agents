@@ -582,7 +582,7 @@ def test_mc0_doctor_env_names_the_runtime_holds_the_planted_names_its_children_n
 
 
 def test_a_real_cli_on_a_version_2_host_is_never_started_unpinned_and_stays_activation_gated(t19):
-    """claude-code and codex stay gated (no unit enforcer, R4.5-d); the launch contract around them is built: with no
+    """claude-code and codex stay activation gated; the launch contract around them is built: with no
     pin there is nothing to start, and a pinned one starts only by its path."""
     from core.mc_delegation_runner import envelope
     e = envelope.parse({**t19.fake.items[t19.fake.add("x")]["env"], "actor": "claude-code"},
@@ -591,7 +591,9 @@ def test_a_real_cli_on_a_version_2_host_is_never_started_unpinned_and_stays_acti
     for route in ("claude-code.subscription", "anthropic.api"):
         with pytest.raises(launch.LaunchRefused, match="binary_unpinned"):
             t19.rt._contract(e, {"route": route})
-    assert "claude-code" not in cost.UNIT_ENFORCERS and "codex" not in cost.UNIT_ENFORCERS
+    from core.mc_delegation_runner import subscription
+    assert isinstance(cost.UNIT_ENFORCERS["claude-code"], cost.ClaudeSubscriptionUnits)
+    assert subscription.invocation_qualified() is False and "codex" not in cost.UNIT_ENFORCERS
 
 
 # ── N-F2 (S1-D's final closure): a blocked second readback after "continue" never raises ─────────────────────────────

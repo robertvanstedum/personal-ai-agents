@@ -136,6 +136,108 @@ class GitHubRepoReader:
         return "ok", message, data
 
 
+PR_DIFF_MAX = 60 * 1024          # what a review request can carry (the ledger's attachment limit is 64 KiB)
+PR_FILE_PAGES = 3
+
+
+def pull_diff(reader: "GitHubRepoReader", number: int) -> tuple[str, dict | None, str]:
+    """Chain break 18 (9 Dec): a reviewer on staging has no git, so a pull request review carries the diff itself.
+    ("ok", meta, diff text) or (state, None, ""). GET only, inside the reader's one repository, with its token, which never
+    appears in the result. meta: number, title, head_sha, head_ref, base_ref, url, files_total, files_shown, cut."""
+    if not _pr_number_ok(number):
+        return "path_invalid", None, ""
+    fetch = _pr_fetch(reader)
+    base = f"/repos/{reader.repo}/pulls/{number}"
+    try:
+        pr = fetch(base)
+        files = _pr_files(fetch, base)
+    except _Stop as stop:
+        return stop.state, None, ""
+    except Exception:
+        return "unreachable", None, ""
+    if not isinstance(pr, dict) or not isinstance(pr.get("head"), dict):
+        return "unreadable", None, ""
+    parts, size, shown = [], 0, 0
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        name = str(f.get("filename") or "?")[:300]
+        patch = f.get("patch") if isinstance(f.get("patch"), str) else "(no textual patch from GitHub: binary or too large)"
+        piece = (f"diff --git a/{name} b/{name}\n# {f.get('status')}, +{f.get('additions')} -{f.get('deletions')}\n{patch}\n")
+        if size + len(piece.encode("utf-8")) > PR_DIFF_MAX:
+            break
+        parts.append(piece)
+        size += len(piece.encode("utf-8"))
+        shown += 1
+    head = pr["head"]
+    meta = {"number": number, "title": str(pr.get("title") or "")[:200], "head_sha": str(head.get("sha") or "")[:40],
+            "head_ref": str(head.get("ref") or "")[:200], "base_ref": str((pr.get("base") or {}).get("ref") or "")[:200],
+            "url": str(pr.get("html_url") or "")[:300], "state": str(pr.get("state") or "")[:20],
+            "files_total": len(files), "files_shown": shown, "cut": shown < len(files) or int(pr.get("changed_files") or 0) > len(files)}
+    text = "".join(parts)
+    if reader._token and (reader._token in text or reader._token in json.dumps(meta)):
+        return "unreadable", None, ""
+    if not re.fullmatch(r"[0-9a-f]{40}", meta["head_sha"]):
+        return "unreadable", None, ""
+    return "ok", meta, text
+
+
+def pull_files(reader: "GitHubRepoReader", number: int) -> tuple[str, list]:
+    """Chain break 15 (9 Dec): the files a pull request changes, by name, so a wake turn (which has no tools) can say
+    that a build brings a database migration. ("ok", [{"name", "status"}, ...]) or (state, []). GET only, inside the
+    reader's one repository; at most PR_FILE_PAGES pages of 100."""
+    if not _pr_number_ok(number):
+        return "path_invalid", []
+    try:
+        files = _pr_files(_pr_fetch(reader), f"/repos/{reader.repo}/pulls/{number}")
+    except _Stop as stop:
+        return stop.state, []
+    except Exception:
+        return "unreachable", []
+    out = [{"name": str(f.get("filename") or "?")[:300], "status": str(f.get("status") or "")[:20]}
+           for f in files if isinstance(f, dict)]
+    if reader._token and reader._token in json.dumps(out):
+        return "unreadable", []
+    return "ok", out
+
+
+def _pr_number_ok(number) -> bool:
+    return isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10_000_000
+
+
+def _pr_fetch(reader):
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "minimoi-mc-tools", "X-GitHub-Api-Version": "2022-11-28"}
+    if reader._token:
+        headers["Authorization"] = f"Bearer {reader._token}"
+    codes = {401: "unauthenticated", 403: "not_permitted", 404: "not_found", 429: "rate_limited"}
+
+    def fetch(path, query=None):
+        r = reader._get(API + path, params=query, timeout=TIMEOUT_S, allow_redirects=False, headers=headers)
+        if r.status_code != 200:
+            raise _Stop(codes.get(r.status_code, "unreadable"))
+        if len(r.content or b"") > MAX_BYTES:
+            raise _Stop("too_large")
+        return r.json()
+    return fetch
+
+
+def _pr_files(fetch, base) -> list:
+    files = []
+    for page in range(1, PR_FILE_PAGES + 1):
+        batch = fetch(base + "/files", {"per_page": 100, "page": page})
+        if not isinstance(batch, list):
+            raise _Stop("unreadable")
+        files += batch
+        if len(batch) < 100:
+            break
+    return files
+
+
+class _Stop(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
 def bounded(payload):
     """(body, shape): the payload whole if it fits OUTPUT_BYTES, else a projection of common fields, cut to fit."""
     if _size(payload) <= OUTPUT_BYTES:

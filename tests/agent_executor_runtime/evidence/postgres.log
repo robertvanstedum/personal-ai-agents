@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.6, pytest-9.1.1, pluggy-1.6.0 -- /Users/vanstedum/Projects/personal-ai-agents/venv/bin/python
+rootdir: /Users/vanstedum/Projects/personal-ai-agents/_working/claude-init0024
+collecting ... collected 23 items
+
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_current_database_lease_replaces_original_claim_timestamp PASSED [  4%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_exact_directory_operation_refused_after_card_replacement PASSED [  8%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_exact_profile_intent_and_card_step_required PASSED [ 13%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_expired_task_credential_never_permits PASSED [ 17%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_qualification_expiry_bounds_actual_lease PASSED [ 21%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_revoked_parent_and_expired_qualification_never_permit PASSED [ 26%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_same_card_tampered_template_refused PASSED [ 30%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_same_card_wrong_scope_refused PASSED [ 34%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_slow_authority_roundtrip_and_local_clock_jump_never_permit PASSED [ 39%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_unknown_prior_allocation_cannot_authorize_another_generation PASSED [ 43%]
+tests/agent_executor_runtime/test_authority_postgres.py::RuntimeAuthorityTests::test_wrong_host_and_cancel_refuse PASSED [ 47%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_author_on_the_reviewers_account_is_refused PASSED [ 52%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_changed_board_rows_are_refused 
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_changed_board_rows_are_refused PASSED [ 56%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_changed_published_task_stops_request_and_record PASSED [ 60%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_edition_is_reviewed_by_its_own_seat_and_the_verdict_recorded PASSED [ 65%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_edition_never_installed_is_refused_before_anything_is_allocated PASSED [ 69%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_edition_without_its_mount_is_refused_before_anything_is_allocated PASSED [ 73%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_failed_reviewer_gives_no_verdict PASSED [ 78%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_ordinary_research_is_never_given_to_the_reviewer PASSED [ 82%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_retained_launch_must_agree_with_the_board 
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_retained_launch_must_agree_with_the_board PASSED [ 86%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_review_card_runs_on_the_reviewer_seat_only PASSED [ 91%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_review_task_must_belong_to_the_verifier_and_stay_apart PASSED [ 95%]
+tests/agent_executor_runtime/test_review_launch_postgres.py::ReviewLaunchTests::test_verdict_about_another_edition_is_refused PASSED [100%]
+
+- generated xml file: /Users/vanstedum/Projects/personal-ai-agents/_working/claude-init0024/tests/agent_executor_runtime/evidence/postgres.xml -
+==================== 23 passed, 9 subtests passed in 15.92s ====================

@@ -4,6 +4,7 @@ strict shapes. A version 1 body still reaches the store exactly as before. The P
 test_dispatcher_v2_postgres.py."""
 from decimal import Decimal
 import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -170,7 +171,8 @@ class RouteGateAndReservation(unittest.TestCase):
     def test_route_gate_judges_the_route_and_actor_pair(self):
         t = Authority.load(TEST)
         self.assertIsNone(route_refusal(t, "fakework", "fakework"))
-        self.assertIsNone(route_refusal(t, "fakework.api", "fakework"))        # the test worker on a test route
+        self.assertIsNone(route_refusal(t, "fakework.plan", "fakework"))       # the test worker on a test route
+        self.assertEqual(route_refusal(t, "fakework.api", "fakework"), {"code": "paid_route_not_allowed"})   # USD: one route only
         self.assertEqual(route_refusal(t, "fakework.subscription", "fakework"),
                          {"code": "route_supervised_only", "reason": "route_configured"})
         self.assertEqual(route_refusal(t, "anthropic.api", "claude-code"),
@@ -185,7 +187,7 @@ class RouteGateAndReservation(unittest.TestCase):
         self.assertEqual(route_refusal(mixed, "anthropic.api", "fakework"),
                          {"code": "route_supervised_only", "reason": "closure_pending"})
         verified = Authority.parse(doc(launch_closure="verified"))
-        self.assertIsNone(route_refusal(verified, "anthropic.api", "claude-code"))
+        self.assertEqual(route_refusal(verified, "anthropic.api", "claude-code"), {"code": "paid_route_not_allowed"})
         self.assertEqual(route_refusal(verified, "fakework.subscription", "fakework")["code"], "route_supervised_only")
         self.assertEqual(route_refusal(verified, "fakework", "claude-code"), {"code": "route_actor_mismatch"})
 
@@ -409,8 +411,26 @@ def _python_3_9():
 
 @unittest.skipUnless(Path(PY39).exists() and _python_3_9(), "needs the Mac's Python 3.9 at /usr/bin/python3")
 class ProductionBundleOnPython39(unittest.TestCase):
-    """The production runner's bundle is what install_delegation_runner.sh archives (core/__init__.py and the two
+    """The production runner's bundle is what install_delegation_runner.sh archives (two files of core and the two
     delegation packages) run by /usr/bin/python3 -I. Version 1 must keep compiling, importing and working there."""
+
+    def test_the_host_runtimes_bundle_imports_on_its_own(self):
+        """What runtime_install.py renders for a version 2 host (the Mac's Dev runtime): nothing outside its own list."""
+        import os
+        import subprocess
+        import tempfile
+        listed = (ROOT / "scripts/mc_host/runtime_install.py").read_text()
+        paths = re.findall(r'"(core/[^"]+)"', re.search(r"^BUNDLE_PATHS = \((.*)\)$", listed, re.M)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(tmp + "/core")
+            for path in paths:
+                os.symlink(ROOT / path, f"{tmp}/{path}")
+            probe = ("import sys; sys.path.insert(0, sys.argv[1])\n"
+                     "from core.mc_delegation_runner import cli, runner, dispatcher_adapter\n"
+                     "from core.mc_delegation_dispatcher import store, server, door, cards\n"
+                     "assert cli.main(['version']) == 0\n")
+            out = subprocess.run([sys.executable, "-B", "-I", "-c", probe, tmp], capture_output=True, text=True, timeout=60, cwd=tmp)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
 
     def test_the_version_1_bundle_compiles_imports_and_refuses_version_2_by_name(self):
         import shutil
@@ -419,10 +439,13 @@ class ProductionBundleOnPython39(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             bundle = Path(tmp) / "bundle"
             (bundle / "core").mkdir(parents=True)
-            shutil.copy(ROOT / "core" / "__init__.py", bundle / "core" / "__init__.py")
-            for pkg in ("mc_delegation_runner", "mc_delegation_dispatcher"):
-                shutil.copytree(ROOT / "core" / pkg, bundle / "core" / pkg,
-                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            script = (ROOT / "scripts/mc_host/install_delegation_runner.sh").read_text()
+            [paths] = re.findall(r"archive origin/main ((?:core/\S+ ?)+)", script)        # the installer's own list
+            for path in paths.split():
+                if (ROOT / path).is_dir():
+                    shutil.copytree(ROOT / path, bundle / path, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                else:
+                    shutil.copy(ROOT / path, bundle / path)
             probe = (
                 "import sys, py_compile, pathlib\n"
                 "root = pathlib.Path(sys.argv[1]); sys.path.insert(0, str(root))\n"

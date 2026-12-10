@@ -75,7 +75,8 @@ def _sandbox(tmp):
     (bin_ / "launchctl").write_text(LAUNCHCTL)
     for n in ("security", "launchctl"):
         (bin_ / n).chmod(0o755)
-    archive = _git("archive", "HEAD", "core/__init__.py", "core/mc_delegation_runner", "core/mc_delegation_dispatcher").stdout
+    archive = _git("archive", "HEAD", "core/__init__.py", "core/canonical_json.py", "core/mc_delegation_runner",
+                   "core/mc_delegation_dispatcher").stdout
     repo.mkdir()
     subprocess.run(["tar", "-x", "-C", str(repo)], input=archive, check=True)
     for args in (["init", "-q", "-b", "main"], ["-c", "user.email=t@x.test", "-c", "user.name=t", "add", "."],
@@ -129,7 +130,7 @@ def test_productions_invocation_differs_from_before_only_by_the_build_arguments(
     label = "ai.minimoi.delegation-runner.prod"
     plists = {k: (v / "home" / "Library" / "LaunchAgents" / f"{label}.plist").read_bytes() for k, v in runs.items()}
     # #693 (27 Nov 2026): production's runner now also takes builds. The plist differs in exactly these argument
-    # lines and nothing else; the bundle, the Keychain calls and the output stay byte for byte.
+    # lines and nothing else; the Keychain calls and the output stay byte for byte.
     old, new = (set(plists[k].decode().splitlines()) for k in ("before", "now"))
     assert {line.strip() for line in old - new} == {
         "<string>--max-cost-usd</string><string>2</string><string>--scopes</string><string>research</string>"}
@@ -138,8 +139,10 @@ def test_productions_invocation_differs_from_before_only_by_the_build_arguments(
         "<string>--publish-repo</string><string>robertvanstedum/personal-ai-agents</string>",
         "<string>--publish-credential</string><string>gh</string>"}
     bundles = {k: _tree(v / "home" / "minimoi-runtime" / "runner-prod" / "bundle") for k, v in runs.items()}
-    assert bundles["before"] == bundles["now"] and "run_runner.py" in bundles["now"]
-    assert not any(p.startswith("core/minimoi_actions") for p in bundles["now"])     # production's bundle unchanged
+    # INIT-0024 (7 Dec 2026): the dispatcher package imports core/canonical_json.py, so the bundle holds it, and only it, more.
+    assert set(bundles["now"]) - set(bundles["before"]) == {"core/canonical_json.py"}
+    assert bundles["before"].items() <= bundles["now"].items() and "run_runner.py" in bundles["now"]
+    assert not any(p.startswith("core/minimoi_actions") for p in bundles["now"])
     calls = {k: (v / "calls.log").read_text() for k, v in runs.items()}
     assert calls["before"] == calls["now"]
     assert "launchctl bootstrap gui/" in calls["now"] and "<value>" in calls["now"]   # values never recorded
@@ -147,9 +150,7 @@ def test_productions_invocation_differs_from_before_only_by_the_build_arguments(
     added = [line for line in out_now if line not in out_before]
     assert [line for line in out_now if line in out_before] == out_before
     assert len(added) == 1 and added[0].startswith("publish credential: gh ")          # names the source, no secret
-    digests = {k: host_mod.tree_digest(v / "home" / "minimoi-runtime" / "runner-prod" / "bundle")[0]
-               for k, v in runs.items()}
-    assert digests["before"] == digests["now"]
+    digests = {"now": host_mod.tree_digest(runs["now"] / "home" / "minimoi-runtime" / "runner-prod" / "bundle")[0]}
     print("prod-identity:", json.dumps({"plist_sha256": hashlib.sha256(plists["now"]).hexdigest(),
                                         "bundle_digest": digests["now"], "files": len(bundles["now"]),
                                         "calls": calls["now"].count("\n")}))

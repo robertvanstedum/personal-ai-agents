@@ -347,6 +347,36 @@ class TaskFences(PostgresFixture, unittest.TestCase):
         self.assertEqual(self.send("OB-appr-6", approval=late, attempt=2)["state"], "duplicate")
 
 
+    def test_init0024_fence_send_waits_for_absent_lookup_and_cannot_revive_its_attempt(self):
+        conn, pid = self.holding([("""INSERT INTO guild.mc_task_operations
+            (principal, environment, operation_id, kind, dead_through)
+            VALUES ('robert','dev','fence-race','set_fence',1)""", ())])
+        try:
+            t, box = self.in_thread(self.store.set_task_fence, "fence-race", task_id="T-1", fence=5,
+                                   digest="digest-5", attempt=1)
+            self.wait_until_blocked(pid)
+            conn.commit()
+        finally:
+            conn.close()
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertIsInstance(box.get("error"), AuthorityRefused, box)
+        self.assertEqual(code(box["error"]), "attempt_declared_absent")
+        self.assertEqual(self.sql("SELECT * FROM guild.mc_task_fences"), [])
+        self.store.set_task_fence("fence-race", task_id="T-1", fence=5, digest="digest-5", attempt=2)
+        found = self.new_store().lookup_task_operation("fence-race", attempt=2, kind="set_fence")
+        self.assertEqual(found["state"], "applied")
+        self.assertEqual(found["receipt"]["digest"], "digest-5")
+
+    def test_init0024_invalid_lookup_kind_and_fence_attempt_leave_no_operation(self):
+        self.assertEqual(self.refused(self.store.lookup_task_operation, "bad-kind", attempt=1, kind="publish"),
+                         "operation_kind_invalid")
+        for attempt in (True, 0, -1, 2**31):
+            self.assertEqual(self.refused(self.store.set_task_fence, "bad-attempt", task_id="T-1", fence=1,
+                                          digest="d", attempt=attempt), "attempt_invalid")
+        self.assertIsNone(self.op("bad-kind"))
+        self.assertIsNone(self.op("bad-attempt"))
+
+
 if __name__ == "__main__":
     unittest.main()
-

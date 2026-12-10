@@ -10,7 +10,7 @@ import { live, setOff, onChange } from './state.js';
 import { apiGet, apiPost, apiPrivate, apiStream, apiStop, recordMode, RECORD_UNKNOWN_TEXT } from './api.js';
 import { newKey } from './actions.js';
 import { answerFailed, answerArrived, answerStopped } from './floorlayout.js';
-import { platformNotes, noteWatch, confirmedStop } from './platform_notes.js';
+import { platformNotes, noteWatch, confirmedStop, newsFollow } from './platform_notes.js';
 
 // The conversation partner's name: the server says who answers on this portal (Master Craftsman, or the Chief of Staff).
 const mcName = () => document.body.dataset.mcName || 'Master Craftsman';
@@ -452,6 +452,53 @@ export function mergeNotes(notes) {
   }
   if (added) follow();
   return added;
+}
+
+// Master Craftsman speaking up by itself after work ends (chain break 51): new platform and partner notes of this conversation
+// are read for a few minutes after each end the page sees, and put in their place by id, never twice.
+function followWakeNews() {
+  const conversationId = page.conversation?.id;
+  const chatScope = page.chat_scope;
+  if (!conversationId || !thread) return;
+  // The mark starts at the newest note the page loaded with, never at a note just inserted (a report note can have a higher id
+  // than the wake notice posted before it), and moves only past what a complete sweep has read (review findings 6 and 8).
+  let mark = Math.max(0, ...Array.from(thread.querySelectorAll('[data-note]'), (n) => Number(n.dataset.note)).filter(Number.isSafeInteger));
+  let reader = null;
+  let lastEnd = 0;
+  let nextMark = mark;              // the mark lags one window behind, so a note that commits late with a lower id is still read
+  const current = () => live.known && !live.off && !document.hidden
+    && page.conversation?.id === conversationId && page.chat_scope === chatScope;
+  const fresh = () => {
+    return platformNotes({
+      after: mark,
+      kinds: ['platform', 'agent'],
+      current,
+      fetchPage: async (before) => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 5000);
+        try {
+          return notesRead(conversationId, await apiGet(`/notes?limit=200&conversation=${encodeURIComponent(conversationId)}${before ? `&before=${before}` : ''}`, undefined, controller.signal), before);
+        } finally { window.clearTimeout(timeout); }
+      },
+      insert: (note) => {
+        if (thread.querySelector(`[data-note="${note.id}"]`)) return;
+        const next = Array.from(thread.querySelectorAll('[data-note]')).find((n) => Number(n.dataset.note) > note.id);
+        thread.insertBefore(noteLine(note), next || thread.querySelector('[data-live-turn]') || null);
+        follow();
+      },
+    });
+  };
+  const news = newsFollow({ refresh: async () => {
+    if (thread.querySelector('[data-live-turn]')) return true;
+    const done = await reader.refresh();
+    if (done) nextMark = Math.max(nextMark, reader.high());
+    return done;
+  } });
+  let prior = mark;
+  const start = () => { mark = Math.max(mark, prior); prior = nextMark; reader = fresh(); news.follow(); };
+  document.addEventListener('guild:work-ended', () => { lastEnd = Date.now(); start(); });
+  // A window that ran out while the tab was hidden reads nothing; shown again soon after an end, look once more (finding 7).
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && lastEnd && Date.now() - lastEnd < 30 * 60 * 1000) start(); });
 }
 
 function appendNote(note) {
@@ -1538,4 +1585,5 @@ export function initConversation(p) {
       readBack: () => thread.querySelector('[data-live-turn]') ? Promise.resolve(true) : recovery.refresh() });
   }
   agentUi = initAgentRequests({ page, thread, noteLine, follow });
+  followWakeNews();
 }

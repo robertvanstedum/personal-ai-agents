@@ -3,12 +3,15 @@
 No new writer or authority path. Mutations remain tasks_owner_api's signed,
 digest-bound commands. A recovery link resumes only after a fresh owner click.
 """
+import requests
 from flask import jsonify, render_template, request
 
 from . import owner_page, cfg
 from . import tasks_owner_api as actions
 from .security import json_error
 from services.partnership_tasks.client import TaskServiceUnavailable
+
+OPEN_TASK = {"submitted", "working", "waiting"}
 
 
 @owner_page
@@ -32,7 +35,7 @@ def overview():
             record = client.get(row["type"], row["id"])
             if record is None:
                 return json_error("unconfirmed", "A listed item could not be read. Refresh before acting.", 503)
-            if record.get("state") not in {"task": {"submitted", "working", "waiting"},
+            if record.get("state") not in {"task": OPEN_TASK,
                                                 "request": {"recorded", "active"}}.get(row["type"], set()):
                 continue
             rows.append({**row, "state": record.get("state"), "outcome": record.get("outcome") or (record.get("intent") or {}).get("text", ""),
@@ -41,6 +44,24 @@ def overview():
         return jsonify(proposals=proposals, work=rows, more=len(open_rows) > 20, total=len(open_rows))
     except TaskServiceUnavailable:
         return json_error("unavailable", "The task service could not confirm the current state. Try Refresh.", 503)
+
+
+def _cancels(client, task_id):
+    """What Cancel on this task would stop: the owner's cancel applies to the request, so on a step it ends the main task and
+    every open step of it (service.k_correction_apply). None when it cannot be read; the page then says it in general words."""
+    try:
+        main = next((r for r in client.find_work(task_id).get("work") or [] if r.get("type") == "task"), None)
+        if main is None:
+            return None
+        steps = [{"task_id": s["task_id"], "title": s["title"]} for s in main.get("steps", []) if s["state"] in OPEN_TASK]
+        if main.get("earlier_steps"):                    # that read shows the last few steps only: find the older open ones
+            shown = {main["id"], *(s["task_id"] for s in main["steps"])}
+            older = [client.get("task", r["id"]) for r in client.open_work() if r["type"] == "task" and r["id"] not in shown]
+            steps = [{"task_id": t["task_id"], "title": t["outcome"]} for t in sorted(filter(None, older), key=lambda t: t["created_at"])
+                     if t["parent_ref"] == main["id"] and t["state"] in OPEN_TASK] + steps
+        return {"task_id": main["id"], "title": main["title"], "open_steps": steps}
+    except (TaskServiceUnavailable, requests.RequestException, ValueError):
+        return None
 
 
 def item(task_id):
@@ -53,7 +74,7 @@ def item(task_id):
         task = client.get("task", task_id)
         if task is None:
             return json_error("not_found", "That task is not available to you.", 404)
-        return jsonify(task=task)
+        return jsonify(task=task, cancels=_cancels(client, task_id) if task.get("state") in OPEN_TASK else None)
     except TaskServiceUnavailable:
         return json_error("unavailable", "The task could not be read. Refresh before acting.", 503)
 

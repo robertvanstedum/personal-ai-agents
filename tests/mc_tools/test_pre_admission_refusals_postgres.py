@@ -75,11 +75,13 @@ class RefusalsPostgres(Base, unittest.TestCase):
             cur.execute(sql)
         self.assertEqual(self.one("SELECT count(*) FROM guild.mc_tool_refusals")[0], 1)
 
-    def test_generic_refusal_fallback_is_visible_in_room(self):
+    def test_unworded_refusal_code_is_kept_and_visible_in_room(self):
         def fail(args, caller, observation):
             raise binding.NotBound("proposal_code_unavailable")
         with patch.object(self.service, "_issue_create", side_effect=fail):
             result = self.call("minimoi_issue_create", {"title": "Valid title", "body": "Synthetic draft body"})
         self.assertTrue(result["data"]["refusal_recorded"])
-        self.assertIn("tool_refused", self.reason_lines()[0])
+        # Chain break 72: the real code is kept, with fixed words saying MC was given the reason.
+        self.assertEqual(self.one("SELECT code FROM guild.mc_tool_refusals")[0], "proposal_code_unavailable")
+        self.assertIn("proposal_code_unavailable", self.reason_lines()[0])
         self.assertIn("Nothing was done", self.reason_lines()[0])

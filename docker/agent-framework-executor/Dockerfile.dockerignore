@@ -1,0 +1,13 @@
+**
+!core/
+!core/**/
+!core/**/*.py
+!core/**/*.json
+!core/**/*.sql
+!services/
+!services/**/
+!services/**/*.py
+!services/**/*.json
+!services/**/*.sql
+!vendor/
+!vendor/claude

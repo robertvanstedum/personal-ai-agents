@@ -354,3 +354,19 @@ def connection_start(*, tool, route_name, binary, pinned, env, parent, project, 
     return record(start_path="connection", tool=tool, profile="unattended", route_name=route_name,
                   binary_path=binary, binary_digest=digest, pinned_by="argument", env_names=list(env),
                   parent_names=list(parent), checks=checks, at=at, **ids)
+
+
+def offline_executor_env(home):
+    """Future offline qualification child: no inherited home, keys, agents or config.
+
+    The launcher supplies a pre-created private sandbox home, never a worker path.
+    This environment does NOT establish OS isolation; only the separate qualified
+    launcher may use it. No current model route is activated by this helper.
+    """
+    from pathlib import Path
+    p = Path(home)
+    if not p.is_absolute() or p.is_symlink() or not p.is_dir():
+        raise LaunchRefused('executor_home_invalid')
+    return {'HOME': str(p), 'PATH': '/usr/bin:/bin', 'LANG': 'C',
+            'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1',
+            'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_TERMINAL_PROMPT': '0'}

@@ -1,0 +1,1 @@
+"""Synthetic coordinator fixtures only."""

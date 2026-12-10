@@ -64,6 +64,21 @@ def _dsn(path: Path) -> str:
     return path.read_text().strip()
 
 
+def _executor_token(path):
+    """Private regular file, no symlinks, bounded read; never logged."""
+    fd=os.open(path,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode)&0o077 or info.st_uid!=os.geteuid():
+            raise SystemExit("executor token requires an owned private regular file")
+        raw=os.read(fd,258)
+        if len(raw)>257:
+            raise SystemExit("executor token length invalid")
+        return raw.decode("ascii").strip()
+    finally:
+        os.close(fd)
+
+
 def _dsn_from_env(name: str) -> str:
     value = os.environ.pop(name, "").strip()
     if not value:
@@ -92,38 +107,25 @@ def _secret(argv):
 
 
 def _gh_token(environment: str):
-    """``gh``: the Mac's existing GitHub login (Robert, 27 Nov 2026: for now), read with ``gh auth token`` each time a
-    publish starts and held in memory for that call only. The runner asks; the delegated agent never can (the GitHub
-    CLI is denied to it and its environment carries no credential)."""
-    return _secret(["gh", "auth", "token"])
+    """Retired: executors must never read the owner's GitHub sign-in."""
+    return None
 
 
 def _keychain_publish_token(environment: str):
-    """``keychain``: the narrower choice, kept for later: a fine-grained GitHub token for the one repository
-    (Contents: write, Pull requests: write), which Robert creates himself and puts in the login Keychain (service
-    minimoi_delegation_publish, account <environment>)."""
-    return _secret(["security", "find-generic-password", "-s", PUBLISH_SERVICE, "-a", environment, "-w"])
+    """Retired: publisher credentials belong in the separate privileged service."""
+    return None
 
 
 PUBLISH_CREDENTIALS = {"gh": _gh_token, "keychain": _keychain_publish_token}
 
 
 def _publisher(repo: str, environment: str, credential: str = "gh", sources=None):
-    """The publisher for ``--publish-repo owner/name`` with the token source ``--publish-credential`` names. The
-    source is asked again at every publish. A source with no token now is said in one plain line; the runner still
-    starts, and such a build completes with ``publish: {state: refused, code: no_publish_credential}``."""
-    from . import publish, workspace
-    source = (sources or PUBLISH_CREDENTIALS)[credential]
+    """Compatibility for old launch flags; closed without consulting any source."""
+    from . import publish
     try:
-        publisher = publish.Publisher(repo, lambda: source(environment), base_env=workspace.child_env)
+        return publish.Publisher(repo, lambda: None)
     except ValueError:
         raise SystemExit("--publish-repo takes owner/name")
-    if source(environment) is None:
-        where = "`gh auth token` gave none" if credential == "gh" else \
-            f"none in the Keychain (service {PUBLISH_SERVICE}, account {environment})"
-        print(f"no publish credential ({credential}: {where}): builds will be committed and tested but NOT published "
-              "until there is one", flush=True)
-    return publisher
 
 
 def _fetch(mirror: Path):
@@ -255,8 +257,10 @@ def _grant_store(host):
     return GrantStore(rows)
 
 
-def _dispatcher(host, auth):
+def _dispatcher(host, auth, *, executor_token_file=None):
     from .dispatcher_adapter import StoreDispatcherV2
+    if executor_token_file is not None and host.authority.transport != "door":
+        raise SystemExit("executor requires HTTP authority, never a database credential")
     if host.authority.transport == "dsn":
         import psycopg2
         from core.mc_delegation_dispatcher.store import DispatcherStore
@@ -265,9 +269,12 @@ def _dispatcher(host, auth):
                                 environment=host.environment, authority=auth, grants=_grant_store(host))
         return StoreDispatcherV2(store)
     from core.mc_delegation_dispatcher.door import HttpDispatcherV2
-    service, _, account = host.authority.credential_ref.split(":", 1)[1].partition("/")
-    value = subprocess.run(["security", "find-generic-password", "-s", service, "-a", account, "-w"],
-                           capture_output=True, text=True, timeout=10).stdout.strip()
+    if executor_token_file is not None:
+        value=_executor_token(Path(executor_token_file))
+    else:
+        service, _, account = host.authority.credential_ref.split(":", 1)[1].partition("/")
+        value = subprocess.run(["security", "find-generic-password", "-s", service, "-a", account, "-w"],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
     if not 32 <= len(value) <= 256:
         raise SystemExit("no host credential at its reference")
     return HttpDispatcherV2(host.authority.url, value, host.artifact_root, timeout=min(20, host.stop_timeout_s // 4 or 1))
@@ -297,7 +304,8 @@ def clock_reader(dsn_file):
     return read
 
 
-def runtime_for(host, auth, dispatcher, *, digest=None, authority_clock=None):
+def runtime_for(host, auth, dispatcher, *, digest=None, authority_clock=None, subscription_research=False, container_backend=None,
+                container_authority=None):
     """A HostRuntime from a host configuration (the run and journal commands; tests build it the same way). With
     host.yaml's clock_check on, the runtime checks the authority's clock against its own (``authority_clock``, or by
     default a read of the authority's database by its DSN file); off, nothing is read and nothing changes."""
@@ -318,7 +326,9 @@ def runtime_for(host, auth, dispatcher, *, digest=None, authority_clock=None):
                               sink=sink, stores=_stores(host), census=census.CensusFile(host.artifact_root / "census"),
                               witness=witness.build(host, auth.hosts.contact_timeout_s, host.artifact_root,
                                                     gap_threshold_s=auth.sweeper.gap_threshold_s),
-                              authority_clock=clock, clock_bound_s=clock_bound_s(auth) if host.clock_check else None)
+                              authority_clock=clock, clock_bound_s=clock_bound_s(auth) if host.clock_check else None,
+                              subscription_research=subscription_research, container_backend=container_backend,
+                              container_authority=container_authority)
 
 
 def _stores(host) -> dict:
@@ -388,13 +398,20 @@ def _run_v2(words) -> int:
     p = argparse.ArgumentParser(prog="mc-delegation-runner run")
     p.add_argument("--host-config", required=True)
     p.add_argument("--once", action="store_true")
+    p.add_argument("--subscription-research", action="store_true")
+    p.add_argument("--executor-token-file")
     args = p.parse_args(words)
     host = _host(args.host_config)
+    if args.subscription_research:
+        if set(host.roles)!={"worker"} or set(host.actors())!={"claude-code"} or set(host.scopes())!={"research"} or not args.executor_token_file:
+            raise SystemExit("dedicated subscription worker profile required")
+    elif args.executor_token_file:
+        raise SystemExit("executor token only for subscription worker profile")
     auth, lock = _start(host)
     loops = None
     try:
-        dispatcher = CountingDispatcher(_dispatcher(host, auth))
-        rt = runtime_for(host, auth, dispatcher)
+        dispatcher = CountingDispatcher(_dispatcher(host, auth, executor_token_file=args.executor_token_file))
+        rt = runtime_for(host, auth, dispatcher, subscription_research=args.subscription_research)
         signal.signal(signal.SIGTERM, rt.request_stop)        # G4: launchd and systemd stop with SIGTERM
         signal.signal(signal.SIGINT, rt.request_stop)
         if not args.once:
@@ -410,8 +427,9 @@ def _run_v2(words) -> int:
         rt.start_contact()
         stopped = False
         while True:
-            for mirror in host.mirrors.values():
-                _fetch(mirror)
+            if not args.subscription_research:
+                for mirror in host.mirrors.values():
+                    _fetch(mirror)  # subscription executor uses only retained exact-commit mirrors
             try:
                 out = runner.run_once(rt.dispatcher, rt.cfg)
                 print(json.dumps({k: out.get(k) for k in ("state", "request_id", "delivered", "code") if k in out}),

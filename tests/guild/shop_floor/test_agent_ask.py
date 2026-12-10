@@ -383,7 +383,7 @@ def test_the_block_is_bounded_cut_visibly_and_what_did_not_fit_comes_next_turn_w
         for i in range(6):
             if f"REPORT-{i} " in text:
                 seen_reports.append(i)
-        assert "[cut:" in text and "x" * (agent_ask.REPORT_CHARS + 1) not in text                         # an over-long report is cut, and the cut is visible
+        assert "[cut:" not in text and "the whole text is in the conversation" not in text              # a report the ledger keeps reaches MC whole (chain break 6)
         svc.mark_told(cid, included)
         assert rounds < 20
     assert sorted(seen_reports) == list(range(6)) and len(seen_reports) == 6 and rounds >= 2         # every report once, over more than one turn
@@ -1008,3 +1008,81 @@ def test_a_spoken_card_id_sends_that_card_once(asks):
     assert len(sent) == 1 and sent[0]["request"]["to"] == "grok" and sent[0]["request"]["action"] == "this fix part"
     *_, again = _ask(asks, spoken.lower(), cid=cid)
     assert len(_requests(asks)) == 1 and "No send card" in again[-1]["reply_note"]["text"]
+
+
+def test_the_owner_opens_a_whole_report_from_its_link_and_mc_gets_it_whole(asks):
+    """Chain break 6 (9 Dec): a 3,000-character cut hid the reviewer's main warning, and the owner had no link."""
+    client, token, cid, rid = _open_one(asks)
+    root = _ledger(asks)
+    ar.receipt(root, rid, "claude-code")
+    report = "Finding A. " + "y" * 9000 + " Finding E: snooze must not be a GET link."
+    ar.result(root, rid, "claude-code", report)
+    page = client.get(f"{API}/conversations/{cid}/agent-requests/{rid}/report")
+    assert page.status_code == 200 and page.mimetype == "text/plain" and page.headers["X-Content-Type-Options"] == "nosniff"
+    assert report in page.get_data(as_text=True) and "not a verification and not an approval" in page.get_data(as_text=True)
+    assert client.get(f"{API}/conversations/c-132bc60f078e/agent-requests/{rid}/report").status_code in (403, 404)   # not this conversation
+    assert client.get(f"{API}/conversations/{cid}/agent-requests/r-{'0' * 24}/report").status_code == 404
+    svc = asks.app.extensions[next(k for k, v in asks.app.extensions.items() if isinstance(v, dict) and "agent_asks" in v)]["agent_asks"]
+    text, _ = svc.status_block(cid)
+    assert "Finding E: snooze must not be a GET link." in text and "[cut:" not in text
+    assert f"/api/v1/conversations/{cid}/agent-requests/{rid}/report" in text.split("END ")[-1]                       # the link is the platform's, outside the agent's text
+    [doc] = [d for d in _requests(asks) if d["request"]["request_id"] == rid]
+    notes = dict((k, t) for k, t, _ in svc._notes_for(doc))
+    assert "[Open the whole report](" in notes[f"reqres-{rid}"] and "the link above opens it in full" in notes[f"reqres-{rid}"]
+
+
+def test_an_agent_recorded_as_unavailable_is_never_sent_the_request_and_the_others_are(tmp_path):
+    import json as _json
+    (tmp_path / "availability.json").write_text(_json.dumps({"agents": {"codex": {"until": "2099-01-01T00:00:00Z", "why": "usage limit"}}}))
+    svc = AskService(str(tmp_path))
+    made = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review the plan."}, "n-1", ["codex", "grok"])
+    assert [(m["to"], m["ok"]) for m in made] == [("codex", False), ("grok", True)]
+    assert made[0]["request_id"] is None and "Codex cannot take work until" in made[0]["error"] and "Grok" in made[0]["error"]
+    from core import agent_requests as ar
+    assert [d["request"]["to"] for d in ar.for_conversation(str(tmp_path), "c-0123456789abcdef")] == ["grok"]
+    text, _ = svc.status_block("c-0123456789abcdef")
+    assert "Agents that cannot take work now" in text and "Codex until 01 Jan 00:00 UTC" in text
+
+
+def test_a_typed_review_carries_its_attachment_to_the_ledger(tmp_path):
+    svc = AskService(str(tmp_path))
+    rid = "r-" + "b" * 24
+    envelope = {"purpose": "review", "item": None, "pull_request": {"number": 867, "head_sha": "a" * 40},
+                "owner": {"note": "n-1", "sha256": "0" * 64, "text": "review PR 867"},
+                "analysis": {"by": "master-craftsman", "text": "PR 867"}, "allowed_effects": ["none"],
+                "authorization": {"kind": "standing_review", "source_note": "n-1"}, "scrubbed": False}
+    made = svc.ask_typed("c-0123456789abcdef", "grok", rid, "Review only, of pull request #867.", envelope,
+                         attachment={"name": "pr-867-aaaaaaaaaaaa.diff", "text": "diff --git a/a.py b/a.py\n+y"})
+    assert made["ok"] is True
+    from core import agent_requests as ar
+    assert ar.read_attachment(str(tmp_path), made["request_id"]).endswith("+y")
+    from core.agent_requests import ledger
+    import pytest as _pytest
+    for bad in ({"number": "867", "head_sha": "a" * 40}, {"number": 867, "head_sha": "main"}):
+        with _pytest.raises(ar.Refused):
+            ledger.clean_envelope({**envelope, "pull_request": bad})
+    with _pytest.raises(ar.Refused):
+        ledger.clean_envelope({k: v for k, v in envelope.items() if k != "pull_request"})
+
+
+def test_a_retry_of_an_accepted_ask_is_frozen_even_if_the_attachment_changed(tmp_path):
+    svc = AskService(str(tmp_path))
+    first = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review PR 870."}, "n-9", ["claude-code"],
+                    attachment={"name": "pr-870-aaaaaaaaaaaa.diff", "text": "diff one"})
+    again = svc.ask({"id": "c-0123456789abcdef"}, {"text": "Review PR 870."}, "n-9", ["claude-code"],
+                    attachment={"name": "pr-870-bbbbbbbbbbbb.diff", "text": "diff two"})
+    assert first[0]["ok"] is True and first[0]["created"] is True
+    assert again[0]["ok"] is True and again[0]["created"] is False
+    assert again[0]["request_id"] == first[0]["request_id"] and again[0]["attached"]["name"] == "pr-870-aaaaaaaaaaaa.diff"
+
+
+def test_mc_is_told_the_diff_went_only_when_it_did(tmp_path):
+    from types import SimpleNamespace
+    from minimoi_portal.guild_ui.mc_tools_wiring import AgentAsker
+    svc = AskService(str(tmp_path))
+    pr = {"name": "pr-870-aaaaaaaaaaaa.diff", "text": "diff"}
+    made, _ = AgentAsker(svc)("c-0123456789abcdef", "Review PR 870.", "n-1", ["claude-code"], pr_attachment=pr)
+    assert made[0].get("pr_attached") is True
+    hand = AgentAsker(svc, handoffs=lambda cid, text: {"name": "handoff.md", "text": "pasted"})
+    made, _ = hand("c-0123456789abcdef", "Review PR 870 with the hand-off.", "n-2", ["claude-code"], pr_attachment=pr)
+    assert made[0]["ok"] and not made[0].get("pr_attached")

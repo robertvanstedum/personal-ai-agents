@@ -272,6 +272,18 @@ BACKEND_IMPORT_EXPECTED = {
     "services/partnership_tasks/planning_studio.py": ("core.jobs.status",),
     "services/partnership_tasks/team_repositories.py": ("utils.credential_scrub",),
     "services/partnership_tasks/notebook.py": ("utils.credential_scrub",),
+    # INIT-2026-0024. These run in the portal and scheduler images, and a change to what they read rebuilds both: the
+    # publication candidate's writer and its kept files, and the agent-work read (its journal and its scrubbed text).
+    "core/agent_publisher/retained.py": ("core.workshop_journal.artifacts",),
+    "services/partnership_tasks/publication_candidates.py": ("core.workshop_journal.errors",),
+    "services/partnership_tasks/agent_work_journal.py": ("core.workshop_journal.artifacts",),
+    "services/partnership_tasks/agent_work_view.py": ("utils.credential_scrub",),
+    # INIT-2026-0024, not run by any service yet: the publisher's base check, the kept-file read, the return of a finished
+    # run, and the coordinator's local design.
+    "core/agent_publisher/git_base.py": ("core.workshop_journal.artifacts",),
+    "services/partnership_tasks/agent_work_retained.py": ("core.workshop_journal.artifacts",),
+    "services/agent_terminal_return/passive.py": ("core.workshop_journal.artifacts",),
+    "services/agent_coordinator/local_design.py": ("core.workshop_journal.journal",),
 }
 SKIPPED_DIRS = {".git", "node_modules", "venv", "ai-env", ".venv", "_working", ".claude", "__pycache__"}
 
@@ -506,8 +518,8 @@ def test_portal_cannot_silently_start_using_documents_only_agent_tools(tmp_path)
     assert _guild_importers(tmp_path) == []
 
 
-# The MC delegation runner: the portal reads four exact files (through its dispatcher and core/agent_requests); the rest
-# runs only in the Mac runner's own bundle. Keep that ownership coupled to actual imports, as for the Guild helpers.
+# The MC delegation runner: the portal and scheduler images read exact files (through the dispatcher and core/agent_requests);
+# the rest runs only in the Mac runner's own bundle and in the new worker an operator installs. Keep that ownership coupled to actual imports, as for the Guild helpers.
 MC_RUNNER = "core.mc_delegation_runner"
 MC_DISPATCHER = "core.mc_delegation_dispatcher"
 # Portal-owned homes that may read the runner's portal files (and nothing else of the runner).
@@ -515,19 +527,24 @@ MC_RUNNER_PORTAL_HOMES = ("minimoi_portal/", "core/mc_delegation_dispatcher/", "
 # Who may import the portal's dispatcher: the portal, the dispatcher itself, the Mac runner's client of its door, and
 # build supervision (core/supervision/, in the portal image with the supervisor): its check-in reads the runtime's
 # snapshot and shares its delegation rules, and its runtime link is the owner path (host runtime S1-G).
-MC_DISPATCHER_HOMES = ("minimoi_portal/", "core/mc_delegation_dispatcher/", "core/supervision/")
+# The task service and partnership worker (scheduler image, and the portal's client of them) compile, admit and read cards with
+# it (B4 v0.6); paid-work grants and the provider broker are loaded by the dispatcher itself. A dispatcher change rebuilds both
+# images (the core/ fallback), and so does a change to the runner files it carries (MC_RUNNER_SCHEDULER_FILES).
+MC_DISPATCHER_HOMES = ("minimoi_portal/", "core/mc_delegation_dispatcher/", "core/supervision/", "services/partnership_tasks/",
+                       "core/minimoi_actions/", "services/agent_provider_broker/")
+# INIT-2026-0024's new worker, its publisher and their operator tools: installed by an operator, carried by no release. They may
+# use the whole runner and the dispatcher. test_live_services_reach_only_the_runner_files_they_release keeps that true: it
+# follows the live services' real imports and fails when one of them starts to load a file from here.
+NEW_WORKER_HOMES = ("services/agent_executor_build/", "services/agent_executor_linux/", "services/agent_executor_observer/",
+                    "services/agent_executor_runtime/", "services/agent_publisher_runtime/")
+# The same, for the dispatcher alone: the new worker's admission, and the recovery rehearsal an operator runs by hand.
+NEW_WORKER_FILES = {"services/agent_coordinator/executor_admission.py", "scripts/agent_framework_recovery/scenario.py"}
 MC_DISPATCHER_FILES = {"core/mc_delegation_runner/cli.py",
                        "core/mc_delegation_runner/host.py",     # the door's one URL allowlist (S1-D review N4)
                        # P1-a: the witness reads the snapshot through the door's read path (its client's refusal of a
                        # redirect) and the authority file's host values; the supervisor runs the authority's timers.
                        "core/mc_delegation_runner/witness.py", "services/supervisor/main.py",
-                       # Partnership v1.1 (B4 v0.6): the task service compiles a delegated card with the authority's
-                       # card catalogue (service.py, request_admission); the partnership worker admits it and reads
-                       # results (harness_port.py, runner_door.py, worker.py); MC's task tools compose cards
-                       # (core/mc_tools/tasks_adapter.py). The cos-scheduler image (task service, worker) and the
-                       # portal image both carry core/, so a dispatcher change redeploys both (the core/ fallback).
-                       "services/partnership_tasks/service.py", "services/partnership_tasks/harness_port.py",
-                       "services/partnership_tasks/runner_door.py", "services/partnership_tasks/worker.py",
+                       # MC's task tools compose cards with the authority's card catalogue (portal image).
                        "core/mc_tools/tasks_adapter.py"}
 
 
@@ -549,7 +566,7 @@ def _mc_runner_importers(root):
     found = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root).as_posix()
-        if SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith(("tests/", "prototype-lab/", "planning-studio/")):
+        if SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith(("tests/", "prototype-lab/", "planning-studio/", *NEW_WORKER_HOMES)):
             continue
         try:
             names = _runner_names(rel, path.read_text(errors="ignore"))
@@ -567,20 +584,75 @@ def _mc_runner_importers(root):
             found.append(rel)
             continue
         if (any(n == MC_DISPATCHER or n.startswith(MC_DISPATCHER + ".") for n in names)
-                and not rel.startswith(MC_DISPATCHER_HOMES) and rel not in MC_DISPATCHER_FILES):
+                and not rel.startswith(MC_DISPATCHER_HOMES) and rel not in MC_DISPATCHER_FILES | NEW_WORKER_FILES):
             found.append(rel)                                        # the dispatcher carries the runner's portal files
     return found
 
 
-def test_mc_runner_files_redeploy_only_the_portal_or_nothing():
-    from scripts.ci.classify_release import MC_RUNNER_LOCAL_FILES, MC_RUNNER_PORTAL_FILES
+# What each release service starts from this code. Supervisor runs the portal image; the task service, the partnership worker and
+# the helpers run the scheduler image.
+LIVE_ENTRIES = {"portal": ("minimoi_portal", "services/supervisor"),
+                "cos-scheduler": ("domains/cos", "services/partnership_tasks/http_api.py", "services/partnership_tasks/worker.py",
+                                  "services/helper_seats")}
+
+
+def _reached(root, starts):
+    """Every repository file those entries load, following imports (also inside functions) from file to file: {file: loaded by}."""
+    def file_of(module):
+        base = root / module.replace(".", "/")
+        return next((p for p in (base.with_suffix(".py"), base / "__init__.py") if module and p.is_file()), None)
+
+    queue = [p for s in starts for p in ([root / s] if s.endswith(".py") else sorted((root / s).rglob("*.py")))]
+    by = dict.fromkeys(queue)
+    while queue:
+        path = queue.pop()
+        source = path.read_text(errors="ignore")
+        names = _imported_names(source)
+        package = path.relative_to(root).parent.parts
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                base = ".".join((*package[:len(package) - node.level + 1], *([node.module] if node.module else [])))
+                names |= {base, *(f"{base}.{a.name}" for a in node.names)}
+        names |= {".".join(n.split(".")[:i]) for n in names for i in range(1, n.count(".") + 1)}      # a package's __init__ runs too
+        for found in filter(None, map(file_of, names)):
+            if found not in by:
+                by[found] = path
+                queue.append(found)
+    return {p.relative_to(root).as_posix(): q and q.relative_to(root).as_posix() for p, q in by.items()}
+
+
+def test_live_services_reach_only_the_runner_files_they_release():
+    """Read from the code, not from a list: every runner file a live service loads is released with that service, and no live
+    service loads the Mac's or the new worker's own files. (8 Dec 2026: four files the scheduler loads released only the portal.)"""
+    from scripts.ci.classify_release import MC_RUNNER_LOCAL_FILES
+    root = Path(__file__).resolve().parent.parent
+    for service, entries in LIVE_ENTRIES.items():
+        reached = _reached(root, entries)
+        runner = sorted(f for f in reached if f.startswith("core/mc_delegation_runner/"))
+        assert "core/mc_delegation_runner/envelope.py" in runner                       # the trace works
+        assert {f: reached[f] for f in runner if service not in classify([f])[1]} == {}, service
+        assert {f: by for f, by in reached.items() if f in MC_RUNNER_LOCAL_FILES | NEW_WORKER_FILES or f.startswith(NEW_WORKER_HOMES)} == {}, service
+
+
+def test_the_trace_follows_relative_late_and_package_imports(tmp_path):
+    for rel, source in {"svc/main.py": "def late():\n    from . import near\n", "svc/near.py": "from core.pkg.leaf import x\n",
+                        "core/pkg/__init__.py": "from .side import y\n", "core/pkg/leaf.py": "x = 1\n", "core/pkg/side.py": "y = 1\n",
+                        "core/pkg/unused.py": "z = 1\n"}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(source)
+    assert set(_reached(tmp_path, ("svc/main.py",))) == {"svc/main.py", "svc/near.py", "core/pkg/__init__.py", "core/pkg/leaf.py", "core/pkg/side.py"}
+
+
+def test_mc_runner_files_redeploy_their_readers_or_nothing():
+    from scripts.ci.classify_release import MC_RUNNER_LOCAL_FILES, MC_RUNNER_PORTAL_FILES, MC_RUNNER_SCHEDULER_FILES
     on_disk = {p.relative_to(Path(__file__).resolve().parent.parent).as_posix()
                for pattern in ("*.py", "*.json")                                 # code, and the launch policy's data file
                for p in (Path(__file__).resolve().parent.parent / "core" / "mc_delegation_runner").glob(pattern)}
     assert MC_RUNNER_PORTAL_FILES | MC_RUNNER_LOCAL_FILES == on_disk                  # every runner file has a decided owner
     assert not MC_RUNNER_PORTAL_FILES & MC_RUNNER_LOCAL_FILES
+    assert MC_RUNNER_SCHEDULER_FILES < MC_RUNNER_PORTAL_FILES
     for path in MC_RUNNER_PORTAL_FILES:
-        assert classify([path]) == ("domain", ("portal",)), path
+        assert classify([path]) == ("domain", ("portal", "cos-scheduler") if path in MC_RUNNER_SCHEDULER_FILES else ("portal",)), path
     for path in MC_RUNNER_LOCAL_FILES:
         assert classify([path]) == ("documents", ()), path
     # Similar names, and new neighbours, keep the conservative core fallback.
@@ -602,8 +674,12 @@ def test_mc_runner_has_no_unclassified_production_consumer():
     # the witness, a portal-side runner file, only from the runtime layer, docker-compose.runtime.prod.yml.)
     paths = [root / ".github/workflows/deploy.yml", root / "docker-compose.prod.yml",
              root / "docker-compose.yml", root / "scripts/operations/deploy_scoped_release.sh"]
-    paths.extend(p for p in (root / "docker").rglob("*") if p.is_file())
-    assert [str(p.relative_to(root)) for p in paths if "mc_delegation_runner" in p.read_text(errors="ignore")] == []
+    # INIT-2026-0024's new worker has its own images (docker/agent-framework-*): an operator builds them, and nothing else
+    # here may name them.
+    paths.extend(p for p in (root / "docker").rglob("*") if p.is_file()
+                 and not p.relative_to(root / "docker").parts[0].startswith("agent-framework-"))
+    assert [(str(p.relative_to(root)), word) for p in paths for word in ("mc_delegation_runner", "agent-framework-")
+            if word in p.read_text(errors="ignore")] == []
 
 
 def test_mc_runner_guard_detects_new_consumers_and_runner_only_files_reaching_the_portal(tmp_path):
@@ -1042,7 +1118,8 @@ def test_the_host_runtime_installer_redeploys_nothing_and_no_service_runs_it():
 
 
 def test_the_test_selector_and_nightly_workflow_redeploy_nothing():
-    assert classify(["scripts/ci/select_tests.py", "scripts/ci/nightly_report.py", ".github/workflows/nightly-tests.yml"]) == ("documents", ())
+    assert classify(["scripts/ci/select_tests.py", "scripts/ci/nightly_report.py", ".github/workflows/nightly-tests.yml",
+                     ".github/workflows/branch-guards.yml"]) == ("documents", ())
     assert classify([".github/workflows/deploy-mc-agent.yml"]) == ("full", ALL_SERVICES)          # other workflows keep the fallback
 
 

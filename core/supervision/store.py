@@ -654,9 +654,36 @@ class Store:
                    OR finished_at > clock_timestamp() - make_interval(hours => %s)
                 ORDER BY created_at DESC LIMIT 30""", (hours,))
             jobs = cur.fetchall()
-            cur.execute("""SELECT runner_id, state, seen_at, clock_timestamp() AS now
-                FROM guild.mc_delegation_runners ORDER BY seen_at DESC LIMIT 5""")
+            # should_report: a version 1 runner (its capabilities are an object; a version 2 host's are a list, and the runtime's
+            # snapshot watches those; the sweeper, the authority and readers have none) that holds no job now: a busy one renews
+            # its job, not this row. Those rows first, so a quiet one is never cut off.
+            cur.execute("""SELECT r.runner_id, r.state, r.seen_at, clock_timestamp() AS now,
+                    COALESCE(jsonb_typeof(r.capabilities)='object' AND r.capabilities <> '{}'::jsonb, false) AND NOT EXISTS (SELECT 1 FROM guild.mc_delegations d
+                        WHERE d.runner_id=r.runner_id AND d.state IN ('claimed', 'running')) AS should_report
+                FROM guild.mc_delegation_runners r ORDER BY should_report DESC, r.seen_at DESC LIMIT 5""")
             return {"jobs": jobs, "runners": cur.fetchall()}
+        return self._run(q)
+
+    def delegated_work(self, *, hours):
+        """(jobs, runners) for core.owner_waiting.agent_work: every job not ended, and those ended in the last ``hours``,
+        the running ones first, then newest first. Raises LookupError where delegation was never installed."""
+        def q(cur):
+            cur.execute("SELECT to_regclass('guild.mc_delegations') IS NOT NULL AS present")
+            if not cur.fetchone()["present"]:
+                raise LookupError("delegation is not installed here")
+            cur.execute("""SELECT job_id, actor, scope, state, runner_id, created_at, started_at, finished_at, lease_until,
+                    left(brief, 4000) AS brief, result_detail->>'code' AS code, result_detail->>'pr_url' AS pr_url,
+                    clock_timestamp() AS now
+                FROM guild.mc_delegations
+                WHERE state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused', 'unknown')
+                   OR COALESCE(finished_at, started_at, created_at) > clock_timestamp() - make_interval(hours => %s)
+                ORDER BY state IN ('claimed', 'running') DESC, COALESCE(finished_at, started_at, created_at) DESC
+                LIMIT 60""", (hours,))
+            jobs = cur.fetchall()
+            # The table also holds the sweeper, the authority and readers: they report no capabilities and run nothing.
+            cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now, capabilities FROM guild.mc_delegation_runners
+                WHERE capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
+            return jobs, cur.fetchall()
         return self._run(q)
 
     def recent_exchanges(self, *, hours=24, limit=12, kinds=None):

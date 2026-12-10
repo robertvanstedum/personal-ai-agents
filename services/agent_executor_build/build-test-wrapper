@@ -1,0 +1,15 @@
+#!/usr/local/bin/python3 -I
+"""Fixed in-container pytest invocation; no shell, environment or argv passthrough."""
+import os
+import resource
+import sys
+if len(sys.argv)<3 or os.geteuid()!=65532 or sys.platform!='linux':raise SystemExit(2)
+seconds=int(sys.argv[1])
+if not 1<=seconds<=120:raise SystemExit(2)
+for path in sys.argv[2:]:
+    if path.startswith(('/','-')) or any(p in ('','.','..') or p.casefold()=='.git' for p in path.split('/')):raise SystemExit(2)
+resource.setrlimit(resource.RLIMIT_FSIZE,(1048576,1048576))
+resource.setrlimit(resource.RLIMIT_CPU,(seconds,seconds))
+resource.setrlimit(resource.RLIMIT_NOFILE,(64,64))
+resource.setrlimit(resource.RLIMIT_AS,(1536*1024*1024,1536*1024*1024))
+os.execve('/usr/local/bin/python3',['/usr/local/bin/python3','-I','-B','-m','pytest','-q','-p','no:cacheprovider','--',*sys.argv[2:]],dict(os.environ))

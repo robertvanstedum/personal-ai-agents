@@ -53,22 +53,44 @@ def blueprint(*, token, inbox, publication, access=None, access_token=None):
 
 
 class Port:
-    def __init__(self, *, read_outbox, endpoints, channel, session=None):
+    def __init__(self, *, read_outbox, endpoints, channel, session=None, terminal_endpoints=None):
         if channel not in ('wake','publication') or set(endpoints)-{'mc','cos'}:
             raise ValueError('invalid return transport')
-        for url,token in endpoints.values():
+        terminal_endpoints = dict(terminal_endpoints or {})
+        if set(terminal_endpoints)-{'mc','cos'} or (terminal_endpoints and channel!='publication'):
+            raise ValueError('invalid terminal transport')
+        for url,token in list(endpoints.values())+list(terminal_endpoints.values()):
             parsed=urlsplit(url)
             if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
                 raise ValueError('invalid recipient endpoint')
         self.read_outbox,self.endpoints,self.channel=read_outbox,endpoints,channel
+        self.terminal_endpoints=terminal_endpoints
         self.session=session or requests.Session()
         if hasattr(self.session,'trust_env'):self.session.trust_env=False
 
+    def _endpoints(self,row):
+        if self.channel == 'publication':
+            kind=row.get('packet',{}).get('kind')
+            if kind == 'task_terminal_status':
+                return self.terminal_endpoints
+            if kind != 'helper_return_committed':
+                return {}
+        return self.endpoints
+
+    def ready_for(self,row):
+        """Local configured capability only, not remote health or delivery proof.
+
+        Terminal traffic never falls back to a legacy helper endpoint. Endpoint
+        configuration must remain pinned across sends/reconciliation; changing a
+        destination requires preserving its attempt-fence state first.
+        """
+        return bool(row and row.get('packet',{}).get('lead') in self._endpoints(row))
+
     def _call(self,action,body):
         row=self.read_outbox(body['operation_id'])
-        if not row or row['packet']['lead'] not in self.endpoints:
+        if not self.ready_for(row):
             raise DestinationUnreachable()
-        url,token=self.endpoints[row['packet']['lead']]
+        url,token=self._endpoints(row)[row['packet']['lead']]
         secret=token() if callable(token) else token
         try:
             response=self.session.post(url.rstrip('/')+PATH+'/'+self.channel+'/'+action,
@@ -97,9 +119,17 @@ def configured_ports(env,reader):
         url=env['PARTNERSHIP_'+lead.upper()+'_RETURN_URL']
         path=env['PARTNERSHIP_'+lead.upper()+'_RETURN_TOKEN_FILE']
         endpoints[lead]=(url,lambda p=path:read_token(p))
+    terminal_endpoints={}
+    for lead in ('mc','cos'):
+        prefix='PARTNERSHIP_'+lead.upper()+'_TERMINAL_RETURN_'
+        url,path=env.get(prefix+'URL'),env.get(prefix+'TOKEN_FILE')
+        if bool(url) != bool(path):
+            raise ValueError('terminal endpoint and token file must be configured together')
+        if url:
+            terminal_endpoints[lead]=(url,lambda p=path:read_token(p))
     read=lambda op:reader.get('outbox',op)
     return (Port(read_outbox=read,endpoints=endpoints,channel='wake'),
-            Port(read_outbox=read,endpoints=endpoints,channel='publication'))
+            Port(read_outbox=read,endpoints=endpoints,channel='publication',terminal_endpoints=terminal_endpoints))
 
 
 class AccessClient:

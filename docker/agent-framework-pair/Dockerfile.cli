@@ -1,0 +1,15 @@
+# Template only. assemble.py requires externally approved immutable base/binary pins.
+# 0555: COPY --chmod can also set the mode of a directory it makes, and the worker must enter it.
+# PATH is set because a base may put its own folder first; the engine accepts only this value.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY --chmod=0555 retained/claude /opt/claude/claude
+COPY --chmod=0555 relay/__init__.py relay/relay.py relay/entrypoint.py relay/command.py /opt/minimoi-relay/agent_executor_relay/
+COPY --chmod=0555 bin/stdio-relay bin/cli-entrypoint /opt/executor-tools/
+COPY --chmod=0555 barrier/__init__.py barrier/common.py barrier/helper.py /opt/minimoi-barrier/agent_executor_barrier/
+COPY --chmod=0555 bin/cli-gated-entrypoint /opt/executor-tools/cli-gated-entrypoint
+USER 65531:65531
+WORKDIR /work
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/work LANG=C.UTF-8 LC_ALL=C.UTF-8
+ENTRYPOINT ["/opt/executor-tools/cli-gated-entrypoint"]
+CMD []

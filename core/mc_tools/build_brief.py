@@ -101,8 +101,11 @@ def card_words(agent_name: str, job_title: str, design: dict) -> str:
             f"Design: “{design['title']}”, revision {design['revision']} (sha256 {design['sha256'][:12]}). {lead}\n\n"
             f"{shown}{tail}\n\n"
             f"What happens: {agent_name} builds it in a fresh copy of the repository on its own branch mc/…, in a "
-            "sandbox, and runs the tests on its own work. The runner runs the tests itself. A DRAFT pull request is "
-            "opened only if the runner is set up to publish. Nothing is merged, released or deployed. "
+            "sandbox, never on an existing branch: if the design says to work on an open pull request, this becomes a "
+            "separate draft pull request instead, built from main WITHOUT that pull request's changes, so the two must "
+            "be merged together unless this design carries the whole change (chain breaks 21, 57). It runs the tests on "
+            "its own work. The runner runs the tests itself. A DRAFT pull request is opened only if the runner is set up "
+            "to publish. Nothing is merged, released or deployed. "
             f"{limits(agent_name)} {PUBLIC} The "
             "brief is this design at this exact revision, with your own message; if the document changes before you "
             "answer, nothing starts.")

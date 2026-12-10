@@ -255,7 +255,8 @@ def read_attachment(root: str, rid: str) -> str | None:
 def clean_envelope(envelope) -> dict:
     """A typed request's fields, or Refused. It carries no lifecycle or recovery of its own: pickups and results bind to the
     request, and all recovery lives in the stores. It grants nothing: review and analysis only, and no effects."""
-    if not isinstance(envelope, dict) or set(envelope) != {"purpose", "item", "owner", "analysis", "allowed_effects", "authorization", "scrubbed"}:
+    keys = {"purpose", "item", "owner", "analysis", "allowed_effects", "authorization", "scrubbed"}
+    if not isinstance(envelope, dict) or set(envelope) - {"pull_request"} != keys:
         raise Refused("invalid", "Bad request envelope.")
     if envelope["purpose"] not in ENVELOPE_PURPOSES:
         raise Refused("invalid", "A typed request is for review or analysis only.")
@@ -264,9 +265,12 @@ def clean_envelope(envelope) -> dict:
     if type(envelope["scrubbed"]) is not bool or not isinstance(envelope["authorization"], dict) \
             or set(envelope["authorization"]) != {"kind", "source_note"} or envelope["authorization"]["kind"] != "standing_review":
         raise Refused("invalid", "Bad request envelope.")
-    item = envelope["item"]
-    if envelope["purpose"] == "review" and item is None:
-        raise Refused("invalid", "A review names one item.")
+    item, pr = envelope["item"], envelope.get("pull_request")
+    if pr is not None and (not isinstance(pr, dict) or type(pr.get("number")) is not int
+                           or not re.fullmatch(r"[0-9a-f]{40}", str(pr.get("head_sha")))):
+        raise Refused("invalid", "A pull request is named by its number and head commit.")    # chain break 18
+    if envelope["purpose"] == "review" and item is None and pr is None:
+        raise Refused("invalid", "A review names one item or one pull request.")
     if item is not None and (not isinstance(item, dict) or type(item.get("id")) is not int
                              or not _SHA.fullmatch(str(item.get("revision")))):
         raise Refused("invalid", "A typed request binds to an item revision.")

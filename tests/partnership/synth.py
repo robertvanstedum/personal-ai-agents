@@ -62,8 +62,8 @@ GRANTS = Grants([
 ])
 
 
-def service(root, clock=lambda: NOW, environment="synthetic"):
-    return TaskService(root, environment, bindings(environment), grants=GRANTS, clock=clock)
+def service(root, clock=lambda: NOW, environment="synthetic", **settings):
+    return TaskService(root, environment, bindings(environment), grants=GRANTS, clock=clock, **settings)
 
 
 _ids = itertools.count(1)
