@@ -56,10 +56,16 @@ class Source:
                     cur.execute(sql,params);self.wait()
                     return cur.fetchall() if cur.description else []
             return work(q)
-        except Unavailable:raise
-        except Exception:raise Unavailable('recall_database_unavailable') from None
+        except Exception as exc:
+            # A query given up on (deadline, timeout, any error) may still be running on this connection: drop it, so
+            # recheck() and later pages start clean (Grok, PR 883).
+            self.close();self.conn=None
+            if isinstance(exc,Unavailable):raise
+            raise Unavailable('recall_database_unavailable') from None
     def close(self):
-        if self.conn is not None:self.conn.close()
+        if self.conn is not None:
+            try:self.conn.close()
+            except Exception:pass
     def metadata(self,cid):
         self.check_time()
         try:
@@ -187,36 +193,34 @@ class Source:
         while len(hits)<limit:
             # Leave time to recheck and answer; a stop here is said as time_limit with a continuation.
             if time.monotonic()>=self.deadline-0.4:break
-            params['off']=position
+            params['off'],params['nc']=position,bool(first and offset)
             def work(q):
                 q("SELECT set_config('statement_timeout',%s,false)",[remaining_ms()])
                 return q("""WITH cap AS (SELECT id FROM guild.floor_messages WHERE floor=%(cf)s AND request_id=%(req)s
                         AND author=%(me)s AND author_kind='owner' AND record_mode='on_record'),
-                    page AS (SELECT id,floor,author,author_kind,created_at,length(text) AS chars,
-                            strpos(lower(text),lower(%(anchor)s)) AS at,text FROM guild.floor_messages
+                    matches AS NOT MATERIALIZED (SELECT id,floor,author,author_kind,created_at,text FROM guild.floor_messages
                         WHERE floor LIKE %(prefix)s AND record_mode='on_record' AND author_kind IN ('owner','agent','platform')
                           AND (floor<>%(cf)s OR id<(SELECT id FROM cap))
-                          AND id<=coalesce(%(b)s,9223372036854775807)"""+match+"""
+                          AND id<=coalesce(%(b)s,9223372036854775807)"""+match+"""),
+                    page AS (SELECT id,floor,author,author_kind,created_at,length(text) AS chars,
+                            strpos(lower(text),lower(%(anchor)s)) AS at,text FROM matches
                         ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC OFFSET %(off)s LIMIT %(lim)s)
                     SELECT (SELECT id FROM cap),coalesce(%(b)s,(SELECT max(id) FROM guild.floor_messages),0),
                       (SELECT json_agg(json_build_object('id',id,'floor',floor,'who',author,'author_kind',author_kind,
                           'created_at',created_at,'note_characters',chars,'match_offset',greatest(at-1,0),
                           'character_offset',greatest(at-61,0),'text',substr(text,greatest(1,at-60),320))
-                          ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC) FROM page)""",params)[0]
+                          ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC) FROM page),
+                      -- A continuation's first page also counts its candidates, in the same statement and time.
+                      CASE WHEN %(nc)s THEN (SELECT count(*) FROM matches) END""",params)[0]
             try:
-                cap,b,rows=self.run(work)
+                cap,b,rows,total=self.run(work)
                 if cap is None:raise Unavailable('recall_owner_turn_not_found')
                 params['b']=boundary=int(b)
                 rows=rows or []
                 if first and offset and not rows:
                     # Nothing left at a continuation's position: a genuine end only if exactly that many candidates
                     # match; a changed or made-up position is refused, never answered as a finished, empty search.
-                    def count(q):
-                        q("SELECT set_config('statement_timeout',%s,false)",[remaining_ms()])
-                        return q("""SELECT count(*) FROM guild.floor_messages WHERE floor LIKE %(prefix)s
-                            AND record_mode='on_record' AND author_kind IN ('owner','agent','platform')
-                            AND (floor<>%(cf)s OR id<%(cap)s) AND id<=%(b)s"""+match,{**params,'cap':cap})[0][0]
-                    if self.run(count)!=offset:raise Unavailable('recall_cursor_invalid')
+                    if total!=offset:raise Unavailable('recall_cursor_invalid')
                     exhausted=True;break
                 first=False
                 floors={r['floor'] for r in rows}-foreign-left_foreign

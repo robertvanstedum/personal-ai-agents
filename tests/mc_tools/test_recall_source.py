@@ -100,7 +100,7 @@ def test_a_slow_later_page_keeps_the_hits_already_found(tmp_path):
                note_characters=6,match_offset=0,character_offset=0)]
     page+=[dict(id=99-i,floor='guild/not-a-conversation',who='robert',author_kind='owner',created_at='2026-12-01',
                 text='walrus',note_characters=6,match_offset=0,character_offset=0) for i in range(23)]
-    calls=iter([(1,100,page),[],Unavailable('recall_database_unavailable')])
+    calls=iter([(1,100,page,None),[],Unavailable('recall_database_unavailable')])
     def run(work):
         value=next(calls)
         if isinstance(value,Exception):raise value
@@ -115,3 +115,11 @@ def test_recheck_has_its_own_time_after_a_search_kept_hits_at_its_limit(tmp_path
     s.current=lambda cid,request_id:None;s.current_scope=(C,'r')
     s.deadline=time.monotonic()-1                                       # the search's own time is used up
     s.recheck()                                                         # no recall_deadline: half a second of its own
+
+
+def test_a_failed_query_drops_its_connection_so_the_next_one_starts_clean(tmp_path):
+    s,_=fixture(tmp_path);s.deadline=time.monotonic()+5
+    closed=[];s.conn=SimpleNamespace(close=lambda:closed.append(1))
+    def work(q):raise Unavailable('recall_deadline')
+    with pytest.raises(Unavailable,match='recall_deadline'):s.run(work)
+    assert closed==[1] and s.conn is None
