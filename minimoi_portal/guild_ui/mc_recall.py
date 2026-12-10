@@ -14,6 +14,8 @@ _log = logging.getLogger("mc_tools")
 # A conversation file keeps documents, turn files, attachments and route turns beside the six fields recall needs, so an
 # active chat grows past the 16 KB this read once allowed (#881, staging 9 Dec: one file aborted every recall).
 METADATA_MAX = 1024 * 1024
+# Entries recall lists. Staging held 802 on 9 Dec, near the old 1000; search covers them all now, so the bound is raised.
+DIRECTORY_MAX = 5000
 FIELDS = ('id', 'principal', 'legacy', 'archived', 'notes_floor', 'scope', 'created_at')   # all recall reads or compares; created_at never changes
 
 class Excluded(Exception):
@@ -97,7 +99,7 @@ class Source:
                     names=[]
                     for entry in entries:
                         self.check_time();names.append(entry.name)
-                        if len(names)>1000:raise Unavailable('recall_directory_bound')
+                        if len(names)>DIRECTORY_MAX:raise Unavailable('recall_directory_bound')
             finally:os.close(fd)
         except OSError:raise Unavailable('recall_folder_unreadable') from None
         result=[]
@@ -169,6 +171,56 @@ class Source:
         if any(r['author_kind'] not in ('owner','agent','platform') or not isinstance(r['text'],str) for r in rows):
             raise Unavailable('recall_rows_invalid')
         return rows,int(b)
+    def search(self,convs,words,current,request_id,boundary,offset,limit,anchor=None):
+        """One query over every listed conversation's notes (#881): on-record notes holding every word, the current
+        conversation's first, then newest first. The current request and anything after it are left out; a
+        conversation with another owner's notes is left out whole and counted. Returns (hits, boundary, foreign)."""
+        self.check_time()
+        by_floor={c['notes_floor']:c for c in convs}
+        if not by_floor:return [],int(boundary or 0),0
+        cur_floor=self.services.floor.floor+'/'+current
+        params={'floors':sorted(by_floor),'cf':cur_floor,'req':request_id,'me':self.principal,
+                'b':boundary,'off':int(offset),'lim':int(limit),'anchor':anchor or max(words,key=len)}
+        # Only the excerpt around the longest word travels: a hit in a 1 MiB note costs 320 characters, not the note.
+        match=''
+        for i,w in enumerate(words):
+            params[f'w{i}']=w;match+=f" AND strpos(lower(text),lower(%(w{i})s))>0"
+        def work(q):
+            q("SELECT set_config('statement_timeout',%s,false)",[str(max(1,int((self.deadline-time.monotonic())*1000)))])
+            return q("""WITH cap AS (SELECT id FROM guild.floor_messages WHERE floor=%(cf)s AND request_id=%(req)s
+                    AND author=%(me)s AND author_kind='owner' AND record_mode='on_record'),
+                foreign_floors AS (SELECT DISTINCT floor FROM guild.floor_messages WHERE floor=ANY(%(floors)s)
+                    AND record_mode='on_record' AND author_kind='owner' AND author<>%(me)s),
+                scoped AS (SELECT m.id,m.floor,m.author,m.author_kind,m.text,m.created_at FROM guild.floor_messages m
+                    WHERE m.floor=ANY(%(floors)s) AND m.record_mode='on_record'
+                      AND m.floor NOT IN (SELECT floor FROM foreign_floors)
+                      AND (m.floor<>%(cf)s OR m.id<(SELECT id FROM cap))
+                      AND m.id<=coalesce(%(b)s,9223372036854775807)),
+                hits AS (SELECT * FROM scoped WHERE true"""+match+"""
+                    ORDER BY (floor=%(cf)s) DESC,created_at DESC,id DESC OFFSET %(off)s LIMIT %(lim)s)
+                SELECT (SELECT id FROM cap),
+                  coalesce(%(b)s,(SELECT max(id) FROM scoped),0),
+                  (SELECT count(*) FROM foreign_floors),
+                  (SELECT json_agg(json_build_object('id',id,'floor',floor,'who',author,'author_kind',author_kind,
+                      'created_at',created_at,'note_characters',length(text),'match_offset',at-1,
+                      'character_offset',greatest(0,at-61),'text',substr(text,greatest(1,at-60),320))
+                      ORDER BY (floor=%(cf)s) DESC,created_at DESC,id DESC)
+                   FROM (SELECT *,strpos(lower(text),lower(%(anchor)s)) AS at FROM hits) h)""",
+                params)[0]
+        try:cap,b,foreign,rows=self.run(work)
+        except Unavailable:raise
+        except Exception:raise Unavailable('recall_database_unavailable') from None
+        if cap is None:raise Unavailable('recall_owner_turn_not_found')
+        hits=[]
+        for row in rows or []:
+            conv=by_floor.get(row.pop('floor'))
+            if conv is None:raise Unavailable('recall_rows_invalid')
+            # Each hit's conversation file is read again and kept for recheck(): a change mid-recall stops it.
+            if conv['id'] not in self.checked:
+                if self.required(conv['id'])!=conv:raise Unavailable('recall_source_changed')
+                self.checked[conv['id']]=conv
+            hits.append({**row,'conversation_ref':conv['id']})
+        return hits,int(b),int(foreign)
     def recheck(self):
         self.check_time()
         self.current(*self.current_scope)

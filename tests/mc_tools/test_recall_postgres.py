@@ -79,9 +79,43 @@ class RecallTests(Base,unittest.TestCase):
         self.assertEqual(self.invoke(dict(action='find',query='needle'))['status'],'refused')
     def test_oversized_partial_and_open_refusal(self):
         self.add(D,'large','x'*1048577)
-        out=self.invoke(dict(action='find',query='needle'));self.assertEqual(out['status'],'done',out)
-        self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_oversized'],1)
+        # find searches every note in one query (#881), the large one too, and sends only excerpts; open still refuses.
+        self.add(D,'large-hit','y'*500000+' needle deep '+'z'*500000)
+        out=self.invoke(dict(action='find',query='needle deep'));self.assertEqual(out['status'],'done',out)
+        self.assertTrue(out['data']['complete'],out);self.assertEqual(out['data']['skipped_oversized'],0)
+        [hit]=out['data']['items'];self.assertEqual(hit['match_offset'],500001);self.assertLessEqual(len(hit['text']),320)
+        self.assertEqual(hit['note_characters'],1000013);self.assertIn('needle deep',hit['text'])
         self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_snapshot_too_large')
+    def test_one_query_finds_the_oldest_of_three_hundred_conversations(self):
+        # The owner's decision, 9 Dec (#881): every eligible conversation in one search, no conversation cap.
+        with self.connect() as conn,conn.cursor() as q:
+            for i in range(320):
+                cid=f'c-{0xb00000000000+i:012x}';self.meta(cid)
+                q.execute("INSERT INTO guild.floor_messages(floor,request_id,author,author_kind,author_label,text,record_mode,created_at)"
+                          " VALUES(%s,%s,%s,'owner','Owner',%s,'on_record',now())",('guild/'+cid,'n'+str(i),OWNER,'ordinary talk'))
+        old='c-0123456789ab';self.meta(old)
+        self.one("INSERT INTO guild.floor_messages(floor,request_id,author,author_kind,author_label,text,record_mode,created_at)"
+                 " VALUES(%s,'oldest',%s,'owner','Owner','We should BUILD the Fix for pr #872 tonight','on_record',now()-interval '90 days') RETURNING id",
+                 ('guild/'+old,OWNER))
+        out=self.invoke(dict(action='find',query='Find our earlier conversation about the PR 872 fix build'))
+        self.assertEqual(out['status'],'done',out);d=out['data']
+        self.assertEqual([i['conversation_ref'] for i in d['items']],[old])
+        self.assertTrue(d['complete'],d);self.assertFalse(d['hits_more']);self.assertEqual(d['partial_because'],[])
+        self.assertEqual(d['conversations_searched'],d['conversations_listed']);self.assertGreaterEqual(d['conversations_searched'],322)
+    def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
+        self.add(D,'newer','needle newest in D')
+        self.add(C,'reply-after','needle after the request')            # after the current request: never returned
+        E='c-eeeeeeeeeeee';self.meta(E);self.add(E,'theirs','needle theirs',who='someone-else')
+        (self.folder/'c-dddddddddddd.json').write_text('{bad')
+        out=self.invoke(dict(action='find',query='NEEDLE'));self.assertEqual(out['status'],'done',out);d=out['data']
+        refs=[i['conversation_ref'] for i in d['items']]
+        self.assertEqual(refs[0],C);self.assertNotIn(E,refs)
+        self.assertEqual([i['text'] for i in d['items'] if i['conversation_ref']==D][0],'needle newest in D')
+        texts=json.dumps(d)
+        for absent in ('current owner request','needle after the request','needle forbidden','needle private','needle theirs'):
+            self.assertNotIn(absent,texts)
+        self.assertEqual(d['skipped_foreign_owner'],1);self.assertEqual(d['skipped_unreadable'],{'recall_file_unreadable':1})
+        self.assertEqual(set(d['partial_because']),{'skipped_foreign_owner','skipped_unreadable'})
     def test_metadata_corruption_and_symlink_are_left_out_and_said_never_empty_success(self):
         # #881: one bad file no longer refuses every recall; it is left out, counted, and the answer is incomplete.
         f=self.folder/(D+'.json');f.write_text('{bad')

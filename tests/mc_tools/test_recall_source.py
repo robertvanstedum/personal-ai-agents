@@ -18,7 +18,8 @@ def test_no_migration_or_source_writes_and_bad_directory_is_unavailable(tmp_path
     s,folder=fixture(tmp_path);before={p.name:p.read_bytes() for p in folder.iterdir()}
     assert len(s.conversations())==1
     assert before=={p.name:p.read_bytes() for p in folder.iterdir()}
-    for i in range(1001):(folder/str(i)).touch()
+    from minimoi_portal.guild_ui.mc_recall import DIRECTORY_MAX
+    for i in range(DIRECTORY_MAX+1):(folder/str(i)).touch()
     with pytest.raises(Unavailable,match='directory_bound'):s.conversations()
 
 def test_nonblocking_database_wait_obeys_remaining_deadline(tmp_path):
