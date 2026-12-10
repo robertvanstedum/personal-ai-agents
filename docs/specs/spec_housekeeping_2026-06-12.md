@@ -5,7 +5,7 @@
 
 Two small, unrelated items bundled together. **When this spec is picked up,
 do Part 1 first** — it's a privacy check (career-search data potentially in
-the public repo during active job search), Part 2 is pure tidy-up.
+the public repo), Part 2 is pure tidy-up.
 
 ---
 

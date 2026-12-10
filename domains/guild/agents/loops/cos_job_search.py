@@ -25,13 +25,15 @@ from openai import OpenAI
 
 logger = logging.getLogger("cos.loop_a")
 
+from domains.guild.private_paths import cos_context_path, career_opportunities_path, network_companies_path
+
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
 REPO_ROOT = Path(__file__).resolve().parents[4]
-COS_CONTEXT_PATH = REPO_ROOT / "domains/guild/config/cos_context.json"
-NETWORK_COMPANIES_PATH = REPO_ROOT / "domains/guild/data/network_companies.json"
-OPPORTUNITIES_FILE = REPO_ROOT / "data/guild/career_opportunities.json"
+COS_CONTEXT_PATH = cos_context_path()
+NETWORK_COMPANIES_PATH = network_companies_path()
+OPPORTUNITIES_FILE = career_opportunities_path()
 
 # ---------------------------------------------------------------------------
 # RSS sources
@@ -644,6 +646,9 @@ def run_career_focus_scout() -> dict:
     start = time.time()
 
     ctx = _load_context()
+    if not ctx.get("career_focus", {}).get("active"):
+        logger.info("Loop A — no active private context file; nothing to scout")
+        return {}
     network = _load_network_companies()
     existing_urls = _load_existing_urls()
 

@@ -18,8 +18,10 @@ from openai import OpenAI
 
 logger = logging.getLogger("cos.loop_d")
 
+from domains.guild.private_paths import cos_context_path
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
-COS_CONTEXT_PATH = REPO_ROOT / "domains/guild/config/cos_context.json"
+COS_CONTEXT_PATH = cos_context_path()
 AGENDA_FILE = REPO_ROOT / "data/guild/cos_agenda.json"
 
 

@@ -22,7 +22,7 @@ layout to real data.
 
 **This is the unifying view** — right now Career Focus and Build are
 separate worlds, one "← Guild" click apart. The briefing is where both
-show up together: blocked builds, active interviews, system health, what's
+show up together: blocked builds, pipeline items, system health, what's
 coming next — one glance.
 
 ---
@@ -62,7 +62,7 @@ This spec covers *where the data comes from*:
   treatment).
 
 - **Ahead** — "what's coming." At minimum: next scheduled fire times for
-  Loops A/B/C/D, and any known key dates (e.g. contract end Aug 3, Loop
+  Loops A/B/C/D, and any known key dates (e.g. a milestone date, Loop
   B/C/D first-fire Sunday 6/15 if still upcoming). If `docs/GUILD.md`'s
   mockup also calls for roadmap items, the top line or two from
   `docs/ROADMAP.md`'s "Verify first" and "Next" sections is a natural fit —
