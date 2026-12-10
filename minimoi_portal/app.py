@@ -2809,6 +2809,30 @@ def edit_build_item(item_id):
     return _queue_redirect(result.result, item_id, receipt=result.receipt_id)
 
 
+@app.route("/guild/build/items/<int:item_id>/comment", methods=["POST"])
+@_require_owner
+def comment_build_item(item_id):
+    """The owner's comment on an item (#882): same store, digest check, journal
+    and receipt as the status Save; the status is left as it is."""
+    if not _queue_csrf_ok():
+        return _queue_redirect("csrf", item_id)
+    expect = request.form.get('expect_item_digest') or None
+    if not expect:
+        return _queue_redirect("stale", item_id)
+    text = (request.form.get('comment') or '').strip()
+    if not text or len(text) > _qstore.COMMENT_MAX:
+        return _queue_redirect("invalid", item_id)
+    user = _current_user() or {}
+    result = _queue_store().add_comment(
+        item_id, text,
+        expect_item_digest=expect,
+        principal=user.get("username", "owner"),
+        via="legacy",
+        idempotency_key=request.form.get("idempotency_key") or None,
+    )
+    return _queue_redirect(result.result, item_id, receipt=result.receipt_id)
+
+
 @app.route("/guild/build/checks/<op_id>/checked", methods=["POST"])
 @_require_owner
 def mark_build_queue_check(op_id):
