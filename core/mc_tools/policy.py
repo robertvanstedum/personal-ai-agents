@@ -132,6 +132,10 @@ HANDLERS = {
     # His words are the approval (tier 2); the text is MC's, plain and capped; read back from Telegram's own receipt.
     "owner_telegram_v1": Handler("minimoi_owner_telegram", "owner.telegram.send", frozenset({2}), "telegram_receipt_v1",
                                  "telegram_owner"),
+    # INIT-2026-0029 block 3: the readings (core/mc_tools/readings.py). GET only, nothing filed, changed or deployed.
+    "change_impact_v1": Handler("minimoi_change_impact", "delivery.change_impact.read", frozenset({1}), None, "github_read"),
+    "live_status_v1": Handler("minimoi_live_status", "delivery.live_status.read", frozenset({1}), None, "github_read"),
+    "work_status_v1": Handler("minimoi_work_status", "work.status.read", frozenset({1}), None, "github_read"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }

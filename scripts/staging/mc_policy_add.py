@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Add tool rules to the staging host's installed MC policy, and record the approval they were added under.
+
+Staging only. The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
+hand. Both files are backed up first. Nothing else in the policy changes, and a rule that is already there is left as it
+is. The portal re-reads the files when they change; the change revokes turns that are live at that moment.
+
+    python3 mc_policy_add.py --policy P --authority A --example E --revision R --words "<his words, and where said>" \
+        change_impact_v1 live_status_v1 work_status_v1
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+def digest_of(doc: dict) -> str:
+    """The same canonical digest as core.mc_tools.policy.digest_of."""
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()
+
+
+def _install(path: Path, doc: dict) -> None:
+    """Replace the file whole, keeping its mode and owner."""
+    stat = path.stat()
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".policy-")
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(doc, indent=2) + "\n")
+    os.chmod(tmp, stat.st_mode & 0o777)
+    try:
+        os.chown(tmp, stat.st_uid, stat.st_gid)
+    except PermissionError:
+        pass
+    os.replace(tmp, path)
+
+
+def add(policy_path: Path, authority_path: Path, example_path: Path, handlers: list[str], revision: str,
+        words: str, now=None) -> dict:
+    policy = json.loads(policy_path.read_text("utf-8"))
+    authority = json.loads(authority_path.read_text("utf-8"))
+    if authority.get("digest") != digest_of(policy):
+        raise SystemExit("the installed policy and its authority record do not match: nothing was changed")
+    if "staging" not in str(policy.get("revision")):
+        raise SystemExit("the installed policy is not a staging revision: nothing was changed")
+    if not words.strip():
+        raise SystemExit("the approval words are empty: nothing was changed")
+    rows = {row["handler"]: row for row in json.loads(example_path.read_text("utf-8"))["rules"]}
+    missing = [h for h in handlers if h not in rows]
+    if missing:
+        raise SystemExit(f"not in the example policy: {', '.join(missing)}: nothing was changed")
+    have = {row["handler"] for row in policy["rules"]}
+    added = [h for h in handlers if h not in have]
+    if not added:
+        return {"added": [], "revision": policy["revision"], "digest": authority["digest"]}
+    policy["rules"] += [rows[h] for h in added]
+    policy["revision"] = revision
+    at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = {"schema": "mc-policy-authority/1", "revision": revision, "digest": digest_of(policy),
+              "approved_by": "robert", "approved_at": at, "ref": words.strip()[:300]}
+    stamp = at.replace("-", "").replace(":", "")
+    for path in (policy_path, authority_path):
+        shutil.copy2(path, path.with_name(f"{path.name}.before-{stamp}"))
+    _install(policy_path, policy)
+    _install(authority_path, record)
+    return {"added": added, "revision": revision, "digest": record["digest"]}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    for name in ("policy", "authority", "example"):
+        parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--words", required=True)
+    parser.add_argument("handlers", nargs="+")
+    args = parser.parse_args()
+    print(json.dumps(add(args.policy, args.authority, args.example, args.handlers, args.revision, args.words)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
