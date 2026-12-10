@@ -559,6 +559,19 @@ first (MC's own `/key/info` 200 with its real key, and the master key's
 - MC's volumes (`minimoi-staging-mc-agent-{state,auth}`) are never removed by a
   script; remove them by hand only when MC is retired.
 
+## Master Craftsman's repository copy on the Dev host
+
+MC reads a copy of the repository at `/opt/minimoi-staging/mc/repo`. Production refreshes its copy in `deploy.yml`;
+on Dev (the AWS host) `scripts/staging/mc_repo_refresh.sh` does it, every 15 minutes, to the tip of `main`.
+
+- Install or update, on the host as root: `bash mc_repo_refresh.sh install` (copies itself to
+  `/opt/minimoi-staging/scripts/` and enables `minimoi-mc-repo-refresh.timer`). Remove: `mc_repo_refresh.sh remove`.
+- Result: `mc/work/REPO_COPY_STATUS.txt` (`status=ok|skipped|held commit= wanted= dirty= at=`). `skipped` leaves the copy
+  as it was; `dirty` above 0 means something in the copy differs from its commit.
+- Freeze it for a qualification sitting: `touch /opt/minimoi-staging/mc/repo-refresh.hold`; remove the file to resume.
+- The copy is writable from inside MC's container, so never run git in it on the host. The script runs git in a throwaway
+  container from MC's image, with no capabilities.
+
 ## Master Craftsman stage B: turns through the one-way relay (no spend)
 
 The Shop floor's owner route `POST /guild-next/api/v1/mc/turns` sends a
