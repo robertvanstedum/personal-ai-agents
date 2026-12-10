@@ -728,7 +728,7 @@ def test_a_build_with_no_publish_credential_still_completes_and_says_so(tmp_path
 def test_the_installer_turns_builds_on_and_never_reads_a_publish_credential():
     text = (Path(__file__).resolve().parents[2] / "scripts" / "mc_host" / "install_delegation_runner.sh").read_text()
     assert "<string>--scopes</string><string>research,build</string>" in text
-    assert "<string>--max-cost-usd</string><string>5</string>" in text
+    assert "<string>--max-cost-usd</string><string>10</string>" in text
     assert "<string>--publish-repo</string><string>$PUBLISH_REPO</string>" in text
     assert "PUBLISH_REPO=robertvanstedum/personal-ai-agents" in text
     assert "<string>--publish-credential</string><string>$PUBLISH_CREDENTIAL</string>" in text
