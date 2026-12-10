@@ -126,8 +126,8 @@ class RecallTests(Base,unittest.TestCase):
                     WHERE n.nspname='guild' AND t.relname='floor_messages'""")
                 valid=dict(q.fetchall())
         finally:conn.close()
-        self.assertEqual({k:valid.get(k) for k in ('floor_messages_text_trgm','floor_messages_author_created')},
-                         {'floor_messages_text_trgm':True,'floor_messages_author_created':True})
+        self.assertEqual({k:valid.get(k) for k in ('floor_messages_text_trgm','floor_messages_created')},
+                         {'floor_messages_text_trgm':True,'floor_messages_created':True})
         out=self.invoke(dict(action='find',query='HISTORICAL needle'));self.assertEqual(out['status'],'done',out)
         self.assertEqual([i['conversation_ref'] for i in out['data']['items']],[D])
     def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
