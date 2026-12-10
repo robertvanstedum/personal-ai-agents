@@ -135,5 +135,70 @@ class ReadSurvivesABadFile(unittest.TestCase):
         self.assertEqual(r["message"], REFUSED_WORDS["recall_floor_mismatch"])
 
 
+class FindsRecentConversationsByWords(unittest.TestCase):
+    """Staging release 9 (9 Dec): recall ran but found nothing for "the PR 872 fix build", earlier the same day.
+    It scanned 100 conversations in reference order (recent chats past the limit) and matched the query as one phrase."""
+    CURRENT = "c-ffffffffffff"
+
+    def source(self, convs, notes):
+        class Source:
+            skipped = {}
+            def begin(self, deadline): pass
+            def current(self, cid, request_id): pass
+            def conversations(self): return list(convs)
+            def snapshot(self, conv, current, request_id, boundary, max_bytes):
+                return [{"id": i, "author_kind": "owner", "who": "robert", "created_at": "2026-12-09", "text": t}
+                        for i, t in enumerate(notes.get(conv["id"], []), 1)], 1
+            def recheck(self): pass
+        return Source()
+
+    def read(self, source, args):
+        from core.mc_tools import recall
+        return recall.read(source, args, current_conversation=self.CURRENT, request_id="r")
+
+    def test_query_words_are_matched_in_any_order_without_filler(self):
+        from core.mc_tools import recall
+        self.assertEqual(recall.terms("Find our earlier conversation about the PR 872 fix build"),
+                         ["pr", "872", "fix", "build"])
+        convs = [{"id": "c-000000000001", "created_at": "2026-12-01"}]
+        notes = {"c-000000000001": ["We should build the fix for PR #872 tonight.", "PR 872 is merged.", "fix build only"]}
+        out = self.read(self.source(convs, notes), {"action": "find", "query": "PR 872 fix build"})
+        self.assertEqual([i["text"] for i in out["items"]], ["We should build the fix for PR #872 tonight."])
+        self.assertEqual(out["match"]["words"], ["pr", "872", "fix", "build"])
+        self.assertTrue(out["complete"])
+
+    def test_the_newest_conversation_is_searched_even_past_one_hundred_older_ones(self):
+        old = [{"id": f"c-{i:012x}", "created_at": f"2026-11-{1 + i % 28:02d}T00:00:00Z"} for i in range(150)]
+        recent = {"id": "c-bfdd92bf8ed4", "created_at": "2026-12-09T20:00:00Z"}     # sorts late by reference
+        out = self.read(self.source(old + [recent], {"c-bfdd92bf8ed4": ["the PR 872 fix build ran"]}),
+                        {"action": "find", "query": "872"})
+        self.assertEqual([i["conversation_ref"] for i in out["items"]], ["c-bfdd92bf8ed4"])
+        self.assertEqual((out["conversations_listed"], out["conversations_searched"]), (151, 100))
+        self.assertIn("scan_limit", out["partial_because"])
+        self.assertFalse(out["complete"])
+
+    def test_the_current_conversation_comes_first_and_a_continuation_keeps_its_place(self):
+        from core.mc_tools import recall
+        convs = [{"id": f"c-{i:012x}", "created_at": f"2026-10-{1 + i % 28:02d}"} for i in range(130)]
+        convs.append({"id": self.CURRENT, "created_at": "2026-01-01"})
+        order = recall.ordered(convs, self.CURRENT)
+        self.assertEqual(order[0]["id"], self.CURRENT)
+        notes = {order[120]["id"]: ["needle late"]}
+        first = self.read(self.source(convs, notes), {"action": "find", "query": "needle"})
+        self.assertEqual(first["items"], [])
+        self.assertEqual(first["partial_because"], ["scan_limit"])
+        second = self.read(self.source(convs, notes), {"action": "find", "query": "needle",
+                                                      "continuation": first["continuation"]})
+        self.assertEqual([i["conversation_ref"] for i in second["items"]], [order[120]["id"]])
+        self.assertTrue(second["complete"])
+
+    def test_every_partial_result_says_why(self):
+        convs = [{"id": "c-000000000001"}]
+        notes = {"c-000000000001": [f"needle {i}" for i in range(9)]}
+        out = self.read(self.source(convs, notes), {"action": "find", "query": "needle"})
+        self.assertEqual(len(out["items"]), 5)
+        self.assertEqual(out["partial_because"], ["item_limit"])
+
+
 if __name__ == "__main__":
     unittest.main()
