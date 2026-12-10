@@ -146,6 +146,7 @@ def fake_host(monkeypatch, tmp_path):
     files = {"mc-agent": ["/s/mc.yml"], "portal": ["/s/portal.yml"]}
     log = []
     monkeypatch.setattr(host, "PACKS", packs)
+    monkeypatch.setattr(host, "inspect", lambda name: {"State": {"Health": {"Status": "healthy"}}})
     monkeypatch.setattr(host, "running", lambda service: (
         {"Image": "i", "Mounts": []}, {"project": "p", "files": list(files[service]), "env_files": [], "hash": "h"}))
     monkeypatch.setattr(host, "check_render_matches_running", lambda *a: None)
