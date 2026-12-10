@@ -16,7 +16,7 @@ tools="${MINIMOI_MORNING_TOOLS:-/opt/minimoi-staging/morning-tools}"
 units="$etc/systemd/system"
 name=minimoi-morning-record
 FILES="core/__init__.py core/jobs/__init__.py core/jobs/alert.py core/jobs/status.py core/morning/__init__.py
-core/morning/record.py scripts/watch/watch.py config/watch.json scripts/morning/gather.py
+core/morning/record.py utils/__init__.py utils/credential_scrub.py scripts/watch/watch.py config/watch.json scripts/morning/gather.py
 scripts/morning/in_flight.py"
 
 case "${1:-}" in

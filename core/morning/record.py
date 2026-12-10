@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from utils.credential_scrub import scrub as scrub_credentials
+
 SCHEMA = "minimoi.morning.v1"
 ZONE = ZoneInfo("America/Chicago")
 # In the order their items need the owner: the order of ``needs_owner``.
@@ -66,8 +68,9 @@ def day(moment: datetime) -> str:
 
 
 def clean(text, limit: int = LINE_MAX) -> str:
-    """One line, bounded: record text reaches the model as data and may quote files."""
-    out = " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())
+    """One line, bounded, credentials removed: record text reaches the model as data and may quote files."""
+    text = scrub_credentials(str(text))[0]
+    out = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     return out if len(out) <= limit else out[:limit - 1].rstrip() + "…"
 
 
@@ -100,14 +103,16 @@ def build(parts: dict, now: datetime, host: str) -> dict:
 
 
 def write(root, record: dict) -> Path:
-    """Atomic. World-readable inside the volume: the portal reads it, and it holds no secret and no guest data."""
+    """Atomic, and the owner's alone: the folder and file are closed to other users, because the helper seats mount the
+    same volume (read-only, as ordinary users) and the record holds what waits on the owner. The portal reads it as the
+    user that writes it (root)."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    os.chmod(root, 0o755)
+    os.chmod(root, 0o700)
     path = root / f"{record['date']}.json"
     temp = root / f".{record['date']}.tmp"
     temp.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", "utf-8")
-    os.chmod(temp, 0o644)
+    os.chmod(temp, 0o600)
     os.replace(temp, path)
     return path
 
