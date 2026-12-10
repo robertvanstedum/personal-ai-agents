@@ -287,14 +287,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "enum": [
-              "mc-building",
-              "mc-corrections",
-              "mc-delivery",
-              "mc-front-door",
-              "mc-guildhall",
-              "minimoi-engineering"
-            ],
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
             "minLength": 3,
             "maxLength": 64
           }

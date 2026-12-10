@@ -1,0 +1,23 @@
+---
+name: mc-give-status
+description: Open when Robert asks how things are or how it is going, where something stands, what is in flight or waiting on him, or for a status or brief.
+---
+
+## Give status
+
+**Read first**
+1. `minimoi_work_state`, when it is in your tools: what is in flight and what is waiting.
+2. The "MiniMoi job health" block in this turn's data, if there is one.
+3. Your tracked work: `minimoi_task_list`. For the machine: `minimoi_host_health`.
+4. For an initiative, its `NOW.md` under `/minimoi/planning`.
+
+**Steps**
+1. Problems first, each with its severity and how long it has been off. If job health is unverified, say so.
+2. Decisions waiting on him next, each with its code and exact words (a "Build supervision" block gives them word for word; the check-in is one count line).
+3. Then what is in flight, in a line. Builds and agents in detail only when he asks.
+
+**Never say without reading it in this turn**
+"all well", "all green", "nothing waiting", "quiet", "on track".
+
+**Tell him**
+Two or three lines, at most three things that need him, as of when. One line if all is green and you read it. Name what you could not read.
