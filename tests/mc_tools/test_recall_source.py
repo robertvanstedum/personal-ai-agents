@@ -108,3 +108,10 @@ def test_a_slow_later_page_keeps_the_hits_already_found(tmp_path):
     s.run=run
     hits,boundary,position,exhausted,foreign=s.search(['walrus'],'c-ffffffffffff','r',None,0,6)
     assert [h['conversation_ref'] for h in hits]==[C] and position==24 and not exhausted and boundary==100
+
+
+def test_recheck_has_its_own_time_after_a_search_kept_hits_at_its_limit(tmp_path):
+    s,folder=fixture(tmp_path);s.checked={C:s.required(C)}
+    s.current=lambda cid,request_id:None;s.current_scope=(C,'r')
+    s.deadline=time.monotonic()-1                                       # the search's own time is used up
+    s.recheck()                                                         # no recall_deadline: half a second of its own

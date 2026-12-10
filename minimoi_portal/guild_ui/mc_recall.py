@@ -209,9 +209,15 @@ class Source:
                 params['b']=boundary=int(b)
                 rows=rows or []
                 if first and offset and not rows:
-                    # A continuation always points at candidates still to read; none there means it was changed or
-                    # made up. Never answer that as a finished search with no history (Grok, PR 883).
-                    raise Unavailable('recall_cursor_invalid')
+                    # Nothing left at a continuation's position: a genuine end only if exactly that many candidates
+                    # match; a changed or made-up position is refused, never answered as a finished, empty search.
+                    def count(q):
+                        q("SELECT set_config('statement_timeout',%s,false)",[remaining_ms()])
+                        return q("""SELECT count(*) FROM guild.floor_messages WHERE floor LIKE %(prefix)s
+                            AND record_mode='on_record' AND author_kind IN ('owner','agent','platform')
+                            AND (floor<>%(cf)s OR id<%(cap)s) AND id<=%(b)s"""+match,{**params,'cap':cap})[0][0]
+                    if self.run(count)!=offset:raise Unavailable('recall_cursor_invalid')
+                    exhausted=True;break
                 first=False
                 floors={r['floor'] for r in rows}-foreign-left_foreign
                 if floors:
@@ -244,6 +250,9 @@ class Source:
                 raise Unavailable('recall_database_unavailable') from None
         return hits,boundary if boundary is not None else 0,position,exhausted,len(left_foreign)
     def recheck(self):
+        # The final integrity check has its own half second, so hits a search kept at its time limit are still checked
+        # and given, not lost to the search's own deadline (Grok, PR 883).
+        self.deadline=max(self.deadline,time.monotonic()+0.5)
         self.check_time()
         self.current(*self.current_scope)
         if any(self.required(cid)!=conv for cid,conv in self.checked.items()):raise Unavailable('recall_source_changed')

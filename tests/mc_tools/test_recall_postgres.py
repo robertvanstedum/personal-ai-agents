@@ -146,6 +146,13 @@ class RecallTests(Base,unittest.TestCase):
         cur['n']=10**6
         bad=self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))
         self.assertEqual(bad['code'],'recall_cursor_invalid')
+        # A time-limit continuation can point exactly at the end (19 candidates: 18 hits and the archived one): that is
+        # a finished search, not a made-up position (Grok, PR 883).
+        cur['n']=19
+        end=self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))
+        self.assertEqual(end['status'],'done',end);self.assertTrue(end['data']['complete']);self.assertEqual(end['data']['items'],[])
+        cur['n']=20
+        self.assertEqual(self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))['code'],'recall_cursor_invalid')
     def test_open_of_a_conversation_without_a_file_is_not_found(self):
         self.assertEqual(self.invoke(dict(action='open',conversation_ref='c-0000000000aa'))['code'],'recall_conversation_not_found')
     def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
