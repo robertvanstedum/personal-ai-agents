@@ -80,6 +80,7 @@ class Source:
                 finally:os.close(fd)
             finally:os.close(directory)
         except Unavailable:raise
+        except FileNotFoundError:raise Unavailable('recall_conversation_not_found') from None
         except (OSError,ValueError,TypeError,RecursionError):raise Unavailable('recall_file_unreadable') from None   # deep nesting too (Grok)
         if not isinstance(data,dict) or data.get('id')!=cid or not isinstance(data.get('principal'),str):
             raise Unavailable('recall_file_invalid')
@@ -180,12 +181,15 @@ class Source:
         for i,w in enumerate(words):
             params[f'w{i}']='%'+_like(w)+'%';match+=f" AND text ILIKE %(w{i})s"
         hits,position,exhausted,foreign,left_foreign=[],int(offset),False,set(),set()
+        def remaining_ms():
+            return str(max(1,int((self.deadline-0.3-time.monotonic())*1000)))
+        first=True
         while len(hits)<limit:
             # Leave time to recheck and answer; a stop here is said as time_limit with a continuation.
             if time.monotonic()>=self.deadline-0.4:break
             params['off']=position
             def work(q):
-                q("SELECT set_config('statement_timeout',%s,false)",[str(max(1,int((self.deadline-0.3-time.monotonic())*1000)))])
+                q("SELECT set_config('statement_timeout',%s,false)",[remaining_ms()])
                 return q("""WITH cap AS (SELECT id FROM guild.floor_messages WHERE floor=%(cf)s AND request_id=%(req)s
                         AND author=%(me)s AND author_kind='owner' AND record_mode='on_record'),
                     page AS (SELECT id,floor,author,author_kind,created_at,length(text) AS chars,
@@ -199,30 +203,45 @@ class Source:
                           'created_at',created_at,'note_characters',chars,'match_offset',greatest(at-1,0),
                           'character_offset',greatest(at-61,0),'text',substr(text,greatest(1,at-60),320))
                           ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC) FROM page)""",params)[0]
-            try:cap,b,rows=self.run(work)
-            except Unavailable:raise
-            except Exception:raise Unavailable('recall_database_unavailable') from None
-            if cap is None:raise Unavailable('recall_owner_turn_not_found')
-            params['b']=boundary=int(b)
-            rows=rows or []
-            floors={r['floor'] for r in rows}-foreign-left_foreign
-            if floors:
-                # Another owner's notes anywhere on a hit's floor leave that whole conversation out (as open does).
-                foreign|=set(self.run(lambda q:[f for (f,) in q("""SELECT DISTINCT floor FROM guild.floor_messages
-                    WHERE floor=ANY(%s) AND record_mode='on_record' AND author_kind='owner' AND author<>%s""",
-                    [sorted(floors),self.principal])]))
-            for row in rows:
-                position+=1
-                cid=row['floor'][len(floor)+1:]
-                conv=self.eligible(cid) if CID.fullmatch(cid) and row['floor']==floor+'/'+cid else None
-                if conv is None or conv['notes_floor']!=row['floor']:continue
-                if row['floor'] in foreign:
-                    left_foreign.add(row['floor']);continue
-                if cid not in self.checked:self.checked[cid]=conv         # recheck() reads the file again at the end
-                row.pop('floor');hits.append({**row,'conversation_ref':cid,'cursor':position})
-                if len(hits)>=limit:break
-            else:
-                if len(rows)<params['lim']:exhausted=True;break
+            try:
+                cap,b,rows=self.run(work)
+                if cap is None:raise Unavailable('recall_owner_turn_not_found')
+                params['b']=boundary=int(b)
+                rows=rows or []
+                if first and offset and not rows:
+                    # A continuation always points at candidates still to read; none there means it was changed or
+                    # made up. Never answer that as a finished search with no history (Grok, PR 883).
+                    raise Unavailable('recall_cursor_invalid')
+                first=False
+                floors={r['floor'] for r in rows}-foreign-left_foreign
+                if floors:
+                    # Another owner's notes anywhere on a hit's floor leave that whole conversation out (as open does).
+                    def owners(q):
+                        q("SELECT set_config('statement_timeout',%s,false)",[remaining_ms()])
+                        return [f for (f,) in q("""SELECT DISTINCT floor FROM guild.floor_messages
+                            WHERE floor=ANY(%s) AND record_mode='on_record' AND author_kind='owner' AND author<>%s""",
+                            [sorted(floors),self.principal])]
+                    foreign|=set(self.run(owners))
+                for row in rows:
+                    if time.monotonic()>=self.deadline-0.25:break   # time left for recheck(); the rest by continuation
+                    cid=row['floor'][len(floor)+1:]
+                    conv=self.eligible(cid) if CID.fullmatch(cid) and row['floor']==floor+'/'+cid else None
+                    position+=1                     # only once the row is decided, so a stop never skips it
+                    if conv is None or conv['notes_floor']!=row['floor']:continue
+                    if row['floor'] in foreign:
+                        left_foreign.add(row['floor']);continue
+                    if cid not in self.checked:self.checked[cid]=conv     # recheck() reads the file again at the end
+                    row.pop('floor');hits.append({**row,'conversation_ref':cid,'cursor':position})
+                    if len(hits)>=limit:break
+                else:
+                    if len(rows)<params['lim']:exhausted=True;break
+            except Unavailable as exc:
+                # Out of time (or the database slow) after some progress: keep what was found and say time_limit.
+                if str(exc) in ('recall_deadline','recall_database_unavailable') and position>offset:break
+                raise
+            except Exception:
+                if position>offset:break
+                raise Unavailable('recall_database_unavailable') from None
         return hits,boundary if boundary is not None else 0,position,exhausted,len(left_foreign)
     def recheck(self):
         self.check_time()

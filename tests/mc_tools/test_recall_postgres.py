@@ -130,6 +130,24 @@ class RecallTests(Base,unittest.TestCase):
                          {'floor_messages_text_trgm':True,'floor_messages_created':True})
         out=self.invoke(dict(action='find',query='HISTORICAL needle'));self.assertEqual(out['status'],'done',out)
         self.assertEqual([i['conversation_ref'] for i in out['data']['items']],[D])
+    def test_a_find_continued_to_the_end_gives_every_hit_once_and_a_made_up_one_is_refused(self):
+        for k in range(9):
+            cid=f'c-c0000000000{k}';self.meta(cid);self.add(cid,'x','walrus '+str(k));self.add(cid,'y','walrus again '+str(k))
+        self.meta('c-c0000000000f',archived=True);self.add('c-c0000000000f','x','walrus archived')
+        args=dict(action='find',query='walrus',limit=2);seen=[];pages=0
+        while True:
+            out=self.invoke(args);self.assertEqual(out['status'],'done',out);d=out['data'];pages+=1
+            seen+=[(i['conversation_ref'],i['id']) for i in d['items']]
+            if d['complete']:break
+            self.assertEqual(d['partial_because'],['item_limit']);args['continuation']=d['continuation']
+        self.assertEqual(len(seen),18);self.assertEqual(len(set(seen)),18);self.assertEqual(pages,9)
+        _,cur=recall.request(dict(action='find',query='walrus',limit=2,continuation=out['data']['continuation'] or
+                                  self.invoke(dict(action='find',query='walrus',limit=2))['data']['continuation']))
+        cur['n']=10**6
+        bad=self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))
+        self.assertEqual(bad['code'],'recall_cursor_invalid')
+    def test_open_of_a_conversation_without_a_file_is_not_found(self):
+        self.assertEqual(self.invoke(dict(action='open',conversation_ref='c-0000000000aa'))['code'],'recall_conversation_not_found')
     def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
         self.add(D,'newer','needle newest in D')
         self.add(C,'reply-after','needle after the request')            # after the current request: never returned

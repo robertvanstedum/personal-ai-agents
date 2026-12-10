@@ -91,3 +91,20 @@ def test_a_real_sized_file_over_the_old_cap_is_read_and_only_recall_fields_are_k
 def test_the_deadline_is_never_counted_as_a_skipped_file(tmp_path):
     s,folder=fixture(tmp_path);s.deadline=0
     with pytest.raises(Unavailable,match='recall_deadline'):s.eligible(C)
+
+
+def test_a_slow_later_page_keeps_the_hits_already_found(tmp_path):
+    # Grok, PR 883: a timeout on a later page must not throw away earlier hits; it is a time_limit, not a refusal.
+    s,folder=fixture(tmp_path);s.deadline=time.monotonic()+5
+    page=[dict(id=100,floor='guild/'+C,who='robert',author_kind='owner',created_at='2026-12-09',text='walrus',
+               note_characters=6,match_offset=0,character_offset=0)]
+    page+=[dict(id=99-i,floor='guild/not-a-conversation',who='robert',author_kind='owner',created_at='2026-12-01',
+                text='walrus',note_characters=6,match_offset=0,character_offset=0) for i in range(23)]
+    calls=iter([(1,100,page),[],Unavailable('recall_database_unavailable')])
+    def run(work):
+        value=next(calls)
+        if isinstance(value,Exception):raise value
+        return value
+    s.run=run
+    hits,boundary,position,exhausted,foreign=s.search(['walrus'],'c-ffffffffffff','r',None,0,6)
+    assert [h['conversation_ref'] for h in hits]==[C] and position==24 and not exhausted and boundary==100
