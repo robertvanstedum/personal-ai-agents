@@ -41,8 +41,20 @@ def test_the_production_profile_in_the_repo_is_already_at_ten(tmp_path):
 
 
 @pytest.mark.parametrize("route,amount,why", [("nope", 5, "is not in"), ("anthropic.api", 11, "above the route's per_day"),
-                                              ("claude-code.subscription", 0, "above zero")])
+                                              ("claude-code.subscription", 0, "above zero"),
+                                              ("claude-code.subscription", 2.12345, "four decimals"),
+                                              ("claude-code.subscription", float("inf"), "above zero"),
+                                              ("claude-code.subscription", 2e6, "above zero")])
 def test_refusals_write_nothing(auth, route, amount, why):
     with pytest.raises(SystemExit, match=why):
         mod.set_cap(str(auth), route, amount)
     assert auth.read_text() == DOC and not list(auth.parent.glob("*.before-*"))
+
+
+def test_a_per_item_earlier_in_the_file_is_never_the_one_changed(tmp_path):
+    doc = ('{"judgment": {"per_item_max": 2, "per_item": 10},\n "routes": {\n'
+           '  "claude-code.subscription": {"unit": "usd_notional", "note": "a } brace \\" quote", "per_item": 2.0}}}\n')
+    p = tmp_path / "a.json"
+    p.write_text(doc)
+    assert mod.set_cap(str(p), "claude-code.subscription", 10) == (2.0, 10.0)
+    assert p.read_text() == doc.replace('"per_item": 2.0', '"per_item": 10.0')
