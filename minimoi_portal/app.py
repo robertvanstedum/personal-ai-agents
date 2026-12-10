@@ -1710,15 +1710,26 @@ def _log_guest_request(name: str, email: str, reason: str, domain: str = "portug
     return {"id": rows[0][0], "requested_at": rows[0][1]} if rows else None
 
 
+_GUEST_REQUESTS_SQL = (
+    "SELECT id, name, email, reason, domain, requested_at, status, actioned_at{extra}"
+    " FROM guild.guest_requests"
+    " ORDER BY CASE status WHEN 'requested' THEN 0 ELSE 1 END,"
+    " requested_at DESC"
+)
+_UNDEFINED_COLUMN = "42703"  # PostgreSQL: undefined_column
+GUEST_SNOOZE_DAYS = 7        # the Snooze button's one choice (#821)
+
+
 def _get_guest_requests() -> list:
-    """Return guest requests sorted: pending first, then actioned, newest first."""
+    """Return guest requests sorted: pending first, then actioned, newest first. Each row has snoozed_until once
+    migration 011 is applied; before that the rows simply lack the key (the page then hides Snooze)."""
     try:
-        return _guild_db_query(
-            "SELECT id, name, email, reason, domain, requested_at, status, actioned_at"
-            " FROM guild.guest_requests"
-            " ORDER BY CASE status WHEN 'requested' THEN 0 ELSE 1 END,"
-            " requested_at DESC"
-        )
+        try:
+            return _guild_db_query(_GUEST_REQUESTS_SQL.format(extra=", snoozed_until"))
+        except Exception as e:
+            if getattr(e, "pgcode", None) != _UNDEFINED_COLUMN:
+                raise
+            return _guild_db_query(_GUEST_REQUESTS_SQL.format(extra=""))
     except Exception:
         return []
 
@@ -1822,6 +1833,26 @@ def update_guest_request_status(req_id):
     return redirect(url_for("guild_operate"))
 
 
+@app.route("/guild/guest-requests/<int:req_id>/snooze", methods=["POST"])
+@_require_owner
+def snooze_guest_request(req_id):
+    """Snooze a pending request for GUEST_SNOOZE_DAYS: Chief of Staff's guest reminder skips it until then (#821).
+    The same owner check and form token as the other owner POSTs on the Guild pages."""
+    if not _queue_csrf_ok():
+        return "This form expired. Reload the Operate page and try again.", 403
+    try:
+        _guild_db_execute(
+            "UPDATE guild.guest_requests SET snoozed_until = NOW() + make_interval(days => %s)"
+            " WHERE id = %s AND status = 'requested'",
+            [GUEST_SNOOZE_DAYS, req_id],
+        )
+    except Exception as e:
+        if getattr(e, "pgcode", None) != _UNDEFINED_COLUMN:
+            raise
+        return "Snooze needs database migration 011, which this host does not have yet.", 409
+    return redirect(url_for("guild_operate"))
+
+
 @app.route("/guild/operate")
 @_require_owner
 def guild_operate():
@@ -1848,6 +1879,9 @@ def guild_operate():
         user=_current_user(),
         guests=guests,
         guest_requests=guest_requests,
+        snooze_ready=any("snoozed_until" in r for r in guest_requests),
+        snooze_days=GUEST_SNOOZE_DAYS,
+        now_utc=datetime.now(timezone.utc),
         reset_requests=reset_requests,
         ops=ops,
     )
