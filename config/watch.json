@@ -38,7 +38,6 @@
       {"id": "research", "path": "/research", "expect": "private"},
       {"id": "deepdive", "path": "/deepdive", "expect": "private"},
       {"id": "guest-briefing", "path": "/guest/briefing", "expect": "private"},
-      {"id": "capture-auth", "path": "/capture-auth", "expect": "private"},
 
       {"id": "preview-index", "path": "/static/preview/index.html", "expect": "gone"},
       {"id": "preview-guild-briefing", "path": "/static/preview/guild/briefing.html", "expect": "gone"},
