@@ -28,9 +28,9 @@ def d(letter, numbers, decision, where):
 
 d("S", [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22], KEEP, SOUL + " (shortened)")
 d("S", [3], DROP, "manner already carried by 'long-time colleague' and 'never invent'")
-d("S", [13, 18, 21, 26], DROP, "said again elsewhere in the light text")
-d("S", [14, 15, 16, 17, 19, 20], KEEP, AG + ", How you work")
-d("S", [23], MOVE, "ARCHITECTURE.md (a platform rule, not a way of answering)")
+d("S", [13, 18, 26], DROP, "said again elsewhere in the light text")
+d("S", [14, 15, 16, 17, 19, 20, 21], KEEP, AG + ", How you work")
+d("S", [23], KEEP, AG + ", Limits")
 d("S", [24, 25, 27], KEEP, AG + ", How you work")
 d("S", [28, 29, 30, 31, 32], KEEP, SOUL + ", language (shortened)")
 d("S", [33], KEEP, AG + ", How you work")

@@ -6,6 +6,8 @@ description: Open when Robert asks how things are or how it is going, where some
 ## Give status
 
 **Read first**
+If this turn carries a block starting `[MiniMoi morning record:`, answer from it: when it was gathered, what was read, what was missing or stale. If he asks for the brief and there is none, say there is no morning record.
+
 1. `minimoi_work_status`, when it is in your tools: what is in flight and what is waiting. If it could not read a source, never say nothing is waiting.
 2. The "MiniMoi job health" block in this turn's data, if there is one.
 3. Your tracked work: `minimoi_task_list`. For the machine: `minimoi_host_health`.
