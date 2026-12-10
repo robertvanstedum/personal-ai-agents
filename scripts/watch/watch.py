@@ -3,6 +3,7 @@
 
     watch.py run     [--config F] [--state F] [--send] [--drill]   check, and tell the owner what changed
     watch.py check   [--config F]                                  the same checks, printed as JSON; sends nothing
+    watch.py check --report F --source NAME                        site cases only, written to F for the daily brief
 
 It runs on the owner's Mac (launchd, every 15 minutes), outside the production host and its tunnel, and fetches
 mini-moi's pages as a signed-out visitor. Each site case is one of
@@ -11,7 +12,7 @@ mini-moi's pages as a signed-out visitor. Each site case is one of
     private   signed out, never answers with a page: 401, 403, 404, 410 or a redirect to /login
     gone      404 or 410
 
-and each record case is a dated file that must be there by its due time.
+and each record case is a dated JSON file (a local path, or ``s3://``) that must be there by its due time.
 
 An alert carries case ids and fixed codes only: no address, no page text. One goes out when a case starts failing,
 again every 24 hours while it still fails, and once when it recovers. Without ``--send`` the message is printed and
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -115,33 +117,55 @@ def check_site(site: dict, *, get=fetch, sleep=time.sleep) -> dict | None:
     return results
 
 
-def check_record(record: dict, now: datetime) -> str:
-    """"ok", "not_due" or a failure code for today's record.
+def read_record(location: str) -> tuple[str | None, str]:
+    """(text, "") or (None, "missing" | "unreadable"). ``location`` is a local path or an ``s3://`` object."""
+    if location.startswith("s3://"):
+        try:
+            done = subprocess.run(["aws", "s3", "cp", location, "-", "--only-show-errors", "--region", "us-east-1"],
+                                  capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None, "unreadable"
+        if done.returncode == 0:
+            return done.stdout, ""
+        # Without the right to list the bucket, an object that is not there answers 403 rather than 404.
+        return None, "missing" if "(404)" in done.stderr or "(403)" in done.stderr else "unreadable"
+    try:
+        return Path(os.path.expanduser(location)).read_text("utf-8"), ""
+    except FileNotFoundError:
+        return None, "missing"
+    except (OSError, ValueError):
+        return None, "unreadable"
 
-    ``path`` holds ``{date}`` (YYYY-MM-DD in the record's zone). Before today's ``due`` the record is not due.
+
+def check_record(record: dict, now: datetime, *, read=read_record) -> str:
+    """"ok", "not_due" or a failure code for the latest record that is due.
+
+    The day owed is today once ``due`` has passed, and yesterday before that, so a record missed while this machine
+    slept is still reported in the small hours. ``path`` may hold ``{date}`` (YYYY-MM-DD in the record's zone). The
+    document says which day it is for (``date``) and when it was written (``gathered_at`` or ``created_at``). Today's
+    record also covers yesterday's: one object overwritten each day holds only the newest.
     """
     zone = ZoneInfo(record.get("tz", "America/Chicago"))
     local = now.astimezone(zone)
     hour, minute = (int(part) for part in record["due"].split(":"))
-    if "active_from" in record and local.date() < date.fromisoformat(record["active_from"]):
+    owed = local.date() - timedelta(days=0 if (local.hour, local.minute) >= (hour, minute) else 1)
+    if "active_from" in record and owed < date.fromisoformat(record["active_from"]):
         return "not_due"
-    if (local.hour, local.minute) < (hour, minute):
-        return "not_due"
-    day = local.date().isoformat()
-    path = Path(os.path.expanduser(record["path"].replace("{date}", day)))
+    day = owed.isoformat()
+    text, problem = read(record["path"].replace("{date}", day))
+    if text is None:
+        return problem
     try:
-        document = json.loads(path.read_text("utf-8"))
-    except FileNotFoundError:
-        return "missing"
-    except (OSError, ValueError):
+        document = json.loads(text)
+    except ValueError:
         return "unreadable"
     if not isinstance(document, dict):
         return "unreadable"
-    if document.get("date") != day:
-        return "wrong_date"
-    written = status.parse_time(document.get("gathered_at"))
-    if written is None or written.astimezone(zone).date().isoformat() != day:
-        return "wrong_date"
+    written = status.parse_time(document.get("gathered_at") or document.get("created_at"))
+    stated = document.get("date")
+    if stated not in (day, local.date().isoformat()) or written is None \
+            or written.astimezone(zone).date().isoformat() != stated:
+        return "stale"
     return "ok"
 
 
@@ -240,13 +264,29 @@ def run(config: dict, state_path: Path, *, send: bool, drill: bool = False, now:
             for case in failing:
                 new[case]["told"] = status.iso(now)
             save_state(state_path, new)
-        # not sent: the old state stays, so the next run says the same thing again
+        else:
+            # Kept as untold, so it is said again, and a failure that clears before a send works is still reported.
+            save_state(state_path, {**new, **{case: state[case] for case in recovered}})
     elif message:
         out(message)
         sent = alert.NOT_SENT
     elif send:
         save_state(state_path, new)
     return {"results": results, "offline": offline, "message": message, "sent": sent}
+
+
+def site_report(config: dict, now: datetime, source: str, *, get=fetch, sleep=time.sleep) -> dict:
+    """The public-site reading the daily brief takes in (``minimoi.watch.public_site.v1``)."""
+    site = config["site"]
+    results = check_site(site, get=get, sleep=sleep)
+    if results is None:
+        failed, total = [{"check": "network", "url": "", "detail": "no_network"}], 0
+    else:
+        base, total = site["base"].rstrip("/"), len(results)
+        failed = [{"check": case["id"], "url": base + case["path"], "detail": results[case["id"]]}
+                  for case in site["cases"] if results[case["id"]] != "ok"]
+    return {"schema": "minimoi.watch.public_site.v1", "checked_at": status.iso(now), "source": source,
+            "ok": not failed, "checks_total": total, "failed": failed}
 
 
 def write_status(outcome: dict, started: datetime) -> None:
@@ -266,7 +306,9 @@ def write_status(outcome: dict, started: datetime) -> None:
         job_id=JOB_ID, host="mac", run_id=started.strftime("%Y%m%dT%H%M%SZ"), state=state,
         started_at=started, finished_at=now, exit_code=0 if completed else 1, summary=summary,
         next_due_by=now + timedelta(seconds=EVERY_S),
-        last_success_at=now if completed else status.parse_time((previous or {}).get("last_success_at")),
+        # An offline run judged nothing: it must not count as a success, or a watcher that can never connect looks well.
+        last_success_at=now if completed and not outcome["offline"]
+        else status.parse_time((previous or {}).get("last_success_at")),
         alert=outcome["sent"]))
 
 
@@ -278,9 +320,15 @@ def main(argv=None) -> int:
     parser.add_argument("--send", action="store_true", help="send the alert; without it the message is printed")
     parser.add_argument("--drill", action="store_true", help="mark the message as a failure made on purpose")
     parser.add_argument("--status", action="store_true", help="write the job status file")
+    parser.add_argument("--report", type=Path, help="with check: write the public-site reading to this file")
+    parser.add_argument("--source", default="unnamed", help="with --report: where the check ran from")
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_text("utf-8"))
     started = datetime.now(timezone.utc)
+    if args.command == "check" and args.report:
+        report = site_report(config, started, args.source)
+        save_state(args.report, report)
+        return 0 if report["ok"] else 1
     if args.command == "check":
         results, offline = run_checks(config, started)
         print(json.dumps({"schema_version": 1, "checked_at": status.iso(started), "offline": offline,
