@@ -62,7 +62,9 @@ trap 'rm -rf "$TOKDIR"' EXIT
 ( umask 077; printf '%s' "$MINIMOI_UAT_TOKEN" > "$TOKDIR/token" )
 unset MINIMOI_UAT_TOKEN
 
-echo "UAT run $RUN_ID → $OUT (image $IMAGE, repo $REPO_DIR @ $(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo '?'))"
+# an export from uat_cases.sh names its commit in .uat-commit; a checkout answers git
+CASES_AT="$(head -c 12 "$REPO_DIR/.uat-commit" 2>/dev/null || git -C "$REPO_DIR" rev-parse --short=12 HEAD 2>/dev/null || echo '?')"
+echo "UAT run $RUN_ID → $OUT (image $IMAGE, repo $REPO_DIR @ $CASES_AT)"
 
 set +e
 docker run --rm --init --ipc=host \
