@@ -63,9 +63,10 @@ def test_one_oversized_file_is_left_out_and_counted_not_fatal(tmp_path):
     s,folder=fixture(tmp_path)
     write(folder,D,documents=['x'*(mc_recall.METADATA_MAX+10)])
     (folder/'c-cccccccccccc.json').write_text('{not json')
+    (folder/'c-dddddddddddd.json').write_text('['*200000)          # nesting json cannot parse: RecursionError, not fatal
     got=s.conversations()
     assert [c['id'] for c in got]==[C]
-    assert s.skipped=={'recall_file_too_large':1,'recall_file_unreadable':1}
+    assert s.skipped=={'recall_file_too_large':1,'recall_file_unreadable':2}
     with pytest.raises(Unavailable,match='recall_file_too_large'):s.required(D)
 
 def test_a_real_sized_file_over_the_old_cap_is_read_and_only_recall_fields_are_kept(tmp_path):

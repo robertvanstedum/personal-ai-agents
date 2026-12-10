@@ -74,7 +74,7 @@ class Source:
                 finally:os.close(fd)
             finally:os.close(directory)
         except Unavailable:raise
-        except (OSError,ValueError,TypeError):raise Unavailable('recall_file_unreadable') from None
+        except (OSError,ValueError,TypeError,RecursionError):raise Unavailable('recall_file_unreadable') from None   # deep nesting too (Grok)
         if not isinstance(data,dict) or data.get('id')!=cid or not isinstance(data.get('principal'),str):
             raise Unavailable('recall_file_invalid')
         # Only what recall uses: the rest changes as the chat goes on (attachments, route turns) and is not compared.
