@@ -300,7 +300,8 @@ class Readers(unittest.TestCase):
     def test_waiting_comes_first_however_many_pull_requests_there_are(self):
         got = in_flight.shape(*self.readings())
         self.assertTrue(got["complete"])
-        self.assertEqual(got["lines"][:2], ["Waiting for the owner: 1", "- card “approve it” since unknown"])
+        self.assertTrue(got["lines"][0].startswith("Waiting for the owner: 1. In flight: "))
+        self.assertIn("- card “approve it” since unknown", got["lines"])
         kept = R.part("ok", "s", lines=got["lines"])["lines"]
         self.assertIn("Production: deployed abc.", kept)
         self.assertIn("Not seen: unpushed work", kept)
@@ -313,7 +314,7 @@ class Readers(unittest.TestCase):
         got = in_flight.shape(*self.readings(could_not_see=["what is waiting for the owner (not kept)"],
                                              waiting_for_owner=None))
         self.assertFalse(got["complete"])
-        self.assertIn("Waiting for the owner: not read", got["lines"])
+        self.assertTrue(got["lines"][0].startswith("Waiting for the owner: not read."))
 
     def test_a_cut_waiting_list_is_not_given_as_the_whole_count(self):
         many = [{"kind": "card", "words": "w", "where": "Guild"}] * in_flight.WAITING_KEPT
@@ -322,7 +323,18 @@ class Readers(unittest.TestCase):
         (_words, facts), live = self.readings(waiting_for_owner=many)
         got = in_flight.shape(("Waiting for the owner: 31.\n- one", facts), live)
         self.assertTrue(got["needs_owner"][0].startswith("31 item(s)"))
-        self.assertIn("Waiting for the owner: 31", got["lines"])
+        self.assertTrue(got["lines"][0].startswith("Waiting for the owner: 31."))
+
+    def test_a_long_waiting_list_does_not_cut_what_is_in_flight_from_the_turn(self):
+        many = [{"kind": "Task proposal", "words": "w" * 150, "where": "Guild"}] * 14
+        got = in_flight.shape(*self.readings(waiting_for_owner=many))
+        long_part = R.part("ok", "s" * 100, as_of=NOW, lines=["x" * 200] * 12)
+        with tempfile.TemporaryDirectory() as tmp:
+            R.write(tmp, a_record(public_site=long_part, system=long_part, readings=long_part, status_page=long_part,
+                                  in_flight=R.part("ok", got["source"], as_of=NOW, lines=got["lines"])))
+            text = R.words(tmp, now=NOW)
+        for said in ("Waiting for the owner: 14. In flight: open pull requests: 30", "Production: deployed abc."):
+            self.assertIn(said, text)
 
     def test_capped_lists_are_never_given_as_the_whole(self):
         asks = [{"words": "w"}] * 24
@@ -330,12 +342,12 @@ class Readers(unittest.TestCase):
             agent_requests=asks, agent_requests_total=40, workflow_runs=[{}] * 20, workflow_runs_total=55,
             delegated_jobs=[{}] * 12, could_not_see=["open pull requests past the 30 newest"])
         got = in_flight.shape(("Delegated jobs open or lately ended: 19.", facts), live)
-        for line in ("Open pull requests: at least 30", "Open requests between agents: 40",
-                     "Workflow runs not finished: 55", "Delegated jobs open or lately ended: 19"):
-            self.assertIn(line, got["lines"])
+        for said in ("open pull requests: at least 30", "open requests between agents: 40",
+                     "workflow runs not finished: 55", "delegated jobs open or lately ended: 19"):
+            self.assertIn(said, got["lines"][0])
         got = in_flight.shape(*self.readings(agent_requests=asks, agent_requests_total=40,
                                              could_not_see=["requests older than the newest ones the ledger lists"]))
-        self.assertIn("Open requests between agents: at least 40", got["lines"])
+        self.assertIn("open requests between agents: at least 40", got["lines"][0])
 
     def test_unreadable_delegated_jobs_make_it_partial(self):
         got = in_flight.shape(*self.readings(could_not_see=["delegated jobs (no ledger)"], delegated_jobs=None,

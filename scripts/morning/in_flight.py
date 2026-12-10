@@ -14,7 +14,7 @@ import sys
 
 SOURCE = "block 3's live-status and work-status readings, taken in the staging portal"
 APP = "/app"
-SHOWN = 5
+SHOWN = 3
 WAITING_KEPT = 24            # block 3 hands over no more of the waiting list than this
 # Block 3 names what it could not see. Some of that is true of every reading (another machine's unpushed work, the
 # Build Log); these starts are records that should have been read, so the part is only partly read.
@@ -31,15 +31,6 @@ def _count(kept: int, total=None, *, cut: bool = False) -> str:
     """How many there are: the stated total, or "at least N" where only that much is known."""
     number = max(kept, total or 0)
     return f"at least {number}" if cut else str(number)
-
-
-def _listed(title: str, items, show, count: str) -> list:
-    if items is None:
-        return [f"{title}: not read"]
-    out = [f"{title}: {count}"] + [f"- {show(item)}" for item in items[:SHOWN]]
-    if len(items) > SHOWN:
-        out.append(f"- {count} in all, {SHOWN} shown")
-    return out
 
 
 def shape(work: tuple, live: tuple) -> dict:
@@ -66,24 +57,30 @@ def shape(work: tuple, live: tuple) -> dict:
         again = "; a newer run is still going" if any(run.get("status") != "completed" for run in newer) else ""
         urgent.append(f"A production deploy run finished as {ended.get('conclusion')}{at}: production may be partly "
                       f"updated{again}")
-    lines = _listed("Waiting for the owner", waiting,
-                    lambda i: f"{i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}",
-                    waiting_count)
-    lines += [line for line in str(live[0]).splitlines()
-              if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
+    # The turn gets only a few lines of each part (core/morning/record.words), so the order is the point: how much waits,
+    # how much is in flight and what production runs come before any list of items.
     pulls = facts.get("open_pull_requests")
-    pulls_count = "" if pulls is None else _count(
-        len(pulls), cut=any(u.startswith("open pull requests past the") for u in unseen))
-    lines += _listed("Open pull requests", pulls, lambda p: f"#{p.get('number')} “{p.get('title')}”",
-                     pulls_count)[:4]
     older = any(u.startswith(("requests older than", "requests between agents:")) for u in unseen)
+    counts = []
     for title, key, total, cut in (
-            ("Workflow runs not finished", "workflow_runs", facts.get("workflow_runs_total"), False),
-            ("Open requests between agents", "agent_requests", facts.get("agent_requests_total"), older),
-            ("Delegated jobs open or lately ended", "delegated_jobs",
+            ("open pull requests", "open_pull_requests", None,
+             any(u.startswith("open pull requests past the") for u in unseen)),
+            ("workflow runs not finished", "workflow_runs", facts.get("workflow_runs_total"), False),
+            ("open requests between agents", "agent_requests", facts.get("agent_requests_total"), older),
+            ("delegated jobs open or lately ended", "delegated_jobs",
              _said_total(work[0], "Delegated jobs open or lately ended"), False)):
         items = facts.get(key)
-        lines.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
+        counts.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
+    production = [line for line in str(live[0]).splitlines()
+                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
+    lines = [f"Waiting for the owner: {waiting_count or 'not read'}. In flight: " + "; ".join(counts)]
+    lines += production[:2]
+    lines += [f"- {i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}"
+              for i in (waiting or [])[:SHOWN]]
+    if waiting and len(waiting) > SHOWN:
+        lines.append(f"- {waiting_count} in all, {SHOWN} shown")
+    lines += production[2:]
+    lines += [f"Pull request #{p.get('number')} “{p.get('title')}”" for p in (pulls or [])[:3]]
     lines += [f"Not seen: {u}" for u in gaps + [u for u in unseen if u not in gaps]]
     why = "not read: " + "; ".join(gaps or failed) if gaps or failed else ""
     return {"read_at": facts.get("observed_at"), "source": SOURCE, "lines": lines, "needs_owner": needs,
