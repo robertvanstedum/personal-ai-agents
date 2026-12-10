@@ -25,44 +25,49 @@ SCTL="${SYSTEMCTL:-systemctl}"
 UNIT=minimoi-mc-repo-refresh
 
 # Runs inside the throwaway container. R the copy, W the work folder, S the fetched store (read-only). Its own git folder is
-# made fresh each time. "Changed" means a file that matches neither the commit last applied nor the one wanted, so a run cut
-# off half way finishes on the next one.
+# made fresh each time. BASES are the commits the copy may still hold files from (the last applied, and any a cut-off run was
+# writing). A file that would be overwritten or removed, and matches none of them nor the wanted commit, stops the update.
 INNER='
 set -u
 R=${R:-/repo}; W=${W:-/work}; S=${S:-/source}
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null LC_ALL=C
 G=$(mktemp -d) && T=$(mktemp -d) || exit 3
-g() { git --git-dir="$G" --work-tree="$R" -c core.hooksPath=/dev/null -c core.quotePath=true -c gc.auto=0 "$@"; }
+g() { git --git-dir="$G" --work-tree="$R" -c core.hooksPath=/dev/null -c core.quotePath=false -c gc.auto=0 "$@"; }
 st=skipped; dirty=unknown; untracked=unknown; have=$PREV
+# Reads the wanted paths, then the untracked ones: prints an untracked file that stands where a folder or file must go.
+cat > "$T/clash.awk" <<\EOF
+NR == FNR { want[$0] = 1; q = $0; while (sub(/\/[^\/]*$/, "", q)) parent[q] = 1; next }
+{ if ($0 in parent) { print; next }
+  q = $0; while (sub(/\/[^\/]*$/, "", q)) if (q in want) { print; break } }
+EOF
+there() { while IFS= read -r p; do if [ -f "$R/$p" ] || [ -L "$R/$p" ]; then printf "%s\n" "$p"; fi; done; }
 
 apply() {
   git init -q --bare "$G" && git --git-dir="$G" config core.bare false || return 1
   printf "%s\n" "$S/objects" > "$G/objects/info/alternates" || return 1
   if [ -f "$S/shallow" ]; then cp "$S/shallow" "$G/shallow" || return 1; fi
-  g read-tree "$PREV" || { REASON=no_baseline; return 1; }
-  g update-index -q --refresh >/dev/null 2>&1
-  g diff-files --name-only > "$T/from_prev" || return 1
-  g read-tree "$WANT" || return 1
-  g update-index -q --refresh >/dev/null 2>&1
-  g diff-files --name-only > "$T/from_want" || return 1
-  g diff-files --name-only --diff-filter=MT > "$T/differs" || return 1
-  g diff --name-only --no-renames --diff-filter=A "$PREV" "$WANT" > "$T/added" || return 1
-  for f in from_prev from_want differs added; do sort -o "$T/$f" "$T/$f" || return 1; done
-  { comm -12 "$T/from_prev" "$T/from_want"; comm -12 "$T/added" "$T/differs"; } | sort -u > "$T/changed" || return 1
+  : > "$T/safe"; : > "$T/known"
+  for base in $BASES "$WANT"; do                       # the wanted commit last: its index and list are used below
+    g read-tree "$base" || { REASON=no_baseline; return 1; }
+    g update-index -q --refresh >/dev/null 2>&1
+    g ls-files > "$T/list" && g diff-files --name-only > "$T/diff" || return 1
+    sort -o "$T/list" "$T/list" && sort -o "$T/diff" "$T/diff" || return 1
+    comm -23 "$T/list" "$T/diff" >> "$T/safe" && cat "$T/list" >> "$T/known" || return 1
+  done
+  sort -u -o "$T/safe" "$T/safe" && sort -u -o "$T/known" "$T/known" || return 1
+  g ls-files --others > "$T/others" && sort -o "$T/others" "$T/others" || return 1
+  comm -23 "$T/others" "$T/known" > "$T/extra" || return 1
+  untracked=$(($(wc -l < "$T/extra")))
+  { comm -23 "$T/known" "$T/safe" | there; awk -f "$T/clash.awk" "$T/list" "$T/extra"; } | sort -u > "$T/changed" || return 1
   dirty=$(($(wc -l < "$T/changed")))
-  g ls-files --others > "$T/others" || return 1
-  untracked=$(($(wc -l < "$T/others")))
-  [ "$dirty" = 0 ] || { REASON=local_changes; return 1; }
-  g diff -z --name-only --no-renames --diff-filter=D "$PREV" "$WANT" > "$T/gone" || return 1
-  (cd "$R" && xargs -0 rm -f -- < "$T/gone") || return 1
+  [ "$dirty" = 0 ] || { REASON=local_changes; head -n 5 "$T/changed" | sed "s/^/mc-repo-refresh: changed: /"; return 1; }
+  comm -23 "$T/known" "$T/list" | there | tr "\n" "\0" | (cd "$R" && xargs -0 rm -f --) || return 1
   g checkout-index -a -f || { REASON=checkout_failed; return 1; }
   g update-index -q --refresh >/dev/null 2>&1
-  untracked=$(($(g ls-files --others | wc -l)))
-  if [ "$(cat "$R/.git/HEAD" 2>/dev/null)" != "$WANT" ]; then
-    rm -rf "$R/.git.new" && cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
-      && cp -R "$S/objects/." "$R/.git.new/objects/" && printf "%s\n" "$WANT" > "$R/.git.new/HEAD" \
-      && rm -rf "$R/.git" && mv "$R/.git.new" "$R/.git" || { REASON=git_folder; return 1; }
-  fi
+  # Always a fresh .git: one the agent wrote, whatever commit it names, never survives.
+  rm -rf "$R/.git.new" && cp -R "$G" "$R/.git.new" && rm "$R/.git.new/objects/info/alternates" \
+    && cp -R "$S/objects/." "$R/.git.new/objects/" && printf "%s\n" "$WANT" > "$R/.git.new/HEAD" \
+    && rm -rf "$R/.git" && mv "$R/.git.new" "$R/.git" || { REASON=git_folder; return 1; }
 }
 
 if [ "$HELD" = 1 ]; then
@@ -79,7 +84,7 @@ echo "mc-repo-refresh: $line"
 die() { echo "mc-repo-refresh: $1" >&2; exit 1; }
 
 refresh() {
-  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown image owner rc=0
+  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown bases="" sha image owner rc=0
   [[ -d "$repo" ]] || die "no repository copy at $repo"
   [[ -d "$work" ]] || die "no work folder at $work"
   if command -v flock >/dev/null; then exec 9>"$MC_DIR/.repo-refresh.lock"; flock -n 9 || exit 0; fi
@@ -92,8 +97,18 @@ refresh() {
       reason=fetch_failed
     fi
   fi
-  # The first run has no record: the copy must then already match the tip, or it is reported as changed.
-  [[ -f "$src/applied" ]] && prev="$(cat "$src/applied")" || prev="$want"
+  [[ -f "$src/applied" ]] && prev="$(cat "$src/applied")"
+  if [[ $held == 0 && -z $reason ]]; then
+    # An operator can add the commit a copy holds to repo-source.git/pending, to let a copy that is behind catch up.
+    for sha in $( { cat "$src/applied" 2>/dev/null; tail -n 4 "$src/pending" 2>/dev/null; } || true ); do
+      [[ $sha =~ ^[0-9a-f]{40}$ ]] || continue
+      git --git-dir="$src" cat-file -e "$sha^{commit}" 2>/dev/null \
+        || timeout -k 10 120 git --git-dir="$src" -c gc.auto=0 fetch -q --depth=1 "$URL" "$sha" || continue
+      bases="$bases$sha "
+    done
+    # Written before the copy is touched, so a run cut off half way is recognised next time.
+    [[ "$(tail -n 1 "$src/pending" 2>/dev/null || true)" == "$want" ]] || printf '%s\n' "$want" >> "$src/pending"
+  fi
   # The image only supplies git. If MC's container is gone, the last one used still reports and updates.
   if image="$(docker inspect --format '{{.Image}}' "$CONTAINER" 2>/dev/null)"; then printf '%s\n' "$image" > "$src/image"
   else image="$(cat "$src/image" 2>/dev/null)" || die "cannot read the image of $CONTAINER, and none is remembered"; fi
@@ -102,10 +117,10 @@ refresh() {
   docker rm -f "$UNIT" >/dev/null 2>&1 || true
   timeout -k 10 300 docker run --rm --init --name "$UNIT" --network none --user "$owner" --cap-drop ALL \
     --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 100 --memory 512m -e HOME=/tmp \
-    -e "HELD=$held" -e "PREV=$prev" -e "WANT=$want" -e "REASON=$reason" \
+    -e "HELD=$held" -e "BASES=$bases" -e "PREV=$prev" -e "WANT=$want" -e "REASON=$reason" \
     -v "$src:/source:ro" -v "$repo:/repo" -v "$work:/work" --entrypoint /bin/sh "$image" -c "$INNER" || rc=$?
   docker rm -f "$UNIT" >/dev/null 2>&1 || true
-  if [[ $rc == 0 && $held == 0 ]]; then printf '%s\n' "$want" > "$src/applied"; fi
+  if [[ $rc == 0 && $held == 0 ]]; then printf '%s\n' "$want" > "$src/applied"; rm -f "$src/pending"; fi
   return "$rc"
 }
 

@@ -141,6 +141,50 @@ def test_a_run_cut_off_half_way_finishes_next_time(host):
     assert run(host).returncode == 0 and head(host) == sha and (host.repo / "two.md").exists()
 
 
+@pytest.mark.parametrize("change, mine, theirs", [
+    ("old/gone.md", "old/gone.md", {"old/gone.md": None}),                      # edited, and main removes it
+    ("two.md/keep.txt", "two.md/keep.txt", {"two.md": "two\n"}),                # a folder where main adds a file
+    ("notes", "notes", {"notes/a.md": "a\n"}),                                   # a file where main adds a folder
+])
+def test_nothing_of_the_agents_is_removed_to_make_room(host, change, mine, theirs):
+    assert run(host).returncode == 0
+    commit(host.src, theirs)
+    (host.repo / change).parent.mkdir(parents=True, exist_ok=True)
+    (host.repo / change).write_text("mine\n")
+    done = run(host)
+    assert done.returncode == 1 and f"changed: {mine}" in done.stdout
+    assert (host.repo / mine).read_text() == "mine\n" and status(host)["dirty"] == "1"
+
+
+def test_a_git_folder_naming_the_wanted_commit_is_still_replaced(host):
+    assert run(host).returncode == 0
+    sha = commit(host.src, {"two.md": "two\n"})
+    (host.repo / ".git/HEAD").write_text(sha + "\n")
+    (host.repo / ".git/planted").write_text("x\n")
+    assert run(host).returncode == 0 and not (host.repo / ".git/planted").exists()
+
+
+def test_a_cut_off_run_followed_by_a_newer_main_still_finishes(host):
+    assert run(host).returncode == 0
+    half = commit(host.src, {"README.md": "two\n"})
+    store = host.mc / "repo-source.git"
+    (store / "pending").write_text(half + "\n")                                  # recorded before the copy was touched
+    (host.repo / "README.md").write_text("two\n")                                # ... and cut off after this file
+    sha = commit(host.src, {"README.md": "three\n"})
+    done = run(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert head(host) == sha and not (store / "pending").exists()
+
+
+def test_a_first_run_behind_main_catches_up_when_the_operator_names_the_commit(host):
+    sha = commit(host.src, {"README.md": "two\n"})
+    assert run(host).returncode == 1 and status(host)["reason"] == "local_changes"
+    (host.mc / "repo-source.git/pending").write_text(host.first + "\n")
+    done = run(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert head(host) == sha
+
+
 def test_hold_freezes_the_copy(host):
     assert run(host).returncode == 0
     commit(host.src, {"two.md": "two\n"})
@@ -167,7 +211,7 @@ def test_host_git_never_touches_the_copy_and_the_container_is_confined(host):
     assert options[:-1] == [
         "run", "--rm", "--init", "--name", "minimoi-mc-repo-refresh", "--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp", "--pids-limit", "100",
-        "--memory", "512m", "-e", "HOME=/tmp", "-e", "HELD=0", "-e", f"PREV={host.first}", "-e", f"WANT={host.first}",
+        "--memory", "512m", "-e", "HOME=/tmp", "-e", "HELD=0", "-e", "BASES=", "-e", "PREV=unknown", "-e", f"WANT={host.first}",
         "-e", "REASON=", "-v", f"{store}:/source:ro", "-v", f"{host.repo}:/repo", "-v", f"{host.mc}/work:/work",
         "--entrypoint", "/bin/sh"]
 
