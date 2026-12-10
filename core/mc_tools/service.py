@@ -116,10 +116,6 @@ REFUSED_WORDS = {
                            "owner, scope). Nothing was read; tell Robert, and do not infer that no earlier conversation exists.",
     "recall_floor_mismatch": "Recall stopped: a conversation record points at a different notes floor than this portal's, "
                              "so its notes were not read. Tell Robert; do not infer that no earlier conversation exists.",
-    "recall_folder_unreadable": "Recall stopped: the portal could not open its conversations folder. Nothing was read; "
-                                "tell Robert, and do not infer that no earlier conversation exists.",
-    "recall_directory_bound": "Recall stopped: the conversations folder holds more than 1000 entries, more than recall "
-                              "lists. Nothing was read; tell Robert, and do not infer that no earlier conversation exists.",
     "recall_database_unavailable": "Recall stopped: the notes database did not answer in time or refused the read. "
                                    "Nothing was read; try once more later, and do not infer that no earlier conversation exists.",
     "recall_deadline": "Recall stopped at its two-second limit before it finished. Nothing more was read; ask a narrower "

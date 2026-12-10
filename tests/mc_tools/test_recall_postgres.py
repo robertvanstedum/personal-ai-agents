@@ -79,9 +79,97 @@ class RecallTests(Base,unittest.TestCase):
         self.assertEqual(self.invoke(dict(action='find',query='needle'))['status'],'refused')
     def test_oversized_partial_and_open_refusal(self):
         self.add(D,'large','x'*1048577)
-        out=self.invoke(dict(action='find',query='needle'));self.assertEqual(out['status'],'done',out)
-        self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_oversized'],1)
+        # find searches every note in one query (#881), the large one too, and sends only excerpts; open still refuses.
+        self.add(D,'large-hit','y'*500000+' needle deep '+'z'*500000)
+        out=self.invoke(dict(action='find',query='needle deep'));self.assertEqual(out['status'],'done',out)
+        self.assertTrue(out['data']['complete'],out);self.assertEqual(out['data']['skipped_oversized'],0)
+        [hit]=out['data']['items'];self.assertEqual(hit['match_offset'],500001);self.assertLessEqual(len(hit['text']),320)
+        self.assertEqual(hit['note_characters'],1000013);self.assertIn('needle deep',hit['text'])
         self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_snapshot_too_large')
+    def test_one_query_finds_the_oldest_of_three_hundred_conversations(self):
+        # The owner's decision, 9 Dec (#881): every eligible conversation in one search, no conversation cap.
+        with self.connect() as conn,conn.cursor() as q:
+            for i in range(320):
+                cid=f'c-{0xb00000000000+i:012x}';self.meta(cid)
+                q.execute("INSERT INTO guild.floor_messages(floor,request_id,author,author_kind,author_label,text,record_mode,created_at)"
+                          " VALUES(%s,%s,%s,'owner','Owner',%s,'on_record',now())",('guild/'+cid,'n'+str(i),OWNER,'ordinary talk'))
+        old='c-0123456789ab';self.meta(old)
+        self.one("INSERT INTO guild.floor_messages(floor,request_id,author,author_kind,author_label,text,record_mode,created_at)"
+                 " VALUES(%s,'oldest',%s,'owner','Owner','We should BUILD the Fix for pr #872 tonight','on_record',now()-interval '90 days') RETURNING id",
+                 ('guild/'+old,OWNER))
+        out=self.invoke(dict(action='find',query='Find our earlier conversation about the PR 872 fix build'))
+        self.assertEqual(out['status'],'done',out);d=out['data']
+        self.assertEqual([i['conversation_ref'] for i in d['items']],[old])
+        self.assertTrue(d['complete'],d);self.assertFalse(d['hits_more']);self.assertEqual(d['partial_because'],[])
+        self.assertEqual(d['searched'],'every eligible conversation (no conversation limit)')
+    def test_archived_legacy_out_of_scope_and_other_principals_hits_are_dropped_after_the_file_check(self):
+        for cid,extra in (('c-a0000000000a',dict(archived=True)),('c-a0000000000b',dict(legacy=True)),
+                          ('c-a0000000000c',dict(scope='other-domain')),('c-a0000000000d',dict(principal='someone-else'))):
+            self.meta(cid,**extra);self.add(cid,'x','zebra hidden '+cid)
+        self.meta('c-a0000000000e');self.add('c-a0000000000e','x','zebra shown')
+        out=self.invoke(dict(action='find',query='zebra'));self.assertEqual(out['status'],'done',out);d=out['data']
+        self.assertEqual([i['text'] for i in d['items']],['zebra shown'])
+        self.assertTrue(d['complete'],d);self.assertNotIn('hidden',json.dumps(d))
+        self.assertNotIn('skipped_unreadable',d)                       # left out by rule, quietly, not as a fault
+    def test_the_search_index_migration_applies_twice_and_search_stays_correct(self):
+        sql=(Path(__file__).resolve().parents[2]/'minimoi_portal/guild_ui/sql/010_floor_messages_search.sql').read_text()
+        # As psql runs it: one statement at a time, outside a transaction (CREATE INDEX CONCURRENTLY needs that), twice.
+        statements=[x.strip() for x in '\n'.join(l for l in sql.splitlines() if not l.startswith('--')).split(';') if x.strip()]
+        self.assertEqual(len(statements),3)
+        conn=self.connect();conn.autocommit=True
+        try:
+            with conn.cursor() as q:
+                for _ in range(2):
+                    for statement in statements:q.execute(statement)
+                q.execute("""SELECT c.relname,i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+                    JOIN pg_class t ON t.oid=i.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+                    WHERE n.nspname='guild' AND t.relname='floor_messages'""")
+                valid=dict(q.fetchall())
+        finally:conn.close()
+        self.assertEqual({k:valid.get(k) for k in ('floor_messages_text_trgm','floor_messages_created')},
+                         {'floor_messages_text_trgm':True,'floor_messages_created':True})
+        out=self.invoke(dict(action='find',query='HISTORICAL needle'));self.assertEqual(out['status'],'done',out)
+        self.assertEqual([i['conversation_ref'] for i in out['data']['items']],[D])
+    def test_a_find_continued_to_the_end_gives_every_hit_once_and_a_made_up_one_is_refused(self):
+        for k in range(9):
+            cid=f'c-c0000000000{k}';self.meta(cid);self.add(cid,'x','walrus '+str(k));self.add(cid,'y','walrus again '+str(k))
+        self.meta('c-c0000000000f',archived=True);self.add('c-c0000000000f','x','walrus archived')
+        args=dict(action='find',query='walrus',limit=2);seen=[];pages=0
+        while True:
+            out=self.invoke(args);self.assertEqual(out['status'],'done',out);d=out['data'];pages+=1
+            seen+=[(i['conversation_ref'],i['id']) for i in d['items']]
+            if d['complete']:break
+            self.assertEqual(d['partial_because'],['item_limit']);args['continuation']=d['continuation']
+        self.assertEqual(len(seen),18);self.assertEqual(len(set(seen)),18);self.assertEqual(pages,9)
+        _,cur=recall.request(dict(action='find',query='walrus',limit=2,continuation=out['data']['continuation'] or
+                                  self.invoke(dict(action='find',query='walrus',limit=2))['data']['continuation']))
+        cur['n']=10**6
+        bad=self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))
+        self.assertEqual(bad['code'],'recall_cursor_invalid')
+        # A time-limit continuation can point exactly at the end (19 candidates: 18 hits and the archived one): that is
+        # a finished search, not a made-up position (Grok, PR 883).
+        cur['n']=19
+        end=self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))
+        self.assertEqual(end['status'],'done',end);self.assertTrue(end['data']['complete']);self.assertEqual(end['data']['items'],[])
+        cur['n']=20
+        self.assertEqual(self.invoke(dict(action='find',query='walrus',limit=2,continuation=recall.token(cur)))['code'],'recall_cursor_invalid')
+    def test_open_of_a_conversation_without_a_file_is_not_found(self):
+        self.assertEqual(self.invoke(dict(action='open',conversation_ref='c-0000000000aa'))['code'],'recall_conversation_not_found')
+    def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
+        self.add(D,'newer','needle newest in D')
+        self.add(C,'reply-after','needle after the request')            # after the current request: never returned
+        E='c-eeeeeeeeeeee';self.meta(E);self.add(E,'theirs','needle theirs',who='someone-else')
+        (self.folder/'c-dddddddddddd.json').write_text('{bad');self.add('c-dddddddddddd','bad-file','needle in a bad file')
+        out=self.invoke(dict(action='find',query='NEEDLE'));self.assertEqual(out['status'],'done',out);d=out['data']
+        refs=[i['conversation_ref'] for i in d['items']]
+        self.assertEqual(refs[0],C);self.assertNotIn(E,refs)
+        self.assertEqual([i['text'] for i in d['items'] if i['conversation_ref']==D][0],'needle newest in D')
+        texts=json.dumps(d)
+        for absent in ('current owner request','needle after the request','needle forbidden','needle private','needle theirs',
+                       'needle in a bad file'):
+            self.assertNotIn(absent,texts)
+        self.assertEqual(d['skipped_foreign_owner'],1);self.assertEqual(d['skipped_unreadable'],{'recall_file_unreadable':1})
+        self.assertEqual(set(d['partial_because']),{'skipped_foreign_owner','skipped_unreadable'})
     def test_metadata_corruption_and_symlink_are_left_out_and_said_never_empty_success(self):
         # #881: one bad file no longer refuses every recall; it is left out, counted, and the answer is incomplete.
         f=self.folder/(D+'.json');f.write_text('{bad')
@@ -90,7 +178,7 @@ class RecallTests(Base,unittest.TestCase):
             self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_unreadable'],{'recall_file_unreadable':1})
             self.assertNotIn('historical',json.dumps(out))
             self.assertIn('needle old',[i['text'] for i in out['data']['items']])      # the others are still recalled
-            self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_conversation_not_found')
+            self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_file_unreadable')
             f.unlink();f.symlink_to(self.folder/(C+'.json'))
     def test_stop_during_source_read_discards_content(self):
         real=self.service.recall_source

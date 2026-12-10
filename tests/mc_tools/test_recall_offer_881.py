@@ -101,10 +101,9 @@ class ReadSurvivesABadFile(unittest.TestCase):
             skipped = {"recall_file_too_large": 1}
             def begin(self, deadline): pass
             def current(self, cid, request_id): pass
-            def conversations(self): return [{"id": "c-bbbbbbbbbbbb"}]
-            def snapshot(self, conv, current, request_id, boundary, max_bytes):
-                return [{"id": 1, "author_kind": "owner", "who": "robert", "created_at": "2026-12-01",
-                         "text": "the PR 872 fix build"}], 1
+            def search(self, words, current, request_id, boundary, offset, limit, anchor=None):
+                return [{"id": 1, "author_kind": "owner", "who": "robert", "created_at": "2026-12-01", "cursor": 1,
+                         "text": "the PR 872 fix build", "conversation_ref": "c-bbbbbbbbbbbb"}], 1, 2, True, 0
             def recheck(self): pass
 
         out = recall.read(Source(), {"action": "find", "query": "872"}, current_conversation="c-aaaaaaaaaaaa",
@@ -135,20 +134,28 @@ class ReadSurvivesABadFile(unittest.TestCase):
         self.assertEqual(r["message"], REFUSED_WORDS["recall_floor_mismatch"])
 
 
-class FindsRecentConversationsByWords(unittest.TestCase):
-    """Staging release 9 (9 Dec): recall ran but found nothing for "the PR 872 fix build", earlier the same day.
-    It scanned 100 conversations in reference order (recent chats past the limit) and matched the query as one phrase."""
+class SearchesEveryConversation(unittest.TestCase):
+    """Staging release 9 (9 Dec): recall ran but found nothing for "the PR 872 fix build", held earlier that day: it read
+    100 conversations per call in reference order, and the target was 616th of 795 (staging probe). The owner decided
+    recall searches every eligible conversation at once, without listing them. The SQL is in test_recall_postgres."""
     CURRENT = "c-ffffffffffff"
 
     def source(self, convs, notes):
         class Source:
             skipped = {}
+            searched = None
             def begin(self, deadline): pass
             def current(self, cid, request_id): pass
-            def conversations(self): return list(convs)
-            def snapshot(self, conv, current, request_id, boundary, max_bytes):
-                return [{"id": i, "author_kind": "owner", "who": "robert", "created_at": "2026-12-09", "text": t}
-                        for i, t in enumerate(notes.get(conv["id"], []), 1)], 1
+            def search(self, words, current, request_id, boundary, offset, limit, anchor=None):
+                Source.searched = (Source.searched or 0) + 1
+                rows = [{"id": i, "author_kind": "owner", "who": "robert", "created_at": c.get("created_at", ""),
+                         "text": t, "conversation_ref": c["id"]}
+                        for c in convs for i, t in enumerate(notes.get(c["id"], []), 1)
+                        if all(w in t.lower() for w in words)]
+                rows.sort(key=lambda r: (r["conversation_ref"] == current, r["created_at"], r["id"]), reverse=True)
+                page = rows[offset:offset + limit]
+                return ([dict(r, cursor=offset + k + 1) for k, r in enumerate(page)], 9, offset + len(page),
+                        offset + len(page) >= len(rows), 0)
             def recheck(self): pass
         return Source()
 
@@ -161,43 +168,35 @@ class FindsRecentConversationsByWords(unittest.TestCase):
         self.assertEqual(recall.terms("Find our earlier conversation about the PR 872 fix build"),
                          ["pr", "872", "fix", "build"])
         convs = [{"id": "c-000000000001", "created_at": "2026-12-01"}]
-        notes = {"c-000000000001": ["We should build the fix for PR #872 tonight.", "PR 872 is merged.", "fix build only"]}
+        notes = {"c-000000000001": ["We should BUILD the fix for PR #872 tonight.", "PR 872 is merged.", "fix build only"]}
         out = self.read(self.source(convs, notes), {"action": "find", "query": "PR 872 fix build"})
-        self.assertEqual([i["text"] for i in out["items"]], ["We should build the fix for PR #872 tonight."])
+        self.assertEqual([i["text"] for i in out["items"]], ["We should BUILD the fix for PR #872 tonight."])
         self.assertEqual(out["match"]["words"], ["pr", "872", "fix", "build"])
         self.assertTrue(out["complete"])
+        self.assertFalse(out["hits_more"])
 
-    def test_the_newest_conversation_is_searched_even_past_one_hundred_older_ones(self):
-        old = [{"id": f"c-{i:012x}", "created_at": f"2026-11-{1 + i % 28:02d}T00:00:00Z"} for i in range(150)]
-        recent = {"id": "c-bfdd92bf8ed4", "created_at": "2026-12-09T20:00:00Z"}     # sorts late by reference
-        out = self.read(self.source(old + [recent], {"c-bfdd92bf8ed4": ["the PR 872 fix build ran"]}),
-                        {"action": "find", "query": "872"})
+    def test_the_oldest_of_hundreds_is_found_in_one_call(self):
+        convs = [{"id": f"c-{i:012x}", "created_at": f"2026-11-{1 + i % 28:02d}T00:00:00Z"} for i in range(400)]
+        convs.append({"id": "c-bfdd92bf8ed4", "created_at": "2025-01-01T00:00:00Z"})      # oldest, and late by reference
+        source = self.source(convs, {"c-bfdd92bf8ed4": ["the PR 872 fix build ran"]})
+        out = self.read(source, {"action": "find", "query": "872"})
         self.assertEqual([i["conversation_ref"] for i in out["items"]], ["c-bfdd92bf8ed4"])
-        self.assertEqual((out["conversations_listed"], out["conversations_searched"]), (151, 100))
-        self.assertIn("scan_limit", out["partial_because"])
-        self.assertFalse(out["complete"])
+        self.assertEqual(source.searched, 1)                                    # one search, no conversation cap
+        self.assertTrue(out["complete"])
+        self.assertNotIn("scan_limit", out["partial_because"])
 
-    def test_the_current_conversation_comes_first_and_a_continuation_keeps_its_place(self):
-        from core.mc_tools import recall
-        convs = [{"id": f"c-{i:012x}", "created_at": f"2026-10-{1 + i % 28:02d}"} for i in range(130)]
-        convs.append({"id": self.CURRENT, "created_at": "2026-01-01"})
-        order = recall.ordered(convs, self.CURRENT)
-        self.assertEqual(order[0]["id"], self.CURRENT)
-        notes = {order[120]["id"]: ["needle late"]}
-        first = self.read(self.source(convs, notes), {"action": "find", "query": "needle"})
-        self.assertEqual(first["items"], [])
-        self.assertEqual(first["partial_because"], ["scan_limit"])
-        second = self.read(self.source(convs, notes), {"action": "find", "query": "needle",
-                                                      "continuation": first["continuation"]})
-        self.assertEqual([i["conversation_ref"] for i in second["items"]], [order[120]["id"]])
-        self.assertTrue(second["complete"])
-
-    def test_every_partial_result_says_why(self):
+    def test_more_hits_than_the_limit_continue_and_say_why(self):
         convs = [{"id": "c-000000000001"}]
         notes = {"c-000000000001": [f"needle {i}" for i in range(9)]}
         out = self.read(self.source(convs, notes), {"action": "find", "query": "needle"})
         self.assertEqual(len(out["items"]), 5)
         self.assertEqual(out["partial_because"], ["item_limit"])
+        self.assertTrue(out["hits_more"])
+        rest = self.read(self.source(convs, notes), {"action": "find", "query": "needle",
+                                                    "continuation": out["continuation"]})
+        self.assertEqual(len(rest["items"]), 4)
+        self.assertTrue(rest["complete"])
+        self.assertFalse({i["id"] for i in out["items"]} & {i["id"] for i in rest["items"]})
 
 
 if __name__ == "__main__":
