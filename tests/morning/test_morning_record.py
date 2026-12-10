@@ -241,6 +241,9 @@ class Readers(unittest.TestCase):
         self.assertEqual(got["state"], "partial")
         self.assertIn("health-mac.json", got["lines"][0])
         (self.root / "health-mac.json").unlink()
+        self.report(NOW - timedelta(minutes=20), [])
+        (self.root / "health-daily.json").write_text(json.dumps({"checked_at": R.iso(NOW), "items": []}))
+        self.assertEqual(gather.readings_part(NOW, self.root, docker=docker_with())["state"], "ok")
         self.report(NOW - timedelta(minutes=20), ["not a job"])
         self.assertEqual(gather.readings_part(NOW, self.root, docker=docker_with())["state"], "partial")
 

@@ -45,6 +45,8 @@ REPORT_STALE_S = 3 * 3600
 MIRROR_STALE_S = 2 * 3600
 PAGE_STALE_DAYS = 2
 DISK_LOW = 0.10
+# Summaries the daily health job writes beside the hosts' reports (scripts/jobs/daily_health.py); not a host's report.
+NOT_HOST_REPORTS = ("health-daily.json", "health-daily-state.json")
 SITE_BUDGET_S = 180          # a hanging site must not cost the whole record (the unit is killed at 600 s)
 # Block 4's watcher reads this to know today's record arrived (config/watch.json "records"). The date and the time
 # only: nothing the record says leaves this host.
@@ -105,6 +107,8 @@ def system_part(now, *, docker=run, disk=shutil.disk_usage, meminfo="/proc/memin
 def readings_part(now, health_dir, *, docker=run) -> dict:
     reports, damaged = {}, []
     for path in sorted(Path(health_dir).glob("health-*.json")):
+        if path.name in NOT_HOST_REPORTS:
+            continue
         try:
             doc = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
