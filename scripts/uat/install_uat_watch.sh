@@ -25,11 +25,14 @@ LOG=/opt/minimoi-staging/uat/watch.log
 [ ! -e /opt/minimoi/.env ] || { echo "refusing: /opt/minimoi/.env exists, so this looks like production" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "refusing: run as root (systemd units)" >&2; exit 2; }
 
-if [ ! -d "$DIR/.git" ]; then
+# a clone or a worktree of another checkout (as on the host since 26 Nov: a worktree of /opt/minimoi-staging-src/repo)
+top="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$top" ] || [ "$top" != "$(cd "$DIR" && pwd -P)" ]; then
   git clone -q --no-checkout "$URL" "$DIR"
 fi
 # a clone that never got checked out (no index) has nothing local to lose; anything else must be clean
-if [ -f "$DIR/.git/index" ] && [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; then
+if [ -f "$(git -C "$DIR" rev-parse --path-format=absolute --git-path index)" ] \
+   && [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; then
   echo "refusing: $DIR has local changes; the watcher's code comes from git only" >&2
   git -C "$DIR" status --short --untracked-files=no >&2
   exit 1
