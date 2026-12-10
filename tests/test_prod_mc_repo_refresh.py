@@ -25,6 +25,7 @@ if a[0] == "rm":
     sys.exit(0)
 if os.environ.get("DOCKER_FAILS"): sys.exit(int(os.environ["DOCKER_FAILS"]))
 open(os.environ["DOCKER_LOG"], "w").write(json.dumps(a))
+open(os.environ["DOCKER_LOG"] + ".all", "a").write(json.dumps(a) + "\\n")
 env = dict(os.environ)
 for i, x in enumerate(a):
     if x == "-v":
@@ -282,6 +283,9 @@ def test_host_git_never_touches_the_copy_and_the_container_is_confined(host):
         "--memory", "512m", "-e", "HOME=/tmp", "-e", "HELD=0", "-e", f"BASES={host.first} ", "-e", "PREV=unknown", "-e", f"WANT={host.first}",
         "-e", "REASON=", "-v", f"{store}:/source:ro", "-v", f"{host.repo}:/repo", "-v", f"{host.mc}/work:/work",
         "--entrypoint", "/bin/sh"]
+    # The first run's read of the copy's commit is confined the same way, and sees the copy read-only.
+    reader = json.loads(Path(host.env["DOCKER_LOG"] + ".all").read_text().splitlines()[0])
+    assert reader[:22] == argv[:22] and reader[22:24] == ["-v", f"{host.repo}:/repo:ro"]
 
 
 def test_install_cron_writes_the_schedule_and_takes_out_the_earlier_line(host):
@@ -296,7 +300,7 @@ def test_install_cron_writes_the_schedule_and_takes_out_the_earlier_line(host):
         assert done.returncode == 0, done.stderr
         assert old.read_text() == "CRON_TZ=America/Chicago\n" + keep
         assert (cron / "minimoi-mc-repo-refresh").read_text() == (
-            "CRON_TZ=America/Chicago\n40 4 * * * root /bin/bash /opt/minimoi/scripts/mc_repo_refresh.sh refresh "
+            "CRON_TZ=America/Chicago\n40 4 * * * root /bin/bash /opt/minimoi/scripts/mc_repo_refresh.sh refresh nightly "
             ">> /opt/minimoi/logs/mc-repo-refresh.log 2>&1\n")
     assert sorted(p.name for p in cron.iterdir()) == ["minimoi-mc-judgment", "minimoi-mc-repo-refresh"]
 
@@ -325,3 +329,86 @@ def test_the_deploys_cron_step_reports_the_schedule(tmp_path, code, word):
     assert parity.install_mc_repo_refresh(str(stub)) == "not_shipped"
     stub.write_text(f"exit {code}\n")
     assert parity.install_mc_repo_refresh(str(stub)) == word
+
+
+@pytest.mark.parametrize("work", ["branch", "stash", "commit_on_main", "detached_commit"])
+@pytest.mark.parametrize("first_run", [True, False])
+def test_work_only_the_copys_git_holds_is_not_destroyed(host, work, first_run):
+    if not first_run:
+        assert run(host).returncode == 0
+        git("checkout", "-q", "-B", "main", cwd=host.repo)
+    if work == "branch":
+        git("branch", "mine", cwd=host.repo)
+    if work == "stash":
+        (host.repo / "README.md").write_text("mine\n")
+        git("stash", "-q", cwd=host.repo)
+    if work in ("commit_on_main", "detached_commit"):
+        if work == "detached_commit":
+            git("checkout", "-q", "--detach", cwd=host.repo)
+        git("commit", "-q", "--allow-empty", "-m", "mine", cwd=host.repo)
+    kept = git("for-each-ref", cwd=host.repo), head(host)
+    commit(host.src, {"two.md": "two\n"})
+    done = run(host)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert status(host)["reason"] == "local_commits" and not (host.repo / "two.md").exists()
+    assert (git("for-each-ref", cwd=host.repo), head(host)) == kept
+
+
+@pytest.mark.parametrize("attributes, body", [("* text eol=crlf\n", "a\r\n"), ("* ident\n", "$Id: mine $\n")])
+def test_attributes_in_the_copy_cannot_hide_an_edit(host, attributes, body):
+    sha = commit(host.src, {"note.md": "a\n" if "crlf" in attributes else "$Id$\n"})
+    assert run(host).returncode == 0 and head(host) == sha
+    (host.repo / ".gitattributes").write_text(attributes)
+    (host.repo / "note.md").write_bytes(body.encode())
+    commit(host.src, {"note.md": "two\n"})
+    assert run(host).returncode == 1
+    assert (host.repo / "note.md").read_bytes() == body.encode()
+
+
+def test_skipped_runs_do_not_grow_the_record_of_cut_off_runs(host):
+    assert run(host).returncode == 0
+    store = host.mc / "repo-source.git"
+    half = commit(host.src, {"README.md": "two\n"})
+    (store / "pending").write_text(half + "\n")
+    (host.repo / "README.md").write_text("two\n")
+    (host.repo / ".gitignore").write_text("mine\n")
+    for n in range(6):
+        commit(host.src, {"README.md": f"{n}\n"})
+        assert run(host).returncode == 1
+    assert (store / "pending").read_text() == half + "\n"
+    (host.repo / ".gitignore").write_text("ignored/\n")
+    done = run(host)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_folder_at_the_status_path_is_not_reported_as_written(host):
+    record = host.mc / "work/REPO_COPY_STATUS.txt"
+    record.mkdir()
+    assert run(host).returncode == 3
+    assert record.is_dir() and not list(record.iterdir())
+
+
+def test_only_a_successful_nightly_run_marks_the_nightly_run(host):
+    mark = host.mc / "repo-refresh.nightly"
+    assert run(host).returncode == 0 and not mark.exists()
+    nightly = lambda: subprocess.run(["bash", str(SCRIPT), "refresh", "nightly"], env=host.env, capture_output=True, text=True)
+    host.env["MINIMOI_MC_REPO_URL"] = "file:///nowhere"
+    assert nightly().returncode == 1 and not mark.exists()
+    host.env["MINIMOI_MC_REPO_URL"] = f"file://{host.src}"
+    assert nightly().returncode == 0 and mark.exists()
+
+
+@pytest.mark.parametrize("refresh_rc, mounted_folder, ok", [(0, True, True), (1, True, True), (1, False, False)])
+def test_the_release_scripts_first_copy(tmp_path, refresh_rc, mounted_folder, ok):
+    text = (ROOT / "scripts/operations/deploy_mc_container_ec2.sh").read_text()
+    body = "first_repo_copy() {" + text.split("first_repo_copy() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+    mc = tmp_path / "mc"
+    (mc / "repo").mkdir(parents=True)
+    if mounted_folder:
+        (mc / "repo/prototype-lab").mkdir()
+    stub = tmp_path / "refresh.sh"
+    stub.write_text(f'echo "$1 $MINIMOI_MC_REFRESH_IMAGE" >> {tmp_path}/calls\n[ "$1" = refresh ] || exit 0\nexit {refresh_rc}\n')
+    script = f'set -euo pipefail\ndie() {{ exit 9; }}\nlog() {{ :; }}\nMC_DIR={mc} REPO_REFRESH={stub} REGISTRY=reg\n{body}first_repo_copy v1\n'
+    done = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert (done.returncode == 0) is ok, done.stderr
+    assert (tmp_path / "calls").read_text().startswith("refresh reg/minimoi/cos-scheduler:v1\n")

@@ -43,6 +43,10 @@ writes the files and a fresh `.git`.
 - `reason=local_changes`: a file in the copy differs from what was last applied, so nothing was changed. The log names up
   to five files. Move or restore them, then run `mc_repo_refresh.sh refresh`. If the copy is simply behind, add the
   commit it holds to `mc/repo-source.git/pending` and run it again.
+- `reason=local_commits`: the copy's `.git` holds a branch, a stash or a commit that is nowhere else. Move that work
+  out, or delete it, then run it again. A deleted file comes back without being asked.
+- After redeploying an MC release older than this script, run `mc_repo_refresh.sh install-cron`: the older release
+  script writes the earlier schedule again.
 - Freeze the copy: `touch /opt/minimoi/mc/repo-refresh.hold`; remove it to resume.
 - Do not run `git` on the host inside the copy.
 

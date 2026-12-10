@@ -1,12 +1,13 @@
 #!/bin/bash
 # Refreshes Master Craftsman's copy of the repository on production (MC itself cannot reach GitHub).
-# Usage (on the host, as root): refresh | install-cron
+# Usage (on the host, as root): refresh [nightly] | install-cron
 #
 # The copy is writable from inside MC's container, so nothing in it is trusted: no git on the host reads it, and the host
 # never writes through anything MC can place. Two steps:
 #   1. the host fetches the public repository, from a fixed address, into repo-source.git, which MC cannot see;
 #   2. a throwaway container with no network, as the copy's owner, writes those files into the copy and gives it a fresh .git.
-# A file changed in the copy is left alone: the update is skipped and says so.
+# A file changed in the copy is left alone: the update is skipped and says so. So is work only its .git holds (a branch, a
+# stash, a commit of its own). A deleted file comes back.
 #
 # Run by each production deploy (MINIMOI_MC_REPO_REF = the released commit) and nightly at 04:40 Chicago (main).
 # Result: work/REPO_COPY_STATUS.txt, "status=ok|skipped|held commit= wanted= dirty= untracked= reason= at=", read by job
@@ -32,7 +33,7 @@ R=${R:-/repo}; W=${W:-/work}; S=${S:-/source}
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null LC_ALL=C
 G=$(mktemp -d) && T=$(mktemp -d) || exit 3
 g() { git --git-dir="$G" --work-tree="$R" -c core.hooksPath=/dev/null -c core.quotePath=false -c gc.auto=0 "$@"; }
-st=skipped; dirty=unknown; untracked=unknown; have=$PREV
+st=skipped; dirty=unknown; untracked=unknown; have=$PREV; touched=0
 # Reads the wanted paths, then the untracked ones: prints an untracked file that stands where a folder or file must go.
 cat > "$T/clash.awk" <<\EOF
 NR == FNR { want[$0] = 1; q = $0; while (sub(/\/[^\/]*$/, "", q)) parent[q] = 1; next }
@@ -41,10 +42,34 @@ NR == FNR { want[$0] = 1; q = $0; while (sub(/\/[^\/]*$/, "", q)) parent[q] = 1;
 EOF
 there() { while IFS= read -r p; do if [ -f "$R/$p" ] || [ -L "$R/$p" ]; then printf "%s\n" "$p"; fi; done; }
 
+# Is there work that only the old .git holds, and a fresh one would lose? Read as plain files, never by running git on it.
+# Before the first applied run the clone has its own main branch; after it, a fresh .git has no branch at all.
+own_work() {
+  d="$R/.git"
+  [ -d "$d" ] || return 1
+  if [ -e "$d/refs/stash" ] || grep -q " refs/stash$" "$d/packed-refs" 2>/dev/null; then return 0; fi
+  refs=$( { if [ -d "$d/refs/heads" ]; then (cd "$d" && find refs/heads -type f); fi
+            awk "\$2 ~ /^refs\/heads\// { print \$2 }" "$d/packed-refs" 2>/dev/null; } )
+  [ "$PREV" != unknown ] || refs=$(printf "%s\n" "$refs" | grep -vx refs/heads/main)
+  [ -z "$refs" ] || return 0
+  h=$(head -c 200 "$d/HEAD" 2>/dev/null)
+  case $h in
+    "ref: refs/heads/"*)
+      r=${h#ref: }
+      case $r in *..*) return 0 ;; esac
+      if [ -f "$d/$r" ]; then h=$(head -c 200 "$d/$r")
+      else h=$(awk -v r="$r" "\$2 == r { print \$1 }" "$d/packed-refs" 2>/dev/null); fi ;;
+  esac
+  for c in $BASES $WANT; do [ "$h" != "$c" ] || return 1; done
+  return 0
+}
+
 apply() {
   git init -q --bare "$G" && git --git-dir="$G" config core.bare false || return 1
   printf "%s\n" "$S/objects" > "$G/objects/info/alternates" || return 1
   if [ -f "$S/shallow" ]; then cp "$S/shallow" "$G/shallow" || return 1; fi
+  # Compare bytes: a .gitattributes in the copy must not make an edit look like no change.
+  mkdir -p "$G/info" && printf "%s\n" "* -text -ident -filter -working-tree-encoding -eol" > "$G/info/attributes" || return 1
   : > "$T/safe"; : > "$T/known"
   for base in $BASES "$WANT"; do                       # the wanted commit last: its index and list are used below
     g read-tree "$base" || { REASON=no_baseline; return 1; }
@@ -60,6 +85,8 @@ apply() {
   { comm -23 "$T/known" "$T/safe" | there; awk -f "$T/clash.awk" "$T/list" "$T/extra"; } | sort -u > "$T/changed" || return 1
   dirty=$(($(wc -l < "$T/changed")))
   [ "$dirty" = 0 ] || { REASON=local_changes; head -n 5 "$T/changed" | sed "s/^/mc-repo-refresh: changed: /"; return 1; }
+  if own_work; then REASON=local_commits; return 1; fi
+  touched=1
   comm -23 "$T/known" "$T/list" | there | tr "\n" "\0" | (cd "$R" && xargs -0 rm -f --) || return 1
   g checkout-index -a -f || { REASON=checkout_failed; return 1; }
   g update-index -q --refresh >/dev/null 2>&1
@@ -75,9 +102,12 @@ elif [ -z "$REASON" ]; then
   if apply; then st=ok; have=$WANT; else REASON=${REASON:-error}; fi
 fi
 line="status=$st commit=$have wanted=$WANT dirty=$dirty untracked=$untracked reason=${REASON:-none} at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[ ! -d "$W/REPO_COPY_STATUS.txt" ] || exit 3        # mv would move the record into it and report success
 printf "%s\n" "$line" > "$W/.REPO_COPY_STATUS.tmp" && mv -f "$W/.REPO_COPY_STATUS.tmp" "$W/REPO_COPY_STATUS.txt" || exit 3
 echo "mc-repo-refresh: $line"
-[ "$st" != skipped ]
+[ "$st" = skipped ] || exit 0
+[ "$touched" = 1 ] || exit 4                         # skipped with the copy not touched
+exit 1
 '
 
 # Run in the container, once, while nothing is recorded as applied: the commit the copy says it is at, read as plain text
@@ -122,7 +152,7 @@ confined() { timeout -k 10 "$1" docker run --rm --init --name "$UNIT" --network 
     --security-opt no-new-privileges --read-only --tmpfs /tmp --pids-limit 100 --memory 512m -e HOME=/tmp "${@:3}"; }
 
 refresh() {
-  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown bases="" head="" spec sha image owner rc=0
+  local repo="$MC_DIR/repo" work="$MC_DIR/work" src="$MC_DIR/repo-source.git" held=0 reason="" want=unknown prev=unknown bases="" head="" spec sha image owner added=0 rc=0
   [[ -d "$repo" ]] || die "no repository copy at $repo"
   [[ -d "$work" ]] || die "no work folder at $work"
   REPORT=1
@@ -160,15 +190,22 @@ refresh() {
       bases="$bases$sha "
     done
     # Written before the copy is touched, so a run cut off half way is recognised next time.
-    [[ "$(tail -n 1 "$src/pending" 2>/dev/null || true)" == "$want" ]] || printf '%s\n' "$want" >> "$src/pending"
+    [[ "$(tail -n 1 "$src/pending" 2>/dev/null || true)" == "$want" ]] || { printf '%s\n' "$want" >> "$src/pending"; added=1; }
   fi
   confined 300 "$owner" \
     -e "HELD=$held" -e "BASES=$bases" -e "PREV=$prev" -e "WANT=$want" -e "REASON=$reason" \
     -v "$src:/source:ro" -v "$repo:/repo" -v "$work:/work" --entrypoint /bin/sh "$image" -c "$INNER" || rc=$?
   docker rm -f "$UNIT" >/dev/null 2>&1 || true
+  # Skipped with nothing touched: the record just added is taken back, so it cannot push out a cut-off run's.
+  if [[ $rc == 4 ]]; then
+    [[ $added == 0 ]] || { sed '$d' "$src/pending" > "$src/pending.tmp" && mv -f "$src/pending.tmp" "$src/pending"; }
+    rc=1
+  fi
   # 0 applied, 1 skipped (both written by the container). Anything else: it did not get that far.
   [[ $rc == 0 || $rc == 1 ]] || report_failure "container_$rc" "$prev" "$want"
   if [[ $rc == 0 && $held == 0 ]]; then printf '%s\n' "$want" > "$src/applied"; rm -f "$src/pending"; fi
+  # Job health watches this for the nightly run alone: a deploy, or a run that failed, must not make it look alive.
+  [[ $rc != 0 || "${1:-}" != nightly ]] || touch "$MC_DIR/repo-refresh.nightly"
   return "$rc"
 }
 
@@ -177,6 +214,8 @@ refresh() {
 install_cron() {
   local d="$ETC/cron.d" old tmp
   [[ -d "$MC_DIR/repo" ]] || return 3
+  # Job health counts from when the schedule is first written, not as "never ran" until the first night.
+  [[ -e "$MC_DIR/repo-refresh.nightly" ]] || touch "$MC_DIR/repo-refresh.nightly"
   old="$d/minimoi-mc-judgment"
   if [[ -f "$old" ]] && grep -qF "git -C $MC_DIR/repo " "$old"; then
     tmp="$(mktemp "$d/.mc-judgment.XXXXXX")"
@@ -184,13 +223,13 @@ install_cron() {
     chmod 0644 "$tmp"; mv -f "$tmp" "$old"
   fi
   tmp="$(mktemp "$d/.mc-repo-refresh.XXXXXX")"
-  printf 'CRON_TZ=America/Chicago\n40 4 * * * root /bin/bash %s/scripts/mc_repo_refresh.sh refresh >> %s/logs/mc-repo-refresh.log 2>&1\n' \
+  printf 'CRON_TZ=America/Chicago\n40 4 * * * root /bin/bash %s/scripts/mc_repo_refresh.sh refresh nightly >> %s/logs/mc-repo-refresh.log 2>&1\n' \
     "$ROOT_DIR" "$ROOT_DIR" > "$tmp"
   chmod 0644 "$tmp"; mv -f "$tmp" "$d/minimoi-mc-repo-refresh"
 }
 
 case "${1:-}" in
-  refresh) refresh ;;
+  refresh) refresh "${2:-}" ;;
   install-cron) install_cron ;;
   *) echo "usage: $0 refresh | install-cron" >&2; exit 2 ;;
 esac

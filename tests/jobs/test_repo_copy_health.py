@@ -85,3 +85,16 @@ def test_mc_job_health_block_shows_it(tmp_path):
     text = jobs_health.block("robert", environ={"MINIMOI_SUPERVISION_OWNER": "robert"}, now=NOW, root=str(folder),
                              registry_loader=lambda: reg)
     assert "[watch] MC repository copy (ec2): the deploy could not refresh MC's repository copy" in text
+
+
+@pytest.mark.parametrize("kind", ["pipe", "link"])
+def test_only_a_plain_file_is_read(tmp_path, kind):
+    import os
+    path = tmp_path / "s.txt"
+    if kind == "pipe":
+        os.mkfifo(path)                                              # opening it the ordinary way would wait for ever
+    else:
+        (tmp_path / "other").write_text(f"status=ok commit={A} wanted={A} at=2026-11-14T10:00:00Z\n")
+        path.symlink_to(tmp_path / "other")
+    _, verdict = health.observe(entry(path).jobs[0], {}, NOW)
+    assert (verdict.state, verdict.code) == ("yellow", "repo_unreadable")

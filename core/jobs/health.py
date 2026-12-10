@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -107,7 +108,10 @@ def _repo_fields(path: Path) -> dict | None:
     """The deploy's ``status=.. commit=.. wanted=.. at=..`` line as a dict, or None when there is no such file yet.
     Raises ValueError when it is there but not that line."""
     try:
-        with open(path, "rb") as f:
+        # The folder is writable by the agent: take only a plain file, and never wait on a pipe put there.
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("not a file")
             raw = f.read(REPO_COPY_MAX + 1)
     except FileNotFoundError:
         return None
