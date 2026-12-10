@@ -7,8 +7,8 @@ description: Open when anyone asks whether something can merge or be pushed, wha
 Treat every merge to `main` as a production change until the record shows otherwise. This card is not the record.
 
 **Read first**
-1. `minimoi_merge_effect`, when it is in your tools: what the merge will deploy and restart.
-2. Until then, the written rule, with `minimoi_host_read`: `/minimoi/repo/.github/workflows/deploy.yml` (what a push to `main` runs) and `/minimoi/repo/scripts/ci/classify_release.py` (which files restart what).
+1. `minimoi_change_impact`, when it is in your tools (give it the pull request or branch): what merging would deploy and restart.
+2. The written rule, with `minimoi_host_read`: `/minimoi/repo/.github/workflows/deploy.yml` (what a push to `main` runs) and `/minimoi/repo/scripts/ci/classify_release.py` (which files restart what).
 3. The change: `minimoi_github_get` on the pull request, its files and its checks, and any note on it saying what a merge deploys.
 
 **Steps**

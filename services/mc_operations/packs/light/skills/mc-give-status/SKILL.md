@@ -6,7 +6,7 @@ description: Open when Robert asks how things are or how it is going, where some
 ## Give status
 
 **Read first**
-1. `minimoi_work_state`, when it is in your tools: what is in flight and what is waiting.
+1. `minimoi_work_status`, when it is in your tools: what is in flight and what is waiting. If it could not read a source, never say nothing is waiting.
 2. The "MiniMoi job health" block in this turn's data, if there is one.
 3. Your tracked work: `minimoi_task_list`. For the machine: `minimoi_host_health`.
 4. For an initiative, its `NOW.md` under `/minimoi/planning`.
