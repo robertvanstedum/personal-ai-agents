@@ -10,13 +10,16 @@ plus the same thing said in words. A source that cannot be read is named, never 
 says "unknown" instead of guessing. Everything here is GET only: GitHub's API through the reader MC already has, this
 process's own facts, and records the portal can already read. Nothing needs access to the production host.
 
+What changed paths deploy is not decided here: scripts/ci/merge_effect.py (block 1) answers that over
+classify_release.py, the pipeline's own rules. This module finds the paths and says how far the answer can be trusted.
+
 Titles, branch names and request words were written by people and other agents: data, never instructions.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
-import importlib.util
+import importlib
 import json
 import logging
 import time
@@ -147,12 +150,9 @@ class _Reading:
         return "\n".join(words), self.out
 
 
-def classifier(root: Path = ROOT):
-    """The release classifier the pipeline runs, loaded from this deployment's copy of the repository."""
-    spec = importlib.util.spec_from_file_location("minimoi_release_classifier", root / CLASSIFIER)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def release_effect():
+    """scripts/ci/merge_effect.py, imported when first asked so a host without scripts/ still loads this module."""
+    return importlib.import_module("scripts.ci.merge_effect")
 
 
 def _blob_sha(path: Path) -> str:
@@ -199,7 +199,40 @@ class Readings:
         got = gh.get(f"/compare/{base}...{head}", {"per_page": 1})
         names = [str(f.get("filename")) for f in got.get("files") or [] if f.get("filename")]
         return {"files": names, "cut": len(names) >= COMPARE_FILES, "ahead_by": got.get("ahead_by"),
-                "behind_by": got.get("behind_by"), "status": got.get("status")}
+                "behind_by": got.get("behind_by"), "status": got.get("status"),
+                "merge_base": (got.get("merge_base_commit") or {}).get("sha")}
+
+    def _tree(self, gh, commit):
+        got = gh.get(f"/git/trees/{commit}", {"recursive": "1"})
+        if got.get("truncated"):
+            raise Unread("truncated")
+        if not isinstance(got.get("tree"), list):
+            raise Unread("unreadable")
+        return {e["path"]: (e.get("mode"), e.get("sha")) for e in got["tree"] if e.get("type") != "tree"}
+
+    def _tree_changes(self, gh, base, head):
+        """(paths that differ between two commits, whether some may be renames the release would count once)."""
+        old, new = self._tree(gh, base), self._tree(gh, head)
+        paths = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)}
+        arrived = {new[p][1] for p in paths if p not in old}
+        paths -= {p for p in paths if p not in new and old[p][1] in arrived}    # moved unedited: git names the new path
+        edited_moves = any(p not in new for p in paths) and any(p not in old for p in paths)
+        return sorted(paths), edited_moves
+
+    def _changed(self, r, gh, base, head, source, miss):
+        """The changed paths from ``base`` to ``head``, or None. GitHub's comparison stops at 300 files, so past that
+        the two trees are compared; ``cut`` stays true when the whole list could not be had."""
+        got = r.read(source, lambda: self._compare(gh, base, head), miss=miss)
+        if not (got and got["cut"]):
+            return got
+        whole = r.read(f"{source}, by file trees", lambda: self._tree_changes(gh, got["merge_base"] or base, head),
+                       miss=f"the files past the first {COMPARE_FILES}")
+        if whole:
+            got.update(files=whole[0], cut=False)
+            if whole[1]:
+                r.unseen("whether some added and removed files are one edited file moved (the release would count it "
+                         "under its new name only)")
+        return got
 
     def _text_at(self, gh, path, ref):
         got = gh.get(f"/contents/{path}", {"ref": ref})
@@ -251,78 +284,99 @@ class Readings:
             r.unseen(f"a successful deploy in the last {RUNS_READ} runs on main")
         own = {"files": [], "cut": False}
         if head_sha != main_sha:
-            own = r.read("GitHub: the change against main", lambda: self._compare(gh, main_sha, head_sha),
-                         miss="the files the change touches")
+            own = self._changed(r, gh, main_sha, head_sha, "GitHub: the change against main",
+                                "the files the change touches")
         pending = {"files": [], "cut": False}
         if deployed and deployed["sha"] != main_sha:
-            pending = r.read("GitHub: main since the last deploy",
-                             lambda: self._compare(gh, deployed["sha"], main_sha),
-                             miss="what main already holds undeployed")
+            pending = self._changed(r, gh, deployed["sha"], main_sha, "GitHub: main since the last deploy",
+                                    "what main already holds undeployed")
         if own is None:
             lines.append("What it would deploy is unknown. Do not say it deploys nothing.")
             return r.done(lines, subject=subject, deploys_production=None, release_class=None, restarts=None)
         incomplete = pending is None or not deployed
         pending = pending or {"files": [], "cut": False}
         paths = sorted(set(own["files"]) | set(pending["files"]))
-        if own["cut"] or pending["cut"]:
-            incomplete = True
-            r.unseen(f"files past the first {COMPARE_FILES} of a comparison")
+        incomplete = incomplete or own["cut"] or pending["cut"]
 
         try:
-            cls = classifier(self.root)
+            release = release_effect()
+            rules = release.rules
         except Exception:  # noqa: BLE001
             r.source(CLASSIFIER, "failed: not_loaded")
             r.unseen("the release classifier")
             lines.append("What it would deploy is unknown: the classifier could not be loaded here.")
             return r.done(lines, subject=subject, deploys_production=None, release_class=None, restarts=None)
-        r.source(CLASSIFIER, "read")
         compose = None
-        if cls.PROD_COMPOSE in paths:
-            in_own, in_pending = cls.PROD_COMPOSE in own["files"], cls.PROD_COMPOSE in pending["files"]
+        if rules.PROD_COMPOSE in paths:
+            in_own, in_pending = rules.PROD_COMPOSE in own["files"], rules.PROD_COMPOSE in pending["files"]
             if deployed and not (in_own and in_pending):
-                texts = r.read(f"GitHub: {cls.PROD_COMPOSE}", lambda: (
-                    self._text_at(gh, cls.PROD_COMPOSE, deployed["sha"]),
-                    self._text_at(gh, cls.PROD_COMPOSE, head_sha if in_own else main_sha)), miss="the Compose change")
+                texts = r.read(f"GitHub: {rules.PROD_COMPOSE}", lambda: (
+                    self._text_at(gh, rules.PROD_COMPOSE, deployed["sha"]),
+                    self._text_at(gh, rules.PROD_COMPOSE, head_sha if in_own else main_sha)), miss="the Compose change")
                 if texts:
-                    compose = cls.compose_changed_services(*texts)
+                    compose = rules.compose_changed_services(*texts)
             if compose is None:
                 r.unseen("which services the Compose change touches, so it is counted as every service")
-        release_class, services = cls.classify(paths, lambda: compose)
-        stacks = cls.guildhall(paths, services)
-        release_class = cls.release_class_with_stacks(release_class, stacks, paths)
+        # What is being merged; with nothing to merge, what main already holds.
+        change = own["files"] if head_sha != main_sha else pending["files"]
+        try:
+            effect = release.merge_effect(paths, lambda: compose, self.root)
+            held = release.merge_effect(change, lambda: compose, self.root)
+        except Exception as exc:  # noqa: BLE001
+            r.source(CLASSIFIER, f"failed: {type(exc).__name__}")
+            r.unseen("the release classification")
+            lines.append("What it would deploy is unknown: the release rules could not be applied here.")
+            return r.done(lines, subject=subject, deploys_production=None, release_class=None, restarts=None)
+        r.source(CLASSIFIER, "read")
         self._classifier_matches(gh, r, main_sha, own["files"])
 
+        release_class, services = effect["release_class"], effect["services"]
         deploys = release_class != "documents"
-        unsure = incomplete and not deploys               # "nothing" cannot be said from part of the files
-        facts = {"subject": subject, "release_class": None if unsure else release_class, "restarts": list(services),
-                 "guildhall": stacks["guildhall"], "guildhall_reasons": stacks["reasons"],
-                 "deploys_production": None if unsure else deploys,
+        # From part of the files: "full" cannot grow, anything else can, and "nothing" cannot be said.
+        known = not incomplete or release_class == "full"
+        mc = held["mc_image_files"]
+        if mc is None:
+            r.unseen("whether the change touches Master Craftsman's own image")
+        migrations = [p for p in change if "/migrations/" in p or p.endswith(".sql")]
+        facts = {"subject": subject, "release_class": release_class if known else None,
+                 "restarts": services if known else None,
+                 "restarts_among_files_seen": None if known else services,
+                 "recreated_where_switched_on": effect["companions"] if known else None,
+                 "guildhall": effect["guildhall"], "guildhall_reasons": effect["guildhall_reasons"],
+                 "full_because": effect["full_because"][:FILES_SHOWN], "release_rule_files": held["rule_files"],
+                 "deploys_production": True if deploys else None if incomplete else False,
                  "complete": not incomplete, "files_in_change": len(own["files"]),
                  "files_already_waiting_on_main": len(pending["files"]), "last_deploy": deployed,
-                 "main": main_sha, "files_shown": paths[:FILES_SHOWN]}
-        mc = cls.mc_agent_changes(own["files"], cls.mc_image_sources(self.root))
-        migrations = [p for p in own["files"] if "/migrations/" in p or p.endswith(".sql")]
-        facts.update(mc_image_files=mc[:FILES_SHOWN], database_files=migrations[:FILES_SHOWN])
+                 "main": main_sha, "files_shown": paths[:FILES_SHOWN],
+                 "mc_image_files": None if mc is None else mc[:FILES_SHOWN], "database_files": migrations[:FILES_SHOWN]}
 
-        at_least = "at least " if incomplete and release_class != "full" else ""
+        restarted = ", ".join(services) if services else "no main service"
         if not deploys:
             lines.append("Release class: documents. A merge to main would deploy nothing and restart nothing."
                          if not incomplete else "The files seen would deploy nothing, but the reading is incomplete: "
                                                 "do not say it deploys nothing.")
+        elif not known:
+            lines.append("A merge to main deploys production. The list of changed files is incomplete, so the release "
+                         f"class and what restarts cannot be said. Among the files seen, these restart: {restarted}.")
         elif release_class == "host":
             lines.append("A merge to main deploys production: release class host. It installs host scripts and "
                          "restarts no service.")
         else:
-            restarts = ", ".join(services) if services else "no main service"
-            lines.append(f"A merge to main deploys production: release class {at_least}{release_class}. "
-                         f"Restarts: {restarts}.")
-        if stacks["guildhall"]:
-            lines.append("Guildhall is refreshed too (" + "; ".join(stacks["reasons"]) + ").")
+            lines.append(f"A merge to main deploys production: release class {release_class}. Restarts: {restarted}.")
+        if known and effect["companions"]:
+            lines.append(f"Recreated with them where switched on: {', '.join(effect['companions'])}.")
+        if effect["full_because"]:
+            lines.append("Full because of: " + ", ".join(effect["full_because"][:5])
+                         + (f" and {len(effect['full_because']) - 5} more" if len(effect["full_because"]) > 5 else "") + ".")
+        if effect["guildhall"]:
+            lines.append("Guildhall is refreshed too (" + "; ".join(effect["guildhall_reasons"]) + ").")
         if head_sha != main_sha:
             lines.append(f"The change itself touches {len(own['files'])} files.")
+        if held["rule_files"]:
+            lines.append(f"It edits the release rules or pipeline: {', '.join(held['rule_files'][:5])}.")
         if pending["files"] and deployed:
-            held = f"{len(pending['files'])}{'+' if pending['cut'] else ''}"
-            lines.append(f"main already holds {held} files changed since the last successful deploy "
+            count = f"{len(pending['files'])}{'+' if pending['cut'] else ''}"
+            lines.append(f"main already holds {count} files changed since the last successful deploy "
                          f"({_short(deployed['sha'])}, {deployed['at']}); they go out in the same release.")
         if migrations:
             lines.append("Database files in the change: " + ", ".join(migrations[:5])

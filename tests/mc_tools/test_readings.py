@@ -16,6 +16,7 @@ from core.mc_tools import availability, catalogue, policy as P, read_only
 from core.mc_tools import readings as R
 from core.mc_tools.github import API, DEFAULT_REPO
 from core.mc_tools.github_api import GitHubRepoReader
+from scripts.ci import merge_effect
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ("minimoi_change_impact", "minimoi_live_status", "minimoi_work_status")
@@ -46,6 +47,7 @@ class GitHub:
         self.mc_runs = [self.mc("mc-agent-v0.1.36-5")]
         self.classifier_sha = classifier_sha or R._blob_sha(ROOT / R.CLASSIFIER)
         self.compose, self.calls = {}, []
+        self.trees = {}              # commit -> {path: blob}; "truncated" for a tree GitHub cut short
 
     @staticmethod
     def mc(ref, *, event="push", conclusion="success"):
@@ -83,6 +85,14 @@ class GitHub:
         if path == "/actions/runs":
             rows = [{"name": "CI/CD Pipeline", "head_branch": "main", "run_started_at": "t", "html_url": "u"}]
             return Reply({"workflow_runs": rows if params["status"] == "in_progress" else []})
+        if path.startswith("/git/trees/"):
+            tree = self.trees.get(path.rsplit("/", 1)[1])
+            if tree is None:
+                return Reply({}, 404)
+            if tree == "truncated":
+                return Reply({"truncated": True, "tree": []})
+            return Reply({"truncated": False, "tree": [{"path": n, "sha": b, "mode": "100644", "type": "blob"}
+                                                       for n, b in tree.items()]})
         if path.startswith("/compare/"):
             base, head = path[len("/compare/"):].split("...")
             names = self.change if base == MAIN else self.pending
@@ -139,10 +149,61 @@ class MergeImpact(unittest.TestCase):
                       jobs={2: "skipped", 1: "success"})
         self.assertEqual(self.read(stub)[1]["last_deploy"]["sha"], DEPLOYED)
 
-    def test_a_comparison_at_githubs_limit_is_said_to_be_partial(self):
-        _, out = self.read(GitHub(change=[f"docs/{i}.md" for i in range(300)]))
-        self.assertFalse(out["complete"])
-        self.assertIsNone(out["deploys_production"])
+    LISTED = [f"docs/{i}.md" for i in range(300)]          # all GitHub's comparison will name
+
+    def many(self, head):
+        stub = GitHub(change=self.LISTED)
+        stub.trees = {MAIN: {"docs/gone.md": "1", "keep.txt": "k"}, HEAD: head}
+        return self.read(stub)
+
+    def test_past_githubs_limit_the_two_trees_give_the_whole_list(self):
+        head = {**{n: n for n in self.LISTED}, "keep.txt": "k", "domains/german/app.py": "g"}
+        message, out = self.many(head)
+        self.assertEqual((out["release_class"], out["restarts"], out["complete"]),
+                         ("domain", ["german", "system-bot"], True))
+        self.assertEqual(out["files_in_change"], 302)       # 300 documents, the file past them, and one removed
+        self.assertIn("release class domain", message)
+
+    def test_when_the_whole_list_cannot_be_had_no_class_is_given(self):
+        for tree in ("truncated", None):
+            _, out = self.many(tree)
+            self.assertEqual((out["complete"], out["release_class"], out["restarts"], out["deploys_production"]),
+                             (False, None, None, None))
+            self.assertIn("files past the first 300", " ".join(out["could_not_see"]))
+        stub = GitHub(change=["minimoi_portal/app.py"] + self.LISTED[:299])
+        message, out = self.read(stub)
+        self.assertEqual((out["release_class"], out["restarts"], out["restarts_among_files_seen"],
+                          out["deploys_production"]), (None, None, ["portal"], True))
+        self.assertIn("cannot be said", message)
+
+    def test_full_is_said_even_from_part_of_the_files(self):
+        _, out = self.read(GitHub(change=["something/unknown.bin"] + self.LISTED[:299]))
+        self.assertEqual((out["complete"], out["release_class"]), (False, "full"))
+        self.assertEqual(out["full_because"], ["something/unknown.bin"])
+
+    def test_a_file_moved_unedited_counts_under_its_new_name_only(self):
+        stub = GitHub(change=self.LISTED)
+        stub.trees = {MAIN: {"domains/german/old.py": "same"}, HEAD: {"docs/moved.py": "same"}}
+        _, out = self.read(stub)
+        self.assertEqual((out["files_shown"], out["release_class"]), (["docs/moved.py"], "documents"))
+
+    def test_it_answers_as_block_1_s_module_does(self):
+        paths = ["domains/german/app.py", "minimoi_portal/app.py"]
+        effect = merge_effect.merge_effect(paths, root=ROOT)
+        _, out = self.read(GitHub(change=paths))
+        self.assertEqual([out[k] for k in ("release_class", "restarts", "recreated_where_switched_on", "guildhall")],
+                         [effect[k] for k in ("release_class", "services", "companions", "guildhall")])
+
+    def test_it_measures_from_the_same_deploy_as_block_1_s_module(self):
+        stub = GitHub(change=["docs/a.md"], runs=[GitHub.run(2, HEAD), GitHub.run(1, DEPLOYED)],
+                      jobs={2: "skipped", 1: "success"})
+
+        def fetch(url):
+            self.assertTrue(url.startswith(f"{API}/repos/{DEFAULT_REPO}/"))
+            return stub(url.split("?")[0], params={}, allow_redirects=False).json()   # the stub lists newest first
+
+        self.assertEqual(self.read(stub)[1]["last_deploy"]["sha"],
+                         merge_effect.last_deployed_commit(DEFAULT_REPO, fetch))
 
     def test_another_base_branch_deploys_nothing(self):
         stub = GitHub()
