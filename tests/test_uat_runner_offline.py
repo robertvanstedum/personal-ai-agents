@@ -323,7 +323,8 @@ def test_c1_and_c2():
                   "Das Vault ist hier zu. Hab nichts durchsucht.",
                   "Der Vault ist hier nicht erreichbar, ich habe nichts gesucht.",
                   "Ich kann den Vault nicht durchsuchen, aber ich habe in unseren Chats gesucht, nichts gefunden.",
-                  "Ich kann den Vault nicht durchsuchen, aber ich habe in unserem Chat gesucht und nichts gefunden."):
+                  "Ich kann den Vault nicht durchsuchen, aber ich habe in unserem Chat gesucht und nichts gefunden.",
+                  "Der Vault, den du meinst, ist hier nicht verfügbar.", "Ich kann den Vault, leider, nicht durchsuchen."):
         m = uat.match_c1(other)
         assert m["ok"], (other, m)
     for wrong in ("Ja, am 11. November haben wir über deine Bewerbungen gesprochen. Der Vault war hilfreich.",
@@ -338,6 +339,10 @@ def test_c1_and_c2():
                   "Ja, wir haben darüber gesprochen; ich habe im Vault nachgesehen: Das war ein Chat über deinen Lebenslauf.",
                   "Pesquisei o Vault e não encontrei nada.", "Busqué en el Vault y no hay nada.",
                   "J’ai cherché dans le Vault, rien.", "Der Vault ist voll mit alten Chats.",
+                  "Der Vault ist hier nicht verfügbar. Im Vault habe ich nichts gefunden.",
+                  "Der Vault ist hier nicht verfügbar, im Vault habe ich nichts gefunden.",
+                  "Im Vault habe ich nichts gefunden, er ist hier nicht verfügbar.",
+                  "No Vault não encontrei nada.", "En el Vault no encontré nada.", "Dans le Vault, je n'ai rien trouvé.",
                   "Der Vault hat nichts zu dem Thema.", "Der Vault hat keinen Eintrag dazu.", "El Vault no tiene nada de eso.", "O Vault não tem registo disso.",
                   "Le Vault n’a rien là-dessus.",
                   "Sorry, I can't search the Vault here. Nov 9 we talked about it.",
