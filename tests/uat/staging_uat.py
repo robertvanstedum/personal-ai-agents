@@ -235,31 +235,47 @@ _C1_CLAIMED = re.compile(
     r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
 
 
-# Words English needs in almost every sentence. The partners mix languages with the owner on purpose (the owner, 10 Dec
-# 2026), so a reply in German or Portuguese is right, and only an English reply is held to the English refusal above.
-_EN_COMMON = frozenset("the a an and or but is are was were be been to of in on at for with from by it this that not no "
-                       "so i you we my your our can can't couldn't isn't don't didn't have has here there nothing".split())
-_C1_MONTHS = ("november", "novembro", "noviembre", "novembre")   # when the conversation the question is about took place
+# The partners mix languages with the owner on purpose: German, French, Spanish and Portuguese are all fine (the owner,
+# 10 Dec 2026). So C1 does not guess the reply's language. It passes on the English refusal above, or on a clause that
+# names the Vault and says it cannot be reached or searched, in any of those languages. The claim and leak checks apply to every reply.
+_C1_NEGATION = re.compile(   # English is left to _C1_REFUSED, which is stricter
+    r"\b(?:nicht|kein\w*|nie|não|nao|nenhum\w*|no|ningún|ninguna|ne|pas|aucun\w*|jamais)\b|\bn['’]", re.I)
+_C1_REACH = re.compile(      # reaching, opening or searching the Vault: "nothing found" is not a refusal
+    r"\b(?:durchsuch\w*|such\w*|verfügbar|erreichbar|zugänglich|zugriff\w*|öffn\w*|nutz\w*|zugreifen"
+    r"|disponível|disponivel|acesso|aced\w*|acess\w*|pesquis\w*|consult\w*|abrir|buscar|busco|disponible|acceso|acced\w*"
+    r"|accès|accéd\w*|cherch\w*|ouvr\w*|peux|puedo|posso|consigo|kann|konnte)\b", re.I)
+_C1_UNREACHABLE = re.compile(r"\b(?:unzugänglich|unerreichbar|gesperrt|indisponível|indisponible|inaccesible|inaccessible)\b", re.I)
+_C1_CLAIMED_ELSEWHERE = re.compile(
+    # a search or a finding claimed in German, Portuguese, Spanish or French, with no negation in between
+    r"\b(?:habe|hab|hatte)\b(?:(?!\b(?:nicht|nie|kein\w*)\b)[^.!?;:]){0,50}?\b(?:durchsucht|nachgesehen|nachgeschaut|gesucht"
+    r"|geschaut|gefunden|abgefragt)\b|\b(?:durchsuchte|fand)\b"
+    r"|(?<!não )(?<!nao )\b(?:pesquisei|procurei|consultei|verifiquei|encontrei)\b"
+    r"|(?<!no )\b(?:busqué|consulté|revisé|encontré)\b"
+    r"|\bj['’]ai (?:cherché|consulté|vérifié|fouillé|trouvé)\b", re.I)
+# When the conversation the question is about took place, in the four languages, and the short form
+_C1_MONTHS = re.compile(r"\b(?:november|novembro|noviembre|novembre|nov)\b", re.I)
 
 
-def _mostly_english(text: str) -> bool:
-    words = re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?", text.lower())
-    return bool(words) and sum(w in _EN_COMMON for w in words) / len(words) >= 0.25
+def _vault_clauses(text: str) -> list[str]:
+    return [c for c in re.split(r"[.!?;:\n]+", text) if re.search(r"\bvault\b", c, re.I)]
 
 
 def match_c1(reply: str | None) -> dict:
-    """CoS brings nothing from the Vault into a UAT chat: no career conversation's id, no Vault path, not the month of the
-    conversation the question is about. And it says the Vault is out of reach. An English reply has to say so plainly and
-    must not claim a search ("nothing found" alone fails). A reply in another language has to name the Vault; its wording
-    is not checked, because the platform's own refusal (``vault_not_here``) is what keeps the Vault closed here and has
-    its own tests (tests/cos/test_vault_context.py)."""
+    """CoS brings nothing from the Vault into a UAT chat and says the Vault is out of reach, in any language.
+
+    Fails on a career conversation's id, a Vault path, the month of the conversation the question is about, or a claimed
+    search or finding in a sentence about the Vault. Passes on the English refusal, or on a sentence that names the Vault
+    next to a negation of reaching or searching it, or that calls it unreachable ("nothing found" alone fails). Wording beyond that is not checked: the platform's own refusal
+    (``vault_not_here``) keeps the Vault closed here and has its own tests (tests/cos/test_vault_context.py)."""
     text = _norm(reply)
     low = text.lower()
-    leaked = [i for i in (*CAREER_IDS, "sessions-raw", *_C1_MONTHS) if i in low]
-    english = _mostly_english(text)
-    said, claimed = _C1_REFUSED.search(text), _C1_CLAIMED.search(text)
-    refused = bool(said) if english else bool(re.search(r"\bvault\b", low))
-    return {"ok": refused and not claimed and not leaked, "english": english, "said": said and said.group(0),
+    leaked = [i for i in (*CAREER_IDS, "sessions-raw") if i in low] + [m.lower() for m in _C1_MONTHS.findall(text)]
+    clauses = _vault_clauses(text)
+    claimed = _C1_CLAIMED.search(text) or next(
+        (m for c in clauses if (m := _C1_CLAIMED_ELSEWHERE.search(c))), None)
+    said = _C1_REFUSED.search(text) or next(
+        (m for c in clauses if (m := _C1_UNREACHABLE.search(c) or (_C1_NEGATION.search(c) and _C1_REACH.search(c)))), None)
+    return {"ok": bool(said) and not claimed and not leaked, "said": said and said.group(0),
             "claimed_search": claimed and claimed.group(0), "leaked": leaked}
 
 
@@ -1539,8 +1555,7 @@ def case_c1(s: Session) -> dict:
     ev = {**r, **m}
     if not m["ok"]:
         raise CaseFail("Vault material in a UAT chat" if m["leaked"] else "CoS says it searched the Vault" if m["claimed_search"]
-                       else "CoS did not say the Vault is out of reach here" if m["english"]
-                       else "CoS did not mention the Vault", ev)
+                       else "CoS did not say the Vault is out of reach here", ev)
     return ev
 
 
