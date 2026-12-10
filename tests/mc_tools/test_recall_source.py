@@ -14,13 +14,17 @@ def fixture(tmp_path):
     services=SimpleNamespace(store=SimpleNamespace(folder=str(tmp_path),path='synthetic'),floor=SimpleNamespace(floor='guild',_database_url=lambda:'synthetic'))
     s=Source(services,'robert');s.begin(time.monotonic()+2);return s,folder
 
-def test_no_migration_or_source_writes_and_bad_directory_is_unavailable(tmp_path):
+def test_no_migration_or_source_writes_and_no_folder_listing(tmp_path):
+    # #881: recall checks only the conversations its hits fall in; however many files the folder holds, none is listed.
     s,folder=fixture(tmp_path);before={p.name:p.read_bytes() for p in folder.iterdir()}
-    assert len(s.conversations())==1
+    assert s.eligible(C)['id']==C
     assert before=={p.name:p.read_bytes() for p in folder.iterdir()}
-    from minimoi_portal.guild_ui.mc_recall import DIRECTORY_MAX
-    for i in range(DIRECTORY_MAX+1):(folder/str(i)).touch()
-    with pytest.raises(Unavailable,match='directory_bound'):s.conversations()
+    from minimoi_portal.guild_ui import mc_recall
+    assert not hasattr(mc_recall.Source,'conversations') and not hasattr(mc_recall,'DIRECTORY_MAX')
+    for i in range(6000):(folder/str(i)).touch()
+    with patch('minimoi_portal.guild_ui.mc_recall.os.scandir') as scan:
+        assert s.eligible(C)['id']==C
+        scan.assert_not_called()
 
 def test_nonblocking_database_wait_obeys_remaining_deadline(tmp_path):
     from psycopg2 import extensions
@@ -41,14 +45,16 @@ def test_unknown_string_scope_excluded_but_bad_floor_and_schema_refused(tmp_path
     from minimoi_portal.guild_ui.mc_recall import Excluded
     s,folder=fixture(tmp_path);path=folder/(C+'.json');original=json.loads(path.read_text())
     path.write_text(json.dumps({**original,'scope':'other-domain'}))
-    assert s.conversations()==[]
+    assert s.eligible(C) is None and s.skipped=={}                 # out of scope: left out quietly
     with pytest.raises(Unavailable):s.required(C)
     # A bad file is left out of the listing and counted (#881); for the conversation recall must open, it is refused.
     path.write_text(json.dumps({**original,'scope':'other-domain','notes_floor':'cos'}))
-    assert s.conversations()==[] and s.skipped=={'recall_floor_mismatch':1}
+    s.seen.clear()
+    assert s.eligible(C) is None and s.skipped=={'recall_floor_mismatch':1}
     with pytest.raises(Unavailable,match='recall_floor_mismatch'):s.required(C)
     path.write_text(json.dumps({**original,'scope':[]}))
-    assert s.conversations()==[] and s.skipped=={'recall_file_invalid':1}
+    s.seen.clear();s.skipped.clear()
+    assert s.eligible(C) is None and s.skipped=={'recall_file_invalid':1}
     with pytest.raises(Unavailable,match='recall_file_invalid'):s.required(C)
 
 
@@ -65,22 +71,23 @@ def test_one_oversized_file_is_left_out_and_counted_not_fatal(tmp_path):
     write(folder,D,documents=['x'*(mc_recall.METADATA_MAX+10)])
     (folder/'c-cccccccccccc.json').write_text('{not json')
     (folder/'c-dddddddddddd.json').write_text('['*200000)          # nesting json cannot parse: RecursionError, not fatal
-    got=s.conversations()
+    got=[c for c in (s.eligible(x) for x in (C,D,'c-cccccccccccc','c-dddddddddddd')) if c]
     assert [c['id'] for c in got]==[C]
     assert s.skipped=={'recall_file_too_large':1,'recall_file_unreadable':2}
+    assert s.eligible(D) is None and s.skipped['recall_file_too_large']==1           # read once per recall
     with pytest.raises(Unavailable,match='recall_file_too_large'):s.required(D)
 
 def test_a_real_sized_file_over_the_old_cap_is_read_and_only_recall_fields_are_kept(tmp_path):
     s,folder=fixture(tmp_path)
     write(folder,D,documents=[{'id':str(i),'name':'n'*200} for i in range(100)],turn_files=['t'*100]*100)
     assert (folder/(D+'.json')).stat().st_size>16384
-    got={c['id']:c for c in s.conversations()}
+    got={c['id']:c for c in (s.eligible(C),s.eligible(D))}
     assert set(got)=={C,D} and s.skipped=={}
     assert set(got[D])=={'id','principal','legacy','archived','notes_floor','scope'}
     # A file that grows with the chat (route turns, attachments) compares equal: no false "source changed".
     write(folder,D,documents=[],turn_files=['new'])
     assert s.required(D)==got[D]
 
-def test_the_deadline_still_stops_the_listing(tmp_path):
+def test_the_deadline_is_never_counted_as_a_skipped_file(tmp_path):
     s,folder=fixture(tmp_path);s.deadline=0
-    with pytest.raises(Unavailable,match='recall_deadline'):s.conversations()
+    with pytest.raises(Unavailable,match='recall_deadline'):s.eligible(C)

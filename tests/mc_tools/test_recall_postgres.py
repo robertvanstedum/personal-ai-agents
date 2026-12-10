@@ -101,18 +101,37 @@ class RecallTests(Base,unittest.TestCase):
         self.assertEqual(out['status'],'done',out);d=out['data']
         self.assertEqual([i['conversation_ref'] for i in d['items']],[old])
         self.assertTrue(d['complete'],d);self.assertFalse(d['hits_more']);self.assertEqual(d['partial_because'],[])
-        self.assertEqual(d['conversations_searched'],d['conversations_listed']);self.assertGreaterEqual(d['conversations_searched'],322)
+        self.assertEqual(d['searched'],'every eligible conversation (no conversation limit)')
+    def test_archived_legacy_out_of_scope_and_other_principals_hits_are_dropped_after_the_file_check(self):
+        for cid,extra in (('c-a0000000000a',dict(archived=True)),('c-a0000000000b',dict(legacy=True)),
+                          ('c-a0000000000c',dict(scope='other-domain')),('c-a0000000000d',dict(principal='someone-else'))):
+            self.meta(cid,**extra);self.add(cid,'x','zebra hidden '+cid)
+        self.meta('c-a0000000000e');self.add('c-a0000000000e','x','zebra shown')
+        out=self.invoke(dict(action='find',query='zebra'));self.assertEqual(out['status'],'done',out);d=out['data']
+        self.assertEqual([i['text'] for i in d['items']],['zebra shown'])
+        self.assertTrue(d['complete'],d);self.assertNotIn('hidden',json.dumps(d))
+        self.assertNotIn('skipped_unreadable',d)                       # left out by rule, quietly, not as a fault
+    def test_the_search_index_migration_applies_twice_and_search_stays_correct(self):
+        sql=(Path(__file__).resolve().parents[2]/'minimoi_portal/guild_ui/sql/010_floor_messages_search.sql').read_text()
+        with self.connect() as conn,conn.cursor() as q:
+            q.execute(sql);q.execute(sql)
+            q.execute("SELECT indexname FROM pg_indexes WHERE schemaname='guild' AND tablename='floor_messages'")
+            names={r[0] for r in q.fetchall()}
+        self.assertTrue({'floor_messages_text_trgm','floor_messages_created'}<=names)
+        out=self.invoke(dict(action='find',query='HISTORICAL needle'));self.assertEqual(out['status'],'done',out)
+        self.assertEqual([i['conversation_ref'] for i in out['data']['items']],[D])
     def test_current_conversation_first_newest_next_request_and_others_owner_left_out(self):
         self.add(D,'newer','needle newest in D')
         self.add(C,'reply-after','needle after the request')            # after the current request: never returned
         E='c-eeeeeeeeeeee';self.meta(E);self.add(E,'theirs','needle theirs',who='someone-else')
-        (self.folder/'c-dddddddddddd.json').write_text('{bad')
+        (self.folder/'c-dddddddddddd.json').write_text('{bad');self.add('c-dddddddddddd','bad-file','needle in a bad file')
         out=self.invoke(dict(action='find',query='NEEDLE'));self.assertEqual(out['status'],'done',out);d=out['data']
         refs=[i['conversation_ref'] for i in d['items']]
         self.assertEqual(refs[0],C);self.assertNotIn(E,refs)
         self.assertEqual([i['text'] for i in d['items'] if i['conversation_ref']==D][0],'needle newest in D')
         texts=json.dumps(d)
-        for absent in ('current owner request','needle after the request','needle forbidden','needle private','needle theirs'):
+        for absent in ('current owner request','needle after the request','needle forbidden','needle private','needle theirs',
+                       'needle in a bad file'):
             self.assertNotIn(absent,texts)
         self.assertEqual(d['skipped_foreign_owner'],1);self.assertEqual(d['skipped_unreadable'],{'recall_file_unreadable':1})
         self.assertEqual(set(d['partial_because']),{'skipped_foreign_owner','skipped_unreadable'})
@@ -124,7 +143,7 @@ class RecallTests(Base,unittest.TestCase):
             self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_unreadable'],{'recall_file_unreadable':1})
             self.assertNotIn('historical',json.dumps(out))
             self.assertIn('needle old',[i['text'] for i in out['data']['items']])      # the others are still recalled
-            self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_conversation_not_found')
+            self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_file_unreadable')
             f.unlink();f.symlink_to(self.folder/(C+'.json'))
     def test_stop_during_source_read_discards_content(self):
         real=self.service.recall_source

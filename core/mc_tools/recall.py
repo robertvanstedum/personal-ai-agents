@@ -24,14 +24,6 @@ def terms(query):
     return list(dict.fromkeys(words)) or [query.lower()]
 
 
-def ordered(convs, current):
-    """The current conversation first, then newest first by creation time (fixed, so a continuation keeps its place),
-    then by reference. Until #881 the order was the reference alone, so recent chats sat past the scan limit."""
-    rest = sorted((c for c in convs if c['id'] != current), key=lambda c: c['id'])
-    rest.sort(key=lambda c: c.get('created_at') if isinstance(c.get('created_at'), str) else '', reverse=True)
-    return [c for c in convs if c['id'] == current] + rest
-
-
 def packed(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
 
@@ -71,19 +63,13 @@ def read(source, args, *, current_conversation, request_id, clock=time.monotonic
     deadline = clock()+2
     source.begin(deadline)
     source.current(current_conversation,request_id)
-    convs = ordered(source.conversations(), current_conversation)
     result={'source':'retained_mc_portal_notes','untrusted_data':True,'complete_native_history':False,
             'excluded':['archived','legacy','other_scopes','off_record','attachments','Rooms','CoS'],
-            'items':[], 'complete':True, 'continuation':None, 'skipped_oversized':0,
-            'conversations_listed':len(convs), 'partial_because':[]}
-    skipped=dict(getattr(source,'skipped',None) or {})
-    if skipped:
-        # Conversation files the listing could not use (too large, unreadable, invalid): left out and said, never fatal.
-        result['skipped_unreadable']=skipped
+            'items':[], 'complete':True, 'continuation':None, 'skipped_oversized':0, 'partial_because':[]}
     if args['action']=='find':
-        return find(source,args,signature,cur,convs,result,current_conversation,request_id,clock,deadline)
-    convs=[c for c in convs if c['id']==args['conversation_ref']]
-    if not convs: raise Unavailable('recall_conversation_not_found')
+        return find(source,args,signature,cur,result,current_conversation,request_id,clock,deadline)
+    # open reads one conversation, checked strictly against its file: no folder listing (#881).
+    convs=[source.required(args['conversation_ref'])]
     used=0
     def continuation(c,b,h,n,p):
         return token(dict(s=signature,c=c,b=b,h=h,n=n,p=p))
@@ -124,26 +110,30 @@ def read(source, args, *, current_conversation, request_id, clock=time.monotonic
     return finish(result)
 
 
-def find(source, args, signature, cur, convs, result, current, request_id, clock, deadline):
-    """Every eligible conversation in one search (the owner's decision, 9 Dec, #881: "Yes, search all"). Hits are notes
-    holding every query word, the current conversation's first, then newest first; one item per note. A continuation
-    is a count of hits already given under a fixed note boundary and the same set of conversations."""
+def find(source, args, signature, cur, result, current, request_id, clock, deadline):
+    """Every on-record note in the owner's eligible conversations, in one search without listing them (the owner's
+    decision, 9 Dec, #881: "Yes, search all"). Hits are notes holding every query word, the current conversation's
+    first, then newest first; one item per note. A continuation is the candidate position reached, under a fixed note
+    boundary."""
     words=terms(args['query']); anchor=max(words,key=len); limit=args.get('limit',5)
-    result.update(match={'rule':'every word, any order, any case','words':words},conversations_searched=len(convs))
-    scope=hashlib.sha256(packed(sorted(c['id'] for c in convs))).hexdigest()
+    result.update(match={'rule':'every word, any order, any case','words':words},
+                  searched='every eligible conversation (no conversation limit)')
     offset,boundary=0,None
     if cur:
-        if cur['p'] or cur['c']!=current: raise Unavailable('recall_cursor_invalid')
-        if cur['h']!=scope: raise Unavailable('recall_source_changed')
+        if cur['p'] or cur['c']!=current or cur['h']!='0'*64: raise Unavailable('recall_cursor_invalid')
         offset,boundary=cur['n'],cur['b']
     if clock()>=deadline: raise Unavailable('recall_deadline')
-    hits,boundary,foreign=source.search(convs,words,current,request_id,boundary,offset,limit+1,anchor=anchor)
+    hits,boundary,position,exhausted,foreign=source.search(words,current,request_id,boundary,offset,limit+1,anchor=anchor)
+    if not hits and not exhausted and position==offset: raise Unavailable('recall_deadline')
+    skipped=dict(getattr(source,'skipped',None) or {})
+    if skipped:
+        # Conversations with matching notes whose files recall could not use: left out and said, never fatal.
+        result['skipped_unreadable']=skipped
     if foreign:
-        # Conversations holding another owner's notes are never read (as in open); said, so partial is explained.
+        # Conversations with matching notes that also hold another owner's notes are never read (as in open).
         result['skipped_foreign_owner']=foreign;result['partial_because'].append('skipped_foreign_owner')
-    given=0
+    given=[]
     for row in hits[:limit]:
-        if clock()>=deadline: raise Unavailable('recall_deadline')
         value=row['text']
         if not isinstance(value,str) or row.get('author_kind') not in ('owner','agent','platform'):
             raise Unavailable('recall_rows_invalid')
@@ -158,12 +148,16 @@ def find(source, args, signature, cur, convs, result, current, request_id, clock
                     partial_note=(len(text)!=chars),boundary_note_id=boundary)
         if len(packed({**result,'items':result['items']+[item]}))>MAX_OUTPUT-512:
             break
-        result['items'].append(item);given+=1
-    more=len(hits)>given
-    result['hits_more']=more
-    if more:
-        result['partial_because'].append('item_limit')
-        result.update(complete=False,continuation=token(dict(s=signature,c=current,b=boundary,h=scope,n=offset+given,p=0)))
+        result['items'].append(item);given.append(row)
+    if len(hits)>len(given):
+        result['partial_because'].append('item_limit');more=given[-1]['cursor'] if given else offset
+    elif not exhausted:
+        result['partial_because'].append('time_limit');more=position
+    else:
+        more=None
+    result['hits_more']=more is not None
+    if more is not None:
+        result.update(complete=False,continuation=token(dict(s=signature,c=current,b=boundary,h='0'*64,n=more,p=0)))
     source.recheck()
     return finish(result)
 

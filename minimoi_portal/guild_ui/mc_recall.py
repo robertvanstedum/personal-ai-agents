@@ -14,19 +14,23 @@ _log = logging.getLogger("mc_tools")
 # A conversation file keeps documents, turn files, attachments and route turns beside the six fields recall needs, so an
 # active chat grows past the 16 KB this read once allowed (#881, staging 9 Dec: one file aborted every recall).
 METADATA_MAX = 1024 * 1024
-# Entries recall lists. Staging held 802 on 9 Dec, near the old 1000; search covers them all now, so the bound is raised.
-DIRECTORY_MAX = 5000
 FIELDS = ('id', 'principal', 'legacy', 'archived', 'notes_floor', 'scope', 'created_at')   # all recall reads or compares; created_at never changes
 
 class Excluded(Exception):
     pass
+
+
+def _like(value):
+    """A literal for LIKE/ILIKE: its own %, _ and backslash are matched as themselves."""
+    return value.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
 
 class Source:
     def __init__(self,services,principal):
         self.services,self.principal=services,principal
         self.folder=conversations_of(services).dir
         self.checked={}
-        self.skipped={}                       # listing only: reason code -> files left out of this recall
+        self.skipped={}                       # reason code -> hit conversations whose file recall could not use
+        self.seen={}                          # conversation -> its checked metadata, or None (left out)
         self.conn=None
     def begin(self,deadline):self.deadline=deadline
     def check_time(self):
@@ -91,32 +95,20 @@ class Source:
         if scope not in CHAT_SCOPES|{None}:
             raise Excluded()
         return data
-    def conversations(self):
-        try:
-            fd=os.open(self.folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-            try:
-                with os.scandir(fd) as entries:
-                    names=[]
-                    for entry in entries:
-                        self.check_time();names.append(entry.name)
-                        if len(names)>DIRECTORY_MAX:raise Unavailable('recall_directory_bound')
-            finally:os.close(fd)
-        except OSError:raise Unavailable('recall_folder_unreadable') from None
-        result=[]
-        self.skipped={}
-        for name in sorted(names):
-            if not name.endswith('.json') or not CID.fullmatch(name[:-5]):continue
-            try:data=self.metadata(name[:-5])
-            except Excluded:continue
-            except Unavailable as exc:
-                code=str(exc)
-                if code=='recall_deadline':raise
-                # One bad file costs only itself: it is left out, counted, and named in the log (#881).
-                self.skipped[code]=self.skipped.get(code,0)+1
-                _log.warning("mc recall: left %s out of the listing (%s)", name[:-5], code)
-                continue
-            result.append(data)
-        return result
+    def eligible(self,cid):
+        """A hit's conversation, or None when recall must not use it: another owner's, archived, legacy or out of scope
+        (quietly), or a file it cannot use (counted in self.skipped and logged, never fatal). Read once per recall."""
+        if cid in self.seen:return self.seen[cid]
+        try:conv=self.metadata(cid)
+        except Excluded:conv=None
+        except Unavailable as exc:
+            code=str(exc)
+            if code=='recall_deadline':raise
+            self.skipped[code]=self.skipped.get(code,0)+1
+            _log.warning("mc recall: left %s out (%s)", cid, code)
+            conv=None
+        self.seen[cid]=conv
+        return conv
     def required(self,cid):
         try:return self.metadata(cid)
         except Excluded:raise Unavailable('recall_conversation_excluded') from None
@@ -171,56 +163,67 @@ class Source:
         if any(r['author_kind'] not in ('owner','agent','platform') or not isinstance(r['text'],str) for r in rows):
             raise Unavailable('recall_rows_invalid')
         return rows,int(b)
-    def search(self,convs,words,current,request_id,boundary,offset,limit,anchor=None):
-        """One query over every listed conversation's notes (#881): on-record notes holding every word, the current
-        conversation's first, then newest first. The current request and anything after it are left out; a
-        conversation with another owner's notes is left out whole and counted. Returns (hits, boundary, foreign)."""
-        self.check_time()
-        by_floor={c['notes_floor']:c for c in convs}
-        if not by_floor:return [],int(boundary or 0),0
-        cur_floor=self.services.floor.floor+'/'+current
-        params={'floors':sorted(by_floor),'cf':cur_floor,'req':request_id,'me':self.principal,
-                'b':boundary,'off':int(offset),'lim':int(limit),'anchor':anchor or max(words,key=len)}
-        # Only the excerpt around the longest word travels: a hit in a 1 MiB note costs 320 characters, not the note.
+    def search(self,words,current,request_id,boundary,offset,limit,anchor=None):
+        """Every on-record note in this portal's conversations, without listing the folder (#881; built to hold up as
+        notes and conversations grow: an ILIKE per word, which the trigram index of guild_ui/sql/010 serves when it is
+        there, and is still correct without it). The current conversation's notes come first, then newest first. Only
+        the conversations hits fall in are checked against their files; a conversation with another owner's notes is
+        left out whole. The current request and anything after it are never returned.
+
+        Returns (hits, boundary, position, exhausted, foreign): hits each carry 'cursor', the candidate position just
+        after them; position is how far candidates were read; exhausted says there are no more."""
+        floor=self.services.floor.floor
+        cur_floor=floor+'/'+current
+        params={'prefix':_like(floor)+'/c-%','cf':cur_floor,'req':request_id,'me':self.principal,'b':boundary,
+                'anchor':anchor or max(words,key=len),'lim':max(20,4*int(limit))}
         match=''
         for i,w in enumerate(words):
-            params[f'w{i}']=w;match+=f" AND strpos(lower(text),lower(%(w{i})s))>0"
-        def work(q):
-            q("SELECT set_config('statement_timeout',%s,false)",[str(max(1,int((self.deadline-time.monotonic())*1000)))])
-            return q("""WITH cap AS (SELECT id FROM guild.floor_messages WHERE floor=%(cf)s AND request_id=%(req)s
-                    AND author=%(me)s AND author_kind='owner' AND record_mode='on_record'),
-                foreign_floors AS (SELECT DISTINCT floor FROM guild.floor_messages WHERE floor=ANY(%(floors)s)
-                    AND record_mode='on_record' AND author_kind='owner' AND author<>%(me)s),
-                scoped AS (SELECT m.id,m.floor,m.author,m.author_kind,m.text,m.created_at FROM guild.floor_messages m
-                    WHERE m.floor=ANY(%(floors)s) AND m.record_mode='on_record'
-                      AND m.floor NOT IN (SELECT floor FROM foreign_floors)
-                      AND (m.floor<>%(cf)s OR m.id<(SELECT id FROM cap))
-                      AND m.id<=coalesce(%(b)s,9223372036854775807)),
-                hits AS (SELECT * FROM scoped WHERE true"""+match+"""
-                    ORDER BY (floor=%(cf)s) DESC,created_at DESC,id DESC OFFSET %(off)s LIMIT %(lim)s)
-                SELECT (SELECT id FROM cap),
-                  coalesce(%(b)s,(SELECT max(id) FROM scoped),0),
-                  (SELECT count(*) FROM foreign_floors),
-                  (SELECT json_agg(json_build_object('id',id,'floor',floor,'who',author,'author_kind',author_kind,
-                      'created_at',created_at,'note_characters',length(text),'match_offset',at-1,
-                      'character_offset',greatest(0,at-61),'text',substr(text,greatest(1,at-60),320))
-                      ORDER BY (floor=%(cf)s) DESC,created_at DESC,id DESC)
-                   FROM (SELECT *,strpos(lower(text),lower(%(anchor)s)) AS at FROM hits) h)""",
-                params)[0]
-        try:cap,b,foreign,rows=self.run(work)
-        except Unavailable:raise
-        except Exception:raise Unavailable('recall_database_unavailable') from None
-        if cap is None:raise Unavailable('recall_owner_turn_not_found')
-        hits=[]
-        for row in rows or []:
-            conv=by_floor.get(row.pop('floor'))
-            if conv is None:raise Unavailable('recall_rows_invalid')
-            # Each hit's conversation file is read again and kept for recheck(): a change mid-recall stops it.
-            if conv['id'] not in self.checked:
-                if self.required(conv['id'])!=conv:raise Unavailable('recall_source_changed')
-                self.checked[conv['id']]=conv
-            hits.append({**row,'conversation_ref':conv['id']})
-        return hits,int(b),int(foreign)
+            params[f'w{i}']='%'+_like(w)+'%';match+=f" AND text ILIKE %(w{i})s"
+        hits,position,exhausted,foreign,left_foreign=[],int(offset),False,set(),set()
+        while len(hits)<limit:
+            # Leave time to recheck and answer; a stop here is said as time_limit with a continuation.
+            if time.monotonic()>=self.deadline-0.4:break
+            params['off']=position
+            def work(q):
+                q("SELECT set_config('statement_timeout',%s,false)",[str(max(1,int((self.deadline-0.3-time.monotonic())*1000)))])
+                return q("""WITH cap AS (SELECT id FROM guild.floor_messages WHERE floor=%(cf)s AND request_id=%(req)s
+                        AND author=%(me)s AND author_kind='owner' AND record_mode='on_record'),
+                    page AS (SELECT id,floor,author,author_kind,created_at,length(text) AS chars,
+                            strpos(lower(text),lower(%(anchor)s)) AS at,text FROM guild.floor_messages
+                        WHERE floor LIKE %(prefix)s AND record_mode='on_record' AND author_kind IN ('owner','agent','platform')
+                          AND (floor<>%(cf)s OR id<(SELECT id FROM cap))
+                          AND id<=coalesce(%(b)s,9223372036854775807)"""+match+"""
+                        ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC OFFSET %(off)s LIMIT %(lim)s)
+                    SELECT (SELECT id FROM cap),coalesce(%(b)s,(SELECT max(id) FROM guild.floor_messages),0),
+                      (SELECT json_agg(json_build_object('id',id,'floor',floor,'who',author,'author_kind',author_kind,
+                          'created_at',created_at,'note_characters',chars,'match_offset',greatest(at-1,0),
+                          'character_offset',greatest(at-61,0),'text',substr(text,greatest(1,at-60),320))
+                          ORDER BY floor=%(cf)s DESC,created_at DESC,id DESC) FROM page)""",params)[0]
+            try:cap,b,rows=self.run(work)
+            except Unavailable:raise
+            except Exception:raise Unavailable('recall_database_unavailable') from None
+            if cap is None:raise Unavailable('recall_owner_turn_not_found')
+            params['b']=boundary=int(b)
+            rows=rows or []
+            floors={r['floor'] for r in rows}-foreign-left_foreign
+            if floors:
+                # Another owner's notes anywhere on a hit's floor leave that whole conversation out (as open does).
+                foreign|=set(self.run(lambda q:[f for (f,) in q("""SELECT DISTINCT floor FROM guild.floor_messages
+                    WHERE floor=ANY(%s) AND record_mode='on_record' AND author_kind='owner' AND author<>%s""",
+                    [sorted(floors),self.principal])]))
+            for row in rows:
+                position+=1
+                cid=row['floor'][len(floor)+1:]
+                conv=self.eligible(cid) if CID.fullmatch(cid) and row['floor']==floor+'/'+cid else None
+                if conv is None or conv['notes_floor']!=row['floor']:continue
+                if row['floor'] in foreign:
+                    left_foreign.add(row['floor']);continue
+                if cid not in self.checked:self.checked[cid]=conv         # recheck() reads the file again at the end
+                row.pop('floor');hits.append({**row,'conversation_ref':cid,'cursor':position})
+                if len(hits)>=limit:break
+            else:
+                if len(rows)<params['lim']:exhausted=True;break
+        return hits,boundary if boundary is not None else 0,position,exhausted,len(left_foreign)
     def recheck(self):
         self.check_time()
         self.current(*self.current_scope)

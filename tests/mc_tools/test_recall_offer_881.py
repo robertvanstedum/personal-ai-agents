@@ -101,10 +101,9 @@ class ReadSurvivesABadFile(unittest.TestCase):
             skipped = {"recall_file_too_large": 1}
             def begin(self, deadline): pass
             def current(self, cid, request_id): pass
-            def conversations(self): return [{"id": "c-bbbbbbbbbbbb"}]
-            def search(self, convs, words, current, request_id, boundary, offset, limit, anchor=None):
-                return [{"id": 1, "author_kind": "owner", "who": "robert", "created_at": "2026-12-01",
-                         "text": "the PR 872 fix build", "conversation_ref": "c-bbbbbbbbbbbb"}][offset:offset + limit], 1, 0
+            def search(self, words, current, request_id, boundary, offset, limit, anchor=None):
+                return [{"id": 1, "author_kind": "owner", "who": "robert", "created_at": "2026-12-01", "cursor": 1,
+                         "text": "the PR 872 fix build", "conversation_ref": "c-bbbbbbbbbbbb"}], 1, 2, True, 0
             def recheck(self): pass
 
         out = recall.read(Source(), {"action": "find", "query": "872"}, current_conversation="c-aaaaaaaaaaaa",
@@ -138,7 +137,7 @@ class ReadSurvivesABadFile(unittest.TestCase):
 class SearchesEveryConversation(unittest.TestCase):
     """Staging release 9 (9 Dec): recall ran but found nothing for "the PR 872 fix build", held earlier that day: it read
     100 conversations per call in reference order, and the target was 616th of 795 (staging probe). The owner decided
-    recall searches every eligible conversation at once. The SQL itself is covered in test_recall_postgres."""
+    recall searches every eligible conversation at once, without listing them. The SQL is in test_recall_postgres."""
     CURRENT = "c-ffffffffffff"
 
     def source(self, convs, notes):
@@ -147,15 +146,16 @@ class SearchesEveryConversation(unittest.TestCase):
             searched = None
             def begin(self, deadline): pass
             def current(self, cid, request_id): pass
-            def conversations(self): return list(convs)
-            def search(self, cs, words, current, request_id, boundary, offset, limit, anchor=None):
-                Source.searched = len(cs)
+            def search(self, words, current, request_id, boundary, offset, limit, anchor=None):
+                Source.searched = (Source.searched or 0) + 1
                 rows = [{"id": i, "author_kind": "owner", "who": "robert", "created_at": c.get("created_at", ""),
                          "text": t, "conversation_ref": c["id"]}
-                        for c in cs for i, t in enumerate(notes.get(c["id"], []), 1)
+                        for c in convs for i, t in enumerate(notes.get(c["id"], []), 1)
                         if all(w in t.lower() for w in words)]
                 rows.sort(key=lambda r: (r["conversation_ref"] == current, r["created_at"], r["id"]), reverse=True)
-                return rows[offset:offset + limit], 9, 0
+                page = rows[offset:offset + limit]
+                return ([dict(r, cursor=offset + k + 1) for k, r in enumerate(page)], 9, offset + len(page),
+                        offset + len(page) >= len(rows), 0)
             def recheck(self): pass
         return Source()
 
@@ -181,7 +181,7 @@ class SearchesEveryConversation(unittest.TestCase):
         source = self.source(convs, {"c-bfdd92bf8ed4": ["the PR 872 fix build ran"]})
         out = self.read(source, {"action": "find", "query": "872"})
         self.assertEqual([i["conversation_ref"] for i in out["items"]], ["c-bfdd92bf8ed4"])
-        self.assertEqual((out["conversations_listed"], out["conversations_searched"], source.searched), (401, 401, 401))
+        self.assertEqual(source.searched, 1)                                    # one search, no conversation cap
         self.assertTrue(out["complete"])
         self.assertNotIn("scan_limit", out["partial_because"])
 
