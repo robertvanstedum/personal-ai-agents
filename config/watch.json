@@ -1,0 +1,60 @@
+{
+  "_about": "What scripts/watch/watch.py checks (INIT-2026-0029 block 4). site: fetched signed out, from outside the production host and tunnel. records: dated files that must have arrived. Ids are the only words an alert carries, so keep them short, lower case, and free of private detail.",
+  "schema_version": 1,
+  "site": {
+    "base": "https://minimoi.ai",
+    "offline_reference": "https://www.apple.com/library/test/success.html",
+    "cases": [
+      {"id": "home", "path": "/", "expect": "public", "contains": "<title>mini-moi"},
+      {"id": "about", "path": "/about", "expect": "public", "contains": "<title>About"},
+      {"id": "tour", "path": "/tour", "expect": "public", "contains": "<title>A look inside"},
+      {"id": "contact", "path": "/contact", "expect": "public", "contains": "<title>Contact"},
+      {"id": "sign-in-page", "path": "/login", "expect": "public", "contains": "<title>Sign in"},
+      {"id": "readme-pdf", "path": "/about/readme.pdf", "expect": "public", "contains": "%PDF-"},
+
+      {"id": "dashboard", "path": "/dashboard", "expect": "private"},
+      {"id": "admin-guests", "path": "/admin/guests", "expect": "private"},
+      {"id": "app-curator", "path": "/app/curator/", "expect": "private"},
+      {"id": "app-cos", "path": "/app/cos", "expect": "private"},
+      {"id": "app-cos-work-cards", "path": "/app/cos/work-cards", "expect": "private"},
+      {"id": "app-german", "path": "/app/german", "expect": "private"},
+      {"id": "app-portuguese", "path": "/app/portuguese", "expect": "private"},
+      {"id": "guild", "path": "/guild", "expect": "private"},
+      {"id": "guild-career", "path": "/guild/career", "expect": "private"},
+      {"id": "guild-users", "path": "/guild/users", "expect": "private"},
+      {"id": "guild-next", "path": "/guild-next/", "expect": "private"},
+      {"id": "guild-next-api", "path": "/guild-next/api/v1/session", "expect": "private"},
+      {"id": "account-password", "path": "/account/password", "expect": "private"},
+      {"id": "curator-library", "path": "/curator_library.html", "expect": "private"},
+      {"id": "records", "path": "/app/records/", "expect": "private"},
+      {"id": "app-iotconnect", "path": "/app/iotconnect", "expect": "private"},
+      {"id": "api", "path": "/api/watch-check", "expect": "private"},
+      {"id": "research", "path": "/research", "expect": "private"},
+      {"id": "deepdive", "path": "/deepdive", "expect": "private"},
+      {"id": "guest-briefing", "path": "/guest/briefing", "expect": "private"},
+      {"id": "capture-auth", "path": "/capture-auth", "expect": "private"},
+
+      {"id": "preview-index", "path": "/static/preview/index.html", "expect": "gone"},
+      {"id": "preview-guild-briefing", "path": "/static/preview/guild/briefing.html", "expect": "gone"},
+      {"id": "preview-guild-career", "path": "/static/preview/guild/career.html", "expect": "gone"},
+      {"id": "preview-guild-queue", "path": "/static/preview/guild/queue.html", "expect": "gone"},
+      {"id": "preview-guild-build-log", "path": "/static/preview/guild/build_log.html", "expect": "gone"},
+      {"id": "preview-guild-roadmap", "path": "/static/preview/guild/roadmap.html", "expect": "gone"},
+      {"id": "preview-curator-archive", "path": "/static/preview/curator/archive.html", "expect": "gone"},
+      {"id": "preview-curator-briefing", "path": "/static/preview/curator/briefing.html", "expect": "gone"},
+      {"id": "preview-curator-daily", "path": "/static/preview/curator/daily.html", "expect": "gone"},
+      {"id": "preview-curator-leanings", "path": "/static/preview/curator/leanings.html", "expect": "gone"},
+      {"id": "preview-curator-reading-room", "path": "/static/preview/curator/reading_room.html", "expect": "gone"},
+      {"id": "preview-curator-scans-dives", "path": "/static/preview/curator/scans_dives.html", "expect": "gone"},
+      {"id": "preview-german-archiv", "path": "/static/preview/german/archiv.html", "expect": "gone"},
+      {"id": "preview-german-gesprache", "path": "/static/preview/german/gesprache.html", "expect": "gone"},
+      {"id": "preview-german-landing", "path": "/static/preview/german/landing.html", "expect": "gone"},
+      {"id": "preview-german-lesen", "path": "/static/preview/german/lesen.html", "expect": "gone"},
+      {"id": "preview-german-schreiben", "path": "/static/preview/german/schreiben.html", "expect": "gone"},
+      {"id": "preview-german-worter", "path": "/static/preview/german/worter.html", "expect": "gone"}
+    ]
+  },
+  "records": [
+    {"id": "morning-record", "path": "s3://minimoi-backups/vault/health/dev/morning-record.json", "due": "06:30", "tz": "America/Chicago", "active_from": "2026-12-11"}
+  ]
+}
