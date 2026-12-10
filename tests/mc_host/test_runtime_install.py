@@ -134,7 +134,7 @@ def test_productions_invocation_differs_from_before_only_by_the_build_arguments(
     assert {line.strip() for line in old - new} == {
         "<string>--max-cost-usd</string><string>2</string><string>--scopes</string><string>research</string>"}
     assert {line.strip() for line in new - old} - {""} == {
-        "<string>--max-cost-usd</string><string>5</string><string>--scopes</string><string>research,build</string>",
+        "<string>--max-cost-usd</string><string>10</string><string>--scopes</string><string>research,build</string>",
         "<string>--publish-repo</string><string>robertvanstedum/personal-ai-agents</string>",
         "<string>--publish-credential</string><string>gh</string>"}
     bundles = {k: _tree(v / "home" / "minimoi-runtime" / "runner-prod" / "bundle") for k, v in runs.items()}

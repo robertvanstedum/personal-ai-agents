@@ -56,7 +56,7 @@ class AuthorityConfig(unittest.TestCase):
         self.assertEqual(prod.routes["xai.api"].actors, ())                      # Grok stopped: no worker
         claude = prod.routes["claude-code.subscription"]
         self.assertEqual((claude.unit, claude.per_item, claude.per_day, claude.supervised_only),
-                         ("usd_notional", Decimal("2.0"), None, True))
+                         ("usd_notional", Decimal("10.0"), None, True))     # Robert raised a build to $10, 10 Dec 2026
         j = prod.judgment
         self.assertEqual((j.route, j.unit, j.calls_per_day, j.per_day), ("mc.judgment", "usd", 20, Decimal("1.0")))
         self.assertLess(j.per_call * j.calls_per_day, j.per_day)                # 20 calls fit strictly under 1 USD

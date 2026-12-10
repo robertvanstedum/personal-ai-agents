@@ -21,8 +21,9 @@ DELEGATE_AGENTS = ("claude-code", "codex", "grok")
 # runs on his plan as well, fenced on the Mac: research at 30 minutes, builds at a build's 60.
 CODEX_SCOPES, CODEX_DEADLINE_S = ("research",), 30 * 60
 PLAN_AGENTS = ("codex", "grok")              # no dollar cap: the deadline (and Grok's turn limit) bound the job
-# A build (#693; Robert, 27 Nov 2026): 5 USD and 60 minutes. Research stays at 2 USD and what the job asks (30 min).
-BUILD_COST_CAP_USD, BUILD_DEADLINE_S = 5.0, 60 * 60
+# A build (#693; Robert, 27 Nov 2026: 60 minutes; raised from 5 to 10 USD by Robert, 10 Dec 2026). Research stays at 2 USD
+# and what the job asks (30 min).
+BUILD_COST_CAP_USD, BUILD_DEADLINE_S = 10.0, 60 * 60
 _MAP = {"queued": "running", "claimed": "running", "running": "running", "completed": "completed",
         "cancelled": "stopped", "failed": "failed", "refused": "failed", "timed_out": "failed",
         "output_limit": "failed", "interrupted": "failed",

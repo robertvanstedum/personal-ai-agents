@@ -349,28 +349,44 @@ def _guild_url(path: str = "/guild/operate") -> str:
     return base.rstrip("/") + path
 
 
+_GUEST_NOT_SNOOZED = "  AND (snoozed_until IS NULL OR snoozed_until <= NOW())\n"
+_UNDEFINED_COLUMN = "42703"  # PostgreSQL: undefined_column
+
+
 def _run_guest_nudge_check() -> dict:
     """
     Loop G — hourly guest access request staleness nudge.
     First nudge after 2 h pending; at most once per 24 h per request,
     enforced via the existing last_nudged_at column in the database.
     A new (never-nudged) request triggers immediately once it is 2 h old.
+    A request the owner snoozed on /guild/operate (snoozed_until in the
+    future) is skipped until the snooze runs out (#821, migration 011).
+    Before migration 011 is applied the column is missing: the reminder
+    then runs without the snooze filter, as it did before.
     """
     import html as _html
 
+    base_sql = """
+        SELECT id, name
+        FROM guild.guest_requests
+        WHERE status = 'requested'
+          AND requested_at < NOW() - INTERVAL '2 hours'
+          AND (
+            last_nudged_at IS NULL
+            OR last_nudged_at < NOW() - INTERVAL '24 hours'
+          )
+    """
     try:
         with _db() as conn:
             with conn.cursor() as cur:
-                cur.execute("""
-                    SELECT id, name
-                    FROM guild.guest_requests
-                    WHERE status = 'requested'
-                      AND requested_at < NOW() - INTERVAL '2 hours'
-                      AND (
-                        last_nudged_at IS NULL
-                        OR last_nudged_at < NOW() - INTERVAL '24 hours'
-                      )
-                """)
+                try:
+                    cur.execute(base_sql + _GUEST_NOT_SNOOZED)
+                except Exception as e:
+                    if getattr(e, "pgcode", None) != _UNDEFINED_COLUMN:
+                        raise
+                    conn.rollback()
+                    log.warning("guest_nudge_check: snoozed_until missing (migration 011 not applied); no snooze filter")
+                    cur.execute(base_sql)
                 stale = cur.fetchall()
 
                 if not stale:

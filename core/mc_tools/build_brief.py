@@ -18,7 +18,7 @@ import re
 ARTIFACT_ID = re.compile(r"wa-[0-9a-f]{32}")
 MAX_BRIEF_CHARS = 16_000            # the delegation envelope's bound (core/mc_delegation_runner/envelope.py)
 EXCERPT_CHARS = 1_200               # how much of the design the card quotes word for word
-COST_CAP_USD, MINUTES = 5, 60       # Robert, 27 Nov 2026 (#693)
+COST_CAP_USD, MINUTES = 10, 60      # Robert, 27 Nov 2026 (#693); cap raised from 5 to 10 USD by Robert, 10 Dec 2026
 HEADER = ("Build task from Robert, started by his own yes in MiniMoi. Build the approved design below, exactly that and "
           "no more. His own message comes first; the design follows it.")
 PUBLIC = "The branch and pull request are public."

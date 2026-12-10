@@ -94,6 +94,11 @@ body.gu[data-page="build_log"] .gu-main { padding: var(--gu-s3) var(--gu-s5) 96p
 .bl-status select, .bl-status input { font: inherit; font-size: var(--gu-size-sm); min-height: 32px; }
 .bl-status input { flex: 1 1 200px; padding: 4px 8px; border: 1px solid var(--gu-border-strong); border-radius: var(--gu-radius); }
 .bl-status .save-result { flex-basis: 100%; }
+.bl-comments { list-style: none; margin: 0 0 6px; padding: 0; }
+.bl-comments li { padding: 3px 0; white-space: pre-wrap; }
+.bl-comment { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+.bl-comment textarea { flex: 1 1 200px; font: inherit; font-size: var(--gu-size-sm); padding: 4px 8px; border: 1px solid var(--gu-border-strong); border-radius: var(--gu-radius); }
+.bl-comment .save-result { flex-basis: 100%; }
 .bl-hist { display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--gu-border); padding-left: var(--gu-s3); }
 .bl-hist li { display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
 .bl-hist-at { font-size: var(--gu-size-xs); color: var(--gu-text-dim); }

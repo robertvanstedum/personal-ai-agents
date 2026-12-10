@@ -93,7 +93,7 @@ in that Guild conversation.
   sandbox, 30 minutes per job (Robert, 26 Oct: "30 minutes and we adjust if needed to be higher":
   `CODEX_DEADLINE_S` in `core/mc_delegation_dispatcher/relay.py`). One job at a time.
 - Builds (#693; Robert's decisions of 27 Nov 2026). A build goes to Claude Code only, after Robert's yes to that
-  exact proposal, capped at 5 USD and 60 minutes (`BUILD_COST_CAP_USD`, `BUILD_DEADLINE_S` in the same file). What
+  exact proposal, capped at 10 USD and 60 minutes (`BUILD_COST_CAP_USD`, `BUILD_DEADLINE_S` in the same file). What
   happens on the Mac, in order:
   1. A fresh clone at the exact commit of `main`, never reused, on a new local branch `mc/<job>`, where `<job>` is
      the first 8 hex digits of the request id plus `-g<generation>` (for example `mc/0f3a9c2e-g1`). The clone has no

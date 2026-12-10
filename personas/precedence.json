@@ -1,0 +1,12 @@
+{
+  "order": [
+    "invariants",
+    "house",
+    "identity",
+    "role",
+    "tone"
+  ],
+  "surface_rules": "form only: length, lists, read-backs, greetings; never content",
+  "tone_max_chars": 700,
+  "source": "Claude Chat review of persona spec v0.1, 4 Dec 2026, section 1"
+}
