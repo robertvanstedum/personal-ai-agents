@@ -211,6 +211,11 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/memory/dev_ask.py": ("core.jobs.status",),
     "scripts/memory/dev_feed.py": ("core.jobs",),
     "scripts/staging/backup_staging.py": ("core.jobs",),     # the daily staging backup reports to the Dev watchdog
+    # INIT-2026-0029 blocks 4 and 7: the outside watcher (Mac) and the morning record's gatherer (staging host). Both
+    # run from their own installed copies, in no release image.
+    "scripts/watch/watch.py": ("core.jobs",),
+    "scripts/watch/install_mac.py": ("core.jobs",),
+    "scripts/morning/gather.py": ("core.jobs",),
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
     "domains/guild/board_text.py": ("utils.payment_scrub",),
     "core/memory_ask/context.py": ("utils.credential_scrub", "utils.payment_scrub"),
@@ -1043,6 +1048,12 @@ def test_every_production_compose_service_has_an_owner_except_postgres():
 
 
 # --- operator scripts no service image runs ----------------------------------------------------------------------------
+def test_the_outside_watcher_is_release_only():
+    for path in ("scripts/watch/watch.py", "scripts/watch/install_mac.py", "config/watch.json", "config/watch_drill.json"):
+        assert classify([path]) == ("documents", ()), path
+    assert classify(["config/watch_other.json"]) == ("full", ALL_SERVICES)
+
+
 def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh", "scripts/credentials/credential_manager.py",
                  "scripts/credentials/ensure_model_gateway_key.py", "scripts/operations/deploy_mc_container_ec2.sh",
