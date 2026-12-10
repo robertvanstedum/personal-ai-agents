@@ -1,8 +1,11 @@
 {
-  "_about": "What scripts/watch/watch.py checks (INIT-2026-0029 block 4). site: fetched signed out, from outside the production host and tunnel. disks: free space on the Mac the watcher runs on. records: dated files that must have arrived. Ids are the only words an alert carries, so keep them short, lower case, and free of private detail.",
+  "_about": "What scripts/watch/watch.py checks (INIT-2026-0029 block 4). site: fetched signed out, from outside the production host and tunnel. disks: free space on the Mac the watcher runs on. releases: release runs read from GitHub, signed out. records: dated files that must have arrived. Ids are the only words an alert carries, so keep them short, lower case, and free of private detail.",
   "schema_version": 1,
   "disks": [
     {"id": "mac-disk", "path": "/System/Volumes/Data", "fail_below_gb": 5, "recover_above_gb": 7}
+  ],
+  "releases": [
+    {"id": "main-release", "repo": "robertvanstedum/personal-ai-agents", "workflow": "deploy.yml", "branch": "main", "wait_minutes": 90}
   ],
   "site": {
     "base": "https://minimoi.ai",

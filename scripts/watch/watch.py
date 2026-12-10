@@ -12,7 +12,8 @@ mini-moi's pages as a signed-out visitor. Each site case is one of
     private   signed out, never answers with a page: 401, 403, 404, 410 or a redirect to /login
     gone      404 or 410
 
-each record case is a dated JSON file (a local path, or ``s3://``) that must be there by its due time, and each disk
+each record case is a dated JSON file (a local path, or ``s3://``) that must be there by its due time, each release
+case fails when a release run on a branch failed or was cancelled and nothing after it deployed, and each disk
 case is a volume of this machine that fails below ``fail_below_gb`` free and recovers only above ``recover_above_gb``.
 
 An alert carries case ids, fixed codes and free-space figures only: no address, no page text. One goes out when a case starts failing,
@@ -51,6 +52,8 @@ REMIND_S = 86400
 RETRY_S = 20
 TIMEOUT_S = 20
 READ_BYTES = 2_000_000
+BLIND_S = 6 * 3600          # how long GitHub may go unread before that is itself a failure
+NOT_DEPLOYED = ("failure", "cancelled", "timed_out", "startup_failure")
 TZ = ZoneInfo("America/Chicago")
 GONE = (404, 410)
 CLOSED = (401, 403, 404, 410)
@@ -172,6 +175,49 @@ def check_record(record: dict, now: datetime, *, read=read_record) -> str:
     return "ok"
 
 
+def check_release(release: dict, now: datetime, *, get=fetch) -> str:
+    """"ok", "not_due" (a newer run may still deploy it), "unreadable", or the run whose changes are not deployed.
+
+    Read from GitHub without signing in. The release workflow compares each push with the last one that deployed, so a
+    later successful run carries the changes of every failed or cancelled run before it. A run that failed after its
+    deploy job succeeded (the notice, say) is deployed. A run still going after ``wait_minutes`` is not waited for.
+    """
+    api = f"https://api.github.com/repos/{release['repo']}/actions"
+
+    def read(url):
+        code, _, body = get(url)
+        if code != 200:
+            raise ValueError(code)
+        return json.loads(body)
+
+    waiting, undeployed = False, []
+    try:
+        runs = read(f"{api}/workflows/{release['workflow']}/runs?branch={release['branch']}&per_page=20")
+        for item in runs["workflow_runs"]:                                          # newest first
+            if item["event"] not in ("push", "workflow_dispatch"):
+                continue
+            if item["status"] != "completed":
+                age = now - status.parse_time(item["created_at"])
+                waiting = waiting or age <= timedelta(minutes=release["wait_minutes"])
+                continue
+            if item["conclusion"] == "success":
+                break
+            if item["conclusion"] not in NOT_DEPLOYED:
+                continue
+            jobs = read(f"{api}/runs/{item['id']}/jobs?per_page=50")["jobs"]
+            if any(job["name"] in ("deploy", "deploy-docs") and job["conclusion"] == "success" for job in jobs):
+                break
+            undeployed.append(item)
+        if not undeployed:
+            return "ok"
+        if waiting:
+            return "not_due"
+        newest = f"{undeployed[0]['head_sha'][:8]} {undeployed[0]['conclusion']}"
+    except (ValueError, KeyError, TypeError):
+        return "unreadable"
+    return f"{newest}, not deployed" if len(undeployed) == 1 else f"{newest}, {len(undeployed)} runs not deployed"
+
+
 def check_disk(disk: dict, *, failing: bool, usage=shutil.disk_usage) -> tuple[str, str]:
     """("ok" or what is wrong, the free-space figure). GB as ``df -h`` counts them (1024 cubed), cut to one decimal.
 
@@ -192,17 +238,16 @@ def run_checks(config: dict, now: datetime, *, failing=frozenset(), notes: dict 
                sleep=time.sleep, usage=shutil.disk_usage) -> tuple[dict, bool]:
     """({case id: "ok" | "not_due" | code}, offline). ``notes`` is filled with the figure each disk case measured."""
     results: dict[str, str] = {}
-    offline = False
     for disk in config.get("disks", []):        # first, so a long message never cuts it off
         results[disk["id"]], figure = check_disk(disk, failing=disk["id"] in failing, usage=usage)
         if notes is not None and figure:
             notes[disk["id"]] = figure
-    if config.get("site"):
-        site = check_site(config["site"], get=get, sleep=sleep)
-        if site is None:
-            offline = True
-        else:
-            results.update(site)
+    site = check_site(config["site"], get=get, sleep=sleep) if config.get("site") else {}
+    offline = site is None
+    if not offline:
+        for release in config.get("releases", []):  # before the site's many cases, for the same reason as the disk
+            results[release["id"]] = check_release(release, now, get=get)
+        results.update(site)
     for record in config.get("records", []):
         results[record["id"]] = check_record(record, now)
     return results, offline
@@ -279,6 +324,22 @@ def save_state(path: Path, state: dict) -> None:
     os.replace(temp, path)
 
 
+def forgive_short_blindness(config: dict, results: dict, state_path: Path, now: datetime, *, keep: bool) -> None:
+    """GitHub refusing or timing out once is left unjudged; unread for ``BLIND_S`` it is reported as unreadable."""
+    for release in config.get("releases", []):
+        case = release["id"]
+        if case not in results:
+            continue
+        seen = state_path.with_name(f"{state_path.stem}-{case}.seen")
+        if results[case] != "unreadable":
+            if keep:
+                save_state(seen, {"read_at": status.iso(now)})
+            continue
+        last = status.parse_time(load_state(seen).get("read_at"))
+        if last and now - last < timedelta(seconds=BLIND_S):
+            results[case] = "not_due"
+
+
 def run(config: dict, state_path: Path, *, send: bool, drill: bool = False, now: datetime | None = None,
         get=fetch, sleep=time.sleep, usage=shutil.disk_usage, sender=alert.send, out=print) -> dict:
     """One pass. Returns {"results", "offline", "message", "sent"}; ``sent`` is sent | not_sent | not_needed."""
@@ -286,6 +347,7 @@ def run(config: dict, state_path: Path, *, send: bool, drill: bool = False, now:
     state = load_state(state_path)
     notes: dict[str, str] = {}
     results, offline = run_checks(config, now, failing=frozenset(state), notes=notes, get=get, sleep=sleep, usage=usage)
+    forgive_short_blindness(config, results, state_path, now, keep=send)
     new, failing, recovered = plan(state, results, now)
     message = words(new, failing, recovered, now, drill=drill, notes=notes) if failing or recovered else ""
     sent = "not_needed"
