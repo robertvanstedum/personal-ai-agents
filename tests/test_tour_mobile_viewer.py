@@ -127,7 +127,6 @@ def test_tour_supports_distinct_desktop_and_mobile_story_collections():
         "14-german-writing-feedback-desktop.webp",
         "15-german-conversation-history-desktop.webp",
         "16-german-reopen-conversation-desktop.webp",
-        "17-german-archived-writing-desktop.webp",
     ]
     portuguese_mobile_assets = [
         "portuguese-mobile-landing.webp",

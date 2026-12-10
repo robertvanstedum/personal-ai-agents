@@ -1288,9 +1288,9 @@
   "minimoi_portal/static/preview/assets/curator_landing-archive.jpg": {
    "bytes": 414691,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/curator_landing-daily.jpg": {
    "bytes": 376391,
@@ -1303,79 +1303,79 @@
   "minimoi_portal/static/preview/assets/curator_landing-leanings.jpg": {
    "bytes": 279131,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/curator_landing-research.jpg": {
    "bytes": 324484,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_Bookstore_2.jpg": {
    "bytes": 797397,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_Museum_2.jpg": {
    "bytes": 145249,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_Newspaper.jpg": {
    "bytes": 122939,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_Schnitzel_and_Beer.jpg": {
    "bytes": 90902,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_Vera_cafe_IMG_5211_2.jpg": {
    "bytes": 676639,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_beer_coffee_IMG_5189.jpg": {
    "bytes": 343213,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_bike_trail_IMG_5464.jpg": {
    "bytes": 1080154,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_burggarten_2_IMG_5541.jpg": {
    "bytes": 858919,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/preview/assets/photos_croissant.jpg": {
    "bytes": 70828,
    "class": "stays",
+   "note": "Kept in git after its preview page was retired; no served page names it",
    "reason": "owner_kept",
-   "used_by": [],
-   "note": "Kept in git after its preview page was retired; no served page names it"
+   "used_by": []
   },
   "minimoi_portal/static/tour/01-curator-landing-desktop.webp": {
    "bytes": 254498,
@@ -1410,12 +1410,6 @@
     "tests/test_cos_guild_visual_polish.py"
    ]
   },
-  "minimoi_portal/static/tour/01-guild-landing-mobile.webp": {
-   "bytes": 166208,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/01-portuguese-landing-desktop.webp": {
    "bytes": 880500,
    "class": "stays",
@@ -1423,12 +1417,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/02-cos-confer-direction-desktop.webp": {
-   "bytes": 132110,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/02-curator-breadth-mobile.webp": {
    "bytes": 247760,
@@ -1453,12 +1441,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/02-guild-landing-partners-mobile.webp": {
-   "bytes": 158642,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/02-portuguese-reading-list-desktop.webp": {
    "bytes": 407756,
@@ -1588,12 +1570,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/06-guild-roadmap-desktop.webp": {
-   "bytes": 381846,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/06-portuguese-reading-correction-desktop.webp": {
    "bytes": 159144,
    "class": "stays",
@@ -1625,12 +1601,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/07-guild-docs-desktop.webp": {
-   "bytes": 190306,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/07-portuguese-vocabulary-desktop.webp": {
    "bytes": 232826,
@@ -1664,12 +1634,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/08-guild-operate-desktop.webp": {
-   "bytes": 85140,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/08-portuguese-conversation-choice-desktop.webp": {
    "bytes": 399504,
    "class": "stays",
@@ -1701,12 +1665,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/09-guild-improve-desktop.webp": {
-   "bytes": 41498,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/09-portuguese-conversation-transcript-desktop.webp": {
    "bytes": 434476,
@@ -1884,38 +1842,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/17-german-archived-writing-desktop.webp": {
-   "bytes": 404678,
-   "class": "stays",
-   "reason": "site_page",
-   "used_by": [
-    "minimoi_portal/templates/tour.html"
-   ]
-  },
-  "minimoi_portal/static/tour/cos-confer-private.png": {
-   "bytes": 1999022,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/cos-landing.jpg": {
-   "bytes": 194719,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/cos-mobile-landing.webp": {
-   "bytes": 126398,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/cos-track-mobile.webp": {
-   "bytes": 154006,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/curator-daily-briefing.jpg": {
    "bytes": 119448,
    "class": "stays",
@@ -1923,12 +1849,6 @@
    "used_by": [
     "README.md"
    ]
-  },
-  "minimoi_portal/static/tour/curator-deeper-dive.jpg": {
-   "bytes": 161869,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/curator-landing.jpg": {
    "bytes": 112276,
@@ -1938,120 +1858,6 @@
     "README.md"
    ]
   },
-  "minimoi_portal/static/tour/curator-mobile-01-curator-landing.webp": {
-   "bytes": 104670,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-02-daily-briefing.webp": {
-   "bytes": 113134,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-03-investigate-article.webp": {
-   "bytes": 137738,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-04-personalize-scan.webp": {
-   "bytes": 95646,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-05-scan-analysis.webp": {
-   "bytes": 129626,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-06-next-questions-and-sources.webp": {
-   "bytes": 139342,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-07-choose-research-depth.webp": {
-   "bytes": 86684,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-08-deeper-dive-report.webp": {
-   "bytes": 115950,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-09-challenger-review.webp": {
-   "bytes": 151460,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-10-leanings.webp": {
-   "bytes": 75988,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-11-ai-observations.webp": {
-   "bytes": 131484,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-mobile-12-archive.webp": {
-   "bytes": 67636,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-research-tools.jpg": {
-   "bytes": 75451,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/curator-scan.jpg": {
-   "bytes": 105575,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-archiv-current.jpg": {
-   "bytes": 106307,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-archiv.png": {
-   "bytes": 814184,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-gespraeche-current.jpg": {
-   "bytes": 81452,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-gespraeche.png": {
-   "bytes": 617915,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-landing-mobile.png": {
-   "bytes": 79042,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/german-landing.jpg": {
    "bytes": 493965,
    "class": "stays",
@@ -2059,42 +1865,6 @@
    "used_by": [
     "minimoi_portal/workspaces.py"
    ]
-  },
-  "minimoi_portal/static/tour/german-lesen-article.jpg": {
-   "bytes": 121738,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-lesen-choices.jpg": {
-   "bytes": 271897,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-lesen-correction.jpg": {
-   "bytes": 131346,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-lesen-translation.jpg": {
-   "bytes": 129322,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-lesen-wien.png": {
-   "bytes": 3169821,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-lesen.png": {
-   "bytes": 1018342,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/german-mobile-01-landing.webp": {
    "bytes": 277536,
@@ -2200,42 +1970,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/german-schreiben-current.jpg": {
-   "bytes": 89952,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-schreiben.png": {
-   "bytes": 692404,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-woerter-current.jpg": {
-   "bytes": 102607,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/german-woerter.png": {
-   "bytes": 881618,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-build-queue-landscape.webp": {
-   "bytes": 74442,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-build-queue.jpg": {
-   "bytes": 287105,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/guild-catalog-desktop.jpg": {
    "bytes": 65114,
    "class": "stays",
@@ -2246,12 +1980,6 @@
     "tests/test_cos_guild_visual_polish.py"
    ]
   },
-  "minimoi_portal/static/tour/guild-landing.png": {
-   "bytes": 759536,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/guild-main-mobile.jpg": {
    "bytes": 108979,
    "class": "stays",
@@ -2261,54 +1989,6 @@
     "tests/test_cos_guild_visual_polish.py"
    ]
   },
-  "minimoi_portal/static/tour/guild-mobile-01-landing.webp": {
-   "bytes": 165650,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-mobile-02-build-log.webp": {
-   "bytes": 197352,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-mobile-landing.webp": {
-   "bytes": 107780,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-operate-improve-mobile.webp": {
-   "bytes": 101742,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-roadmap-committed.webp": {
-   "bytes": 170538,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/guild-roadmap-released.webp": {
-   "bytes": 130398,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/portuguese-arquivo.png": {
-   "bytes": 67901,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
-  "minimoi_portal/static/tour/portuguese-conversas.png": {
-   "bytes": 103848,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/portuguese-conversation-choice.webp": {
    "bytes": 97314,
    "class": "stays",
@@ -2316,12 +1996,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/portuguese-escrita.png": {
-   "bytes": 73321,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/portuguese-landing.jpg": {
    "bytes": 235070,
@@ -2339,12 +2013,6 @@
     "minimoi_portal/templates/tour.html"
    ]
   },
-  "minimoi_portal/static/tour/portuguese-leitura.png": {
-   "bytes": 100061,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
-  },
   "minimoi_portal/static/tour/portuguese-mobile-landing.webp": {
    "bytes": 300008,
    "class": "stays",
@@ -2352,12 +2020,6 @@
    "used_by": [
     "minimoi_portal/templates/tour.html"
    ]
-  },
-  "minimoi_portal/static/tour/portuguese-palavras.png": {
-   "bytes": 70547,
-   "class": "unused",
-   "reason": "no_reference",
-   "used_by": []
   },
   "minimoi_portal/static/tour/portuguese-reading-article.webp": {
    "bytes": 140982,
@@ -2618,97 +2280,6 @@
   },
   "static/bg-primary.jpg": {
    "bytes": 396180,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/curator_landing-archive.jpg": {
-   "bytes": 414691,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/curator_landing-daily.jpg": {
-   "bytes": 376391,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/curator_landing-leanings.jpg": {
-   "bytes": 279131,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/curator_landing-research.jpg": {
-   "bytes": 324484,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_Bookstore_2.jpg": {
-   "bytes": 800331,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_Museum_2.jpg": {
-   "bytes": 148209,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_Newspaper.jpg": {
-   "bytes": 129273,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_Schnitzel_and_Beer.jpg": {
-   "bytes": 93812,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_Vera_cafe_IMG_5211_2.jpg": {
-   "bytes": 682941,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_beer_coffee_IMG_5189.jpg": {
-   "bytes": 349503,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_bike_trail_IMG_5464.jpg": {
-   "bytes": 1083088,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_burggarten_2_IMG_5541.jpg": {
-   "bytes": 861873,
-   "class": "unused",
-   "note": "No app or nginx config in this repo serves the root static folder",
-   "reason": "not_served",
-   "used_by": []
-  },
-  "static/public/preview/assets/photos_croissant.jpg": {
-   "bytes": 73762,
    "class": "unused",
    "note": "No app or nginx config in this repo serves the root static folder",
    "reason": "not_served",

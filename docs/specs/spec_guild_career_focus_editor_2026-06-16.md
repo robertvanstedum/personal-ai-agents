@@ -8,7 +8,7 @@
 ## Context
 
 The Guild dashboard already displays key career data correctly: days to
-deadline, interview count, suggested roles, upcoming loop schedule. The
+deadline, pipeline count, suggested roles, upcoming loop schedule. The
 `cos_context.json` structure and `_career_deadline` helper are already
 wired. What's missing is a simple UI to edit the underlying milestones
 and goals without touching JSON files directly.
@@ -29,10 +29,10 @@ than that for v1.
 ## Scope decisions (locked)
 
 **In scope:**
-- Key dates: date + label pairs (e.g. "Aug 3 — Contract ends",
-  "Sep 1 — Career placement deadline", "Jun 15 — Loops B/C/D first run")
+- Key dates: date + label pairs (e.g. "Jul 1 — Example milestone",
+  "Jan 15 — Goal deadline", "Jun 15 — Loops B/C/D first run")
 - Goal text: the short label shown under the deadline counter
-  (e.g. "Fall preparation completed by Sep 1")
+  (e.g. "Fall preparation completed by Jan 15")
 - Career deadline date: the primary countdown date
 - Status per milestone: pending / completed (simple toggle)
 
@@ -55,21 +55,21 @@ Extend `cos_context.json` (or equivalent) with a `milestones` array:
 ```json
 {
   "career": {
-    "deadline": "2026-09-01",
-    "deadline_label": "Career placement deadline",
-    "goal_text": "Fall preparation completed by Sep 1.",
+    "deadline": "2027-01-15",
+    "deadline_label": "Goal deadline",
+    "goal_text": "Example goal.",
     "milestones": [
       {
         "id": "m1",
-        "date": "2026-08-03",
-        "label": "Contract ends",
+        "date": "2026-12-01",
+        "label": "Example milestone",
         "domain": "career",
         "status": "pending"
       },
       {
         "id": "m2",
-        "date": "2026-09-01",
-        "label": "Career placement deadline",
+        "date": "2027-01-15",
+        "label": "Goal deadline",
         "domain": "career",
         "status": "pending"
       }
@@ -95,15 +95,15 @@ it goes nowhere or to a placeholder).
 CAREER FOCUS                                    [← Back to Guild]
 
 Goal
-[Fall preparation completed by Sep 1.        ] ← editable text field
+[Example goal.        ] ← editable text field
 
 Primary deadline
-[2026-09-01] ← date input   [Career placement deadline] ← text field
+[2027-01-15] ← date input   [Goal deadline] ← text field
 
 Milestones
 ─────────────────────────────────────────────
-[2026-08-03]  [Contract ends              ]  [pending ▾]  [✕]
-[2026-09-01]  [Career placement deadline  ]  [pending ▾]  [✕]
+[2026-12-01]  [Example milestone              ]  [pending ▾]  [✕]
+[2027-01-15]  [Goal deadline  ]  [pending ▾]  [✕]
 ─────────────────────────────────────────────
 [+ Add milestone]
 
@@ -137,7 +137,7 @@ Accepts JSON body:
 ```json
 {
   "goal_text": "...",
-  "deadline": "2026-09-01",
+  "deadline": "2027-01-15",
   "deadline_label": "...",
   "milestones": [...]
 }

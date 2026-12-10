@@ -140,9 +140,7 @@ Section hidden entirely when table is empty.
 
 ## Part 5 — CoS Loop F: Staleness Nudge
 
-Guest requests are time-sensitive during active job search (contract ends
-August 3, 2026 — any request in the next 8 weeks could be from an
-interviewer or recruiter). CoS should surface stale requests before they
+Guest requests are time-sensitive (a visitor who waits days has usually moved on). CoS should surface stale requests before they
 drift, not after.
 
 ### Rule
@@ -196,7 +194,7 @@ def check_stale_guest_requests():
 CoS should be monitoring continuously — not just at 07:30. Guest requests
 in particular are time-sensitive: a recruiter who submits a request at 2 PM
 and hears nothing for 24h because the check only runs at dawn is a missed
-opportunity during active job search.
+opportunity.
 
 **Approach: internal scheduler inside the CoS Flask service (port 8769)**
 
@@ -226,7 +224,7 @@ Phase 4 wiring ships, `run_hourly_checks()` becomes the internal scheduler
 that feeds into the loop architecture. No rework needed.
 
 **Staleness threshold:** nudge fires when a request has been pending
-**> 2 hours** with no action (not 24h — during active job search, 2h is
+**> 2 hours** with no action (not 24h — 2h is
 the right threshold for a first nudge). Subsequent nudges: once every
 **6 hours** if still unactioned (`last_nudged_at < NOW() - INTERVAL '6 hours'`).
 

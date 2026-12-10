@@ -9,7 +9,7 @@
 
 ## Intent
 
-Phase 0 resolved the most urgent issues: hardcoded paths, exposed secrets, and plaintext credentials in compose files. Phase 1 prepares mini-moi for external review by the T-Mobile AI team. The goal is not perfection — it is confident, honest presentation. Every known issue should be found by us first, mitigated or documented, before external eyes see the code.
+Phase 0 resolved the most urgent issues: hardcoded paths, exposed secrets, and plaintext credentials in compose files. Phase 1 prepares mini-moi for external review by an external AI engineering team. The goal is not perfection — it is confident, honest presentation. Every known issue should be found by us first, mitigated or documented, before external eyes see the code.
 
 This spec covers two parallel tracks: code quality review and security audit. Both must complete before any external review invitation goes out.
 
@@ -100,7 +100,7 @@ Claude Code produces a security findings report: `docs/design/security_audit_fin
 
 ## Pre-External Review Checklist
 
-Before inviting T-Mobile AI team:
+Before inviting external reviewers:
 
 - [ ] Track 1 findings report produced and reviewed
 - [ ] Track 2 findings report produced and reviewed

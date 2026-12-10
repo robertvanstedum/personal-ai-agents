@@ -229,7 +229,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         img.get("src")
         for img in soup.select('.tour-shot img[src^="/static/tour/"]')
     ]
-    assert len(images) == 54
+    assert len(images) == 53
     assert "/static/tour/curator-research-tools.jpg" not in images
     assert all(
         (static_root / src.split("?", 1)[0].removeprefix("/static/")).is_file()
@@ -294,7 +294,7 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
         assert (
             static_root / href.split("?", 1)[0].removeprefix("/static/")
         ).is_file()
-    assert len(soup.select("section#german .tour-shot")) == 17
+    assert len(soup.select("section#german .tour-shot")) == 16
     assert [
         img.get("src") for img in soup.select("section#german .tour-shot img")
     ] == [
@@ -316,7 +316,6 @@ def test_public_tour_is_chooser_only_with_privacy_safe_cos(client):
             "14-german-writing-feedback-desktop.webp",
             "15-german-conversation-history-desktop.webp",
             "16-german-reopen-conversation-desktop.webp",
-            "17-german-archived-writing-desktop.webp",
         )
     ]
     german_mobile_hrefs = [

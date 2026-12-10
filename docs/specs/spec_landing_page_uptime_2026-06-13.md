@@ -9,8 +9,7 @@
 
 minimoi.ai currently runs via Cloudflare tunnel to Robert's MacBook. The
 landing page we just polished (What this is / What's running / About) is
-the front door for job search — LinkedIn and GitHub both point here, and
-interviewers may check it at any time, including when the Mac is asleep or
+the front door — GitHub points here, and visitors may check it at any time, including when the Mac is asleep or
 off (e.g., travel). A portfolio site that's sometimes down undercuts the
 work just done on it.
 
@@ -50,7 +49,7 @@ The actual fix depends on findings below, and would be a follow-up spec.
 Split the landing page into a static page (no Flask, no backend) hosted
 separately — up 24/7 regardless of the Mac's state. "Dashboard →" continues
 to link to the live Flask app via the Cloudflare tunnel, which is up
-whenever the Mac is on. Interviewers/recruiters always see the front door;
+whenever the Mac is on. Visitors always see the front door;
 the Dashboard being occasionally unavailable just means a logged-in feature
 is offline, not the whole site.
 
