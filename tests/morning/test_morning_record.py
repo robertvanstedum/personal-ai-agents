@@ -231,6 +231,19 @@ class Readers(unittest.TestCase):
         got = gather.readings_part(NOW, self.root, docker=docker_with())
         self.assertEqual((got["state"], got["why"]), ("stale", "watchdog report older than 3 h for dev"))
 
+    def test_a_damaged_watchdog_report_is_never_skipped_in_silence(self):
+        (self.root / "health-mac.json").write_text("{not json")
+        got = gather.readings_part(NOW, self.root, docker=docker_with())
+        self.assertEqual((got["state"], got["why"]),
+                         ("missing", "damaged or unreadable watchdog report: health-mac.json"))
+        self.report(NOW - timedelta(minutes=20), [{"id": "feed", "light": "green", "code": "ok"}])
+        got = gather.readings_part(NOW, self.root, docker=docker_with())
+        self.assertEqual(got["state"], "partial")
+        self.assertIn("health-mac.json", got["lines"][0])
+        (self.root / "health-mac.json").unlink()
+        self.report(NOW - timedelta(minutes=20), ["not a job"])
+        self.assertEqual(gather.readings_part(NOW, self.root, docker=docker_with())["state"], "partial")
+
     def test_public_site_groups_the_preview_pages_and_offline_is_missing(self):
         results = {"home": "ok", "preview-a": "still_served", "preview-b": "still_served", "dashboard": "open_signed_out"}
         got = gather.public_site_part(NOW, ROOT / "config" / "watch.json", check=lambda site: results)
@@ -302,7 +315,24 @@ class Readers(unittest.TestCase):
     def test_a_cut_waiting_list_is_not_given_as_the_whole_count(self):
         many = [{"kind": "card", "words": "w", "where": "Guild"}] * in_flight.WAITING_KEPT
         got = in_flight.shape(*self.readings(waiting_for_owner=many))
-        self.assertTrue(got["needs_owner"][0].startswith("24 or more item(s)"))
+        self.assertTrue(got["needs_owner"][0].startswith("at least 24 item(s)"))
+        (_words, facts), live = self.readings(waiting_for_owner=many)
+        got = in_flight.shape(("Waiting for the owner: 31.\n- one", facts), live)
+        self.assertTrue(got["needs_owner"][0].startswith("31 item(s)"))
+        self.assertIn("Waiting for the owner: 31", got["lines"])
+
+    def test_capped_lists_are_never_given_as_the_whole(self):
+        asks = [{"words": "w"}] * 24
+        (_words, facts), live = self.readings(
+            agent_requests=asks, agent_requests_total=40, workflow_runs=[{}] * 20, workflow_runs_total=55,
+            delegated_jobs=[{}] * 12, could_not_see=["open pull requests past the 30 newest"])
+        got = in_flight.shape(("Delegated jobs open or lately ended: 19.", facts), live)
+        for line in ("Open pull requests: at least 30", "Open requests between agents: 40",
+                     "Workflow runs not finished: 55", "Delegated jobs open or lately ended: 19"):
+            self.assertIn(line, got["lines"])
+        got = in_flight.shape(*self.readings(agent_requests=asks, agent_requests_total=40,
+                                             could_not_see=["requests older than the newest ones the ledger lists"]))
+        self.assertIn("Open requests between agents: at least 40", got["lines"])
 
     def test_unreadable_delegated_jobs_make_it_partial(self):
         got = in_flight.shape(*self.readings(could_not_see=["delegated jobs (no ledger)"], delegated_jobs=None,

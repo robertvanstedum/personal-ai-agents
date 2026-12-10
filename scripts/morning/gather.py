@@ -103,16 +103,22 @@ def system_part(now, *, docker=run, disk=shutil.disk_usage, meminfo="/proc/memin
 
 
 def readings_part(now, health_dir, *, docker=run) -> dict:
-    reports = {}
+    reports, damaged = {}, []
     for path in sorted(Path(health_dir).glob("health-*.json")):
         try:
             doc = json.loads(path.read_text("utf-8"))
         except (OSError, ValueError):
-            continue
+            doc = None
         if isinstance(doc, dict) and isinstance(doc.get("items"), list) and doc.get("host"):
             reports[str(doc["host"])] = doc
+            if not all(isinstance(i, dict) for i in doc["items"]):
+                damaged.append(path.name)
+        else:
+            damaged.append(path.name)
+    unread = f"damaged or unreadable watchdog report: {', '.join(damaged)}" if damaged else ""
     if not reports:
-        return R.part("missing", "jobs watchdog reports", why="no watchdog report is readable on this host")
+        return R.part("missing", "jobs watchdog reports",
+                      why=unread or "no watchdog report is readable on this host")
     lines, needs, bad, stale_hosts, oldest = [], [], [], [], None
     ran, backups = [], []
     since = now - timedelta(hours=24)
@@ -139,6 +145,8 @@ def readings_part(now, health_dir, *, docker=run) -> dict:
                 backups.append(f"{ident} ({host}): last success {R.local(success) if success else 'not recorded'}, "
                                f"{light}")
         lines.append(f"Jobs on {host}: " + ", ".join(f"{n} {light}" for light, n in sorted(counts.items())))
+    if unread:
+        lines.insert(0, f"NOT READ: {unread}; the jobs in it are unknown")
     lines += bad[:8]
     lines += [f"Backup: {b}" for b in backups] or ["Backup: no backup job is in these reports"]
     lines.append("Completed in the last 24 h: " + (", ".join(sorted(set(ran))) or "none recorded"))
@@ -150,8 +158,10 @@ def readings_part(now, health_dir, *, docker=run) -> dict:
     except (OSError, RuntimeError, subprocess.SubprocessError):
         lines.append("Helper seats: could not be checked")
     lines.append("Only this host's jobs are reported here; production's and the Mac's jobs are not read.")
-    return R.part("stale" if stale_hosts else "ok", "jobs watchdog reports on the staging host", as_of=oldest,
-                  why=f"watchdog report older than 3 h for {', '.join(stale_hosts)}" if stale_hosts else "",
+    why = [f"watchdog report older than 3 h for {', '.join(stale_hosts)}"] if stale_hosts else []
+    return R.part("stale" if stale_hosts else "partial" if damaged else "ok",
+                  "jobs watchdog reports on the staging host", as_of=oldest,
+                  why="; ".join(why + ([unread] if unread else [])),
                   lines=lines, needs_owner=needs)
 
 

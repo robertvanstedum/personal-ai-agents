@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 SOURCE = "block 3's live-status and work-status readings, taken in the staging portal"
@@ -20,12 +21,24 @@ WAITING_KEPT = 24            # block 3 hands over no more of the waiting list th
 GAPS = ("waiting records:", "delegated jobs", "what is waiting", "requests between agents")
 
 
-def _listed(title: str, items, show) -> list:
+def _said_total(words, title: str):
+    """The total block 3 states in its words, where its facts hold only the first part of a list."""
+    found = re.search(rf"^{re.escape(title)}: (\d+)", str(words), re.M)
+    return int(found.group(1)) if found else None
+
+
+def _count(kept: int, total=None, *, cut: bool = False) -> str:
+    """How many there are: the stated total, or "at least N" where only that much is known."""
+    number = max(kept, total or 0)
+    return f"at least {number}" if cut else str(number)
+
+
+def _listed(title: str, items, show, count: str) -> list:
     if items is None:
         return [f"{title}: not read"]
-    out = [f"{title}: {len(items)}"] + [f"- {show(item)}" for item in items[:SHOWN]]
+    out = [f"{title}: {count}"] + [f"- {show(item)}" for item in items[:SHOWN]]
     if len(items) > SHOWN:
-        out.append(f"- and {len(items) - SHOWN} more")
+        out.append(f"- {count} in all, {SHOWN} shown")
     return out
 
 
@@ -38,11 +51,13 @@ def shape(work: tuple, live: tuple) -> dict:
     unseen = [str(u) for _w, f in (work, live) for u in f.get("could_not_see", [])]
     gaps = [u for u in unseen if u.startswith(GAPS)]
     waiting = facts.get("waiting_for_owner")
-    needs, urgent = [], []
+    needs, urgent, waiting_count = [], [], ""
+    if waiting is not None:
+        total = _said_total(work[0], "Waiting for the owner")
+        waiting_count = _count(len(waiting), total, cut=total is None and len(waiting) >= WAITING_KEPT)
     if waiting:
         first = waiting[0]
-        count = f"{len(waiting)} or more" if len(waiting) >= WAITING_KEPT else str(len(waiting))
-        needs.append(f"{count} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
+        needs.append(f"{waiting_count} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
                      f"(act: {first.get('where')})")
     newer = (live[1].get("production") or {}).get("newer_runs") or []
     ended = next((run for run in newer if run.get("status") == "completed"), None)
@@ -52,16 +67,23 @@ def shape(work: tuple, live: tuple) -> dict:
         urgent.append(f"A production deploy run finished as {ended.get('conclusion')}{at}: production may be partly "
                       f"updated{again}")
     lines = _listed("Waiting for the owner", waiting,
-                    lambda i: f"{i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}")
+                    lambda i: f"{i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}",
+                    waiting_count)
     lines += [line for line in str(live[0]).splitlines()
               if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
     pulls = facts.get("open_pull_requests")
-    lines += _listed("Open pull requests", pulls, lambda p: f"#{p.get('number')} “{p.get('title')}”")[:4]
-    for title, key in (("Workflow runs not finished", "workflow_runs"),
-                       ("Open requests between agents", "agent_requests"),
-                       ("Delegated jobs open or lately ended", "delegated_jobs")):
+    pulls_count = "" if pulls is None else _count(
+        len(pulls), cut=any(u.startswith("open pull requests past the") for u in unseen))
+    lines += _listed("Open pull requests", pulls, lambda p: f"#{p.get('number')} “{p.get('title')}”",
+                     pulls_count)[:4]
+    older = any(u.startswith(("requests older than", "requests between agents:")) for u in unseen)
+    for title, key, total, cut in (
+            ("Workflow runs not finished", "workflow_runs", facts.get("workflow_runs_total"), False),
+            ("Open requests between agents", "agent_requests", facts.get("agent_requests_total"), older),
+            ("Delegated jobs open or lately ended", "delegated_jobs",
+             _said_total(work[0], "Delegated jobs open or lately ended"), False)):
         items = facts.get(key)
-        lines.append(f"{title}: {'not read' if items is None else len(items)}")
+        lines.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
     lines += [f"Not seen: {u}" for u in gaps + [u for u in unseen if u not in gaps]]
     why = "not read: " + "; ".join(gaps or failed) if gaps or failed else ""
     return {"read_at": facts.get("observed_at"), "source": SOURCE, "lines": lines, "needs_owner": needs,
