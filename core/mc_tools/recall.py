@@ -55,13 +55,17 @@ def read(source, args, *, current_conversation, request_id, clock=time.monotonic
     convs = source.conversations()
     if args['action']=='open':
         convs=[c for c in convs if c['id']==args['conversation_ref']]
-        if not convs: raise Unavailable('recall_unavailable')
+        if not convs: raise Unavailable('recall_conversation_not_found')
     elif cur:
         convs=[c for c in convs if c['id']>=cur['c']]
         if not convs or convs[0]['id']!=cur['c']: raise Unavailable('recall_source_changed')
     result={'source':'retained_mc_portal_notes','untrusted_data':True,'complete_native_history':False,
             'excluded':['archived','legacy','other_scopes','off_record','attachments','Rooms','CoS'],
             'items':[], 'complete':True, 'continuation':None, 'skipped_oversized':0}
+    skipped=dict(getattr(source,'skipped',None) or {})
+    if skipped:
+        # Conversation files the listing could not use (too large, unreadable, invalid): left out and said, never fatal.
+        result['skipped_unreadable']=skipped
     used=0
     def continuation(c,b,h,n,p):
         return token(dict(s=signature,c=c,b=b,h=h,n=n,p=p))
@@ -109,6 +113,6 @@ def read(source, args, *, current_conversation, request_id, clock=time.monotonic
                 result.update(complete=False,continuation=continuation(cid,boundary,digest,n,p));source.recheck();return result
             result['items'].append(item);n,p=following
         cur=None
-    if result['skipped_oversized']:result['complete']=False
+    if result['skipped_oversized'] or skipped:result['complete']=False
     source.recheck()
     return result

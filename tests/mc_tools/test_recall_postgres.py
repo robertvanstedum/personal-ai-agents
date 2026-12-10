@@ -81,11 +81,15 @@ class RecallTests(Base,unittest.TestCase):
         out=self.invoke(dict(action='find',query='needle'));self.assertEqual(out['status'],'done',out)
         self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_oversized'],1)
         self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_snapshot_too_large')
-    def test_metadata_corruption_and_symlink_refuse_not_empty_success(self):
+    def test_metadata_corruption_and_symlink_are_left_out_and_said_never_empty_success(self):
+        # #881: one bad file no longer refuses every recall; it is left out, counted, and the answer is incomplete.
         f=self.folder/(D+'.json');f.write_text('{bad')
-        self.assertEqual(self.invoke(dict(action='find',query='needle'))['status'],'refused')
-        f.unlink();f.symlink_to(self.folder/(C+'.json'))
-        self.assertEqual(self.invoke(dict(action='find',query='needle'))['status'],'refused')
+        for _ in range(2):
+            out=self.invoke(dict(action='find',query='needle'));self.assertEqual(out['status'],'done',out)
+            self.assertFalse(out['data']['complete']);self.assertEqual(out['data']['skipped_unreadable'],{'recall_file_unreadable':1})
+            self.assertNotIn('historical',json.dumps(out))
+            self.assertEqual(self.invoke(dict(action='open',conversation_ref=D))['code'],'recall_conversation_not_found')
+            f.unlink();f.symlink_to(self.folder/(C+'.json'))
     def test_stop_during_source_read_discards_content(self):
         real=self.service.recall_source
         def factory():

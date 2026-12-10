@@ -92,5 +92,48 @@ class RefusalNamesTheCause(unittest.TestCase):
         self.assertIn("too old to send the offered list", r["message"])
 
 
+class ReadSurvivesABadFile(unittest.TestCase):
+    """recall.read over a source whose listing left one file out: the others are still recalled, and it says so."""
+    def test_recall_finds_in_the_others_and_names_what_was_left_out(self):
+        from core.mc_tools import recall
+
+        class Source:
+            skipped = {"recall_file_too_large": 1}
+            def begin(self, deadline): pass
+            def current(self, cid, request_id): pass
+            def conversations(self): return [{"id": "c-bbbbbbbbbbbb"}]
+            def snapshot(self, conv, current, request_id, boundary, max_bytes):
+                return [{"id": 1, "author_kind": "owner", "who": "robert", "created_at": "2026-12-01",
+                         "text": "the PR 872 fix build"}], 1
+            def recheck(self): pass
+
+        out = recall.read(Source(), {"action": "find", "query": "872"}, current_conversation="c-aaaaaaaaaaaa",
+                          request_id="r")
+        self.assertEqual([i["conversation_ref"] for i in out["items"]], ["c-bbbbbbbbbbbb"])
+        self.assertEqual(out["skipped_unreadable"], {"recall_file_too_large": 1})
+        self.assertFalse(out["complete"])
+
+    def test_every_recall_code_has_its_own_words(self):
+        import re as _re
+        codes = set()
+        for path in ("core/mc_tools/recall.py", "minimoi_portal/guild_ui/mc_recall.py"):
+            codes |= set(_re.findall(r"Unavailable\('(recall_[a-z_]+)'\)", (ROOT / path).read_text()))
+        self.assertNotIn("recall_unavailable", codes)
+        self.assertGreater(len(codes), 10)
+        for code in codes:
+            self.assertIn(code, REFUSED_WORDS, code)
+        self.assertEqual(len({REFUSED_WORDS[c] for c in codes}), len(codes))      # one cause, one sentence
+
+    def test_a_refused_read_carries_its_codes_words(self):
+        from core.mc_tools import recall
+        from unittest.mock import patch
+        service = ToolService(lambda: None, principal="robert", environment="prod", recall_source=lambda: None)
+        caller = SimpleNamespace(offered_tools=frozenset({"minimoi_recall"}), tool="minimoi_recall")
+        with patch.object(recall, "request", side_effect=recall.Unavailable("recall_floor_mismatch")):
+            r = service._recall({"action": "find", "query": "x"}, caller, None)
+        self.assertEqual((r["status"], r["code"]), ("refused", "recall_floor_mismatch"))
+        self.assertEqual(r["message"], REFUSED_WORDS["recall_floor_mismatch"])
+
+
 if __name__ == "__main__":
     unittest.main()
