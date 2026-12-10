@@ -2238,6 +2238,52 @@
           }
         }
       }
+    },
+    {
+      "name": "minimoi_change_impact",
+      "capability": "delivery.change_impact.read",
+      "label": "What a merge will deploy",
+      "description": "What merging into main would deploy to production, read now: the release class and which services restart, from the same classifier the pipeline runs, over the change plus whatever main already holds undeployed. Give pull_request (its number), or branch, or neither for what main holds that production has not deployed. Call it before advising on any merge. Read-only. It returns its time, its sources and what it could not see; report an unknown as unknown, never as nothing.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "pull_request": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999999
+          },
+          "branch": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,200}$",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    {
+      "name": "minimoi_live_status",
+      "capability": "delivery.live_status.read",
+      "label": "What is live",
+      "description": "What is live on production and on staging, read now from sources that need no access to the production host: the pipeline's last successful deploy, the last released Master Craftsman tag, and what the portal answering this call was built from. Call it before saying what runs anywhere. Read-only. It returns its time, its sources and what it could not see; a deploy record is not a health check.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
+    },
+    {
+      "name": "minimoi_work_status",
+      "capability": "work.status.read",
+      "label": "What is in flight and what is waiting",
+      "description": "Work in flight and work waiting, read now: open pull requests, running and queued workflow runs, open requests between agents, delegated jobs, and what is waiting for the owner. Call it when he asks how things are, what is open or what needs him. Read-only. It returns its time, its sources and what it could not see; when a source could not be read, never say nothing is waiting.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      }
     }
   ]
 }
