@@ -2799,6 +2799,13 @@ def update_build_status(item_id):
             return _queue_redirect("invalid", item_id)
         if stage and (stage not in _BUILD_QUEUE_STATUSES or stage in trouble):
             return _queue_redirect("invalid", item_id)
+        if not stage:
+            # A condition holds a stage. With none chosen, the current status is
+            # used; an unknown one is never stored as trouble_from.
+            items, _unreadable = _read_build_queue()
+            current = next((i for i in items if i.get("id") == item_id), None)
+            if isinstance(current, dict) and current.get("status") not in _BUILD_QUEUE_STATUSES:
+                return _queue_redirect("pick_stage_unknown", item_id)
         new_status, stage_arg = condition, (stage or None)
     elif not stage:
         items, _unreadable = _read_build_queue()

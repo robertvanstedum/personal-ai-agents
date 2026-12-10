@@ -15,7 +15,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from . import cfg, floor_state, owner_api
 from .adapters import ACTIVE, STATUSES, normalize
-from domains.guild.queue_store import COMMENT_MAX, CREATE_STATUSES, valid_rank, TITLE_MAX, TROUBLE
+from domains.guild.queue_store import COMMENT_MAX, CREATE_STATUSES, valid_rank, TITLE_MAX, TROUBLE, UNKNOWN_STAGE_REASON
 from .adapters.contract import now_iso
 from .markdown_render import with_html
 from .mc.turn_capture import capturer
@@ -290,7 +290,9 @@ def save_status(item_id: int):
         "item": normalize(current) if isinstance(current, dict) and isinstance(current.get("id"), int) else None,
         "item_digest": result.current_item_digest,
         "observed_at": now_iso(),
-        "message": save_message(result.result, item_id, result.receipt_id, result.audit),
+        "message": (f"Choose a stage for #{item_id}: its stored status is not a stage. Nothing was saved"
+                    if result.result == "invalid" and result.reason == UNKNOWN_STAGE_REASON
+                    else save_message(result.result, item_id, result.receipt_id, result.audit)),
     }
     if result.result == "saved" and not result.repeated:
         payload["notes_line"] = _platform_line(payload["message"], result.receipt_id, item_id)

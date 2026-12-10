@@ -9,7 +9,7 @@ import { $, $$, el, announce } from './dom.js';
 import { apiGet, apiPost, recordMode } from './api.js';
 import { saveStatus, markChecked, kindOf, newKey } from './actions.js';
 import { load, save, isObj } from './state.js';
-import { TROUBLE, VIEWS, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
+import { TROUBLE, VIEWS, githubFilterPasses, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
 
 const PHONE = '(max-width: 640px)';
 const COLS = [
@@ -80,9 +80,8 @@ function passes(r) {
     const a = age(r.last_transition_at);
     if (a == null || a > Number(f.updated) + (f.updated === '0' ? 1 : 0)) return false;
   }
-  for (const k of ['github', 'release']) {
-    if (f[k] && !String(k === 'github' ? (r.github_issue ?? '') : r.release || 'unassigned').toLowerCase().includes(f[k].toLowerCase())) return false;
-  }
+  if (f.github && !githubFilterPasses(r, f.github)) return false;
+  if (f.release && !String(r.release || 'unassigned').toLowerCase().includes(f.release.toLowerCase())) return false;
   if (ui.q) {
     const hay = [r.id, r.title, r.summary, r.notes, r.spec_author, r.status_label, r.trouble_reason, r.priority]
       .join(' ').toLowerCase();

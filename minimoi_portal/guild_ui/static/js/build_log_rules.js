@@ -67,6 +67,16 @@ export function stageLabel(r) {
   return nice(stage);
 }
 
+// The GitHub column filter matches what the column shows ("#41", from the
+// server's github_link) and the stored value (41, "41", a full URL, text).
+export function githubFilterPasses(r, value) {
+  const want = String(value || '').trim().toLowerCase();
+  if (!want) return true;
+  const shown = r.github_link && r.github_link.label ? String(r.github_link.label) : '';
+  const raw = r.github_issue == null ? '' : String(r.github_issue);
+  return shown.toLowerCase().includes(want) || raw.toLowerCase().includes(want);
+}
+
 // The saved views, by the stage an item holds (an item blocked in build is in
 // "In progress" and in "Trouble"), the same way the Stage filter reads it.
 export const VIEWS = {

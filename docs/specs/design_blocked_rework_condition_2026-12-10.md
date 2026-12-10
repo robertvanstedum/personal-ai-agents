@@ -75,6 +75,12 @@ the stage before the condition was not recorded.
 - An item whose stored status is not a known stage (for example "shipped"),
   saved with no stage and no condition, is refused with its own message:
   "its stored status is not a stage the page knows".
+- Setting a condition on such an item also needs a chosen stage. An unknown
+  status is never stored as `trouble_from`; the queue store refuses it
+  (`UNKNOWN_STAGE_REASON`), on both pages and the API.
+
+The Shop floor GitHub column filter matches the label the column shows
+("#41") as well as the stored value.
 
 ## Display
 

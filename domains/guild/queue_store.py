@@ -99,6 +99,9 @@ INVALID = "invalid"
 FAILED = "failed"            # an OS error; the live file was left untouched
 IDEMPOTENCY_MISMATCH = "idempotency_mismatch"  # key reused for another change
 UNCHANGED = "unchanged"      # the Save would change nothing; nothing was written
+# INVALID reason when a condition is set on an item whose stored status is not
+# a stage and no stage was chosen (Build Log item 177).
+UNKNOWN_STAGE_REASON = "choose a stage: the stored status is not a stage"
 
 
 class NoChange(Exception):
@@ -918,6 +921,10 @@ class QueueStore:
                 if stage:
                     stage_after = stage
                 elif old not in TROUBLE:
+                    if old not in STATUSES:
+                        # Never store an unknown status as trouble_from: the
+                        # reader would drop it and the stage would be lost.
+                        raise ValueError(UNKNOWN_STAGE_REASON)
                     stage_after = old
                 else:
                     stage_after = stage_before

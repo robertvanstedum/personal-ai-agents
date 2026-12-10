@@ -438,6 +438,28 @@ class TestSecondReview:
         assert _stored(path)["status"] == "backlog"
 
 
+# ── Third review of PR 891 ──────────────────────────────────────────────────
+
+class TestThirdReview:
+    @pytest.mark.parametrize("condition", ["blocked", "rework"])
+    def test_condition_on_an_unknown_status_without_a_stage_is_refused(self, portal_client, queue_file, condition):
+        path = queue_file([_item(1, "shipped")])
+        before = path.read_text()
+        fields = _form(_page(portal_client, "?status=all"), 1, "status")
+        assert fields["status"] == ""                         # left on "Choose a stage"
+        location = _post(portal_client, 1, "status", dict(fields, condition=condition, note="why"))
+        assert "save=pick_stage_unknown" in location
+        assert path.read_text() == before and _journal_count(queue_file) == 0
+
+    def test_condition_on_an_unknown_status_with_a_stage_records_the_stage(self, portal_client, queue_file):
+        path = queue_file([_item(1, "shipped")])
+        fields = _form(_page(portal_client, "?status=all"), 1, "status")
+        assert "save=saved" in _post(portal_client, 1, "status",
+                                     dict(fields, condition="blocked", note="why", status="in_build"))
+        saved = _stored(path)
+        assert (saved["status"], saved["trouble_from"]) == ("blocked", "in_build")
+
+
 # ── Reader ───────────────────────────────────────────────────────────────────
 
 class TestNormalizeConditionFields:

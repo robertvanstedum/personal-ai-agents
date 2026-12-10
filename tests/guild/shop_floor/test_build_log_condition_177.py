@@ -155,6 +155,34 @@ def test_store_hash_includes_the_stage_only_when_sent(tmp_path):
     assert plain["change_hash"] == qs.change_hash("status", 1, {"status": "done", "blocked_reason": None})
 
 
+@pytest.mark.parametrize("odd", ["shipped", None])
+def test_store_never_stores_an_unknown_status_as_trouble_from(tmp_path, odd):
+    s, path = _store_with(tmp_path, [{"id": 1, "spec_title": "T", "status": odd,
+                                      "last_transition_at": "2026-09-01T00:00:00Z"}])
+    before = path.read_bytes()
+    res = s.save_status(1, "rework", expect_item_digest=_digest(path), note="why", principal="r")
+    assert res.result == qs.INVALID and res.reason == qs.UNKNOWN_STAGE_REASON
+    assert path.read_bytes() == before
+    assert s.save_status(1, "rework", expect_item_digest=_digest(path), note="why", principal="r",
+                         stage="design").ok
+    assert json.loads(path.read_text())[0]["trouble_from"] == "design"
+
+
+def test_api_condition_on_an_unknown_status_needs_a_stage(load_portal):
+    items = [dict(i) for i in QUEUE_ITEMS] + [{"id": 50, "spec_title": "Odd", "status": "shipped",
+                                               "last_transition_at": "2026-09-01T00:00:00+00:00"}]
+    portal = load_portal(items=items)
+    client = portal.owner()
+    token = portal.csrf(client)
+    before = portal.queue_path.read_bytes()
+    r = _save(portal, client, token, 50, "blocked", "why")
+    assert r.status_code == 422 and r.get_json()["result"] == "invalid"
+    assert "Choose a stage for #50" in r.get_json()["message"]
+    assert portal.queue_path.read_bytes() == before
+    r = _save(portal, client, token, 50, "blocked", "why", stage="spec_ready")
+    assert r.get_json()["result"] == "saved" and _items(portal)[50]["trouble_from"] == "spec_ready"
+
+
 # ── Lights and Needs you count by condition ──────────────────────────────────
 
 def test_lights_and_needs_count_the_condition(load_portal):
@@ -272,6 +300,17 @@ out.views = Object.fromEntries(Object.keys(b.VIEWS).map((k) => [k, {
   blocked_ready: b.VIEWS[k]({ ...blocked, condition_from: 'spec_ready' }),
   rework_backlog: b.VIEWS[k]({ ...blocked, status: 'rework', condition: 'rework', condition_from: 'backlog' }),
 }]));
+const link = { href: 'https://github.com/robertvanstedum/personal-ai-agents/issues/41', label: '#41' };
+out.github = {
+  int_hash: b.githubFilterPasses({ github_issue: 41, github_link: link }, '#41'),
+  str_hash: b.githubFilterPasses({ github_issue: '41', github_link: link }, '#41'),
+  url_hash: b.githubFilterPasses({ github_issue: link.href, github_link: link }, '#41'),
+  url_raw: b.githubFilterPasses({ github_issue: link.href, github_link: link }, 'issues/41'),
+  text: b.githubFilterPasses({ github_issue: 'see thread', github_link: null }, 'thread'),
+  other: b.githubFilterPasses({ github_issue: 42, github_link: { ...link, label: '#42' } }, '#41'),
+  none: b.githubFilterPasses({ github_issue: null, github_link: null }, '#41'),
+  empty_filter: b.githubFilterPasses({ github_issue: null, github_link: null }, ''),
+};
 console.log(JSON.stringify(out));
 """
 
@@ -323,6 +362,16 @@ def test_js_views_use_the_held_stage(js):
     assert v["trouble"] == {"blocked_in_build": True, "orphan": True, "plain": False, "blocked_ready": True,
                             "rework_backlog": True}
     assert all(v["all"].values())
+
+
+def test_js_github_filter_matches_the_shown_label_and_the_raw_value(js):
+    assert js["github"] == {"int_hash": True, "str_hash": True, "url_hash": True, "url_raw": True, "text": True,
+                            "other": False, "none": False, "empty_filter": True}
+
+
+def test_the_table_filters_github_through_the_rule():
+    page_js = (JS.parent / "build_log.js").read_text()
+    assert "githubFilterPasses(r, f.github)" in page_js
 
 
 def test_view_tooltips_say_the_stage_counts_with_a_condition(staging):
