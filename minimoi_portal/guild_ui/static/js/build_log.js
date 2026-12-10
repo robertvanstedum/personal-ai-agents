@@ -359,6 +359,27 @@ function statusBlock(r) {
   return sec;
 }
 
+// The owner's comments (#882): shown oldest first; a new one is a verified write with a receipt, behind the item digest.
+function commentBlock(r) {
+  const sec = el('section', { class: 'bl-dsec', 'aria-labelledby': 'bl-comments-h' });
+  sec.append(el('h3', { id: 'bl-comments-h' }, 'Comments'));
+  const list = el('ul', { class: 'bl-comments', 'data-bl-comments': true });
+  for (const c of r.comments || []) {
+    list.append(h('li', {}, el('span', {}, c.text),
+      el('small', { class: 'small' }, ` · ${c.by || 'unknown'}${c.at ? ` · ${when(c.at)}` : ''}`)));
+  }
+  if (!(r.comments || []).length) list.append(el('li', { class: 'small' }, 'No comments yet.'));
+  sec.append(list);
+  if (!r.status_known) return sec;
+  const form = el('form', { class: 'bl-comment', 'data-bl-comment': r.id });
+  const text = el('textarea', { 'data-bl-comment-text': true, maxlength: '2000', rows: '2', required: true,
+    placeholder: 'Add a comment', 'aria-label': `Comment on #${r.id}` });
+  form.append(text, el('button', { type: 'submit', class: 'btn', 'data-bl-comment-add': true }, 'Add comment'),
+    el('p', { class: 'save-result', 'data-bl-comment-result': true, role: 'status', hidden: true }));
+  sec.append(form);
+  return sec;
+}
+
 function historyBlock() {
   const sec = el('section', { class: 'bl-dsec', 'aria-labelledby': 'bl-hist-h' });
   sec.append(el('h3', { id: 'bl-hist-h' }, 'History'), h('ol', { class: 'bl-hist', 'data-bl-history': true },
@@ -380,6 +401,8 @@ function historyLine(e) {
     what = `Reason changed (${nice(e.to)}): ${e.reason_from || '—'} → ${e.reason_to || '—'}`;
   } else if (e.op === 'status') {
     what = `${nice(e.from) || '—'} → ${nice(e.to)}${e.reason_to ? ` · ${e.reason_to}` : ''}`;
+  } else if (e.op === 'comment') {
+    what = `Comment: ${e.comment || ''}`;
   } else {
     what = `${e.op}: ${JSON.stringify(e.from)} → ${JSON.stringify(e.to)}`;
   }
@@ -437,7 +460,7 @@ function renderDrawer() {
     if (r.spec_github) spec.append(h('p', {}, el('a', { href: r.spec_github, target: '_blank', rel: 'noopener noreferrer', 'data-bl-spec': true, title: 'Opens the spec on GitHub in a new tab' }, `${r.spec_file} ↗`)));
     else spec.append(h('p', {}, el('span', { 'data-bl-spec-name': true }, r.spec_file), el('small', { class: 'small' }, ' · not on GitHub (main) from here')));
   } else spec.append(el('p', { class: 'small' }, 'No spec file.'));
-  parts.push(spec, statusBlock(r), rankBlock(r), historyBlock());
+  parts.push(spec, statusBlock(r), commentBlock(r), rankBlock(r), historyBlock());
   d.replaceChildren(...parts);
   d.hidden = false;
   layout.classList.add('bl-drawer-open');
@@ -488,6 +511,27 @@ async function onSaveStatus(form) {
   await reload();
   const again = $(`[data-bl-status="${r.id}"] [data-bl-status-result]`);
   result(again || out, res.kind, res.message || 'Nothing was saved');
+}
+
+async function onComment(form) {
+  const r = rows().find((x) => x.id === Number(form.dataset.blComment));
+  if (!r) return;
+  const text = $('[data-bl-comment-text]', form).value.trim();
+  const out = $('[data-bl-comment-result]', form);
+  if (!text) { result(out, 'warn', 'The comment is empty. Nothing was saved.'); return; }
+  const name = `comment:${r.id}:${r.item_digest}:${text}`;
+  const btn = $('[data-bl-comment-add]', form);
+  btn.disabled = true;
+  const res = await apiPost(`/queue/items/${r.id}/comment`, { comment: text, expect_item_digest: r.item_digest,
+    idempotency_key: keyFor(name), record_mode: recordMode() });
+  btn.disabled = false;
+  const body = res.body || {};
+  const code = body.result || body.error || 'failed';
+  if (SETTLED.includes(code)) keys.delete(name);
+  await reload();
+  const again = $(`[data-bl-comment="${r.id}"] [data-bl-comment-result]`);
+  if (code !== 'saved' && again) $('[data-bl-comment-text]', again.closest('form')).value = text;   // nothing kept: his words stay
+  result(again || out, kindOf(code), body.message || 'Nothing was saved');
 }
 
 async function onRank(btn, itemId = openId) {
@@ -593,6 +637,8 @@ function bind() {
     }
   });
   drawer.addEventListener('submit', (e) => {
+    const comment = e.target.closest('[data-bl-comment]');
+    if (comment) { e.preventDefault(); onComment(comment); return; }
     const form = e.target.closest('[data-bl-status]');
     if (!form) return;
     e.preventDefault();

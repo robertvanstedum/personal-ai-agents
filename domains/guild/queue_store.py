@@ -69,6 +69,9 @@ STATUSES = (
 SUMMARY_MAX = 6000
 CAPTURE_WORDS_MAX = 64 * 1024  # an owner's message kept whole; beyond this it is refused, never cut
 EDITABLE_FIELDS = ("spec_title", "summary", "github_issue")
+# Owner comments on an item (#882): kept on the item, newest last, never edited
+# or removed; each one is a journaled, verified write with a receipt.
+COMMENT_MAX = 2000
 
 # "Trouble" is blocked or rework (spec §4.2). While in trouble an item carries
 # trouble_reason (required, <= 500 characters), trouble_from (the last
@@ -1053,8 +1056,34 @@ class QueueStore:
             if intent.get("op") == "status":
                 entry.update({"reason_from": intent.get("reason_from"), "reason_to": intent.get("reason_to"),
                               "reason_edit": bool(intent.get("reason_edit"))})
+            elif intent.get("op") == "comment":
+                entry["comment"] = intent.get("comment")
             out.append(entry)
         return out
+
+    def add_comment(self, item_id: int, text: str, *, expect_item_digest: str | None,
+                    principal: str, via: str = "legacy",
+                    idempotency_key: str | None = None) -> SaveResult:
+        """The owner's comment on an item (#882), behind the item's digest like a
+        status Save: appended to the item's ``comments`` (text, by, via, at),
+        journaled with the comment text, read back, with a receipt. The status
+        is left as it is; nothing earlier is changed or removed."""
+        words = text.strip() if isinstance(text, str) else ""
+        if not words or len(words) > COMMENT_MAX:
+            return SaveResult(INVALID, item_id=item_id, op="comment",
+                              reason=f"a comment of 1 to {COMMENT_MAX} characters is needed")
+
+        def mutate(item: dict):
+            earlier = item.get("comments")
+            if earlier is not None and not isinstance(earlier, list):
+                raise ValueError("the item's comments are unreadable")
+            entry = {"text": words, "by": principal, "via": via, "at": _iso(self._clock())}
+            item["comments"] = [*(earlier or ()), entry]
+            status = item.get("status")
+            return status, status, {"comment": words}
+        return self._update(op="comment", item_id=item_id, expect_item_digest=expect_item_digest,
+                            mutate=mutate, change={"comment": words}, principal=principal, via=via,
+                            idempotency_key=idempotency_key)
 
     def edit_metadata(self, item_id: int, fields: dict, *, expect_item_digest: str | None,
                       principal: str, via: str = "legacy",
