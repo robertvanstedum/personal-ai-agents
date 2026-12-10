@@ -187,6 +187,15 @@ def test_light_then_current_leaves_neither_container_on_the_pack(fake_host, caps
     assert "already_current" in capsys.readouterr().out
 
 
+def test_the_record_follows_a_deploy_that_took_one_container_off_the_pack(fake_host):
+    files, _, _ = fake_host
+    host.to_pack("", "light", False)
+    files["mc-agent"] = ["/s/mc-new.yml"]                                    # a staging deploy, without the overlay
+    host.to_pack("", "light", False)
+    state = host.load_state()
+    assert state["mc-agent"]["files"] == ["/s/mc-new.yml"] and state["portal"]["files"] == ["/s/portal.yml"]
+
+
 def test_a_failed_switch_puts_back_both_containers(fake_host, monkeypatch):
     files, log, recreate = fake_host
     monkeypatch.setattr(host, "skills_now", lambda: ["wrong"])

@@ -432,10 +432,14 @@ def to_pack(payload, pack, dry_run):
         return
 
     # What ran before the first pack, written before anything is touched: the way back does not depend on this run.
-    if not (load_state() and (on_pack(spec) or on_pack(portal_spec))):
-        write(state_file(), json.dumps({MC_SERVICE: as_before(spec, MC_SERVICE),
-                                        PORTAL_SERVICE: as_before(portal_spec, PORTAL_SERVICE),
-                                        "persona": persona_now(), "skills": skills_now()}))
+    # Each part is refreshed whenever it is off the pack, so a deploy in between does not leave a stale record.
+    state = load_state() or {}
+    for service, current in ((MC_SERVICE, spec), (PORTAL_SERVICE, portal_spec)):
+        if not on_pack(current) or service not in state:
+            state[service] = as_before(current, service)
+    if not on_pack(spec):
+        state.update(persona=persona_now(), skills=skills_now())
+    write(state_file(), json.dumps(state))
     wait_idle()
     changed = []
     try:
@@ -483,21 +487,22 @@ def to_current(dry_run, force):
                               "Look, then add --force to do it anyway")
         plan.append((service, {**spec, "files": base_files(spec["files"])}))
     if not plan:
-        say("already_current", persona=persona_now().split("persona ")[-1])
+        say("already_current", persona=persona_now().split("persona ")[-1],
+            health=(inspect(MC)["State"].get("Health") or {}).get("Status"))
         return
     if dry_run:
         say("dry_run", note="nothing was recreated", would_recreate=[service for service, _ in plan])
         return
     try:
         wait_idle()
-    except Exception:
+    except Refused as why:
         if not force:
-            raise
+            raise Refused(f"cannot recreate yet: {why}. If the portal is down or a turn is stuck, add --force") from None
     for service, target in plan:
         recreate(target, target["files"], service)
     result = {"persona": persona_now().split("persona ")[-1], "skills": skills_now()}
     if state:
-        wrong = [n for n, now in (("persona", persona_now()), ("skills", skills_now())) if now != state[n]]
+        wrong = [n for n, now in (("persona", persona_now()), ("skills", skills_now())) if n in state and now != state[n]]
         result["compose_definition_as_before"] = {
             s: service_hash(running(s)[1], running(s)[1]["files"], s) == state[s]["hash"]
             for s in (MC_SERVICE, PORTAL_SERVICE)}
