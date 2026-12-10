@@ -424,10 +424,11 @@ class _MasterCraftsman(DirectVoiceAdapter):
         """Job health, what production last deployed, and what waits on Robert, each from the builder MC's typed turn
         uses (jobs_health, release_context, action_waiting), bounded and fail-safe (core.realtime_voice.status_digest)."""
         from core.realtime_voice import status_digest
-        from . import action_waiting, feature_environ, jobs_health, release_context
+        from . import action_waiting, feature_environ, jobs_health, morning_brief, release_context
         who = (self.owner() or ("",))[0]
         env = feature_environ()
         return status_digest.safe(lambda: status_digest.compose([
+            ("Morning record", lambda: morning_brief.voice_summary(who, environ=env)),
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
             ("Deploys", release_context.summary),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
