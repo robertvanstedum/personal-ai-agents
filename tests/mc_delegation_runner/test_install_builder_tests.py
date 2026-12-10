@@ -38,6 +38,15 @@ def run(home, *args):
                           capture_output=True, text=True)
 
 
+def source_sha(name):
+    """The sandbox commit's file (the script installs from SOURCE, not from the working tree)."""
+    import hashlib
+    src = next(l.split("=", 1)[1] for l in SCRIPT.read_text().splitlines() if l.startswith("SOURCE="))
+    data = subprocess.run(["git", "show", f"{src}:core/mc_delegation_runner/{name}"], cwd=REPO, check=True,
+                          capture_output=True).stdout
+    return hashlib.sha256(data).hexdigest()
+
+
 def constants():
     return dict(line.split("=", 1) for line in SCRIPT.read_text().splitlines() if line.startswith(("FROM_", "TO_")))
 
@@ -46,8 +55,8 @@ def test_the_scripts_hashes_are_the_files_it_installs_and_finds(home):
     h, pkg = home
     c = constants()
     assert c["FROM_RUNNER"] == sha(OLD_RUNNER) and c["FROM_COMMANDS"] == sha(pkg / "commands.py")
-    assert c["TO_COMMANDS"] == sha(REPO / "core/mc_delegation_runner/commands.py")
-    assert c["TO_PYTEST"] == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
+    assert c["TO_COMMANDS"] == source_sha("commands.py")
+    assert c["TO_PYTEST"] == source_sha("builder_pytest.py")
 
 
 def test_install_then_restore(home):
@@ -55,9 +64,9 @@ def test_install_then_restore(home):
     before = (sha(pkg / "runner.py"), sha(pkg / "commands.py"))
     out = run(h)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert sha(pkg / "commands.py") == sha(REPO / "core/mc_delegation_runner/commands.py")
+    assert sha(pkg / "commands.py") == source_sha("commands.py")
     assert "test_python=test_python" in (pkg / "runner.py").read_text()
-    assert sha(pkg / "builder_pytest.py") == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
+    assert sha(pkg / "builder_pytest.py") == source_sha("builder_pytest.py")
     assert run(h).stdout.strip().endswith("already installed; nothing to do")
     (backup,) = (h / "minimoi-runtime/runner-dev").glob("backup-builder-tests-*")
     assert (sha(backup / "runner.py"), sha(backup / "commands.py")) == before
@@ -118,7 +127,7 @@ def test_restore_without_a_backup_changes_nothing(home):
         shutil.rmtree(b)
     out = run(h, "--restore")
     assert out.returncode == 1 and "no sound backup" in out.stdout
-    assert sha(pkg / "builder_pytest.py") == sha(REPO / "core/mc_delegation_runner/builder_pytest.py")
+    assert sha(pkg / "builder_pytest.py") == source_sha("builder_pytest.py")
 
 
 def earlier_versions():
@@ -141,7 +150,7 @@ def test_an_earlier_version_is_upgraded_and_put_back_as_it_was(home, version):
     before = (sha(pkg / "runner.py"), sha(pkg / "commands.py"), sha(pkg / "builder_pytest.py"))
     out = run(h)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert sha(pkg / "commands.py") == c["TO_COMMANDS"] == sha(REPO / "core/mc_delegation_runner/commands.py")
+    assert sha(pkg / "commands.py") == c["TO_COMMANDS"] == source_sha("commands.py")
     assert sha(pkg / "builder_pytest.py") == c["TO_PYTEST"] and sha(pkg / "runner.py") == before[0]
     assert run(h, "--restore").returncode == 0
     assert (sha(pkg / "runner.py"), sha(pkg / "commands.py"), sha(pkg / "builder_pytest.py")) == before

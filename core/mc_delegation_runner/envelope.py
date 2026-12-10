@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 SCHEMA = "mc-delegation-envelope/1"
-ACTORS = ("codex", "claude-code")
-V2_ACTORS = ACTORS + ("fakework",)          # a version 2 host also runs the test worker (spec v0.5 §6.5, §9.3)
+ACTORS = ("codex", "claude-code", "grok")      # grok: version 1 only (10 Dec), not a version 2 tool yet
+V2_ACTORS = ("codex", "claude-code", "fakework")   # a version 2 host also runs the test worker (spec v0.5 §6.5, §9.3); no grok yet
 SCOPES = ("research", "build")
 MAX_BRIEF_CHARS = 16_000
 MAX_ARTIFACTS = 16

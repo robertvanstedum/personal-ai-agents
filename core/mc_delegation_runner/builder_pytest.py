@@ -49,6 +49,11 @@ def check(args: list[str]) -> list[str]:
     return out
 
 
+# What each builder's sandbox sets in its commands' environment: Claude Code's, MiniMoi's fence around Grok
+# (grok_fence.py), Codex's seatbelt. A marker alone proves nothing: the EPERM probe below must agree.
+SANDBOX_MARKERS = (("SANDBOX_RUNTIME", "1"), ("MINIMOI_GROK_FENCE", "1"), ("CODEX_SANDBOX", "seatbelt"))
+
+
 def checkout_top(start: Path) -> Path:
     for d in (start, *start.parents):
         if (d / ".git").exists():
@@ -57,9 +62,9 @@ def checkout_top(start: Path) -> Path:
 
 
 def confined(start: Path | None = None) -> bool:
-    """True only inside Claude Code's sandbox: it sets SANDBOX_RUNTIME=1, and creating a file next to the checkout is
+    """True only inside a builder's sandbox: one of SANDBOX_MARKERS is set, and creating a file next to the checkout is
     refused with EPERM. Any other failure (a full disk, a read-only volume) proves nothing, so it counts as outside."""
-    if os.environ.get("SANDBOX_RUNTIME") != "1":
+    if not any(os.environ.get(k) == v for k, v in SANDBOX_MARKERS):
         return False
     probe = checkout_top(Path(start or Path.cwd()).resolve()).parent / f".builder-sandbox-probe-{os.getpid()}"
     try:

@@ -159,10 +159,15 @@ def readable(raw: bytes) -> str:
         doc = json.loads(text)
     except ValueError:
         doc = None
+    # Grok CLI's --output-format json has Claude Code's result shape plus its own camelCase ids (sessionId), and on a
+    # failure before any turn a {"type": "error", "message": ...} line instead (seen on the Mac, 10 Dec).
+    who = "Grok" if isinstance(doc, dict) and "sessionId" in doc else "Claude Code"
     if isinstance(doc, dict) and doc.get("type") == "result" and isinstance(doc.get("result"), str):
-        text = doc["result"].strip() or "Claude Code finished but returned no answer text."
+        text = doc["result"].strip() or f"{who} finished but returned no answer text."
         if doc.get("is_error"):
-            text = "Claude Code reported an error: " + text
+            text = f"{who} reported an error: " + text
     elif isinstance(doc, dict) and doc.get("type") == "result":       # an error envelope: never shown as raw JSON
-        text = _STOPPED.get(str(doc.get("subtype")), "Claude Code stopped without an answer.")
+        text = _STOPPED.get(str(doc.get("subtype")), f"{who} stopped without an answer.")
+    elif isinstance(doc, dict) and doc.get("type") == "error" and isinstance(doc.get("message"), str):
+        text = "Grok stopped with an error: " + doc["message"].strip()
     return text.encode("utf-8")[:OUTPUT_MAX].decode("utf-8", errors="ignore")

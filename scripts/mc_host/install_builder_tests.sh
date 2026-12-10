@@ -20,7 +20,10 @@
 # It runs only while the runner holds no job: its work folder is empty and no unfinished job stage was written in the
 # last 15 minutes (a claimed job writes its stage before its workspace exists). The production runner needs the
 # owner's yes and a tracking ticket before this runs (AGENTS.md).
+# The two new files come from SOURCE, the sandbox commit (PR 878), not from the working tree, so the script still installs
+# exactly that version from a later checkout (three builders, 10 Dec, installs on top with install_three_builders.sh).
 set -euo pipefail
+SOURCE=24a174c15501e036a70950983f18f96be3bddda6
 
 FROM_RUNNER=64dc69e700021541f307f4013c887f230217b4c80f6190e18f198deb48fdce26
 FROM_COMMANDS=6c0efda054d86d0879cf09fda63437d0e404b9aae5b9c02def2471269a13fbe8
@@ -72,10 +75,13 @@ else
   [[ ${have[*]} == ${new_state[*]} ]] && { say "already installed; nothing to do"; exit 0 }
   [[ ${have[*]} == ${old_state[*]} ]] || earlier ${have[@]} \
     || { say "installed files are not the expected version (runner ${have[1][1,12]}, commands ${have[2][1,12]}, builder_pytest ${have[3][1,12]}); nothing changed"; exit 1 }
-  [[ $(sha $repo/core/mc_delegation_runner/commands.py) == $TO_COMMANDS && $(sha $repo/core/mc_delegation_runner/builder_pytest.py) == $TO_PYTEST ]] \
-    || { say "this checkout's files are not the reviewed ones; nothing changed"; exit 1 }
   tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
-  mkdir -p $tmp/core/mc_delegation_runner; cp -p $pkg/runner.py $tmp/core/mc_delegation_runner/runner.py
+  mkdir -p $tmp/core/mc_delegation_runner $tmp/src; cp -p $pkg/runner.py $tmp/core/mc_delegation_runner/runner.py
+  for f in commands.py builder_pytest.py; do
+    git -C $repo show ${SOURCE}:core/mc_delegation_runner/$f > $tmp/src/$f 2>/dev/null || { say "commit $SOURCE is not in this checkout; nothing changed"; exit 1 }
+  done
+  [[ $(sha $tmp/src/commands.py) == $TO_COMMANDS && $(sha $tmp/src/builder_pytest.py) == $TO_PYTEST ]] \
+    || { say "the files of $SOURCE are not the reviewed ones; nothing changed"; exit 1 }
   [[ ${have[1]} == $TO_RUNNER ]] || (cd $tmp && patch -p1 -s --no-backup-if-mismatch < $repo/scripts/mc_host/patches/builder_runs_tests_runner.patch)
   [[ $(sha $tmp/core/mc_delegation_runner/runner.py) == $TO_RUNNER ]] || { say "the patched runner.py is not the tested one; nothing changed"; exit 1 }
   [[ -n ${check:-} ]] && { say "would install builder_pytest.py ${TO_PYTEST[1,12]}, commands.py ${TO_COMMANDS[1,12]}, runner.py ${TO_RUNNER[1,12]}, then restart $label"; exit 0 }
@@ -89,7 +95,7 @@ else
     say "a step failed: the old files are back, nothing else changed"
   }
   trap 'put_back; exit 1' ERR
-  for f in builder_pytest.py commands.py; do cp $repo/core/mc_delegation_runner/$f $pkg/$f.new; chmod 644 $pkg/$f.new; mv $pkg/$f.new $pkg/$f; done
+  for f in builder_pytest.py commands.py; do cp $tmp/src/$f $pkg/$f.new; chmod 644 $pkg/$f.new; mv $pkg/$f.new $pkg/$f; done
   cp $tmp/core/mc_delegation_runner/runner.py $pkg/runner.py.new; chmod 644 $pkg/runner.py.new; mv $pkg/runner.py.new $pkg/runner.py
   have=("$(sha $pkg/runner.py)" "$(sha $pkg/commands.py)" "$(sha $pkg/builder_pytest.py)")
   [[ ${have[*]} == ${new_state[*]} ]] || false

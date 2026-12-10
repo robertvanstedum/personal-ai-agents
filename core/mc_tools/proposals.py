@@ -717,7 +717,7 @@ class ToolProposals:
                       f"({p['payload']['change']}).", "verified", issue=number, receipt_id=str(receipt["receipt_id"]))
 
     def _run_research(self, effect, p):
-        who = {"claude-code": "Claude Code", "codex": "Codex"}[p["payload"]["agent"]]
+        who = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}[p["payload"]["agent"]]
         try:
             state, job_id = self.start_research(p) if self.start_research else ("refused", None)
         except Exception:
@@ -736,7 +736,7 @@ class ToolProposals:
                       receipt_id=str(receipt["receipt_id"]))
 
     def _run_build(self, effect, p):
-        who = {"claude-code": "Claude Code", "codex": "Codex"}[p["payload"]["agent"]]
+        who = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}[p["payload"]["agent"]]
         try:
             state, job_id = self.start_build(p) if self.start_build else ("refused", None)
         except Exception:
