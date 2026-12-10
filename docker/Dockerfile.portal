@@ -8,6 +8,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Which commit this image was built from, for Master Craftsman's live-status reading. Empty when the build is not told.
+ARG MINIMOI_BUILD_COMMIT=""
+ENV MINIMOI_BUILD_COMMIT=$MINIMOI_BUILD_COMMIT
+
 ENV FLASK_ENV=production
 ENV PORT=5001
 
