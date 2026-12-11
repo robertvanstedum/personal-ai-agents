@@ -110,7 +110,7 @@ def render() -> str:
     old = {n: len((RELEASE / n).read_text()) for n in FILES}
     new = {n: len((HERE / "light" / n).read_text()) for n in FILES}
     head = ["# The current persona (0.1.36), sentence by sentence, against the light pack", "",
-            "Made by `packs/make_table.py`. For the owner's approval; nothing here is released.", "",
+            "Made by `packs/make_table.py`. Wording approved by the owner on 10 Dec 2026, with adjustments to follow; nothing here is released.", "",
             "| File | Current | Light |", "|---|---|---|"]
     head += [f"| {n} | {old[n]} | {new[n]} |" for n in FILES]
     head += [f"| **All three** | **{sum(old.values())}** | **{sum(new.values())}** |", "",
