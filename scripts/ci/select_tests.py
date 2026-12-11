@@ -65,6 +65,8 @@ CORE_TESTS = (
     "tests/test_minimoi_1_2_prod_bind.py",
     # Measures the first host command before a release builds images, not after (10 Dec 2026).
     "tests/test_deploy_command_size.py",
+    # A compose edit must not bind a folder from inside one an agent container can write.
+    "tests/test_compose_mc_repo_binds.py",
 )
 
 # The test harness: every test depends on these, so a change runs everything.

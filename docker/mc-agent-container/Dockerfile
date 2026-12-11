@@ -53,6 +53,7 @@ COPY --chown=root:root core/mc_delegation_dispatcher/sql/ /opt/minimoi/mc-releas
 COPY --chown=root:root core/supervision/sql/ /opt/minimoi/mc-release/mc-migrations/core/supervision/sql/
 RUN chmod 0755 /opt/minimoi/mc-agent/start.sh \
  && mkdir -p /home/node/.claude /minimoi \
+ && ln -s repo/prototype-lab /minimoi/prototype-lab \
  && chown node:node /home/node/.claude
 USER node
 

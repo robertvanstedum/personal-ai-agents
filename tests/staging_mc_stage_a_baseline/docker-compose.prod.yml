@@ -115,8 +115,8 @@ services:
       # is no longer mounted; cos_prod.sh keep-planning copies anything unique there into cos/planning-kept and does not delete it.
       - ${MINIMOI_ROOT:-/opt/minimoi}/planning/tree:/minimoi/planning-studio:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/mc/repo:/minimoi/repo:ro
-      # Prototype Lab lives in the code repo. Both partners read that one copy.
-      - ${MINIMOI_ROOT:-/opt/minimoi}/mc/repo/prototype-lab:/minimoi/prototype-lab:ro
+      # Prototype Lab lives in the code repo. Both partners read that one copy: /minimoi/prototype-lab is a link the
+      # image makes into the mount above. Never bind a folder from inside the clone: the host would resolve that path.
       - ${MINIMOI_ROOT:-/opt/minimoi}/mc/work:/minimoi/mc/work:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/mc/workshops:/minimoi/mc/workshops:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/mc/artifacts:/minimoi/mc/artifacts:ro
