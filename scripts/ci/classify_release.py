@@ -66,6 +66,9 @@ def _is_release_only(path: str) -> bool:
         or path.startswith("planning-studio/")
         # The Mac's scheduled jobs and their launchd files (job-observability): run on the laptop, in no service image.
         or path.startswith(("scripts/jobs/", "scripts/memory/", "infrastructure/launchd/"))
+        # The morning record's gatherer: copied to the staging host and run there by its own installer
+        # (scripts/morning/push_to_staging.sh). No image starts it; the portal imports only core/morning.
+        or path.startswith("scripts/morning/")
         or path in {"requirements.test.txt", "pytest.ini", ".gitignore"}
         or _is_staging_only(path)
         or path.startswith(DORMANT_PREFIXES)

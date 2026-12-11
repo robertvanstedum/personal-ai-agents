@@ -407,6 +407,8 @@ class ToolService:
         # #789: core.owner_telegram.OwnerTelegram for minimoi_owner_telegram, or None: built from this process's
         # environment at the first send (production sends to the phone; any other host writes the test file).
         self.owner_telegram = None
+        # INIT-2026-0029 block 3: core.mc_tools.readings.Readings, or None. Set by the portal's wiring.
+        self.readings = None
 
     def _change_gate(self, kind):
         """(standard change, None) when MC may offer this kind here, else (None, refusal). Dev: no gate. Prod: a data or
@@ -706,6 +708,43 @@ class ToolService:
                     (self.principal, self.environment, b.conversation_id))
         state, message, data = self.github_api.get(path, {k: v for k, v in args.items() if k != "path"})
         return result("done" if state == "ok" else "refused", "read" if state == "ok" else state, message, data)
+
+    def _change_impact(self, args, caller, observation):
+        if self.readings is None or self.readings.reader is None:
+            return refused("tool_unavailable")
+        number, branch = args.get("pull_request"), args.get("branch")
+        if (number and branch) or (branch and (".." in branch or branch.startswith("/") or branch.endswith("/"))):
+            return result("refused", "tool_arguments_invalid", "Give pull_request or one plain branch name, not both. "
+                          "Nothing was read.", {})
+        return self._reading(caller, lambda: self.readings.change_impact(number, branch))
+
+    def _live_status(self, args, caller, observation):
+        if self.readings is None:
+            return refused("tool_unavailable")
+        return self._reading(caller, lambda: self.readings.live_status())
+
+    def _work_status(self, args, caller, observation):
+        if self.readings is None:
+            return refused("tool_unavailable")
+        return self._reading(caller, lambda: self.readings.work_status())
+
+    def _reading(self, caller, read):
+        """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
+        the conversation are marked before it is read, as for a GitHub read."""
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+            with _cursor(conn) as cur:
+                cur.execute("""UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s
+                    AND claim_generation=%s""", (b.ledger_id, b.generation))
+                cur.execute("""INSERT INTO guild.mc_tool_conversation_taint (principal_id, environment, conversation_id)
+                    VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
+                    DO UPDATE SET last_read_at = clock_timestamp()""",
+                    (self.principal, self.environment, b.conversation_id))
+        message, data = read()
+        token = getattr(self.readings.reader, "_token", None)
+        if token and token in message + json.dumps(data, default=str):      # the read token never leaves
+            return result("refused", "unreadable", "The reading could not be given safely. Nothing was changed.", {})
+        return result("done", "reading", message, data)
 
     def _web_fetch(self, args, caller, observation):
         """#584: one public HTTPS page through the mc-fetch container (core.mc_tools.web_fetch). Read-only, but the text

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 
 FLAG = "MINIMOI_MC_TOOLS"
@@ -823,6 +824,64 @@ def recall_source_for(environ, services, principal):
     return lambda: RecallSource(services, principal)
 
 
+def host_facts(environ, base_url):
+    """What this portal process knows about itself, for the live-status reading: which host it is (from its own public
+    address) and which commit its image build was given (docker/Dockerfile.portal's MINIMOI_BUILD_COMMIT argument; a
+    file in the code folder could be left over from an earlier build). A build given none is said to be unknown, never
+    guessed."""
+    from urllib.parse import urlparse
+    name = (urlparse(base_url or environ.get("BASE_URL", "") or "").hostname or "").lower()
+    role = ("production" if name in ("minimoi.ai", "www.minimoi.ai") else
+            "staging" if name == "dev.minimoi.ai" else "unknown")
+    for value, source in ((environ.get("MINIMOI_BUILD_COMMIT") or os.environ.get("MINIMOI_BUILD_COMMIT"),
+                           "what the image build recorded; files layered on it later are not counted"),
+                          (environ.get("PARTNERSHIP_CARD_REF"),
+                           "the release reference setting, which can be older than the code")):
+        if re.fullmatch(r"[0-9a-f]{40}", str(value or "").strip()):
+            return {"role": role, "commit": str(value).strip(), "commit_source": source}
+    return {"role": role, "commit": None, "commit_source": None}
+
+
+def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, reader=None):
+    """INIT-2026-0029 block 3's readings: GitHub through MC's own read switch, the owner-waiting view and the agent
+    request ledger where this host keeps them."""
+    from core.mc_tools.readings import Readings
+    from . import owner_waiting
+    waiting = None
+    if owner_waiting.enabled(environ):
+        waiting = lambda: owner_waiting.view(environ, prefix=prefix, ledger_root=ledger_root)
+    requests = None
+    if ledger_root is not None and os.path.isdir(str(ledger_root)):
+        requests = lambda: open_agent_requests(str(ledger_root))
+    return Readings(reader if reader is not None else github_api_reader(cfg),
+                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests)
+
+
+def open_agent_requests(root):
+    """Requests between agents that are not closed, newest first, in the few words a reading needs:
+    {"requests", "damaged", "capped"}. A folder that cannot be listed raises, so it is never read as "no requests", and
+    a record that cannot be read is counted."""
+    from core.agent_requests import ledger
+    folder = os.path.join(root, "requests")
+    if os.path.lexists(folder):
+        os.listdir(folder)                          # raises when it cannot be read; the ledger itself would say empty
+    ids = ledger._all_ids(root)
+    out, damaged = [], 0
+    for rid in ids:
+        doc = ledger.load(root, rid)
+        if not doc:
+            damaged += 1
+            continue
+        if doc["closed"] is not None:
+            continue
+        req = doc["request"]
+        out.append({"id": rid, "from": str(req.get("from"))[:20], "to": str(req.get("to"))[:20],
+                    "words": str(req.get("title") or req.get("action") or "")[:140],
+                    "since": str(req.get("created_at"))[:25], "stage": str(doc.get("stage"))[:20],
+                    "needs_owner": doc.get("needs_you") is not None})
+    return {"requests": out, "damaged": damaged, "capped": len(ids) >= ledger.LIST_MAX}
+
+
 def attach(app, blueprint_name, services):
     """Start the tool listener for this mount (once per process). Nothing happens while tools are off."""
     environ = app.extensions[blueprint_name].get("feature_environ") or {}
@@ -852,6 +911,13 @@ def attach(app, blueprint_name, services):
                             build_log=build_log_store(environ))
     service.tasks = tasks_adapter(environ)
     service.delegation_jobs = delegation_job_reader(app, blueprint_name, cfg["principal"])
+    try:
+        service.readings = readings_for(environ, cfg, base_url=app.extensions[blueprint_name].get("base_url", ""),
+                                        prefix=app.extensions[blueprint_name].get("url_prefix", ""),
+                                        ledger_root=(os.path.join(services.store.folder, "agent_requests")
+                                                     if getattr(services.store, "folder", None) else None))
+    except Exception as exc:                               # a bad setup turns off only these three tools
+        _log.warning("mc tools: readings off (%s)", type(exc).__name__)
     agent_worker_sha = (environ.get('MINIMOI_MC_AGENT_WORKER_TOKEN_SHA256') or '').strip().lower()
     enrollment_path = environ.get('MINIMOI_MC_AGENT_ENROLLMENT')
     if enrollment_path and re.fullmatch('[0-9a-f]{64}',agent_worker_sha):

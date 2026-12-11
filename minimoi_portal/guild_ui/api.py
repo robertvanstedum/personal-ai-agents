@@ -3212,6 +3212,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
             extra.append(job_health)
     except Exception:
         pass
+    # The morning record (INIT-2026-0029 block 7): gathered by plain code, attached when he asks how things are.
+    try:
+        from . import morning_brief
+        morning = morning_brief.block(principal, owner_text, environ=feature_environ())
+        if morning:
+            extra.append(morning)
+    except Exception:
+        pass
     try:
         from . import supervision
         waiting = supervision.context_block(principal, environ=feature_environ(), notice_plan=notice_plan, owner_text=owner_text,

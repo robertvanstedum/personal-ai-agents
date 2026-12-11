@@ -65,7 +65,9 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     assert {"minimoi_planning_read", "minimoi_planning_write", "minimoi_repository_read", "minimoi_repository_save"} <= set(minimoi)
     # 61: +owner_telegram (#789): a write, tier 2, verified from Telegram's own receipt; only to his own chat, on his request.
     assert "minimoi_owner_telegram" in minimoi
-    assert len(minimoi) == 61
+    # 64: +change_impact, +live_status, +work_status (INIT-2026-0029 block 3): read-only, tier 1.
+    assert {"minimoi_change_impact", "minimoi_live_status", "minimoi_work_status"} <= set(minimoi)
+    assert len(minimoi) == 64
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.36").rglob("*.md")]
