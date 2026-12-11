@@ -73,6 +73,9 @@ def test_a_silent_half_hour_does_not_end_the_relay_and_its_lifetime_does(monkeyp
         except relay.RelayFailure:ended.append('failed')
     thread=threading.Thread(target=run);thread.start()
     try:
+        # One frame through before the clock moves: the relay has then read its start time. Without this a slow thread
+        # starts its lifetime a minute or more into the pretended half hour and is still alive at the end (issue 912).
+        os.write(stdin_w,frame(0));assert host.recv(4096)==frame(0)
         for minutes in (1,10,30):
             ahead[0]=60*minutes;time.sleep(.25);assert not ended
             os.write(stdin_w,frame(minutes));assert host.recv(4096)==frame(minutes)

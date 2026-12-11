@@ -9,7 +9,7 @@ import { $, $$, el, announce } from './dom.js';
 import { apiGet, apiPost, recordMode } from './api.js';
 import { saveStatus, markChecked, kindOf, newKey } from './actions.js';
 import { load, save, isObj } from './state.js';
-import { TROUBLE, VIEWS, githubFilterPasses, planStatusSave, searchMatches, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
+import { TROUBLE, githubFilterPasses, inSavedView, planStatusSave, searchMatches, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
 
 const PHONE = '(max-width: 640px)';
 const COLS = [
@@ -50,7 +50,7 @@ function defaults() {
 }
 
 function loadPrefs() {
-  const p = load('buildlog.view', (v) => (isObj(v) && typeof v.view === 'string' && VIEWS[v.view]
+  const p = load('buildlog.view', (v) => (isObj(v) && typeof v.view === 'string' && $$('[data-bl-view]').some(b => b.dataset.blView === v.view)
     && ['compact', 'comfortable'].includes(v.density) && typeof v.pin === 'boolean' && Array.isArray(v.hidden) ? v : null),
   defaults, 'Build Log view');
   return { ...p, q: typeof p.q === 'string' ? p.q : '', sort: p.sort && [-1, 1].includes(p.sort.dir) && COLS.some(c => c.k === p.sort.k) ? p.sort : { k: 'rank', dir: 1 }, filters: isObj(p.filters) ? Object.fromEntries(Object.entries(p.filters).filter(([k, v]) => COLS.some(c => c.k === k) && typeof v === 'string')) : {} };
@@ -59,7 +59,7 @@ function loadPrefs() {
 function savePrefs() { save('buildlog.view', { view: ui.view, density: ui.density, pin: ui.pin, hidden: ui.hidden, q: ui.q, sort: ui.sort, filters: ui.filters }); }
 
 const rows = () => (data && Array.isArray(data.items) ? data.items : []);
-const inView = (r) => ui.only ? r.id === ui.only : !r.status_known || VIEWS[ui.view](r);   // 'only' = arrived from one item's page: that item, whatever its status   // unknown rows are never hidden by a view
+const inView = (r) => ui.only ? r.id === ui.only : inSavedView(r, ui.view);   // 'only' = arrived from one item's page: that item, whatever its status   // unknown rows are never hidden by a view
 
 function age(iso) {
   if (!iso) return null;
@@ -103,6 +103,7 @@ function sortValue(r, k) {
 
 function compare(a, b) {
   const { k, dir } = ui.sort;
+  if (k === 'rank' && dir > 0) return a.default_position - b.default_position;   // the table's own order, from the server
   const va = sortValue(a, k); const vb = sortValue(b, k);
   if (va < vb) return -dir;
   if (va > vb) return dir;
@@ -264,7 +265,7 @@ function renderViews() {
   for (const b of $$('[data-bl-view]')) {
     const k = b.dataset.blView;
     b.setAttribute('aria-pressed', String(k === ui.view));
-    $('[data-bl-view-n]', b).textContent = data && data.status === 'ok' ? String(rows().filter((r) => !r.status_known || VIEWS[k](r)).length) : '?';
+    $('[data-bl-view-n]', b).textContent = data && data.status === 'ok' ? String(rows().filter((r) => inSavedView(r, k)).length) : '?';
   }
   for (const b of $$('[data-bl-density]')) b.setAttribute('aria-pressed', String(b.dataset.blDensity === ui.density));
   $('[data-bl-pin]').checked = ui.pin;

@@ -728,6 +728,19 @@ class ToolService:
             return refused("tool_unavailable")
         return self._reading(caller, lambda: self.readings.work_status())
 
+    def _build_log_view(self, args, caller, observation):
+        if getattr(self.readings, "queue", None) is None:
+            return refused("tool_unavailable")
+        view, stage = args.get("view"), args.get("stage")
+        if bool(view) == bool(stage):
+            return result("refused", "tool_arguments_invalid", "Give view or stage, one of them. Nothing was read.", {})
+        return self._reading(caller, lambda: self.readings.build_log_view(view, stage, args.get("start", 1)))
+
+    def _build_log_item(self, args, caller, observation):
+        if getattr(self.readings, "queue", None) is None:
+            return refused("tool_unavailable")
+        return self._reading(caller, lambda: self.readings.build_log_item(args["number"]))
+
     def _reading(self, caller, read):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
         the conversation are marked before it is read, as for a GitHub read."""
@@ -1338,7 +1351,7 @@ class ToolService:
     def _register_effect(self, caller, b, op, capability, canonical, write, code):
         """Tier-2 file effect on MC's work register (§10.1): dispatched receipt first, the store's own request-id
         idempotent save, read-back by that request id, then the receipt finished. A retry never saves twice."""
-        from core.work_registers import RegisterRefused
+        from core.work_registers import RegisterRefused, RegisterUncertain
         req = effects.request(capability, canonical)
         effect = lease = None
         with self._tx() as conn:
@@ -1350,9 +1363,13 @@ class ToolService:
                 effect = effects.begin_standing_effect(conn, b, req, operation_id=op, worker=self.worker)
         refusal = None
         try:
-            write()
-        except RegisterRefused as exc:
-            refusal = str(exc)
+            try:
+                write()
+            except RegisterRefused as exc:
+                # The card may be on disk: that is "unknown" below, never a refusal that invites a second one.
+                if isinstance(exc, RegisterUncertain) or str(exc) == "register_prior_publication_uncertain":
+                    raise
+                refusal = str(exc)
         except Exception:
             _log.exception("mc tools: register %s outcome unknown", capability)
             if effect is not None:
@@ -1374,8 +1391,11 @@ class ToolService:
             else:
                 receipt = effects.RECEIPTS.read(conn, self.principal, self.environment, op)
         if not verified:
-            words = ("That gap follow-up changed since (or was already withdrawn), so nothing was withdrawn."
-                     if refusal == "register_stale_revision" else "MiniMoi's register refused that; nothing was recorded.")
+            words = {"register_stale_revision": "That gap follow-up changed since (or was already withdrawn), so nothing was "
+                                                "withdrawn.",
+                     "register_writer_domain_changed": "MiniMoi's work register belongs to another machine's start, so nothing was "
+                                                       "recorded. Tell Robert in those words; an operator has to look at it.",
+                     }.get(refusal, "MiniMoi's register refused that; nothing was recorded.")
             return result("refused", refusal or "register_refused", words, {"receipt_id": str(receipt["receipt_id"])})
         ref_id, revision = record["id"], record["revision"]
         if code == "recorded":
@@ -1733,12 +1753,20 @@ class ToolService:
                               "score": round(len(have) / len(wanted), 2), "excerpt": str(item.get("owner_words") or item.get("summary") or "")[:300],
                               "source_note": source.get("note")})
         found.sort(key=lambda c: (-c["score"], not c["current"], -(c["item_id"] or 0)))
-        coverage = {"build_log_items_searched": len(items), "conversations": "not searched here; use minimoi_recall",
+        words = ", ".join(sorted(wanted)) or "none usable"
+        coverage = {"kind": "word search; not a view, list or order of the Build Log page", "words_searched": sorted(wanted),
+                    "fields_searched": "title, summary, owner's words, first look, additions",
+                    "build_log_items_searched": len(items), "conversations": "not searched here; use minimoi_recall",
                     "fast_follow_list": "not reachable from here", "language_inbox": "does not exist yet"}
-        data = {"state": "candidates" if found else "none_found", "candidates": found[:8], "coverage": coverage}
-        return result("done", "searched", ("Candidates only, as data. Say any close one back to Robert with its number and date; a match is not "
-                                            "permission to merge. Related ideas stay distinct.") if found else
-                      f"No close match among {len(items)} Build Log items. Conversations were not searched here.", data)
+        data = {"state": "candidates" if found else "none_found", "candidates": found[:8], "matched_total": len(found),
+                "coverage": coverage}
+        searched = (f"Word search of {len(items)} Build Log items for: {words}. It is not a view of the Build Log page, not "
+                    "the Roadmap and not the latest items: to list a view use minimoi_build_log_view, for one number "
+                    "minimoi_build_log_item. ")
+        return result("done", "searched", searched + (
+            (f"{len(found)} items hold those words; the {len(found[:8])} closest are candidates, as data. Say any close one "
+             "back to Robert with its number and date; a match is not permission to merge. Related ideas stay distinct.")
+            if found else "No close match. Conversations were not searched here."), data)
 
     def _build_log_add_to(self, args, caller, observation):
         """His new words added to one existing item, at the revision MC read (spec A8). A real repeat, a new addition, or a conflict

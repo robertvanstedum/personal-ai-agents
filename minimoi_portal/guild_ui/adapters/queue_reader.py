@@ -19,6 +19,7 @@ import re
 
 from domains.guild import queue_store as qs
 
+from . import build_log_views
 from .contract import INVALID, READ_FAILED, SourceResult, live_ok, live_unknown
 from .spec_author import spec_author
 
@@ -228,7 +229,7 @@ def normalize(item: dict) -> dict:
     tf = _text(item.get("trouble_from"))
     condition_from = tf if is_trouble and tf in STATUSES and tf not in TROUBLE else ""
 
-    return {
+    row = {
         "id": item["id"],
         "status": raw if known else None,
         "status_known": known,
@@ -260,6 +261,9 @@ def normalize(item: dict) -> dict:
         "comments": _comments(item.get("comments")),
         "item_digest": qs.item_digest(item),
     }
+    row["views"] = build_log_views.views_of(row)                    # the tabs that list it (913): one rule
+    row["stage_filters"] = build_log_views.stage_filters_of(row)
+    return row
 
 
 def by_recent(row: dict) -> str:
@@ -269,6 +273,8 @@ def by_recent(row: dict) -> str:
 
 class LiveBuildQueue:
     """list_items(statuses) / get_item(id) -> SourceResult; the store does the I/O."""
+
+    views = build_log_views.VIEWS
 
     def __init__(self, store: "qs.QueueStore"):
         self.store = store
@@ -294,7 +300,9 @@ class LiveBuildQueue:
         problem = _validate(raw)
         if problem:
             return live_unknown(INVALID, problem, evidence)
-        res = live_ok([normalize(i) for i in raw], evidence, fresh_for_s=300)
+        rows = [normalize(i) for i in raw]
+        build_log_views.place(rows)
+        res = live_ok(rows, evidence, fresh_for_s=300)
         res.rank_digest = qs.rank_digest(raw)
         res.note = unknown_status_note(sum(1 for i in res.data if not i["status_known"]))
         return res

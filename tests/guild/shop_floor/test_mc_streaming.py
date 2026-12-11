@@ -1057,3 +1057,19 @@ def test_a_tool_using_turn_shows_its_narration_live_and_keeps_only_the_answer(st
     assert not [e for e in events if e["t"] == "answer"]                            # the line itself never reaches the browser
     done = events[-1]
     assert done["status"] == "answered" and done["reply_note"]["text"] == "Item **12** is in build."
+
+
+def test_a_streamed_reply_that_asks_for_a_yes_with_no_card_is_kept_with_the_platform_line(streaming, monkeypatch):
+    """Typed chat streams, and keeps its own reply: the card check has to run there too."""
+    from domains.cos.claim_truth import CARD_NOTICE
+    from minimoi_portal.guild_ui import mc_tools_wiring
+    monkeypatch.setattr(mc_tools_wiring, "card_is_open", lambda environ, principal, codes: False)
+    claim = "The card for that GitHub issue is ready; reply yes and its code here to approve."
+    streaming.extra["runtime"].script = [nd({"t": "delta", "text": claim}), nd({"t": "finish", "reason": "stop"}),
+                                         nd({"t": "usage", "prompt_tokens": 5, "completion_tokens": 7})]
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "Please open a GitHub issue.")
+    done = _events(_stream(client, token, note["request_id"]))[-1]
+    assert done["status"] == "answered" and done["reply_note"]["text"] == f"{claim}\n\n{CARD_NOTICE}"
+    _wait_idle()

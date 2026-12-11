@@ -66,7 +66,6 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-agent-a", "/opt/minimoi/cos/conversations", "/minimoi/cos/conversations"),
     ("cos-agent-a", "/opt/minimoi/planning/tree", "/minimoi/planning-studio"),
     ("cos-agent-a", "/opt/minimoi/mc/repo", "/minimoi/repo"),
-    ("cos-agent-a", "/opt/minimoi/mc/repo/prototype-lab", "/minimoi/prototype-lab"),
     ("cos-agent-a", "/opt/minimoi/mc/work", "/minimoi/mc/work"),
     ("cos-agent-a", "/opt/minimoi/mc/workshops", "/minimoi/mc/workshops"),
     ("cos-agent-a", "/opt/minimoi/mc/artifacts", "/minimoi/mc/artifacts"),

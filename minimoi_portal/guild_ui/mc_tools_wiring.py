@@ -398,6 +398,44 @@ def owns_actions(environ, principal) -> bool:
     return cfg is not None and principal == cfg["principal"]
 
 
+def card_is_open(environ, principal, codes) -> bool:
+    """Whether Master Craftsman has the card a reply points to: with codes, one of them open or already approved; with
+    none, any open card of the owner's, in any conversation (a meeting turn gets a conversation of its own). Also True
+    when that cannot be read: the platform never says what it does not know."""
+    cfg = settings(environ)
+    if cfg is None or cfg["principal"] != principal:
+        return True
+    mine = "principal_id=%s AND environment=%s"
+    live = "state='pending' AND expires_at > clock_timestamp()"
+    owner = (principal, cfg["environment"])
+    try:
+        conn = _connect(cfg["dsn"])()
+        try:
+            with conn, conn.cursor() as cur:
+                if codes:
+                    cur.execute(f"""SELECT 1 FROM guild.mc_tool_proposals WHERE {mine} AND code = ANY(%s)
+                        AND (state='confirmed' OR ({live})) LIMIT 1""", (*owner, list(codes)))
+                else:
+                    cur.execute(f"""SELECT 1 FROM guild.mc_tool_proposals WHERE {mine} AND {live}
+                        UNION ALL SELECT 1 FROM guild.mc_guest_proposals WHERE {mine} AND {live} LIMIT 1""",
+                                (*owner, *owner))
+                return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        _log.warning("mc tools: open cards could not be read")
+        return True
+
+
+def guard_card_claims(environ, principal, reply: str) -> str:
+    """``reply``, with the platform's line when it asks for a yes and Master Craftsman has no such card."""
+    from domains.cos.claim_truth import enforce_card_claims
+    guarded, unbacked = enforce_card_claims(reply, lambda codes: card_is_open(environ, principal, codes))
+    if unbacked:
+        _log.warning("mc tools: a reply invited an approval with no card open")
+    return guarded
+
+
 def _conversation_floor(services, principal, conversation_id):
     """The notes floor of the owner's own, unarchived conversation, or None."""
     from .conversations import conversations_of
@@ -859,8 +897,13 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
     requests = None
     if ledger_root is not None and os.path.isdir(str(ledger_root)):
         requests = lambda: open_agent_requests(str(ledger_root))
+    queue = None
+    store = build_log_store(environ)
+    if store is not None:                        # #913: the Build Log page's own reader over the same file
+        from .adapters import LiveBuildQueue
+        queue = LiveBuildQueue(store)
     return Readings(reader if reader is not None else github_api_reader(cfg),
-                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests)
+                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue)
 
 
 def open_agent_requests(root):

@@ -220,3 +220,13 @@ def test_an_odd_runner_row_never_spoils_the_read(odd):
 def test_a_room_connection_is_not_the_runner():
     from minimoi_portal.guild_ui import connection_alerts as CA
     assert "room" in CA.PREFACE and "They say nothing about delegated jobs" in CA.PREFACE
+
+
+@pytest.mark.parametrize("rows", [[], [row()]])
+def test_the_block_never_stands_for_all_work_in_flight(rows):
+    """Staging, 11 Dec 2026: MC answered "nothing is running" from these lines while CI runs were in progress."""
+    text = words(rows, [runner()])
+    assert "delegated jobs only: not CI runs, open pull requests or other work" in text
+    assert "not whether a pull request was merged" in text
+    assert "call minimoi_work_status before answering if you have it" in text
+    assert "check what you can read" in text and "from these lines or a check-in alone" in text

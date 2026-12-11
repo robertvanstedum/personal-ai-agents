@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add tool rules to the staging host's installed MC policy, and record the approval they were added under.
 
-Staging only, and only the three read-only reading rules (``ALLOWED``). The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
+Staging only, and only the read-only reading rules (``ALLOWED``). The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
 hand. Both files are backed up first. Nothing else in the policy changes, and a rule that is already there is left as it
 is. The portal re-reads the files when they change; the change revokes turns that are live at that moment.
 
@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1")
+ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_view_v1", "build_log_item_v1")
 REF_MAX = 300
 
 

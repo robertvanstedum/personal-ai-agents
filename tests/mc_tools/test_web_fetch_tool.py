@@ -146,7 +146,7 @@ class Policy(unittest.TestCase):
 
     def test_the_prod_revision_adds_only_this_rule(self):
         prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
-        self.assertEqual(prod["revision"], "mc-prod-20261128-team-repositories")   # after #594 vault_search_v1 and #599 work documents; #693 added delegate_result_v1; #790: production keeps the 28 Nov revision; #789's owner_telegram_v1 waits for the owner's policy approval
+        self.assertEqual(prod["revision"], "mc-prod-20261211-build-log-readings")   # after #594 vault_search_v1 and #599 work documents; #693 added delegate_result_v1; 10 Dec: the three readings, on the owner's word; #789's owner_telegram_v1 waits for the owner's policy approval
         handlers = [r["handler"] for r in prod["rules"]]
         self.assertEqual(handlers.index("web_fetch_v1"), handlers.index("open_card_v1") + 1)
 
