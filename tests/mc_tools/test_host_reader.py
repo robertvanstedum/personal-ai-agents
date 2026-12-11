@@ -87,6 +87,7 @@ class HostReaderTests(unittest.TestCase):
         ('a.py', "password: SecretStr = SecretStr('q8Zr2mVn4TgK')"), ('a.py', "password = b64decode('cThacjJtVm4=')"),
         ('a.py', "password = 'exampleq8Zr2mVn4TgK'"), ('a.py', "password = 'ollama-q8Zr2mVn'"),
         ('a.js', '/* password: hunter2x9 */'), ('a.py', "DB_SECRET = 'Server=db; User Id=sa; Password=q8Zr2m; '"),
+        ('a.sh', 'helm install x --set auth.password=correcthorse'), ('a.sh', '  token: hunter2 # prod'),
         ('a.py', "dsn = 'host=db password=q8Zr2mVn dbname=x'"), ('a.py', "run('PGPASSWORD=q8Zr2mVn psql')"),
     ]
 

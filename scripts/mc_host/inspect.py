@@ -96,13 +96,13 @@ CODE_SECRET = re.compile(_CODE_RULES)
 SHELL_SECRET = re.compile(
     _CODE_RULES
     # name=value anywhere on a line: PGPASSWORD=..., export token=..., docker -e X=..., --token=...
-    + r'|(?i:(?<![\w$.])[\w-]{0,60}?' + _WORD + r'[\w-]{0,60}='
+    + r'|(?i:(?<![\w$])[\w-]{0,60}?' + _WORD + r'[\w-]{0,60}='
     + r'(?![ \t]|["\'$({`<%]|\r?$|(?-i:None|True|False)\b|' + _PATH + r')[^\s;&|()]{4,})'
     # a written-in default: ${PASSWORD:-value}
     + r'|(?i:\$\{\w{0,60}?(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY)\w{0,60}:?[-=](?![$"\'}/])[^}\n]{4,}\})'
     # settings written inside a script (a heredoc): "  POSTGRES_PASSWORD: value"
     + r'|(?i:^[ \t]*(?:-[ \t]+)?[\w.-]{0,60}?(?:password|passwd|secret|token|api[_-]?key)[\w.-]{0,30}:[ \t]+'
-    + r'(?![$<{*"\'])[^\s]{4,}[ \t]*\r?$)', re.M)
+    + r'(?![$<{*"\'])[^\s]{4,}(?:[ \t]+#[^\n]*)?[ \t]*\r?$)', re.M)
 CODE_SUFFIXES = ('.py', '.pyi', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.go', '.rs', '.java', '.kt', '.rb', '.swift')
 SHELL_SUFFIXES = ('.sh', '.bash', '.zsh')
 
