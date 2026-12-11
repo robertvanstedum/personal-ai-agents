@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 
-from core import job_reach as reach
 from .store import LEASE_SECONDS, DispatcherStore
 
 _log = logging.getLogger("mc_delegation")
@@ -111,8 +110,11 @@ class DelegationRelay:
     def away(self, actor):
         """reach.away for ``actor``'s jobs now: None when one could start, or when the runners cannot be read (nothing
         is claimed from a failed read)."""
+        # Imported here: the Mac runner's installed bundle holds this package and little else of core.
+        from core import job_reach
+
         try:
-            return reach.away(self.store.runner_contacts(), actor)
+            return job_reach.away(self.store.runner_contacts(), actor)
         except Exception:
             return None
 
