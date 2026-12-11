@@ -77,7 +77,11 @@ refresh_mc_layer() {
 env_value() { sed -n "s/^$2=//p" "$1" | tail -1; }
 
 gateway_listening() {   # STARTED_AT: true once the gateway in the current mc-agent container has opened its server
-  docker logs --since "$1" minimoi-mc-agent 2>&1 | grep -q "http server listening"
+  # Read the whole log before matching. `docker logs | grep -q` under pipefail fails once grep leaves early and docker
+  # is still writing (status 141), which failed the 11 Dec release after MC's gateway was already listening.
+  local logs
+  logs="$(docker logs --since "$1" minimoi-mc-agent 2>&1)" || return 1
+  [[ "$logs" == *"http server listening"* ]]
 }
 
 relay_health() {

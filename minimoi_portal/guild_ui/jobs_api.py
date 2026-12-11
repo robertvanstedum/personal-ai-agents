@@ -15,6 +15,8 @@ import re
 
 from flask import current_app, jsonify, request
 
+from core.mc_delegation_dispatcher import reach
+
 from .security import check_stop, json_error
 
 ANNOUNCE = "This is a job: I'll run it in the background and tell you when it's done; say stop to cancel."
@@ -58,8 +60,11 @@ def job_command(found):
         if refusal is not None:
             return start_refusal(*refusal)
         mgr.wake.set()
-        return jsonify({"job_command": "delegate", "status": "job", "job": mgr.view(job),
-                        "message": delegate["announce"]}), 200
+        message, gone = delegate["announce"], getattr(mgr.relay, "away", lambda actor: None)(delegate["agent"])
+        if gone is not None:                     # said at the moment of asking, not after it has silently waited
+            message = (f"{reach.line(gone, mgr.clock())} I have queued it. {reach.dropped(int(job['deadline_s']) // 60)} "
+                       "Say stop if you would rather not.")
+        return jsonify({"job_command": "delegate", "status": "job", "job": mgr.view(job), "message": message}), 200
     command = interpret(note.get("text", ""))
     if command is None:
         return None

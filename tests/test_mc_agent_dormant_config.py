@@ -176,4 +176,20 @@ def test_the_mc_deploy_waits_for_mcs_own_gateway_not_only_the_relay_619():
     assert 'started="$(docker inspect -f \'{{.State.StartedAt}}\' minimoi-mc-agent)"' in deploy
     assert deploy.index('relay_health)" == "200" ]] ||') < deploy.index('gateway_listening "$started" && break')
     assert 'die "MC gateway not listening after 10 minutes"' in deploy
-    assert 'docker logs --since "$1" minimoi-mc-agent 2>&1 | grep -q "http server listening"' in script
+    assert 'docker logs --since "$1" minimoi-mc-agent 2>&1' in script
+
+
+@pytest.mark.parametrize("line,expected", [("[gateway] http server listening (5 plugins)", 0),
+                                           ("Another Gateway owner lease is still active", 1)])
+def test_the_gateway_check_holds_when_the_log_goes_on_after_the_line(tmp_path, line, expected):
+    """11 Dec: MC listened, then the release said it did not. An early-exit match in a pipeline fails under pipefail
+    while docker is still writing; the check must give the same answer however much log follows."""
+    script = (REPO / "scripts/operations/deploy_mc_container_ec2.sh").read_text()
+    start = script.index("\ngateway_listening() {")
+    function = script[start:script.index("\n}\n", start) + 3]
+    docker = tmp_path / "docker"
+    docker.write_text(f"#!/bin/bash\necho '{line}'\nfor i in $(seq 1 20000); do echo 'later log line'; done\n")
+    docker.chmod(0o755)
+    result = subprocess.run(["bash", "-c", f"set -euo pipefail\n{function}\ngateway_listening 2026-12-11T00:00:00Z"],
+                            env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}, timeout=60)
+    assert result.returncode == expected

@@ -13,6 +13,7 @@ import hashlib
 import json
 from uuid import UUID
 
+from core.mc_delegation_dispatcher import reach
 from core.minimoi_actions.context import ActionContractError
 from core.minimoi_actions.receipts import EffectIntent, _cursor
 from . import effects
@@ -218,6 +219,10 @@ def recover_once(handler, proposal_id, *, fence=None):
             effect.unknown(conn)
             return _reply('The job start is uncertain and will require readback. Nothing will be blindly retried.', 'unknown')
         result = effect.finish(conn, proposal['kind'], {'state': state, 'job_id': found_id}, verified=state == 'started')
-        return _reply('The approved job is queued; its result will return here.' if state == 'started'
+        queued = ''
+        if state == 'started':          # the way every yes in the portal goes: say here too that nothing can take it
+            queued = handler._queued_not_running(
+                proposal, reach.BUILD_MINUTES if proposal['kind'] == 'delegate_build' else reach.RESEARCH_MINUTES)
+        return _reply((queued or 'The approved job is queued; its result will return here.') if state == 'started'
                       else 'Nothing was started; the job adapter refused the approved request.',
                       result['state'], job_id=found_id, code=state, receipt_id=str(result['receipt_id']))

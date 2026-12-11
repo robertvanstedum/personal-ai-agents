@@ -241,3 +241,13 @@ def test_records_changes_include_retained_acceptance_suite_even_for_full_release
 
 def test_unrelated_full_release_does_not_add_prototype_suites():
     assert select(["domains/german/app.py"], "full")["test_targets"] == ["tests/"]
+
+
+def test_frozen_evidence_copies_are_never_picked(tmp_path):
+    copy = "tests/a/adapter_evidence/followup/base/tests/a/test_x.py"
+    for path in ("tests/a/test_x.py", copy, "core/thing.py"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("import core.thing\n" if path.startswith("tests/") else "")
+    repo = Repo(root=tmp_path, files=["core/thing.py", "tests/a/test_x.py", copy])
+    assert repo.tests == ["tests/a/test_x.py"]
+    assert copy not in select(["core/thing.py"], "domain", "pull_request", repo)["test_targets"]
