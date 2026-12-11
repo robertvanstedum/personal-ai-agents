@@ -53,6 +53,30 @@ EXPECTED_PROD_MOUNTS = [
     ("cos-agent-a", "cos-agent-a-state", "/home/node/.openclaw"),
     ("cos-agent-a", "cos-agent-a-auth", "/home/node/.config/openclaw"),
     ("cos-agent-a", "/opt/minimoi/data", "/minimoi/data"),
+    ("cos-agent-a", "/opt/minimoi/data/annotations", "/minimoi/data/annotations"),
+    ("cos-agent-a", "/opt/minimoi/data/curator", "/minimoi/data/curator"),
+    ("cos-agent-a", "/opt/minimoi/data/curator-config", "/minimoi/data/curator-config"),
+    ("cos-agent-a", "/opt/minimoi/data/curator-config/curator_sources.json", "/minimoi/data/curator-config/curator_sources.json"),
+    ("cos-agent-a", "/opt/minimoi/data/curator_archive", "/minimoi/data/curator_archive"),
+    ("cos-agent-a", "/opt/minimoi/data/curator_cache", "/minimoi/data/curator_cache"),
+    ("cos-agent-a", "/opt/minimoi/data/curator_costs.json", "/minimoi/data/curator_costs.json"),
+    ("cos-agent-a", "/opt/minimoi/data/curator_history.json", "/minimoi/data/curator_history.json"),
+    ("cos-agent-a", "/opt/minimoi/data/german", "/minimoi/data/german"),
+    ("cos-agent-a", "/opt/minimoi/data/guild", "/minimoi/data/guild"),
+    ("cos-agent-a", "/opt/minimoi/data/guild/cos_context.json", "/minimoi/data/guild/cos_context.json"),
+    ("cos-agent-a", "/opt/minimoi/data/guild/limits", "/minimoi/data/guild/limits"),
+    ("cos-agent-a", "/opt/minimoi/data/guild/mc-agent-evidence", "/minimoi/data/guild/mc-agent-evidence"),
+    ("cos-agent-a", "/opt/minimoi/data/guild/mc-evidence", "/minimoi/data/guild/mc-evidence"),
+    ("cos-agent-a", "/opt/minimoi/data/interests", "/minimoi/data/interests"),
+    ("cos-agent-a", "/opt/minimoi/data/mc-lessons", "/minimoi/data/mc-lessons"),
+    ("cos-agent-a", "/opt/minimoi/data/model_gateway_receipts.jsonl", "/minimoi/data/model_gateway_receipts.jsonl"),
+    ("cos-agent-a", "/opt/minimoi/data/portuguese", "/minimoi/data/portuguese"),
+    ("cos-agent-a", "/opt/minimoi/data/research-config", "/minimoi/data/research-config"),
+    ("cos-agent-a", "/opt/minimoi/data/research-config/config.json", "/minimoi/data/research-config/config.json"),
+    ("cos-agent-a", "/opt/minimoi/data/research-intelligence", "/minimoi/data/research-intelligence"),
+    ("cos-agent-a", "/opt/minimoi/data/research-library", "/minimoi/data/research-library"),
+    ("cos-agent-a", "/opt/minimoi/docs/design", "/minimoi/docs/design"),
+    ("cos-agent-a", "/opt/minimoi/docs/specs", "/minimoi/docs/specs"),
     ("cos-agent-a", "/opt/minimoi/data/guild/mc-evidence",
      "/home/node/.openclaw/workspace-cos-agent-a/mc-evidence"),
     ("cos-agent-a", "/opt/minimoi/docs", "/minimoi/docs"),
@@ -1176,7 +1200,7 @@ def test_up_curator_bind_lists_are_exactly_the_curator_only_binds_in_the_state_m
     prefix = "${MINIMOI_ROOT:-/opt/minimoi}/"
     compose = yaml.safe_load((REPO / "docker-compose.prod.yml").read_text())
     for name, service in compose["services"].items():
-        if name == "curator":
+        if name in ("curator", "cos-agent-a"):      # CoS pins every mounted path under data/, curator's too
             continue
         for volume in service.get("volumes") or []:
             if isinstance(volume, str) and volume.startswith(prefix):

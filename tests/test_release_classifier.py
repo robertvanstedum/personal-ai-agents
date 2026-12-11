@@ -135,6 +135,8 @@ def test_dormant_master_craftsman_files_redeploy_nothing_until_a_service_uses_th
             # the release, to say "MC agent release needed". It never builds, pulls or deploys MC's image.
             assert "docker/mc-agent" not in text and "deploy_mc_container_ec2" not in text and "cos-scheduler:mc-agent" not in text
             text = re.sub(r"minimoi-mc-agent|deploy-mc-agent\.yml|mc-agent-v[^\s\"']*|--mc-agent[-a-z]*", "", text)
+        # A host data folder MC's own stack mounts: CoS's container pins it and the release checks it. Not MC's image or files.
+        text = text.replace("data/guild/mc-agent-evidence", "")
         if "docker/mc-agent" in text or "Dockerfile.mc-agent" in text or "mc-agent" in text:
             users.append(path.name)
     assert users == []

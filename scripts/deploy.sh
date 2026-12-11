@@ -99,6 +99,15 @@ fi
 python3 /opt/minimoi/scripts/release_status.py begin "$MINIMOI_IMAGE_TAG" portal curator german portuguese system-bot cos-bot cos-scheduler cos-agent-a model-gateway
 
 echo "=== Authenticating with ECR ==="
+# This path has no bind source check, so it waits for a scoped release (which has one) until the running CoS has the
+# current mounts.
+cos_mounts="$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\n"}}{{end}}' \
+  minimoi-cos-agent-a 2>/dev/null || true)"
+if [[ -n "$cos_mounts" ]] && ! grep -qx /minimoi/data/guild <<< "$cos_mounts"; then
+  echo "minimoi-cos-agent-a still has its old mounts. Run the release pipeline first; nothing was changed." >&2
+  exit 1
+fi
+
 aws ecr get-login-password --region ${REGION} | \
   docker login --username AWS --password-stdin ${ECR}
 

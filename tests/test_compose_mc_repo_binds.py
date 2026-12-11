@@ -72,3 +72,60 @@ def test_both_images_keep_the_prototype_lab_path_as_a_link(dockerfile):
     "//opt/minimoi/mc/repo/x", "${LAB_DIR:-/opt/minimoi/mc/repo/x}"])
 def test_other_spellings_of_a_path_compare_equal(spelled):
     assert _expand(spelled) == "/opt/minimoi/mc/repo/x"
+
+
+# Chief of Staff writes data/ and docs/, where other mounts have their sources. Linux refuses to move or replace a
+# mount point, so each such source, and each folder above it, is also its own mount in CoS's container. The local
+# docker-compose.yml, for a developer's own machine, is left out.
+STAGING_FILES = [n for n in COMPOSE_FILES if n.startswith("docker-compose.staging") or n == "docker-compose.records.yml"]
+PROD_FILES = [n for n in COMPOSE_FILES if n not in STAGING_FILES and n != "docker-compose.yml"]
+SHARED = ("/opt/minimoi/data/", "/opt/minimoi/docs/")
+
+
+def _cos_pins(*names):
+    """Host sources CoS mounts writable at their own place under /minimoi."""
+    pins = set()
+    for name in names:
+        for volume in yaml.safe_load((ROOT / name).read_text())["services"].get("cos-agent-a", {}).get("volumes") or []:
+            if isinstance(volume, dict):
+                source, target = volume.get("source", ""), volume.get("target", "")
+                read_only = bool(volume.get("read_only"))
+            else:
+                parts = re.split(r":(?![-?])", volume)
+                source, target, read_only = parts[0], parts[1], len(parts) > 2 and "ro" in parts[2].split(",")
+            if not read_only and _expand(source) == target.replace("/minimoi", "/opt/minimoi", 1):
+                pins.add(_expand(source))
+    return pins
+
+
+def _unpinned(files, pins):
+    missing = set()
+    for name in files:
+        for _service, source, _read_only in _binds(name):
+            top = next((t for t in SHARED if source.startswith(t)), None)
+            if not top:
+                continue
+            parts = source[len(top):].split("/")
+            missing |= {top + "/".join(parts[:i]) for i in range(1, len(parts) + 1)} - pins
+    return sorted(missing)
+
+
+def test_every_mounted_path_under_data_and_docs_is_pinned_for_chief_of_staff():
+    assert _unpinned(PROD_FILES, _cos_pins("docker-compose.prod.yml")) == []
+
+
+def test_staging_pins_its_own_mounted_paths_too():
+    assert _unpinned(STAGING_FILES, _cos_pins("docker-compose.prod.yml", "docker-compose.staging.yml")) == []
+
+
+def test_the_pin_check_notices_a_missing_folder_above_a_source():
+    pins = _cos_pins("docker-compose.prod.yml") - {"/opt/minimoi/data/guild"}
+    assert "/opt/minimoi/data/guild" in _unpinned(PROD_FILES, pins)
+
+
+def test_a_pinned_file_is_never_made_by_docker():
+    """A missing file source must fail the start, not become a folder."""
+    for volume in yaml.safe_load((ROOT / "docker-compose.prod.yml").read_text())["services"]["cos-agent-a"]["volumes"]:
+        text = volume if isinstance(volume, str) else volume["source"]
+        if re.search(r"\.jsonl?(:|$)", text.split(":/minimoi")[0]):
+            assert isinstance(volume, dict) and volume["bind"] == {"create_host_path": False}, volume

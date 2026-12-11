@@ -4,10 +4,13 @@ Read everything, write in its own folders — but no .env, mc.env, MC's portal s
 private stores, backups, SSH keys or the Docker socket; no writable copy of scripts root runs; and with CoS's own key,
 no master key in its environment.
 """
+import json
+import os
 import re
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -155,3 +158,71 @@ def test_757_a_picture_is_handed_to_her_at_a_path_her_image_tool_opens(tmp_path)
     meta = files.save_upload("screenshot.png", b"\x89PNG\r\n\x1a\nfake")
     turn = files.compose_turn("What does this show?", [meta["file_id"]])
     assert f"at {agent_inbox}/{meta['file_id']}/screenshot.png" in turn and "view_image" in turn
+
+
+def _bind_check(root, sources, cos_sources=()):
+    """The release script's own bind source check, with compose standing in as lists of sources."""
+    script = (REPO / "scripts/operations/deploy_scoped_release.sh").read_text()
+    block = script[script.index("# ---- bind source check: begin"):script.index("# ---- bind source check: end")]
+    volumes = lambda paths: {"volumes": [{"type": "bind", "source": str(p)} for p in paths]
+                             + [{"type": "volume", "source": "state"}]}
+    config = {"services": {"other": volumes(sources), "cos-agent-a": volumes(cos_sources)}}
+    run = ('set -euo pipefail\n' + block + '\nfake(){ printf "%s" "$CONFIG"; }\nCOMPOSE=(fake)\n'
+           'bind_source_check "$1"')
+    return subprocess.run(["bash", "-c", run, "x", str(root)], capture_output=True, text=True,
+                          env={**os.environ, "CONFIG": json.dumps(config)})
+
+
+@pytest.fixture
+def host(tmp_path):
+    root = tmp_path.resolve() / "minimoi"
+    for folder in ("data/guild/mc-evidence", "data/curator", "docs/specs", "elsewhere"):
+        (root / folder).mkdir(parents=True)
+    return root
+
+
+def test_bind_check_passes_real_paths_and_makes_a_missing_evidence_folder(host):
+    new = host / "data/guild/mc-agent-evidence"
+    run = _bind_check(host, [host / "data/curator", host / "docs/specs"], [host / "data", new])
+    assert run.returncode == 0, run.stderr
+    assert new.is_dir() and new.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("link", ["data/guild/mc-evidence", "data/guild", "data/curator", "docs/specs"])
+def test_bind_check_refuses_a_link_at_a_source_or_above_it(host, link):
+    target = host / link
+    target.rename(host / "moved-away")
+    target.symlink_to(host / "elsewhere")
+    source = host / ("data/guild/mc-evidence" if link == "data/guild" else link)
+    run = _bind_check(host, [source])
+    assert run.returncode == 3 and "is a link" in run.stderr, (run.returncode, run.stderr)
+
+
+def test_bind_check_refuses_a_cos_source_docker_would_have_to_make(host):
+    run = _bind_check(host, [], [host / "data/mc-lessons"])
+    assert run.returncode == 1 and "is missing" in run.stderr and not (host / "data/mc-lessons").exists()
+
+
+def test_bind_check_fails_when_compose_gives_no_config(host):
+    script = (REPO / "scripts/operations/deploy_scoped_release.sh").read_text()
+    block = script[script.index("# ---- bind source check: begin"):script.index("# ---- bind source check: end")]
+    run = subprocess.run(["bash", "-c", "set -euo pipefail\n" + block + '\nCOMPOSE=(false)\nbind_source_check "$1"',
+                          "x", str(host)], capture_output=True)
+    assert run.returncode not in (0, 3)
+
+
+def test_the_release_checks_after_stopping_cos_and_before_starting_anything():
+    script = (REPO / "scripts/operations/deploy_scoped_release.sh").read_text()
+    steps = [script.index(s) for s in ("\n  snapshot_agent_a_volumes\n", '\n  bind_source_check "${MINIMOI_ROOT',
+                                       '\n"${COMPOSE[@]}" up -d --no-deps --remove-orphans')]
+    assert steps == sorted(steps)
+
+
+@pytest.mark.parametrize("mounts,refused", [
+    ("/minimoi/data\n/minimoi/docs", True), ("/minimoi/data\n/minimoi/data/guild", False), ("", False)])
+def test_manual_deploy_waits_until_cos_has_the_current_mounts(mounts, refused):
+    script = (REPO / "scripts/deploy.sh").read_text()
+    block = script[script.index('cos_mounts="$('):script.index("aws ecr get-login-password")]
+    run = subprocess.run(["bash", "-c", f'set -euo pipefail\ndocker(){{ printf "{mounts}"; }}\n{block}'],
+                         capture_output=True, text=True)
+    assert (run.returncode != 0) is refused

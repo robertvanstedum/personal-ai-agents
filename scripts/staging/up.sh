@@ -49,9 +49,14 @@ for d in data/german \
          data/portuguese data/guild data/usage data/usage/portal data/workshops docs/design docs/specs agent_logs; do
   [[ -d "$S/$d" ]] || die "missing folder $S/$d; run seed.sh"
 done
+# CoS mounts these too; made here, as the operator, so Docker never makes one as root. Existing ones are left alone.
+for d in data/jobs data/mc-turns data/cos-turns; do
+  [[ -d "$S/$d" ]] || mkdir -m 700 "$S/$d"
+done
 
 # Curator's own bind sources: the bind rows of scripts/operations/curator_state.map,
-# mounted by no other service (tests/test_staging_environment.py checks both).
+# mounted by no other service except CoS, which pins them under data/ (a missing
+# file there stops CoS from starting). tests/test_staging_environment.py checks both.
 # They are checked only when curator will start. A focus set that keeps curator
 # stopped starts the kept services with --no-deps, so nothing mounts them, and a
 # missing Curator source must not block German, Portuguese or the portal (#305).

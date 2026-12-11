@@ -94,9 +94,36 @@ services:
       - cos-agent-a-auth:/home/node/.config/openclaw
       # Robert-approved shared CoS/MC full-access experiment (13 October).
       - ${MINIMOI_ROOT:-/opt/minimoi}/data:/minimoi/data
+      # CoS reads and writes data and docs. Each path under them that a mount uses is also its own mount here, and so
+      # is each folder above it: CoS edits what is inside but cannot move or replace the mounted path (Linux answers
+      # "busy"). tests/test_compose_mc_repo_binds.py keeps this list complete.
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/annotations:/minimoi/data/annotations
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator:/minimoi/data/curator
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator-config:/minimoi/data/curator-config
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/curator-config/curator_sources.json", target: /minimoi/data/curator-config/curator_sources.json, bind: {create_host_path: false}}
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator_archive:/minimoi/data/curator_archive
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator_cache:/minimoi/data/curator_cache
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_costs.json", target: /minimoi/data/curator_costs.json, bind: {create_host_path: false}}
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_history.json", target: /minimoi/data/curator_history.json, bind: {create_host_path: false}}
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild:/minimoi/data/guild
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/cos_context.json", target: /minimoi/data/guild/cos_context.json, bind: {create_host_path: false}}
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/limits:/minimoi/data/guild/limits
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-agent-evidence:/minimoi/data/guild/mc-agent-evidence
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-evidence:/minimoi/data/guild/mc-evidence
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/interests:/minimoi/data/interests
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/mc-lessons:/minimoi/data/mc-lessons
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/model_gateway_receipts.jsonl", target: /minimoi/data/model_gateway_receipts.jsonl, bind: {create_host_path: false}}
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/research-config:/minimoi/data/research-config
+      - {type: bind, source: "${MINIMOI_ROOT:-/opt/minimoi}/data/research-config/config.json", target: /minimoi/data/research-config/config.json, bind: {create_host_path: false}}
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/research-intelligence:/minimoi/data/research-intelligence
+      - ${MINIMOI_ROOT:-/opt/minimoi}/data/research-library:/minimoi/data/research-library
       # Native image tools admit this exact owner-selected evidence workspace.
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-evidence:/home/node/.openclaw/workspace-cos-agent-a/mc-evidence:ro
       - ${MINIMOI_ROOT:-/opt/minimoi}/docs:/minimoi/docs
+      - ${MINIMOI_ROOT:-/opt/minimoi}/docs/design:/minimoi/docs/design
+      - ${MINIMOI_ROOT:-/opt/minimoi}/docs/specs:/minimoi/docs/specs
       # Read-only: root runs these scripts on every release, so a writable copy here would let an agent run code as
       # root on the host (26 Oct 2026).
       - ${MINIMOI_ROOT:-/opt/minimoi}/scripts:/minimoi/scripts:ro

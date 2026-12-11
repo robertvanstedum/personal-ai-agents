@@ -48,8 +48,74 @@
     "cos-agent-a-state:/home/node/.openclaw",
     "cos-agent-a-auth:/home/node/.config/openclaw",
     "${MINIMOI_ROOT:-/opt/minimoi}/data:/minimoi/data",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/annotations:/minimoi/data/annotations",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/curator:/minimoi/data/curator",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/curator-config:/minimoi/data/curator-config",
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/curator-config/curator_sources.json",
+     "target": "/minimoi/data/curator-config/curator_sources.json",
+     "type": "bind"
+    },
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_archive:/minimoi/data/curator_archive",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_cache:/minimoi/data/curator_cache",
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_costs.json",
+     "target": "/minimoi/data/curator_costs.json",
+     "type": "bind"
+    },
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/curator_history.json",
+     "target": "/minimoi/data/curator_history.json",
+     "type": "bind"
+    },
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/german:/minimoi/data/german",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/guild:/minimoi/data/guild",
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/cos_context.json",
+     "target": "/minimoi/data/guild/cos_context.json",
+     "type": "bind"
+    },
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/limits:/minimoi/data/guild/limits",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-agent-evidence:/minimoi/data/guild/mc-agent-evidence",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-evidence:/minimoi/data/guild/mc-evidence",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/interests:/minimoi/data/interests",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/mc-lessons:/minimoi/data/mc-lessons",
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/model_gateway_receipts.jsonl",
+     "target": "/minimoi/data/model_gateway_receipts.jsonl",
+     "type": "bind"
+    },
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/portuguese:/minimoi/data/portuguese",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/research-config:/minimoi/data/research-config",
+    {
+     "bind": {
+      "create_host_path": false
+     },
+     "source": "${MINIMOI_ROOT:-/opt/minimoi}/data/research-config/config.json",
+     "target": "/minimoi/data/research-config/config.json",
+     "type": "bind"
+    },
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/research-intelligence:/minimoi/data/research-intelligence",
+    "${MINIMOI_ROOT:-/opt/minimoi}/data/research-library:/minimoi/data/research-library",
     "${MINIMOI_ROOT:-/opt/minimoi}/data/guild/mc-evidence:/home/node/.openclaw/workspace-cos-agent-a/mc-evidence:ro",
     "${MINIMOI_ROOT:-/opt/minimoi}/docs:/minimoi/docs",
+    "${MINIMOI_ROOT:-/opt/minimoi}/docs/design:/minimoi/docs/design",
+    "${MINIMOI_ROOT:-/opt/minimoi}/docs/specs:/minimoi/docs/specs",
     "${MINIMOI_ROOT:-/opt/minimoi}/scripts:/minimoi/scripts:ro",
     "${MINIMOI_ROOT:-/opt/minimoi}/agent_logs:/minimoi/agent_logs",
     "${MINIMOI_ROOT:-/opt/minimoi}/cos/inbox:/minimoi/cos/inbox:ro",

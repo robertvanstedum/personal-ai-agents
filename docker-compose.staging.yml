@@ -87,6 +87,18 @@ services:
     pull_policy: never
     ports:
       - "127.0.0.1:18790:18789"
+    # Staging's own mounted folders under data/, pinned for CoS like the ones in docker-compose.prod.yml.
+    volumes:
+      - ${MINIMOI_ROOT:?}/data/cos-turns:/minimoi/data/cos-turns
+      - ${MINIMOI_ROOT:?}/data/jobs:/minimoi/data/jobs
+      - ${MINIMOI_ROOT:?}/data/mc-turns:/minimoi/data/mc-turns
+      - ${MINIMOI_ROOT:?}/data/media:/minimoi/data/media
+      - ${MINIMOI_ROOT:?}/data/records:/minimoi/data/records
+      - ${MINIMOI_ROOT:?}/data/usage:/minimoi/data/usage
+      - ${MINIMOI_ROOT:?}/data/usage/cos-bot:/minimoi/data/usage/cos-bot
+      - ${MINIMOI_ROOT:?}/data/usage/cos-scheduler:/minimoi/data/usage/cos-scheduler
+      - ${MINIMOI_ROOT:?}/data/usage/portal:/minimoi/data/usage/portal
+      - ${MINIMOI_ROOT:?}/data/workshops:/minimoi/data/workshops
 
   curator:
     image: minimoi-staging/curator:${MINIMOI_IMAGE_TAG:?run scripts/staging/build.sh}
