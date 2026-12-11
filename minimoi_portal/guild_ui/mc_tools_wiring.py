@@ -398,6 +398,33 @@ def owns_actions(environ, principal) -> bool:
     return cfg is not None and principal == cfg["principal"]
 
 
+def card_is_open(environ, principal, conversation_id, codes) -> bool:
+    """True when an approval card is waiting: one of ``codes``, in any of the owner's conversations, or, with no code
+    named, any card in this one. Also True when that cannot be read: the platform never says what it does not know."""
+    cfg = settings(environ)
+    if cfg is None or cfg["principal"] != principal:
+        return True
+    live = "principal_id=%s AND environment=%s AND state='pending' AND expires_at > clock_timestamp()"
+    owner = (principal, cfg["environment"])
+    try:
+        conn = _connect(cfg["dsn"])()
+        try:
+            with conn, conn.cursor() as cur:
+                if codes:
+                    cur.execute(f"SELECT 1 FROM guild.mc_tool_proposals WHERE {live} AND code = ANY(%s) LIMIT 1",
+                                (*owner, list(codes)))
+                else:
+                    cur.execute(f"""SELECT 1 FROM guild.mc_tool_proposals WHERE {live} AND conversation_id=%s
+                        UNION ALL SELECT 1 FROM guild.mc_guest_proposals WHERE {live} AND conversation_id=%s LIMIT 1""",
+                                (*owner, conversation_id, *owner, conversation_id))
+                return cur.fetchone() is not None
+        finally:
+            conn.close()
+    except Exception:
+        _log.warning("mc tools: open cards could not be read")
+        return True
+
+
 def _conversation_floor(services, principal, conversation_id):
     """The notes floor of the owner's own, unarchived conversation, or None."""
     from .conversations import conversations_of

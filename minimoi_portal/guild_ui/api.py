@@ -3008,6 +3008,15 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         guarded, _ = enforce_file_claims(result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
     if result.status == "answered":
+        from domains.cos.claim_truth import enforce_card_claims
+        from .mc import TurnResult
+        from .mc_tools_wiring import card_is_open
+        guarded, unbacked = enforce_card_claims(
+            result.text, lambda codes: card_is_open(feature_environ(), principal, conv["id"], codes))
+        if unbacked:
+            _mc_log().warning("mc turn %s: the reply invited an approval with no card open", turn_id)
+            result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
+    if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified
             # receipt is authored by the platform; model backend/usage remain on the turn for cost attribution.
