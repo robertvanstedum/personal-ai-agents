@@ -42,3 +42,26 @@ def test_every_tab_shows_the_rows_the_reading_gives(browser, server, fresh_queue
     expect(page.locator('[data-bl-view="roadmap"]')).to_have_attribute("aria-pressed", "true")
     assert not [e for e in errors if not re.search("favicon", e)], errors
     ctx.close()
+
+
+def test_a_tab_opens_grouped_by_status_and_can_be_listed_by_date(browser, server, fresh_queue):  # noqa: F811
+    """The owner's choice, 11 Dec 2026: by status is how a tab opens; the Updated column lists it by date."""
+    shutil.copy(REPO / "data/guild/build_queue.json", server["queue"])
+    ctx, page = _context(browser, server)
+    go(page, f"{server['url']}/guild-next/guild/build/log")
+    page.click('[data-bl-view="roadmap"]')
+    groups = page.locator("[data-bl-body] tr.bl-group")
+    names = [t.split(" · ")[0] for t in groups.all_inner_texts()]
+    assert names and len(names) == len(set(names)), names                  # one block for each status
+    assert sum(int(t.split(" · ")[1]) for t in groups.all_inner_texts()) == page.locator("[data-bl-row]").count()
+    expect(page.locator('th[data-col="status"]')).to_have_attribute("aria-sort", "ascending")
+    page.click('[data-bl-sort="updated"]')
+    expect(groups).to_have_count(0)
+    days = page.locator('[data-bl-body] td[data-col="updated"]').evaluate_all("els => els.map(e => e.title)")
+    assert days == sorted(days, reverse=True), "by date, newest first"
+    page.click('[data-bl-sort="status"]')
+    expect(groups).to_have_count(len(names))
+    page.click('[data-bl-view="next"]')                                    # Ranked keeps its own order, no headings
+    page.click('[data-bl-sort="rank"]')
+    expect(groups).to_have_count(0)
+    ctx.close()

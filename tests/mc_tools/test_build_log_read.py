@@ -69,17 +69,17 @@ class Views(Base):
     def test_the_roadmap_is_the_pages_stage_filter_in_the_pages_order_with_true_totals(self):
         message, data = self.view(view="roadmap", role="staging")
         # ranked first, then newest update first; #6 is held at idea by a condition; #10 is unreadable and never hidden
-        self.assertEqual(self.numbers(data), [3, 10, 6, 4, 2, 7])
+        self.assertEqual(self.numbers(data), [3, 6, 2, 4, 7, 10])
         self.assertEqual((data["total"], data["items_in_build_log"]), (6, 10))
         self.assertIn("Build Log tab Roadmap (Stage idea, backlog or deferred, with or without a condition (deferred is paused, never done)): 6 of 10 items.", message)
         self.assertIn("1. #3 “Item 3”: backlog, rank 2, updated 2026-11-03", message)
-        self.assertIn("3. #6 “Item 6”: idea · blocked, no rank", message)
+        self.assertIn("2. #6 “Item 6”: idea · blocked, no rank", message)
         self.assertIn("staging's own Build Log", message)
         self.assertTrue(any("status of 1 rows" in u for u in data["could_not_see"]))
 
     def test_each_view_and_stage(self):
-        for name, numbers in (("ranked", [5, 3, 10]), ("ready", [10, 8]), ("in_progress", [5, 10, 9]),
-                              ("trouble", [10, 9, 6]), ("all", [5, 3, 10, 9, 8, 6, 4, 2, 1, 7])):
+        for name, numbers in (("ranked", [5, 3, 10]), ("ready", [8, 10]), ("in_progress", [5, 9, 10]),
+                              ("trouble", [6, 9, 10]), ("all", [5, 3, 6, 2, 8, 9, 1, 4, 7, 10])):
             self.assertEqual(self.numbers(self.view(view=name)[1]), numbers, name)
         for stage, numbers in (("deferred", [4, 7]), ("idea", [6, 2]), ("blocked", [6]), ("unknown", [10]),
                                ("cancelled", [])):
@@ -127,7 +127,8 @@ class Views(Base):
     def test_a_tab_s_rows_are_the_rows_the_page_s_own_answer_lists_for_it(self):
         rows = self.queue().list_items().data                    # what GET /api/v1/queue?scope=all hands the page
         for name, key in B.VIEWS.items():
-            page = sorted((r for r in rows if key in r["views"]), key=lambda r: r["default_position"])
+            place = "default_position" if key == "next" else "grouped_position"
+            page = sorted((r for r in rows if key in r["views"]), key=lambda r: r[place])
             self.assertEqual(self.numbers(self.view(view=name)[1]), [r["id"] for r in page], name)
         self.assertEqual([key for key, _, _ in LiveBuildQueue.views], list(B.VIEWS.values()))
 
@@ -137,7 +138,7 @@ class Views(Base):
             self.assertNotIn("['idea', 'backlog', 'deferred']", script)
             self.assertNotIn("VIEWS", script)
         self.assertIn("inSavedView(r, ui.view)", (JS / "build_log.js").read_text())
-        self.assertIn("a.default_position - b.default_position", (JS / "build_log.js").read_text())
+        self.assertIn("tabOrder(a) - tabOrder(b)", (JS / "build_log.js").read_text())
         self.assertNotIn('"deferred"', Path(B.__file__).read_text())
 
 
@@ -147,7 +148,7 @@ class OneItem(Base):
         got = data["item"]
         self.assertEqual((data["found"], got["title"], got["stage"], got["rank"]),
                          (True, "Career Two-Page Redesign", "deferred", None))
-        self.assertEqual(got["views"][0], {"view": "roadmap", "label": "Roadmap", "position": 6, "of": 6})
+        self.assertEqual(got["views"][0], {"view": "roadmap", "label": "Roadmap", "position": 5, "of": 6})
         self.assertEqual(got["revision"], qs.content_digest(ITEMS[6]))
         for words in ("Build Log item #7 “Career Two-Page Redesign”.", "Summary: “Two pages, not one.”",
                       "Owner's words as kept: “Split it now and say yes”", "Also the print layout.", "Parked.",
@@ -287,10 +288,31 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_the_reading_asks_for_grouping_by_default_and_another_order_on_request():
+def test_the_reading_asks_for_headings_by_stage_and_another_order_on_request():
     from core.mc_tools import build_log_read as B
     for view in ("roadmap", "all", "in_progress", "ready", "trouble", "unassigned_release", None):
         said = B.how_to_list(view)
-        assert "grouped by stage" in said and "such as by date or by number" in said and "every page" in said
+        assert "a heading for each stage" in said and "such as by date or by number" in said and "every page" in said
     ranked = B.how_to_list("ranked")
-    assert "by rank" in ranked and "grouped by stage" not in ranked and "another order" in ranked
+    assert "heading" not in ranked and "another order" in ranked
+
+
+def test_a_tab_opens_ranked_first_then_by_stage_newest_first_within():
+    from minimoi_portal.guild_ui.adapters import build_log_views as V
+
+    def row(n, stage, day, rank=None, known=True):
+        return {"id": n, "stage": stage, "status_known": known, "owner_rank": rank, "last_transition_at": day}
+
+    rows = [row(1, "backlog", "2025-01-09"), row(2, "idea", "2025-01-01"), row(3, "deferred", "2025-01-08", rank=1),
+            row(4, "idea", "2025-01-05"), row(5, "", "2025-01-10", known=False), row(6, "backlog", "2025-01-02")]
+    V.place(rows)
+    assert [r["id"] for r in sorted(rows, key=lambda r: r["grouped_position"])] == [3, 4, 2, 1, 6, 5]
+    assert [r["id"] for r in sorted(rows, key=lambda r: r["default_position"])] == [3, 5, 1, 4, 6, 2]
+
+
+def test_the_stage_path_is_the_one_the_page_offers():
+    import re
+    from minimoi_portal.guild_ui.adapters import build_log_views as V
+    script = (JS / "build_log_rules.js").read_text()
+    offered = re.search(r"STAGE_ORDER = \[(.*?)\]", script)[1]
+    assert tuple(re.findall(r"'(\w+)'", offered)) == V.STAGE_PATH
