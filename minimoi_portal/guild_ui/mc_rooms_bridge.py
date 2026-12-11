@@ -24,7 +24,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from core.model_routes import RouteRefused, role_snapshot_for
-from domains.cos.claim_truth import CARD_NOTICE, enforce_card_claims
 from services.rooms_worker.journal import TurnJournal, RoomBridgeError, encoded
 
 PATH = '/internal/mc/v1/rooms'
@@ -358,11 +357,10 @@ class Bridge:
         finally:
             conn.close()
 
-    def card_claim_unbacked(self, conversation_id, reply):
-        """Whether ``reply`` invites an approval while MiniMoi has no card open for it."""
-        from .mc_tools_wiring import card_is_open
-        return bool(enforce_card_claims(
-            reply, lambda codes: card_is_open(self.environ, self.principal, conversation_id, codes))[1])
+    def guard_reply(self, reply):
+        """The room's line for a reply that asks for a yes while Master Craftsman has no such card."""
+        from .mc_tools_wiring import guard_card_claims
+        return guard_card_claims(self.environ, self.principal, reply)
 
     def published_proposal(self, conversation_id):
         """The published, pending tool proposal MC left in this turn's conversation, as Records' room_proposal, or
@@ -546,11 +544,9 @@ class Bridge:
                         lines.extend(self.recorded_refusals(conv['id'], note_id, ledger))
                     except Exception:
                         _log.warning('MC room turn %s: refusal diagnostics unavailable', correlation)
-                    if self.card_claim_unbacked(conv['id'], said):
-                        _log.warning('MC room turn %s: the reply invited an approval with no card open', correlation)
-                        lines.append(CARD_NOTICE)
                     if lines:
                         said = said.rstrip() + '\n\n' + '\n'.join(lines)
+                    said = self.guard_reply(said)
                     output = result('done', 'done', said)
                     try:
                         offer = self.published_proposal(conv['id'])

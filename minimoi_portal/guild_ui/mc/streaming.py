@@ -183,6 +183,7 @@ class StreamContext:
     on_stop: Callable[[], None] = lambda: None
     on_answered: Callable[[], None] = lambda: None   # called once, only when the turn ended answered and its reply was kept (never for a failure, timeout or cancel)
     job_hook: object = None              # jobs.JobHook: lets the reply PROPOSE a job (None: a reply is kept exactly as written)
+    guard: Callable[[str], str] = lambda text: text      # platform truth lines added to the reply before it is kept
     # The turn ledger's end (mc/ledger_gate.Turn.finish_stream): called exactly once, when the
     # backend work has ended (or never started), never when the browser merely goes away.
     on_end: Callable | None = None
@@ -396,6 +397,10 @@ class StreamRun:
                             if ctx.job_hook is not None and not decided and keep_text == text:
                                 decided = True                              # a short reply was held back while it might have been a proposal
                                 self._put(("delta", text))
+                            try:
+                                keep_text = ctx.guard(keep_text)
+                            except Exception:
+                                _log.exception("mc turn %s: the reply guard failed", ctx.turn_id)
                             answered, reply_note = self._keep(keep_text)      # kept now: a disconnect cannot lose it
                         else:
                             failure = Failure("no_run_status")

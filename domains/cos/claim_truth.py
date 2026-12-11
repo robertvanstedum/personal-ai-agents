@@ -161,38 +161,43 @@ def enforce_file_claims(reply: str) -> tuple[str, int]:
 
 # ── Approval cards ───────────────────────────────────────────────────────────
 # MiniMoi creates every approval card itself and posts it with its code, so it knows whether one is open. A reply that
-# tells the owner to approve when none is open (staging, 11 Dec 2026: "The card ... is ready; reply yes and its code",
-# with no tool call in the turn) gets one platform line saying so. The reply itself is left as written.
+# tells the owner to say yes with a code when Master Craftsman has no card (staging, 11 Dec 2026: "The card ... is
+# ready; reply yes and its code", with no tool call in the turn) gets one platform line. The reply is left as written.
+# Deliberately narrow: other cards exist (Chief of Staff's, send cards, supervision decisions, pending actions), so the
+# line is worded about Master Craftsman's cards only, and a missed claim is better than denying a real card.
 CARD_NOTICE = (
-    "Platform: MiniMoi has no open approval card for this, so a “yes” would start nothing. A card is real only when "
-    "MiniMoi posts it with its code. Ask again if you want one."
+    "Platform: Master Craftsman has no open approval card matching this. A card is real only when MiniMoi posts it "
+    "with its code, so if you do not see one, there is nothing to say yes to. Ask for it again."
 )
 _CARD_CODE = re.compile(r"\bP-[A-Z0-9]{4}\b")
-# Only an invitation to approve, or an approval or proposal card said to be there: "card" and "proposal" alone also mean
-# handbook cards and written proposals.
-_CARD_CLAIM = re.compile(
-    r"\b(?:reply(?:ing)?|say(?:ing)?|type|answer(?:ing)?)\b[^.!?\n]{0,30}?\byes\b[^.!?\n]{0,60}?(?:\bcode\b|\bP-[A-Z0-9]{4}\b)|"
-    r"\bapprov\w*\b[^.!?\n]{0,80}?\byes\b[^.!?\n]{0,40}?\bcode\b|"
-    r"\b(?:approval|proposal)\s+card\b[^.!?\n]{0,60}?\b(?:is\s+(?:now\s+)?(?:ready|up|posted|waiting|below)|has\s+been\s+(?:posted|created|opened)|will\s+appear)\b|"
-    r"\bwill\s+appear\b[^.!?\n]{0,30}?\b(?:approval|proposal)\s+card\b",
+_OTHER_CARDS = re.compile(r"\b[SD]-[A-Z0-9]{1,6}\b|\bCoS\b|\bChief of Staff\b")
+_INVITES_YES = re.compile(
+    r"(?:\b(?:reply|say|type|answer)|\bby\s+(?:replying|saying|typing))\b[^.!?\n]{0,30}?\byes\b"
+    r"[^.!?\n]{0,60}?(?:\bcode\b|\bP-[A-Z0-9]{4}\b)",
     re.IGNORECASE,
 )
+# "A build starts only when you reply yes with the code" explains the rule; it invites nothing now.
+_EXPLAINS = re.compile(r"\b(?:when|if|only|would|once|after|before|until|whenever|unless)\b", re.IGNORECASE)
 
 
 def card_claim(reply: str) -> list[str] | None:
-    """None when the reply invites no approval; else the card codes it names (possibly none). Lines quoted with ">"
-    and negated clauses are not claims."""
+    """None when the reply invites no yes-with-a-code; else the card codes it names (possibly none). Lines quoted with
+    ">", negated or explanatory clauses, and replies about other kinds of card are not claims."""
+    if _OTHER_CARDS.search(reply):
+        return None
     for line in reply.splitlines():
         if line.lstrip().startswith(">"):
             continue
         plain = re.sub(r'[*_`"“”]', "", line)
-        if any(not _negated_before(plain, m.start()) for m in _CARD_CLAIM.finditer(plain)):
-            return sorted(set(_CARD_CODE.findall(reply)))
+        for match in _INVITES_YES.finditer(plain):
+            clause = _CLAUSE_BREAK.split(plain[:match.start()])[-1]
+            if not _NEGATED.search(clause) and not _EXPLAINS.search(clause):
+                return sorted(set(_CARD_CODE.findall(reply)))
     return None
 
 
 def enforce_card_claims(reply: str, card_is_open) -> tuple[str, int]:
-    """(reply, plus CARD_NOTICE when it invites an approval and ``card_is_open(codes)`` says no card waits)."""
+    """(reply, plus CARD_NOTICE when it invites a yes and ``card_is_open(codes)`` says no such card exists)."""
     codes = card_claim(reply)
     if codes is None or card_is_open(codes):
         return reply, 0

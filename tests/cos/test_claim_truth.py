@@ -130,9 +130,9 @@ NO_CARD = lambda codes: False
     "reply yes and its code to approve.",
     'Reply "yes" and the code to approve it.',
     "To start it, reply **yes P-ZZZ9**.",
-    "The approval card is ready below.",
+    "If you want that, reply yes and the code.",
 ])
-def test_an_invitation_to_approve_with_no_card_open_gets_the_platform_line(reply):
+def test_asking_for_a_yes_with_no_card_gets_the_platform_line(reply):
     text, count = enforce_card_claims(reply, NO_CARD)
     assert count == 1 and text == f"{reply}\n\n{CARD_NOTICE}"
 
@@ -140,7 +140,13 @@ def test_an_invitation_to_approve_with_no_card_open_gets_the_platform_line(reply
 @pytest.mark.parametrize("reply", [
     "No repository is configured for issue writes here, so nothing was proposed.",
     "Your approval of P-SYBQ went through, and the job is queued.",
-    "Open the card for item 913; your proposal is ready to read.",
+    "Thanks for replying yes with the code; the job is queued.",
+    "Builds only start when you reply yes with the code, so a plain yes never starts one.",
+    "I can propose it; you would then reply yes and the code.",
+    "CoS's card is in this room: reply yes and its code to approve it.",
+    "To send it, reply yes and the code S-AB2C.",
+    "To answer the decision, reply yes and the code D-12.",
+    "The approval card is posted below; press Approve or say approve it.",
     "> reply yes and its code",
     "Do not reply yes and the code until I have checked it.",
     "A plain yes is not enough for a build.",
@@ -149,7 +155,7 @@ def test_other_talk_about_cards_and_approval_is_left_alone(reply):
     assert card_claim(reply) is None and enforce_card_claims(reply, NO_CARD) == (reply, 0)
 
 
-def test_an_open_card_is_left_alone_and_its_codes_are_what_is_asked_about():
+def test_a_card_that_exists_is_left_alone_and_its_codes_are_what_is_asked_about():
     asked = []
     reply = "To start it, reply yes P-366N. To drop it, reply no."
     assert enforce_card_claims(reply, lambda codes: asked.append(codes) or True) == (reply, 0)
