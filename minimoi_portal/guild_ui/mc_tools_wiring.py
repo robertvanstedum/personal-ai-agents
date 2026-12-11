@@ -859,8 +859,13 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
     requests = None
     if ledger_root is not None and os.path.isdir(str(ledger_root)):
         requests = lambda: open_agent_requests(str(ledger_root))
+    queue = None
+    store = build_log_store(environ)
+    if store is not None:                        # #913: the Build Log page's own reader over the same file
+        from .adapters import LiveBuildQueue
+        queue = LiveBuildQueue(store)
     return Readings(reader if reader is not None else github_api_reader(cfg),
-                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests)
+                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue)
 
 
 def open_agent_requests(root):

@@ -75,6 +75,20 @@
       "status": "implemented"
     },
     {
+      "id": "guild.build_log.view",
+      "kind": "read",
+      "label": "List a Build Log view or stage",
+      "mc_tool": "minimoi_build_log_view",
+      "status": "implemented"
+    },
+    {
+      "id": "guild.build_log.item",
+      "kind": "read",
+      "label": "Read one Build Log item by number",
+      "mc_tool": "minimoi_build_log_item",
+      "status": "implemented"
+    },
+    {
       "id": "web.page.read",
       "kind": "read",
       "label": "Read a public web page",

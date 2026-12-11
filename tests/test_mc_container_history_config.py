@@ -67,7 +67,9 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     assert "minimoi_owner_telegram" in minimoi
     # 64: +change_impact, +live_status, +work_status (INIT-2026-0029 block 3): read-only, tier 1.
     assert {"minimoi_change_impact", "minimoi_live_status", "minimoi_work_status"} <= set(minimoi)
-    assert len(minimoi) == 64
+    # 66: +build_log_view, +build_log_item (#913): read-only, tier 1.
+    assert {"minimoi_build_log_view", "minimoi_build_log_item"} <= set(minimoi)
+    assert len(minimoi) == 66
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.36").rglob("*.md")]

@@ -215,9 +215,10 @@ class Readings:
     ``requests()``: open agent requests. Each is optional; what is missing is said."""
 
     def __init__(self, reader=None, *, facts=None, waiting=None, requests=None, root: Path = ROOT,
-                 delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic):
+                 delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic, queue=None):
         self.reader, self.facts = reader, dict(facts or {})
         self.waiting, self.requests = waiting, requests
+        self.queue = queue                      # the Build Log page's own reader (LiveBuildQueue), or None
         self.root, self.delivery_record, self.clock = Path(root), Path(delivery_record), clock
 
     # ── shared ──
@@ -617,6 +618,15 @@ class Readings:
             except (OSError, ValueError, KeyError, TypeError):
                 raise Unread("record_unreadable") from None
         return r.read("production delivery record", read, miss="the host's delivery record")
+
+    # ── the Build Log (#913): core/mc_tools/build_log_read.py ──
+    def build_log_view(self, view=None, stage=None, start=1):
+        from . import build_log_read
+        return build_log_read.view(self.queue, role=self.facts.get("role"), view=view, stage=stage, start=start)
+
+    def build_log_item(self, number):
+        from . import build_log_read
+        return build_log_read.item(self.queue, number, role=self.facts.get("role"))
 
     # ── 3. what is in flight and what is waiting ──
     def work_status(self):
