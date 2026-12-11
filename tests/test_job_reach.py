@@ -1,7 +1,7 @@
 """Could a delegated job start now (11 Dec 2026), and the words for no."""
 from datetime import datetime, timedelta, timezone
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 from core.mc_tools.build_brief import MINUTES
 from minimoi_portal.guild_ui import jobs
 

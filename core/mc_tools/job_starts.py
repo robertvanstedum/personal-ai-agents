@@ -13,7 +13,7 @@ import hashlib
 import json
 from uuid import UUID
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 from core.minimoi_actions.context import ActionContractError
 from core.minimoi_actions.receipts import EffectIntent, _cursor
 from . import effects
