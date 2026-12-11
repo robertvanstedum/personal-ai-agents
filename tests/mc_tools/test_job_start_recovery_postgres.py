@@ -78,6 +78,14 @@ class JobStartRecovery(Base, unittest.TestCase):
         self.assertEqual((again['state'], again['repeated'], again.get('code')), ('verified', True, None))
         self.assertEqual(self.starts, [])
 
+    def test_the_portals_yes_says_queued_not_running_when_no_runner_can_take_it(self):
+        """11 Dec 2026: the portal always gives lookup_job, so its yes is answered here, not by proposals._run_research."""
+        self.offer()
+        said = self.say(self.props(runner_away=lambda actor: {'since': None}), 'yes', 'confirm')
+        self.assertTrue(said['reply'].startswith("Queued, not running. Your Mac can't be reached ("), said)
+        self.assertIn('within 30 minutes', said['reply'])
+        self.assertEqual((said['operation']['state'], len(self.starts)), ('verified', 1))
+
     def test_concurrent_recovery_enqueues_once(self):
         props = self.props()
         pid = self.prepare(props)

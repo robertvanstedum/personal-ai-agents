@@ -1549,7 +1549,7 @@ def _owner_tool_proposal_command(found):
     delegated research, Meu Português invites. Only while such a proposal waits in this conversation; otherwise the
     model answers. Model output never reaches here: only the owner's own kept note does."""
     from . import feature_environ
-    from .mc_tools_wiring import proposal_reader, proposals, settings
+    from .mc_tools_wiring import proposal_reader, proposals, runner_away_reader, settings
     environ = feature_environ()
     cfg = settings(environ)
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
@@ -1566,6 +1566,7 @@ def _owner_tool_proposal_command(found):
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
                         lookup_job=lambda p: _lookup_proposed_job(found, p),
                         job_blocked=_proposed_job_blocked,
+                        runner_away=runner_away_reader(current_app._get_current_object(), request.blueprint),
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:

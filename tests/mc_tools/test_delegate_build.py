@@ -651,3 +651,48 @@ def test_the_read_back_says_the_relays_totals_and_what_the_build_started_from():
     text, data = delegated_job_words(job_record(scope="build", detail=detail, design=None), 6000)
     assert "(Result: 1 failed, 6,454 passed.)" in text and "COS_SOUL_FILE" not in text
     assert "It was built from 49f0d5bf" in text and data["base_ref"] == detail["base_ref"]
+
+
+# ── 11 Dec: told at the moment of asking that it cannot start now ──
+
+HEARD = (NOW - timedelta(minutes=20)).timestamp()
+
+
+def away(world):
+    world.service.runner_away = world.proposals.runner_away = lambda actor: {"since": HEARD}
+    return world
+
+
+@pytest.mark.parametrize("tool", ["minimoi_delegate_build", "minimoi_delegate_research"])
+def test_with_the_runner_away_the_card_and_the_reply_say_so_before_and_after_the_yes(tool):
+    w = away(World())
+    r = w.propose(tool)
+    assert r["status"] == "needs_confirmation", r
+    code, card = r["data"]["code"], w.card()
+    minutes = 60 if tool == "minimoi_delegate_build" else 30
+    first = card.split("\n")[2]
+    assert first.startswith("Your Mac can't be reached (last heard ") and "so this job can't start now." in first
+    assert f"dropped if your Mac has not picked it up within {minutes} minutes." in first
+    how = (f"reply “yes {code}”" if tool == "minimoi_delegate_build"        # a build always needs its code
+           else f"reply “yes” as your next message (or “yes {code}”)")
+    assert f"Queue it: {how}. Not now: reply “no”." in card
+    assert "Say FIRST, in these words: “Your Mac can't be reached" in r["message"] and "never say it is" in r["message"]
+    said = w.say(f"yes {code}")
+    assert said["reply"].startswith("Queued, not running. Your Mac can't be reached (last heard "), said
+    assert f"within {minutes} minutes" in said["reply"] and len(w.started) == 1       # it is queued, as he asked
+
+
+def test_with_the_runner_heard_from_nothing_changes():
+    w = World()
+    w.service.runner_away = w.proposals.runner_away = lambda actor: None
+    r = w.propose()
+    assert "can't be reached" not in w.card() and "Say FIRST" not in r["message"] and "to start it" in w.card()
+
+
+def test_a_reach_that_cannot_be_read_never_costs_the_proposal_or_the_yes():
+    def broken(actor):
+        raise OSError("down")
+    w = World()
+    w.service.runner_away = w.proposals.runner_away = broken
+    code = w.propose()["data"]["code"]
+    assert "can't be reached" not in w.card() and w.say(f"yes {code}")["reply"].startswith("Started:")

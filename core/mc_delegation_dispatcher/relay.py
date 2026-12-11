@@ -99,21 +99,22 @@ class DelegationRelay:
             text = row["output_text"] or _plain_outcome(row)
         waiting = None
         if row["state"] == "queued" and state == "running":      # nothing has picked it up: never shown as running
-            waiting = {"runner_silent_since": self._runner_silent_since(row.get("actor"))}
+            gone = self.away(row.get("actor"))
+            waiting = {"runner_away": gone is not None, "runner_silent_since": (gone or {}).get("since")}
         from minimoi_portal.guild_ui.mc.job_relay import clean_status
         return "ok", clean_status({"waiting": waiting, "state": state, "elapsed_s": max(0, elapsed), "heartbeat_age_s": hb,
                                    "result": {"text": text} if text is not None else None,
                                    "audit": {"available": False}, "writes": [], "error_class": error,
                                    "detail": row["result_detail"]})     # a build's branch, tests, pull request (#693)
 
-    def _runner_silent_since(self, actor):
-        """Unix time of the last contact of the runners that do ``actor``'s jobs when none has been heard from for
-        RUNNER_SILENT_S, else None. A read that fails claims nothing."""
+    def away(self, actor):
+        """reach.away for ``actor``'s jobs now: None when one could start, or when the runners cannot be read (nothing
+        is claimed from a failed read)."""
+        # Imported here: the Mac runner's installed bundle holds this package and little else of core.
+        from core import job_reach
+
         try:
-            mine = [r for r in self.store.runner_contacts() if _does(r["capabilities"], actor)]
-            if not mine or any((r["now"] - r["seen_at"]).total_seconds() < RUNNER_SILENT_S for r in mine):
-                return None
-            return max(r["seen_at"] for r in mine).timestamp()
+            return job_reach.away(self.store.runner_contacts(), actor)
         except Exception:
             return None
 
@@ -122,16 +123,6 @@ class DelegationRelay:
             return self.store.stop(job_id)
         except Exception:
             return "unreachable"
-
-
-RUNNER_SILENT_S = 15 * 60               # as the supervisor tells the owner (core/supervision/watch.py)
-
-
-def _does(capabilities, actor) -> bool:
-    """Version 1 reports an object, version 2 a list with "actor:<name>"."""
-    if isinstance(capabilities, dict):
-        return actor in (capabilities.get("cost_enforced_actors") or [])
-    return isinstance(capabilities, list) and f"actor:{actor}" in capabilities
 
 
 def _plain_outcome(row) -> str:
@@ -145,6 +136,10 @@ class RoutingRelay:
 
     def __init__(self, mc_relay, delegation_relay: DelegationRelay):
         self.mc, self.delegation = mc_relay, delegation_relay
+
+    def away(self, actor):
+        ask = getattr(self.delegation, "away", None)         # a relay that cannot say claims nothing
+        return ask(actor) if ask is not None else None
 
     @property
     def connected(self) -> bool:

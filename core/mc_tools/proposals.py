@@ -27,6 +27,7 @@ unstarted intents and reconciles already-dispatched starts by exact identity.
 from __future__ import annotations
 
 import hashlib
+import time
 import logging
 import re
 from contextlib import contextmanager
@@ -35,6 +36,7 @@ from uuid import UUID
 from core.minimoi_actions.context import ActionContext, ActionContractError
 from core.minimoi_actions.receipts import EffectIntent, _cursor
 
+from core import job_reach as reach
 from . import effects, offers
 from .service import _CODE_ALPHABET
 
@@ -251,7 +253,7 @@ def _reply(text, state, **extra):
 
 
 class ToolProposals:
-    def __init__(self, connect, *, principal: str, environment: str, start_research=None, invite=None, start_build=None,
+    def __init__(self, connect, *, principal: str, environment: str, start_research=None, invite=None, start_build=None, runner_away=None,
                  file_issue=None, comment_issue=None, update_issue=None, guest_rejects: bool = False, lessons=None,
                  read_shown=None, lookup_job=None, job_blocked=None,
                  display_tz: str = offers.DISPLAY_TZ, clock=None, policy=None, admission=None):
@@ -264,6 +266,7 @@ class ToolProposals:
         self.start_research, self.invite, self.file_issue = start_research, invite, file_issue
         # start_build(proposal) -> (state, job_id | None): like start_research, scope build (Robert's confirmed yes).
         self.start_build = start_build
+        self.runner_away = runner_away             # runner_away(actor) -> reach.away's answer, or None
         self.lookup_job = lookup_job
         # job_blocked(proposal) -> a HELD_WORDS code or None: reads only, asked before a job's approval is recorded.
         self.job_blocked = job_blocked
@@ -838,6 +841,18 @@ class ToolProposals:
         return _reply(f"Ticket {number} created: a data-repair request for {', '.join(p['payload']['refs'])} "
                       f"({p['payload']['change']}).", "verified", issue=number, receipt_id=str(receipt["receipt_id"]))
 
+    def _queued_not_running(self, p, minutes) -> str:
+        """The reply to a yes when no runner can take the job, else "". Never raises: the job is already queued."""
+        try:
+            found = self.runner_away(p["payload"]["agent"]) if self.runner_away is not None else None
+        except Exception:
+            _log.warning("mc tool delegation: runner reach unreadable")
+            return ""
+        if not found:
+            return ""
+        return (f"Queued, not running. {reach.line(found, time.time())} {reach.dropped(minutes)} Say stop if you would "
+                "rather not.")
+
     def _run_research(self, effect, p):
         who = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}[p["payload"]["agent"]]
         try:
@@ -853,6 +868,9 @@ class ToolProposals:
         if state != "started":
             return _reply(f"{who}'s research could not be started, so nothing is running.", "failed",
                           receipt_id=str(receipt["receipt_id"]))
+        queued = self._queued_not_running(p, reach.RESEARCH_MINUTES)
+        if queued:
+            return _reply(queued, "verified", receipt_id=str(receipt["receipt_id"]))
         return _reply(f"Started: {who} is researching your message, read-only, in the background on the Mac. "
                       "Its answer comes back here when it's done; say stop to cancel.", "verified",
                       receipt_id=str(receipt["receipt_id"]))
@@ -881,6 +899,9 @@ class ToolProposals:
         if state != "started":
             return _reply(f"{who}'s build could not be started, so nothing is running.", "failed",
                           receipt_id=str(receipt["receipt_id"]))
+        queued = self._queued_not_running(p, reach.BUILD_MINUTES)
+        if queued:
+            return _reply(queued, "verified", receipt_id=str(receipt["receipt_id"]))
         design = p["payload"]
         from .build_brief import COST_CAP_USD, MINUTES
         return _reply(f"Started: {who} is building the design “{design.get('design_title')}”, revision "

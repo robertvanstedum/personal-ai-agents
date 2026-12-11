@@ -240,18 +240,20 @@ def silent(rows=(), runners=(), **kw):
 
 def test_a_silent_runner_is_said_first_in_the_block_both_partners_read():
     text = words([], [runner(quiet=16 * 60)])
-    assert text.split("\n")[1].startswith("THE MAC'S JOB RUNNER IS SILENT: last heard from today 21:44.")
-    assert "Claude Code and Codex jobs wait" in text and "say this first" in text
+    assert text.split("\n")[1].startswith("THE MAC CAN'T BE REACHED: Your Mac can't be reached (last heard 21:44 CST), so "
+                                           "this job can't start now.")
+    assert "Claude Code or Codex job" in text and "offer to queue it" in text and "Never say such a job is running" in text
     assert len(silent(runners=[runner(quiet=16 * 60)], short=True)) < 170
 
 
 def test_no_silent_line_while_a_runner_is_heard_from_or_working_or_long_gone():
-    assert silent(runners=[runner(quiet=14 * 60)]) == ""
+    assert silent(runners=[runner(quiet=100)]) == ""
+    assert silent(runners=[runner(quiet=130)]) != ""
     assert silent([row(state="running")], [runner(quiet=3600)]) == ""
     assert silent(runners=[runner(quiet=3600), runner(quiet=20, rid="mac-2")]) == ""
     assert silent(runners=[runner(quiet=8 * 24 * 3600)]) == ""
     assert silent(runners=[]) == "" and aw.silent_line({"unreadable": "x"}) == ""
-    assert "Codex jobs wait" in silent(runners=[runner(quiet=3600, actors=("codex",))])
+    assert "for a Codex job" in silent(runners=[runner(quiet=3600, actors=("codex",))])
     # a job whose lease ran out is not work in progress
     assert silent([row(state="running", lease_until=NOW - timedelta(seconds=1))], [runner(quiet=3600)]) != ""
 
@@ -262,5 +264,12 @@ def test_the_voice_digest_gets_the_silent_runner_as_its_own_part(monkeypatch):
     monkeypatch.setattr(gui, "view", lambda environ, **kw: {"work": work})
     monkeypatch.setattr(gui, "enabled", lambda environ: True)
     monkeypatch.setattr(gui, "owner_of", lambda environ: "robert")
-    assert gui.runner_summary("robert", {}).startswith("The Mac job runner is silent since")
+    assert gui.runner_summary("robert", {}).startswith("Your Mac can't be reached (last heard")
     assert gui.runner_summary("guest", {}) == ""
+
+
+def test_a_version_2_host_is_never_offered_as_the_one_that_will_pick_a_job_up():
+    host = {**runner(quiet=5, rid="host-2"), "capabilities": ["actor:claude-code"]}
+    text = words([], [runner(quiet=3600), host])
+    assert "Runner host-2 (does the jobs of Claude Code): does not pick up jobs started here." in text
+    assert "picks up a job" not in text and "THE MAC CAN'T BE REACHED" in text
