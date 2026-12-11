@@ -362,6 +362,14 @@ def test_the_ownership_guard_sees_every_ordinary_way_to_import_the_backend(tmp_p
         assert _backend_importers(tmp_path / name) == ["domains/cos/consumer.py"], name
 
 
+def test_the_morning_gatherer_redeploys_nothing_and_the_portal_never_imports_it():
+    for path in ("scripts/morning/gather.py", "scripts/morning/in_flight.py", "scripts/morning/install_staging.sh"):
+        assert classify([path]) == ("documents", ()), path
+    root = Path(__file__).resolve().parent.parent
+    for path in (root / "minimoi_portal").rglob("*.py"):
+        assert "scripts.morning" not in path.read_text(errors="ignore"), path
+
+
 def test_the_ownership_guard_ignores_what_is_not_an_import_or_is_allowed(tmp_path):
     quiet = {
         "domains/cos/mention.py": "# core.workshop_journal is documented elsewhere\nNAME = 'from core import workshop_journal'\n",
