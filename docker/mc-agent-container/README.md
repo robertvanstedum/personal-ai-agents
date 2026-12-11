@@ -67,3 +67,31 @@ Sign-in state lives only on the `minimoi-dev-mc-claude-home` and `minimoi-dev-mc
 - Security test: `python3 -I scripts/ops/mc_container_security_test.py --receipt ~/minimoi-runtime/mc-container/SECURITY_TEST_n.json`
 - Stop (volumes kept): `docker compose -p minimoi-dev-mc --env-file ~/minimoi-runtime/mc-container/mc.env -f docker-compose.mc-agent.dev.yml down`
 - **Rollback:** nothing to roll back while the portal isn't pointed here. Native MC is untouched.
+
+## Stop, restart and OpenClaw's owner lease (11 Dec 2026)
+
+A recreate used to leave MC down for about 6 minutes on staging: the new container logged "Another Gateway owner lease is
+still active for this state directory" on attempts 1-5 and started on attempt 6.
+
+- **What the lease is.** A row (`gateway-owner`) in OpenClaw's state database, renewed every 30 s with a 300 s expiry.
+  Only the gateway's own shutdown deletes it. A new gateway takes it over early only if the recorded owner has the same
+  host name and its process is gone.
+- **Cause.** `start.sh` had no signal handling. `docker stop` sends TERM to the whole group (`tini -g`); the shell died at
+  once, tini (PID 1) exited with it, and the gateway was killed before it released the lease (`docker stop` returned in 0 s
+  and the gateway logged nothing after the TERM). The new container has a different host name, so OpenClaw could not
+  tell the old owner was dead and waited out the 300 s.
+- **Fix.** `start.sh` traps TERM/INT, keeps the shell alive, waits for the gateway's own shutdown and never retries after a
+  stop. Both compose files give `mc-agent` a fixed `hostname`, so even a hard kill (SIGKILL after the grace, OOM) is taken
+  over at once by the next container.
+- **Measured locally** (pinned OpenClaw 2026.9.6 image under `tini -g`, state on a volume, `--allow-unconfigured`, idle):
+
+  | | stop | next container ready |
+  |---|---|---|
+  | before (no trap) | 0 s; lease row left behind | 4 min 31 s, 8 failed attempts |
+  | after (trap) | 1 s; "shutdown completed cleanly in 205ms"; no lease left | 9 s, no failed attempt |
+  | SIGKILL, fixed host name | lease left behind | 7 s, no failed attempt |
+  | SIGKILL, new host name per container | lease left behind | waits for the 300 s expiry (as on staging) |
+
+- **Limit.** The gateway drains in-flight work for up to 315 s on a stop. `stop_grace_period` is 120 s, so a stop while
+  MC is mid-turn is cut short by SIGKILL; the fixed host name is what keeps that case fast. Do not run a second container
+  on the same state volume: the lease is what refuses it, and a shared host name weakens that check.

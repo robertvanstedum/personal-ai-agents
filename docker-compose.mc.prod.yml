@@ -77,7 +77,13 @@ services:
     networks: [mc-internal]
     mem_limit: 2048m          # dev, 25 Oct: OpenClaw ~600-770 MiB idle plus a Claude Code subprocess per turn; 1024m/1536m OOM-killed
     oom_score_adj: 1000
-    stop_grace_period: 120s   # a SIGKILL before OpenClaw releases its state-directory lease costs ~4 minutes on the next start
+    # OpenClaw's gateway owner lease (a row in its state database, renewed every 30 s, 300 s expiry) is deleted only by the
+    # gateway's own shutdown, which takes a fraction of a second when idle; start.sh holds the stop TERM until it is done.
+    # A SIGKILL before that leaves the lease for up to 5 minutes, unless the next container has THIS host name: then OpenClaw
+    # sees the owner's process is gone and takes the lease over at once (measured 11 Dec: 7 s instead of 5 minutes).
+    # Keep the host name fixed. Nothing else may run on this state volume: the lease is what refuses a second gateway.
+    hostname: mc-agent
+    stop_grace_period: 120s
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     labels: [minimoi.runtime.role=guild-mc, minimoi.runtime.implementation=openclaw]

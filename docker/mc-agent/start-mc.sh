@@ -145,9 +145,13 @@ for f in "$WORKSPACE_SRC"/*.md; do apply_file "$f" "$WORKSPACE/$(basename "$f")"
 check static "$CONFIG_DEST"
 
 # Only ONE early exit is retried here, a bounded number of times: OpenClaw's
-# owner lease on MC's state directory, which stays held for a few minutes
+# owner lease on MC's state directory, which stays held for up to 5 minutes
 # after a hard kill ("Another Gateway owner lease is still active") and clears
-# on its own. Any other early exit (a boot failure, a missed start-up lease
+# on its own. (The lease is a row renewed every 30 s with a 300 s expiry; only
+# the gateway's own shutdown deletes it. docker/mc-agent-container/start.sh
+# holds the stop signal until that shutdown is done, so a normal stop leaves
+# none; a hard kill still does unless the next container has the same host
+# name, which the compose files fix.) Any other early exit (a boot failure, a missed start-up lease
 # under CPU contention, an OOM kill) is inconclusive at once: exit 1, and
 # restart: on-failure:3 bounds the whole start. Config errors never get here:
 # the static phase ran OpenClaw's own `config validate` as a verdict.
