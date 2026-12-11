@@ -24,6 +24,49 @@ CODE = re.compile(r"[a-z0-9_]{1,64}")      # the table's own check on code
 # and the platform note say only this (chain break 72: a refused GitHub read showed only "tool_refused ... Nothing was
 # done", and seven of eight staging refusals had lost their code).
 OTHER_WORDS = "MiniMoi refused that safely; the code names the reason. Nothing was done."
+# What the owner reads in the conversation: what happened, in words. The code follows as a reference, never as the message.
+OWNER_WORDS = {
+    "vault_timeout": "The Vault search timed out, so nothing is known about what the Vault holds.",
+    "vault_connection_failed": "The Vault service could not be reached, so nothing was searched.",
+    "vault_unavailable": "The Vault search did not answer.",
+    "vault_rate_limited": "There were too many Vault searches in one minute.",
+    "vault_index_unavailable": "The Vault's index is not ready, so nothing was searched.",
+    "vault_unauthorized": "Master Craftsman has no access to the Vault here, so nothing was searched.",
+    "vault_arguments_invalid": "The Vault did not accept the search words or dates.",
+    "register_writer_domain_changed": "The work register belongs to another machine's start, so nothing was saved.",
+    "register_busy": "The work register was busy, so nothing was saved.",
+    "register_refused": "The work register did not accept it.",
+    "build_log_refused": "The Build Log refused it, so nothing was added.",
+    "not_found": "What was asked for was not found.",
+    "rate_limited": "The service's request limit is reached.",
+    "unreachable": "The service could not be reached.",
+    "not_permitted": "Master Craftsman has no access to that.",
+    "unauthenticated": "The service did not accept the sign-in.",
+    "unreadable": "The service's answer could not be read.",
+}
+# These end after something may already have been written: never "nothing was done" for them.
+NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."
+_UNSURE_ENDS, _UNSURE_CODES = ("not_verified", "_unconfirmed"), ("artifact_readback_mismatch",)
+UNWORDED = "MiniMoi did not accept it."
+
+
+def owner_words(code):
+    from .service import REFUSED_WORDS
+    if "uncertain" in code or code.endswith(_UNSURE_ENDS) or code in _UNSURE_CODES:
+        return NOT_CONFIRMED
+    if code in OWNER_WORDS:
+        return OWNER_WORDS[code]
+    if code.startswith("register_"):
+        return OWNER_WORDS["register_refused"]
+    if code in REFUSED_WORDS:
+        # Their first sentence says what happened; what follows is written to Master Craftsman, not to the owner.
+        first = REFUSED_WORDS[code].split(". ")[0].rstrip(".")
+        return first + "."
+    return UNWORDED
+
+
+def owner_line(code):
+    return f"One of Master Craftsman's requests did not go through. {owner_words(code)} (reference: {code})"
 
 
 def reason_words(code):
@@ -34,7 +77,6 @@ def reason_words(code):
 def record(service, name, answer, **context):
     code = _identifier(answer.get("code"), CODE) or "tool_refused"
     tool = name if isinstance(name, str) and name in catalogue.TOOLS else "unknown"
-    reason = reason_words(code)
     refusal_id, live = str(uuid4()), None
     try:
         with service._tx() as conn:
@@ -70,7 +112,7 @@ def record(service, name, answer, **context):
     if live is not None and service.show is not None:
         try:
             service._show(live.conversation_id, "tool-refusal-" + refusal_id,
-                          f"Tool request refused ({code}): {reason}", owner_turn=live.note_request_id)
+                          owner_line(code), owner_turn=live.note_request_id)
         except Exception:
             _log.warning("mc tools: recorded refusal could not be shown")
 
