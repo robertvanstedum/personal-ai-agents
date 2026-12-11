@@ -228,4 +228,5 @@ def test_the_block_never_stands_for_all_work_in_flight(rows):
     text = words(rows, [runner()])
     assert "delegated jobs only: not CI runs, open pull requests or other work" in text
     assert "not whether a pull request was merged" in text
-    assert "call minimoi_work_status if you have it" in text and "Never say nothing is running" in text
+    assert "call minimoi_work_status before answering if you have it" in text
+    assert "check what you can read" in text and "from these lines or a check-in alone" in text
