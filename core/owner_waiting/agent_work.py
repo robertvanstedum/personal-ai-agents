@@ -143,6 +143,10 @@ def _runner_lines(work) -> list:
         does = f"does the jobs of {who}" if who else "does only simulated test steps"
         if r["working"]:
             state = "working on a job now"
+        elif who and not r.get("plain", True):                      # a version 2 host: never claims the portal's jobs
+            if r["quiet_s"] > HOURS * 3600 and len(work["runners"]) > 1:
+                continue
+            state = "does not pick up jobs started here"
         elif r["quiet_s"] <= RUNNER_QUIET_S:
             state = "online and free; it picks up a job within about half a minute"
         elif r["quiet_s"] > HOURS * 3600 and len(work["runners"]) > 1:
