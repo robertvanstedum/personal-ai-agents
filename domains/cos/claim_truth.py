@@ -157,3 +157,48 @@ def enforce_file_claims(reply: str) -> tuple[str, int]:
                  for line in reply.splitlines() if not line.lstrip().startswith('>')
                  for m in _FILE_CLAIM.finditer(line))
     return (reply.rstrip() + "\n\n" + FILE_NOTICE, claims) if claims else (reply, 0)
+
+
+# ── Approval cards ───────────────────────────────────────────────────────────
+# MiniMoi creates every approval card itself and posts it with its code, so it knows whether one is open. A reply that
+# tells the owner to say yes with a code when Master Craftsman has no card (staging, 11 Dec 2026: "The card ... is
+# ready; reply yes and its code", with no tool call in the turn) gets one platform line. The reply is left as written.
+# Deliberately narrow: other cards exist (Chief of Staff's, send cards, supervision decisions, pending actions), so the
+# line is worded about Master Craftsman's cards only, and a missed claim is better than denying a real card.
+CARD_NOTICE = (
+    "Platform: Master Craftsman has no open approval card matching this. A card is real only when MiniMoi posts it "
+    "with its code, so if you do not see one, there is nothing to say yes to. Ask for it again."
+)
+_CARD_CODE = re.compile(r"\bP-[A-Z0-9]{4}\b")
+_OTHER_CARDS = re.compile(r"\b[SD]-[A-Z0-9]{1,6}\b|\bCoS\b|\bChief of Staff\b")
+_INVITES_YES = re.compile(
+    r"(?:\b(?:reply|say|type|answer)|\bby\s+(?:replying|saying|typing))\b[^.!?\n]{0,30}?\byes\b"
+    r"[^.!?\n]{0,60}?(?:\bcode\b|\bP-[A-Z0-9]{4}\b)",
+    re.IGNORECASE,
+)
+# "A build starts only when you reply yes with the code" explains the rule; it invites nothing now.
+_EXPLAINS = re.compile(r"\b(?:when|if|only|would|once|after|before|until|whenever|unless)\b", re.IGNORECASE)
+
+
+def card_claim(reply: str) -> list[str] | None:
+    """None when the reply invites no yes-with-a-code; else the card codes it names (possibly none). Lines quoted with
+    ">", negated or explanatory clauses, and replies about other kinds of card are not claims."""
+    if _OTHER_CARDS.search(reply):
+        return None
+    for line in reply.splitlines():
+        if line.lstrip().startswith(">"):
+            continue
+        plain = re.sub(r'[*_`"“”]', "", line)
+        for match in _INVITES_YES.finditer(plain):
+            clause = _CLAUSE_BREAK.split(plain[:match.start()])[-1]
+            if not _NEGATED.search(clause) and not _EXPLAINS.search(clause):
+                return sorted(set(_CARD_CODE.findall(reply)))
+    return None
+
+
+def enforce_card_claims(reply: str, card_is_open) -> tuple[str, int]:
+    """(reply, plus CARD_NOTICE when it invites a yes and ``card_is_open(codes)`` says no such card exists)."""
+    codes = card_claim(reply)
+    if codes is None or card_is_open(codes):
+        return reply, 0
+    return f"{reply.rstrip()}\n\n{CARD_NOTICE}", 1
