@@ -87,7 +87,7 @@ class Views(Base):
         self.assertIn("None.", self.view(stage="cancelled")[0])
 
     def test_a_long_list_is_paged_and_says_how_much_is_left(self):
-        self.write([item(n, "idea", "A “quoted” title " + "x" * 400, at=f"2026-11-01T00:00:{n % 60:02d}Z")
+        self.write([item(n, "idea", "A “quoted” title " + "x" * 60, at=f"2026-11-01T00:00:{n % 60:02d}Z")
                     for n in range(1, 201)])
         message, data = self.view(view="roadmap")
         self.assertEqual((data["total"], len(data["items"]), data["items"][-1]["position"]), (200, B.PAGE, B.PAGE))
@@ -98,6 +98,23 @@ class Views(Base):
         self.assertIn("200. #", message)
         self.assertNotIn("more not listed", message)
         self.assertIn("the list ends at 200", self.view(view="roadmap", start=300)[0])
+
+    def test_rows_too_large_for_one_answer_are_paged_and_none_is_skipped(self):
+        for filler in ("é", "😀"):
+            self.write([item(n, "idea", filler * 140, at="2026-11-01T00:00:00Z") for n in range(1, 151)])
+            numbers, start = [], 1
+            while True:
+                message, data = self.view(view="roadmap", start=start)
+                self.assertNotIn("shortened to fit", message)
+                self.assertNotIn("cut to fit", message)
+                self.assertEqual([i["number"] for i in data["items"]],
+                                 [int(n) for n in re.findall(r"^\d+\. #(\d+) ", message, re.M)])
+                numbers += [i["number"] for i in data["items"]]
+                if len(numbers) >= data["total"]:
+                    break
+                start = len(numbers) + 1
+                self.assertIn(f"call again with start {start}.", message)
+            self.assertEqual(numbers, list(range(1, 151)), filler)
 
     def test_an_unreadable_queue_is_unknown_not_empty(self):
         self.path.write_text("{")

@@ -9,12 +9,13 @@ instructions.
 """
 from __future__ import annotations
 
-from .readings import _cut, _Reading, _said
+from .readings import _cut, _Reading, _said, _size
 
 # The name a caller uses -> the page's key for that tab.
 VIEWS = {"ranked": "next", "ready": "ready", "in_progress": "progress", "trouble": "trouble", "roadmap": "roadmap",
          "unassigned_release": "unassigned", "all": "all"}
-PAGE = 100                      # rows listed by one call; totals are always of the whole tab
+PAGE = 100                      # rows listed by one call, at most; totals are always of the whole tab
+ROWS_BYTES = 40 * 1024          # and no more rows than fit here (words and data together), so none is cut later
 LONG = 900                      # an item's summary, or his words, in one call
 ORDER = ("In the table's own order: ranked items first (rank 1 before 2), then the rest, newest update first within "
          "each.")
@@ -76,16 +77,22 @@ def view(queue, *, role="unknown", view=None, stage=None, start=1):
     else:
         name, chosen = (f"Stage filter {stage.replace('_', ' ')}",
                         ordered([x for x in rows if stage in x["stage_filters"]]))
-    shown = chosen[start - 1:start - 1 + PAGE]
-    items = [{"position": start + n, "number": x["id"], "title": _said(x["title"], 140), "stage": stage_words(x),
-              "rank": x["owner_rank"], "updated": _said(x["last_transition_at"], 40) or None}
-             for n, x in enumerate(shown)]
+    shown, items, rows_said, used = [], [], [], 0
+    for position, x in enumerate(chosen[start - 1:start - 1 + PAGE], start):
+        i = {"position": position, "number": x["id"], "title": _said(x["title"], 140), "stage": stage_words(x),
+             "rank": x["owner_rank"], "updated": _said(x["last_transition_at"], 40) or None}
+        line = (f"{position}. #{i['number']} “{i['title']}”: {i['stage']}, "
+                f"{'rank ' + str(i['rank']) if i['rank'] else 'no rank'}, updated {_day(x)}")
+        used += _size(i) + _size(line)
+        if shown and used > ROWS_BYTES:      # the next call starts here: said below, never silently dropped
+            break
+        shown.append(x)
+        items.append(i)
+        rows_said.append(line)
     lines = [_host_words(role), f"Build Log {name}: {len(chosen)} of {len(rows)} items. {ORDER}"]
     if shown:
         lines.append("These are its rows. Asked what is in it, give them all, in this order.")
-    lines += [f"{i['position']}. #{i['number']} “{i['title']}”: {i['stage']}, "
-              f"{'rank ' + str(i['rank']) if i['rank'] else 'no rank'}, updated {_day(x)}"
-              for i, x in zip(items, shown)]
+    lines += rows_said
     if not chosen:
         lines.append("None.")
     elif not shown:
