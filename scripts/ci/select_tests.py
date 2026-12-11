@@ -51,6 +51,8 @@ CORE_TESTS = (
     "tests/test_release_classifier.py",
     "tests/test_select_tests.py",
     "tests/test_release_base.py",
+    # What the pull request's note says a merge deploys, and that it agrees with the release itself.
+    "tests/test_merge_effect.py",
     "tests/test_document_release_pipeline.py",
     "tests/test_immutable_production_deploy.py",
     "tests/test_deploy_keeps_live_queue.py",
@@ -61,6 +63,8 @@ CORE_TESTS = (
     "tests/test_photo_inventory.py",
     # Fails when a task command is new and nobody decided whether a production seat may hold it.
     "tests/test_minimoi_1_2_prod_bind.py",
+    # Measures the first host command before a release builds images, not after (10 Dec 2026).
+    "tests/test_deploy_command_size.py",
 )
 
 # The test harness: every test depends on these, so a change runs everything.

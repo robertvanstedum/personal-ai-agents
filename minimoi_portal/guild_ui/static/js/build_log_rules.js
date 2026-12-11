@@ -67,6 +67,19 @@ export function stageLabel(r) {
   return nice(stage);
 }
 
+// Search keeps every field it already matches, including the stored status
+// label ("blocked"), and also matches the Stage label the row shows
+// ("in build · blocked"). The shown label is checked on its own, so a query
+// still matches across the fields it matched before.
+export function searchMatches(r, query) {
+  if (!query) return true;
+  const q = String(query).toLowerCase();
+  const hay = [r.id, r.title, r.summary, r.notes, r.spec_author, r.status_label, r.trouble_reason, r.priority]
+    .join(' ').toLowerCase();
+  if (hay.includes(q)) return true;
+  return !!(r.status_known && stageLabel(r).toLowerCase().includes(q));
+}
+
 // The GitHub column filter matches what the column shows ("#41", from the
 // server's github_link) and the stored value (41, "41", a full URL, text).
 export function githubFilterPasses(r, value) {

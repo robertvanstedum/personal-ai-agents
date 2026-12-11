@@ -1,0 +1,80 @@
+name: What a merge deploys
+
+# Every pull request to main carries a note saying what merging it will deploy: the release class and what restarts
+# (INIT-2026-0029 block 1). The rules are classify_release.py's, the same ones deploy.yml applies. This workflow deploys
+# nothing and holds no secret; its only write is the one comment it keeps on the pull request.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  merge-note:
+    # No condition on the event: "edited" is for a pull request moved onto main, and a title or text edit simply
+    # refreshes the note. Skipping those would show "skipped" on the pull request in place of the real result.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read            # the last successful deploy
+      pull-requests: write     # the note; a pull request from a fork gets a read-only token whatever this says
+    concurrency:
+      group: merge-note-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # PyYAML reads docker-compose.prod.yml per service, as in deploy.yml.
+      - name: Install classifier dependencies
+        run: pip install 'PyYAML>=6.0.1'
+
+      # The checkout is GitHub's trial merge from when the run was first triggered, and a re-run keeps it, so its main
+      # can be old. Merge the pull request into main as it is now: the reading, and the rules it uses, are then current.
+      - name: Merge the pull request into main as it stands
+        id: trial
+        run: |
+          HEAD_SHA=$(git rev-parse 'HEAD^2')
+          git fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+            echo "::notice title=What a merge deploys::already on main; the note is left as it was"
+            echo "on_main=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git switch -q --detach origin/main
+          git -c user.name=merge-note -c user.email=merge-note@localhost merge -q --no-ff --no-edit "$HEAD_SHA" ||
+            { echo "::error title=What a merge deploys::cannot say: this pull request now conflicts with main"; exit 1; }
+
+      - name: Work out what a merge deploys
+        if: steps.trial.outputs.on_main != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/merge_effect.py --head HEAD --main origin/main --repository "$GITHUB_REPOSITORY" \
+            --out "$RUNNER_TEMP/merge-note.md"
+          cat "$RUNNER_TEMP/merge-note.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=What a merge deploys::$(sed -n 's/^## What a merge deploys — //p' "$RUNNER_TEMP/merge-note.md")"
+
+      # One comment, updated in place. A fork's token cannot write it; the run's summary still has the note.
+      - name: Put the note on the pull request
+        if: steps.trial.outputs.on_main != 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          ID=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            -q '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- merge-effect -->"))) | .id' | head -n 1)
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$ID" -F body=@"$RUNNER_TEMP/merge-note.md" --silent
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/merge-note.md" --silent
+          fi

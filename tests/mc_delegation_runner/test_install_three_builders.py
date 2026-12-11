@@ -23,6 +23,16 @@ def show(ref, name):
                           capture_output=True).stdout
 
 
+def pinned(script):
+    """The commit a script installs from (its SOURCE= line). CI's checkout has that commit but no local branch name
+    for it, and origin/main moves on, so every version here comes from a pinned commit."""
+    return next(l.split("=", 1)[1] for l in script.read_text().splitlines() if l.startswith("SOURCE="))
+
+
+SANDBOX = pinned(SANDBOX_SCRIPT)      # the builder sandbox's commit; its other files are main's from before this script
+needs_zsh = pytest.mark.skipif(shutil.which("zsh") is None or shutil.which("patch") is None, reason="zsh and patch")
+
+
 def run(script, home, *args):
     return subprocess.run(["zsh", str(script), "dev", *args, "--no-restart"], env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
                           capture_output=True, text=True)
@@ -43,7 +53,7 @@ def home(tmp_path):
     shutil.copy(OLD_RUNNER, pkg / "runner.py")
     (pkg / "commands.py").write_bytes(show("49f0d5bf", "commands.py"))
     for name in ("cost.py", "envelope.py", "dispatcher_adapter.py"):
-        (pkg / name).write_bytes(show("origin/main", name))
+        (pkg / name).write_bytes(show(SANDBOX, name))
     out = run(SANDBOX_SCRIPT, tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
     return tmp_path, pkg
@@ -54,19 +64,16 @@ def state(pkg):
 
 
 def source():
-    src = next(l.split("=", 1)[1] for l in SCRIPT.read_text().splitlines() if l.startswith("SOURCE="))
-    return [hashlib.sha256(show(src, f)).hexdigest() for f in FILES]
+    return [hashlib.sha256(show(pinned(SCRIPT), f)).hexdigest() for f in FILES]
 
 
 def test_the_script_s_hashes_are_the_sandbox_version_and_this_checkout():
     frm, to = arrays()
     assert to == source()
-    sandbox = subprocess.run(["git", "rev-parse", "claude/builder-sandbox"], cwd=REPO, capture_output=True, text=True)
-    src = sandbox.stdout.strip() or "24a174c15501e036a70950983f18f96be3bddda6"
-    assert frm[:2] == [hashlib.sha256(show(src, f)).hexdigest() for f in ("commands.py", "builder_pytest.py")]
-    assert frm[2:5] == [hashlib.sha256(show("origin/main", f)).hexdigest() for f in FILES[2:5]] and frm[5] == "absent"
+    assert frm[:5] == [hashlib.sha256(show(SANDBOX, f)).hexdigest() for f in FILES[:5]] and frm[5] == "absent"
 
 
+@needs_zsh
 def test_install_then_restore(home):
     h, pkg = home
     before, runner = state(pkg), sha(pkg / "runner.py")
@@ -79,6 +86,7 @@ def test_install_then_restore(home):
     assert state(pkg) == before and not (pkg / "grok_fence.py").exists()
 
 
+@needs_zsh
 def test_check_changes_nothing(home):
     h, pkg = home
     before = state(pkg)
@@ -86,6 +94,7 @@ def test_check_changes_nothing(home):
     assert out.returncode == 0 and "would install" in out.stdout and state(pkg) == before
 
 
+@needs_zsh
 @pytest.mark.parametrize("damage", ["runner", "commands"])
 def test_an_unexpected_installed_file_stops_it_with_nothing_changed(home, damage):
     h, pkg = home
@@ -96,6 +105,7 @@ def test_an_unexpected_installed_file_stops_it_with_nothing_changed(home, damage
     assert out.returncode == 1 and "nothing changed" in out.stdout and state(pkg) == before
 
 
+@needs_zsh
 def test_a_failure_halfway_puts_the_old_files_back(home):
     h, pkg = home
     before = state(pkg)
@@ -105,6 +115,7 @@ def test_a_failure_halfway_puts_the_old_files_back(home):
     assert state(pkg) == before and not list(pkg.glob("*.new"))
 
 
+@needs_zsh
 def test_a_busy_runner_is_left_alone(home):
     h, pkg = home
     (h / "minimoi-runtime/runner-dev/work/job-g1").mkdir()
@@ -113,6 +124,7 @@ def test_a_busy_runner_is_left_alone(home):
     assert out.returncode == 1 and "holds a job" in out.stdout and state(pkg) == before
 
 
+@needs_zsh
 def test_restore_without_a_backup_changes_nothing(home):
     h, pkg = home
     assert run(SCRIPT, h).returncode == 0

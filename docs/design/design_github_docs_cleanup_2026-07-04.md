@@ -8,7 +8,7 @@
 
 ## Intent
 
-Before inviting the T-Mobile AI team (or any external AI engineers) to review mini-moi, the public GitHub repo and documentation need to present the project honestly and professionally. This is not about hiding anything — it is about making the signal-to-noise ratio high enough that a senior engineer can understand what was built, why, and how it is structured, without wading through 18 months of build artifacts.
+Before inviting external AI engineers to review mini-moi, the public GitHub repo and documentation need to present the project honestly and professionally. This is not about hiding anything — it is about making the signal-to-noise ratio high enough that a senior engineer can understand what was built, why, and how it is structured, without wading through 18 months of build artifacts.
 
 This is a design document, not a build spec. Decisions made here feed into a build spec when ready.
 
@@ -71,8 +71,8 @@ Current README is functional but not portfolio-quality. Needs:
 ## Open Questions
 
 1. Should the live portal URL (app.minimoi.ai) be in the public README? It requires login — public link is low risk, but think about it.
-2. Should guest access be offered to the T-Mobile AI team reviewers? Could be a powerful demo — they see the actual platform, not just the code.
-3. How much of the career/job search context in the repo (resume bullets, SEI engagement) should be surfaced or hidden for a technical review?
+2. Should guest access be offered to external reviewers? Could be a powerful demo — they see the actual platform, not just the code.
+3. What personal context in the repo should be removed before a technical review?
 
 ---
 

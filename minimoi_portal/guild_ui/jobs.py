@@ -454,6 +454,15 @@ class JobManager:
         self._settle_next = 0.0
 
     # ── starting ──
+    def _queue_full(self) -> bool:
+        return sum(1 for j in self.store.active() if j["state"] == "queued") >= self.limits.queue
+
+    def start_blocked(self) -> str | None:
+        """Why no new job can be taken just now ("not_connected", "queue_full"), or None. Reads only."""
+        if not self.relay.connected:
+            return "not_connected"
+        return "queue_full" if self._queue_full() else None
+
     def start(self, conv: dict, principal: str, note: dict, note_id: str, doc_ids=None, title: str | None = None,
               agent: str = AGENT, scope: str = "research", brief: str | None = None, design: dict | None = None, start_intent: dict | None = None, start_admit=None, execution_hold: bool = False):
         """(job, refusal). A refusal is (code, plain message) and means nothing was created and nothing was sent.
@@ -496,7 +505,7 @@ class JobManager:
             if start_intent is not None and not matches(existing):
                 return None, ("start_intent_conflict", "That job belongs to a different approval.")
             return existing, None
-        if sum(1 for j in self.store.active() if j["state"] == "queued") >= self.limits.queue:
+        if self._queue_full():
             return None, ("queue_full", "Three jobs are already waiting. Wait for one to finish, then ask again. Nothing was started.")
         files = []
         if doc_ids:

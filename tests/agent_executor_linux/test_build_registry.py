@@ -28,7 +28,7 @@ from services.agent_executor_linux.physical import LinuxCgroups
 from services.agent_executor_build import preparation
 from services.agent_executor_build.preparation import BuildPaths
 from tests.agent_executor_linux.test_config import inspect_document
-from tests.agent_executor_linux.test_registry import install,synthetic_mount
+from tests.agent_executor_linux.test_registry import install,replaced,synthetic_mount
 
 BUILD='claude-subscription-build-v1'
 
@@ -193,7 +193,8 @@ def test_readiness_is_exact_bytes_once_and_spool_replacement_is_refused(build_re
     spool.write_bytes(paths.expected_ready_json.encode())
     assert preparation.ready(paths)==hashlib.sha256(paths.expected_ready_json.encode()).hexdigest()
     # Same bytes in a replacement file (new inode) are not the original spool.
-    data=spool.read_bytes();spool.unlink();spool.write_bytes(data);os.chmod(spool,0o600)
+    data=spool.read_bytes()
+    replaced(spool,lambda new:(new.write_bytes(data),os.chmod(new,0o600)),tmp_path=registry.root.parent)
     b['owners'][spool.stat().st_ino]=(bw.BUILD_UID,bw.BUILD_UID)
     with pytest.raises(EngineUnavailable):registry.resolve(plans['tools'],deadline=deadline())
     with pytest.raises(ValueError):preparation.ready(paths)
@@ -209,7 +210,8 @@ def test_changed_physical_preparation_fails_closed(build_registry,change):
         os.chmod(paths.config_directory,0o755);target=Path(paths.config_directory,'build.json')
         os.chmod(target,0o644);target.write_bytes(target.read_bytes().replace(b'"unit"',b'"unix"'));os.chmod(target,0o444)
     else:
-        gate=Path(paths.gate_directory,'release.fifo');gate.unlink();os.mkfifo(gate,0o640)
+        gate=Path(paths.gate_directory,'release.fifo')
+        replaced(gate,lambda new:os.mkfifo(new,0o640),tmp_path=registry.root.parent)
         b['owners'][gate.stat().st_ino]=(0,65531)
     for plan in plans.values():
         with pytest.raises(EngineUnavailable):registry.resolve(plan,deadline=deadline())

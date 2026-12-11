@@ -3,12 +3,20 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import pytest
 from services.agent_executor_runtime.configuration import private_bytes,reference,decode,RuntimeRefused
+from tests.agent_executor_runtime.test_reviewer_install import trusted_directory
 
 
-def test_private_file_bounds_permissions_and_exact_digest(tmp_path):
-    path=tmp_path/'input';path.write_bytes(b'private fixture');path.chmod(0o400)
+@pytest.fixture
+def private():
+    """Not tmp_path: on Linux it is under /tmp, which anyone can write to, so the loaders rightly refuse it."""
+    path=trusted_directory();yield path;shutil.rmtree(path)
+
+
+def test_private_file_bounds_permissions_and_exact_digest(private):
+    path=private/'input';path.write_bytes(b'private fixture');path.chmod(0o400)
     ref={'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
     assert reference(ref)==b'private fixture'
     with pytest.raises(RuntimeRefused):private_bytes(str(path),limit=2)
@@ -16,13 +24,13 @@ def test_private_file_bounds_permissions_and_exact_digest(tmp_path):
     with pytest.raises(RuntimeRefused):reference(ref)
 
 
-def test_symlink_hardlink_and_fifo_never_read(tmp_path):
-    target=tmp_path/'target';target.write_bytes(b'fixture');target.chmod(0o400)
-    alias=tmp_path/'alias';alias.symlink_to(target)
+def test_symlink_hardlink_and_fifo_never_read(private):
+    target=private/'target';target.write_bytes(b'fixture');target.chmod(0o400)
+    alias=private/'alias';alias.symlink_to(target)
     with pytest.raises(OSError):private_bytes(str(alias))
     alias.unlink();os.link(target,alias)
     with pytest.raises(RuntimeRefused):private_bytes(str(alias))
-    fifo=tmp_path/'fifo';os.mkfifo(fifo,0o600)
+    fifo=private/'fifo';os.mkfifo(fifo,0o600)
     with pytest.raises(RuntimeRefused):private_bytes(str(fifo))
 
 
@@ -31,17 +39,17 @@ def test_duplicate_keys_and_nonfinite_numbers_refuse():
         with pytest.raises(RuntimeRefused):decode(data)
 
 
-def test_changed_file_digest_refuses(tmp_path):
-    path=tmp_path/'input';path.write_bytes(b'original');path.chmod(0o600)
+def test_changed_file_digest_refuses(private):
+    path=private/'input';path.write_bytes(b'original');path.chmod(0o600)
     ref={'path':str(path),'sha256':hashlib.sha256(b'original').hexdigest()}
     path.write_bytes(b'changed')
     with pytest.raises(RuntimeRefused):reference(ref)
 
 
-def test_full_configuration_pins_existing_canonical_journal_and_each_file(tmp_path):
+def test_full_configuration_pins_existing_canonical_journal_and_each_file(private):
     from uuid import uuid4
     from services.agent_executor_runtime.configuration import FILES,SCHEMA,OPERATION,TRANSPORT,load
-    root=tmp_path.resolve();root.chmod(0o700)
+    root=private
     journal=root/'canonical';journal.mkdir(mode=0o700);(journal/'journal').mkdir(mode=0o700)
     st=journal.stat();files={}
     for name in FILES:
@@ -58,8 +66,8 @@ def test_full_configuration_pins_existing_canonical_journal_and_each_file(tmp_pa
 
 
 @pytest.mark.parametrize('mode',[0o777,0o770,0o1777])
-def test_writable_ancestor_refused_even_when_final_directory_and_file_are_private(tmp_path,mode):
-    ancestor=tmp_path/'replaceable';ancestor.mkdir(mode=0o700);ancestor.chmod(mode)
+def test_writable_ancestor_refused_even_when_final_directory_and_file_are_private(private,mode):
+    ancestor=private/'replaceable';ancestor.mkdir(mode=0o700);ancestor.chmod(mode)
     final=ancestor/'private-root';final.mkdir(mode=0o700)
     p=final/'configuration';p.write_bytes(b'private fixture');p.chmod(0o400)
     with pytest.raises(RuntimeRefused,match='runtime_untrusted_path_ancestor'):

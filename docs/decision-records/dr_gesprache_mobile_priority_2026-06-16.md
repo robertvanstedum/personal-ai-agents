@@ -27,8 +27,8 @@ sessions generate the signal the learning system needs.
 
 Robert tested Gespräche on iPhone after today's mobile audit. The experience
 was good enough to recognize as a genuine showcase — voice conversation with
-KI-Personas, real-time feedback, the portfolio piece you could pull up in an
-interview. But several gaps were blocking the full loop: no way back to start
+KI-Personas, real-time feedback, the portfolio piece you could pull up
+anywhere. But several gaps were blocking the full loop: no way back to start
 after Analysieren, dead vertical space, slow response with no indicator, no
 path to paste an external transcript back in.
 
@@ -38,8 +38,7 @@ current-state knowledge, LoRA for internalized design philosophy and German
 error patterns. The question was how to sequence this without building ahead
 of the signal.
 
-Contract ends August 3, 2026 — approximately 7 weeks. Interview demos are
-active. Both factors push toward making the mobile experience interview-ready
+Demos are planned in the coming weeks. Both factors push toward making the mobile experience demo-ready
 now, and toward starting the learning system foundation with zero-cost
 workflow changes rather than infrastructure builds.
 
@@ -204,8 +203,8 @@ worth building.
 
 ## Constraints that shaped this
 
-- **Contract ends August 3, 2026 (~7 weeks):** Interview demos are active.
-  Mobile experience needs to be interview-ready in the near term, not
+- **Near-term demos (~7 weeks):**
+  Mobile experience needs to be demo-ready in the near term, not
   eventually. This accelerates the mobile priority and the foundational
   learning system steps (which cost nothing to start).
 

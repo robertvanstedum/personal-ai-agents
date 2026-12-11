@@ -237,7 +237,7 @@ def test_workflow_never_downloads_over_the_live_queue():
     assert not re.search(r"curl[^\n\"]*-o\s+/opt/minimoi/data/guild/build_queue\.json", text)
     assert "/opt/minimoi/scripts/seed_build_queue.sh https://raw.githubusercontent.com/" in text
     assert "${{ github.sha }}/data/guild/build_queue.json" in text, "seed source must be pinned to the deployed commit"
-    assert "base64 -w 0 scripts/operations/seed_build_queue.sh" in text
+    assert "gzip -9 -c scripts/operations/seed_build_queue.sh | base64 -w 0" in text
     assert "/opt/minimoi/scripts/seed_build_queue.sh\\\"]" in text, "seed script must be made executable on EC2"
 
 

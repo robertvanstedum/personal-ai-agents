@@ -195,3 +195,17 @@ domains/german/data/photos/
 domains/portuguese/data/photos/
 data/guild/photos/
 uat-runs/
+
+# Private files: this repository is public (docs/runbooks/private_guild_files.md)
+data/guild/private/
+data/guild/career_opportunities.json
+domains/guild/data/network_companies.json
+domains/german/data/sessions/
+domains/german/data/transcripts/
+domains/german/data/writing_sessions/
+domains/german/data/config/writing_sessions.json
+# Retired frozen-page previews of signed-in screens
+static/public/preview/
+minimoi_portal/static/preview/*.html
+minimoi_portal/static/preview/*/*.html
+minimoi_portal/static/preview/manifest.json

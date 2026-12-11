@@ -1225,7 +1225,7 @@
       "name": "Automatic staging UAT watcher (Dev)",
       "host": "dev",
       "schedule": {
-        "text": "every 5 min (Dev: minimoi-uat-watch.timer / cron line in scripts/uat/uat_watch.sh)",
+        "text": "every 5 min (Dev: minimoi-uat-watch.timer, written by scripts/uat/install_uat_watch.sh)",
         "kind": "interval",
         "every_s": 300
       },
@@ -1241,7 +1241,8 @@
       "owner": "robert",
       "runbook": "scripts/uat/uat_watch.sh",
       "defined_in": [
-        "scripts/uat/uat_watch.sh"
+        "scripts/uat/uat_watch.sh",
+        "scripts/uat/install_uat_watch.sh::OnBootSec=5min"
       ]
     },
     {

@@ -29,8 +29,7 @@ the primary training signal for LoRA adaptation of the local LLM
 built but not how to think about what to build.
 
 The question was how to start capturing this without adding overhead
-that competes with the actual build work. The contract ends August 3
-(~7 weeks), the build queue is active, and Robert is already at weekly
+that competes with the actual build work. The build queue is active, and Robert is already at weekly
 Claude usage limits. Any process that requires Robert's attention per DR
 would not survive contact with reality.
 

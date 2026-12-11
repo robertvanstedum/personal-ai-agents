@@ -9,7 +9,7 @@ import { $, $$, el, announce } from './dom.js';
 import { apiGet, apiPost, recordMode } from './api.js';
 import { saveStatus, markChecked, kindOf, newKey } from './actions.js';
 import { load, save, isObj } from './state.js';
-import { TROUBLE, VIEWS, githubFilterPasses, planStatusSave, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
+import { TROUBLE, VIEWS, githubFilterPasses, planStatusSave, searchMatches, stageFilterPasses, stageLabel, stageOf, stagesFrom } from './build_log_rules.js';
 
 const PHONE = '(max-width: 640px)';
 const COLS = [
@@ -82,11 +82,7 @@ function passes(r) {
   }
   if (f.github && !githubFilterPasses(r, f.github)) return false;
   if (f.release && !String(r.release || 'unassigned').toLowerCase().includes(f.release.toLowerCase())) return false;
-  if (ui.q) {
-    const hay = [r.id, r.title, r.summary, r.notes, r.spec_author, r.status_label, r.trouble_reason, r.priority]
-      .join(' ').toLowerCase();
-    if (!hay.includes(ui.q.toLowerCase())) return false;
-  }
+  if (ui.q && !searchMatches(r, ui.q)) return false;
   return true;
 }
 

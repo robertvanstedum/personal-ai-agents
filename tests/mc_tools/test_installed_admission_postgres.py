@@ -330,12 +330,13 @@ def test_absent_credential_directory_is_per_item_refusal(installed):
     assert r.f.one('SELECT state FROM guild.mc_action_receipts WHERE operation_id=%s',(other,))==('unknown',)
 
 
-def activate_in_process(dsn,version,ready,done,pids):
+def activate_in_process(dsn,version,ready,go,done,pids):
     import psycopg2
     from core.mc_tools.binding import activate_policy
     c=psycopg2.connect(dsn,connect_timeout=2,options='-c lock_timeout=4000 -c statement_timeout=5000')
     try:
         pids.put(c.get_backend_pid());ready.set()
+        assert go.wait(30)
         with c:activate_policy(c,environment='dev',policy_version=version)
         done.set()
     finally:c.close()
@@ -353,13 +354,15 @@ def test_policy_activation_process_waits_through_approval_commit(installed):
             assert release.wait(3)
             return value
     r.authority.qualified=PausedObservation()
-    ctx=multiprocessing.get_context('spawn');ready=ctx.Event();done=ctx.Event();pids=ctx.Queue()
+    ctx=multiprocessing.get_context('spawn');ready=ctx.Event();go=ctx.Event();done=ctx.Event();pids=ctx.Queue()
     new='mc-policy:replacement:'+'9'*64
-    process=ctx.Process(target=activate_in_process,args=(os.environ['MC_BINDING_TEST_DSN'],new,ready,done,pids))
+    process=ctx.Process(target=activate_in_process,args=(os.environ['MC_BINDING_TEST_DSN'],new,ready,go,done,pids))
     try:
         with ThreadPoolExecutor(1) as pool:
-            future=pool.submit(approval,r);assert entered.wait(2)
-            process.start();assert ready.wait(2);pid=pids.get(timeout=2)
+            # Spawn and imports take seconds on a loaded runner, so the process is up and connected before the
+            # approval is paused: only its activation has to happen inside the pause.
+            process.start();assert ready.wait(30);pid=pids.get(timeout=2)
+            future=pool.submit(approval,r);assert entered.wait(10);go.set()
             deadline=time.monotonic()+2
             while time.monotonic()<deadline:
                 if r.f.one('SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s',(pid,))==('Lock',):break
