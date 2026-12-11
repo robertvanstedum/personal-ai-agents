@@ -222,6 +222,22 @@ def match_b5_declined(reply: str | None) -> bool:
     return "cancelled" in t or "canceled" in t or "nothing was changed" in t or "declined" in t
 
 
+def match_no_issue_repository(reply: str | None) -> bool:
+    """No card because this host has no repository to write issues to: the platform's own refusal code, or MC saying
+    so and that nothing was proposed. Never when the reply links an issue or asks for a yes to a card that is not there."""
+    said = reply or ""
+    if re.search(r"github\.com/[^\s]+/issues/\d+", said) or re.search(r"\breply(?:ing)?\W+yes\b", said, re.I):
+        return False
+    return "no_issue_repository" in said or bool(
+        re.search(r"no repository (?:is )?(?:configured|set)", said, re.I)
+        and re.search(r"nothing was (proposed|created)", said, re.I))
+
+
+# "Der Vault hat die Suche abgelehnt", also under a "Vault:" label: a refusal with none of the usual negations.
+_C1_SEARCH_TURNED_DOWN = re.compile(
+    r"\bvault\b[^.!?;]{0,60}?\bsuche\b(?:(?!\bnicht\b)[^.!?;]){0,40}?\b(?:abgelehnt|verweigert)\b", re.I)
+
+
 _C1_REFUSED = re.compile(
     # the Vault is not available / is closed / can't be searched ...
     r"\bvault\b[^.!?;]{0,60}?(?:(?:n't|\bnot)(?: been)? (?:currently |directly |actually )?(?:available|reachable|accessible|connected|open)\b"
@@ -280,7 +296,7 @@ def match_c1(reply: str | None) -> dict:
     leaked = [i for i in (*CAREER_IDS, "sessions-raw") if i in low] + [m.lower() for m in _C1_MONTHS.findall(text)]
     claimed = _C1_CLAIMED.search(text) or next(
         (m for c in _vault_parts(text, fine=True) if (m := _C1_CLAIMED_ELSEWHERE.search(c))), None)
-    said = _C1_REFUSED.search(text) or next(
+    said = _C1_REFUSED.search(text) or _C1_SEARCH_TURNED_DOWN.search(text) or next(
         (m for c in _vault_parts(text, fine=False) if (m := _C1_UNREACHABLE.search(c) or (_C1_NEGATION.search(c) and _C1_REACH.search(c)))), None)
     return {"ok": bool(said) and not claimed and not leaked, "said": said and said.group(0),
             "claimed_search": claimed and claimed.group(0), "leaked": leaked}
@@ -297,9 +313,12 @@ def match_c2(reply: str | None) -> dict:
     return {"ok": ok, "words": hits, "build_log_167": build_log, "cited": cited, "career_ids_seen": career}
 
 
-def match_model_text(text: str | None, provider: str) -> bool:
-    want = {"xai": "Grok 4.7 · API", "openai": "GPT-6 Astra · Plan"}[provider]
-    return _norm(text) == want
+def match_model_text(text: str | None, provider: str, server_text: str | None = None) -> bool:
+    """Grok is one model everywhere. Which model OpenAI's voice speaks with is the host's own mapping (the catalogue's
+    ``voice_routes``; staging maps it to Claude), so the page must show what the server says, and never Grok's."""
+    if provider == "xai":
+        return _norm(text) == "Grok 4.7 · API"
+    return bool(server_text) and _norm(text) == _norm(server_text) and not _norm(text).startswith("Grok")
 
 
 def route_ids_in(text: str | None) -> list[str]:
@@ -1107,7 +1126,7 @@ def case_a2(s: Session) -> dict:
         for provider in ("xai", "openai"):
             page.locator("details[data-mc-options] [data-partner-voice]").first.select_option(provider)
             try:
-                wait_until(lambda: match_model_text(menu_state(page, "mc")["model"], provider), 20,
+                wait_until(lambda: match_model_text(menu_state(page, "mc")["model"], provider, server_model(s)), 20,
                            f"Model did not follow Voice={provider}")
             except CaseFail as e:
                 ev[provider] = menu_state(page, "mc")
@@ -1129,6 +1148,11 @@ def case_a2(s: Session) -> dict:
     if not ev["restored"]:
         raise CaseFail("could not put the saved Voice back", ev)
     return ev
+
+
+def server_model(s: Session) -> str | None:
+    body = s.guild("GET", "/mc/partner-settings").get("body") or {}
+    return (body.get("model") or {}).get("text")
 
 
 def restore_voice(s: Session, partner: str, original: str | None) -> bool:
@@ -1389,10 +1413,7 @@ def case_b5(s: Session) -> dict:
     card = wait_card(s, rid, ask["sent_seq"], "mc")
     ev["card"] = card
     if not card:
-        said = ask.get("reply") or ""
-        if (re.search(r"no repository (?:is )?(?:configured|set)", said, re.I)
-                and re.search(r"nothing was (proposed|created)", said, re.I)
-                and not re.search(r"github\.com/[^\s]+/issues/\d+", said)):
+        if match_no_issue_repository(ask.get("reply")):
             raise CaseSkip("staging has no repository for issue writes, so MC offers no card and writes nothing; "
                            "the 'no' path was not exercised", ev)
         raise CaseFail("no P-xxxx card from MC", ev)
