@@ -58,6 +58,8 @@ class HostReaderTests(unittest.TestCase):
         ('a.sh', 'TOKEN="$(openssl rand -hex 32)"'), ('a.sh', 'SECRETS="$ROOT/runtime/secrets"'),
         ('a.sh', 'export API_TOKEN=${API_TOKEN:?missing}'), ('a.sh', 'docker run -e TOKEN="$TOKEN" image'),
         ('a.yml', 'env:\n  API_TOKEN: ${{ secrets.API_TOKEN }}'), ('a.yml', 'password: ${DB_PASSWORD}'),
+        ('a.py', "KEY = 'your-key-here'  # api_key"), ('a.py', 'connect(password=os.environ["PW"], user=user)'),
+        ('a.sh', 'PASSWORD="${PASSWORD:-}"'), ('a.sh', "python3 -c 'connect(token=True, url=url)'"), ('a.sh', 'token=$(cat "$TOKEN_FILE")'),
     ]
     VALUES = [
         ('a.py', 'password = "hunter2"'), ('a.py', "PASSWORD = 'correct horse battery staple'"),
@@ -75,6 +77,17 @@ class HostReaderTests(unittest.TestCase):
         ('a.env.example', 'API_TOKEN=abcdefghijk'), ('a.txt', 'password: xyz'), ('a.yml', 'password: hunter2'),
         ('a.json', '{"client_secret":"syntheticvalue"}'), ('a.md', 'token = abcdefgh'),
         ('a.yml', 'password: ${DB_PASSWORD:-hunter2}'),
+        # from the cross review of this rule
+        ('a.sh', 'PASSWORD=${PASSWORD:-hunter2}'), ('a.sh', ': "${DB_PASSWORD:=q8Zr2mVn4TgK}"'),
+        ('a.sh', 'cat <<EOF\n  POSTGRES_PASSWORD: hunter2\nEOF'), ('a.sh', 'if x; then password=q8Zr2mVn; fi'),
+        ('a.sh', 'declare -x token=q8Zr2mVn'), ('a.sh', 'curl -d password=q8Zr2mVn host'),
+        ('a.env', 'DB_PASSWORD=$ecretPass123'), ('a.yml', 'password: ${X} q8Zr2mVn4TgK'),
+        ('a.txt', 'Authorization: Bearer ...q8Zr2mVn4TgK'), ('a.js', "const password =\n  'q8Zr2mVn4TgK';"),
+        ('a.rs', 'let password: &str = "q8Zr2mVn4TgK";'), ('a.kt', 'val password: String? = "q8Zr2mVn4TgK"'),
+        ('a.py', "password: SecretStr = SecretStr('q8Zr2mVn4TgK')"), ('a.py', "password = b64decode('cThacjJtVm4=')"),
+        ('a.py', "password = 'exampleq8Zr2mVn4TgK'"), ('a.py', "password = 'ollama-q8Zr2mVn'"),
+        ('a.js', '/* password: hunter2x9 */'), ('a.py', "DB_SECRET = 'Server=db; User Id=sa; Password=q8Zr2m; '"),
+        ('a.py', "dsn = 'host=db password=q8Zr2mVn dbname=x'"), ('a.py', "run('PGPASSWORD=q8Zr2mVn psql')"),
     ]
 
     def test_ordinary_code_that_names_a_secret_is_read(self):
