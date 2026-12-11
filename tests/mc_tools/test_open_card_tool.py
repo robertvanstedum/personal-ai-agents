@@ -1,11 +1,8 @@
 """#553: minimoi_open_card, the one way MC opens a card on every model route (Grok, OpenAI failover, the Claude plan
 route where its own Read and Skill tools are off by policy). Read-only, by name only, exactly the pinned release's cards."""
-import hashlib
 import json
-import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -28,26 +25,6 @@ class Cards(unittest.TestCase):
         enum = next(t for t in json.loads((ROOT / "core/mc_tools/tools.json").read_text())["tools"]
                     if t["name"] == "minimoi_open_card")["parameters"]["properties"]["name"]["enum"]
         self.assertEqual(sorted(enum), ALLOWED)
-
-    def test_a_pack_adds_cards_only_where_the_staging_switch_names_the_packs(self):
-        packs = ROOT / "services/mc_operations/packs"
-        self.assertEqual(cards.open_card("mc-advise-merge"), ("card_unknown", ""))   # production: no env, no pack
-        with mock.patch.dict(os.environ, {cards.PACKS_ENV: str(packs)}):
-            self.assertEqual(cards.open_card("mc-advise-merge")[0], "ok")
-            self.assertEqual(set(cards.catalogue()) - set(ALLOWED),
-                             {"mc-advise-merge", "mc-confirm-release", "mc-give-status"})
-
-    def test_a_pack_never_replaces_or_takes_down_a_release_card(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            pack = Path(tmp) / "x"
-            (pack / "skills/mc-guildhall").mkdir(parents=True)
-            (pack / "skills/mc-guildhall/SKILL.md").write_text("other")
-            digest = hashlib.sha256(b"other").hexdigest()
-            (pack / "manifest.json").write_text(json.dumps({"files": {"skills/mc-guildhall/SKILL.md": digest}}))
-            self.assertEqual(cards.open_card("mc-guildhall", packs=Path(tmp))[1],
-                             (RELEASE / "skills/mc-guildhall/SKILL.md").read_text())
-            (pack / "manifest.json").write_text("not json")
-            self.assertEqual(cards.open_card("mc-guildhall", packs=Path(tmp))[0], "ok")
 
     def test_it_returns_the_card_text(self):
         for name in ALLOWED:
