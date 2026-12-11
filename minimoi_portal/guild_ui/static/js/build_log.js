@@ -643,7 +643,9 @@ function bind() {
     if (!b) return;
     const k = b.dataset.blSort;
     const now = shownSort();                       // reverse what the header shows, not what is stored
-    ui.sort = { k, dir: now.k === k ? -now.dir : (k === 'updated' ? -1 : 1), picked: true };
+    const dir = now.k === k ? -now.dir : (k === 'updated' ? -1 : 1);
+    // Rank ascending on the Ranked tab is that tab's own order, so it is no choice to carry to the other tabs.
+    ui.sort = { k, dir, picked: !(ui.view === 'next' && k === 'rank' && dir > 0) };
     renderHead(); renderBody();
     const again = $(`[data-bl-sort="${k}"]`); if (again) again.focus();
   });

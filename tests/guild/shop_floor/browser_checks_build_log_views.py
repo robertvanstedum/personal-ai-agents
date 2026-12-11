@@ -95,4 +95,11 @@ def test_headings_stay_single_and_below_the_column_headers(browser, server, fres
     page.click('[data-bl-view="all"]')
     page.click('[data-bl-sort="status"]')                                  # the first click on a fresh tab does something
     expect(page.locator('th[data-col="status"]')).to_have_attribute("aria-sort", "descending")
+    page.evaluate("localStorage.clear()")
+    go(page, f"{server['url']}/guild-next/guild/build/log")
+    page.click('[data-bl-view="next"]')
+    page.click('[data-bl-sort="rank"]')                                    # reversed, then put back, on Ranked
+    page.click('[data-bl-sort="rank"]')
+    page.click('[data-bl-view="all"]')
+    expect(names).to_have_text(["Ranked · 1", "Idea · 14", "Backlog · 13"])
     ctx.close()
