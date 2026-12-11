@@ -588,10 +588,13 @@ class Readings:
 
     def _mc_release(self, gh):
         """The last successful Master Craftsman release and any newer attempt. A tag push names its tag; a manual
-        re-release runs from a branch, so its tag is not in the run list and is not guessed."""
+        re-release runs from a branch, so its tag is not in the run list and is not guessed. Only the events the
+        release workflow itself is started by: a run of any other kind carries a branch name anyone could choose."""
         runs = gh.get("/actions/workflows/deploy-mc-agent.yml/runs", {"per_page": 10})
         newer = []
         for run in runs.get("workflow_runs") or []:
+            if run.get("event") not in ("push", "workflow_dispatch"):
+                continue
             ref = _cut(run.get("head_branch"), 60)
             if run.get("status") == "completed" and run.get("conclusion") == "success":
                 tag = ref if run.get("event") == "push" and ref.startswith("mc-agent-v") else None
