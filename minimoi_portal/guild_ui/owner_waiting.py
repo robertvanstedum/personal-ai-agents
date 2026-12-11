@@ -133,10 +133,24 @@ def read_task_approvals(user=None):
             for r in res.data or []]
 
 
+_SAVED = None
+
+
+def use_saved_notices(environ):
+    """For a process that is not the portal's own (the morning record's reading): the notices as the running service
+    last saved them. Where notices are switched off nothing changes, and they are reported off."""
+    global _SAVED
+    from minimoi_portal.action_waiting.settings import Settings
+    settings = Settings.from_environ(environ)
+    if settings.enabled:
+        from minimoi_portal.action_waiting.saved import Saved
+        _SAVED = Saved(settings)
+
+
 def read_notices():
     from minimoi_portal import action_waiting as notices
     from minimoi_portal.action_waiting import store as st, words
-    svc = notices.current()
+    svc = notices.current() or _SAVED
     if svc is None:
         raise ow.Unreadable("the notices service is off on this host")
     data = svc.store.read()

@@ -82,9 +82,11 @@ def part(state: str, source: str, *, as_of: Optional[datetime] = None, why: str 
     lines = [clean(line) for line in lines]
     if len(lines) > LINES_MAX:
         lines = lines[:LINES_MAX] + [f"{len(lines) - LINES_MAX} more lines not kept"]
+    needs_owner, urgent = list(needs_owner), list(urgent)
     return {"state": state, "source": clean(source), "as_of": iso(as_of) if as_of else None, "why": clean(why),
-            "lines": lines, "needs_owner": [clean(item) for item in list(needs_owner)[:NEEDS_MAX]],
-            "urgent": [clean(item) for item in list(urgent)[:NEEDS_MAX]]}
+            "lines": lines, "needs_owner": [clean(item) for item in needs_owner[:NEEDS_MAX]],
+            "urgent": [clean(item) for item in urgent[:NEEDS_MAX]],
+            "needs_not_listed": max(0, len(needs_owner) - NEEDS_MAX) + max(0, len(urgent) - NEEDS_MAX)}
 
 
 def build(parts: dict, now: datetime, host: str) -> dict:
@@ -98,8 +100,16 @@ def build(parts: dict, now: datetime, host: str) -> dict:
         for queue in queues:
             if queue and len(needs) < CANDIDATES_MAX:
                 needs.append(queue.pop(0))
+    total = sum(len(entry.get("urgent") or []) + len(entry["needs_owner"]) + int(entry.get("needs_not_listed") or 0)
+                for entry in whole.values())
     return {"schema": SCHEMA, "date": day(now), "gathered_at": iso(now), "host": host, "parts": whole,
-            "needs_owner": needs}
+            "needs_owner": needs, "needs_owner_total": total}
+
+
+def _needs_total(record: dict, listed: list) -> int:
+    """How many things need the owner, which may be more than the record lists."""
+    total = record.get("needs_owner_total")
+    return max(total if isinstance(total, int) else 0, len(listed))
 
 
 def write(root, record: dict) -> Path:
@@ -186,8 +196,11 @@ def words(root, now: Optional[datetime] = None) -> str:
             top.append(f"{label}: " + "; ".join(titles) + ".")
     needs = [clean(item) for item in record.get("needs_owner") or []]
     if needs:
-        top.append("Candidates for the owner, most urgent first (name at most three):")
-        top.extend(f"{n}. {item}" for n, item in enumerate(needs[:CANDIDATES_MAX], 1))
+        listed = needs[:CANDIDATES_MAX]
+        total = _needs_total(record, needs)
+        cut = f"; {total} in all, {len(listed)} listed here, so say there are more" if total > len(listed) else ""
+        top.append(f"Candidates for the owner, most urgent first (name at most three{cut}):")
+        top.extend(f"{n}. {item}" for n, item in enumerate(listed, 1))
     else:
         whole = all((parts.get(key) or {}).get("state") == "ok" for key, _title in PARTS)
         top.append("Nothing in what was read needs the owner." if whole else
@@ -230,9 +243,12 @@ def short(root, now: Optional[datetime] = None, limit: int = 220) -> str:
         return clean(f"no morning record for today; {why or 'the last one is old'}.", limit)
     gathered = parse_time(record["gathered_at"])
     unread = [SHORT[key] for key, _title in PARTS if (record["parts"].get(key) or {}).get("state") != "ok"]
-    needs = [clean(item, 70) for item in (record.get("needs_owner") or [])[:3]]
+    listed = record.get("needs_owner") or []
+    needs = [clean(item, 70) for item in listed[:3]]
+    total = _needs_total(record, listed)
     out = f"{gathered.astimezone(ZONE):%H:%M}. "
     if unread:
         out += "Not fully read: " + ", ".join(unread) + ". "
-    out += f"{len(needs)} for him: " + "; ".join(needs) if needs else "Nothing read needs him."
+    first = f", first {len(needs)}" if total > len(needs) else ""
+    out += f"{total} for him{first}: " + "; ".join(needs) if needs else "Nothing read needs him."
     return clean(out, limit)

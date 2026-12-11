@@ -45,7 +45,12 @@ def shape(work: tuple, live: tuple) -> dict:
     needs, urgent, waiting_count = [], [], ""
     if waiting is not None:
         total = _said_total(work[0], "Waiting for the owner")
-        waiting_count = _count(len(waiting), total, cut=total is None and len(waiting) >= WAITING_KEPT)
+        # A source that was not read may hold more: the count is then a floor, never the number.
+        unsure = any(u.startswith(("waiting records:", "what is waiting")) for u in unseen)
+        waiting_count = _count(len(waiting), total,
+                               cut=unsure or (total is None and len(waiting) >= WAITING_KEPT))
+        if unsure and not (waiting or total):
+            waiting_count = "none found, but not every record was read"
     if waiting:
         first = waiting[0]
         needs.append(f"{waiting_count} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
@@ -72,7 +77,9 @@ def shape(work: tuple, live: tuple) -> dict:
         items = facts.get(key)
         counts.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
     production = [line for line in str(live[0]).splitlines()
-                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
+                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))]
+    if len(production) > 6:
+        production = production[:6] + [f"{len(production) - 6} more lines of the live status not kept"]
     lines = [f"Waiting for the owner: {waiting_count or 'not read'}. In flight: " + "; ".join(counts)]
     lines += production[:2]
     lines += [f"- {i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}"
@@ -95,6 +102,11 @@ def main() -> int:
     if cfg is None:
         print(json.dumps({"error": "mc_tools_off"}))
         return 0
+    from minimoi_portal.guild_ui import owner_waiting
+    # The notices live in the portal's own process; this one reads what that process saved.
+    use_saved = getattr(owner_waiting, "use_saved_notices", None)     # a portal older than this file still answers
+    if use_saved:
+        use_saved(env)
     queue = env.get("GUILD_QUEUE_PATH") or "/app/runtime/guild/build_queue.json"
     readings = wiring.readings_for(env, cfg, base_url=env.get("BASE_URL", ""),
                                    ledger_root=os.path.join(os.path.dirname(queue), "agent_requests"))
