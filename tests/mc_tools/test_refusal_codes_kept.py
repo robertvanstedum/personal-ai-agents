@@ -107,12 +107,13 @@ class TheRefusalSaysWhichCall(unittest.TestCase):
 
     def test_the_argument_at_fault_is_named_never_its_value(self):
         self.assertEqual(self.problems("minimoi_github_issues", {"hours": 9999}), {"invalid": ["hours"]})
-        self.assertEqual(self.problems("minimoi_github_issues", {"since": "secret words"}), {"unknown": ["since"]})
+        self.assertEqual(self.problems("minimoi_github_issues", {"view": "secret words"}), {"unknown": ["view"]})
         self.assertEqual(self.problems("minimoi_build_log_item", {}), {"missing": ["number"]})
-        odd = self.problems("minimoi_github_issues", {"ghp_AbC123secret": 1})
-        self.assertEqual(odd, {"unknown": [catalogue.ODD_NAME]})
-        self.assertEqual(bad_arguments({"operation": "window", "query": "x", "since": 1}),
-                         {"unknown": ["query", "since"]})
+        for made_up in ("ghp_AbC123secret", "correcthorsebattery"):          # a value sent as a name stays unsaid
+            odd = self.problems("minimoi_github_issues", {made_up: 1})
+            self.assertEqual(odd, {"unknown": [catalogue.ODD_NAME]})
+        self.assertEqual(bad_arguments({"operation": "window", "query": "x", "view": 1}),
+                         {"unknown": ["query", "view"]})
         self.assertEqual(bad_arguments({"operation": "issue"}), {"missing": ["number"]})
 
     def test_the_owner_line_names_the_tool_and_the_argument(self):

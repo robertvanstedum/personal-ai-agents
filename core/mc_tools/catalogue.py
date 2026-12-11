@@ -31,15 +31,18 @@ class ArgumentsRefused(ActionContractError):
         self.problems = problems or {}
 
 
-# A name Master Craftsman made up is model-written text. It is repeated only when it reads like an argument's name
-# (short, lower case, no digits), so that nothing like a key or a value can travel in one.
-_PLAIN_NAME = re.compile(r"[a-z][a-z_]{0,23}")
-ODD_NAME = "one with an unusual name"
+# A name Master Craftsman made up is model-written text, and a value can be sent as a name. An unknown argument is named
+# only when some tool declares an argument of that name, so no text of its own ever reaches the owner or the record.
+ODD_NAME = "one not named here"
+
+
+def _declared(name) -> bool:
+    return isinstance(name, str) and any(name in t["parameters"].get("properties", {}) for t in TOOLS.values())
 
 
 def problems(*, missing=(), unknown=(), invalid=()) -> dict:
     clean = {"missing": sorted(map(str, missing)),
-             "unknown": sorted({k if isinstance(k, str) and _PLAIN_NAME.fullmatch(k) else ODD_NAME for k in unknown}),
+             "unknown": sorted({k if _declared(k) else ODD_NAME for k in unknown}),
              "invalid": sorted(map(str, invalid))}
     return {kind: names[:6] for kind, names in clean.items() if names}
 
