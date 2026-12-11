@@ -19,6 +19,16 @@ ROWS_BYTES = 40 * 1024          # and no more rows than fit here (words and data
 LONG = 900                      # an item's summary, or his words, in one call
 ORDER = ("In the table's own order: ranked items first (rank 1 before 2), then the rest, newest update first within "
          "each.")
+# The owner's choice, 11 Dec 2026: grouped by stage is the default on every tab; another order when he asks for it.
+GROUPED = "grouped by stage, keeping each row's number and this order within a stage"
+OTHER_ORDER = ("If he asks for another order, such as by date or by number, give one list in that order instead "
+               "(\"updated\" is the only date here), after reading every page.")
+
+
+def how_to_list(view) -> str:
+    """What the reading says about laying out the rows. The Ranked tab keeps its own order: it is already by rank."""
+    plain = "in this order, which is by rank" if view == "ranked" else GROUPED
+    return f"Asked what is in it, give them all, {plain}, unless he asks otherwise. {OTHER_ORDER}"
 
 
 def listed(rows, name) -> list:
@@ -91,7 +101,7 @@ def view(queue, *, role="unknown", view=None, stage=None, start=1):
         rows_said.append(line)
     lines = [_host_words(role), f"Build Log {name}: {len(chosen)} of {len(rows)} items. {ORDER}"]
     if shown:
-        lines.append("These are its rows. Asked what is in it, give them all, in this order.")
+        lines.append("These are its rows. " + how_to_list(view))
     lines += rows_said
     if not chosen:
         lines.append("None.")

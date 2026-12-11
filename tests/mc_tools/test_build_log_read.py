@@ -285,3 +285,12 @@ class Search(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_reading_asks_for_grouping_by_default_and_another_order_on_request():
+    from core.mc_tools import build_log_read as B
+    for view in ("roadmap", "all", "in_progress", "ready", "trouble", "unassigned_release", None):
+        said = B.how_to_list(view)
+        assert "grouped by stage" in said and "such as by date or by number" in said and "every page" in said
+    ranked = B.how_to_list("ranked")
+    assert "by rank" in ranked and "grouped by stage" not in ranked and "another order" in ranked
