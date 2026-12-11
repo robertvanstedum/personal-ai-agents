@@ -169,6 +169,11 @@ class GitHubIssues:
                 return None
             return ((pull.get('head') or {}).get('sha'), (pull.get('base') or {}).get('sha'))
         before = pull_refs() if number is not None else None
+        if before and all(SHA.fullmatch(str(x)) for x in before) and (before[0] != ref or base_ref not in (None, before[1])):
+            # Say which commits it has now: "restart from its current refs" left Craftsman with nothing to send (11 Dec).
+            return ('source_changed', f'That is not PR #{number}\'s current head or base, so nothing was read. Its head is '
+                    f'{before[0]} and its base {before[1]}: send ref={before[0]} and, for a later page, base_ref={before[1]}.',
+                    {'number': number, 'head': before[0], 'base': before[1]})
         if number is not None and (not before or before[0] != ref or not SHA.fullmatch(str(before[1]))
                                    or (base_ref is not None and before[1] != base_ref) or (page > 1 and base_ref is None)):
             return 'source_changed', 'PR head/base could not be matched; restart from its current verified refs.', {}
