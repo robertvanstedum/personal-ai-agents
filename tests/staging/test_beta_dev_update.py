@@ -793,8 +793,6 @@ def _gateway_loop(tmp_path, fake_gateway):
 SHELLS = [s for s in ("sh", "dash") if __import__("shutil").which(s)]        # MC's image runs Debian's dash
 
 
-@pytest.mark.xfail(strict=True, reason="MC's clean-stop start.sh is held back from beta-final until a routes cycle can carry it "
-                   "(7 Nov: it is routes-sensitive, and the first fast update must not need one); it is on claude/fast-dev-deploy")
 @pytest.mark.parametrize("shell", SHELLS)
 def test_a_stop_reaches_the_gateway_waits_for_it_and_never_retries(tmp_path, shell):
     marks = tmp_path / "marks"
@@ -813,6 +811,25 @@ while :; do sleep 0.1; done
     assert p.returncode == 0, err
     assert marks.read_text().split() == ["started", "released"]     # one start, one TERM, and the gateway finished its own shutdown
     assert "stopped: the gateway shut down on its own" in err and "attempt 2" not in err
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_a_stop_during_the_retry_pause_ends_the_start_at_once(tmp_path, shell):
+    """The pause between attempts (30 s) is not a place a stop waits: a stale lease must not turn into a slow stop."""
+    marks = tmp_path / "marks"
+    script = _gateway_loop(tmp_path, f"echo run >> {marks}\nexit 1\n")
+    p = subprocess.Popen([shell, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    for _ in range(50):
+        if marks.exists():
+            break
+        time.sleep(0.1)
+    time.sleep(1.0)                                  # the gateway has exited and the shell is in its pause
+    t0 = time.time()
+    os.killpg(p.pid, signal.SIGTERM)
+    out, err = p.communicate(timeout=20)
+    assert time.time() - t0 < 5, "a stop waited out the retry pause"
+    assert p.returncode == 0, err
+    assert marks.read_text().split() == ["run"] and "attempt 2" not in err
 
 
 @pytest.mark.parametrize("shell", SHELLS)

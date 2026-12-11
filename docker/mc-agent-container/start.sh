@@ -150,18 +150,37 @@ log "forwarders: 127.0.0.1:5011 and :4000 -> $DOOR (the only way to MiniMoi)"
 # ("Another Gateway owner lease is still active"; see docker/mc-agent/start-mc.sh). A gateway that exits within 90 s is
 # retried after a pause, at most START_ATTEMPTS times; one that ran longer exits with its own status (restart policy).
 START_ATTEMPTS="${MC_START_ATTEMPTS:-14}"            # the lease was observed to take ~4 minutes to clear
+# A clean stop. The lease is a row in OpenClaw's state database, renewed every 30 s with a 300 s expiry; only the gateway's own
+# shutdown deletes it. `docker stop` sends TERM to the whole process group (the image runs this under `tini -g`), the gateway
+# included. If this shell is not holding a trap it dies on that TERM at once, tini (PID 1) exits with it, the container's
+# processes are killed, and the gateway is gone before it can give the lease back: reproduced 11 Dec with the pinned OpenClaw
+# 2026.9.6 (`docker stop` returned in 0 s, the gateway logged nothing after the TERM, the lease row was still there). The next
+# container is a new host name, so OpenClaw cannot tell the owner is dead and waits out the 300 s (attempts 1-5 failed, 6 started).
+# So: the shell stays, waits for the gateway to finish its own shutdown (the gateway drains for as long as 315 s, so the
+# container's stop_grace_period decides how long it gets), and never retries after a stop. It sends no second TERM: the
+# gateway already has one from the group.
+stopping=0
+gw=""
+trap 'stopping=1' TERM INT
 n=1
 while :; do
+  [ "$stopping" = 1 ] && { log "stopped before the gateway started"; exit 0; }
   log "starting gateway (release ${MINIMOI_RELEASE_SHA:-unknown}), attempt $n/$START_ATTEMPTS"
   t0=$(date +%s)
   set +e
-  $OPENCLAW gateway --port 18789
+  $OPENCLAW gateway --port 18789 &
+  gw=$!
+  wait "$gw"
   rc=$?
+  while kill -0 "$gw" 2>/dev/null; do wait "$gw"; rc=$?; done     # a trapped signal ends the first wait early
   set -e
+  gw=""
+  if [ "$stopping" = 1 ]; then log "stopped: the gateway shut down on its own (status $rc)"; exit 0; fi
   ran=$(( $(date +%s) - t0 ))
   [ "$rc" -eq 137 ] && { log "gateway was KILLED (status 137: out of memory or SIGKILL) after ${ran}s; not retrying here"; exit "$rc"; }
   [ "$ran" -lt 90 ] && [ "$n" -lt "$START_ATTEMPTS" ] || exit "$rc"
   log "gateway exited after ${ran}s (status $rc); likely a stale owner lease; retrying in 30 s"
   n=$((n + 1))
-  sleep 30
+  sleep 30 &                                                       # in the background so a stop does not wait out the pause
+  wait $! || true
 done
