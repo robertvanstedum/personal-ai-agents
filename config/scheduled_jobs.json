@@ -603,12 +603,13 @@
         "fail_marker": "ERROR"
       },
       "active_from": "2026-11-13T15:00:00Z",
-      "healthy": "ran last Sunday; no ERROR in its last lines (OPERATIONS.md: rclone missing, so it has failed silently)",
+      "healthy": "ran last Sunday; no ERROR in its last lines. Optional extra copy: S3 is the main backup, so a failure (e.g. rclone missing or no Dropbox access) shows as watch, never red, and never pages (Robert, 29 Nov 2026)",
       "owner": "robert",
       "runbook": "OPERATIONS.md#scheduled-jobs",
       "defined_in": [
         "scripts/setup_backup_cron.sh::backup_dropbox.sh"
-      ]
+      ],
+      "optional": true
     },
     {
       "id": "host-script-parity",
