@@ -120,7 +120,7 @@ def test_the_example_policy_enables_it_at_tier_2_and_the_container_offers_it():
     rule = policy._rule(next(r for r in doc["rules"] if r["handler"] == "owner_telegram_v1"))
     assert (rule.tool, rule.tier, rule.capability) == ("minimoi_owner_telegram", 2, "owner.telegram.send")
     prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
-    assert prod["revision"] == "mc-prod-20261210-readings"
+    assert prod["revision"] == "mc-prod-20261211-build-log-readings"
     assert not [r for r in prod["rules"] if r["handler"] == "owner_telegram_v1"]
     config = json.loads((ROOT / "docker/mc-agent-container/openclaw.json").read_text())
     assert "minimoi_owner_telegram" in config["plugins"]["entries"]["minimoi-tools"]["config"]["tools"]

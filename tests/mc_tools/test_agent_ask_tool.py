@@ -389,7 +389,7 @@ class AgentAskPolicyTests(unittest.TestCase):
             self.assertEqual((rule.capability, rule.tier, rule.max_operations_per_turn, rule.handler),
                              ("agent.ask.owner_note", 2, 1, "agent_ask_v1"), name)
         prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
-        self.assertEqual(prod["revision"], "mc-prod-20261210-readings")   # #584 web_fetch_v1, #594 vault_search_v1, #599 work documents, then #693 delegate_result_v1; 10 Dec: the three readings, on the owner's word; #789's owner_telegram_v1 waits for the owner's policy approval
+        self.assertEqual(prod["revision"], "mc-prod-20261211-build-log-readings")   # #584 web_fetch_v1, #594 vault_search_v1, #599 work documents, then #693 delegate_result_v1; 10 Dec: the three readings, on the owner's word; #789's owner_telegram_v1 waits for the owner's policy approval
 
     def test_it_is_never_tier_1_or_3_and_mc_s_container_offers_it(self):
         self.assertEqual(P.HANDLERS["agent_ask_v1"].tiers, frozenset({2}))

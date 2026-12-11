@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261210-readings",
+  "revision": "mc-prod-20261211-build-log-readings",
   "rules": [
     {
       "capability": "host.health",
@@ -1080,6 +1080,42 @@
       "verify": null,
       "undo": null,
       "egress": "github_read",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "guild.build_log.view",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "build_log_view_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "guild.build_log.item",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "build_log_item_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
       "max_operations_per_turn": 3
     }
   ]

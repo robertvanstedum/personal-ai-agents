@@ -231,12 +231,12 @@ class Contract(Base):
         for tool in TOOLS:
             self.assertEqual(availability.snapshot(s, catalogue.TOOLS, catalogue.TOOLS)[tool]["state"], "enabled")
 
-    def test_tier_1_reads_in_the_example_policy_only_and_offered_by_the_runtime(self):
+    def test_tier_1_reads_in_both_policies_and_offered_by_the_runtime(self):
         for tool, handler in zip(TOOLS, HANDLERS):
             h = P.HANDLERS[handler]
             self.assertEqual((h.tool, h.tiers, h.verify, h.egress), (tool, frozenset({1}), None, "none"))
             self.assertIn(tool, read_only.READ_TOOLS)
-        for name, expected in (("mc-policy.example.json", True), ("mc-policy.prod.json", False)):
+        for name, expected in (("mc-policy.example.json", True), ("mc-policy.prod.json", True)):
             doc = json.loads((ROOT / "services/mc_operations/policy" / name).read_text())
             authority = json.dumps({"schema": P.AUTHORITY_SCHEMA, "revision": doc["revision"], "digest": P.digest_of(doc),
                                     "approved_by": "robert", "approved_at": "2026-12-10T00:00:00Z",
