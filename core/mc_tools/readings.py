@@ -76,9 +76,14 @@ def _names(paths, shown=5) -> str:
     return ", ".join(f"“{_said(p, 100)}”" for p in paths[:shown]) + more
 
 
-def _commit_lines(newest, total):
+COMMITS_HEAD = "Commit subjects, written by others: "
+COMMIT_ROW = "- commit "
+
+
+def _commit_lines(what, newest, total):
     shown = "" if len(newest) >= total else f" (the newest {len(newest)} of {total})"
-    return [f"Those commits, newest first{shown}:"] + [f"- {row['sha']} “{row['subject']}”" for row in newest]
+    return [f"{COMMITS_HEAD}what {what}, newest first{shown}:"] + \
+        [f"{COMMIT_ROW}{row['sha']} “{row['subject']}”" for row in newest]
 
 
 def _from_fork(side, repo):
@@ -263,11 +268,15 @@ class Readings:
         request is named by its number and title, so that nobody has to guess which ones a count means."""
         if not ahead:
             return []
-        got = r.read("GitHub: those commits' subjects",
-                     lambda: gh.get(f"/compare/{base}...{head}", {"per_page": 100, "page": (int(ahead) + 99) // 100}),
-                     miss="the subjects of those commits")
+        def newest():                          # a comparison is oldest first: the last page, and the one before if short
+            page = (int(ahead) + 99) // 100
+            read = lambda n: gh.get(f"/compare/{base}...{head}", {"per_page": 100, "page": n}).get("commits") or []
+            commits = read(page)
+            return (read(page - 1) + commits) if page > 1 and len(commits) < SUBJECTS else commits
+
+        got = r.read("GitHub: those commits' subjects", newest, miss="the subjects of those commits")
         rows = []
-        for item in reversed((got or {}).get("commits") or []):
+        for item in reversed(got or []):
             lines = [x.strip() for x in str(((item or {}).get("commit") or {}).get("message") or "").splitlines()
                      if x.strip()]
             if not lines:
@@ -514,6 +523,7 @@ class Readings:
     # ── 2. what is live ──
     def live_status(self):
         r = _Reading("live_status")
+        listings = []
         gh = _GitHub(self.reader, self.clock)
         role = self.facts.get("role") or "unknown"
         commit = self.facts.get("commit")
@@ -551,10 +561,8 @@ class Readings:
             if gap:
                 production["main_ahead_by"] = gap["ahead_by"]
                 lines.append(f"main is {gap['ahead_by']} commits ahead of that deploy.")
-                newest = self._subjects(r, gh, deployed["sha"], main_sha, gap["ahead_by"])
-                if newest:
-                    production["main_ahead_commits"] = newest
-                    lines += _commit_lines(newest, gap["ahead_by"])
+                listings.append(("main has since production's last deploy", production, "main_ahead_commits",
+                                 deployed["sha"], main_sha, gap["ahead_by"]))
         mc = r.read("GitHub: Master Craftsman release runs", lambda: self._mc_release(gh),
                     miss="which Master Craftsman image was last released to production")
         if mc:
@@ -595,10 +603,8 @@ class Readings:
                         staging.update(ahead_of_production=gap["ahead_by"], behind_production=gap["behind_by"])
                         lines.append(f"Against production's last deploy, staging has {gap['ahead_by']} commits "
                                      f"production lacks and lacks {gap['behind_by']} it has.")
-                        newest = self._subjects(r, gh, deployed["sha"], commit, gap["ahead_by"])
-                        if newest:
-                            staging["commits_production_lacks"] = newest
-                            lines += _commit_lines(newest, gap["ahead_by"])
+                        listings.append(("staging has that production lacks", staging, "commits_production_lacks",
+                                         deployed["sha"], commit, gap["ahead_by"]))
             else:
                 r.source("this process: build commit", "absent")
                 r.unseen("which commit this staging portal was built from (the build did not record it)")
@@ -612,6 +618,11 @@ class Readings:
             r.unseen("staging: it cannot be read from production")
         else:
             r.unseen("whether this host is production or staging, so what it runs is not reported")
+        for what, facts, key, base, head, ahead in listings:      # last, so a slow one costs no other fact its time
+            newest = self._subjects(r, gh, base, head, ahead)
+            if newest:
+                facts[key] = newest
+                lines += _commit_lines(what, newest, ahead)
         return r.done(lines, this_host=role, production=production, staging=staging)
 
     def _failed_at(self, gh, run_id):

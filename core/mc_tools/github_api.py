@@ -272,7 +272,8 @@ def bounded(payload):
             body = {**body, "items_shown": keep, "items_on_page": len(rows)}
         else:
             body = {"items": body, "items_shown": keep, "items_on_page": len(rows)}
-        return body, f"projected; first {keep} of {len(rows)} on this page"
+        which = "newest" if wrap == "commits" else "first"
+        return body, f"projected; {which} {keep} of {len(rows)} on this page"
     return body, "projected"
 
 

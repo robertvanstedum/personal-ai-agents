@@ -21,8 +21,13 @@ ASKS = re.compile(
     r"|\bhow\s+(?:do things stand|goes it)\b"
     # The other order, "tell me how things are" (11 Dec: the owner's own words, and nothing was attached). Only where the
     # question ends there, so "how things are organised" is not it.
-    r"|\bhow\s+(?:things|everything|minimoi|the house)\s+(?:are|is|stand|stands)(?:\s+(?:going|looking))?"
+    # It must be asked for ("tell me how ...", "how things are?"), not stated ("that is just how things are.").
+    r"|(?:\b(?:tell|show|give|brief|update)\s+(?:me|us)(?:\s+(?:about|on))?\s+|\b(?:update|word|rundown)\s+on\s+"
+    r"|\b(?:want|like|need)\s+to\s+know\s+|\blet\s+me\s+know\s+|\bcheck\s+|^\W*(?:(?:so|and|ok|okay|now|mc)\W+)?)"
+    r"how\s+(?:things|everything|minimoi|the house)\s+(?:are|is|stand|stands)(?:\s+(?:going|looking))?"
     r"(?=\s*(?:$|[.?!,;:]|today\b|this morning\b|now\b|with (?:you|us|minimoi|the house)\b|here\b|there\b))"
+    r"|\bhow\s+(?:things|everything|minimoi|the house)\s+(?:are|is|stand|stands)(?:\s+(?:going|looking))?"
+    r"(?:\s+(?:today|now|this morning))?\s*\?"
     r"|\b(?:morning|daily)\s+(?:record|brief(?:ing)?|report|round)\b"
     r"|\b(?:what|anything)\b[^.?!\n]{0,30}\b(?:needs?|waiting (?:on|for))\s+(?:me|my attention)\b"
     r"|^\W*status\W*$"
@@ -46,23 +51,33 @@ def _root(principal, environ) -> str:
 # What follows a question about how things stand ("yes, look at the first one") needs the same record. It stays with that
 # conversation for a few more of the owner's messages, for a short while. In memory: after a restart he asks again.
 FOLLOW_UPS, FOLLOW_UP_S = 3, 30 * 60
+# One turn can build its text more than once (a stream's pre-check, then its dispatch): the same words again this soon
+# are that turn, and count once.
+SAME_TURN_S = 10
 _asked, _asked_lock = {}, threading.Lock()
 STILL = "[Attached again because your last answers were about it. Use it only if this message follows on from it.]\n"
 
 
-def _follow_up(key, asked_now, clock) -> bool:
+def _follow_up(key, asked_now, said, clock) -> bool:
     """Whether this message follows a question that brought the record, counting it; a new question starts over."""
     with _asked_lock:
-        for old in [k for k, (at, _) in _asked.items() if clock - at > FOLLOW_UP_S]:
+        for old in [k for k, row in _asked.items() if clock - row[0] > FOLLOW_UP_S]:
             del _asked[old]
         if asked_now:
-            _asked[key] = (clock, FOLLOW_UPS)
+            _asked[key] = (clock, FOLLOW_UPS, None, 0)
             return False
-        at, left = _asked.get(key, (0, 0))
+        at, left, last, last_at = _asked.get(key, (0, 0, None, 0))
+        if last == said and clock - last_at <= SAME_TURN_S:
+            return True
         if left <= 0:
             return False
-        _asked[key] = (at, left - 1)
+        _asked[key] = (at, left - 1, said, clock)
         return True
+
+
+def refresh_root(principal, environ) -> str:
+    """The record's folder for the owner (where a request for a new one is left), or ""."""
+    return _root(principal, environ)
 
 
 def block(principal, owner_text, *, environ, now=None, conversation=None, clock=None) -> str:
@@ -71,7 +86,7 @@ def block(principal, owner_text, *, environ, now=None, conversation=None, clock=
         if not root:
             return ""
         asked = asks(owner_text)
-        again = bool(conversation) and _follow_up((principal, conversation), asked,
+        again = bool(conversation) and _follow_up((principal, conversation), asked, owner_text,
                                                   time.monotonic() if clock is None else clock)
         if not (asked or again):
             return ""

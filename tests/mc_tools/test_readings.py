@@ -123,14 +123,16 @@ class CommitSubjects(unittest.TestCase):
         class Hub:
             def get(self, path, query=None):
                 asked.append(query)
+                if query["page"] == 2:
+                    return {"commits": [commit("c", "An older one")]}
                 return {"commits": [commit("a", "A fix\n\nbody"),
                                     commit("b", "Merge pull request #925 from owner/branch\n\nThe check \u201cworks\u201d")]}
 
         reading = R._Reading("live_status")
         rows = R.Readings(None, root=ROOT)._subjects(reading, Hub(), "base", "head", 205)
-        self.assertEqual([x["subject"] for x in rows], ["#925 The check works", "A fix"])
-        self.assertEqual(asked, [{"per_page": 100, "page": 3}])               # the newest are on the last page
-        self.assertIn("the newest 2 of 205", R._commit_lines(rows, 205)[0])
+        self.assertEqual([x["subject"] for x in rows], ["#925 The check works", "A fix", "An older one"])
+        self.assertEqual([q["page"] for q in asked], [3, 2])       # the newest are last; a short last page is filled up
+        self.assertIn("the newest 3 of 205", R._commit_lines("main has", rows, 205)[0])
         self.assertEqual(R.Readings(None, root=ROOT)._subjects(reading, Hub(), "base", "head", 0), [])
 
     def test_a_listing_keeps_each_commits_subject_when_it_has_to_be_cut(self):
