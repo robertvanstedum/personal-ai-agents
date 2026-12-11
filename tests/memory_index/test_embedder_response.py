@@ -90,3 +90,32 @@ def test_bad_reply_preserves_old_index_on_rebuild(tmp_path, monkeypatch, bad_vec
     assert result['code'] == 'embedder_unavailable' and result['swapped'] is False
     assert path.read_bytes() == before
     assert not list(path.parent.glob('*.rebuild-*'))
+
+
+def test_an_asked_question_waits_seconds_for_the_embedder_not_minutes(monkeypatch):
+    from core.memory_ask import service
+    adapter = service._embedder()
+    assert (adapter.timeout, adapter.release_timeout) == (service.QUERY_EMBED_TIMEOUT_S, service.RELEASE_TIMEOUT_S)
+    # Both limits and the word search have to fit inside the 15 s the asker waits.
+    assert service.QUERY_EMBED_TIMEOUT_S + service.RELEASE_TIMEOUT_S <= 10
+    calls = replies(monkeypatch, {'embeddings': [[3, 4] + [0] * (E.DIMS - 2)]})
+    adapter.embed_query('synthetic')
+    adapter.release()
+    assert [kwargs['timeout'] for _, kwargs in calls] == [service.QUERY_EMBED_TIMEOUT_S, service.RELEASE_TIMEOUT_S]
+    assert E.OllamaEmbedder().timeout >= 120            # an index build keeps its long limit
+
+
+def test_an_embedder_that_never_answers_is_reported_unavailable_in_time():
+    """A real socket that accepts and says nothing, as a busy or loading embedder does."""
+    import socket
+    import time
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+        server.listen(2)
+        adapter = E.OllamaEmbedder(f'http://127.0.0.1:{server.getsockname()[1]}', timeout=0.3)
+        adapter.release_timeout = 0.1
+        started = time.monotonic()
+        with pytest.raises(E.EmbedderUnavailable):
+            adapter.embed_query('synthetic')
+        adapter.release()
+        assert time.monotonic() - started < 3

@@ -151,6 +151,7 @@ class OllamaEmbedder(Embedder):
         self.batch = int(batch)
         self.url, self.model = url.rstrip("/"), model
         self.timeout = request_timeout(self.batch) if timeout is None else timeout
+        self.release_timeout: float | None = None          # the release call's own limit; None: as any other request
         self._ident: Identity | None = None
         self._used = False
 
@@ -174,7 +175,7 @@ class OllamaEmbedder(Embedder):
         req = urllib.request.Request(self.url + path, data=data, headers={"Content-Type": "application/json"},
                                      method="GET" if doc is None else "POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout if cleanup else batch_window.remaining(self.timeout)) as resp:
+            with urllib.request.urlopen(req, timeout=(self.release_timeout or self.timeout) if cleanup else batch_window.remaining(self.timeout)) as resp:
                 value = json.loads(resp.read())
                 if not isinstance(value, dict):
                     raise EmbedderUnavailable("embedder answered with a non-object response")

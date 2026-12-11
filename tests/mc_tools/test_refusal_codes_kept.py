@@ -55,9 +55,18 @@ class RefusalCodesKept(unittest.TestCase):
     def test_tool_own_code_is_kept_with_fixed_words(self):
         code, note = self.record({"status": "refused", "code": "not_found", "message": "provider text kept out"})
         self.assertEqual(code, "not_found")
-        self.assertIn("(not_found)", note)
-        self.assertIn(refusals.OTHER_WORDS, note)
+        self.assertIn("(reference: not_found)", note)
+        self.assertIn(refusals.OWNER_WORDS["not_found"], note)
         self.assertNotIn("provider text", note)
+
+    def test_the_owner_reads_words_first_and_the_code_only_as_a_reference(self):
+        for code in ("vault_timeout", "register_writer_domain_changed", "register_card_bound", "some_new_code"):
+            _, note = self.record({"status": "refused", "code": code})
+            self.assertIn(refusals.owner_words(code), note)
+            self.assertTrue(note.endswith(f"(reference: {code})"), note)
+            self.assertNotIn("refused (", note)
+        self.assertEqual(refusals.owner_words("register_card_bound"), refusals.OWNER_WORDS["register_refused"])
+        self.assertEqual(refusals.owner_words("some_new_code"), refusals.UNWORDED)
 
     def test_worded_code_keeps_its_words(self):
         code, note = self.record({"status": "refused", "code": "tool_unknown"})

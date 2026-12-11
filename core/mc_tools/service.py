@@ -1374,8 +1374,11 @@ class ToolService:
             else:
                 receipt = effects.RECEIPTS.read(conn, self.principal, self.environment, op)
         if not verified:
-            words = ("That gap follow-up changed since (or was already withdrawn), so nothing was withdrawn."
-                     if refusal == "register_stale_revision" else "MiniMoi's register refused that; nothing was recorded.")
+            words = {"register_stale_revision": "That gap follow-up changed since (or was already withdrawn), so nothing was "
+                                                "withdrawn.",
+                     "register_writer_domain_changed": "MiniMoi's work register belongs to another machine's start, so nothing was "
+                                                       "recorded. Tell Robert in those words; an operator has to look at it.",
+                     }.get(refusal, "MiniMoi's register refused that; nothing was recorded.")
             return result("refused", refusal or "register_refused", words, {"receipt_id": str(receipt["receipt_id"])})
         ref_id, revision = record["id"], record["revision"]
         if code == "recorded":
