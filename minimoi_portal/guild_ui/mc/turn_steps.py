@@ -36,6 +36,7 @@ LABELS = {
     "minimoi_vault_search": "Searched the Vault",
     "minimoi_github_issues": "Looked up GitHub issues", "minimoi_github_get": "Read GitHub",
     "minimoi_change_impact": "Checked what a merge deploys", "minimoi_live_status": "Checked what is live",
+    "minimoi_morning_refresh": "Asked for a new morning record",
     "minimoi_work_status": "Checked what is open and waiting",
     "minimoi_web_fetch": "Read a web page",
     "minimoi_issue_comment": "Proposed an issue comment", "minimoi_issue_create": "Proposed a new issue",

@@ -43,6 +43,7 @@ OWNER_WORDS = {
     "not_permitted": "Master Craftsman has no access to that.",
     "unauthenticated": "The service did not accept the sign-in.",
     "unreadable": "The service's answer could not be read.",
+    "source_changed": "What was asked for does not match what GitHub holds now, so nothing was read.",
 }
 # These end after something may already have been written: never "nothing was done" for them.
 NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."
@@ -65,8 +66,11 @@ def owner_words(code):
     return UNWORDED
 
 
-def owner_line(code):
-    return f"One of Master Craftsman's requests did not go through. {owner_words(code)} (reference: {code})"
+def owner_line(code, name=None, arguments=None):
+    label = catalogue.tool_label(name)
+    which = f": {label}" if label else ""
+    words = " ".join(w for w in (owner_words(code), catalogue.argument_words(arguments)) if w)
+    return f"One of Master Craftsman's requests did not go through{which}. {words} (reference: {code})"
 
 
 def reason_words(code):
@@ -112,7 +116,8 @@ def record(service, name, answer, **context):
     if live is not None and service.show is not None:
         try:
             service._show(live.conversation_id, "tool-refusal-" + refusal_id,
-                          owner_line(code), owner_turn=live.note_request_id)
+                          owner_line(code, tool, (answer.get("data") or {}).get("arguments")),
+                          owner_turn=live.note_request_id)
         except Exception:
             _log.warning("mc tools: recorded refusal could not be shown")
 
@@ -120,12 +125,13 @@ def record(service, name, answer, **context):
 def for_turn(conn, *, principal, environment, ledger_id, generation, conversation_id, note_id):
     """Fixed reasons for exactly one owner turn, never another turn or raw tool output."""
     with conn.cursor() as cur:
-        cur.execute("""SELECT r.code FROM guild.mc_tool_refusals r
+        cur.execute("""SELECT r.tool, r.code FROM guild.mc_tool_refusals r
             JOIN guild.mc_tool_turns t ON t.ledger_id=r.ledger_id AND t.claim_generation=r.claim_generation
             WHERE r.principal=%s AND r.environment=%s AND r.ledger_id=%s AND r.claim_generation=%s
               AND t.principal=%s AND t.conversation_id=%s AND t.note_request_id=%s
             ORDER BY r.recorded_at, r.refusal_id LIMIT 20""",
             (principal, environment, ledger_id, generation, principal, conversation_id, note_id))
-        codes = [row[0] for row in cur.fetchall()]
-    return [f"Platform: in this reply, a tool request of MC's was refused ({code}): {reason_words(code)}"
-            for code in dict.fromkeys(codes) if _identifier(code, CODE)]
+        rows = [(row[0], row[1]) for row in cur.fetchall()]
+    return [f"Platform: in this reply, a tool request of MC's was refused "
+            f"({f'{tool}, ' if tool in catalogue.TOOLS else ''}{code}): {reason_words(code)}"
+            for tool, code in dict.fromkeys(rows) if _identifier(code, CODE)]

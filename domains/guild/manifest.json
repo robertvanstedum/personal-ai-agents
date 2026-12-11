@@ -68,6 +68,13 @@
       "status": "implemented"
     },
     {
+      "id": "delivery.morning_record.refresh",
+      "kind": "read",
+      "label": "Ask for a new morning record",
+      "mc_tool": "minimoi_morning_refresh",
+      "status": "implemented"
+    },
+    {
       "id": "work.status.read",
       "kind": "read",
       "label": "Say what is in flight and what is waiting",

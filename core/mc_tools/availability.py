@@ -39,6 +39,7 @@ def snapshot(service, policy_tools, offered_tools):
         "minimoi_change_impact": [(getattr(service, "readings", None) is not None
                                   and service.readings.reader is not None, "github_reader_unavailable")],
         "minimoi_live_status": [(getattr(service, "readings", None) is not None, "readings_unavailable")],
+        "minimoi_morning_refresh": [(getattr(service, "morning_root", None) is not None, "morning_record_unavailable")],
         "minimoi_work_status": [(getattr(service, "readings", None) is not None, "readings_unavailable")],
         "minimoi_build_log_view": [(getattr(getattr(service, "readings", None), "queue", None) is not None,
                                     "build_log_unavailable")],

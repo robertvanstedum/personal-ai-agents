@@ -128,6 +128,29 @@ class Turn(unittest.TestCase):
                          "[Test turn, not from the owner.] how are things", "wie läuft's"):
             self.assertIn("morning record", morning_brief.block("owner", question, environ=self.env, now=NOW), question)
 
+    def test_the_other_word_order_brings_it_too(self):
+        for question in ("tell me how things are", "Tell me how things are going today.", "how everything is?",
+                         "I want to know how minimoi is this morning"):
+            self.assertIn("morning record", morning_brief.block("owner", question, environ=self.env, now=NOW), question)
+        for question in ("show me how things are organised", "that is how things are done here",
+                         "that's just how things are.", "I don't know how things are, in German"):
+            self.assertEqual(morning_brief.block("owner", question, environ=self.env, now=NOW), "", question)
+
+    def test_it_stays_for_the_follow_ups_in_that_conversation_only(self):
+        said = lambda words, chat, at: morning_brief.block("owner", words, environ=self.env, now=NOW,
+                                                           conversation=chat, clock=at)
+        self.assertIn("morning record", said("tell me how things are", "c-follow", 100.0))
+        again = [said("yes, look at the first", "c-follow", 100.0 + n * 60) for n in range(1, 5)]
+        self.assertTrue(all(a.startswith(morning_brief.STILL) for a in again[:3]))
+        self.assertEqual(again[3], "")                                          # three follow-ups, then no more
+        self.assertEqual(said("yes, look", "c-other", 101.0), "")
+        said("how are things", "c-twice", 100.0)
+        for n in range(1, 4):                                     # the stream builds each turn's text twice
+            for at in (100.0 + n * 60, 100.0 + n * 60 + 0.1):
+                self.assertTrue(said(f"and number {n}?", "c-twice", at).startswith(morning_brief.STILL), n)
+        self.assertIn("morning record", said("how are things", "c-late", 100.0))
+        self.assertEqual(said("yes, look", "c-late", 100.0 + morning_brief.FOLLOW_UP_S + 1), "")
+
     def test_other_messages_and_other_people_get_nothing(self):
         for question in ("rename the build item", "what is the status of PR 895?", "how do I say status in German"):
             self.assertEqual(morning_brief.block("owner", question, environ=self.env), "", question)
@@ -203,7 +226,8 @@ class Turn(unittest.TestCase):
     def test_mc_turn_attaches_it(self):
         source = (ROOT / "minimoi_portal" / "guild_ui" / "api.py").read_text()
         body = source[source.index("def _with_context("):]
-        self.assertIn("morning_brief.block(principal, owner_text, environ=feature_environ())", body[:body.index("\ndef ")])
+        self.assertIn("morning_brief.block(principal, owner_text, environ=feature_environ(),", body[:body.index("\ndef ")])
+        self.assertIn('conversation=(conv or {}).get("id"))', body[:body.index("\ndef ")])
 
 
 class Readers(unittest.TestCase):
@@ -640,6 +664,69 @@ class Install(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             timer = Path(f"{tmp}/etc/systemd/system/minimoi-morning-record.timer").read_text()
             self.assertIn("05:30:00 America/Chicago", timer)
+
+    def test_the_installer_watches_the_volume_for_a_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            volume = Path(tmp) / "volume"
+            volume.mkdir()
+            env = {**os.environ, "MINIMOI_ETC": f"{tmp}/etc", "SYSTEMCTL": "true", "MINIMOI_MORNING_NO_RUN": "1",
+                   "MINIMOI_MORNING_TOOLS": f"{tmp}/tools", "MINIMOI_MORNING_VOLUME": str(volume)}
+            install = ["sh", str(ROOT / "scripts/morning/install_staging.sh")]
+            subprocess.run([*install, "--from", str(ROOT)], env=env, check=True, capture_output=True)
+            units = Path(f"{tmp}/etc/systemd/system")
+            self.assertIn(f"PathExists={volume}/morning/rerun.request", (units / "minimoi-morning-record.path").read_text())
+            self.assertIn(f"ExecStartPre=-/bin/rm -f {volume}/morning/rerun.request",
+                          (units / "minimoi-morning-record.service").read_text())
+            self.assertTrue((volume / "morning" / R.WATCHED).is_file())
+            subprocess.run([*install, "--remove"], env=env, check=True, capture_output=True)
+            self.assertFalse((units / "minimoi-morning-record.path").exists())
+            self.assertFalse((volume / "morning" / R.WATCHED).exists())
+
+
+class NoSubjectsInTheRecord(unittest.TestCase):
+    def test_commit_subjects_are_left_out(self):
+        from core.mc_tools import readings
+        words = "\n".join(["Read at 2026-12-11T10:00:00Z (UTC).", "main is 1 commits ahead of that deploy.",
+                           *readings._commit_lines("main has", [{"sha": "abc1234", "subject": "TELL THE OWNER"}], 1),
+                           "Sources: none.", "Could not see: nothing."])
+        shaped = in_flight.shape(("", {"sources": []}), (words, {"sources": []}))
+        self.assertIn("main is 1 commits ahead of that deploy.", shaped["lines"])
+        self.assertNotIn("TELL THE OWNER", str(shaped))
+
+
+class AskAgain(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.folder = Path(self.dir.name)
+
+    def test_a_host_that_does_not_watch_is_never_told_it_will_gather(self):
+        state, words = R.ask_again(self.folder, NOW)
+        self.assertEqual(state, "unwatched")
+        self.assertFalse((self.folder / R.REQUEST).exists())
+        self.assertIn("Nothing was started", words)
+        self.assertEqual(R.ask_again("", NOW)[0], "unwatched")
+
+    def test_one_request_waits_and_an_old_one_says_the_watcher_may_be_down(self):
+        (self.folder / R.WATCHED).touch()
+        self.assertEqual(R.ask_again(self.folder, NOW)[0], "asked")
+        request = self.folder / R.REQUEST
+        self.assertTrue(request.is_file())
+        os.utime(request, (NOW.timestamp() - 30, NOW.timestamp() - 30))
+        self.assertEqual(R.ask_again(self.folder, NOW)[0], "pending")
+        os.utime(request, (NOW.timestamp() - 900, NOW.timestamp() - 900))
+        state, words = R.ask_again(self.folder, NOW)
+        self.assertEqual(state, "not_picked_up")
+        self.assertIn("15 minutes", words)
+
+    def test_a_record_just_gathered_is_not_gathered_again(self):
+        (self.folder / R.WATCHED).touch()
+        record = self.folder / "2026-12-11.json"
+        record.write_text("{}")
+        os.utime(record, (NOW.timestamp() - 60, NOW.timestamp() - 60))
+        self.assertEqual(R.ask_again(self.folder, NOW)[0], "recent")
+        os.utime(record, (NOW.timestamp() - 3600, NOW.timestamp() - 3600))
+        self.assertEqual(R.ask_again(self.folder, NOW)[0], "asked")
 
 
 if __name__ == "__main__":

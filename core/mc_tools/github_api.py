@@ -39,7 +39,7 @@ COMMON = ("id", "number", "name", "display_title", "title", "state", "status", "
           "head_sha", "ref", "sha", "environment", "workflow_id", "run_number", "run_attempt", "run_id", "path",
           "created_at", "run_started_at", "started_at", "completed_at", "updated_at", "merged_at", "closed_at",
           "html_url", "draft", "total_count")
-_LIST_KEYS = ("workflow_runs", "jobs", "workflows", "check_runs", "check_suites", "artifacts", "items", "statuses",
+_LIST_KEYS = ("commits", "workflow_runs", "jobs", "workflows", "check_runs", "check_suites", "artifacts", "items", "statuses",
               "deployments", "environments")
 _STEP_FIELDS = ("number", "name", "status", "conclusion")
 
@@ -247,6 +247,8 @@ def bounded(payload):
     elif isinstance(payload, dict) and any(isinstance(payload.get(k), list) for k in _LIST_KEYS):
         key = next(k for k in _LIST_KEYS if isinstance(payload.get(k), list))
         items, wrap = payload[key], key
+        if key == "commits":                 # a comparison lists oldest first: what is cut must be the oldest
+            items = list(reversed(items))
     else:
         body = _project(payload) if isinstance(payload, dict) else payload
         if _size(body) <= OUTPUT_BYTES:
@@ -270,7 +272,8 @@ def bounded(payload):
             body = {**body, "items_shown": keep, "items_on_page": len(rows)}
         else:
             body = {"items": body, "items_shown": keep, "items_on_page": len(rows)}
-        return body, f"projected; first {keep} of {len(rows)} on this page"
+        which = "newest" if wrap == "commits" else "first"
+        return body, f"projected; {which} {keep} of {len(rows)} on this page"
     return body, "projected"
 
 
@@ -286,6 +289,12 @@ def _project(item: dict) -> dict:
             out[key] = value
         elif isinstance(value, dict) and key == "environment":
             out[key] = str(value.get("name", ""))[:STRING_CHARS]
+    commit = item.get("commit")
+    if isinstance(commit, dict) and isinstance(commit.get("message"), str):          # a commit is known by its subject
+        lines = [x.strip() for x in commit["message"].splitlines() if x.strip()]
+        if lines:
+            merged = lines[0].startswith("Merge pull request #") and len(lines) > 1
+            out["subject"] = (f"{lines[0]} | {lines[1]}" if merged else lines[0])[:STRING_CHARS]
     if isinstance(item.get("steps"), list):                  # a job's steps say where it is
         out["steps"] = [{k: s.get(k) for k in _STEP_FIELDS if k in s} for s in item["steps"][:60] if isinstance(s, dict)]
     if isinstance(item.get("head"), dict) and "ref" in item["head"]:

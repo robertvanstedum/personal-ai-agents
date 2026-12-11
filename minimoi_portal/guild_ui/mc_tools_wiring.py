@@ -967,6 +967,8 @@ def attach(app, blueprint_name, services):
                                                      if getattr(services.store, "folder", None) else None))
     except Exception as exc:                               # a bad setup turns off only these three tools
         _log.warning("mc tools: readings off (%s)", type(exc).__name__)
+    from . import morning_brief
+    service.morning_root = lambda: morning_brief.refresh_root(cfg["principal"], environ)
     agent_worker_sha = (environ.get('MINIMOI_MC_AGENT_WORKER_TOKEN_SHA256') or '').strip().lower()
     enrollment_path = environ.get('MINIMOI_MC_AGENT_ENROLLMENT')
     if enrollment_path and re.fullmatch('[0-9a-f]{64}',agent_worker_sha):
