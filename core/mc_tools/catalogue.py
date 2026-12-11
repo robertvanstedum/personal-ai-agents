@@ -21,7 +21,49 @@ _NAME = re.compile(r"minimoi_[a-z][a-z0-9_]{0,63}")
 
 
 class ArgumentsRefused(ActionContractError):
-    """The arguments do not match the tool's schema. A fixed code, never the value."""
+    """The arguments do not match the tool's schema. A fixed code, never the value.
+
+    ``problems`` names the arguments at fault ({"missing": [...], "unknown": [...], "invalid": [...]}): names only, so
+    that the owner and Master Craftsman can say which one it was."""
+
+    def __init__(self, code: str, problems: dict | None = None):
+        super().__init__(code)
+        self.problems = problems or {}
+
+
+# A name Master Craftsman made up is model-written text, and a value can be sent as a name. An unknown argument is named
+# only when some tool declares an argument of that name, so no text of its own ever reaches the owner or the record.
+ODD_NAME = "one not named here"
+
+
+def _declared(name) -> bool:
+    return isinstance(name, str) and any(name in t["parameters"].get("properties", {}) for t in TOOLS.values())
+
+
+def problems(*, missing=(), unknown=(), invalid=()) -> dict:
+    clean = {"missing": sorted(map(str, missing)),
+             "unknown": sorted({k if _declared(k) else ODD_NAME for k in unknown}),
+             "invalid": sorted(map(str, invalid))}
+    return {kind: names[:6] for kind, names in clean.items() if names}
+
+
+_PROBLEM_WORDS = (("missing", "missing"), ("invalid", "value not accepted"), ("unknown", "not an argument of this tool"),
+                  ("one_of", "give exactly one of them"))
+
+
+def argument_words(found) -> str:
+    """'Arguments at fault: number (missing), since (not an argument of this tool).' or ''."""
+    if not isinstance(found, dict):
+        return ""
+    parts = [f"{' or '.join(found[kind]) if kind == 'one_of' else ', '.join(found[kind])} ({words})"
+             for kind, words in _PROBLEM_WORDS if found.get(kind)]
+    return f"Arguments at fault: {'; '.join(parts)}." if parts else ""
+
+
+def tool_label(name) -> str:
+    """The tool in words, as the catalogue names it, or ''."""
+    tool = TOOLS.get(name) if isinstance(name, str) else None
+    return str(tool.get("label") or name.removeprefix("minimoi_")) if tool else ""
 
 
 # Fields that hold written text (an issue body, a comment) may span lines: a line break and a tab are allowed there and
@@ -74,8 +116,13 @@ def validate(name: str, arguments) -> dict:
     if name.startswith("minimoi_board_") or name in ("minimoi_clarify_action", "minimoi_working_write",
                                                       "minimoi_publish_update"):
         from jsonschema import Draft202012Validator
-        if list(Draft202012Validator(schema).iter_errors(arguments)):
-            raise ArgumentsRefused("tool_arguments_invalid")
+        errors = list(Draft202012Validator(schema).iter_errors(arguments))
+        if errors:
+            known = schema.get("properties", {})
+            raise ArgumentsRefused("tool_arguments_invalid", problems(
+                missing=set(schema.get("required", ())) - set(arguments),
+                unknown=set(arguments) - set(known),
+                invalid={e.path[0] for e in errors if e.path and e.path[0] in known}))
         def valid_strings(value):
             if isinstance(value, str):
                 return not any(0xD800 <= ord(c) <= 0xDFFF for c in value)
@@ -88,10 +135,14 @@ def validate(name: str, arguments) -> dict:
             raise ArgumentsRefused("tool_argument_invalid")
         return deepcopy(arguments)
     props = schema["properties"]
-    if set(arguments) - set(props) or set(schema.get("required", ())) - set(arguments):
-        raise ArgumentsRefused("tool_arguments_invalid")
+    unknown, missing = set(arguments) - set(props), set(schema.get("required", ())) - set(arguments)
+    if unknown or missing:
+        raise ArgumentsRefused("tool_arguments_invalid", problems(missing=missing, unknown=unknown))
     for key, value in arguments.items():
-        _check(props[key], value, (name, key) in MULTILINE)
+        try:
+            _check(props[key], value, (name, key) in MULTILINE)
+        except ArgumentsRefused as exc:
+            raise ArgumentsRefused(str(exc), problems(invalid=[key])) from None
     return dict(arguments)
 
 

@@ -2264,6 +2264,18 @@
       }
     },
     {
+     "name": "minimoi_morning_refresh",
+     "capability": "delivery.morning_record.refresh",
+     "label": "Ask for a new morning record",
+     "description": "Ask this host to gather the morning record again, when the owner asks for it to be re-run or refreshed. It starts the same read-only gather as the daily 05:30 one and answers at once, without waiting: the new record is there a few minutes later, with its own time. Nothing is filed, changed or deployed.",
+     "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+     }
+    },
+    {
       "name": "minimoi_live_status",
       "capability": "delivery.live_status.read",
       "label": "What is live",

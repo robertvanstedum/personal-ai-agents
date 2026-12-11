@@ -38,6 +38,7 @@ BUDGET_S = 18.0                    # the runtime stops waiting for a tool at 25 
 CALL_S = 8.0
 MAX_BYTES = 10_000_000             # a comparison carries every patch
 COMPARE_FILES = 300                # GitHub lists no more files than this in one comparison
+SUBJECTS = 20                      # commit subjects a count comes with
 RUNS_READ = 30
 FILES_SHOWN = 40
 ITEMS_SHOWN = 12
@@ -73,6 +74,16 @@ def _said(text, room=WORDS) -> str:
 def _names(paths, shown=5) -> str:
     more = f" and {len(paths) - shown} more" if len(paths) > shown else ""
     return ", ".join(f"“{_said(p, 100)}”" for p in paths[:shown]) + more
+
+
+COMMITS_HEAD = "Commit subjects, written by others: "
+COMMIT_ROW = "- commit "
+
+
+def _commit_lines(what, newest, total):
+    shown = "" if len(newest) >= total else f" (the newest {len(newest)} of {total})"
+    return [f"{COMMITS_HEAD}what {what}, newest first{shown}:"] + \
+        [f"{COMMIT_ROW}{row['sha']} “{row['subject']}”" for row in newest]
 
 
 def _from_fork(side, repo):
@@ -251,6 +262,31 @@ class Readings:
         return {"files": names, "cut": len(names) >= COMPARE_FILES, "ahead_by": got.get("ahead_by"),
                 "behind_by": got.get("behind_by"), "status": got.get("status"),
                 "merge_base": (got.get("merge_base_commit") or {}).get("sha")}
+
+    def _subjects(self, r, gh, base, head, ahead):
+        """The newest commits from ``base`` to ``head`` with their subject lines, newest first, or []. A merged pull
+        request is named by its number and title, so that nobody has to guess which ones a count means."""
+        if not ahead:
+            return []
+        def newest():                          # a comparison is oldest first: the last page, and the one before if short
+            page = (int(ahead) + 99) // 100
+            read = lambda n: gh.get(f"/compare/{base}...{head}", {"per_page": 100, "page": n}).get("commits") or []
+            commits = read(page)
+            return (read(page - 1) + commits) if page > 1 and len(commits) < SUBJECTS else commits
+
+        got = r.read("GitHub: those commits' subjects", newest, miss="the subjects of those commits")
+        rows = []
+        for item in reversed(got or []):
+            lines = [x.strip() for x in str(((item or {}).get("commit") or {}).get("message") or "").splitlines()
+                     if x.strip()]
+            if not lines:
+                continue
+            merged = re.match(r"Merge pull request #(\d+) ", lines[0])
+            subject = (f"#{merged[1]} {lines[1] if len(lines) > 1 else lines[0]}" if merged else lines[0])
+            rows.append({"sha": _short(item.get("sha")), "subject": _said(subject, 100)})
+            if len(rows) == SUBJECTS:
+                break
+        return rows
 
     def _tree(self, gh, commit):
         got = gh.get(f"/git/trees/{commit}", {"recursive": "1"})
@@ -487,6 +523,7 @@ class Readings:
     # ── 2. what is live ──
     def live_status(self):
         r = _Reading("live_status")
+        listings = []
         gh = _GitHub(self.reader, self.clock)
         role = self.facts.get("role") or "unknown"
         commit = self.facts.get("commit")
@@ -524,6 +561,8 @@ class Readings:
             if gap:
                 production["main_ahead_by"] = gap["ahead_by"]
                 lines.append(f"main is {gap['ahead_by']} commits ahead of that deploy.")
+                listings.append(("main has since production's last deploy", production, "main_ahead_commits",
+                                 deployed["sha"], main_sha, gap["ahead_by"]))
         mc = r.read("GitHub: Master Craftsman release runs", lambda: self._mc_release(gh),
                     miss="which Master Craftsman image was last released to production")
         if mc:
@@ -564,6 +603,8 @@ class Readings:
                         staging.update(ahead_of_production=gap["ahead_by"], behind_production=gap["behind_by"])
                         lines.append(f"Against production's last deploy, staging has {gap['ahead_by']} commits "
                                      f"production lacks and lacks {gap['behind_by']} it has.")
+                        listings.append(("staging has that production lacks", staging, "commits_production_lacks",
+                                         deployed["sha"], commit, gap["ahead_by"]))
             else:
                 r.source("this process: build commit", "absent")
                 r.unseen("which commit this staging portal was built from (the build did not record it)")
@@ -577,6 +618,11 @@ class Readings:
             r.unseen("staging: it cannot be read from production")
         else:
             r.unseen("whether this host is production or staging, so what it runs is not reported")
+        for what, facts, key, base, head, ahead in listings:      # last, so a slow one costs no other fact its time
+            newest = self._subjects(r, gh, base, head, ahead)
+            if newest:
+                facts[key] = newest
+                lines += _commit_lines(what, newest, ahead)
         return r.done(lines, this_host=role, production=production, staging=staging)
 
     def _failed_at(self, gh, run_id):

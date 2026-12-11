@@ -4,13 +4,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.mc_tools import refusals
+from core.mc_tools import catalogue, refusals
+from core.mc_tools.github import bad_arguments
 from core.mc_tools.service import REFUSED_WORDS
 
 
 class _Cursor:
-    def __init__(self, store, rows=()):
-        self.store, self.rows = store, list(rows)
+    def __init__(self, store, rows=(), tool="unknown"):
+        self.store, self.rows, self.tool = store, list(rows), tool
 
     def __enter__(self):
         return self
@@ -26,15 +27,15 @@ class _Cursor:
         return ("11111111-1111-1111-1111-111111111111",)
 
     def fetchall(self):
-        return [(code,) for code in self.rows]
+        return [(self.tool, code) for code in self.rows]
 
 
 class _Conn:
-    def __init__(self, rows=()):
-        self.inserted, self.rows = [], rows
+    def __init__(self, rows=(), tool="unknown"):
+        self.inserted, self.rows, self.tool = [], rows, tool
 
     def cursor(self):
-        return _Cursor(self.inserted, self.rows)
+        return _Cursor(self.inserted, self.rows, self.tool)
 
 
 class RefusalCodesKept(unittest.TestCase):
@@ -94,6 +95,39 @@ class RefusalCodesKept(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn("(not_found): " + refusals.OTHER_WORDS, lines[0])
         self.assertIn("(tool_unknown): " + REFUSED_WORDS["tool_unknown"], lines[1])
+
+
+class TheRefusalSaysWhichCall(unittest.TestCase):
+    """The owner and Master Craftsman learn the tool and, for bad arguments, which argument: names only (11 Dec)."""
+
+    def problems(self, name, arguments):
+        with self.assertRaises(catalogue.ArgumentsRefused) as caught:
+            catalogue.validate(name, arguments)
+        return caught.exception.problems
+
+    def test_the_argument_at_fault_is_named_never_its_value(self):
+        self.assertEqual(self.problems("minimoi_github_issues", {"hours": 9999}), {"invalid": ["hours"]})
+        self.assertEqual(self.problems("minimoi_github_issues", {"view": "secret words"}), {"unknown": ["view"]})
+        self.assertEqual(self.problems("minimoi_build_log_item", {}), {"missing": ["number"]})
+        for made_up in ("ghp_AbC123secret", "correcthorsebattery"):          # a value sent as a name stays unsaid
+            odd = self.problems("minimoi_github_issues", {made_up: 1})
+            self.assertEqual(odd, {"unknown": [catalogue.ODD_NAME]})
+        self.assertEqual(bad_arguments({"operation": "window", "query": "x", "view": 1}),
+                         {"unknown": ["query", "view"]})
+        self.assertEqual(bad_arguments({"operation": "issue"}), {"missing": ["number"]})
+
+    def test_the_owner_line_names_the_tool_and_the_argument(self):
+        line = refusals.owner_line("tool_argument_invalid", "minimoi_github_issues", {"invalid": ["hours"]})
+        self.assertIn("did not go through: Read GitHub issues.", line)
+        self.assertIn("Arguments at fault: hours (value not accepted).", line)
+        self.assertTrue(line.endswith("(reference: tool_argument_invalid)"), line)
+        self.assertIn("did not go through. ", refusals.owner_line("not_found", "unknown"))
+
+    def test_the_note_to_master_craftsman_names_the_tool(self):
+        conn = _Conn(rows=["unreadable"], tool="minimoi_github_issues")
+        lines = refusals.for_turn(conn, principal="owner", environment="dev", ledger_id=7, generation=1,
+                                  conversation_id="conv", note_id="note")
+        self.assertIn("(minimoi_github_issues, unreadable)", lines[0])
 
 
 if __name__ == "__main__":

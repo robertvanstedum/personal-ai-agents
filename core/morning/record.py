@@ -45,6 +45,47 @@ CANDIDATES_MAX = 8
 TEXT_MAX = 4200
 
 
+# Asking for a new record. The portal cannot start anything on its host: it leaves this file in the record's folder, and
+# a path unit there (scripts/morning/install_staging.sh) runs the same gather the daily timer runs. Nothing in the file
+# chooses what runs. The installer writes WATCHED, so a host that does not watch is never told it will gather.
+REQUEST, WATCHED = "rerun.request", "rerun.watched"
+PICKUP_S, JUST_GATHERED_S = 5 * 60, 5 * 60
+
+
+def ask_again(root, now: datetime) -> tuple:
+    """(state, words): "asked", "pending", "not_picked_up", "recent", "unwatched" or "unavailable"."""
+    folder = Path(root or "")
+    if not root or not folder.is_dir() or not (folder / WATCHED).is_file():
+        return "unwatched", ("This host does not take requests for a new morning record yet: nothing here watches for "
+                             "them. It is gathered daily at 05:30 Chicago time. Nothing was started.")
+    request = folder / REQUEST
+    try:
+        waiting = now.timestamp() - request.stat().st_mtime
+    except OSError:
+        waiting = None
+    if waiting is not None:
+        if waiting < PICKUP_S:
+            return "pending", "A new gather was already asked for and has not started yet. Nothing more was asked."
+        return "not_picked_up", (f"A new gather was asked for {int(waiting // 60)} minutes ago and the host has not "
+                                 "started it: its watcher may be down. Nothing more was asked.")
+    newest = max((p for p in folder.iterdir() if FILE_NAME.fullmatch(p.name)), default=None)
+    try:
+        age = now.timestamp() - newest.stat().st_mtime if newest else None
+    except OSError:
+        age = None
+    if age is not None and 0 <= age < JUST_GATHERED_S:
+        return "recent", f"The record was gathered {int(age // 60)} minutes ago, so nothing new was asked."
+    try:
+        temporary = folder / (REQUEST + ".tmp")
+        temporary.write_text(iso(now) + "\n", encoding="utf-8")
+        temporary.replace(request)
+    except OSError:
+        return "unavailable", "The request could not be written, so no new gather was asked for."
+    return "asked", ("Asked this host to gather a new morning record. It takes a few minutes and this answer does not "
+                     "wait for it: ask how things are after that, and check the record's time. Nothing was changed, "
+                     "filed or deployed.")
+
+
 def iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

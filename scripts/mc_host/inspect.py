@@ -23,7 +23,98 @@ DENIED = {'.ssh', '.aws', '.gnupg', '.azure', '.kube', '.docker', '.config', '.c
           'chrome', 'chromium', 'firefox', '.mozilla', 'bravesoftware', 'microsoft edge', 'safari',
           'containers', 'group containers', 'auth-profiles.json', 'auth.json', '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.gitconfig', '.bash_history', '.zsh_history',
           '.bashrc', '.zshrc', '.bash_profile', '.zprofile', '.profile'}
-SECRET = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[posur]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{16,}|xai-[A-Za-z0-9]{16,}|tvly-[A-Za-z0-9]{8,}|AKIA[A-Z0-9]{16})|(?i:(?<![\w])\s*["\']?(?:[\w.-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key))["\']?\s*[:=]\s*\S)|(?i:authorization\s*:\s*(?:bearer|basic)\s+\S+)|\beyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
+# What refuses a whole file. Two rules, by what the file is (the owner, 11 Dec 2026: Master Craftsman "should be able to
+# read code ... as knowledgeable as a builder"). Both refuse every key format below and every configured value.
+_KEY_FORMATS = (r'-----BEGIN [A-Z ]*PRIVATE KEY-----'
+                r'|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[posur]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{16,}'
+                r'|xai-[A-Za-z0-9]{16,}|tvly-[A-Za-z0-9]{8,}|AKIA[A-Z0-9]{16})'
+                r'|\beyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+')
+_WORD = r'(?:password|passwd|secret|token(?!iz|is)|api[_-]?key|private[_-]?key)'
+# A value that only points at a secret kept elsewhere, or stands for one: ${{ secrets.X }}, ${X}, $X, {x}, <x>, %s, ***.
+_POINTER = (r'(?:\$\{\{[ \t]*[\w.-]+[ \t]*\}\}|\$\{\w+(?::\?[^}\n]*|:?-(?:\$\{?\w+\}?)?)?\}|\$(?-i:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)(?![\w])|\{\w*\}|<[\w .:-]{1,60}>'
+            r'|%\(\w+\)s|%[sd]|\*{3,}|\.{3})')
+
+# Anything that is not program code (settings, YAML, JSON, text, documents) and every file name: any value written
+# after a secret's name refuses it, unless the whole value only points elsewhere.
+SECRET = re.compile(
+    _KEY_FORMATS
+    + r'|(?i:(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)["\']?\s*[:=]\s*'
+    + r'(?!["\']?' + _POINTER + r'["\']?(?=[ \t]*(?:[,;}\]\r\n#]|$)))\S)'
+    + r'|(?i:authorization\s*:\s*(?:bearer|basic)\s+(?!' + _POINTER + r'(?=[\s"\'`,;]|$))\S+)')
+
+# Program code names secrets all the time (self._token = token). It is refused where a value is written into it:
+# a quoted string, a comment, or a KEY=value line. A value that is plainly something else does not count: a pointer, a
+# file path, an environment variable's name, an address with no password or key in it, a type name, a stand-in.
+_PATH = (r'(?:\$\{?\w+\}?(?:/[\w.{}$-]+)+/?|(?:\.\.?|~)?/(?:[a-z0-9_.{}$-]+/)+[a-z0-9_.{}$-]*)')
+_PLAIN = (r'(?:' + _POINTER + r'|' + _PATH + r'|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?: [A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)*'
+          r'|\.[a-z][a-z0-9_./-]*|\$\([^)"\'`\r\n]*\)|string|number|boolean|undefined|object|function|(?:Bearer|Basic|Token) ?'
+          r'|https?://[a-z0-9.-]+(?::\d+)?(?:/[a-z0-9_.{}$-]{0,30})*'
+          r'|(?i:your|dev[-_]only|fake|dummy|example|placeholder|change[-_]?me)(?:[-_.](?i:[a-z]+))*|ollama)')
+_NAMED = r'(?i:' + _WORD + r'[\w.-]{0,60}["\']?[ \t]{0,20}\]?)'
+_ANNOTATION = r'(?::[ \t]*&?(?:\'static[ \t]+)?[A-Za-z_][\w.]*\??(?:\[[^\]\r\n"\']{0,40}\])?(?:[ \t]*\|[ \t]*[\w.]+)?[ \t]*)?'
+_ASSIGN = (r'[ \t]{0,40}(?:' + _ANNOTATION + r'(?:===?|!==?|\|\|?=|\?\?=|:=|=)|:|=>)[ \t]{0,40}(?:\\?\r?\n[ \t]{0,80})?'
+           r'(?:\([ \t]*(?:\r?\n[ \t]*)?)?'
+           # the usual wrappers around a literal
+           r'(?:(?:SecretStr|Secret|b64decode|atob|str|String::from)\([ \t]*|Field\([ \t]*(?:default=)?|\[[ \t]*)?')
+
+
+def _quoted(tag):
+    """A string written into the code that could be the secret itself. ``tag`` keeps the group names apart."""
+    q, f = f'(?P=q{tag})', f'(?P=f{tag})'
+    inside = f'(?:(?!{q})[^\\r\\n])'
+    # a sentence (a message about a token) is not one: several words and its punctuation
+    sentence = f'(?!(?:(?!{q})[^=\\r\\n])*=)(?=(?:(?:(?!{q})[^ \\r\\n])* ){{3}}){inside}*?[.;!?](?: |{q})'
+    return (r'(?:[rRbBuU]{0,2}(?:"""|\'\'\')\\?\s*[^\s"\'][^\r\n]{3,}'
+            + f'|[rRbBuU]{{0,2}}(?P<q{tag}>["\'])(?![ ,)+])(?!{_PLAIN}{q})(?!{sentence}){inside}{{4,}}{q}'
+            + f'|[fF][rR]?(?P<f{tag}>["\'])(?![ ,)+])(?!{_PATH}{f})(?:(?!{f})[^{{\\r\\n]){{4,}}{f}'
+            + r'|`(?:(?!\$\{)[^`\r\n]){4,}`)')
+
+
+_CODE_RULES = (_KEY_FORMATS
+               + r'|' + _NAMED + _ASSIGN + _quoted(1)
+               # a written-in default: token = env.X || "...", getenv("API_KEY", "...")
+               + r'|' + _NAMED + r'[ \t]*[:=][^\r\n,]{0,80}?(?:\|\||\?\?|\bor\b)[ \t]*' + _quoted(2)
+               + r'|(?i:(?:get|getenv|setdefault|env)\([ \t]*["\'][\w.-]{0,60}?' + _WORD + r'[\w.-]{0,60}["\'][ \t]*,[ \t]*)'
+               + _quoted(3)
+               # a password inside a connection or command string
+               + r'|(?i:(?:password|passwd|pwd)=(?=[^\s&;"\'{}$<()\[\],]{0,80}\d)[^\s&;"\'{}$<()\[\],.]{4,}(?=[\s&;"\']|$))'
+               # a header written into a string
+               + r'|(?i:(?:x-api-key|api-key|x-auth-token|private-token)[ \t]*:[ \t]*[A-Za-z0-9._~+/=-]{8,}["\'])'
+               # a comment that gives one away
+               + r'|(?m:(?<![#/*])(?:\#(?=(?P<h>\#*))(?P=h)|//(?=(?P<s>/*))(?P=s)|/\*(?=(?P<a>\**))(?P=a)|^[ \t]*\*)'
+               + r'[^\r\n]{0,160}?' + _NAMED + r'[ \t]*[:=][ \t]*(?!' + _POINTER + r')'
+               + r'(?=[^\s,()]{0,80}\d)[^\s,()]{6,})'
+               # a line that is only a name and an unquoted value with letters and digits (settings in a docstring)
+               + r'|(?m:^[ \t]*[\w.-]{0,80}?' + _NAMED + r'[ \t]*[:=][ \t]*(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])[A-Za-z0-9!@#%^&*+/=_~-]{10,}'
+               + r'[ \t]*\r?$)'
+               # a KEY=value line (a heredoc, an example, a pasted settings block)
+               + r'|(?m:^[ \t]*(?:export[ \t]+)?[A-Z0-9_]{0,60}?(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY)[A-Z0-9_]{0,60}='
+               + r'(?![ \t]|["\'$({`<%]|None\b|True\b|False\b|' + _PATH + r')[^\s()\[\],]{4,}[ \t]*\r?$)'
+               + r'|(?i:authorization["\']?\s*[:=]\s*["\']?(?:bearer|basic)\s+(?![{$<%])[A-Za-z0-9+/._~=-]{8,})')
+CODE_SECRET = re.compile(_CODE_RULES)
+# In a shell script an unquoted word is a value, not a name.
+SHELL_SECRET = re.compile(
+    _CODE_RULES
+    # name=value anywhere on a line: PGPASSWORD=..., export token=..., docker -e X=..., --token=...
+    + r'|(?i:(?<![\w$])[\w-]{0,60}?' + _WORD + r'[\w-]{0,60}='
+    + r'(?![ \t]|["\'$({`<%]|\r?$|(?-i:None|True|False)\b|' + _PATH + r')[^\s;&|()]{4,})'
+    # a written-in default: ${PASSWORD:-value}
+    + r'|(?i:\$\{\w{0,60}?(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY)\w{0,60}:?[-=](?![$"\'}/])[^}\n]{4,}\})'
+    # settings written inside a script (a heredoc): "  POSTGRES_PASSWORD: value"
+    + r'|(?i:^[ \t]*(?:-[ \t]+)?[\w.-]{0,60}?(?:password|passwd|secret|token|api[_-]?key)[\w.-]{0,30}:[ \t]+'
+    + r'(?![$<{*"\'])[^\s]{4,}(?:[ \t]+#[^\n]*)?[ \t]*\r?$)', re.M)
+CODE_SUFFIXES = ('.py', '.pyi', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.go', '.rs', '.java', '.kt', '.rb', '.swift')
+SHELL_SUFFIXES = ('.sh', '.bash', '.zsh')
+
+
+def holds_secret(content, path, fmt='text'):
+    name = str(path or '').lower()
+    if fmt == 'text' and name.endswith(SHELL_SUFFIXES):
+        return bool(SHELL_SECRET.search(content))
+    if fmt == 'text' and name.endswith(CODE_SUFFIXES):
+        return bool(CODE_SECRET.search(content))
+    return bool(SECRET.search(content))
+
 
 class Refused(Exception):
     pass
@@ -219,7 +310,7 @@ def inspect(request):
             else:
                 raise Refused('host_request_invalid')
             # Refuse the entire file, before paging; secrets split over page boundaries cannot leak.
-            if SECRET.search(content) or any(v in content for v in request['forbidden_values'] if v):
+            if holds_secret(content, args['path'], fmt) or any(v in content for v in request['forbidden_values'] if v):
                 raise Refused('host_secret_detected')
             total = len(content)
             data = {'text': content[offset:offset+limit], 'view': 'docx_structure_not_rendered' if fmt == 'docx' else 'utf8_text',
