@@ -86,10 +86,18 @@ function passes(r) {
   return true;
 }
 
-// How a tab opens: grouped by status, in the server's order. The Ranked tab stays in rank order.
-const tabOrder = (r) => (ui.view === 'next' ? r.default_position : r.grouped_position);
+// No column chosen yet: the tab's own order. A sort saved before 11 Dec as rank ascending was that default.
+const unsorted = () => ui.sort.k === 'rank' && ui.sort.dir > 0 && !ui.sort.picked;
+// What the header marks: a tab opens grouped by status; the Ranked tab stays in rank order.
+const shownSort = () => (unsorted() && ui.view !== 'next' ? { k: 'status', dir: 1 } : ui.sort);
 // Whether the rows on show are in blocks by status, so that each block gets a heading.
-const byStatus = () => ui.view !== 'next' && !ui.only && (ui.sort.k === 'status' || (ui.sort.k === 'rank' && ui.sort.dir > 0));
+const byStatus = () => ui.view !== 'next' && !ui.only && shownSort().k === 'status';
+
+function tabCompare(a, b) {
+  if (ui.view === 'next') return a.default_position - b.default_position;
+  if (ui.pin) return a.grouped_position - b.grouped_position;        // the server's order, the one Master Craftsman reads
+  return a.stage_place - b.stage_place || a.default_position - b.default_position;   // nothing pinned: ranked rows join their stage
+}
 
 function groupName(r) {
   if (ui.pin && r.owner_rank) return 'Ranked';
@@ -115,7 +123,8 @@ function sortValue(r, k) {
 
 function compare(a, b) {
   const { k, dir } = ui.sort;
-  if (k === 'rank' && dir > 0) return tabOrder(a) - tabOrder(b);   // the tab's own order, from the server
+  if (unsorted()) return tabCompare(a, b);
+  if (k === 'rank' && dir > 0) return a.default_position - b.default_position;   // by rank, from the server
   const va = sortValue(a, k); const vb = sortValue(b, k);
   if (va < vb) return -dir;
   if (va > vb) return dir;
@@ -145,12 +154,13 @@ function options(k) {
 function renderHead() {
   const head = $('[data-bl-head]');
   const tr = el('tr');
+  const mark = shownSort();
   for (const c of COLS) {
     if (ui.hidden.includes(c.k)) continue;
-    const sorted = c.k === (byStatus() ? 'status' : ui.sort.k);
-    const th = el('th', { scope: 'col', 'data-col': c.k, 'aria-sort': sorted ? (ui.sort.dir > 0 ? 'ascending' : 'descending') : 'none' });
+    const sorted = mark.k === c.k;
+    const th = el('th', { scope: 'col', 'data-col': c.k, 'aria-sort': sorted ? (mark.dir > 0 ? 'ascending' : 'descending') : 'none' });
     const b = el('button', { type: 'button', 'data-bl-sort': c.k }, c.label);
-    b.append(el('span', { class: 'bl-ar', 'aria-hidden': 'true' }, sorted && ui.sort.dir < 0 ? ' ▼' : ' ▲'));
+    b.append(el('span', { class: 'bl-ar', 'aria-hidden': 'true' }, sorted && mark.dir < 0 ? ' ▼' : ' ▲'));
     th.append(b);
     const fl = el('div', { class: 'bl-fl' });
     const label = `Filter ${c.label}`;
@@ -632,7 +642,8 @@ function bind() {
     const b = e.target.closest('[data-bl-sort]');
     if (!b) return;
     const k = b.dataset.blSort;
-    ui.sort = { k, dir: ui.sort.k === k ? -ui.sort.dir : (k === 'updated' ? -1 : 1) };
+    const now = shownSort();                       // reverse what the header shows, not what is stored
+    ui.sort = { k, dir: now.k === k ? -now.dir : (k === 'updated' ? -1 : 1), picked: true };
     renderHead(); renderBody();
     const again = $(`[data-bl-sort="${k}"]`); if (again) again.focus();
   });
