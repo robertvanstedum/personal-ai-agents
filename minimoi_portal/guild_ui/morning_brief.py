@@ -50,9 +50,10 @@ def block(principal, owner_text, *, environ, now=None) -> str:
 
 
 def carries_outside_words(block: str) -> bool:
-    """Whether the block quotes the record's contents: pull request titles and agents' request words are in them,
-    written by others. A "there is no record" statement quotes nothing."""
-    return "\n## " in block or "\nCandidates for the owner" in block
+    """Whether the block says part of it may be others' words (core/morning/record.OUTSIDE): a record written before
+    parts declared their origin, or a part that does not. Today's gathering keeps only the platform's own."""
+    from core.morning import record
+    return record.OUTSIDE in block
 
 
 def voice_summary(principal, *, environ, now=None) -> str:

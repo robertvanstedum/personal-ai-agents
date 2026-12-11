@@ -390,7 +390,14 @@ class WorkStatus(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode()), 64 * 1024)
         self.assertEqual((out["workflow_runs_total"], out["agent_requests_total"]), (100, 60))     # totals stay exact
         self.assertIn("Delegated jobs open or lately ended: 200.", message)
-        self.assertTrue(any("shortened to fit" in w for w in out["could_not_see"]))
+        self.assertEqual((out["open_pull_requests_total"], out["waiting_for_owner_total"],
+                          out["delegated_jobs_total"]), (30, 80, 200))
+        shortened = [w for w in out["could_not_see"] if "shortened to fit" in w]
+        self.assertTrue(shortened)
+        self.assertEqual(len(shortened), len({w.split(":")[0] for w in shortened}))     # said once per list
+        for words in shortened:
+            key = words.split(":")[0][len("all of "):].replace(" ", "_")
+            self.assertIn(f": {len(out[key])} of ", words)
         self.assertIn("Could not see:", message)
         self.assertIn("shortened to fit", message)
 

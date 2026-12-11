@@ -253,7 +253,8 @@ def in_flight_part(now, *, runner=run) -> dict:
     whole = bool(doc.get("complete"))
     return R.part("ok" if whole else "partial", doc.get("source") or source, as_of=as_of,
                   why="" if whole else str(doc.get("why") or "some of it could not be read"), lines=doc["lines"],
-                  needs_owner=doc.get("needs_owner") or [], urgent=doc.get("urgent") or [])
+                  needs_owner=doc.get("needs_owner") or [], urgent=doc.get("urgent") or [],
+                  own_words=doc.get("own_words") is True)          # an older portal script declares nothing
 
 
 def _cells(line: str) -> list:
@@ -330,6 +331,8 @@ def gather(now, observations: Path) -> dict:
     for key, reader in readers.items():
         try:
             parts[key] = reader()
+            if key != "in_flight":                       # this host's own checks, reports and status page
+                parts[key]["own_words"] = True
         except Exception as exc:                          # noqa: BLE001 - one part never stops the others
             parts[key] = R.part("missing", "the gatherer", why=f"reading it failed ({type(exc).__name__})")
     return R.build(parts, now, HOST)
