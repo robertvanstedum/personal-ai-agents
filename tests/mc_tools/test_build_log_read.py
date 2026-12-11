@@ -138,7 +138,7 @@ class Views(Base):
             self.assertNotIn("['idea', 'backlog', 'deferred']", script)
             self.assertNotIn("VIEWS", script)
         self.assertIn("inSavedView(r, ui.view)", (JS / "build_log.js").read_text())
-        self.assertIn("tabOrder(a) - tabOrder(b)", (JS / "build_log.js").read_text())
+        self.assertIn("a.grouped_position - b.grouped_position", (JS / "build_log.js").read_text())
         self.assertNotIn('"deferred"', Path(B.__file__).read_text())
 
 
@@ -316,3 +316,24 @@ def test_the_stage_path_is_the_one_the_page_offers():
     script = (JS / "build_log_rules.js").read_text()
     offered = re.search(r"STAGE_ORDER = \[(.*?)\]", script)[1]
     assert tuple(re.findall(r"'(\w+)'", offered)) == V.STAGE_PATH
+
+
+def test_each_block_is_in_one_piece_also_without_a_stage_and_under_a_condition():
+    from minimoi_portal.guild_ui.adapters import build_log_views as V
+
+    def row(n, day, stage="", condition=None, known=True):
+        return {"id": n, "stage": stage, "condition": condition, "status_known": known, "owner_rank": None,
+                "last_transition_at": f"2025-01-0{day}"}
+
+    rows = [row(1, 9, condition="blocked"), row(2, 8, known=False), row(3, 7, condition="rework"),
+            row(4, 6, condition="blocked"), row(5, 5, "in_build", "blocked"), row(6, 4, "idea", "blocked"),
+            row(7, 3, "in_build")]
+    V.place(rows)
+    assert [r["id"] for r in sorted(rows, key=lambda r: r["grouped_position"])] == [6, 5, 7, 1, 4, 3, 2]
+
+
+def test_a_stage_filter_across_stages_is_grouped_too():
+    from core.mc_tools import build_log_read as B
+    rows = [{"id": 1, "grouped_position": 2, "default_position": 1}, {"id": 2, "grouped_position": 1, "default_position": 2}]
+    assert [r["id"] for r in B.grouped(rows)] == [2, 1]
+    assert "ranked rows first under their own heading" in B.how_to_list("roadmap")

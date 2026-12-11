@@ -49,7 +49,7 @@ body.gu[data-page="build_log"] .gu-main { padding: var(--gu-s3) var(--gu-s5) 96p
 .bl-matrix tbody tr:nth-child(even) td { background: var(--gu-zone-conv); }
 .bl-matrix tbody tr:hover td { background: var(--gu-surface-2); }
 .bl-matrix tbody tr.bl-group { cursor: default; }
-.bl-matrix tbody tr.bl-group th { text-align: left; padding: 10px 8px 4px; font-size: 12px; font-weight: 700; border-bottom: 1px solid var(--gu-accent); }
+.bl-matrix tbody tr.bl-group th { position: static; text-align: left; padding: 10px 8px 4px; font-size: 12px; font-weight: 700; border-bottom: 1px solid var(--gu-accent); }
 .bl-matrix tbody tr.bl-group th span { font-weight: 400; opacity: .7; }
 .bl-matrix tbody tr.bl-pinned td { background: var(--gu-banner-bg); }
 .bl-matrix tbody tr.bl-pinned td:first-child { box-shadow: inset 3px 0 0 var(--gu-accent); }
