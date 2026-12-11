@@ -240,6 +240,12 @@ def _repo_changed(writer, p) -> bool:
     return approved is not None and have is not None and approved != have
 
 
+# Why a job can't be taken just now. All pass by themselves, so the owner's yes is not used on them.
+HELD_WORDS = {"queue_full": "the job queue is full.",
+              "not_connected": "Master Craftsman is not connected just now.",
+              "design_unavailable": "the design could not be read again to check it is the one on the card."}
+
+
 def _reply(text, state, **extra):
     return {"reply": text, "operation": {"type": "mc_tool_proposal", "state": state, **extra}}
 
@@ -247,7 +253,7 @@ def _reply(text, state, **extra):
 class ToolProposals:
     def __init__(self, connect, *, principal: str, environment: str, start_research=None, invite=None, start_build=None,
                  file_issue=None, comment_issue=None, update_issue=None, guest_rejects: bool = False, lessons=None,
-                 read_shown=None, lookup_job=None,
+                 read_shown=None, lookup_job=None, job_blocked=None,
                  display_tz: str = offers.DISPLAY_TZ, clock=None, policy=None, admission=None):
         """``file_issue(title, body) -> (state, number | None)`` and ``comment_issue(number, body) -> (state, id)``;
         state is created | refused | unknown. ``guest_rejects`` switches on the guest reject (a local effect).
@@ -259,6 +265,8 @@ class ToolProposals:
         # start_build(proposal) -> (state, job_id | None): like start_research, scope build (Robert's confirmed yes).
         self.start_build = start_build
         self.lookup_job = lookup_job
+        # job_blocked(proposal) -> a HELD_WORDS code or None: reads only, asked before a job's approval is recorded.
+        self.job_blocked = job_blocked
         self.comment_issue, self.guest_rejects, self.lessons = comment_issue, guest_rejects, lessons
         # update_issue(number, fields) -> (state, number | None): one PATCH of an issue; state as for file_issue.
         self.update_issue = update_issue
@@ -364,7 +372,34 @@ class ToolProposals:
                 return _reply('Your approval is saved and awaiting coordinator recovery.', 'saved')
             return _reply(f'This job start is {state}; no new work was queued.', state, repeated=True)
 
+    def _held(self, p):
+        """A passing reason this job can't be taken now, or None. A check that fails decides nothing: the start
+        itself still refuses what it must."""
+        if self.job_blocked is None:
+            return None
+        try:
+            held = self.job_blocked(dict(p))
+        except Exception:
+            _log.exception("mc tool delegation: could not check whether the job can be taken")
+            return None
+        return held if held in HELD_WORDS else None
+
+    def _held_before_approval(self, conversation, code):
+        """(proposal_id, reason or None) for the job a yes would approve, checked with no conversation lock held: a
+        design read can take longer than another yes or no waits for that lock. None when there is nothing to check."""
+        if self.job_blocked is None:
+            return None
+        with self._tx() as conn, _cursor(conn) as cur:
+            cur.execute("""SELECT * FROM guild.mc_tool_proposals WHERE principal_id=%s AND environment=%s
+                AND conversation_id=%s AND state='pending' AND (%s::text IS NULL OR code=%s)
+                ORDER BY created_at DESC LIMIT 1""", (self.principal, self.environment, conversation, code, code))
+            p = cur.fetchone()
+        if p is None or p["kind"] not in ("delegate_research", "delegate_build"):
+            return None
+        return p["proposal_id"], self._held(p)
+
     def _confirm(self, conversation, turn_key, code=None):
+        checked = self._held_before_approval(conversation, code)
         with self._tx() as conn, _cursor(conn) as cur:
             if self.admission is not None:
                 context = self.admission.check(conn, conversation=conversation)
@@ -440,6 +475,13 @@ class ToolProposals:
                 if p["state"] == "pending":
                     cur.execute("UPDATE guild.mc_tool_proposals SET state='stale' WHERE proposal_id=%s", (p["proposal_id"],))
                 return _reply("That is not switched on here, so nothing was done.", "refused", code="kind_off")
+            if p["state"] == "pending" and checked is not None and checked[0] == p["proposal_id"]:
+                held = checked[1]
+                if held is not None:               # the offer stays as it was: same code, same expiry
+                    return _reply(f"Nothing was started: {HELD_WORDS[held]} Your yes was not used and proposal "
+                                  f"{p['code']} is still waiting. Reply “yes {p['code']}” again before it expires at "
+                                  f"{offers.expiry_words(p['expires_at'], self.display_tz)}.", "refused", code=held,
+                                  proposal=p["code"])
             if p["kind"] == "guest_reject_batch":
                 if p["state"] == "confirmed":                # the same yes retried: report, never dispatch again
                     return self._batch_report(conn, p)
