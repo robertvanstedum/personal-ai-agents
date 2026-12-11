@@ -214,6 +214,11 @@ def clean_exchange(e):
             "at": datetime.fromtimestamp(e["at"], timezone.utc)}
 
 
+# A runner's last contact: its own row, or a heartbeat on a job it held (a busy runner renews the job, not its row).
+LAST_CONTACT = ("GREATEST(r.seen_at, COALESCE((SELECT max(h.heartbeat_at) FROM guild.mc_delegations h "
+                "WHERE h.runner_id=r.runner_id), r.seen_at))")
+
+
 class Store:
     def __init__(self, connect):
         self.connect = connect
@@ -655,12 +660,14 @@ class Store:
                 ORDER BY created_at DESC LIMIT 30""", (hours,))
             jobs = cur.fetchall()
             # should_report: a version 1 runner (its capabilities are an object; a version 2 host's are a list, and the runtime's
-            # snapshot watches those; the sweeper, the authority and readers have none) that holds no job now: a busy one renews
-            # its job, not this row. Those rows first, so a quiet one is never cut off.
-            cur.execute("""SELECT r.runner_id, r.state, r.seen_at, clock_timestamp() AS now,
-                    COALESCE(jsonb_typeof(r.capabilities)='object' AND r.capabilities <> '{}'::jsonb, false) AND NOT EXISTS (SELECT 1 FROM guild.mc_delegations d
-                        WHERE d.runner_id=r.runner_id AND d.state IN ('claimed', 'running')) AS should_report
-                FROM guild.mc_delegation_runners r ORDER BY should_report DESC, r.seen_at DESC LIMIT 5""")
+            # snapshot watches those; the sweeper, the authority and readers have none) that holds no job under a live lease: a
+            # busy one renews its job, not this row, and one whose lease ran out is silent. Those rows first, so a quiet one
+            # is never cut off.
+            cur.execute(f"""SELECT r.runner_id, r.state, r.capabilities, {LAST_CONTACT} AS seen_at, clock_timestamp() AS now,
+                    COALESCE(jsonb_typeof(r.capabilities)='object' AND r.capabilities <> '{{}}'::jsonb, false) AND NOT EXISTS (SELECT 1 FROM guild.mc_delegations d
+                        WHERE d.runner_id=r.runner_id AND d.state IN ('claimed', 'running')
+                          AND d.lease_until > clock_timestamp()) AS should_report
+                FROM guild.mc_delegation_runners r ORDER BY should_report DESC, seen_at DESC LIMIT 5""")
             return {"jobs": jobs, "runners": cur.fetchall()}
         return self._run(q)
 
@@ -681,8 +688,9 @@ class Store:
                 LIMIT 60""", (hours,))
             jobs = cur.fetchall()
             # The table also holds the sweeper, the authority and readers: they report no capabilities and run nothing.
-            cur.execute("""SELECT runner_id, seen_at, clock_timestamp() AS now, capabilities FROM guild.mc_delegation_runners
-                WHERE capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
+            cur.execute(f"""SELECT r.runner_id, {LAST_CONTACT} AS seen_at, clock_timestamp() AS now, r.capabilities
+                FROM guild.mc_delegation_runners r
+                WHERE r.capabilities NOT IN ('[]'::jsonb, '{{}}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
             return jobs, cur.fetchall()
         return self._run(q)
 
@@ -872,6 +880,15 @@ class Store:
         cur.execute("""INSERT INTO guild.supervision_outbox (key, channel, kind, text) VALUES (%s, %s, %s, %s)
             ON CONFLICT (key) DO NOTHING RETURNING key""", (item["key"], channel, item["kind"], item["text"]))
         return cur.fetchone() is not None
+
+    def last_notice_key(self, prefix):
+        """The newest outbox key that begins with ``prefix`` (a plain string, no pattern), or None."""
+        def q(cur):
+            cur.execute("""SELECT key FROM guild.supervision_outbox WHERE left(key, %s) = %s
+                ORDER BY queued_at DESC, key DESC LIMIT 1""", (len(prefix), prefix))
+            row = cur.fetchone()
+            return row["key"] if row else None
+        return self._run(q)
 
     def queue_notices(self, channel, items) -> list:
         """Each notice queued once per key: a key queued before, sent or not, is never queued again. -> keys queued."""

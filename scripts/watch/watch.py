@@ -52,6 +52,7 @@ REMIND_S = 86400
 RETRY_S = 20
 TIMEOUT_S = 20
 READ_BYTES = 2_000_000
+REACH = "site-reach"        # this machine gets no answer from the site, while the internet works
 BLIND_S = 6 * 3600          # how long GitHub may go unread before that is itself a failure
 NOT_DEPLOYED = ("failure", "cancelled", "timed_out", "startup_failure")
 TZ = ZoneInfo("America/Chicago")
@@ -244,7 +245,17 @@ def run_checks(config: dict, now: datetime, *, failing=frozenset(), notes: dict 
     if not offline:
         for release in config.get("releases", []):  # before the site's many cases, for the same reason as the disk
             results[release["id"]] = check_release(release, now, get=get)
-        results.update(site)
+        if site and all(code == "no_answer" for code in site.values()):
+            # 11 Dec: a Wi-Fi reset connections to the site alone. One fact, not every page; the pages are not judged.
+            results[REACH] = "unreachable"
+            if notes is not None:
+                notes[REACH] = urllib.parse.urlsplit(config["site"]["base"]).netloc
+        else:
+            results.update(site)
+            if REACH in failing:
+                results[REACH] = "ok"
+                if notes is not None:
+                    notes[REACH] = urllib.parse.urlsplit(config["site"]["base"]).netloc
     for record in config.get("records", []):
         if offline and record["path"].startswith("s3://"):
             continue                            # not judged: without a network it cannot be read, which says nothing
@@ -284,6 +295,13 @@ def words(state: dict, failing: list[str], recovered: list[str], now: datetime, 
         lines.append("DRILL: a failure made on purpose.")
     stamp = now.astimezone(TZ).strftime("%H:%M %Z")
     notes = notes or {}
+    if REACH in failing:
+        lines.append(f"{stamp}: this Mac cannot reach {notes.get(REACH, 'the site')} (the internet works), so job runners "
+                     "on it cannot pick up work. The site may be down, or this network may block it.")
+        failing = [case for case in failing if case != REACH]
+    if REACH in recovered:
+        lines.append(f"{stamp}: this Mac can reach {notes.get(REACH, 'the site')} again.")
+        recovered = [case for case in recovered if case != REACH]
     noted = [f"{case} ({notes[case]})" for case in recovered if case in notes]
     # A recovery with a figure keeps its place, however long the list of failures above it.
     reserve = 80 + len(", ".join(noted)) if noted else 60

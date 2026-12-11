@@ -43,6 +43,23 @@ class DelegatedWork(PostgresFixture, unittest.TestCase):
         runners = Store(self.connect).delegations()["runners"]
         self.assertEqual([r["runner_id"] for r in runners if r["should_report"]], ["mac-2"])
 
+    def test_a_job_heartbeat_is_the_runners_contact_and_a_lapsed_lease_no_longer_excuses_silence(self):
+        with self.guard.cursor() as cur:
+            cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")
+            self.add(cur, "job-lapsed", "running", 5, lease=-60)                      # held by mac-1, lease ran out
+            cur.execute("UPDATE guild.mc_delegations SET heartbeat_at = now() - interval '20 minutes'")
+            cur.execute("""INSERT INTO guild.mc_delegation_runners (runner_id, state, capabilities, seen_at)
+                VALUES ('mac-1', 'idle', '{"scopes": ["build"]}', now() - interval '3 hours')""")
+        self.guard.commit()
+        (runner,) = Store(self.connect).delegations()["runners"]
+        self.assertTrue(runner["should_report"])
+        self.assertAlmostEqual((runner["now"] - runner["seen_at"]).total_seconds(), 1200, delta=60)
+        _, (same,) = Store(self.connect).delegated_work(hours=agent_work.HOURS)
+        self.assertEqual(same["seen_at"], runner["seen_at"])
+        from core.mc_delegation_dispatcher.store import DispatcherStore
+        (third,) = DispatcherStore(self.connect, principal="robert", environment="dev").runner_contacts()
+        self.assertEqual(third["seen_at"], runner["seen_at"])
+
     def test_more_jobs_than_are_read_are_still_counted(self):
         with self.guard.cursor() as cur:
             cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")
