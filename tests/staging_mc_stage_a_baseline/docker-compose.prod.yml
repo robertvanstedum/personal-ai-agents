@@ -97,7 +97,7 @@ services:
       # CoS reads and writes data and docs. Each path under them that a mount uses is also its own mount here, and so
       # is each folder above it: CoS edits what is inside but cannot move or replace the mounted path (Linux answers
       # "busy"). tests/test_compose_mc_repo_binds.py keeps this list complete. A mount holds only while its host path is
-      # the same file or folder: change these in place on the host, or recreate cos-agent-a afterwards.
+      # the same file or folder: change these in place on the host, or stop cos-agent-a, change them, then start it.
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/annotations:/minimoi/data/annotations
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator:/minimoi/data/curator
       - ${MINIMOI_ROOT:-/opt/minimoi}/data/curator-config:/minimoi/data/curator-config
