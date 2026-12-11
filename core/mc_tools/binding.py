@@ -107,6 +107,18 @@ def record(conn, *, ledger_id: int, claim_generation: int, principal: str, conve
         return tuple(cur.fetchone()) == (principal, conversation_id, note_request_id, session_user, runtime_agent)
 
 
+def mark_untrusted(conn, *, ledger_id: int, claim_generation: int, principal: str, conversation_id: str,
+                   environment: str) -> None:
+    """The portal put text written by others into this turn itself: mark the turn and the conversation as a read tool
+    does (core/mc_tools/service.py), so a later effect needs the owner's code. Call it with ``record``'s transaction."""
+    with conn.cursor() as cur:
+        cur.execute("""UPDATE guild.mc_tool_turns SET untrusted_read=true WHERE ledger_id=%s AND claim_generation=%s""",
+                    (ledger_id, claim_generation))
+        cur.execute("""INSERT INTO guild.mc_tool_conversation_taint (principal_id, environment, conversation_id)
+            VALUES (%s,%s,%s) ON CONFLICT (principal_id, environment, conversation_id)
+            DO UPDATE SET last_read_at = clock_timestamp()""", (principal, environment, conversation_id))
+
+
 def attach_run(conn, *, ledger_id: int, claim_generation: int, run_id: str, environment: str) -> bool:
     """Portal stream only: the OpenClaw run the portal opened for this claimed turn, from the relay's ``run``
     event (the runtime instance was fixed at dispatch by ``record``). Attached once and never moved: True when the

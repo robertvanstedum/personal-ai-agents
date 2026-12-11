@@ -15,6 +15,11 @@ import sys
 SOURCE = "block 3's live-status and work-status readings, taken in the staging portal"
 APP = "/app"
 SHOWN = 3
+# The record holds no pull request title and no request's words, which anyone may have written: numbers, kinds and
+# counts only, so a turn that quotes it is not one that read untrusted text. minimoi_work_status reads the words.
+KINDS = {"mc_saved": "saved by Master Craftsman", "cos_saved": "saved by Chief of Staff", "mc_proposals": "MC proposal(s)",
+         "task_proposals": "task or work card(s)", "notices": "notice(s)", "agent_requests": "agent request(s)",
+         "send_cards": "send card(s)"}
 WAITING_KEPT = 24            # block 3 hands over no more of the waiting list than this
 # Block 3 names what it could not see. Some of that is true of every reading (another machine's unpushed work, the
 # Build Log); these starts are records that should have been read, so the part is only partly read.
@@ -33,6 +38,14 @@ def _count(kept: int, total=None, *, cut: bool = False) -> str:
     return f"at least {number}" if cut else str(number)
 
 
+def _kinds(waiting: list) -> str:
+    counts = {}
+    for entry in waiting:
+        label = KINDS.get(str(entry.get("source")), "other item(s)")        # our words, never the record's
+        counts[label] = counts.get(label, 0) + 1
+    return ", ".join(f"{n} {label}" for label, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def shape(work: tuple, live: tuple) -> dict:
     """``work`` and ``live`` are the readings' (words, facts). What waits on the owner comes first, so a long list of
     pull requests can never push it out of the record."""
@@ -44,12 +57,22 @@ def shape(work: tuple, live: tuple) -> dict:
     waiting = facts.get("waiting_for_owner")
     needs, urgent, waiting_count = [], [], ""
     if waiting is not None:
-        total = _said_total(work[0], "Waiting for the owner")
-        waiting_count = _count(len(waiting), total, cut=total is None and len(waiting) >= WAITING_KEPT)
+        total = facts.get("waiting_for_owner_total")
+        if total is None:
+            total = _said_total(work[0], "Waiting for the owner")
+        # A source that was not read may hold more: the count is then a floor, never the number.
+        unsure = any(u.startswith(("waiting records:", "what is waiting")) for u in unseen)
+        waiting_count = _count(len(waiting), total,
+                               cut=unsure or (total is None and len(waiting) >= WAITING_KEPT))
+        if unsure and not (waiting or total):
+            waiting_count = "none found, but not every record was read"
+    kinds = since = ""
     if waiting:
-        first = waiting[0]
-        needs.append(f"{waiting_count} item(s) wait for you; oldest: {first.get('kind')} “{first.get('words')}” "
-                     f"(act: {first.get('where')})")
+        listed = f"of the {len(waiting)} listed, " if str(len(waiting)) != waiting_count else ""
+        kinds = listed + _kinds(waiting)
+        dates = sorted(str(i.get("since")) for i in waiting if i.get("since"))
+        since = f"; oldest listed since {dates[0][:10]}" if dates else ""
+        needs.append(f"{waiting_count} item(s) wait for you: {kinds}{since}")
     newer = (live[1].get("production") or {}).get("newer_runs") or []
     ended = next((run for run in newer if run.get("status") == "completed"), None)
     if ended:
@@ -63,27 +86,34 @@ def shape(work: tuple, live: tuple) -> dict:
     older = any(u.startswith(("requests older than", "requests between agents:")) for u in unseen)
     counts = []
     for title, key, total, cut in (
-            ("open pull requests", "open_pull_requests", None,
+            ("open pull requests", "open_pull_requests", facts.get("open_pull_requests_total"),
              any(u.startswith("open pull requests past the") for u in unseen)),
             ("workflow runs not finished", "workflow_runs", facts.get("workflow_runs_total"), False),
             ("open requests between agents", "agent_requests", facts.get("agent_requests_total"), older),
             ("delegated jobs open or lately ended", "delegated_jobs",
-             _said_total(work[0], "Delegated jobs open or lately ended"), False)):
+             facts.get("delegated_jobs_total") or _said_total(work[0], "Delegated jobs open or lately ended"), False)):
         items = facts.get(key)
+        # A list shortened to fit is not the count: without a total of its own it is only a floor.
+        short = any(u.startswith(f"all of {key.replace('_', ' ')}:") for u in unseen)
+        cut = cut or (short and total is None)
         counts.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
     production = [line for line in str(live[0]).splitlines()
-                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))][:6]
+                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))]
+    if len(production) > 6:
+        production = production[:6] + [f"{len(production) - 6} more lines of the live status not kept"]
     lines = [f"Waiting for the owner: {waiting_count or 'not read'}. In flight: " + "; ".join(counts)]
     lines += production[:2]
-    lines += [f"- {i.get('kind')} “{i.get('words')}” since {i.get('since') or 'unknown'}"
-              for i in (waiting or [])[:SHOWN]]
-    if waiting and len(waiting) > SHOWN:
-        lines.append(f"- {waiting_count} in all, {SHOWN} shown")
+    if waiting:
+        lines.append(f"Waiting, by kind: {kinds}{since}")
     lines += production[2:]
-    lines += [f"Pull request #{p.get('number')} “{p.get('title')}”" for p in (pulls or [])[:3]]
+    numbers = [f"#{p['number']}" for p in (pulls or []) if isinstance(p.get("number"), int)][:SHOWN]
+    if numbers:
+        lines.append("Newest open pull requests: " + ", ".join(numbers))
+    lines.append("Titles and what each request says are not kept here: minimoi_work_status reads them.")
     lines += [f"Not seen: {u}" for u in gaps + [u for u in unseen if u not in gaps]]
     why = "not read: " + "; ".join(gaps or failed) if gaps or failed else ""
     return {"read_at": facts.get("observed_at"), "source": SOURCE, "lines": lines, "needs_owner": needs,
+            "own_words": True,
             "urgent": urgent, "complete": not (failed or gaps), "why": why}
 
 
@@ -95,6 +125,11 @@ def main() -> int:
     if cfg is None:
         print(json.dumps({"error": "mc_tools_off"}))
         return 0
+    from minimoi_portal.guild_ui import owner_waiting
+    # The notices live in the portal's own process; this one reads what that process saved.
+    use_saved = getattr(owner_waiting, "use_saved_notices", None)     # a portal older than this file still answers
+    if use_saved:
+        use_saved(env)
     queue = env.get("GUILD_QUEUE_PATH") or "/app/runtime/guild/build_queue.json"
     readings = wiring.readings_for(env, cfg, base_url=env.get("BASE_URL", ""),
                                    ledger_root=os.path.join(os.path.dirname(queue), "agent_requests"))

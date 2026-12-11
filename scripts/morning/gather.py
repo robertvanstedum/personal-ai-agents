@@ -47,6 +47,8 @@ PAGE_STALE_DAYS = 2
 DISK_LOW = 0.10
 # Summaries the daily health job writes beside the hosts' reports (scripts/jobs/daily_health.py); not a host's report.
 NOT_HOST_REPORTS = ("health-daily.json", "health-daily-state.json")
+SEVERITY = ("RED", "YELLOW", "UNKNOWN")
+BAD_SHOWN = 8
 SITE_BUDGET_S = 180          # a hanging site must not cost the whole record (the unit is killed at 600 s)
 # Block 4's watcher reads this to know today's record arrived (config/watch.json "records"). The date and the time
 # only: nothing the record says leaves this host.
@@ -77,6 +79,17 @@ def _up(entry) -> bool:
     return bool(entry) and entry[0] == "running" and "unhealthy" not in entry[1]
 
 
+def _listed(head: str, items: list) -> str:
+    """``head`` and as many items as one record line holds; what does not fit is counted, never dropped unsaid."""
+    shown = []
+    for item in items:
+        if len(head + ", ".join(shown + [item]) + f", and {len(items)} more") > R.LINE_MAX:
+            break
+        shown.append(item)
+    left = len(items) - len(shown)
+    return head + ", ".join(shown) + (f", and {left} more" if left else "")
+
+
 def system_part(now, *, docker=run, disk=shutil.disk_usage, meminfo="/proc/meminfo") -> dict:
     found = containers(docker)
     down_core = [name for name in CORE if not _up(found.get(name))]
@@ -88,20 +101,27 @@ def system_part(now, *, docker=run, disk=shutil.disk_usage, meminfo="/proc/memin
     if down_core:
         needs.append(f"Staging: core container(s) down or unhealthy: {', '.join(down_core)}")
     if down_other:
-        lines.append("Also not running or unhealthy (not core): "
-                     + ", ".join(f"{n} ({found[n][1]})" for n in down_other[:8]))
+        lines.append(_listed(f"Also not running or unhealthy (not core), {len(down_other)}: ",
+                             [f"{n} ({found[n][1]})" for n in down_other]))
+    # A container someone stopped is not a thing to do; one that is failing is.
+    faulty = [n for n in down_other if found[n][0] in ("restarting", "dead") or "unhealthy" in found[n][1]]
+    if faulty:
+        needs.append(_listed(f"Staging: {len(faulty)} other container(s) unhealthy or restarting: ", faulty))
     usage = disk(str(STAGING))
     free = usage.free / usage.total
     lines.append(f"Disk: {usage.free / 1e9:.1f} GB free of {usage.total / 1e9:.0f} GB ({free:.0%} free)")
     if free < DISK_LOW:
         needs.append(f"Staging disk is nearly full: {free:.0%} free")
+    why = ""
     try:
         values = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB", Path(meminfo).read_text(), re.M))
         lines.append(f"Memory: {int(values['MemAvailable']) / 1e6:.1f} GB available of "
                      f"{int(values['MemTotal']) / 1e6:.1f} GB")
     except (OSError, KeyError, ValueError):
         lines.append("Memory: could not be read")
-    return R.part("ok", "docker, disk and /proc on the staging host", as_of=now, lines=lines, needs_owner=needs)
+        why = "memory could not be read"
+    return R.part("partial" if why else "ok", "docker, disk and /proc on the staging host", as_of=now, why=why,
+                  lines=lines, needs_owner=needs)
 
 
 def readings_part(now, health_dir, *, docker=run) -> dict:
@@ -151,9 +171,17 @@ def readings_part(now, health_dir, *, docker=run) -> dict:
         lines.append(f"Jobs on {host}: " + ", ".join(f"{n} {light}" for light, n in sorted(counts.items())))
     if unread:
         lines.insert(0, f"NOT READ: {unread}; the jobs in it are unknown")
-    lines += bad[:8]
+    bad.sort(key=lambda line: SEVERITY.index(line.split(" ", 1)[0]))       # stable: each light keeps its order
+    lines += bad[:BAD_SHOWN]
+    if len(bad) > BAD_SHOWN:
+        rest = [line.split(" ", 1)[0] for line in bad[BAD_SHOWN:]]
+        lines.append(f"{len(rest)} more not green, not listed here: "
+                     + ", ".join(f"{rest.count(light)} {light.lower()}" for light in SEVERITY if light in rest))
     lines += [f"Backup: {b}" for b in backups] or ["Backup: no backup job is in these reports"]
-    lines.append("Completed in the last 24 h: " + (", ".join(sorted(set(ran))) or "none recorded"))
+    done = sorted(set(ran))
+    lines.append(_listed(f"Completed in the last 24 h, {len(done)}: ", done) if done
+                 else "Completed in the last 24 h: none recorded")
+    unchecked = ""
     try:
         found = containers(docker)
         lines.append("Helper seats: " + ", ".join(
@@ -161,11 +189,12 @@ def readings_part(now, health_dir, *, docker=run) -> dict:
             + " (containers only; the seats took no reading of their own)")
     except (OSError, RuntimeError, subprocess.SubprocessError):
         lines.append("Helper seats: could not be checked")
+        unchecked = "the helper seats could not be checked"
     lines.append("Only this host's jobs are reported here; production's and the Mac's jobs are not read.")
     why = [f"watchdog report older than 3 h for {', '.join(stale_hosts)}"] if stale_hosts else []
-    return R.part("stale" if stale_hosts else "partial" if damaged else "ok",
+    return R.part("stale" if stale_hosts else "partial" if damaged or unchecked else "ok",
                   "jobs watchdog reports on the staging host", as_of=oldest,
-                  why="; ".join(why + ([unread] if unread else [])),
+                  why="; ".join(why + [words for words in (unread, unchecked) if words]),
                   lines=lines, needs_owner=needs)
 
 
@@ -200,7 +229,8 @@ def public_site_part(now, config_path, *, check=None, fetch=None, clock=time.mon
     needs = []
     if bad:
         needs.append(f"Public site: {len(bad)} signed-out check(s) failing on the live site: "
-                     + "; ".join(line.replace("FAILING ", "") for line in lines[1:4]))
+                     + "; ".join(line.replace("FAILING ", "") for line in lines[1:4])
+                     + (f"; and {len(groups) - 3} more kinds" if len(groups) > 3 else ""))
     if unchecked:
         lines.insert(1, f"{len(unchecked)} checks NOT made: the site was too slow and the time limit ran out")
     return R.part("partial" if unchecked else "ok", source, as_of=now,
@@ -223,7 +253,8 @@ def in_flight_part(now, *, runner=run) -> dict:
     whole = bool(doc.get("complete"))
     return R.part("ok" if whole else "partial", doc.get("source") or source, as_of=as_of,
                   why="" if whole else str(doc.get("why") or "some of it could not be read"), lines=doc["lines"],
-                  needs_owner=doc.get("needs_owner") or [], urgent=doc.get("urgent") or [])
+                  needs_owner=doc.get("needs_owner") or [], urgent=doc.get("urgent") or [],
+                  own_words=doc.get("own_words") is True)          # an older portal script declares nothing
 
 
 def _cells(line: str) -> list:
@@ -300,6 +331,8 @@ def gather(now, observations: Path) -> dict:
     for key, reader in readers.items():
         try:
             parts[key] = reader()
+            if key != "in_flight":                       # this host's own checks, reports and status page
+                parts[key]["own_words"] = True
         except Exception as exc:                          # noqa: BLE001 - one part never stops the others
             parts[key] = R.part("missing", "the gatherer", why=f"reading it failed ({type(exc).__name__})")
     return R.build(parts, now, HOST)

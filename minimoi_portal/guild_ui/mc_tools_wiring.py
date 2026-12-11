@@ -135,7 +135,8 @@ class _TurnBinding:
         return self._revoke()
 
 
-def binder(services, ledger_turn, *, environ, principal, conversation_id, note_id, session_conversation_id):
+def binder(services, ledger_turn, *, environ, principal, conversation_id, note_id, session_conversation_id,
+           outside_words=None):
     """This turn's binding (``_TurnBinding``); a no-op when tools are off, the ledger is off or the backend is
     not OpenClaw."""
     cfg = settings(environ)
@@ -144,11 +145,12 @@ def binder(services, ledger_turn, *, environ, principal, conversation_id, note_i
             or getattr(backend, "kind", "") != "openclaw" or not hasattr(backend, "session_user")):
         return NO_BINDING
     claim, connect = ledger_turn.claim, _connect(cfg["dsn"])
+    # ``outside_words``: read at dispatch, true when the turn's text carries words others wrote.
     # The exact agent this turn is sent to ("openclaw/mc-chat" -> "mc-chat"): only its calls can belong to the turn.
     runtime_agent = str(getattr(backend, "chat_model", "") or "").partition("/")[2]
 
     def bind():
-        from core.mc_tools.binding import record
+        from core.mc_tools.binding import mark_untrusted, record
         try:
             conn = connect()
             try:
@@ -158,6 +160,10 @@ def binder(services, ledger_turn, *, environ, principal, conversation_id, note_i
                                   session_user=backend.session_user(session_conversation_id),
                                   runtime_agent=runtime_agent, environment=cfg["environment"],
                                   portal_epoch=PORTAL_EPOCH)
+                    if outside_words and outside_words():      # same transaction: unmarked means unbound
+                        mark_untrusted(conn, ledger_id=claim.ledger_id, claim_generation=claim.generation,
+                                       principal=principal, conversation_id=conversation_id,
+                                       environment=cfg["environment"])
             finally:
                 conn.close()
             if not live:

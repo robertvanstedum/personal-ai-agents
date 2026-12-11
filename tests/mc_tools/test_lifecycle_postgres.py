@@ -53,6 +53,15 @@ class LifecycleEdges(Base, unittest.TestCase):
         self.assertEqual(self.one("SELECT revoked_reason FROM guild.mc_tool_turns WHERE ledger_id=%s",
                                   (self.ledger_id,))[0], "runtime_replaced")
 
+    def test_a_turn_marked_at_dispatch_is_untrusted_as_after_a_read_tool(self):
+        with self.connect() as conn:
+            binding.mark_untrusted(conn, ledger_id=self.ledger_id, claim_generation=1, principal=OWNER,
+                                   conversation_id=CONV, environment="dev")
+        self.assertTrue(self.one("SELECT untrusted_read FROM guild.mc_tool_turns WHERE ledger_id=%s",
+                                 (self.ledger_id,))[0])
+        self.assertEqual(self.one("SELECT count(*) FROM guild.mc_tool_conversation_taint WHERE conversation_id=%s",
+                                  (CONV,))[0], 1)
+
     def test_r1_an_admission_checks_the_current_instance_not_only_its_own_row(self):
         with self.connect() as conn, conn.cursor() as cur:               # simulate a stale row the update missed
             cur.execute("UPDATE guild.mc_tool_runtime SET instance_id=%s WHERE environment='dev'", ("c" * 32,))

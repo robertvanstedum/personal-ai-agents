@@ -49,6 +49,13 @@ def block(principal, owner_text, *, environ, now=None) -> str:
         return "[MiniMoi morning record: it could not be read on this turn. Say so if asked how things are.]"
 
 
+def carries_outside_words(block: str) -> bool:
+    """Whether the block says part of it may be others' words (core/morning/record.OUTSIDE): a record written before
+    parts declared their origin, or a part that does not. Today's gathering keeps only the platform's own."""
+    from core.morning import record
+    return record.OUTSIDE in block
+
+
 def voice_summary(principal, *, environ, now=None) -> str:
     """The same record in a few words for the voice status digest: "" where there is none to read."""
     root = _root(principal, environ)

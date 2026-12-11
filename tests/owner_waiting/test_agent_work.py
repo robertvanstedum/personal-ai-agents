@@ -97,6 +97,12 @@ def test_a_view_that_fails_names_the_job_record_too(monkeypatch):
     assert "[Delegated work" in C.block(ENV, SimpleNamespace(get=boom))
 
 
+def test_the_total_is_the_record_s_not_the_number_of_rows_read():
+    rows = [row(job=f"job-{n}", total=200) for n in range(60)]
+    work = aw.from_rows(rows, [runner()], NOW.timestamp())
+    assert len(work["jobs"]) + work["more"] == 200
+
+
 def test_master_craftsman_and_chief_of_staff_read_the_same_rows(tmp_path, monkeypatch):
     from domains.cos import owner_waiting_client as C
     work = aw.from_rows([row(pr_url=PR)], [runner()], time.time())

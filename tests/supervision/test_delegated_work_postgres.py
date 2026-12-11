@@ -43,6 +43,17 @@ class DelegatedWork(PostgresFixture, unittest.TestCase):
         runners = Store(self.connect).delegations()["runners"]
         self.assertEqual([r["runner_id"] for r in runners if r["should_report"]], ["mac-2"])
 
+    def test_more_jobs_than_are_read_are_still_counted(self):
+        with self.guard.cursor() as cur:
+            cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")
+            for n in range(75):
+                self.add(cur, f"job-{n}", "completed", 1)
+        self.guard.commit()
+        rows, runners = Store(self.connect).delegated_work(hours=agent_work.HOURS)
+        self.assertEqual((len(rows), rows[0]["total"]), (60, 75))
+        work = agent_work.from_rows(rows, runners, time.time())
+        self.assertEqual(len(work["jobs"]) + work["more"], 75)
+
     def test_the_rows_both_partners_answer_from(self):
         with self.guard.cursor() as cur:
             cur.execute("TRUNCATE guild.mc_delegations, guild.mc_delegation_runners")
