@@ -151,3 +151,51 @@ def test_an_unreadable_contact_is_said_and_never_costs_the_check_in():
         raise OSError("down")
     summary, items = check_in(HOUR, contacts=down)
     assert summary["errors"] == ["runner contact unreadable (OSError)"] and summary["runners"][0]["id"] == "mac-prod-1"
+
+
+def test_a_missing_outbox_table_still_tells_the_silence_and_never_errors():
+    class NoTable(Outbox):
+        def queue_notices(self, channel, items):
+            raise OSError("no table")
+
+        def last_notice_key(self, prefix):
+            raise OSError("no table")
+
+    fresh = {"runner_id": "sweeper", "state": "idle", "seen_at": NOW - MINUTE, "now": NOW, "should_report": False}
+    store = NoTable(runners=[quiet(3 * HOUR), fresh])
+    store.contacts = synced(None)
+    summary, items = watch.check_in(store, GitHub(), now=NOW)
+    assert [i["key"].split(":")[0] for i in runner_items(items)] == ["runner-silent"] and not summary["errors"]
+
+
+def test_a_gap_on_an_on_and_off_network_is_not_a_new_pair_of_messages():
+    store = Outbox(runners=[quiet(30 * MINUTE)])
+    store.contacts = synced(MINUTE)
+    watch.runner_watch(store)
+    store.runners = [quiet(timedelta(seconds=20), now=NOW + MINUTE)]            # one contact got through
+    watch.runner_watch(store)
+    later = NOW + 25 * MINUTE
+    store.runners = [quiet(20 * MINUTE, now=later)]
+    watch.runner_watch(store)
+    assert len(store.queued) == 2
+    store.jobs = [job(deadline=later + HOUR) | {"now": later}]                  # a waiting job is still told
+    watch.runner_watch(store)
+    assert len(store.queued) == 3
+    store.queued.popitem()
+    store.jobs, store.runners = [], [quiet(100 * MINUTE, now=NOW + 110 * MINUTE)]   # still down, two hours on
+    watch.runner_watch(store)
+    assert len(store.queued) == 3
+
+
+def test_an_old_name_or_a_spare_is_not_called_silent_while_another_does_its_work():
+    def row(rid, age, actors):
+        return quiet(age, rid=rid) | {"capabilities": {"cost_enforced_actors": actors}}
+
+    def told(*rows):
+        store = Store(runners=list(rows))
+        store.contacts = synced(MINUTE)
+        return [i["key"].split(":")[1] for i in runner_items(watch.check_in(store, GitHub(), now=NOW)[1])]
+
+    both = ["claude-code", "codex"]
+    assert told(row("mac-old", HOUR, both), row("mac-new", MINUTE, both)) == []
+    assert told(row("mac-1", HOUR, both), row("vps", MINUTE, ["fakework"])) == ["mac-1"]

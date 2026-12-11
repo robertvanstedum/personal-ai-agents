@@ -428,6 +428,7 @@ class _MasterCraftsman(DirectVoiceAdapter):
         who = (self.owner() or ("",))[0]
         env = feature_environ()
         live = status_digest.safe(lambda: status_digest.compose([
+            ("Job runner", lambda: _runner_silent_summary(who, env)),     # first: nothing below may cut it off
             ("Jobs", lambda: jobs_health.voice_summary(who, environ=env)),
             ("Deploys", release_context.summary),
             # #788: with the one waiting view on, it replaces the notices-only line (it holds those notices too).
@@ -730,6 +731,12 @@ def install(app, mount, *, environ, budget=None, clock=time.time, summary_http=N
     config["mc_direct_voice_known"] = sessions.known    # server-side only: sessions this process issued
     config["mc_direct_voice_running"] = sessions.running   # server-side only: owner turns whose consult runs here
     return True
+
+
+def _runner_silent_summary(who, env):
+    """11 Dec: said by voice too when the Mac's job runner is silent; "" otherwise."""
+    from . import cfg, owner_waiting
+    return owner_waiting.runner_summary(who, env, prefix=cfg().get("url_prefix", ""))
 
 
 def _owner_waiting_summary(who, env):

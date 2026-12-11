@@ -297,7 +297,7 @@ def words(state: dict, failing: list[str], recovered: list[str], now: datetime, 
     notes = notes or {}
     if REACH in failing:
         lines.append(f"{stamp}: this Mac cannot reach {notes.get(REACH, 'the site')} (the internet works), so job runners "
-                     "on it cannot pick up work.")
+                     "on it cannot pick up work. The site may be down, or this network may block it.")
         failing = [case for case in failing if case != REACH]
     if REACH in recovered:
         lines.append(f"{stamp}: this Mac can reach {notes.get(REACH, 'the site')} again.")

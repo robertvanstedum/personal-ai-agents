@@ -34,6 +34,7 @@ MAC_AWAKE = timedelta(minutes=3)           # the Mac's sync calls every 30 secon
 # 11 Dec: a Wi-Fi that reset connections to the site also silenced the sync, so a blocked Mac looked like a sleeping one.
 RUNNER_SILENT_DAYTIME = timedelta(hours=2)     # this much silence inside the owner's day is told, sync or no sync
 DAY_FROM, DAY_TO = 8, 22                       # the owner's day, on his clock
+RUNNER_REPEAT = timedelta(hours=2)          # an on-and-off network: not a new pair of messages for every gap
 RUNNER_NOTICE_CHANNEL = "connection"           # the outbox channel that sends each notice's words as they are
 JOB_AGENTS = ("claude-code", "codex", "grok")  # a queued job of theirs is waiting for a runner
 GREEN_SETTLE = timedelta(minutes=10)
@@ -273,13 +274,47 @@ def _job_waiting(jobs) -> bool:
                and (j.get("deadline") is None or j["deadline"] > j["now"]) for j in jobs)
 
 
+def _actors(runner) -> set:
+    capabilities = runner.get("capabilities")
+    return set(capabilities.get("cost_enforced_actors") or []) if isinstance(capabilities, dict) else set()
+
+
+def _covered(runner, reporting) -> bool:
+    """Another version 1 runner, heard from just now, does all of this one's work: an old name or a spare is no fault."""
+    return any(other is not runner and age < RUNNER_SILENT and isinstance(other.get("capabilities"), dict)
+               and other["capabilities"] and _actors(runner) <= _actors(other) for other, age in reporting)
+
+
+def _last_told(store, prefix):
+    """The key of the last silence told for one runner. None where it cannot be read: without the outbox no return is
+    said, and the silence itself is still told."""
+    try:
+        return store.last_notice_key(prefix)
+    except Exception:
+        return None
+
+
+def _just_told(store, runner) -> bool:
+    """A different silence of this runner began less than RUNNER_REPEAT ago and was told."""
+    prefix = f"runner-silent:{runner['runner_id']}:"
+    told = _last_told(store, prefix)
+    if not told:
+        return False
+    try:
+        before = datetime.fromisoformat(told[len(prefix):])
+        return before != runner["seen_at"] and runner["now"] - before < RUNNER_REPEAT
+    except (ValueError, TypeError):
+        return False
+
+
 def _silent_runners(store, runners, jobs=()):
     """The runner that does Claude Code's and Codex's jobs on the Mac stopped reporting: told once per silence, and once
     when it is back. A short silence is told when a job is waiting or the Mac's own sync still reports; otherwise only
     after two hours of the owner's day (a Mac asleep overnight is no fault), and always after a whole day. One quiet for
     more than RUNNER_RETIRED is no longer in use. ``runners``' ``seen_at`` is its last contact of any kind."""
     reporting = [(r, r["now"] - r["seen_at"]) for r in runners]
-    quiet = [(r, age) for r, age in reporting if r.get("should_report") and RUNNER_SILENT <= age < RUNNER_RETIRED]
+    quiet = [(r, age) for r, age in reporting
+             if r.get("should_report") and RUNNER_SILENT <= age < RUNNER_RETIRED and not _covered(r, reporting)]
     out = []
     if quiet:
         sync = (store.contacts() or {}).get("worker")
@@ -288,23 +323,22 @@ def _silent_runners(store, runners, jobs=()):
         for r, age in quiet:
             local = r["now"].astimezone(ZoneInfo(OWNER_TZ))
             long_in_the_day = DAY_FROM <= local.hour < DAY_TO and _daytime(r["seen_at"], r["now"]) >= RUNNER_SILENT_DAYTIME
-            if awake or waiting or long_in_the_day or age >= RUNNER_SILENT_DAY:
+            if (awake or waiting or long_in_the_day or age >= RUNNER_SILENT_DAY) and (waiting or not _just_told(store, r)):
                 out.append({"key": f"runner-silent:{r['runner_id']}:{r['seen_at'].isoformat()}", "kind": "error",
                             "text": f"{_runner_name(r['runner_id'])} has not been heard from since "
                                     f"{_owner_time(r['seen_at'], r['now'])}. New Claude Code and Codex jobs wait, and one "
                                     "left past its time limit is dropped. A job that was running may have been stopped. "
                                     "If the Mac is on, try another Wi-Fi or your phone's hotspot."})
     back = []
-    if hasattr(store, "last_notice_key"):
-        for r, age in reporting:
-            if age >= RUNNER_SILENT:
-                continue
-            prefix = f"runner-silent:{r['runner_id']}:"
-            told = store.last_notice_key(prefix)
-            if told:
-                back.append({"key": f"runner-back:{r['runner_id']}:{told[len(prefix):]}", "kind": "error",
-                             "text": f"{_runner_name(r['runner_id'])} is back ({_owner_time(r['seen_at'], r['now'])}). "
-                                     "Jobs still waiting can start."})
+    for r, age in reporting:
+        if age >= RUNNER_SILENT:
+            continue
+        prefix = f"runner-silent:{r['runner_id']}:"
+        told = _last_told(store, prefix)
+        if told:
+            back.append({"key": f"runner-back:{r['runner_id']}:{told[len(prefix):]}", "kind": "error",
+                         "text": f"{_runner_name(r['runner_id'])} is back ({_owner_time(r['seen_at'], r['now'])}). "
+                                 "Jobs still waiting can start."})
     return _queued(store, out, back)
 
 

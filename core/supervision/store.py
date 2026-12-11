@@ -663,7 +663,7 @@ class Store:
             # snapshot watches those; the sweeper, the authority and readers have none) that holds no job under a live lease: a
             # busy one renews its job, not this row, and one whose lease ran out is silent. Those rows first, so a quiet one
             # is never cut off.
-            cur.execute(f"""SELECT r.runner_id, r.state, {LAST_CONTACT} AS seen_at, clock_timestamp() AS now,
+            cur.execute(f"""SELECT r.runner_id, r.state, r.capabilities, {LAST_CONTACT} AS seen_at, clock_timestamp() AS now,
                     COALESCE(jsonb_typeof(r.capabilities)='object' AND r.capabilities <> '{{}}'::jsonb, false) AND NOT EXISTS (SELECT 1 FROM guild.mc_delegations d
                         WHERE d.runner_id=r.runner_id AND d.state IN ('claimed', 'running')
                           AND d.lease_until > clock_timestamp()) AS should_report

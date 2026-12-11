@@ -468,6 +468,7 @@ class CannotReach(unittest.TestCase):
         self.assertEqual(self.run_once(state, False, 0, said)["results"], {"site-reach": "unreachable"})
         self.assertIn("this Mac cannot reach minimoi.ai (the internet works), so job runners on it cannot pick up work.",
                       said[0])
+        self.assertIn("The site may be down, or this network may block it.", said[0])
         self.assertNotIn("FAILED", said[0])
         self.assertEqual(alert.clean(said[0]), said[0])
         self.assertEqual(self.run_once(state, False, 15, said)["sent"], "not_needed")

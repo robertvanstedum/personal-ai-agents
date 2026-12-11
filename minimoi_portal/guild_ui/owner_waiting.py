@@ -316,11 +316,16 @@ def voice_summary(principal, environ, *, prefix="") -> str:
     if not enabled(environ) or not principal or principal != owner_of(environ):
         return ""
     try:
-        got = view(environ, prefix=prefix)
-        quiet = agent_work.silent_line(got.get("work"), short=True)
-        return (quiet + " " if quiet else "") + ow.summary(got)
+        return ow.summary(view(environ, prefix=prefix))
     except Exception as exc:  # noqa: BLE001
         return f"the waiting list could not be read ({type(exc).__name__}); do not say nothing is waiting."
+
+
+def runner_summary(principal, environ, *, prefix="") -> str:
+    """The silent Mac runner as its own part of the voice digest, so a long list cannot cut it off. Else ""."""
+    if not enabled(environ) or not principal or principal != owner_of(environ):
+        return ""
+    return agent_work.silent_line(view(environ, prefix=prefix).get("work"), short=True)
 
 
 # ── the signed read for Chief of Staff ──
