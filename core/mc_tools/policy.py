@@ -135,6 +135,9 @@ HANDLERS = {
     # INIT-2026-0029 block 3: the readings (core/mc_tools/readings.py). GET only, nothing filed, changed or deployed.
     "change_impact_v1": Handler("minimoi_change_impact", "delivery.change_impact.read", frozenset({1}), None, "github_read"),
     "live_status_v1": Handler("minimoi_live_status", "delivery.live_status.read", frozenset({1}), None, "github_read"),
+    # Asks the host to run its read-only morning gather again (core.morning.record.ask_again): a request file, no input.
+    "morning_refresh_v1": Handler("minimoi_morning_refresh", "delivery.morning_record.refresh", frozenset({1}), None,
+                                  "none"),
     "work_status_v1": Handler("minimoi_work_status", "work.status.read", frozenset({1}), None, "github_read"),
     # #913: the Build Log as its page shows it (core/mc_tools/build_log_read.py): a view or one item, from the queue file.
     "build_log_view_v1": Handler("minimoi_build_log_view", "guild.build_log.view", frozenset({1}), None, "none"),

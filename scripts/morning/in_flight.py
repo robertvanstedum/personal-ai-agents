@@ -97,8 +97,10 @@ def shape(work: tuple, live: tuple) -> dict:
         short = any(u.startswith(f"all of {key.replace('_', ' ')}:") for u in unseen)
         cut = cut or (short and total is None)
         counts.append(f"{title}: {'not read' if items is None else _count(len(items), total, cut=cut)}")
+    # Commit subjects are other people's words: the record keeps counts and states only, never them.
     production = [line for line in str(live[0]).splitlines()
-                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: "))]
+                  if line.strip() and not line.startswith(("Read at ", "Sources: ", "Could not see: ",
+                                                           "Commit subjects, written by others", "- commit "))]
     if len(production) > 6:
         production = production[:6] + [f"{len(production) - 6} more lines of the live status not kept"]
     lines = [f"Waiting for the owner: {waiting_count or 'not read'}. In flight: " + "; ".join(counts)]

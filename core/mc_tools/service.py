@@ -409,6 +409,8 @@ class ToolService:
         self.owner_telegram = None
         # INIT-2026-0029 block 3: core.mc_tools.readings.Readings, or None. Set by the portal's wiring.
         self.readings = None
+        # Block 7: () -> the morning record's folder (or "" for none), or None. Set by the portal's wiring.
+        self.morning_root = None
 
     def _change_gate(self, kind):
         """(standard change, None) when MC may offer this kind here, else (None, refusal). Dev: no gate. Prod: a data or
@@ -726,6 +728,16 @@ class ToolService:
         if self.readings is None:
             return refused("tool_unavailable")
         return self._reading(caller, lambda: self.readings.live_status())
+
+    def _morning_refresh(self, args, caller, observation):
+        root = self.morning_root() if self.morning_root is not None else ""
+        if not root:
+            return refused("tool_unavailable")
+        with self._tx() as conn:
+            self._bind(conn, caller)                       # the owner's current turn, and this tool's rule
+        from core.morning import record
+        state, message = record.ask_again(root, datetime.now(timezone.utc))
+        return result("done", "morning_refresh_" + state, message, {"state": state})
 
     def _work_status(self, args, caller, observation):
         if self.readings is None:

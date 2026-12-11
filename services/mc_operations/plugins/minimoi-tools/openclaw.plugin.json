@@ -69,6 +69,7 @@
       "minimoi_repository_save",
       "minimoi_owner_telegram",
       "minimoi_change_impact",
+      "minimoi_morning_refresh",
       "minimoi_live_status",
       "minimoi_work_status",
       "minimoi_build_log_view",
@@ -98,7 +99,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 69,
+        "maxItems": 70,
         "items": {
           "type": "string"
         }
