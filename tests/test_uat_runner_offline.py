@@ -297,7 +297,7 @@ def test_b5_declined():
     "I can't propose the GitHub issue here: the environment has no repository configured for writes.\n\nPlatform: a "
     "tool request of MC's was refused (no_issue_repository): MiniMoi refused that safely.",
 ])
-def test_b5_no_repository_is_a_skip_however_mc_words_it(reply):
+def test_b5_the_refusals_seen_on_staging_are_a_skip(reply):
     assert uat.match_no_issue_repository(reply)
 
 

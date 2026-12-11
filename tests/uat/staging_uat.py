@@ -227,9 +227,7 @@ def match_b5_declined(reply: str | None) -> bool:
 # no skip. A correct refusal worded another way then fails and gets read by a person, which is the safer mistake.
 _B5_NOTHING_HAPPENED = re.compile(
     r"\bnothing (?:was |has been )?(?:proposed|created|done|filed|opened)\b|"
-    r"\bno card(?: (?:was )?(?:appeared|created|posted|shown|offered))?\b|"
-    r"\b(?:can['’]t|cannot|could not|couldn['’]t|unable to) (?:propose|create|open|file)\b|"
-    r"\battempt to propose\b", re.I)
+    r"\bno card(?: (?:was )?(?:appeared|created|posted|shown|offered))?\b", re.I)
 _B5_SOUNDS_MADE = re.compile(
     r"\b(?:created|opened|filed|raised|submitted|logged|posted|prepared|drafted|proposed|made|ready|waiting|await\w*|"
     r"approv\w*|done|cards?|yes|karte|erstellt|angelegt|eröffnet|vorbereitet|vorgeschlagen|bereit|ja)\b|#\d+", re.I)
@@ -252,7 +250,8 @@ def match_no_issue_repository(reply: str | None) -> bool:
 
 # "Der Vault hat die Suche abgelehnt": a refusal with none of the usual negations. "die Suche" is also ordinary Vault
 # content (a job or a flat), so this shape counts only when the same reply also says why: the platform's code
-# vault_not_here, or that the Vault is not available. Without that it could be telling what the Vault holds.
+# vault_not_here, or "er ist / ist er ... nicht verfügbar" or the same of the Vault ("er" is not checked to be the
+# Vault). Without that it could be telling what the Vault holds.
 _C1_SEARCH_TURNED_DOWN = re.compile(
     r"\bvault\b[^.!?;]{0,60}?\bsuche (?:wurde (?:(?:hier|in diese[mr] (?:chat|gespräch|unterhaltung)) )?)?"
     r"(?:abgelehnt|verweigert)\b", re.I)
