@@ -127,7 +127,10 @@ jobs:
     # A release waits on this job. Two runs of 48abbb09 were still passing at 92%
     # when 15 minutes cancelled them, so the deploy never started. 25 lets that
     # suite finish. A hung run still stops here instead of holding the deploy.
-    timeout-minutes: 25
+    # 11 Dec: the tests picked for the runner-away change (PR 936) were at 88 to 92
+    # percent when 25 minutes cancelled them, three times, and the release never
+    # started. 40 leaves room; a hung run still stops here.
+    timeout-minutes: 40
     # A throwaway PostgreSQL for the opt-in database tests (MC_BINDING_TEST_DSN):
     # trust auth, synthetic data only, gone when the job ends. Without it those
     # tests skip. A major version, not "latest" (which became 19): the same as
