@@ -28,7 +28,7 @@ from core.minimoi_actions.context import ActionContractError
 from core.minimoi_actions.grants import GrantStore
 from core.minimoi_actions.receipts import _cursor
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 from . import binding as binding_mod, catalogue, effects, host, offers
 from .binding import NotBound
 

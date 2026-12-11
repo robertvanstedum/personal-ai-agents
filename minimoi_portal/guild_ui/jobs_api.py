@@ -15,7 +15,7 @@ import re
 
 from flask import current_app, jsonify, request
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 
 from .security import check_stop, json_error
 

@@ -9,7 +9,7 @@ that does them is there. Facts only; nothing here starts, stops or changes a job
 """
 from __future__ import annotations
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 
 import re
 from datetime import datetime

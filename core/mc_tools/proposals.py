@@ -36,7 +36,7 @@ from uuid import UUID
 from core.minimoi_actions.context import ActionContext, ActionContractError
 from core.minimoi_actions.receipts import EffectIntent, _cursor
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 from . import effects, offers
 from .service import _CODE_ALPHABET
 

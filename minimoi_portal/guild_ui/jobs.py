@@ -37,7 +37,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from core.mc_delegation_dispatcher import reach
+from core import job_reach as reach
 
 from . import job_inbox
 from .mc.job_relay import RESULT_MAX_CHARS, test_counts, test_result_words  # noqa: F401 (test_counts: tests)

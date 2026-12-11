@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from . import reach
+from core import job_reach as reach
 from .store import LEASE_SECONDS, DispatcherStore
 
 _log = logging.getLogger("mc_delegation")
@@ -136,7 +136,8 @@ class RoutingRelay:
         self.mc, self.delegation = mc_relay, delegation_relay
 
     def away(self, actor):
-        return self.delegation.away(actor)
+        ask = getattr(self.delegation, "away", None)         # a relay that cannot say claims nothing
+        return ask(actor) if ask is not None else None
 
     @property
     def connected(self) -> bool:
