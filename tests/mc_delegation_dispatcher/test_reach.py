@@ -20,7 +20,9 @@ def test_two_minutes_without_a_call_means_it_cannot_start_now():
     assert reach.away([row(121, V1)], "codex") == {"since": (NOW - timedelta(seconds=121)).timestamp()}
     assert reach.away([row(600, V1), row(5, V1)], "codex") is None                   # a spare does the work
     assert reach.away([row(600, V1), row(5, ["actor:fakework"])], "codex") is not None
-    assert reach.away([row(5, ["actor:claude-code"])], "claude-code") is None        # a version 2 host
+    # a version 2 host calls in but never claims a job the portal starts (no route), so it does not count
+    assert reach.away([row(5, ["actor:claude-code"])], "claude-code") == {"since": None}
+    assert reach.away([row(600, V1), row(5, ["actor:claude-code"])], "claude-code") is not None
     assert reach.away([], "claude-code") == {"since": None}
 
 

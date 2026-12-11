@@ -15,10 +15,9 @@ _ZONE = ZoneInfo("America/Chicago")             # the owner's clock
 
 
 def does(capabilities, actor) -> bool:
-    """Version 1 reports an object, version 2 a list with "actor:<name>"."""
-    if isinstance(capabilities, dict):
-        return actor in (capabilities.get("cost_enforced_actors") or [])
-    return isinstance(capabilities, list) and f"actor:{actor}" in capabilities
+    """Whether this runner can take a job the portal starts for ``actor``. The portal starts version 1 items (no route),
+    which only a version 1 runner claims: its capabilities are an object. A version 2 host's list never counts."""
+    return isinstance(capabilities, dict) and actor in (capabilities.get("cost_enforced_actors") or [])
 
 
 def away(contacts, actor, within_s=CANT_START_S) -> dict | None:

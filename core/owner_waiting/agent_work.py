@@ -19,7 +19,7 @@ from . import Unreadable, _cut, age, epoch
 
 TZ = ZoneInfo("America/Chicago")
 HOURS, SHOWN, OPEN_FIRST = 36, 10, 5    # the newest open jobs come first; the other lines go by time, whatever the state
-RUNNER_QUIET_S = 180               # a free runner reports every 20 s or so
+RUNNER_QUIET_S = reach.CANT_START_S     # a free runner reports every 20 s or so; past this it takes no new job
 SILENT_S, RETIRED_S = reach.CANT_START_S, 7 * 24 * 3600   # said at the moment of asking; his Telegram waits longer
 NAMES = {"claude-code": "Claude Code", "codex": "Codex", "fakework": "Simulated step"}
 OPEN = {"proposed": "waiting for a decision", "queued": "waiting for the runner", "claimed": "running", "running": "running",
@@ -77,7 +77,9 @@ def from_rows(rows, runners, read_at) -> dict:
     jobs = first + [j for j in jobs if j not in first]
     return clean({"read_at": read_at, "jobs": jobs[:SHOWN], "more": max(0, total - SHOWN), "runners": [
         {"id": r["runner_id"], "quiet_s": (r["now"] - r["seen_at"]).total_seconds(), "working": r["runner_id"] in busy,
-         "actors": _actors(r["capabilities"])} for r in runners if _actors(r["capabilities"])]})
+         "actors": _actors(r["capabilities"]),
+         "plain": isinstance(r["capabilities"], dict)}      # only these claim the jobs the portal starts
+        for r in runners if _actors(r["capabilities"])]})
 
 
 def clean(work) -> dict:
@@ -96,7 +98,8 @@ def clean(work) -> dict:
                          "title": _title(j["title"]), "at": epoch(j["at"]), "took": None if j["took"] is None else int(j["took"]),
                          "code": j["code"] if isinstance(j["code"], str) and _CODE.fullmatch(j["code"]) else None, "pr": pr})
         runners = [{"id": _cut(r["id"], 60), "quiet_s": float(r["quiet_s"]), "working": r["working"] is True,
-                    "actors": [a for a in r["actors"] if a in NAMES]} for r in work["runners"][:5]]
+                    "actors": [a for a in r["actors"] if a in NAMES], "plain": r.get("plain") is not False}
+                   for r in work["runners"][:5]]
         return {"read_at": float(work["read_at"]), "jobs": jobs, "more": int(work["more"]), "runners": runners}
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("work") from exc
@@ -156,7 +159,7 @@ def silent_line(work, *, owner="Robert", short=False) -> str:
         return ""
     silent, quiet = [], []
     for actor in ("claude-code", "codex"):
-        mine = [r for r in work["runners"] if actor in r["actors"] and r["quiet_s"] < RETIRED_S]
+        mine = [r for r in work["runners"] if actor in r["actors"] and r.get("plain", True) and r["quiet_s"] < RETIRED_S]
         if mine and all(r["quiet_s"] >= SILENT_S and not r["working"] for r in mine):
             silent.append(NAMES[actor])
             quiet.extend(r["quiet_s"] for r in mine)
