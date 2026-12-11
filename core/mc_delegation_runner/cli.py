@@ -57,6 +57,11 @@ from .cost import ENFORCERS
 from .dispatcher_adapter import StoreDispatcher
 
 
+def _stamp() -> str:
+    """When a log line was written (UTC), so an outage can be dated from the runner's own log."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
 def _dsn(path: Path) -> str:
     info = os.stat(path)
     if stat.S_IMODE(info.st_mode) & 0o077:
@@ -209,10 +214,10 @@ def _run_v1(argv=None) -> int:
             _fetch(mirror)
         try:
             out = runner.run_once(dispatcher, cfg)
-            print(json.dumps({k: out.get(k) for k in ("state", "request_id", "delivered", "code") if k in out}),
+            print(json.dumps({"at": _stamp(), **{k: out.get(k) for k in ("state", "request_id", "delivered", "code") if k in out}}),
                   flush=True)
         except Exception as exc:
-            print(json.dumps({"state": "pass_failed", "error": type(exc).__name__}), flush=True)
+            print(json.dumps({"at": _stamp(), "state": "pass_failed", "error": type(exc).__name__}), flush=True)
         if args.once:
             return 0
         time.sleep(args.interval)
@@ -432,11 +437,11 @@ def _run_v2(words) -> int:
                     _fetch(mirror)  # subscription executor uses only retained exact-commit mirrors
             try:
                 out = runner.run_once(rt.dispatcher, rt.cfg)
-                print(json.dumps({k: out.get(k) for k in ("state", "request_id", "delivered", "code") if k in out}),
+                print(json.dumps({"at": _stamp(), **{k: out.get(k) for k in ("state", "request_id", "delivered", "code") if k in out}}),
                       flush=True)
                 stopped = stopped or out.get("state") == "stopped" and rt.stop_requested.is_set()
             except Exception as exc:
-                print(json.dumps({"state": "pass_failed", "error": type(exc).__name__}), flush=True)
+                print(json.dumps({"at": _stamp(), "state": "pass_failed", "error": type(exc).__name__}), flush=True)
             if rt.stop_requested.is_set() or args.once:
                 break
             rt.stop_requested.wait(auth.hosts.contact_interval_s)    # ≤ 2 authority calls per contact interval idle
@@ -498,7 +503,7 @@ def _authority(words) -> int:
         signal.signal(signal.SIGUSR1, lambda *_: loops.stop_sweeper())
         serving = threading.Thread(target=srv.serve_forever, name="mc-authority-door", daemon=True)
         serving.start()
-        print(json.dumps({"state": "serving", "host_id": host.host_id, "environment": host.environment,
+        print(json.dumps({"at": _stamp(), "state": "serving", "host_id": host.host_id, "environment": host.environment,
                           "listen": f"{host.door.host}:{host.door.port}"}), flush=True)
         stop.wait()
         return 0

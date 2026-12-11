@@ -50,6 +50,7 @@ from services.supervisor import activity_facts  # noqa: E402
 log = logging.getLogger("supervisor")
 OUTBOX_PER_MESSAGE = 10                 # notices per message from the supervisor's outbox (P2-3)
 OUTBOX_MESSAGE_CHARS = 3500             # and at most this long: the bot cuts at 4,000 (independent review N-B)
+RUNNER_WATCH_SECONDS = 60               # the Mac runner's silence is looked at this often, so 15 minutes means 15
 HEALTH = Path(os.environ.get("SUPERVISOR_HEALTH_FILE", "/tmp/supervisor.alive"))
 _stop = False
 
@@ -91,6 +92,7 @@ class Supervisor:
         self.runtime, self.sync_view_bound_s, self.watch = runtime, sync_view_bound_s, watch
         self._outbox_unrecorded = set()     # outbox keys sent, not yet recorded as sent (never sent twice meanwhile)
         self._ticks, self._told_tick = 0, -1  # the outbox is told once per tick, whatever else is configured (#778)
+        self.next_runner_watch, self._runner_watch_failed = clock(), False
         self._outbox_unreadable = False     # its unreadable outbox is logged once until it reads again
 
     # -- decisions out -------------------------------------------------------------------------------------------
@@ -326,6 +328,19 @@ class Supervisor:
         activity_facts.after_checkin(self.store)
         return summary, new_items
 
+    def runner_watch_tick(self):
+        """The Mac runner's silence and return, queued for the outbox this same tick. Never stops the tick."""
+        if self.clock() < self.next_runner_watch or not hasattr(self.store, "queue_notices"):
+            return
+        self.next_runner_watch = self.clock() + RUNNER_WATCH_SECONDS
+        try:
+            watch.runner_watch(self.store)
+            self._runner_watch_failed = False
+        except Exception:
+            if not self._runner_watch_failed:        # once, not every minute
+                log.exception("runner watch failed")
+            self._runner_watch_failed = True
+
     def tick(self):
         self._ticks += 1
         if self.runtime is not None:
@@ -335,6 +350,7 @@ class Supervisor:
                 log.exception("runtime tick failed")
         if self.watch is not None:
             self.watch_tick()
+        self.runner_watch_tick()
         if self._told_tick != self._ticks:    # #778: Master Craftsman's connection alerts go out with neither configured
             self.tell_outbox()
         self.send_new()

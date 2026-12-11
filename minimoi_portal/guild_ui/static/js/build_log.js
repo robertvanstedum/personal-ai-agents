@@ -86,11 +86,31 @@ function passes(r) {
   return true;
 }
 
+// No column chosen yet: the tab's own order. A sort saved before 11 Dec as rank ascending was that default.
+const unsorted = () => ui.sort.k === 'rank' && ui.sort.dir > 0 && !ui.sort.picked;
+// What the header marks: a tab opens grouped by status; the Ranked tab stays in rank order.
+const shownSort = () => (unsorted() && ui.view !== 'next' ? { k: 'status', dir: 1 } : ui.sort);
+// Whether the rows on show are in blocks by status, so that each block gets a heading.
+const byStatus = () => ui.view !== 'next' && !ui.only && shownSort().k === 'status';
+
+function tabCompare(a, b) {
+  if (ui.view === 'next') return a.default_position - b.default_position;
+  if (ui.pin) return a.grouped_position - b.grouped_position;        // the server's order, the one Master Craftsman reads
+  return a.stage_place - b.stage_place || a.default_position - b.default_position;   // nothing pinned: ranked rows join their stage
+}
+
+function groupName(r) {
+  if (ui.pin && r.owner_rank) return 'Ranked';
+  if (!r.status_known) return 'Unreadable';
+  const name = nice(stageOf(r) || r.condition);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 function sortValue(r, k) {
   switch (k) {
     case 'rank': return r.owner_rank || Number.POSITIVE_INFINITY;
     case 'title': return r.title.toLowerCase();
-    case 'status': return r.status_known ? stageLabel(r) : r.status_label;
+    case 'status': return r.stage_place;
     case 'priority': return { critical: 0, high: 1, normal: 2, low: 3 }[r.priority] ?? 4;
     case 'notes': return (r.notes || '').toLowerCase();
     case 'author': return (r.spec_author || '￿').toLowerCase();
@@ -103,7 +123,8 @@ function sortValue(r, k) {
 
 function compare(a, b) {
   const { k, dir } = ui.sort;
-  if (k === 'rank' && dir > 0) return a.default_position - b.default_position;   // the table's own order, from the server
+  if (unsorted()) return tabCompare(a, b);
+  if (k === 'rank' && dir > 0) return a.default_position - b.default_position;   // by rank, from the server
   const va = sortValue(a, k); const vb = sortValue(b, k);
   if (va < vb) return -dir;
   if (va > vb) return dir;
@@ -133,12 +154,13 @@ function options(k) {
 function renderHead() {
   const head = $('[data-bl-head]');
   const tr = el('tr');
+  const mark = shownSort();
   for (const c of COLS) {
     if (ui.hidden.includes(c.k)) continue;
-    const sorted = ui.sort.k === c.k;
-    const th = el('th', { scope: 'col', 'data-col': c.k, 'aria-sort': sorted ? (ui.sort.dir > 0 ? 'ascending' : 'descending') : 'none' });
+    const sorted = mark.k === c.k;
+    const th = el('th', { scope: 'col', 'data-col': c.k, 'aria-sort': sorted ? (mark.dir > 0 ? 'ascending' : 'descending') : 'none' });
     const b = el('button', { type: 'button', 'data-bl-sort': c.k }, c.label);
-    b.append(el('span', { class: 'bl-ar', 'aria-hidden': 'true' }, sorted && ui.sort.dir < 0 ? ' ▼' : ' ▲'));
+    b.append(el('span', { class: 'bl-ar', 'aria-hidden': 'true' }, sorted && mark.dir < 0 ? ' ▼' : ' ▲'));
     th.append(b);
     const fl = el('div', { class: 'bl-fl' });
     const label = `Filter ${c.label}`;
@@ -250,6 +272,15 @@ function renderBody() {
     for (const c of visible) tr.append(cell(r, c.k));
     return tr;
   });
+  if (byStatus() && trs.length) {
+    const names = list.map(groupName);
+    for (let n = names.length - 1; n >= 0; n -= 1) {
+      if (n && names[n - 1] === names[n]) continue;
+      const size = names.filter((x) => x === names[n]).length;
+      trs.splice(n, 0, h('tr', { class: 'bl-group' }, h('th', { scope: 'colgroup', colspan: visible.length },
+        names[n], el('span', {}, ` · ${size}`))));
+    }
+  }
   if (!trs.length) {
     const tr = el('tr');
     tr.append(el('td', { colspan: visible.length, class: 'bl-empty' }, 'No items match. Clear filters or pick another view.'));
@@ -611,7 +642,10 @@ function bind() {
     const b = e.target.closest('[data-bl-sort]');
     if (!b) return;
     const k = b.dataset.blSort;
-    ui.sort = { k, dir: ui.sort.k === k ? -ui.sort.dir : (k === 'updated' ? -1 : 1) };
+    const now = shownSort();                       // reverse what the header shows, not what is stored
+    const dir = now.k === k ? -now.dir : (k === 'updated' ? -1 : 1);
+    // Rank ascending on the Ranked tab is that tab's own order, so it is no choice to carry to the other tabs.
+    ui.sort = { k, dir, picked: !(ui.view === 'next' && k === 'rank' && dir > 0) };
     renderHead(); renderBody();
     const again = $(`[data-bl-sort="${k}"]`); if (again) again.focus();
   });

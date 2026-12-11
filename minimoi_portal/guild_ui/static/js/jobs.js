@@ -68,7 +68,7 @@ export function initJobs({ page, thread, noteLine, follow }) {
   function paint(li, v) {
     li.dataset.state = v.state;
     li.querySelector('[data-job-title]').textContent = v.title;
-    li.querySelector('[data-job-state]').textContent = LABELS[v.state] || 'Job';
+    li.querySelector('[data-job-state]').textContent = v.waiting ? 'Waiting for the Mac' : LABELS[v.state] || 'Job';
     li.querySelector('[data-job-message]').textContent = v.message;
     const stopBtn = li.querySelector('[data-job-stop]');
     stopBtn.hidden = !v.can_stop;

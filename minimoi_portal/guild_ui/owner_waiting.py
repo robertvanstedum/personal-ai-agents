@@ -321,6 +321,13 @@ def voice_summary(principal, environ, *, prefix="") -> str:
         return f"the waiting list could not be read ({type(exc).__name__}); do not say nothing is waiting."
 
 
+def runner_summary(principal, environ, *, prefix="") -> str:
+    """The silent Mac runner as its own part of the voice digest, so a long list cannot cut it off. Else ""."""
+    if not enabled(environ) or not principal or principal != owner_of(environ):
+        return ""
+    return agent_work.silent_line(view(environ, prefix=prefix).get("work"), short=True)
+
+
 # ── the signed read for Chief of Staff ──
 
 def attach(listener, environ, *, prefix="", ledger_root=None):

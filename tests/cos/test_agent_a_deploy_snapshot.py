@@ -94,6 +94,7 @@ COMPOSE_STUB = r'''#!/bin/bash
 echo "docker-compose $*" >> "$STUB_LOG"
 case " $* " in
   *" up "*) [ "$STUB_FAIL_AT" = up ] && exit 1; touch "$STUB_STATE/recreated" ;;
+  *" config --format json "*) cat "$STUB_STATE/config.json" 2>/dev/null || echo '{"services": {}}' ;;
 esac
 exit 0
 '''
@@ -176,8 +177,9 @@ def harness(tmp_path):
     snapshots = opt / "backups" / "cos-agent-a"
 
     def run(*services, fail_at="", old_version="2026.9.6", new_version="2026.9.6",
-            agent_exists=True):
+            agent_exists=True, root=None):
         env = {
+            **({"MINIMOI_ROOT": str(root)} if root else {}),
             "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
             "STUB_LOG": str(tmp_path / "calls.log"),
             "STUB_STATE": str(state),
@@ -280,6 +282,19 @@ def test_housekeeping_failures_never_fail_the_deploy(harness, fail_at):
     assert not (harness.state / "restarted").exists()
     if fail_at == "prune":
         assert "snapshot pruning failed" in result.stdout
+
+
+def test_a_link_at_a_mount_source_stops_the_release_with_agent_a_stopped(harness):
+    root = harness.state.parent.resolve() / "linked"
+    (root / "data").mkdir(parents=True)
+    (root / "docs").symlink_to(root / "data")
+    config = {"services": {"portal": {"volumes": [{"type": "bind", "source": str(root / "docs")}]}}}
+    (harness.state / "config.json").write_text(json.dumps(config))
+    result, log = harness("cos-agent-a", root=root)
+
+    assert result.returncode == 1 and "is left stopped" in result.stderr, result.stderr + result.stdout
+    assert not (harness.state / "restarted").exists()
+    assert not _compose_up_ran(log)
 
 
 def test_step_is_skipped_when_agent_a_is_not_released(harness):

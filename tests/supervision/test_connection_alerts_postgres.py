@@ -110,6 +110,15 @@ class ConnectionAlerts(PostgresFixture, unittest.TestCase):
         return {k: v["text"] for (_, k), v in self.services.floor.notes.items()}
 
     # ── the cases ──
+    def test_a_runner_notice_goes_out_unheld_and_is_found_by_its_prefix(self):
+        key = "runner-silent:mac-1:2026-12-11T15:00:00+00:00"
+        item = {"key": key, "kind": "error", "text": "Your Mac's job runner has not been heard from."}
+        self.assertEqual(self.store.queue_notices("connection", [item]), [key])
+        self.assertEqual(self.store.queue_notices("connection", [item]), [])
+        self.assertEqual(self.store.last_notice_key("runner-silent:mac-1:"), key)
+        self.assertIsNone(self.store.last_notice_key("runner-silent:mac_1:"))           # a plain string, no pattern
+        self.assertIn(key, [r["key"] for r in self.store.outbox_unsent()])              # no alert row holds it back
+
     def test_an_alert_travels_up_once_and_a_repeat_post_is_a_no_op(self):
         self.fail()
         sync.up("t", self.clock.t)

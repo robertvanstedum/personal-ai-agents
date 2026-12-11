@@ -17,17 +17,30 @@ VIEWS = {"ranked": "next", "ready": "ready", "in_progress": "progress", "trouble
 PAGE = 100                      # rows listed by one call, at most; totals are always of the whole tab
 ROWS_BYTES = 40 * 1024          # and no more rows than fit here (words and data together), so none is cut later
 LONG = 900                      # an item's summary, or his words, in one call
-ORDER = ("In the table's own order: ranked items first (rank 1 before 2), then the rest, newest update first within "
-         "each.")
+ORDER = "In the page's order: ranked items first, then by stage, newest update first within a stage."
+RANK_ORDER = "In the page's order: by rank (rank 1 before 2), newest update first within a rank."
+OTHER_ORDER = ("If he asks for another order, such as by date or by number, give one list in that order instead "
+               "(\"updated\" is the only date here), after reading every page.")
+
+
+def how_to_list(view) -> str:
+    """What the reading says about laying out the rows. A tab arrives grouped by stage, the owner's default; the Ranked
+    tab arrives by rank."""
+    plain = ("in this order" if view == "ranked" else
+             "in this order, ranked rows first under their own heading, then a heading for each stage")
+    return (f"Asked what is in it, give them all, {plain}, keeping each row's number, unless he asks otherwise. "
+            f"{OTHER_ORDER}")
 
 
 def listed(rows, name) -> list:
-    """The rows of one tab, in the table's order."""
-    return ordered([x for x in rows if VIEWS[name] in x["views"]])
+    """The rows of one tab, in the order the page opens it."""
+    chosen = [x for x in rows if VIEWS[name] in x["views"]]
+    return sorted(chosen, key=lambda r: r["default_position"]) if name == "ranked" else grouped(chosen)
 
 
-def ordered(rows) -> list:
-    return sorted(rows, key=lambda r: r["default_position"])
+def grouped(rows) -> list:
+    """Ranked first, then by stage: also for a Stage filter, where blocked and rework rows span several stages."""
+    return sorted(rows, key=lambda r: r["grouped_position"])
 
 
 def stage_words(row) -> str:
@@ -76,7 +89,7 @@ def view(queue, *, role="unknown", view=None, stage=None, start=1):
         name, chosen = f"tab {label} ({meaning})", listed(rows, view)
     else:
         name, chosen = (f"Stage filter {stage.replace('_', ' ')}",
-                        ordered([x for x in rows if stage in x["stage_filters"]]))
+                        grouped([x for x in rows if stage in x["stage_filters"]]))
     shown, items, rows_said, used = [], [], [], 0
     for position, x in enumerate(chosen[start - 1:start - 1 + PAGE], start):
         i = {"position": position, "number": x["id"], "title": _said(x["title"], 140), "stage": stage_words(x),
@@ -89,9 +102,10 @@ def view(queue, *, role="unknown", view=None, stage=None, start=1):
         shown.append(x)
         items.append(i)
         rows_said.append(line)
-    lines = [_host_words(role), f"Build Log {name}: {len(chosen)} of {len(rows)} items. {ORDER}"]
+    lines = [_host_words(role), f"Build Log {name}: {len(chosen)} of {len(rows)} items. "
+                                f"{RANK_ORDER if view == 'ranked' else ORDER}"]
     if shown:
-        lines.append("These are its rows. Asked what is in it, give them all, in this order.")
+        lines.append("These are its rows. " + how_to_list(view))
     lines += rows_said
     if not chosen:
         lines.append("None.")

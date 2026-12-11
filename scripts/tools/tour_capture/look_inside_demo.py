@@ -191,6 +191,12 @@ OVERLAY_JS = r"""
     rows.forEach((row) => {
       if (/\b(UAT|TEST|E2E)\b/i.test(row.textContent)) { row.remove(); cut += 1; }
     });
+    all(".bl-matrix tbody tr.bl-group").forEach((head) => {
+      let n = 0;
+      for (let r = head.nextElementSibling; r && !r.classList.contains("bl-group"); r = r.nextElementSibling) n += 1;
+      if (n) head.querySelector("span").textContent = ` · ${n}`;
+      else head.remove();
+    });
     const left = rows.length - cut;
     const count = document.querySelector(".bl-count strong");
     if (count) count.textContent = `${left} of ${left}`;
