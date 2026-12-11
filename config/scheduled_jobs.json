@@ -27,6 +27,51 @@
       ]
     },
     {
+      "id": "outside-watch",
+      "name": "Outside watcher: public pages signed out, and expected records (Mac)",
+      "host": "mac",
+      "schedule": {
+        "text": "every 15 min while the Mac is awake (launchd StartInterval, RunAtLoad)",
+        "kind": "interval",
+        "every_s": 900
+      },
+      "expected_every_s": 900,
+      "missed_after_s": 86400,
+      "stuck_after_s": 600,
+      "grace_s": 43200,
+      "active_from": "2026-12-11T12:00:00Z",
+      "status_file": "outside-watch.json",
+      "healthy": "checked the public site in the last day; every failure was told to the owner",
+      "owner": "robert",
+      "runbook": "scripts/watch/install_mac.py",
+      "defined_in": [
+        "scripts/watch/install_mac.py::StartInterval"
+      ]
+    },
+    {
+      "id": "morning-record",
+      "name": "Morning record: one dated reading of how things are, for the owner's question (AWS staging)",
+      "host": "dev",
+      "schedule": {
+        "text": "daily 05:30 America/Chicago (systemd timer, Persistent)",
+        "kind": "daily",
+        "at": "05:30",
+        "tz": "America/Chicago"
+      },
+      "expected_every_s": 86400,
+      "missed_after_s": 90000,
+      "stuck_after_s": 900,
+      "grace_s": 3600,
+      "active_from": "2026-12-11T13:00:00Z",
+      "status_file": "morning-record.json",
+      "healthy": "today's record was written; a part it could not read says so in the record and in results",
+      "owner": "robert",
+      "runbook": "scripts/morning/install_staging.sh",
+      "defined_in": [
+        "scripts/morning/install_staging.sh::MiniMoi morning record, daily 05:30"
+      ]
+    },
+    {
       "id": "jobs-watchdog",
       "name": "Scheduled-jobs watchdog",
       "host": "mac",

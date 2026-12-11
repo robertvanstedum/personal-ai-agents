@@ -211,6 +211,12 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/memory/dev_ask.py": ("core.jobs.status",),
     "scripts/memory/dev_feed.py": ("core.jobs",),
     "scripts/staging/backup_staging.py": ("core.jobs",),     # the daily staging backup reports to the Dev watchdog
+    # INIT-2026-0029 blocks 4 and 7: the outside watcher (Mac) and the morning record's gatherer (staging host). Both
+    # run from their own installed copies, in no release image.
+    "scripts/watch/watch.py": ("core.jobs",),
+    "scripts/watch/install_mac.py": ("core.jobs",),
+    "scripts/morning/gather.py": ("core.jobs",),
+    "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
     "domains/guild/board_text.py": ("utils.payment_scrub",),
     "core/memory_ask/context.py": ("utils.credential_scrub", "utils.payment_scrub"),
@@ -354,6 +360,14 @@ def test_the_ownership_guard_sees_every_ordinary_way_to_import_the_backend(tmp_p
         folder.mkdir(parents=True)
         (folder / "consumer.py").write_text(source)
         assert _backend_importers(tmp_path / name) == ["domains/cos/consumer.py"], name
+
+
+def test_the_morning_gatherer_redeploys_nothing_and_the_portal_never_imports_it():
+    for path in ("scripts/morning/gather.py", "scripts/morning/in_flight.py", "scripts/morning/install_staging.sh"):
+        assert classify([path]) == ("documents", ()), path
+    root = Path(__file__).resolve().parent.parent
+    for path in (root / "minimoi_portal").rglob("*.py"):
+        assert "scripts.morning" not in path.read_text(errors="ignore"), path
 
 
 def test_the_ownership_guard_ignores_what_is_not_an_import_or_is_allowed(tmp_path):
