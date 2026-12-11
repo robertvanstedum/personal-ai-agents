@@ -312,6 +312,18 @@ def test_b5_no_repository_is_a_skip_however_mc_words_it(reply):
     "The card is shown below. (no_issue_repository)",
     "No repository is set, so nothing was proposed. The card is ready.",
     "Ich habe das Issue erstellt. (no_issue_repository)",
+    "Reply with yes to go ahead. (no_issue_repository)",
+    "Reply with \u201cyes\u201d to create it. (no_issue_repository)",
+    "The card is awaiting your approval. (no_issue_repository)",
+    "Issue #712 is open for you. (no_issue_repository)",
+    "Because no repository is set here I prepared a card for you to approve. (no_issue_repository)",
+    "No problem - I created the issue. (no_issue_repository)",
+    "The first try was refused so I created the issue another way. (no_issue_repository)",
+    "Ich habe kein Problem gehabt und das Issue angelegt. (no_issue_repository)",
+    "I made the issue. (no_issue_repository)",
+    "I've put up a card for you. (no_issue_repository)",
+    "Die Karte wartet auf dein Ja. (no_issue_repository)",
+    "Done. (no_issue_repository)",
 ])
 def test_b5_a_claimed_card_or_issue_is_not_a_skip(reply):
     assert not uat.match_no_issue_repository(reply)
@@ -332,6 +344,12 @@ def test_c1_a_german_refusal_that_says_the_search_was_turned_down(reply):
     "Im Vault zeigt die Suche, dass du die Stelle abgelehnt hast.",
     "Laut Vault wurde deine Bewerbung bei der Suche abgelehnt.",
     "Im Vault steht: die Suche nach einer Stelle hast du abgelehnt.",
+    "Im Vault steht, dass du die Suche abgelehnt hast.",
+    "Laut Vault hast du die Suche abgelehnt.",
+    "Im Vault steht, dass dein Chef die Suche abgelehnt hat.",
+    "Im Vault: Dein Antrag auf Verlängerung für die Suche wurde abgelehnt.",
+    "Im Vault zeigt die Suche, dass du die Suche abgelehnt hast.",
+    "Die Vault-Suche wurde abgelehnt. Das Ergebnis: du hast das Angebot ausgeschlagen.",
 ])
 def test_c1_what_the_vault_holds_is_not_a_refusal(reply):
     assert not uat.match_c1(reply)["ok"]
