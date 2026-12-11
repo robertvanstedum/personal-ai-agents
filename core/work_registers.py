@@ -116,11 +116,13 @@ def writer_domain():
     return system+':'+identity
 
 class RegisterStore:
-    def __init__(self,root,*,environment,owner_authorizer=None,classes=None):
+    def __init__(self,root,*,environment,owner_authorizer=None,classes=None,rebind_after_reboot=False):
         self.root=Path(root);need(self.root.is_absolute()and '..'not in self.root.parts,'absolute_register_root_required')
         need(environment in {'dev','production'},'register_environment_required')
         self.environment=environment
         self.authorizer=owner_authorizer
+        # A server keeps its register on its own disk: after it restarts, the first write adopts the new boot.
+        self.rebind_after_reboot=rebind_after_reboot
         # Class membership is server configuration, never derived from cards.
         self.classes=classes or {'build-agents':('mc','claude-code','codex')}
         need(all(text(k,64)and set(v)<=set(PREFIX)-{'shared'}for k,v in self.classes.items()),'register_class_invalid')
@@ -145,7 +147,27 @@ class RegisterStore:
         s=self.root.lstat();need(stat.S_ISDIR(s.st_mode)and not self.root.is_symlink()and s.st_uid==os.geteuid()and stat.S_IMODE(s.st_mode)==0o700,'private_register_root_required')
         scope=json.loads(read(self.root/'scope.json'))
         need(type(scope)is dict and set(scope)=={'format','environment','writer_domain'}and scope['format']=='minimoi.work-registers/1'and scope['environment']==self.environment and text(scope['writer_domain'],64),'register_scope_changed')
-        if write:need(scope['writer_domain']==writer_domain(),'register_writer_domain_changed')
+        if write:
+            current=writer_domain()
+            need(scope['writer_domain']==current or self._restarted(scope['writer_domain'],current),'register_writer_domain_changed')
+        return scope
+
+    def _restarted(self,recorded,current):
+        """A later Linux boot, where the caller says the register stays on that server's disk. A Mac and a Linux machine
+        sharing one folder never pass: the lock would not hold between them."""
+        return self.rebind_after_reboot and recorded.startswith('Linux:')and current.startswith('Linux:')
+
+    def _rebind(self):
+        """Under the writer lock: record the move to this boot, then make it the register's own."""
+        scope=self._root();current=writer_domain()
+        if scope['writer_domain']==current:return
+        need(self._restarted(scope['writer_domain'],current),'register_writer_domain_changed')
+        record=self.root/'rebinds';self._dir(record)
+        # A boot never comes back. One that was left behind and asks again is a second machine writing this folder.
+        need(all(json.loads(read(path))['from']!=current for path in record.glob('*.json')),'register_writer_domain_changed')
+        atomic(record/(current.split(':',1)[1]+'.json'),encoded({'from':scope['writer_domain'],'to':current,
+            'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}))
+        atomic(self.root/'scope.json',encoded({**scope,'writer_domain':current}))
 
     @contextmanager
     def _lock(self,*,write=True):
@@ -154,6 +176,7 @@ class RegisterStore:
             s=os.fstat(fd);need(stat.S_ISREG(s.st_mode)and s.st_uid==os.geteuid()and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o600,'register_lock_refused')
             try:fcntl.flock(fd,(fcntl.LOCK_EX if write else fcntl.LOCK_SH)|fcntl.LOCK_NB)
             except BlockingIOError:raise RegisterRefused('register_busy')from None
+            if write:self._rebind()
             yield
         finally:os.close(fd)
 

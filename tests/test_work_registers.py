@@ -137,3 +137,43 @@ def test_prospective_capacity_has_no_canonical_mutation(store,monkeypatch,limit)
     with pytest.raises(RegisterRefused):
         store.save('mc','mc',meta(title='Different title'),'Second body',request_id='capacity')
     assert snapshot(store.root)==before
+
+
+def test_a_server_register_follows_its_own_restart(tmp_path, monkeypatch):
+    """After a production host restart the register refused every write (register_writer_domain_changed) with no way back."""
+    boot = ['Linux:11111111-1111-1111-1111-111111111111']
+    monkeypatch.setattr('core.work_registers.writer_domain', lambda: boot[0])
+    server = RegisterStore(tmp_path / 'registers', environment='dev', rebind_after_reboot=True)
+    server.initialize()
+    save(server)
+    boot[0] = 'Linux:22222222-2222-2222-2222-222222222222'
+    save(server, body='After the restart.', request='two', entry_id='MC-0001', expected_revision=1)
+    assert json.loads(read(server.root / 'scope.json'))['writer_domain'] == boot[0]
+    moved = json.loads(read(server.root / 'rebinds' / '22222222-2222-2222-2222-222222222222.json'))
+    assert moved['from'] == 'Linux:11111111-1111-1111-1111-111111111111' and moved['to'] == boot[0]
+    # The code before this one reads the same files: no new field in scope.json.
+    assert set(json.loads(read(server.root / 'scope.json'))) == {'format', 'environment', 'writer_domain'}
+
+
+def test_another_system_never_takes_the_register_over(tmp_path, monkeypatch):
+    boot = ['Linux:11111111-1111-1111-1111-111111111111']
+    monkeypatch.setattr('core.work_registers.writer_domain', lambda: boot[0])
+    server = RegisterStore(tmp_path / 'registers', environment='dev', rebind_after_reboot=True)
+    server.initialize()
+    scope = read(server.root / 'scope.json')
+    boot[0] = 'Darwin:22222222-2222-2222-2222-222222222222'
+    with pytest.raises(RegisterRefused, match='writer_domain_changed'):
+        save(server)
+    assert read(server.root / 'scope.json') == scope and not (server.root / 'rebinds').exists()
+
+
+def test_a_boot_that_was_left_behind_is_refused(tmp_path, monkeypatch):
+    boot = ['Linux:11111111-1111-1111-1111-111111111111']
+    monkeypatch.setattr('core.work_registers.writer_domain', lambda: boot[0])
+    server = RegisterStore(tmp_path / 'registers', environment='dev', rebind_after_reboot=True)
+    server.initialize()
+    boot[0] = 'Linux:22222222-2222-2222-2222-222222222222'
+    save(server)
+    boot[0] = 'Linux:11111111-1111-1111-1111-111111111111'      # the first machine, still running: two writers
+    with pytest.raises(RegisterRefused, match='writer_domain_changed'):
+        save(server, request='two')

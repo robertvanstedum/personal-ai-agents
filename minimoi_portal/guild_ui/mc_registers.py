@@ -77,7 +77,7 @@ def configured_store(environ, principal, origin):
     root = environ.get('MINIMOI_GUILD_REGISTERS_ROOT')
     if not isinstance(root, str) or not root.startswith('/'):
         return None
-    return RegisterStore(root, environment=environment)
+    return RegisterStore(root, environment=environment, rebind_after_reboot=True)
 
 
 def clean(value):

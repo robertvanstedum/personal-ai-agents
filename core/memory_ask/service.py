@@ -44,14 +44,21 @@ from core.memory_ask import identity, tool
 from core.memory_index import indexer, search
 
 MAX_BODY = 4096
+QUERY_EMBED_BUDGET_S = 8.0       # all of one question's embedder calls; with the word search (2 to 5 s) inside the asker's 15 s
 DEFAULT_PORT = 8771
 _STATUS = {"bad_arguments": 400, "empty_query": 400, "bad_k": 400, "bad_date": 400, "bad_caller": 500,
            "index_missing": 503, "index_incompatible": 503, "pin_mismatch": 503}
 
 
 def _embedder():
+    """The embedder for one asked question. Someone is waiting and gives up after 15 s, so a slow or loading embedder must cost
+    only the meaning half (the answer then says exact words only), never the whole answer as it did with the 120 s an index
+    build is allowed."""
     from core.memory_index.cli import _embedder
-    return _embedder()
+    embedder = _embedder()
+    embedder.deadline = time.monotonic() + QUERY_EMBED_BUDGET_S
+    embedder.release_in_background = True
+    return embedder
 
 
 def index_profile(index_path: Path) -> tuple[str | None, str | None]:
