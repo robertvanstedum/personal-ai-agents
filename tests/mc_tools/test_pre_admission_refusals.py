@@ -148,7 +148,7 @@ def test_rolled_back_admission_does_not_suppress_refusal():
 
 def test_room_renderer_keeps_fixed_generic_refusal_and_drops_unknown_codes():
     cursor = Cursor()
-    cursor.fetchall = lambda: [("tool_refused",), ("untrusted-text",), ("tool_refused",)]
+    cursor.fetchall = lambda: [("unknown", "tool_refused"), ("unknown", "untrusted-text"), ("unknown", "tool_refused")]
     conn = SimpleNamespace(cursor=lambda: cursor)
     lines = refusals.for_turn(conn, principal="owner", environment="dev", ledger_id=7,
                              generation=2, conversation_id="c-owner", note_id="owner-note")

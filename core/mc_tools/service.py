@@ -567,9 +567,10 @@ class ToolService:
             answer = refused(code if code in REFUSED_WORDS or CODE.fullmatch(code) else "tool_refused")
             if code in ("tool_arguments_invalid", "tool_argument_invalid"):
                 # Say what the tool takes, so MC can correct its call (chain break 52: "didn't fit", no reason given).
-                shape = catalogue.shape_words(name)
-                if shape:
-                    answer = {**answer, "message": f"{answer['message']} {shape}"}
+                found = getattr(exc, "problems", None) or {}
+                words = " ".join(w for w in (answer["message"], catalogue.argument_words(found),
+                                             catalogue.shape_words(name)) if w)
+                answer = {**answer, "message": words, **({"data": {"arguments": found}} if found else {})}
             return answer
 
     # ── read-only ───────────────────────────────────────────────────────────
@@ -659,14 +660,16 @@ class ToolService:
     def _github_issues(self, args, caller, observation):
         if self.github is None:
             return refused("tool_unavailable")
-        from .github import valid_request
-        if not valid_request(args):
+        from .github import bad_arguments
+        found = bad_arguments(args)
+        if found:
             # Said in full: with only "do not fit", a model retried the same search seven times and gave up (7 Nov).
             return result("refused", "tool_arguments_invalid", "Those arguments do not fit minimoi_github_issues. Nothing "
                           "was done. For what is open send {\"operation\": \"open\"}; for the newest issues send "
                           "{\"operation\": \"latest\"}; for a recent window send {\"operation\": \"window\", \"hours\": 48}; "
                           "to search send {\"query\": \"words\"} (GitHub qualifiers such as is:open and label: are allowed), "
-                          "optionally with page; for one issue or PR send {\"number\": 123}.", {})
+                          "optionally with page; for one issue or PR send {\"number\": 123}. "
+                          + catalogue.argument_words(found), {"arguments": found})
         with self._tx() as conn:
             b = self._bind(conn, caller)
             with _cursor(conn) as cur:                # anyone can write on GitHub: proposals need a code from now on
@@ -714,8 +717,9 @@ class ToolService:
             return refused("tool_unavailable")
         number, branch = args.get("pull_request"), args.get("branch")
         if (number and branch) or (branch and (".." in branch or branch.startswith("/") or branch.endswith("/"))):
+            found = ({"one_of": ["pull_request", "branch"]} if number and branch else {"invalid": ["branch"]})
             return result("refused", "tool_arguments_invalid", "Give pull_request or one plain branch name, not both. "
-                          "Nothing was read.", {})
+                          "Nothing was read. " + catalogue.argument_words(found), {"arguments": found})
         return self._reading(caller, lambda: self.readings.change_impact(number, branch))
 
     def _live_status(self, args, caller, observation):
@@ -733,7 +737,8 @@ class ToolService:
             return refused("tool_unavailable")
         view, stage = args.get("view"), args.get("stage")
         if bool(view) == bool(stage):
-            return result("refused", "tool_arguments_invalid", "Give view or stage, one of them. Nothing was read.", {})
+            return result("refused", "tool_arguments_invalid", "Give view or stage, one of them. Nothing was read.",
+                          {"arguments": {"one_of": ["view", "stage"]}})
         return self._reading(caller, lambda: self.readings.build_log_view(view, stage, args.get("start", 1)))
 
     def _build_log_item(self, args, caller, observation):
@@ -1963,9 +1968,10 @@ class ToolService:
         if self.lessons is None or not self._tier2(caller):
             return refused("tool_unavailable")
         if "suggestion" in args and ("quote" in args or args["lasting"] != "standing"):
-            return refused("tool_arguments_invalid")
+            return refused("tool_arguments_invalid") | {"data": {"arguments": {"invalid": ["quote" if "quote" in args
+                                                                                        else "lasting"]}}}
         if "suggestion" not in args and "quote" not in args:
-            return refused("tool_arguments_invalid")
+            return refused("tool_arguments_invalid") | {"data": {"arguments": {"one_of": ["quote", "suggestion"]}}}
         with self._tx() as conn:
             b = self._bind(conn, caller)
             with _cursor(conn) as cur:

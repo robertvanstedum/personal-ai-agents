@@ -15,6 +15,10 @@ DEFAULT_REPO = "robertvanstedum/personal-ai-agents"
 _REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 TIMEOUT_S = 6
 MAX_BYTES = 400_000
+# Lists carry every item's whole body, which MiniMoi then trims to a title or a short cut: a week of this repository is
+# past the single-item limit (485 KB for 100 rows, 11 Dec). 100 rows of GitHub's longest bodies fit under this one.
+LIST_MAX_BYTES = 8_000_000
+_KIND = re.compile(r"(?:^|\s)(?:is|type):(?:issue|pr|pull-request)(?=\s|$)", re.I)
 BODY_CHARS = 4000
 TEXT_BYTES = 256 * 1024
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -50,7 +54,7 @@ class GitHubIssues:
         """A message with the refused-token line in front once the token was refused (#650)."""
         return f"{TOKEN_REFUSED}\n{message}" if self.token_refused and message else message
 
-    def _json(self, path, params=None):
+    def _json(self, path, params=None, limit=MAX_BYTES):
         self.retry_after_s = None
         try:
             r = self._get(f"{API}/repos/{self.repo}{path}" if not path.startswith("/search") else f"{API}{path}",
@@ -63,17 +67,24 @@ class GitHubIssues:
         if r.status_code == 401 and self._token:
             log.warning("GitHub refused the MC read token (401); reading without it")
             self._token, self.authenticated, self.token_refused = None, False, True
-            return self._json(path, params)
+            return self._json(path, params, limit)
+        if r.status_code != 200:
+            # The cause must be readable next time: the status and GitHub's own short reason, never the query.
+            log.warning("GitHub read failed: HTTP %s on %s %s", r.status_code, path, _github_says(r))
         if r.status_code == 404:
             return "not_found", None
         if r.status_code in (403, 429):
             self.retry_after_s = _retry_after_s(r)
             return "rate_limited", None
-        if r.status_code != 200 or len(r.content or b"") > MAX_BYTES:
+        if r.status_code != 200:
+            return "unreadable", None
+        if len(r.content or b"") > limit:
+            log.warning("GitHub read failed: %d bytes on %s is over the %d limit", len(r.content), path, limit)
             return "unreadable", None
         try:
             return "ok", r.json()
         except ValueError:
+            log.warning("GitHub read failed: the answer on %s was not JSON", path)
             return "unreadable", None
 
     def issue(self, number: int, *, offset=0, digest=None) -> tuple[str, str, dict]:
@@ -97,7 +108,7 @@ class GitHubIssues:
         result = self._text_page(body, offset, digest, data, {"operation": "issue", "number": number})
         if result[0] != 'ok' or offset:
             return result
-        cstate, comments = self._json(f"/issues/{number}/comments", {"per_page": 100})
+        cstate, comments = self._json(f"/issues/{number}/comments", {"per_page": 100}, LIST_MAX_BYTES)
         message = result[1]
         if cstate == 'ok' and isinstance(comments, list):
             shown = comments[-COMMENTS:]
@@ -158,7 +169,7 @@ class GitHubIssues:
                                    or (base_ref is not None and before[1] != base_ref) or (page > 1 and base_ref is None)):
             return 'source_changed', 'PR head/base could not be matched; restart from its current verified refs.', {}
         endpoint = f'/pulls/{number}/files' if number is not None else f'/commits/{ref}'
-        state, response = self._json(endpoint, {'per_page': 10, 'page': page})
+        state, response = self._json(endpoint, {'per_page': 10, 'page': page}, LIST_MAX_BYTES)
         if state != 'ok':
             return state, self._failed(state, 'changed files'), {}
         if number is not None:
@@ -184,12 +195,33 @@ class GitHubIssues:
         message = self.head + '\n' + json.dumps(data, ensure_ascii=False) + '\nRead each text file with operation=source, ref and path. Removed paths may not exist at head. Patches are not returned.'
         return 'ok', message, data
 
+    def _search_issues(self, query, params):
+        """(state, items, total, largest total of one kind) of a search. GitHub refuses (422) a signed-in search that does not say whether it
+        wants issues or pull requests, so a query that says neither is asked once for each, and both are returned,
+        newest first. Nothing is dropped: a page holds up to ``per_page`` of each."""
+        queries = [query] if _KIND.search(query) else [f"{query} is:issue", f"{query} is:pull-request"]
+        items, total, longest = [], 0, 0
+        for q in queries:
+            state, found = self._json("/search/issues", {"q": q, **params}, LIST_MAX_BYTES)
+            if state != "ok" or not isinstance(found, dict):
+                return (state if state != "ok" else "unreadable"), [], 0, 0
+            part = [i for i in found.get("items") or [] if isinstance(i, dict)][:params["per_page"]]
+            count = found.get("total_count", len(part))
+            count = count if isinstance(count, int) else len(part)
+            items, total, longest = items + part, total + count, max(longest, count)
+        if len(queries) > 1:
+            items = list({i.get("number"): i for i in items}.values())          # never one item twice
+            items.sort(key=lambda i: str(i.get(f"{params.get('sort', 'updated')}_at")), reverse=True)
+        return "ok", items, total, longest
+
     def _found(self, params, page) -> tuple[str, str | None, list, dict]:
         """(state, failure words, rows, raw answer) of one bounded search in the fixed repository."""
-        state, found = self._json("/search/issues", {**params, "per_page": RESULTS, **({"page": page} if page > 1 else {})})
-        if state != "ok" or not isinstance(found, dict):
-            return (state if state != 'ok' else 'unreadable'), self._failed(state, "the search"), [], {}
-        items = [i for i in found.get("items") or [] if isinstance(i, dict)][:RESULTS]
+        rest = {k: v for k, v in params.items() if k != "q"}
+        state, items, total, _ = self._search_issues(params["q"], {**rest, "per_page": RESULTS,
+                                                                    **({"page": page} if page > 1 else {})})
+        if state != "ok":
+            return state, self._failed(state, "the search"), [], {}
+        found = {"total_count": total}
         if any(type(i.get('number')) is not int or i['number'] < 1 or i.get('repository_url') != f'{API}/repos/{self.repo}' for i in items):
             return 'unreadable', 'Search results did not match the fixed repository.', [], {}
         rows = [{"number": i.get("number"), "state": i.get("state"), "title": _t(i.get("title"), 200),
@@ -244,13 +276,11 @@ class GitHubIssues:
         if type(hours) is not int or not 1 <= hours <= 168 or type(page) is not int or not 1 <= page <= 10:
             return "invalid", "A window is 1 to 168 hours, and at most 10 pages.", {}
         cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-        state, found = self._json("/search/issues", {
-            "q": f"repo:{self.repo} updated:>={cutoff.strftime('%Y-%m-%d')}",
-            "sort": "updated", "order": "desc", "per_page": WINDOW_PAGE,
-            **({"page": page} if page > 1 else {})})
-        if state != "ok" or not isinstance(found, dict):
-            return (state if state != "ok" else "unreadable"), self._failed(state, "the window"), {}
-        items = [i for i in found.get("items") or [] if isinstance(i, dict)]
+        state, items, total, longest = self._search_issues(
+            f"repo:{self.repo} updated:>={cutoff.strftime('%Y-%m-%d')}",
+            {"sort": "updated", "order": "desc", "per_page": WINDOW_PAGE, **({"page": page} if page > 1 else {})})
+        if state != "ok":
+            return state, self._failed(state, "the window"), {}
         if any(type(i.get("number")) is not int or i["number"] < 1
                or i.get("repository_url") != f"{API}/repos/{self.repo}" for i in items):
             return "unreadable", "Search results did not match the fixed repository.", {}
@@ -267,8 +297,8 @@ class GitHubIssues:
             rows.append({"number": item["number"], "state": item.get("state"), "title": _t(item.get("title"), 200),
                          "updated": stamp, "kind": kind,
                          "url": f"https://github.com/{self.repo}/{'pull' if kind == 'pull request' else 'issues'}/{item['number']}"})
-        total = found.get("total_count", len(items))
-        more = len(items) == WINDOW_PAGE and isinstance(total, int) and total > page * WINDOW_PAGE and page < 10
+        beyond = longest > page * WINDOW_PAGE
+        more = beyond and page < 10
         nxt = {"operation": "window", "hours": hours, "page": page + 1} if more else None
         data = {"hours": hours, "page": page, "results": rows, "total_count": total, "next": nxt, "complete": nxt is None}
         lines = [self.head, (f"One list call. {len(rows)} issue(s) and pull request(s) updated in the last {hours} hours. "
@@ -276,6 +306,9 @@ class GitHubIssues:
         lines += [f"- #{r['number']} · {r['kind']} · {r['state']} · {r['title']} · updated {r['updated']} · {r['url']}" for r in rows]
         if nxt:
             lines.append("Next arguments: " + json.dumps(nxt))
+        elif beyond:
+            lines.append("More were updated than these pages reach; the rest are not listed. Ask for fewer hours.")
+            data["complete"] = False
         else:
             lines.append("End of the window.")
         return "ok", "\n".join(lines), data
@@ -290,6 +323,15 @@ class GitHubIssues:
         lines = [self.head, f"{found.get('total_count', len(rows))} issue(s) in all; the newest first (pull requests left out):"]
         lines += [f"- #{r['number']} · {r['state']} · {r['title']} · opened {r['created']} · {r['url']}" for r in rows]
         return "ok", "\n".join(lines), {"results": rows}
+
+
+def _github_says(response):
+    """GitHub's own short reason for a failure ("Validation Failed", "Query must include ..."), or ''."""
+    try:
+        said = response.json().get("message")
+    except Exception:
+        return ""
+    return repr(_t(said, 120)) if said else ""
 
 
 def _t(value, n):
@@ -330,24 +372,33 @@ def valid_path(value):
             and not any(ord(c) < 32 or ord(c) == 127 for c in value))
 
 
-def valid_request(args):
-    """Validate operation combinations as well as the catalogue's scalar bounds."""
+# What each operation needs, and what else it takes.
+_OPERATIONS = {"search": ({"query"}, {"page"}), "open": (set(), {"query", "page"}), "latest": (set(), {"page"}),
+               "window": (set(), {"hours", "page"}), "issue": ({"number"}, {"offset", "digest"}),
+               "source": ({"ref", "path"}, {"offset", "digest"}), "files": ({"ref"}, {"number", "page", "base_ref"})}
+
+
+def bad_arguments(args) -> dict:
+    """{} when the arguments fit the operation, else the names at fault (catalogue.problems; names only)."""
+    from .catalogue import problems
     op = args.get('operation', 'search' if 'query' in args else 'issue')
     fields = set(args) - {'operation'}
-    if op == 'search':
-        return 'query' in fields and fields <= {'query', 'page'} and not re.search(r'(?:^|\s)-?(?:repo|org|user):', args['query'], re.I)
-    if op == 'open':
-        return fields <= {'query', 'page'} and ( 'query' not in fields or (
-            isinstance(args.get('query'), str) and not re.search(r'(?:^|\s)-?(?:repo|org|user):', args['query'], re.I)))
-    if op == 'latest':
-        return fields <= {'page'}
-    if op == 'window':
-        hours = args.get('hours', 48)
-        return fields <= {'hours', 'page'} and type(hours) is int and 1 <= hours <= 168
-    if op == 'issue':
-        return 'number' in fields and fields <= {'number', 'offset', 'digest'}
-    if op == 'source':
-        return {'ref', 'path'} <= fields <= {'ref', 'path', 'offset', 'digest'} and valid_path(args['path'])
-    if op == 'files':
-        return 'ref' in fields and fields <= {'ref', 'number', 'page', 'base_ref'} and ('base_ref' not in fields or 'number' in fields)
-    return False
+    if op not in _OPERATIONS:
+        return problems(invalid=["operation"])
+    needed, optional = _OPERATIONS[op]
+    missing, unknown, invalid = needed - fields, fields - needed - optional, set()
+    if op in ('search', 'open') and 'query' in args and (
+            not isinstance(args['query'], str) or re.search(r'(?:^|\s)-?(?:repo|org|user):', args['query'], re.I)):
+        invalid.add('query')
+    if op == 'window' and 'hours' in args and not (type(args['hours']) is int and 1 <= args['hours'] <= 168):
+        invalid.add('hours')
+    if op == 'source' and 'path' in args and not valid_path(args['path']):
+        invalid.add('path')
+    if op == 'files' and 'base_ref' in fields and 'number' not in fields:
+        missing = missing | {'number'}
+    return problems(missing=missing, unknown=unknown, invalid=invalid)
+
+
+def valid_request(args):
+    """Validate operation combinations as well as the catalogue's scalar bounds."""
+    return not bad_arguments(args)
