@@ -813,6 +813,16 @@ def delegation_job_reader(app, blueprint_name, principal):
     return read
 
 
+def runner_away_reader(app, blueprint_name):
+    """Whether a delegated job for ``actor`` could start now, from the mount's own job manager (attached later, so
+    resolved at call time). None when it could, or when this mount has no delegation to ask."""
+    def read(actor):
+        mgr = (app.extensions.get(blueprint_name) or {}).get("jobs")
+        ask = getattr(getattr(mgr, "relay", None), "away", None)
+        return ask(actor) if ask is not None else None
+    return read
+
+
 def tasks_adapter(environ):
     """Partnership v1.1 (B4 v0.6): MC's tracked-work tools, seat ``mc``. Off unless the task service URL, MC's seat
     token file (private, held by this portal process, never by the agent), the card commit and the environment are
@@ -960,6 +970,7 @@ def attach(app, blueprint_name, services):
                             build_log=build_log_store(environ))
     service.tasks = tasks_adapter(environ)
     service.delegation_jobs = delegation_job_reader(app, blueprint_name, cfg["principal"])
+    service.runner_away = runner_away_reader(app, blueprint_name)
     try:
         service.readings = readings_for(environ, cfg, base_url=app.extensions[blueprint_name].get("base_url", ""),
                                         prefix=app.extensions[blueprint_name].get("url_prefix", ""),
@@ -1148,7 +1159,7 @@ def proposal_status(environ, conversation_id):
 
 
 def proposals(environ, *, start_research, delivery, lessons=None, read_shown=None, start_build=None, lookup_job=None,
-              job_blocked=None):
+              job_blocked=None, runner_away=None):
     """The ToolProposals handler for this mount, or None when tools are off."""
     cfg = settings(environ)
     if cfg is None:
@@ -1157,7 +1168,7 @@ def proposals(environ, *, start_research, delivery, lessons=None, read_shown=Non
     invite = invite_runner(*delivery) if cfg["invites"] and delivery else None
     return ToolProposals(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
                          start_research=start_research if cfg["delegation"] else None, invite=invite,
-                         lookup_job=lookup_job, job_blocked=job_blocked,
+                         lookup_job=lookup_job, job_blocked=job_blocked, runner_away=runner_away,
                          start_build=start_build if cfg["delegation"] and cfg["build_jobs"] else None,
                          file_issue=issue_filer(cfg), comment_issue=issue_commenter(cfg),
                          update_issue=issue_updater(cfg),

@@ -10,6 +10,7 @@ refusal says nothing was changed; an uncertain outcome says so and is never retr
 """
 from __future__ import annotations
 
+import time
 import dataclasses
 import hashlib
 import json
@@ -27,6 +28,7 @@ from core.minimoi_actions.context import ActionContractError
 from core.minimoi_actions.grants import GrantStore
 from core.minimoi_actions.receipts import _cursor
 
+from core.mc_delegation_dispatcher import reach
 from . import binding as binding_mod, catalogue, effects, host, offers
 from .binding import NotBound
 
@@ -404,6 +406,8 @@ class ToolService:
         # conversation and this owner (minimoi_portal JobManager.report), or None when there is none. Set by the
         # portal's wiring; None keeps minimoi_delegate_result off (#693).
         self.delegation_jobs = None
+        # runner_away(actor) -> reach.away's answer, or None when a job could start. Set by the portal's wiring.
+        self.runner_away = None
         # #789: core.owner_telegram.OwnerTelegram for minimoi_owner_telegram, or None: built from this process's
         # environment at the first send (production sends to the phone; any other host writes the test file).
         self.owner_telegram = None
@@ -998,7 +1002,7 @@ class ToolService:
                                turn_key=f"drained-m1-2-{conversation_id}"[:120])
         return None
 
-    def _pending_tool_proposal(self, conn, b, kind, payload, req, words, named_only=False):
+    def _pending_tool_proposal(self, conn, b, kind, payload, req, words, named_only=False, cant_start=""):
         """Record one offer under the turn grant and have the PLATFORM show it to Robert verbatim, with its code
         (review P1-1). The model is only told that it was shown; it never relays the text that Robert approves.
 
@@ -1007,7 +1011,10 @@ class ToolService:
         deterministic note key, read back, and only then 'published' (spec §9.1, A04).
 
         ``named_only``: this kind is approved only by a yes that names its code (a build, #693), so the card never
-        offers a plain yes; core/mc_tools/proposals.py enforces the same rule from the proposal's kind."""
+        offers a plain yes; core/mc_tools/proposals.py enforces the same rule from the proposal's kind.
+
+        ``cant_start``: the runner is away. The card (whose ``words`` open with it) offers to queue or not now, and the
+        model is told to say it first."""
         if self.show is None or self.read_shown is None:
             return refused("tool_unavailable")
         with _cursor(conn) as cur:
@@ -1045,8 +1052,13 @@ class ToolService:
                       _code_reason(code, isolated=self.isolated_runtime, tainted=tainted, untrusted_turn=untrusted_turn))
             how = (f"Reply “yes {code}” to start it" if named_only else f"Reply “yes {code}” to approve" if untrusted
                    else f"Reply “yes” as your next message (or “yes {code}”)")
+            no = "or “no”"
+            if cant_start:
+                how = (f"Queue it: reply “yes {code}”" if named_only or untrusted
+                       else f"Queue it: reply “yes” as your next message (or “yes {code}”)")
+                no = "Not now: reply “no”"
             return (f"Proposal {code}, made while answering your last message, waiting for you:\n\n{words}\n\n"
-                    f"{how}, or “no”. Nothing happens until you do. This offer expires at {until} "
+                    f"{how}{'.' if cant_start else ','} {no}. Nothing happens until you do. This offer expires at {until} "
                     f"({PROPOSAL_MINUTES} minutes after it was made)."
                     + (f"\n\n{reason}" if reason else ""))
         over = len(card_for("P-XXXX")) - CARD_MAX
@@ -1099,7 +1111,9 @@ class ToolService:
                       f"MiniMoi has shown Robert proposal {code} word for word in the conversation:\n\n{words}\n\n"
                       f"It expires at {until}. In one or two sentences, say what it is and that nothing happens until "
                       "he approves it there" + (f" by replying “yes {code}”" if untrusted or named_only else "")
-                      + ". Do not restate it as done.",
+                      + ". Do not restate it as done."
+                      + (f" Say FIRST, in these words: “{cant_start}” Then offer to queue it or not now. It is not running "
+                         "and will not start now; never say it is." if cant_start else ""),
                       {"code": code, "receipt_id": str(receipt["receipt_id"]), "proposal_id": proposal_id,
                        "expires_at": expires_at.isoformat()})
 
@@ -2145,6 +2159,15 @@ class ToolService:
                                     principal=self.principal, environment=self.environment)
         return dataclasses.replace(again, policy_version=b.policy_version)
 
+    def _cant_start(self, actor) -> str:
+        """The sentence to be said before a delegation is approved when no runner could take it, else ""."""
+        try:
+            found = self.runner_away(actor) if self.runner_away is not None else None
+        except Exception:
+            _log.warning("mc tools: runner reach unreadable")
+            return ""
+        return reach.line(found, time.time()) if found else ""
+
     def _delegate_research(self, args, caller, observation):
         if not self.delegation:
             return refused("tool_unavailable")
@@ -2156,10 +2179,14 @@ class ToolService:
         limit = "time limit 30 minutes" if args["agent"] in ("codex", "grok") else "cost cap 2 USD"   # plans: time only
         words = (f"Ask {who} to research your message (“{args['title']}”), read-only in a fresh copy of the "
                  f"repository, {limit}? Your own message is the brief.")
+        cant_start = self._cant_start(args["agent"])
+        if cant_start:
+            words = f"{cant_start} {reach.dropped(reach.RESEARCH_MINUTES)}\n\n{words}"
         with self._tx() as conn:
             b = self._bind(conn, caller)
             return self._pending_tool_proposal(conn, b, "delegate_research", args,
-                                               effects.request("delegate.propose_research", args), words)
+                                               effects.request("delegate.propose_research", args), words,
+                                               cant_start=cant_start)
 
     def _delegate_build(self, args, caller, observation):
         """#693: a build proposal names the design Robert is to approve: one private working document at one exact
@@ -2204,11 +2231,14 @@ class ToolService:
                    "design_revision": design["revision"], "design_title": design["title"],
                    "design_sha256": design["sha256"], "design_chars": design["chars"]}
         words = build_brief.card_words(AGENT_NAMES[args["agent"]], args["title"], design)
+        cant_start = self._cant_start(args["agent"])
+        if cant_start:
+            words = f"{cant_start} {reach.dropped(reach.BUILD_MINUTES)}\n\n{words}"
         with self._tx() as conn:
             b = self._bind(conn, caller)
             return self._pending_tool_proposal(conn, b, "delegate_build", payload,
                                                effects.request("delegate.propose_build", payload), words,
-                                               named_only=True)
+                                               named_only=True, cant_start=cant_start)
 
     RESULT_TEXT_MAX = 6000
 

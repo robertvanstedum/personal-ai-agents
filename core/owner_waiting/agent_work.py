@@ -9,6 +9,8 @@ that does them is there. Facts only; nothing here starts, stops or changes a job
 """
 from __future__ import annotations
 
+from core.mc_delegation_dispatcher import reach
+
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -18,7 +20,7 @@ from . import Unreadable, _cut, age, epoch
 TZ = ZoneInfo("America/Chicago")
 HOURS, SHOWN, OPEN_FIRST = 36, 10, 5    # the newest open jobs come first; the other lines go by time, whatever the state
 RUNNER_QUIET_S = 180               # a free runner reports every 20 s or so
-SILENT_S, RETIRED_S = 15 * 60, 7 * 24 * 3600     # as the supervisor tells the owner (core/supervision/watch.py)
+SILENT_S, RETIRED_S = reach.CANT_START_S, 7 * 24 * 3600   # said at the moment of asking; his Telegram waits longer
 NAMES = {"claude-code": "Claude Code", "codex": "Codex", "fakework": "Simulated step"}
 OPEN = {"proposed": "waiting for a decision", "queued": "waiting for the runner", "claimed": "running", "running": "running",
         "lapsed": "contact with it was lost; outcome not known yet", "paused": "paused", "unknown": "outcome not known yet"}
@@ -160,13 +162,14 @@ def silent_line(work, *, owner="Robert", short=False) -> str:
             quiet.extend(r["quiet_s"] for r in mine)
     if not silent:
         return ""
+    since = work['read_at'] - min(quiet)
+    said = reach.line({"since": since}, work['read_at'])
     if short:                                    # the voice digest has a few hundred characters for everything waiting
-        return (f"The Mac job runner is silent since {_when(work['read_at'] - min(quiet), work['read_at'])}; new "
-                f"{' and '.join(silent)} jobs wait. Say this first when asked for a job or how things are.")
-    return (f"THE MAC'S JOB RUNNER IS SILENT: last heard from {_when(work['read_at'] - min(quiet), work['read_at'])}. New "
-            f"{' and '.join(silent)} jobs wait, and one left past its time limit is dropped; a job that was running may have "
-            f"been stopped. When {owner} asks for a job or how things are, say this first, in one sentence; if the Mac is "
-            "on, another Wi-Fi or the phone's hotspot may fix it.")
+        return f"{said} Say this first when asked for a job or how things are."
+    return (f"THE MAC CAN'T BE REACHED: {said} When {owner} asks for a {' or '.join(silent)} job, or how things are, say "
+            f"that first, in these words, then offer to queue it ({reach.dropped(reach.RESEARCH_MINUTES)[:-1]} for research, "
+            f"{reach.BUILD_MINUTES} for a build) or not now. Never say such a job is running. A job that was running may have "
+            "been stopped; if the Mac is on, another Wi-Fi or the phone's hotspot may fix it.")
 
 
 def block(work, *, owner="Robert") -> str:

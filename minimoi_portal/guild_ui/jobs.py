@@ -36,8 +36,8 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
-from zoneinfo import ZoneInfo
+
+from core.mc_delegation_dispatcher import reach
 
 from . import job_inbox
 from .mc.job_relay import RESULT_MAX_CHARS, test_counts, test_result_words  # noqa: F401 (test_counts: tests)
@@ -87,9 +87,6 @@ MESSAGES = {
     "dispatching": "Starting. Master Craftsman has been asked to run this job; this page has not heard back yet.",
     "running": "Running in the background. You can keep talking here; say stop to cancel it.",
     "waiting_runner": "Waiting for the job runner on the Mac to pick it up. Nothing has started yet.",
-    "waiting_runner_silent": ("Waiting: your Mac's job runner has not been heard from since {since}. Nothing has started, and "
-                              "a job still waiting when its time limit passes is dropped. If the Mac is on, try another "
-                              "Wi-Fi or your phone's hotspot."),
     "stop_requested": "Stop requested. The relay has not confirmed it yet, so the job may still be working.",
     "completed": "Done. The result is posted in this conversation.",
     "failed": "The job failed. Nothing was run again.",
@@ -425,12 +422,6 @@ def _settling(job: dict, now: float) -> bool:
 
 def _closed(job: dict, settle: bool) -> bool:
     return job["state"] in TERMINAL and not (settle and job["state"] == "unknown")
-
-
-def _owner_time(at: float, now: float) -> str:
-    zone = ZoneInfo("America/Chicago")                   # the owner's clock
-    then, today = datetime.fromtimestamp(at, zone), datetime.fromtimestamp(now, zone).date()
-    return then.strftime("%H:%M %Z" if then.date() == today else "%d %b %H:%M %Z")
 
 
 def _set_state(job: dict, new: str, now: float):
@@ -895,7 +886,8 @@ class JobManager:
         design = ({"artifact_id": job["design_artifact_id"], "revision": job.get("design_revision"),
                    "sha256": job.get("design_sha256"), "title": job.get("design_title")}
                   if job.get("design_artifact_id") else None)
-        return {"job_id": job["id"], "state": state, "active": state in ACTIVE, "scope": job.get("scope", "research"),
+        waits = state == "running" and bool(job.get("waiting"))          # nothing has picked it up: never "running"
+        return {"job_id": job["id"], "state": "queued" if waits else state, "active": state in ACTIVE, "scope": job.get("scope", "research"),
                 "agent": job.get("agent"), "title": job.get("title") or "Job", "created_at": job.get("created_at"),
                 "started_at": job.get("t_running"), "finished_at": job.get("finished_at"),
                 "deadline_s": job.get("deadline_s"), "stop_requested": bool(job.get("stop_requested_at")),
@@ -921,9 +913,12 @@ class JobManager:
         elif _settling(job, now):
             message = MESSAGES["unknown_settling"]
         elif state == "running" and job.get("waiting"):
-            since = job["waiting"].get("runner_silent_since")
-            message = (MESSAGES["waiting_runner_silent"].format(since=_owner_time(since, now)) if since
-                       else MESSAGES["waiting_runner"])
+            waiting = job["waiting"]
+            message = MESSAGES["waiting_runner"]
+            if waiting.get("runner_away"):
+                gone = {"since": waiting.get("runner_silent_since")}
+                message = (f"{reach.line(gone, now)} It is queued. {reach.dropped(int(job.get('deadline_s') or 0) // 60)} "
+                           "If the Mac is on, try another Wi-Fi or your phone's hotspot.")
         else:
             message = MESSAGES.get(state, "")
         if state in ("failed", "unknown", "not_started") and job.get("error_class"):

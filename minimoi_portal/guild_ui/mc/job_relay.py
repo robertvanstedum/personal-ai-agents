@@ -187,7 +187,8 @@ def clean_status(data) -> dict | None:
                            "sha256": _text(w.get("sha256"), 64) if re.fullmatch(r"[0-9a-f]{64}", str(w.get("sha256") or "")) else "",
                            "verified": bool(w.get("verified"))})
     waiting = data.get("waiting")
-    return {"waiting": ({"runner_silent_since": _num(waiting.get("runner_silent_since"))}
+    return {"waiting": ({"runner_away": bool(waiting.get("runner_away")),
+                         "runner_silent_since": _num(waiting.get("runner_silent_since"))}
                         if isinstance(waiting, dict) else None),
             "state": data["state"], "elapsed_s": _num(data.get("elapsed_s"), 0), "heartbeat_age_s": _num(data.get("heartbeat_age_s")),
             "result_text": _text(text, RESULT_MAX_CHARS + 1) if isinstance(text, str) else None,

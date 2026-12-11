@@ -1083,7 +1083,7 @@ class DispatcherStore:
                     GREATEST(r.seen_at, COALESCE((SELECT max(h.heartbeat_at) FROM guild.mc_delegations h
                         WHERE h.runner_id=r.runner_id), r.seen_at)) AS seen_at
                 FROM guild.mc_delegation_runners r
-                WHERE r.capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
+                WHERE r.capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 20""")
             return cur.fetchall()
 
     @_scope_mode("observe")
