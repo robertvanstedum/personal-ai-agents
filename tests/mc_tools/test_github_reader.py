@@ -222,7 +222,7 @@ class GitHubTests(unittest.TestCase):
         self.assertIn('Do not open each item', message)
         self.assertTrue(data['complete'])
         params = self.requests[0][1]['params']
-        self.assertEqual(params['per_page'], 100)
+        self.assertEqual(params['per_page'], 50)
         self.assertIn('updated:>=', params['q'])
         self.assertTrue(valid_request(validate('minimoi_github_issues', {'operation': 'window', 'hours': 48})))
         self.assertFalse(valid_request({'operation': 'window', 'hours': 0}))
@@ -233,9 +233,74 @@ class GitHubTests(unittest.TestCase):
                'repository_url':f'{API}/repos/{DEFAULT_REPO}'}
         reader = self.reader(lambda url,_: Reply({'total_count':1,'items':[row]}))
         self.assertEqual(reader.search('guest')[0],'ok')
-        self.assertEqual(self.requests[0][1]['params'],{'q':f'guest repo:{DEFAULT_REPO}','sort':'updated','per_page':8})
+        # GitHub refuses a signed-in search that says neither issues nor pull requests: it is asked for each.
+        self.assertEqual([r[1]['params'] for r in self.requests],
+                         [{'q':f'guest repo:{DEFAULT_REPO} is:{kind}','sort':'updated','per_page':8}
+                          for kind in ('issue', 'pull-request')])
         self.assertEqual(reader.search('guest',page=2)[0],'ok')
         self.assertEqual(self.requests[-1][1]['params']['page'],2)
+
+    def test_a_search_that_names_a_kind_is_asked_once(self):
+        reader = self.reader(lambda *_: Reply({'total_count': 0, 'items': []}))
+        for query in ('guest is:issue', 'is:pr guest', 'guest type:issue is:open'):
+            self.requests.clear()
+            self.assertEqual(reader.search(query)[0], 'ok')
+            self.assertEqual([r[1]['params']['q'] for r in self.requests], [f'{query} repo:{DEFAULT_REPO}'])
+
+    def test_a_window_holds_both_kinds_newest_first_and_drops_nothing(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        def rows(first, pull):
+            return [{'number': first + n, 'state': 'open', 'title': f'Item {first + n}', 'body': 'x' * 6000,
+                     'updated_at': (now - timedelta(minutes=2 * n + (1 if pull else 0))).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                     'repository_url': f'{API}/repos/{DEFAULT_REPO}', **({'pull_request': {}} if pull else {})}
+                    for n in range(50)]
+        reader = self.reader(lambda url, params: Reply(
+            {'total_count': 150, 'items': rows(1000, True) if 'is:pull-request' in params['q'] else rows(2000, False)}))
+        state, _, data = reader.window(hours=168)      # each answer is over the 400 KB one item may be
+        self.assertEqual(state, 'ok')
+        self.assertEqual([r['number'] for r in data['results'][:4]], [2000, 1000, 2001, 1001])
+        self.assertEqual((len(data['results']), data['total_count'], data['next']['page']), (100, 300, 2))
+
+    def test_the_longest_window_page_fits_the_tool_answer(self):
+        from datetime import datetime, timezone
+        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for title in ('"' * 200, '\\' * 200, '\U0001F600' * 200):          # what grows most when written as JSON
+            def rows(first):
+                return [{'number': first + n, 'state': 'closed', 'title': title, 'updated_at': stamp,
+                         'repository_url': f'{API}/repos/{DEFAULT_REPO}', 'pull_request': {}} for n in range(50)]
+            reader = self.reader(lambda url, params: Reply(
+                {'total_count': 999, 'items': rows(90000 if 'is:pull-request' in params['q'] else 80000)}))
+            state, message, data = reader.window(hours=168)
+            answer = {'status': 'done', 'code': 'read', 'message': message, 'data': data}
+            size = len(json.dumps(answer, ensure_ascii=False, separators=(',', ':')).encode())
+            self.assertEqual((state, len(data['results'])), ('ok', 100))
+            self.assertLess(size, 64 * 1024)
+
+    def test_a_source_path_is_never_logged(self):
+        reader = self.reader(lambda *_: Reply({'message': 'Not Found'}, 404))
+        with self.assertLogs('core.mc_tools.github', 'WARNING') as logs:
+            reader.source('a' * 40, 'notes/private-words.md')
+        self.assertIn('on /contents ', logs.output[0])
+        self.assertNotIn('private-words', logs.output[0])
+
+    def test_more_than_the_pages_reach_is_said(self):
+        from datetime import datetime, timezone
+        row = {'number': 1, 'state': 'open', 'title': 'Item', 'repository_url': f'{API}/repos/{DEFAULT_REPO}',
+               'updated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+        reader = self.reader(lambda *_: Reply({'total_count': 4000, 'items': [row]}))
+        state, message, data = reader.window(hours=168, page=20)
+        self.assertEqual((state, data['next'], data['complete']), ('ok', None, False))
+        self.assertIn('the rest are not listed', message)
+
+    def test_a_failed_read_logs_the_status_and_githubs_reason_never_the_query(self):
+        reader = self.reader(lambda *_: Reply({'message': "Query must include 'is:issue' or 'is:pull-request'"}, 422))
+        with self.assertLogs('core.mc_tools.github', 'WARNING') as logs:
+            self.assertEqual(reader.search('private words')[0], 'unreadable')
+        said = '\n'.join(logs.output)
+        self.assertIn('HTTP 422 on /search/issues', said)
+        self.assertIn('Query must include', said)
+        self.assertNotIn('private words', said)
 
     def test_model_envelope_stays_under_listener_limit_and_large_text_refuses(self):
         body = '😀' * BODY_CHARS
