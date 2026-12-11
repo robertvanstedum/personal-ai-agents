@@ -102,7 +102,8 @@ def test_production_never_builds_or_runs_mc():
     image uses it, and CoS Agent A's image and config are untouched."""
     for name in ("docker-compose.prod.yml", "docker-compose.yml", "docker-compose.staging.yml"):
         code = "\n".join(l for l in (REPO / name).read_text().splitlines() if not l.lstrip().startswith("#"))
-        assert "mc-agent" not in code, name
+        # A host data folder MC's own stack mounts, which CoS's container pins. Not MC's image or files.
+        assert "mc-agent" not in code.replace("data/guild/mc-agent-evidence", ""), name
     for name in ("Dockerfile.cos-agent-a",):
         assert "mc-agent" not in (REPO / "docker" / name).read_text()
     # deploy.yml may read the tag MC's own container runs, to say "MC agent release needed" (#550); it never builds,

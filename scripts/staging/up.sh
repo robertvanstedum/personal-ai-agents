@@ -50,7 +50,7 @@ for d in data/german \
   [[ -d "$S/$d" ]] || die "missing folder $S/$d; run seed.sh"
 done
 # CoS mounts these too; made here, as the operator, so Docker never makes one as root. Existing ones are left alone.
-for d in data/jobs data/mc-turns data/cos-turns; do
+for d in data/jobs data/mc-turns data/cos-turns data/guild/mc-agent-evidence; do
   [[ -d "$S/$d" ]] || mkdir -m 700 "$S/$d"
 done
 
