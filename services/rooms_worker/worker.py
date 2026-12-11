@@ -43,6 +43,7 @@ HOSTED_EVERY_S = 10
 # After a reply: the meeting's newest messages go to the partner's host, for the owner's next chat (core/recent_talk.py).
 TELL_ROWS, TELL_TRIES, TELL_AGAIN_S = 10, 12, 5          # twelve tries take about five and a half minutes
 TELL_LOOK_S, TELL_LOOK_FOR_S = 5, 3600                    # then: is there anything new in that meeting?
+TEAM_IDS = ("robert", "mc", "cos")                    # as core/room_scope: anyone else in the room is a guest
 TELL_KINDS = ("message", "proposal", "decision", "task", "task_update", "checkpoint", "document")       # as in Records' snapshot
 
 
@@ -380,7 +381,10 @@ class Worker:
         turn, status = waiting["turn"], 0
         try:
             status, data = self.mc.call("GET", f"/rooms/{room}?after={waiting['after']}")
-            events = [e for e in data["events"] if e["kind"] in TELL_KINDS][-TELL_ROWS:] if status == 200 else []
+            fetched = data["events"] if status == 200 else []
+            # A guest who was here and has left: nothing said before their last change of membership goes on to his chats.
+            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in TEAM_IDS), default=0)
+            events = [e for e in fetched if e["kind"] in TELL_KINDS and e["seq"] > floor][-TELL_ROWS:]
             if events and events[-1]["seq"] != waiting["last"]:
                 status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
                                           "members": [{"id": m["id"]} for m in data["members"]], "rows": [told_row(e) for e in events]})

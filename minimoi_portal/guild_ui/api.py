@@ -1565,6 +1565,7 @@ def _owner_tool_proposal_command(found):
     handler = proposals(environ, start_research=lambda p: _start_proposed_research(found, p),
                         start_build=lambda p: _start_proposed_research(found, p, scope="build"),
                         lookup_job=lambda p: _lookup_proposed_job(found, p),
+                        job_blocked=_proposed_job_blocked,
                         delivery=current_app.extensions.get("mc_invite_delivery"), lessons=_lesson_ledger(principal),
                         read_shown=proposal_reader(services, principal))
     try:
@@ -1653,6 +1654,19 @@ def _approved_design(proposal):
     if design is None or design["sha256"] != digest or design["title"] != pay.get("design_title"):
         return None, "design_changed"
     return design, None
+
+
+def _proposed_job_blocked(proposal):
+    """A passing reason the proposed job can't be taken now, read before the owner's yes is recorded; or None."""
+    from .jobs_api import manager
+    mgr = manager()
+    if mgr is None:
+        return None                            # jobs are off here: the start says so itself
+    blocked = mgr.start_blocked()
+    if blocked is None and proposal["kind"] == "delegate_build":
+        _design, code = _approved_design(proposal)
+        blocked = code if code == "design_unavailable" else None     # a changed design is final: the start refuses it
+    return blocked
 
 
 def _lookup_proposed_job(found, proposal):

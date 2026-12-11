@@ -18,7 +18,7 @@ The real work is agreeing on one canonical narrative and expressing it correctly
 
 ### Why this matters
 
-mini-moi is Robert's primary professional portfolio piece during an active job search. Every surface a recruiter, hiring manager, or AI engineer touches should reflect the same story in the same voice. Inconsistency between GitHub and the resume, or between the landing page and LinkedIn, creates friction and undermines the credibility of the project.
+mini-moi is Robert's public portfolio piece. Every surface a reader touches should reflect the same story in the same voice. Inconsistency between GitHub and the landing page creates friction and undermines the credibility of the project.
 
 The canonical narrative is: **breadth of background + personal AI platform in daily production use = differentiator in the AI era.** Each surface expresses that narrative in its own format — but the story is identical.
 

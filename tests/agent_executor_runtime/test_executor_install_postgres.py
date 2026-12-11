@@ -16,6 +16,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg2
+from psycopg2.extensions import make_dsn,parse_dsn
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'tests/minimoi_actions'),str(ROOT/'tests/mc_delegation_dispatcher')]
@@ -37,6 +38,7 @@ from services.partnership_tasks.service import DIRS
 from services.agent_executor_runtime.configuration import RuntimeRefused,load
 
 SEAT='claude-executor' # the fixture's own claude-code is another host's
+DATABASE=parse_dsn(DSN)['dbname'] if DSN else '' # whatever the disposable database is called
 
 
 class ResearchEngine(Engine):
@@ -165,8 +167,8 @@ class InstalledExecutorTests(FromAnEmptyHost,installed.InstalledReviewerTests):
         dsn=executor_dsn();admin('CREATE TABLE public.other_fixture(a int)');self.addCleanup(admin,'DROP TABLE public.other_fixture')
         admin('GRANT SELECT ON public.other_fixture TO PUBLIC');given(dsn,('ok',database()[1]))
         for sql,undo,found in ((f'GRANT INSERT ON public.other_fixture TO {ROLE}',f'REVOKE INSERT ON public.other_fixture FROM {ROLE}','table other_fixture'),
-                (f'GRANT CREATE ON DATABASE mc12_test_any TO {ROLE}',f'REVOKE CREATE ON DATABASE mc12_test_any FROM {ROLE}','database mc12_test_any'),
-                (f'ALTER TABLE public.other_fixture OWNER TO {ROLE}','ALTER TABLE public.other_fixture OWNER TO mc_fixture','table other_fixture'),
+                (f'GRANT CREATE ON DATABASE {DATABASE} TO {ROLE}',f'REVOKE CREATE ON DATABASE {DATABASE} FROM {ROLE}',f'database {DATABASE}'),
+                (f'ALTER TABLE public.other_fixture OWNER TO {ROLE}','ALTER TABLE public.other_fixture OWNER TO CURRENT_USER','table other_fixture'),
                 (f'GRANT EXECUTE ON FUNCTION pg_read_file(text) TO {ROLE}',f'REVOKE EXECUTE ON FUNCTION pg_read_file(text) FROM {ROLE}','function pg_read_file(text)'),
                 (f'GRANT SELECT ON guild.mc_delegations TO {ROLE} WITH GRANT OPTION',f'REVOKE GRANT OPTION FOR SELECT ON guild.mc_delegations FROM {ROLE}','SELECT to pass on mc_delegations'),
                 (f'GRANT CREATE ON SCHEMA guild TO {ROLE}',f'REVOKE CREATE ON SCHEMA guild FROM {ROLE}','new tables in guild'),
@@ -177,7 +179,7 @@ class InstalledExecutorTests(FromAnEmptyHost,installed.InstalledReviewerTests):
         # An owner can always take back what it gave up, so exactly the listed rights are not enough.
         table='guild.mc_action_receipts';admin(f'ALTER TABLE {table} OWNER TO {ROLE};REVOKE ALL ON {table} FROM {ROLE};GRANT SELECT,UPDATE(updated_at) ON {table} TO {ROLE}')
         try:self.assertEqual(database(),('blocked','this role has too much: table guild.mc_action_receipts'))
-        finally:admin(f'ALTER TABLE {table} OWNER TO mc_fixture;GRANT ALL ON {table} TO mc_fixture')
+        finally:admin(f'ALTER TABLE {table} OWNER TO CURRENT_USER;GRANT ALL ON {table} TO CURRENT_USER')
         self.host_.put('database.dsn',executor_dsn().encode());self.assertEqual(database()[0],'ok')
         admin(f'REVOKE USAGE ON SCHEMA guild FROM {ROLE}');self.assertEqual(database(),('blocked','this role lacks: schema guild'))
         self.host_.put('database.dsn',DSN.encode());self.assertRegex(database()[1],'^this role has too much: special powers, new tables in guild, .* and [0-9]+ more$')
@@ -227,7 +229,7 @@ class SwitchOverTests(InstalledExecutorTests):
                 del code[name];self.refused('switch_service_missing',step);code[name]=kept
         path='/app/'+so.STEPS_ASIDE[0];kept=code[so.WORKER];code[so.WORKER]=dict(kept,**{path:b'an older release'})
         for step in ('directory','dispatcher'):self.refused('switch_service_is_older',step)
-        code[so.WORKER]=kept;env=engine.service_env;other=DSN.replace('dbname=mc12_test_any','dbname=postgres');url=str(write(self.work/'db.url',other.encode()))
+        code[so.WORKER]=kept;env=engine.service_env;other=make_dsn(DSN,dbname='postgres');url=str(write(self.work/'db.url',other.encode()))
         live=env[so.WORKER];who='MINIMOI_MC_DELEGATION_PRINCIPAL'
         for service,settings,why in ((so.WORKER,dict(live,DATABASE_URL=other),'switch_other_database'),(so.WORKER,dict(live,DATABASE_URL_FILE=url),'switch_other_database'),
                 (so.WORKER,dict(live,**{who:'owner:principal'}),'switch_other_principal'),(so.WORKER,{k:v for k,v in live.items() if k!=who},'switch_other_principal'),
@@ -239,7 +241,7 @@ class SwitchOverTests(InstalledExecutorTests):
             env[service]=kept
         env[so.PORTAL]={}                                                                          # a portal that hands out nothing
         engine.running=False;self.refused('switch_not_ready_egress','directory');engine.running=True
-        kept=(self.host_.files/ei.DSN).read_bytes();self.host_.put(ei.DSN,kept.replace(b'dbname=mc12_test_any',b'dbname=postgres'));self.refused('switch_other_database');self.host_.put(ei.DSN,kept)
+        kept=(self.host_.files/ei.DSN).read_bytes();self.host_.put(ei.DSN,kept.replace(b'dbname='+DATABASE.encode(),b'dbname=postgres'));self.refused('switch_other_database');self.host_.put(ei.DSN,kept)
         for token in (b'tok-unknown',b'tok-platform-recorder',b'tok-platform',b'tok-principal'):self.host_.put('admissions.token',token);self.refused('switch_admissions_token','directory')
         self.host_.put('admissions.token',b'tok-drainer')
         switch=so.SwitchOver(self.installer(),check=SimpleNamespace(report=lambda:[]),running=lambda unit:True,token=str(self.host_.files/'admissions.token'));switch.ready()
@@ -270,7 +272,7 @@ class SwitchOverTests(InstalledExecutorTests):
         self.assertEqual([n for n in stops if n.startswith('switch-')],['switch-gone','switch-mac']);self.assertFalse([n for n in stops if '/' in n])
         self.sql(runner,('switch-new','1 minute','dev'))
         self.refused('switch_facts_changed',given=trial['to_keep_it'].split()[1])                  # another runner than was shown
-        self.host_.put(so.DSN,DSN.replace('dbname=mc12_test_any','dbname=postgres').encode());self.refused('switch_other_database')
+        self.host_.put(so.DSN,make_dsn(DSN,dbname='postgres').encode());self.refused('switch_other_database')
         self.host_.put(so.DSN,DSN.encode())
 
     def test_an_approved_card_on_its_way_holds_up_the_switch(self):
@@ -294,7 +296,7 @@ class FirstInstallationTests(unittest.TestCase):
     """A database that has never had an installation: one of its own, dropped afterwards."""
     def setUp(self):
         self.name='switch_'+uuid4().hex[:12];self.admin('CREATE DATABASE '+self.name);self.addCleanup(self.admin,f'DROP DATABASE {self.name} WITH (FORCE)')
-        self.dsn=DSN.replace('dbname=mc12_test_any','dbname='+self.name);self.assertNotEqual(self.dsn,DSN)
+        self.dsn=make_dsn(DSN,dbname=self.name);self.assertNotEqual(self.dsn,DSN)
         with self.connect() as c,c.cursor() as cur:
             cur.execute('CREATE SCHEMA IF NOT EXISTS guild')
             for name in ('001_runtime_bindings','004_action_receipts','005_action_grants','007_installation_authority'):cur.execute((ROOT/f'core/minimoi_actions/sql/{name}.sql').read_text())

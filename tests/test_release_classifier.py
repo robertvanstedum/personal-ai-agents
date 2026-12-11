@@ -1057,6 +1057,12 @@ def test_every_production_compose_service_has_an_owner_except_postgres():
 
 
 # --- operator scripts no service image runs ----------------------------------------------------------------------------
+def test_the_outside_watcher_is_release_only():
+    for path in ("scripts/watch/watch.py", "scripts/watch/install_mac.py", "config/watch.json", "config/watch_drill.json"):
+        assert classify([path]) == ("documents", ()), path
+    assert classify(["config/watch_other.json"]) == ("full", ALL_SERVICES)
+
+
 def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh", "scripts/credentials/credential_manager.py",
                  "scripts/credentials/ensure_model_gateway_key.py", "scripts/operations/deploy_mc_container_ec2.sh",

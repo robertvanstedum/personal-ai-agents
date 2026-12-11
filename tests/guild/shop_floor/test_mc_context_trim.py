@@ -49,7 +49,8 @@ class Supervision:
                "created_at": CHECKIN_AT, "started_at": CHECKIN_AT, "finished_at": None, "lease_until": CHECKIN_AT + timedelta(minutes=1),
                "now": CHECKIN_AT,
                "brief": "Trim from the live record", "code": None, "pr_url": None}
-        return [row], []
+        return [row], [{"runner_id": "mac", "seen_at": CHECKIN_AT, "now": CHECKIN_AT,
+                        "capabilities": ["actor:claude-code"]}]
 
     def recent_exchanges(self):
         return [{"at": CHECKIN_AT, "actor": "claude-code", "recipient": "grok", "kind": "result",

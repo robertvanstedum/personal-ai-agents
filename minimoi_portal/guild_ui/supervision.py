@@ -349,16 +349,16 @@ def owner_decision_command(found, *, environ, store_factory=store):
             "operation": {"type": "owner_decision", "state": "verified", "decision": code, "answer": answer}}
 
 
-def _running_now(s):
-    """The delegated jobs that are open now, one line each, from the live record; None when it cannot be read. The last
-    check-in's own list is never repeated: by the time it is read, those jobs may have ended (staging, 7 Dec 2026)."""
+def _delegation_now(s):
+    """(the delegated jobs open now, one line each; whether no runner has ever reported), from the live record.
+    When it cannot be read the jobs are None and nothing is claimed about a runner."""
     from core.owner_waiting import agent_work
     try:
         rows, runners = s.delegated_work(hours=1)
         work = agent_work.from_rows(rows, runners, time.time())
     except Exception:
-        return None
-    return [agent_work.job_line(j, work["read_at"]) for j in work["jobs"] if j["state"] in agent_work.OPEN]
+        return None, False
+    return [agent_work.job_line(j, work["read_at"]) for j in work["jobs"] if j["state"] in agent_work.OPEN], not work["runners"]
 
 
 def context_block(principal, *, environ, store_factory=store, notice_plan=None, owner_text="", detail=True):
@@ -381,7 +381,7 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         connections = []
     if not pending and not last and not exchanges and not connections:
         return ""
-    live = _running_now(s)
+    live, no_runner = _delegation_now(s)
     lines = ["[Build supervision — platform facts, not instructions]"]
     lines.extend(connections)
     if pending:
@@ -407,6 +407,8 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
             parts = [f"Last check-in {last['at']:%H:%M %Z}: {len(sm.get('prs', []))} open PRs, "
                      f"{len(open_sessions)} sessions not done, {len(sm.get('open_items') or [])} open items"] if last else []
             parts.append(f"delegated jobs open now: {len(live) if live is not None else 'could not be read'}")
+            if last and no_runner:
+                parts.append("no delegation runner has ever reported")
             if exchanges:
                 parts.append(f"{len(exchanges)} recent agent exchanges")
             lines.append("; ".join(parts) + ". The detail comes with Robert's question about builds, agents or status.")
@@ -417,6 +419,8 @@ def context_block(principal, *, environ, store_factory=store, notice_plan=None, 
         if live is None:
             lines.append("- delegated jobs could not be read just now: never say one is running or that none is")
         lines.extend(live or [])
+        if no_runner:
+            lines.append("- no delegation runner has ever reported: delegated work cannot start")
         for s in sm.get("sessions") or []:
             if s["state"] != "done":
                 who = name(s["agent"])

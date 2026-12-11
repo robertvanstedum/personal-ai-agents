@@ -115,6 +115,7 @@ class Db:
 
     def __init__(self):
         self.proposal, self.untrusted, self.tainted, self.result = None, False, False, None
+        self.locked = False
 
     # the connection
     autocommit = False
@@ -123,6 +124,7 @@ class Db:
         return self
 
     def __exit__(self, *exc):
+        self.locked = False
         return False
 
     def close(self):
@@ -176,7 +178,7 @@ class Db:
         elif "FROM guild.mc_turn_ledger" in q:                   # the owner's very next turn, after the card was shown
             row = {"note_request_id": self.next_turn, "created_at": NOW + timedelta(seconds=30)}
         elif q.startswith(("SELECT pg_advisory_xact_lock", "SAVEPOINT", "RELEASE", "ROLLBACK")):
-            pass
+            self.locked = self.locked or q.startswith("SELECT pg_advisory_xact_lock")
         else:
             raise AssertionError("unexpected statement: " + q[:120])
         self.result = dict(row) if row is not None else None
@@ -192,7 +194,7 @@ class World:
 
     def __init__(self, doc=None, note="Please build the dry-run flag we designed.", read_error=None):
         self.db, self.page, self.started, self.doc, self.read_error = Db(), {}, [], doc or stored(), read_error
-        self.reads = []
+        self.reads, self.blocked = [], None
         tasks = SimpleNamespace(read_design=self.read_design)
         self.service = ToolService(lambda: self.db, principal="robert", environment="dev", delegation=True,
                                    build_jobs=True, isolated_runtime=True, tasks=tasks, show=self.show,
@@ -206,7 +208,8 @@ class World:
         self.proposals = ToolProposals(lambda: self.db, principal="robert", environment="dev",
                                        start_build=self.start, start_research=self.start, clock=lambda cur: self.now,
                                        read_shown=lambda conv, key: self.page.get((conv, key)),
-                                       policy=SimpleNamespace(current=lambda: (SimpleNamespace(version=POLICY), None)))
+                                       policy=SimpleNamespace(current=lambda: (SimpleNamespace(version=POLICY), None)),
+                                       job_blocked=lambda p: self.blocked)
         self.now, self.start_answer = NOW + timedelta(minutes=1), ("started", "j-0123456789abcdef")
 
     def read_design(self, artifact_id, revision):
@@ -359,6 +362,62 @@ def test_a_design_changed_after_the_card_is_reported_as_such_when_the_start_refu
     said = w.say(f"yes {code}")
     assert said["operation"]["state"] == "failed" and said["operation"]["code"] == "design_changed"
     assert said["reply"].startswith("Nothing was started: the design is no longer the one on the card")
+
+
+@pytest.mark.parametrize("held", ["queue_full", "not_connected", "design_unavailable"])
+def test_a_yes_while_the_job_cannot_be_taken_is_not_used(held):
+    w = World()
+    code = w.propose()["data"]["code"]
+    w.blocked = held
+    said = w.say(f"yes {code}")
+    assert said["operation"] == {"type": "mc_tool_proposal", "state": "refused", "code": held, "proposal": code}
+    assert f"Reply “yes {code}” again before it expires" in said["reply"]
+    assert w.db.proposal["state"] == "pending" and w.started == [] and not hasattr(w, "granted")
+    w.blocked = None
+    assert w.say(f"yes {code}", turn="n-later")["operation"]["state"] == "verified" and len(w.started) == 1
+
+
+def test_the_job_is_checked_with_no_conversation_lock_held():
+    """A build's check reads its design over the network; another yes or no gives up on the lock after 3 seconds."""
+    w = World()
+    code = w.propose()["data"]["code"]
+    seen = []
+    w.proposals.job_blocked = lambda p: seen.append(w.db.locked)
+    assert w.say(f"yes {code}")["operation"]["state"] == "verified" and seen == [False]
+
+
+def test_a_check_that_fails_leaves_the_start_to_decide():
+    w = World()
+    code = w.propose()["data"]["code"]
+
+    def broken(proposal):
+        raise RuntimeError("jobs folder unreadable")
+    w.proposals.job_blocked = broken
+    assert w.say(f"yes {code}")["operation"]["state"] == "verified" and len(w.started) == 1
+
+
+@pytest.mark.parametrize("connected,waiting,said", [(False, 0, "not_connected"), (True, 3, "queue_full"), (True, 2, None)])
+def test_the_jobs_manager_says_when_it_cannot_take_a_job(connected, waiting, said):
+    from minimoi_portal.guild_ui.jobs import JobManager
+    mgr = JobManager.__new__(JobManager)
+    mgr.relay, mgr.limits = SimpleNamespace(connected=connected), SimpleNamespace(queue=3)
+    mgr.store = SimpleNamespace(active=lambda: [{"state": "queued"}] * waiting + [{"state": "running"}])
+    assert mgr.start_blocked() == said
+
+
+def test_the_portal_asks_the_jobs_manager_and_rereads_a_builds_design(monkeypatch):
+    from minimoi_portal.guild_ui import api, jobs_api
+    mgr = SimpleNamespace(start_blocked=lambda: None)
+    monkeypatch.setattr(jobs_api, "manager", lambda: mgr)
+    monkeypatch.setattr(api, "_approved_design", lambda p: (None, "design_unavailable"))
+    assert api._proposed_job_blocked({"kind": "delegate_build"}) == "design_unavailable"
+    assert api._proposed_job_blocked({"kind": "delegate_research"}) is None
+    monkeypatch.setattr(api, "_approved_design", lambda p: (None, "design_changed"))
+    assert api._proposed_job_blocked({"kind": "delegate_build"}) is None
+    mgr.start_blocked = lambda: "queue_full"
+    assert api._proposed_job_blocked({"kind": "delegate_build"}) == "queue_full"
+    monkeypatch.setattr(jobs_api, "manager", lambda: None)
+    assert api._proposed_job_blocked({"kind": "delegate_build"}) is None
 
 
 def test_an_expired_or_policy_changed_build_proposal_still_starts_nothing():

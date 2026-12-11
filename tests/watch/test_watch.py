@@ -1,6 +1,7 @@
 """The outside watcher (INIT-2026-0029 block 4). No network: fetch, clock and sender are passed in."""
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -206,6 +207,127 @@ class Disk(unittest.TestCase):
         self.assertEqual(watch.check_disk(self.DISK, failing=False, usage=gone), ("unreadable", ""))
 
 
+class Releases(unittest.TestCase):
+    RELEASE = {"id": "main-release", "repo": "o/r", "workflow": "deploy.yml", "branch": "main", "wait_minutes": 90}
+    API = "https://api.github.com/repos/o/r/actions"
+
+    def get(self, runs, jobs=None, code=200):
+        """``runs`` newest first: (id, conclusion or None while going, minutes old)."""
+        listed = [{"id": number, "event": "push", "head_sha": f"{number:08d}abc", "conclusion": conclusion,
+                   "status": "completed" if conclusion else "in_progress",
+                   "created_at": watch.status.iso(NOW - timedelta(minutes=age))} for number, conclusion, age in runs]
+        self.asked = []
+
+        def get(url):
+            self.asked.append(url)
+            if "/jobs" in url:
+                number = int(url.split("/runs/")[1].split("/")[0])
+                names = (jobs or {}).get(number, {})
+                return code, "", json.dumps({"jobs": [{"name": k, "conclusion": v} for k, v in names.items()]}).encode()
+            return code, "", json.dumps({"workflow_runs": listed}).encode()
+
+        return get
+
+    def check(self, runs, **kwargs):
+        return watch.check_release(self.RELEASE, NOW, get=self.get(runs, **kwargs))
+
+    def test_a_later_success_carries_the_earlier_changes(self):
+        self.assertEqual(self.check([(3, "success", 5), (2, "cancelled", 20), (1, "failure", 40)]), "ok")
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_superseded_run_never_alerts(self):
+        self.assertEqual(self.check([(3, None, 5), (2, "cancelled", 6), (1, "success", 40)]), "not_due")
+        self.assertEqual(self.check([(3, None, 200), (2, "cancelled", 201), (1, "success", 300)]), "not_due")
+
+    def test_the_latest_run_failed(self):
+        self.assertEqual(self.check([(2, "failure", 20), (1, "success", 40)]), "00000002 failure, not deployed")
+        self.assertEqual(self.check([(3, "cancelled", 5), (2, "failure", 20), (1, "success", 40)]),
+                         "00000003 cancelled, not deployed")      # nothing newer, so nothing superseded it
+        self.assertEqual(self.check([(3, "failure", 20), (2, "cancelled", 25), (1, "success", 40)]),
+                         "00000003 failure, not deployed")
+
+    def test_a_newer_run_still_going_is_waited_for_but_not_for_ever(self):
+        self.assertEqual(self.check([(3, None, 10), (2, "failure", 20), (1, "success", 40)]), "not_due")
+        self.assertEqual(self.check([(3, None, 91), (2, "failure", 95), (1, "success", 200)]),
+                         "00000002 failure, not deployed")
+
+    def test_a_re_run_is_not_a_recovery(self):
+        self.assertEqual(self.check([(2, None, 500), (1, "success", 900)]), "not_due")
+        state, _, _ = watch.plan({}, {"main-release": "00000002 failure, not deployed"}, NOW)
+        _, failing, recovered = watch.plan(state, {"main-release": "not_due"}, NOW)
+        self.assertEqual((failing, recovered), ([], []))
+
+    def test_deployed_even_though_the_run_failed_afterwards(self):
+        self.assertEqual(self.check([(2, "failure", 5), (1, "success", 40)], jobs={2: {"deploy": "success"}}), "ok")
+        self.assertEqual(self.check([(2, "failure", 5)], jobs={2: {"deploy": "failure", "notify": "success"}}),
+                         "00000002 failure, not deployed")
+
+    def test_github_refusing_is_not_fine(self):
+        self.assertEqual(self.check([(1, "success", 5)], code=403), "unreadable")
+
+    def test_a_full_disk_does_not_stop_the_message(self):
+        said = []
+
+        def sender(text):
+            said.append(text)
+            return alert.SENT
+
+        def full(path, state):
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(watch, "save_state", full), contextlib.suppress(OSError):
+            watch.run({"releases": [self.RELEASE]}, Path(tempfile.mkdtemp()) / "state.json", send=True, now=NOW,
+                      get=self.get([(2, "failure", 5), (1, "success", 40)]), sender=sender, out=lambda _: None)
+        self.assertEqual(len(said), 1)
+
+    def test_one_refusal_is_not_told_but_a_long_silence_is(self):
+        state, said = Path(tempfile.mkdtemp()) / "state.json", []
+
+        def run_once(code, minutes):
+            def sender(text):
+                said.append(text)
+                return alert.SENT
+
+            return watch.run({"releases": [self.RELEASE]}, state, send=True, now=NOW + timedelta(minutes=minutes),
+                             get=self.get([(1, "success", 5)], code=code), sender=sender, out=lambda _: None)["sent"]
+
+        self.assertEqual(run_once(200, 0), "not_needed")
+        self.assertEqual(run_once(403, 15), "not_needed")
+        self.assertEqual(run_once(403, 6 * 60), "sent")
+        self.assertIn("main-release: unreadable", said[-1])
+        self.assertEqual(run_once(200, 6 * 60 + 15), "sent")
+        self.assertIn("OK again: main-release", said[-1])
+
+    def test_the_message_survives_the_sender(self):
+        state, failing, _ = watch.plan({}, {"main-release": "5443273a cancelled, not deployed"}, NOW)
+        message = watch.words(state, failing, [], NOW)
+        self.assertIn("main-release: 5443273a cancelled, not deployed", message)
+        self.assertEqual(alert.clean(message), message)
+
+
+class Offline(unittest.TestCase):
+    def test_a_remote_record_is_not_judged_without_a_network(self):
+        def down(url):
+            raise OSError("no network")
+
+        config = {"site": {"base": "https://x", "offline_reference": "https://y",
+                           "cases": [{"id": "home", "path": "/", "expect": "public"}]},
+                  "records": [{"id": "remote", "path": "s3://b/k.json", "due": "00:00"},
+                              {"id": "local", "path": "/nowhere/k.json", "due": "00:00"}]}
+        state, said = Path(tempfile.mkdtemp()) / "state.json", []
+
+        def sender(text):
+            said.append(text)
+            return alert.NOT_SENT
+
+        with mock.patch.object(watch.subprocess, "run", side_effect=AssertionError("must not read")):
+            outcome = watch.run(config, state, send=True, now=NOW, get=lambda url: (None, "", b""),
+                                sleep=lambda _: None, sender=sender, out=lambda _: None)
+        self.assertTrue(outcome["offline"])
+        self.assertEqual(outcome["results"], {"local": "missing"})
+        self.assertNotIn("remote", watch.load_state(state))
+
+
 class Alerts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -272,7 +394,7 @@ class ShippedConfigAndInstall(unittest.TestCase):
     def test_ids_are_unique_and_safe_to_send(self):
         for name in ("watch.json", "watch_drill.json"):
             config = json.loads((REPO / "config" / name).read_text("utf-8"))
-            cases = config["site"]["cases"] + config["records"] + config.get("disks", [])
+            cases = config["site"]["cases"] + config["records"] + config.get("disks", []) + config.get("releases", [])
             ids = [case["id"] for case in cases]
             self.assertEqual(len(ids), len(set(ids)), name)
             for case_id in ids:

@@ -2,6 +2,7 @@
 survive a rebase and force-push (#256: "fatal: bad object <before-sha>")."""
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -87,6 +88,68 @@ def test_the_workflow_uses_the_script_and_never_diffs_the_raw_before():
     assert '\n          BEFORE="${{ github.event.before }}"' not in text
     assert 'git diff --name-only "${{ github.event.before }}"' not in text
     assert 'git diff --name-only "$BEFORE" "${{ github.sha }}"' in text
+
+
+def _release_base_step(tmp_path, runs, jobs):
+    """Run deploy.yml's own lines that choose the base, on a push to main, against a stand-in for ``gh``.
+
+    main is a (deployed), b (its run failed or was cancelled), c (this push). ``runs`` lists the successful runs,
+    newest first, as commit names, or is None when GitHub cannot be read; ``jobs`` gives each one's deploy job
+    conclusion, or None when it cannot be read. Returns (return code, base commit name, the step's outputs)."""
+    repo = tmp_path / "repo"
+    (repo / "scripts/ci").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "scripts/ci/release_base.sh").write_text(SCRIPT.read_text())
+    sha = {name: _commit(repo, name) for name in ("a", "b", "c")}
+    listing = "exit 1" if runs is None else "printf '%s\\n' " + " ".join(f"{n}:{sha[n]}" for n in runs)
+    cases = "".join(f"  */runs/{n}/jobs) " + ("echo '{\"message\": \"error\"}'; exit 1" if c is None else f"echo {c}") + " ;;\n"
+                    for n, c in jobs.items())
+    fake = tmp_path / "bin/gh"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/bash\ncase "$2" in\n  */workflows/*) {listing} ;;\n{cases}esac\n')
+    fake.chmod(0o755)
+    text = (REPO / ".github/workflows/deploy.yml").read_text()
+    settings = "".join(line + "\n" for line in text.splitlines()
+                       if line.strip().startswith(('ALL_SERVICES="', "FULL_STACKS=$'")))
+    script = settings + text[text.index('          PUSH_BEFORE="${{ github.event.before }}"'):
+                             text.index('          [ "$rc" = 0 ] || exit "$rc"')]
+    for expression, value in {"github.event.before": sha["b"], "github.event_name": "push", "github.sha": sha["c"],
+                              "github.repository": "o/r", "github.base_ref": ""}.items():
+        script = script.replace("${{ " + expression + " }}", value)
+    output = tmp_path / "output"
+    done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script + 'echo "$rc ${BEFORE:-}"'],
+                          cwd=repo, capture_output=True, text=True, check=True,
+                          env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
+    if outputs.get("release_class") == "full":     # the step writes its full-release outputs and stops there
+        return 3, None, outputs
+    rc, _, before = done.stdout.splitlines()[-1].partition(" ")
+    return int(rc), {value: key for key, value in sha.items()}.get(before), outputs
+
+
+def test_a_failed_or_cancelled_runs_changes_are_still_counted(tmp_path):
+    rc, base, _ = _release_base_step(tmp_path, ["a"], {"a": "success"})
+    assert (rc, base) == (0, "a")                  # not b, the previous push: b never deployed
+
+
+def test_an_unreadable_run_history_is_a_full_release_not_the_previous_push(tmp_path):
+    assert _release_base_step(tmp_path, None, {})[:2] == (3, None)
+
+
+def test_an_unreadable_history_also_builds_the_workers_image(tmp_path):
+    """Nothing says what changed, so the workers cannot be left on their old image (PR 901 review)."""
+    outputs = _release_base_step(tmp_path, None, {})[2]
+    assert (outputs["rooms_worker_image"], outputs["guildhall"]) == ("true", "true")
+    assert outputs["stacks"] == "main guildhall" and "portal" in outputs["services"]
+
+
+def test_unreadable_jobs_never_move_the_base_forward(tmp_path):
+    assert _release_base_step(tmp_path / "older", ["b", "a"], {"b": None, "a": "success"})[:2] == (0, "a")
+    assert _release_base_step(tmp_path / "none", ["b", "a"], {"b": None, "a": None})[:2] == (3, None)
+
+
+def test_a_readable_history_with_no_deploy_still_uses_the_previous_push(tmp_path):
+    assert _release_base_step(tmp_path, ["b"], {"b": "skipped"})[:2] == (0, "b")
 
 
 def test_the_script_itself_redeploys_nothing():

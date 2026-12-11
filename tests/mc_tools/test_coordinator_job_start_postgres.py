@@ -37,9 +37,11 @@ def make_store(cfg, instance, lease_ms=3000):
 def coordinator(dsn,cfg,name,stop):
     factory=functools.partial(connect,dsn)
     bridge=JobStartBridge(LocalJobResolver(cfg,factory),retry_seconds=.1)
+    # The batch watchdog counts the batch process's own start (spawn and imports), which takes seconds on a loaded
+    # runner. A batch cut off after claiming a receipt leaves it claimed for 30 s, longer than the test waits.
     c=Coordinator(factory,installation=cfg.installation,environment=cfg.environment,instance=name,
-        duties=[FencedDispatchDuty(DUTY,bridge,max_items=2,timeout_s=1.5)],
-        lease_ms=2500,sql_timeout_ms=1000,poll_s=.1,mutation_gate_dir=cfg.gate_dir)
+        duties=[FencedDispatchDuty(DUTY,bridge,max_items=2,timeout_s=5)],
+        lease_ms=6000,sql_timeout_ms=1000,poll_s=.1,mutation_gate_dir=cfg.gate_dir)
     c.run(stop)
 
 
@@ -162,14 +164,14 @@ class CoordinatorJobStart(Base,unittest.TestCase):
         procs=[ctx.Process(target=coordinator,args=(DSN,self.cfg,n,s)) for n,s in zip(('a','b'),stops)]
         try:
             for p in procs:p.start()
-            wait_for(lambda:self.job(op) is not None)
-            wait_for(lambda:self.one('SELECT state FROM guild.mc_action_receipts WHERE operation_id=%s',(op,))[0]=='verified')
+            wait_for(lambda:self.job(op) is not None,seconds=30)
+            wait_for(lambda:self.one('SELECT state FROM guild.mc_action_receipts WHERE operation_id=%s',(op,))[0]=='verified',seconds=30)
             owner,generation=self.one('SELECT instance,generation FROM agent_coordinator.duty_leases WHERE duty=%s',(DUTY,))
             index=('a','b').index(owner)
             procs[index].kill();procs[index].join(3)
             _proposal,second=self.approved()
-            wait_for(lambda:self.job(second) is not None,seconds=12)
-            wait_for(lambda:self.one('SELECT state FROM guild.mc_action_receipts WHERE operation_id=%s',(second,))[0]=='verified')
+            wait_for(lambda:self.job(second) is not None,seconds=30)
+            wait_for(lambda:self.one('SELECT state FROM guild.mc_action_receipts WHERE operation_id=%s',(second,))[0]=='verified',seconds=30)
             newowner,newgen=self.one('SELECT instance,generation FROM agent_coordinator.duty_leases WHERE duty=%s',(DUTY,))
             self.assertNotEqual(newowner,owner);self.assertGreater(newgen,generation)
             self.assertEqual(len(list((Path(self.cfg.guild_dir)/'jobs'/CID).glob('j-*.json'))),2)

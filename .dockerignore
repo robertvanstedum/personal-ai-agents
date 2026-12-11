@@ -69,3 +69,8 @@ domains/curator/research/state/
 domains/curator/research/library/
 domains/curator/research/topics/
 domains/curator/research/agent/config.json
+
+# Private files never enter images (docs/runbooks/private_guild_files.md)
+data/guild/private/
+data/guild/career_opportunities.json
+domains/guild/data/network_companies.json
