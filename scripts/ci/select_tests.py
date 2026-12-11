@@ -89,6 +89,8 @@ FULL_SHARE = 0.6
 
 def is_test_file(path: str) -> bool:
     name = path.rsplit("/", 1)[-1]
+    if "/adapter_evidence/" in path:     # frozen copies under the real names; naming one overrides pytest's collect_ignore
+        return False
     return path.startswith("tests/") and name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
