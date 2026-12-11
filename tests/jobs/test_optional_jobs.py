@@ -3,6 +3,7 @@ problems are visible as watch, never red, never escalated after 24 h, never page
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,6 +18,8 @@ NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
 def _job(tmp_path, optional, failed=True):
     log = tmp_path / "backup_dropbox.log"
     log.write_text("start\nERROR: rclone not found\n" if failed else "ok\n")
+    # The log's file time is pinned to NOW: with today's time the judge reads clock skew.
+    os.utime(log, (NOW.timestamp() - 60,) * 2)
     raw = {"schema_version": 1, "jobs": [{
         "id": "backup-dropbox", "name": "Dropbox tier", "host": "ec2",
         "schedule": {"text": "weekly", "kind": "interval", "every_s": 604800},
