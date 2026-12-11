@@ -69,6 +69,8 @@ class RefusalCodesKept(unittest.TestCase):
         self.assertEqual(refusals.owner_words("some_new_code"), refusals.UNWORDED)
         for unsure in ("update_not_verified", "artifact_readback_mismatch", "register_prior_publication_uncertain"):
             self.assertEqual(refusals.owner_words(unsure), refusals.NOT_CONFIRMED)
+        # A read that stopped before reading anything is not an unconfirmed write.
+        self.assertNotEqual(refusals.owner_words("recall_floor_mismatch"), refusals.NOT_CONFIRMED)
         for code in REFUSED_WORDS:
             words = refusals.owner_words(code)
             for asked_of_mc in ("tell Robert", "Tell Robert", "Answer from", "do not infer", "Say "):

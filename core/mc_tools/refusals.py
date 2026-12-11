@@ -46,13 +46,13 @@ OWNER_WORDS = {
 }
 # These end after something may already have been written: never "nothing was done" for them.
 NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."
-_UNSURE = ("uncertain", "not_verified", "mismatch", "unconfirmed")
+_UNSURE_ENDS, _UNSURE_CODES = ("not_verified", "_unconfirmed"), ("artifact_readback_mismatch",)
 UNWORDED = "MiniMoi did not accept it."
 
 
 def owner_words(code):
     from .service import REFUSED_WORDS
-    if any(mark in code for mark in _UNSURE):
+    if "uncertain" in code or code.endswith(_UNSURE_ENDS) or code in _UNSURE_CODES:
         return NOT_CONFIRMED
     if code in OWNER_WORDS:
         return OWNER_WORDS[code]
