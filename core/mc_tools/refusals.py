@@ -43,6 +43,7 @@ OWNER_WORDS = {
     "not_permitted": "Master Craftsman has no access to that.",
     "unauthenticated": "The service did not accept the sign-in.",
     "unreadable": "The service's answer could not be read.",
+    "source_changed": "What was asked for does not match what GitHub holds now, so nothing was read.",
 }
 # These end after something may already have been written: never "nothing was done" for them.
 NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."

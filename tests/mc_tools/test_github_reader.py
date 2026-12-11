@@ -277,6 +277,14 @@ class GitHubTests(unittest.TestCase):
             self.assertEqual((state, len(data['results'])), ('ok', 100))
             self.assertLess(size, 64 * 1024)
 
+    def test_files_asked_with_the_wrong_commit_are_told_the_right_one(self):
+        head, base, other = 'a' * 40, 'b' * 40, 'c' * 40
+        reader = self.reader(lambda url, _: Reply({'head': {'sha': head}, 'base': {'sha': base}}))
+        state, message, data = reader.files(other, number=902)
+        self.assertEqual((state, data['head'], data['base']), ('source_changed', head, base))
+        self.assertIn(f'send ref={head}', message)
+        self.assertEqual(len(self.requests), 1)                       # no file was read with the wrong commit
+
     def test_a_source_path_is_never_logged(self):
         reader = self.reader(lambda *_: Reply({'message': 'Not Found'}, 404))
         with self.assertLogs('core.mc_tools.github', 'WARNING') as logs:
