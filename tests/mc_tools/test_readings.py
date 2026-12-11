@@ -254,11 +254,25 @@ class MergeImpact(unittest.TestCase):
                                                "recreated_where_switched_on", "full_because")],
                              ["edited_by_this_change", None, None, None, None, []])
             self.assertEqual(out["by_the_rules_deployed_here"]["release_class"], "full")
-            self.assertIn("What this merge restarts cannot be said from here", message)
+            self.assertIn("Whether this merge deploys anything, and what it restarts, cannot be said", message)
+            self.assertIsNone(out["deploys_production"])
+            self.assertNotIn("before this change", message)     # this host may already run the changed rules
             self.assertNotIn("deploys production: release class", message)
             self.assertNotIn("Restarts:", message)
             self.assertNotIn("Full because of", message)
             self.assertTrue(any("edits the release rules" in w for w in out["could_not_see"]))
+
+    def test_when_main_s_rules_cannot_be_read_they_are_not_called_the_same(self):
+        message, out = self.read(GitHub(change=["domains/german/app.py"], fail={f"/contents/{R.CLASSIFIER}": 500}))
+        self.assertEqual((out["release_rules"], out["release_class"]), ("not_checked_against_main", "domain"))
+        self.assertIn("could not be checked against main's, a merge to main deploys production", message)
+
+    def test_rules_that_are_not_main_s_never_say_nothing_deploys(self):
+        for stub in (GitHub(change=["docs/a.md"], classifier_sha="0" * 40),
+                     GitHub(change=["docs/a.md"], fail={f"/contents/{R.CLASSIFIER}": 500})):
+            message, out = self.read(stub)
+            self.assertIsNone(out["deploys_production"])
+            self.assertIn("Do not say that as certain", message)
 
     def test_an_ordinary_change_is_still_said_plainly(self):
         message, out = self.read(GitHub(change=["domains/german/app.py"]))
