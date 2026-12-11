@@ -165,3 +165,15 @@ def test_another_system_never_takes_the_register_over(tmp_path, monkeypatch):
     with pytest.raises(RegisterRefused, match='writer_domain_changed'):
         save(server)
     assert read(server.root / 'scope.json') == scope and not (server.root / 'rebinds').exists()
+
+
+def test_a_boot_that_was_left_behind_is_refused(tmp_path, monkeypatch):
+    boot = ['Linux:11111111-1111-1111-1111-111111111111']
+    monkeypatch.setattr('core.work_registers.writer_domain', lambda: boot[0])
+    server = RegisterStore(tmp_path / 'registers', environment='dev', rebind_after_reboot=True)
+    server.initialize()
+    boot[0] = 'Linux:22222222-2222-2222-2222-222222222222'
+    save(server)
+    boot[0] = 'Linux:11111111-1111-1111-1111-111111111111'      # the first machine, still running: two writers
+    with pytest.raises(RegisterRefused, match='writer_domain_changed'):
+        save(server, request='two')

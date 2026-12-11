@@ -31,11 +31,11 @@ OWNER_WORDS = {
     "vault_unavailable": "The Vault search did not answer.",
     "vault_rate_limited": "There were too many Vault searches in one minute.",
     "vault_index_unavailable": "The Vault's index is not ready, so nothing was searched.",
-    "vault_unauthorized": "The Vault refused Master Craftsman's access, so nothing was searched.",
+    "vault_unauthorized": "Master Craftsman has no access to the Vault here, so nothing was searched.",
     "vault_arguments_invalid": "The Vault did not accept the search words or dates.",
     "register_writer_domain_changed": "The work register belongs to another machine's start, so nothing was saved.",
     "register_busy": "The work register was busy, so nothing was saved.",
-    "register_refused": "The work register refused it, so nothing was saved.",
+    "register_refused": "The work register did not accept it.",
     "build_log_refused": "The Build Log refused it, so nothing was added.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",
@@ -44,16 +44,25 @@ OWNER_WORDS = {
     "unauthenticated": "The service did not accept the sign-in.",
     "unreadable": "The service's answer could not be read.",
 }
-UNWORDED = "MiniMoi would not do that. Nothing was done."
+# These end after something may already have been written: never "nothing was done" for them.
+NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."
+_UNSURE = ("uncertain", "not_verified", "mismatch", "unconfirmed")
+UNWORDED = "MiniMoi did not accept it."
 
 
 def owner_words(code):
     from .service import REFUSED_WORDS
+    if any(mark in code for mark in _UNSURE):
+        return NOT_CONFIRMED
     if code in OWNER_WORDS:
         return OWNER_WORDS[code]
     if code.startswith("register_"):
         return OWNER_WORDS["register_refused"]
-    return REFUSED_WORDS.get(code, UNWORDED)
+    if code in REFUSED_WORDS:
+        # Their first sentence says what happened; what follows is written to Master Craftsman, not to the owner.
+        first = REFUSED_WORDS[code].split(". ")[0].rstrip(".")
+        return first + "."
+    return UNWORDED
 
 
 def owner_line(code):

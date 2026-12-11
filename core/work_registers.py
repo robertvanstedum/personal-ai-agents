@@ -163,6 +163,8 @@ class RegisterStore:
         if scope['writer_domain']==current:return
         need(self._restarted(scope['writer_domain'],current),'register_writer_domain_changed')
         record=self.root/'rebinds';self._dir(record)
+        # A boot never comes back. One that was left behind and asks again is a second machine writing this folder.
+        need(all(json.loads(read(path))['from']!=current for path in record.glob('*.json')),'register_writer_domain_changed')
         atomic(record/(current.split(':',1)[1]+'.json'),encoded({'from':scope['writer_domain'],'to':current,
             'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}))
         atomic(self.root/'scope.json',encoded({**scope,'writer_domain':current}))

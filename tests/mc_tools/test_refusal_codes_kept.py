@@ -67,17 +67,23 @@ class RefusalCodesKept(unittest.TestCase):
             self.assertNotIn("refused (", note)
         self.assertEqual(refusals.owner_words("register_card_bound"), refusals.OWNER_WORDS["register_refused"])
         self.assertEqual(refusals.owner_words("some_new_code"), refusals.UNWORDED)
+        for unsure in ("update_not_verified", "artifact_readback_mismatch", "register_prior_publication_uncertain"):
+            self.assertEqual(refusals.owner_words(unsure), refusals.NOT_CONFIRMED)
+        for code in REFUSED_WORDS:
+            words = refusals.owner_words(code)
+            for asked_of_mc in ("tell Robert", "Tell Robert", "Answer from", "do not infer", "Say "):
+                self.assertNotIn(asked_of_mc, words, code)
 
     def test_worded_code_keeps_its_words(self):
         code, note = self.record({"status": "refused", "code": "tool_unknown"})
         self.assertEqual(code, "tool_unknown")
-        self.assertIn(REFUSED_WORDS["tool_unknown"], note)
+        self.assertIn(refusals.owner_words("tool_unknown"), note)
 
     def test_odd_code_falls_back(self):
         for odd in (None, 12, "Not Valid!", "x" * 65, ""):
             code, note = self.record({"status": "refused", "code": odd})
             self.assertEqual(code, "tool_refused")
-            self.assertIn(REFUSED_WORDS["tool_refused"], note)
+            self.assertIn(refusals.owner_words("tool_refused"), note)
 
     def test_platform_note_names_every_kept_code(self):
         conn = _Conn(rows=["not_found", "tool_unknown", "not_found", "Bad Code"])

@@ -94,28 +94,37 @@ def test_bad_reply_preserves_old_index_on_rebuild(tmp_path, monkeypatch, bad_vec
 
 def test_an_asked_question_waits_seconds_for_the_embedder_not_minutes(monkeypatch):
     from core.memory_ask import service
+    now = [1000.0]
+    monkeypatch.setattr(E.time, 'monotonic', lambda: now[0])
     adapter = service._embedder()
-    assert (adapter.timeout, adapter.release_timeout) == (service.QUERY_EMBED_TIMEOUT_S, service.RELEASE_TIMEOUT_S)
-    # Both limits and the word search have to fit inside the 15 s the asker waits.
-    assert service.QUERY_EMBED_TIMEOUT_S + service.RELEASE_TIMEOUT_S <= 10
+    assert adapter.release_in_background and adapter.deadline == 1000.0 + service.QUERY_EMBED_BUDGET_S
     calls = replies(monkeypatch, {'embeddings': [[3, 4] + [0] * (E.DIMS - 2)]})
     adapter.embed_query('synthetic')
-    adapter.release()
-    assert [kwargs['timeout'] for _, kwargs in calls] == [service.QUERY_EMBED_TIMEOUT_S, service.RELEASE_TIMEOUT_S]
+    now[0] += 5
+    adapter.embed_query('synthetic')
+    # One budget for the question, not one per call.
+    assert [kwargs['timeout'] for _, kwargs in calls] == [service.QUERY_EMBED_BUDGET_S, service.QUERY_EMBED_BUDGET_S - 5]
+    now[0] += 5
+    with pytest.raises(E.EmbedderUnavailable):
+        adapter.embed_query('synthetic')
+    assert len(calls) == 2
     assert E.OllamaEmbedder().timeout >= 120            # an index build keeps its long limit
 
 
-def test_an_embedder_that_never_answers_is_reported_unavailable_in_time():
+def test_a_silent_embedder_costs_the_question_its_budget_and_the_load_goes_on_behind(monkeypatch):
     """A real socket that accepts and says nothing, as a busy or loading embedder does."""
     import socket
     import time
     with socket.socket() as server:
         server.bind(('127.0.0.1', 0))
-        server.listen(2)
-        adapter = E.OllamaEmbedder(f'http://127.0.0.1:{server.getsockname()[1]}', timeout=0.3)
-        adapter.release_timeout = 0.1
+        server.listen(4)
+        adapter = E.OllamaEmbedder(f'http://127.0.0.1:{server.getsockname()[1]}', timeout=2)
+        adapter.deadline, adapter.release_in_background = time.monotonic() + 0.3, True
         started = time.monotonic()
         with pytest.raises(E.EmbedderUnavailable):
             adapter.embed_query('synthetic')
         adapter.release()
-        assert time.monotonic() - started < 3
+        assert time.monotonic() - started < 1.5
+        server.settimeout(1)
+        for _ in range(2):                               # the query's request, then the one that finishes the load
+            server.accept()[0].close()

@@ -44,7 +44,7 @@ from core.memory_ask import identity, tool
 from core.memory_index import indexer, search
 
 MAX_BODY = 4096
-QUERY_EMBED_TIMEOUT_S, RELEASE_TIMEOUT_S = 8.0, 1.0    # with the word search (2 to 5 s) this stays inside the asker's 15 s
+QUERY_EMBED_BUDGET_S = 8.0       # all of one question's embedder calls; with the word search (2 to 5 s) inside the asker's 15 s
 DEFAULT_PORT = 8771
 _STATUS = {"bad_arguments": 400, "empty_query": 400, "bad_k": 400, "bad_date": 400, "bad_caller": 500,
            "index_missing": 503, "index_incompatible": 503, "pin_mismatch": 503}
@@ -56,7 +56,8 @@ def _embedder():
     build is allowed."""
     from core.memory_index.cli import _embedder
     embedder = _embedder()
-    embedder.timeout, embedder.release_timeout = QUERY_EMBED_TIMEOUT_S, RELEASE_TIMEOUT_S
+    embedder.deadline = time.monotonic() + QUERY_EMBED_BUDGET_S
+    embedder.release_in_background = True
     return embedder
 
 

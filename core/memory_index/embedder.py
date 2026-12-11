@@ -28,6 +28,8 @@ from core.jobs import batch_window
 import json
 import math
 import os
+import threading
+import time
 import urllib.error
 import urllib.request
 import re
@@ -151,7 +153,10 @@ class OllamaEmbedder(Embedder):
         self.batch = int(batch)
         self.url, self.model = url.rstrip("/"), model
         self.timeout = request_timeout(self.batch) if timeout is None else timeout
-        self.release_timeout: float | None = None          # the release call's own limit; None: as any other request
+        # One asked question (core.memory_ask): all its requests share one deadline (time.monotonic), and the closing
+        # keep-loaded call runs behind the answer, where it also finishes a model load the deadline cut short.
+        self.deadline: float | None = None
+        self.release_in_background = False
         self._ident: Identity | None = None
         self._used = False
 
@@ -174,8 +179,13 @@ class OllamaEmbedder(Embedder):
         data = None if doc is None else json.dumps(doc).encode()
         req = urllib.request.Request(self.url + path, data=data, headers={"Content-Type": "application/json"},
                                      method="GET" if doc is None else "POST")
+        limit = self.timeout if cleanup else batch_window.remaining(self.timeout)
+        if self.deadline is not None and not cleanup:
+            limit = min(limit, self.deadline - time.monotonic())
+            if limit <= 0:
+                raise EmbedderUnavailable("embedder took longer than the question may wait")
         try:
-            with urllib.request.urlopen(req, timeout=(self.release_timeout or self.timeout) if cleanup else batch_window.remaining(self.timeout)) as resp:
+            with urllib.request.urlopen(req, timeout=limit) as resp:
                 value = json.loads(resp.read())
                 if not isinstance(value, dict):
                     raise EmbedderUnavailable("embedder answered with a non-object response")
@@ -213,13 +223,19 @@ class OllamaEmbedder(Embedder):
     def release(self) -> None:
         if not self._used:
             return
+        self._used = False
+        if self.release_in_background:
+            threading.Thread(target=self._keep_alive, daemon=True).start()
+        else:
+            self._keep_alive()
+
+    def _keep_alive(self) -> None:
         try:
             keep = idle_keep_alive()
             self._post("/api/embed", {"model": self.model, "input": ["release"], "keep_alive": 0 if keep == "0" else keep},
                        cleanup=True)
         except EmbedderUnavailable:
             pass
-        self._used = False
 
 
 __all__ = ["Embedder", "OllamaEmbedder", "Identity", "EmbedderUnavailable", "PinMismatch", "PIN_NAME", "PIN_DIGEST",
