@@ -8,10 +8,6 @@ import pytest
 import requests
 
 
-def pytest_addoption(parser):
-    parser.addoption("--base-url", default=None, help="Base URL for live smoke tests")
-
-
 @pytest.fixture
 def base_url(request):
     url = request.config.getoption("--base-url")

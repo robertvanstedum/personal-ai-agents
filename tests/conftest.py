@@ -16,6 +16,12 @@ sys.path.insert(0, str(ROOT / "domains" / "german"))
 os.environ.setdefault("FLASK_SECRET", "minimoi-test-secret")
 
 
+def pytest_addoption(parser):
+    """For tests/smoke. Here, not beside them: pytest reads no option from a test module, and a second conftest.py
+    would shadow this one for ``from conftest import ...``."""
+    parser.addoption("--base-url", default=None, help="Base URL for live smoke tests")
+
+
 def pytest_sessionfinish(session, exitstatus):
     """Record a shop-floor browser run (#214).
 
