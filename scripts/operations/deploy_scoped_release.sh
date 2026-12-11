@@ -321,6 +321,51 @@ snapshot_agent_a_volumes() {
   prune_agent_a_snapshots "$new_line" || echo "WARNING: Agent A snapshot pruning failed; continuing"
 }
 
+# ---- bind source check: begin --------------------------------------------------------------------------------------
+# Runs while CoS is stopped and before anything is recreated. Docker follows a link at a mount's source, so every
+# source under data/ and docs/, and each folder above it, must be a real file or folder; a link stops the release
+# (exit 3). CoS's own sources there must also exist, so Docker never makes one as root.
+bind_source_check() {   # ROOT, with COMPOSE set
+  "${COMPOSE[@]}" config --format json | python3 -I -c '
+import json, os, sys
+root = os.path.normpath(sys.argv[1])
+links, missing = set(), []
+services = json.load(sys.stdin)["services"]
+def under(path):
+    return any(path == root + "/" + top or path.startswith(root + "/" + top + "/") for top in ("data", "docs"))
+def sources(service):
+    paths = [os.path.normpath(v["source"]) for v in service.get("volumes") or [] if v.get("type") == "bind"]
+    return [p for p in paths if under(p)]
+for service in services.values():
+    for path in sources(service):
+        while path != root:
+            if os.path.islink(path):
+                links.add(path)
+            path = os.path.dirname(path)
+for path in sorted(links):
+    print("bind source check: %s is a link; it must be a real file or folder" % path, file=sys.stderr)
+if links:
+    sys.exit(3)
+# The two evidence folders may not exist yet; their runtime user (1000) owns them.
+evidence = {root + "/data/guild/mc-evidence", root + "/data/guild/mc-agent-evidence"}
+for path in sorted(sources(services.get("cos-agent-a") or {})):
+    if os.path.exists(path):
+        continue
+    if path not in evidence:
+        missing.append(path)
+        continue
+    os.makedirs(path, mode=0o700)
+    try:
+        os.chown(path, 1000, 1000)
+    except PermissionError:
+        pass
+for path in missing:
+    print("bind source check: %s is missing" % path, file=sys.stderr)
+sys.exit(1 if missing else 0)
+' "$1"
+}
+# ---- bind source check: end ----------------------------------------------------------------------------------------
+
 # Absence is proven by a successful listing; a Docker error fails the deploy
 # instead of skipping preservation (#305 review).
 curator_container_exists() {
@@ -349,6 +394,13 @@ preserve_curator_state() {
 "${COMPOSE[@]}" pull "${SERVICES[@]}"
 if [[ " ${SERVICES[*]} " == *" cos-agent-a "* ]]; then
   snapshot_agent_a_volumes
+  bind_check=0
+  bind_source_check "${MINIMOI_ROOT:-/opt/minimoi}" || bind_check=$?
+  if [[ "$bind_check" == 3 ]]; then
+    AGENT_A_STOPPED=0   # do not start the old container again on a link
+    echo "$AGENT_A_CONTAINER is left stopped. Remove the link, then re-run the release." >&2
+  fi
+  [[ "$bind_check" == 0 ]] || exit 1
 fi
 if [[ " ${SERVICES[*]} " == *" curator "* ]]; then
   preserve_curator_state

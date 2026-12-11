@@ -34,6 +34,7 @@ printf 'compose|%s|%s|%s\n' "${MINIMOI_PORTAL_IMAGE:-}" "${MINIMOI_COS_SCHEDULER
 if [ "${STUB_CONFIG_FAILS:-0}" = 1 ]; then
   case " $* " in *" config "*) echo 'required variable MINIMOI_1_2_SECRETS is missing' >&2; exit 1 ;; esac
 fi
+case " $* " in *" config --format json "*) echo '{"services": {}}' ;; esac
 exit 0
 '''
 

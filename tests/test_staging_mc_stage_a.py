@@ -76,7 +76,8 @@ def test_c1_only_its_own_volumes():
         "mc-agent-state": {"name": "minimoi-staging-mc-agent-state", "external": True},
         "mc-agent-auth": {"name": "minimoi-staging-mc-agent-auth", "external": True}}
     cos = _load(PROD)["services"]["cos-agent-a"]["volumes"]
-    assert not {v.split(":")[0] for v in cos} & {"mc-agent-state", "mc-agent-auth"}
+    sources = {v["source"] if isinstance(v, dict) else v.split(":")[0] for v in cos}
+    assert not sources & {"mc-agent-state", "mc-agent-auth"}
 
 
 def test_c2_no_cos_credential_and_a_refused_placeholder_key():
