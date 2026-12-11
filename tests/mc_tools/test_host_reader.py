@@ -45,6 +45,55 @@ class HostReaderTests(unittest.TestCase):
                 r=self.read(limit=1)
                 self.assertEqual(r,{'status':'refused','code':'host_secret_detected','data':{}})
 
+    # --- what program code may say, and what still refuses it (the owner, 11 Dec: Master Craftsman reads code) ---
+    CODE = [
+        ('a.py', 'self._token = ...'), ('a.py', 'client = Client(token=token, api_key=self.api_key)'),
+        ('a.py', 'password = request.form["password"]'), ('a.py', 'token: str = os.environ["API_TOKEN"]'),
+        ('a.py', 'TOKEN_FILE = "/run/secrets/mc_token"'), ('a.py', 'KEY = os.getenv("API_KEY", "")'),
+        ('a.py', 'READ_TOKEN_VAR = "MINIMOI_MC_READ_TOKEN"'), ('a.py', 'token_uri = "https://oauth2.example.com/token"'),
+        ('a.py', 'TOKEN_REFUSED = "GitHub refused the read token. Tell the owner; "'),
+        ('a.py', 'if token: headers["Authorization"] = "Bearer " + token'),
+        ('a.py', "headers = {'Authorization': f'Bearer {token}'}"), ('a.py', 'secret = secrets.token_hex(32)'),
+        ('a.js', "if (typeof token !== 'string') return;"), ('a.mjs', 'const token = process.env.API_TOKEN || "";'),
+        ('a.sh', 'TOKEN="$(openssl rand -hex 32)"'), ('a.sh', 'SECRETS="$ROOT/runtime/secrets"'),
+        ('a.sh', 'export API_TOKEN=${API_TOKEN:?missing}'), ('a.sh', 'docker run -e TOKEN="$TOKEN" image'),
+        ('a.yml', 'env:\n  API_TOKEN: ${{ secrets.API_TOKEN }}'), ('a.yml', 'password: ${DB_PASSWORD}'),
+    ]
+    VALUES = [
+        ('a.py', 'password = "hunter2"'), ('a.py', "PASSWORD = 'correct horse battery staple'"),
+        ('a.py', 'config = {"api_key": "q8Zr2mVn4TgK"}'), ('a.py', 'login(user, password="hunter2")'),
+        ('a.py', 'token: str = "q8Zr2mVn4TgK"'), ('a.py', 'if token == "q8Zr2mVn4TgK": pass'),
+        ('a.py', 'key = os.getenv("API_KEY", "q8Zr2mVn4TgK")'), ('a.py', 'token = env.token or "q8Zr2mVn4TgK"'),
+        ('a.py', 'secret = (\n    "q8Zr2mVn4TgK")'), ('a.py', 'SECRET = """\nq8Zr2mVn4TgK"""'),
+        ('a.py', '# the prod password: hunter2x9'), ('a.py', '    password = q8Zr2mVn4TgK'),
+        ('a.py', 'headers = ["x-api-key: q8Zr2mVn4TgK"]'), ('a.py', 'headers = {"Authorization": "Bearer q8Zr2mVn4TgK"}'),
+        ('a.py', 'password = "/Ab3dEfGh/Zz9"'), ('a.py', 'url_token = "https://hooks.example.com/services/T00A/B00B/XyZ9"'),
+        ('a.py', 'k = "ghp_' + 'a' * 30 + '"'), ('a.js', 'const apiKey = process.env.K || "q8Zr2mVn4TgK";'),
+        ('a.js', 'const token = `q8Zr2mVn4TgK`;'), ('a.sh', 'PGPASSWORD=hunter2 psql'),
+        ('a.sh', 'docker run -e API_TOKEN=q8Zr2mVn4TgK image'), ('a.sh', 'tool --password=hunter2'),
+        ('a.sh', 'export token=q8Zr2mVn4TgK'), ('a.sh', "curl -H 'x-api-key: q8Zr2mVn4TgK' host"),
+        ('a.env.example', 'API_TOKEN=abcdefghijk'), ('a.txt', 'password: xyz'), ('a.yml', 'password: hunter2'),
+        ('a.json', '{"client_secret":"syntheticvalue"}'), ('a.md', 'token = abcdefgh'),
+        ('a.yml', 'password: ${DB_PASSWORD:-hunter2}'),
+    ]
+
+    def test_ordinary_code_that_names_a_secret_is_read(self):
+        for name, content in self.CODE:
+            with self.subTest(file=name, content=content):
+                self.assertFalse(H.holds_secret(content, '/r/' + name), content)
+
+    def test_a_written_in_value_still_refuses_the_whole_file(self):
+        for name, content in self.VALUES:
+            with self.subTest(file=name, content=content):
+                self.assertTrue(H.holds_secret(content, '/r/' + name), content)
+
+    def test_the_rule_for_code_is_the_one_the_reader_uses(self):
+        (self.root / 'm.py').write_text('self._token = token\n')
+        got = self.read(path=str(self.root / 'm.py'))
+        self.assertEqual(got.get('status'), 'done', got)
+        (self.root / 'ordinary.txt').write_text('self._token = token\n')
+        self.assertEqual(self.read()['code'], 'host_secret_detected')
+
     def test_paths_and_special_files(self):
         p=self.root/'ordinary.txt';p.write_text('ordinary')
         (self.root/'alias').symlink_to(p)
