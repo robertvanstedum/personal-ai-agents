@@ -287,19 +287,15 @@ const out = {
     plain_move: b.planStatusSave(plain, { stage: 'done', condition: '', reason: '' }),
   },
   filter: {
-    in_build_blocked: b.stageFilterPasses(blocked, 'in_build'),
-    blocked_blocked: b.stageFilterPasses(blocked, 'blocked'),
-    plain_blocked: b.stageFilterPasses(plain, 'blocked'),
-    plain_in_build: b.stageFilterPasses(plain, 'in_build'),
-    orphan_in_build: b.stageFilterPasses(orphan, 'in_build'),
+    kept: b.stageFilterPasses({ stage_filters: ['in_build', 'blocked'] }, 'blocked'),
+    other: b.stageFilterPasses({ stage_filters: ['in_build'] }, 'blocked'),
+    any: b.stageFilterPasses({}, ''),
+  },
+  tabs: {
+    listed: b.inSavedView({ views: ['roadmap', 'all'] }, 'roadmap'),
+    other: b.inSavedView({ views: ['all'] }, 'roadmap'),
   },
 };
-const ranked = { ...blocked, owner_rank: 1 };
-out.views = Object.fromEntries(Object.keys(b.VIEWS).map((k) => [k, {
-  blocked_in_build: b.VIEWS[k](blocked), orphan: b.VIEWS[k](orphan), plain: b.VIEWS[k](plain),
-  blocked_ready: b.VIEWS[k]({ ...blocked, condition_from: 'spec_ready' }),
-  rework_backlog: b.VIEWS[k]({ ...blocked, status: 'rework', condition: 'rework', condition_from: 'backlog' }),
-}]));
 const shownBlocked = { id: 12, title: 'Queue export', summary: '', notes: '', spec_author: 'ada',
   status_label: 'blocked', trouble_reason: 'waiting', priority: 'normal', status_known: true,
   status: 'blocked', condition: 'blocked', condition_from: 'in_build' };
@@ -381,20 +377,33 @@ def test_js_plans_keep_the_stage_and_never_default(js):
     assert p["plain_move"] == {"to": "done", "stage": None, "note": None}
 
 
-def test_js_stage_filter_follows_the_condition_model(js):
-    assert js["filter"] == {"in_build_blocked": True, "blocked_blocked": True, "plain_blocked": False,
-                            "plain_in_build": True, "orphan_in_build": False}
+def _row(status="in_build", **more):
+    from minimoi_portal.guild_ui.adapters.queue_reader import normalize
+    return normalize({"id": 1, "status": status, **more})
 
 
-def test_js_views_use_the_held_stage(js):
-    v = js["views"]
-    assert v["progress"] == {"blocked_in_build": True, "orphan": False, "plain": True, "blocked_ready": False,
-                             "rework_backlog": False}
-    assert v["ready"]["blocked_ready"] and not v["ready"]["blocked_in_build"]
-    assert v["roadmap"]["rework_backlog"] and not v["roadmap"]["plain"]
-    assert v["trouble"] == {"blocked_in_build": True, "orphan": True, "plain": False, "blocked_ready": True,
-                            "rework_backlog": True}
-    assert all(v["all"].values())
+def test_js_reads_the_tab_and_stage_rules_from_the_row(js):
+    assert js["filter"] == {"kept": True, "other": False, "any": True}
+    assert js["tabs"] == {"listed": True, "other": False}
+
+
+def test_stage_filter_follows_the_condition_model():
+    blocked, orphan, plain = _row("blocked", trouble_from="in_build"), _row("blocked"), _row()
+    assert blocked["stage_filters"] == ["in_build", "blocked"]
+    assert orphan["stage_filters"] == ["blocked"] and plain["stage_filters"] == ["in_build"]
+    assert _row("mystery")["stage_filters"] == ["unknown"]
+
+
+def test_views_use_the_held_stage():
+    def views(*a, **k):
+        return set(_row(*a, **k)["views"])
+    blocked = views("blocked", trouble_from="in_build")
+    assert {"progress", "trouble", "all"} <= blocked and "ready" not in blocked
+    assert "progress" not in views("blocked") and "trouble" in views("blocked")
+    assert "ready" in views("blocked", trouble_from="spec_ready")
+    assert {"roadmap", "trouble"} <= views("rework", trouble_from="backlog")
+    assert "progress" in views("in_build") and "roadmap" not in views("in_build")
+    assert views("mystery") == {"next", "ready", "progress", "trouble", "roadmap", "unassigned", "all"}
 
 
 def test_js_search_matches_the_shown_stage_and_the_stored_status(js):

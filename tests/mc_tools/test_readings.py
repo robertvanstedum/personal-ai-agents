@@ -492,8 +492,8 @@ class Contract(unittest.TestCase):
             self.assertEqual((h.tool, h.tiers, h.verify, h.egress), (tool, frozenset({1}), None, "github_read"))
             self.assertIn(tool, read_only.READ_TOOLS)
 
-    def test_the_example_policy_admits_them_and_the_production_policy_does_not(self):
-        for name, expected in (("mc-policy.example.json", True), ("mc-policy.prod.json", False)):
+    def test_the_example_and_production_policies_admit_them(self):
+        for name, expected in (("mc-policy.example.json", True), ("mc-policy.prod.json", True)):
             doc = json.loads((ROOT / "services/mc_operations/policy" / name).read_text())
             raw = json.dumps(doc).encode()
             authority = json.dumps({"schema": P.AUTHORITY_SCHEMA, "revision": doc["revision"],

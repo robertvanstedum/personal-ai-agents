@@ -136,6 +136,9 @@ HANDLERS = {
     "change_impact_v1": Handler("minimoi_change_impact", "delivery.change_impact.read", frozenset({1}), None, "github_read"),
     "live_status_v1": Handler("minimoi_live_status", "delivery.live_status.read", frozenset({1}), None, "github_read"),
     "work_status_v1": Handler("minimoi_work_status", "work.status.read", frozenset({1}), None, "github_read"),
+    # #913: the Build Log as its page shows it (core/mc_tools/build_log_read.py): a view or one item, from the queue file.
+    "build_log_view_v1": Handler("minimoi_build_log_view", "guild.build_log.view", frozenset({1}), None, "none"),
+    "build_log_item_v1": Handler("minimoi_build_log_item", "guild.build_log.item", frozenset({1}), None, "none"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }

@@ -49,13 +49,16 @@ export function planStatusSave(r, { stage = '', condition = '', reason = '' } = 
   return { to: chosen, stage: null, note: null };
 }
 
-// Whether a row passes the Stage column filter: a stage matches rows held at
-// that stage by a condition too; blocked or rework match the condition.
+// Whether a row passes the Stage column filter. The server says which values
+// keep it (adapters/build_log_views.py), the same rule Master Craftsman reads.
 export function stageFilterPasses(r, value) {
   if (!value) return true;
-  if (value === 'unknown') return !r.status_known;
-  if (TROUBLE.includes(value)) return r.condition === value;
-  return stageOf(r) === value;
+  return (r.stage_filters || []).includes(value);
+}
+
+// Whether a tab lists a row: also the server's answer, never worked out here.
+export function inSavedView(r, view) {
+  return (r.views || []).includes(view);
 }
 
 // The Stage label: "in build · blocked", or "blocked" alone when the stage
@@ -89,15 +92,3 @@ export function githubFilterPasses(r, value) {
   const raw = r.github_issue == null ? '' : String(r.github_issue);
   return shown.toLowerCase().includes(want) || raw.toLowerCase().includes(want);
 }
-
-// The saved views, by the stage an item holds (an item blocked in build is in
-// "In progress" and in "Trouble"), the same way the Stage filter reads it.
-export const VIEWS = {
-  next: (r) => !!r.owner_rank,
-  ready: (r) => stageOf(r) === 'spec_ready',
-  progress: (r) => ['design', 'in_build'].includes(stageOf(r)),
-  trouble: (r) => TROUBLE.includes(r.condition || r.status),
-  roadmap: (r) => ['idea', 'backlog', 'deferred'].includes(stageOf(r)),
-  unassigned: (r) => !r.release,
-  all: () => true,
-};

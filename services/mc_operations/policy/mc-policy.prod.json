@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261128-team-repositories",
+  "revision": "mc-prod-20261211-build-log-readings",
   "rules": [
     {
       "capability": "host.health",
@@ -1027,6 +1027,96 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 5
+    },
+    {
+      "capability": "delivery.change_impact.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "change_impact_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "github_read",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "delivery.live_status.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "live_status_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "github_read",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "work.status.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "work_status_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "github_read",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "guild.build_log.view",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "build_log_view_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "guild.build_log.item",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "build_log_item_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 3
     }
   ]
 }

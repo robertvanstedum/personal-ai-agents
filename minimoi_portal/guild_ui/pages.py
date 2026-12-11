@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from flask import render_template, request, url_for, Response, redirect
 
 from . import cfg, floor_state, owner_page
-from .adapters import ACTIVE, STATUSES, by_recent
+from .adapters import ACTIVE, STATUSES, build_log_views, by_recent
 from .adapters.queue_reader import TROUBLE
 from .briefing import LABEL as RULES_LABEL
 from .security import OFF_RECORD_TEXT, csrf_token
@@ -370,7 +370,7 @@ def build_log():
             "conditions": list(TROUBLE), "create_statuses": ["idea", "design", "backlog"],
             "note": res.note}
     return render_template("guild_floor/build_log.html", res=res, log_data=data, checks=checks_res.data or [],
-                           checks_res=checks_res, **ctx)
+                           checks_res=checks_res, view_defs=build_log_views.VIEWS, **ctx)
 
 
 @owner_page

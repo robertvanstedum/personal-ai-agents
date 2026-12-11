@@ -70,7 +70,9 @@
       "minimoi_owner_telegram",
       "minimoi_change_impact",
       "minimoi_live_status",
-      "minimoi_work_status"
+      "minimoi_work_status",
+      "minimoi_build_log_view",
+      "minimoi_build_log_item"
     ]
   },
   "configSchema": {
@@ -96,7 +98,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 67,
+        "maxItems": 69,
         "items": {
           "type": "string"
         }
