@@ -266,3 +266,10 @@ def test_the_voice_digest_gets_the_silent_runner_as_its_own_part(monkeypatch):
     monkeypatch.setattr(gui, "owner_of", lambda environ: "robert")
     assert gui.runner_summary("robert", {}).startswith("Your Mac can't be reached (last heard")
     assert gui.runner_summary("guest", {}) == ""
+
+
+def test_a_version_2_host_is_never_offered_as_the_one_that_will_pick_a_job_up():
+    host = {**runner(quiet=5, rid="host-2"), "capabilities": ["actor:claude-code"]}
+    text = words([], [runner(quiet=3600), host])
+    assert "Runner host-2 (does the jobs of Claude Code): does not pick up jobs started here." in text
+    assert "picks up a job" not in text and "THE MAC CAN'T BE REACHED" in text
