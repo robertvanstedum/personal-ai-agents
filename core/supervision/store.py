@@ -673,7 +673,7 @@ class Store:
                 raise LookupError("delegation is not installed here")
             cur.execute("""SELECT job_id, actor, scope, state, runner_id, created_at, started_at, finished_at, lease_until,
                     left(brief, 4000) AS brief, result_detail->>'code' AS code, result_detail->>'pr_url' AS pr_url,
-                    clock_timestamp() AS now
+                    clock_timestamp() AS now, count(*) OVER () AS total      -- every match, not only the 60 read
                 FROM guild.mc_delegations
                 WHERE state IN ('proposed', 'queued', 'claimed', 'running', 'lapsed', 'paused', 'unknown')
                    OR COALESCE(finished_at, started_at, created_at) > clock_timestamp() - make_interval(hours => %s)

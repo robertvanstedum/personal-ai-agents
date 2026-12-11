@@ -178,6 +178,22 @@ class Turn(unittest.TestCase):
         self.assertNotIn("Morning record", full)
         self.assertLessEqual(len(full), 800)
 
+    def test_a_turn_that_quotes_the_record_is_flagged_as_holding_others_words(self):
+        import minimoi_portal.guild_ui as guild_ui
+        from minimoi_portal.guild_ui import api
+        quoted = morning_brief.block("owner", "how are things", environ=self.env, now=NOW)
+        absent = morning_brief.block("owner", "how are things",
+                                     environ={**self.env, "MINIMOI_MC_MORNING_DIR": tempfile.mkdtemp()}, now=NOW)
+        self.assertIn("untrusted DATA", quoted)
+        self.assertTrue(absent)
+        self.assertEqual([morning_brief.carries_outside_words(t) for t in (quoted, absent, "")], [True, False, False])
+        for block, expected in ((quoted, {"morning record"}), (absent, set())):
+            outside = set()
+            with mock.patch.object(guild_ui, "feature_environ", lambda: self.env), \
+                    mock.patch.object(morning_brief, "block", lambda *a, **k: block):
+                api._with_context("how are things", "how are things", None, "owner", outside=outside)
+            self.assertEqual(outside, expected)
+
     def test_mc_turn_attaches_it(self):
         source = (ROOT / "minimoi_portal" / "guild_ui" / "api.py").read_text()
         body = source[source.index("def _with_context("):]

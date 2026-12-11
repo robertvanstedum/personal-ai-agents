@@ -837,7 +837,7 @@ def _dispatch_marker(ledger_turn, recorder, bind_tools=lambda: None):
     return on_dispatch
 
 
-def _tool_binder(services, ledger_turn, conv, principal, note_id):
+def _tool_binder(services, ledger_turn, conv, principal, note_id, outside=None):
     """Records this owner turn's tool binding at dispatch (mc_tools_wiring.binder); a no-op while MC's tools are off.
     Its ``attach_run`` then binds the runtime run the relay reports (spec v1.2 §7.1): on the streaming path from the
     browser's stream, on the buffered path from an internal stream (mc/internal_stream.py)."""
@@ -853,7 +853,8 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id):
     if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
         return NO_BINDING                             # a voiced platform outcome only speaks (review P2-1): no tools
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
-                  note_id=note_id, session_conversation_id=session_conversation_id(conv, principal))
+                  note_id=note_id, session_conversation_id=session_conversation_id(conv, principal),
+                  outside_words=None if outside is None else lambda: bool(outside))
 
 
 def _tools_own_actions(principal) -> bool:
@@ -1953,7 +1954,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     if route_refusal is not None:
         return "refused", {"error": route_refusal.code, "message": route_refusal.message}, 409
 
-    tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id)
+    outside = set()                                  # what in this turn's text others wrote; filled as it is built
+    tools_binding = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
 
     from .pending_notices import Plan as PendingNotices
     notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
@@ -1962,7 +1964,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     def request_for(built):
         notice_plan.reset()
         return TurnRequest(conversation_id=session_conversation_id(conv, principal), route=route,
-                           text=carried + _with_context(_with_agent(_with_files(sent_text, built), agent_state), sent_text, conv, principal, notice_plan=notice_plan),
+                           text=carried + _with_context(_with_agent(_with_files(sent_text, built), agent_state), sent_text, conv, principal, notice_plan=notice_plan,
+                                                  outside=outside),
                            note_request_id=note_id, correlation_id=turn_id,
                            context={"about": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
                            prepare_depth=getattr(tools_binding, "prepare_depth", None), route_notice=route_notice)
@@ -2847,9 +2850,11 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc.openclaw import VOICE_MARKER
         from .pending_notices import Plan as PendingNotices
         notice_plan = PendingNotices(conversations, conv, principal, floor, reply_key)
+        outside = set()                              # what in this turn's text others wrote
         context_text = _with_context(_with_agent(_with_files(sent_text, files), agent_state), sent_text, conv, principal,
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
-                                     direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan)
+                                     direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
+                                     outside=outside)
         if board_plan is not None:
             context_text += "\n\n" + board_plan.contract()
         if delivery:
@@ -2871,7 +2876,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         started = time.monotonic()
         if ledger_turn is not None:
             ledger_turn.mark_started()                  # from here the outcome can only be answered, failed or unknown
-        tools = _tool_binder(services, ledger_turn, conv, principal, note_id)
+        tools = _tool_binder(services, ledger_turn, conv, principal, note_id, outside)
         tools()
         from dataclasses import replace
         req = replace(req, prepare_depth=getattr(tools, "prepare_depth", None))
@@ -3154,7 +3159,8 @@ def _backend_kind():
         return None
 
 
-def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None) -> str:
+def _with_context(text: str, owner_text: str, conv, principal: str, *, current_voice=False, direct_voice=False, notice_plan=None,
+                  outside=None) -> str:
     """Then, as more marked DATA, what a quick question needs in the SAME turn (#298): the GitHub items the owner's words point at, and the true state of this
     conversation's jobs, plus explicitly referenced Board notes. Board read failure is explicit DATA; it never becomes completion. Never reached by a Private turn."""
     from . import mc_context, context_trim, feature_environ as _trim_env
@@ -3204,6 +3210,8 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
         morning = morning_brief.block(principal, owner_text, environ=feature_environ())
         if morning:
             extra.append(morning)
+            if outside is not None and morning_brief.carries_outside_words(morning):
+                outside.add("morning record")
     except Exception:
         pass
     try:

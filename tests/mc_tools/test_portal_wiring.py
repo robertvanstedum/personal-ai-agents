@@ -49,6 +49,21 @@ class WiringTests(unittest.TestCase):
                                      "environment": "dev", "portal_epoch": w.PORTAL_EPOCH}])
         conn.close.assert_called_once()
 
+    def test_a_turn_that_quotes_others_is_marked_when_it_is_bound(self):
+        conn, outside = mock.MagicMock(), set()
+        with mock.patch.object(w, "_connect", return_value=lambda: conn), \
+                mock.patch("core.mc_tools.binding.record", return_value=True), \
+                mock.patch("core.mc_tools.binding.mark_untrusted") as mark:
+            bind = w.binder(self.services, self.turn, environ=ON, principal="robert", conversation_id="c1",
+                            note_id="n1", session_conversation_id="guild:robert:c1",
+                            outside_words=lambda: bool(outside))
+            bind()
+            mark.assert_not_called()
+            outside.add("morning record")                          # filled while the turn's text is built
+            bind()
+        mark.assert_called_once_with(conn, ledger_id=7, claim_generation=1, principal="robert",
+                                     conversation_id="c1", environment="dev")
+
     def test_no_binding_when_off_or_not_ours(self):
         with mock.patch("core.mc_tools.binding.record") as record:
             for bind in (self.binder(environ={}), self.binder(principal="someone"), self.binder(turn=None),

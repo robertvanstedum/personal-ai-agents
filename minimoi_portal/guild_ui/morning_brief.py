@@ -49,6 +49,12 @@ def block(principal, owner_text, *, environ, now=None) -> str:
         return "[MiniMoi morning record: it could not be read on this turn. Say so if asked how things are.]"
 
 
+def carries_outside_words(block: str) -> bool:
+    """Whether the block quotes the record's contents: pull request titles and agents' request words are in them,
+    written by others. A "there is no record" statement quotes nothing."""
+    return "\n## " in block or "\nCandidates for the owner" in block
+
+
 def voice_summary(principal, *, environ, now=None) -> str:
     """The same record in a few words for the voice status digest: "" where there is none to read."""
     root = _root(principal, environ)

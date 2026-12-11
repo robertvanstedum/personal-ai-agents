@@ -69,9 +69,10 @@ def from_rows(rows, runners, read_at) -> dict:
                      "code": r["code"], "pr": r["pr_url"]})
     busy = {r["runner_id"] for r, j in zip(rows, jobs) if j["state"] in ("claimed", "running")}
     jobs.sort(key=lambda j: -(j["at"] or 0))
+    total = max(len(jobs), int(rows[0].get("total") or 0) if rows else 0)     # the read is limited; this is not
     first = [j for j in jobs if j["state"] in OPEN][:OPEN_FIRST]
     jobs = first + [j for j in jobs if j not in first]
-    return clean({"read_at": read_at, "jobs": jobs[:SHOWN], "more": max(0, len(jobs) - SHOWN), "runners": [
+    return clean({"read_at": read_at, "jobs": jobs[:SHOWN], "more": max(0, total - SHOWN), "runners": [
         {"id": r["runner_id"], "quiet_s": (r["now"] - r["seen_at"]).total_seconds(), "working": r["runner_id"] in busy,
          "actors": _actors(r["capabilities"])} for r in runners if _actors(r["capabilities"])]})
 
