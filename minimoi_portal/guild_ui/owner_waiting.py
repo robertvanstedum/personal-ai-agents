@@ -316,7 +316,9 @@ def voice_summary(principal, environ, *, prefix="") -> str:
     if not enabled(environ) or not principal or principal != owner_of(environ):
         return ""
     try:
-        return ow.summary(view(environ, prefix=prefix))
+        got = view(environ, prefix=prefix)
+        quiet = agent_work.silent_line(got.get("work"), short=True)
+        return (quiet + " " if quiet else "") + ow.summary(got)
     except Exception as exc:  # noqa: BLE001
         return f"the waiting list could not be read ({type(exc).__name__}); do not say nothing is waiting."
 

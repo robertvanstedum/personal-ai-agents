@@ -36,6 +36,8 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from . import job_inbox
 from .mc.job_relay import RESULT_MAX_CHARS, test_counts, test_result_words  # noqa: F401 (test_counts: tests)
@@ -84,6 +86,10 @@ MESSAGES = {
     "queued": "Waiting for a free place to run. Nothing has started yet.",
     "dispatching": "Starting. Master Craftsman has been asked to run this job; this page has not heard back yet.",
     "running": "Running in the background. You can keep talking here; say stop to cancel it.",
+    "waiting_runner": "Waiting for the job runner on the Mac to pick it up. Nothing has started yet.",
+    "waiting_runner_silent": ("Waiting: your Mac's job runner has not been heard from since {since}. Nothing has started, and "
+                              "a job still waiting when its time limit passes is dropped. If the Mac is on, try another "
+                              "Wi-Fi or your phone's hotspot."),
     "stop_requested": "Stop requested. The relay has not confirmed it yet, so the job may still be working.",
     "completed": "Done. The result is posted in this conversation.",
     "failed": "The job failed. Nothing was run again.",
@@ -421,6 +427,12 @@ def _closed(job: dict, settle: bool) -> bool:
     return job["state"] in TERMINAL and not (settle and job["state"] == "unknown")
 
 
+def _owner_time(at: float, now: float) -> str:
+    zone = ZoneInfo("America/Chicago")                   # the owner's clock
+    then, today = datetime.fromtimestamp(at, zone), datetime.fromtimestamp(now, zone).date()
+    return then.strftime("%H:%M %Z" if then.date() == today else "%d %b %H:%M %Z")
+
+
 def _set_state(job: dict, new: str, now: float):
     old = job["state"]
     if new not in ALLOWED.get(old, ()):
@@ -713,6 +725,7 @@ class JobManager:
             j["audit_available"] = st.get("audit_available", True)
             j["last_status_at"], j["elapsed_s"], j["heartbeat_age_s"] = now, st["elapsed_s"], st["heartbeat_age_s"]
             j["unreachable_since"] = None
+            j["waiting"] = st.get("waiting")                  # queued, with no runner on it yet
             if st.get("detail"):
                 j["result_detail"] = st["detail"]             # what a delegated build's runner recorded (#693)
         state = st["state"]
@@ -907,6 +920,10 @@ class JobManager:
             message = MESSAGES["stop_requested"]
         elif _settling(job, now):
             message = MESSAGES["unknown_settling"]
+        elif state == "running" and job.get("waiting"):
+            since = job["waiting"].get("runner_silent_since")
+            message = (MESSAGES["waiting_runner_silent"].format(since=_owner_time(since, now)) if since
+                       else MESSAGES["waiting_runner"])
         else:
             message = MESSAGES.get(state, "")
         if state in ("failed", "unknown", "not_started") and job.get("error_class"):
@@ -926,7 +943,7 @@ class JobManager:
             message += " " + MESSAGES["audit_unavailable"]
         return {"id": job["id"], "conversation_id": job["conversation_id"], "title": job.get("title") or "Job", "state": state,
                 "message": message, "created_at": job.get("created_at"), "elapsed_s": max(0, elapsed), "active": state in ACTIVE,
-                "settling": _settling(job, now),
+                "settling": _settling(job, now), "waiting": state == "running" and bool(job.get("waiting")),
                 "can_stop": state in ACTIVE, "stop_requested": stop_req, "stop_outcome": job.get("stop_outcome"),
                 "files": [{"name": f["name"], "bytes": f["bytes"]} for f in job.get("files") or []],
                 "tools": job.get("tools") or [], "tools_truncated": bool(job.get("tools_truncated")), "flagged": flagged,

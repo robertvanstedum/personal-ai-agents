@@ -1076,6 +1076,17 @@ class DispatcherStore:
                 "decision_id": decision_id}
 
     @_scope_mode("observe")
+    def runner_contacts(self) -> list:
+        """Each runner that does jobs, with its last contact (its row or a job heartbeat) and the database clock."""
+        with self._tx() as cur:
+            cur.execute("""SELECT r.runner_id, r.capabilities, clock_timestamp() AS now,
+                    GREATEST(r.seen_at, COALESCE((SELECT max(h.heartbeat_at) FROM guild.mc_delegations h
+                        WHERE h.runner_id=r.runner_id), r.seen_at)) AS seen_at
+                FROM guild.mc_delegation_runners r
+                WHERE r.capabilities NOT IN ('[]'::jsonb, '{}'::jsonb) ORDER BY seen_at DESC LIMIT 5""")
+            return cur.fetchall()
+
+    @_scope_mode("observe")
     def by_job(self, job_id) -> dict | None:
         with self._tx() as cur:
             cur.execute("SELECT *, clock_timestamp() AS now FROM guild.mc_delegations WHERE job_id=%s", (job_id,))

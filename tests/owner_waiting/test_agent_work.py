@@ -230,3 +230,27 @@ def test_the_block_never_stands_for_all_work_in_flight(rows):
     assert "not whether a pull request was merged" in text
     assert "call minimoi_work_status before answering if you have it" in text
     assert "check what you can read" in text and "from these lines or a check-in alone" in text
+
+
+# ── 11 Dec: a silent runner is said on every owner turn, by both partners ──
+
+def silent(rows=(), runners=(), **kw):
+    return aw.silent_line(aw.from_rows(list(rows), list(runners), NOW.timestamp()), **kw)
+
+
+def test_a_silent_runner_is_said_first_in_the_block_both_partners_read():
+    text = words([], [runner(quiet=16 * 60)])
+    assert text.split("\n")[1].startswith("THE MAC'S JOB RUNNER IS SILENT: last heard from today 21:44.")
+    assert "Claude Code and Codex jobs wait" in text and "say this first" in text
+    assert len(silent(runners=[runner(quiet=16 * 60)], short=True)) < 170
+
+
+def test_no_silent_line_while_a_runner_is_heard_from_or_working_or_long_gone():
+    assert silent(runners=[runner(quiet=14 * 60)]) == ""
+    assert silent([row(state="running")], [runner(quiet=3600)]) == ""
+    assert silent(runners=[runner(quiet=3600), runner(quiet=20, rid="mac-2")]) == ""
+    assert silent(runners=[runner(quiet=8 * 24 * 3600)]) == ""
+    assert silent(runners=[]) == "" and aw.silent_line({"unreadable": "x"}) == ""
+    assert "Codex jobs wait" in silent(runners=[runner(quiet=3600, actors=("codex",))])
+    # a job whose lease ran out is not work in progress
+    assert silent([row(state="running", lease_until=NOW - timedelta(seconds=1))], [runner(quiet=3600)]) != ""

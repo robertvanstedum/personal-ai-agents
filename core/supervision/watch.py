@@ -16,10 +16,11 @@ check-in is exactly today's (tests/supervision/test_checkin_unchanged.py compare
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 import json
 import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo
 
 from core.mc_delegation_dispatcher.snapshot import legacy_items
 from core.supervision.store import name
@@ -30,6 +31,11 @@ STALL_AFTER = timedelta(minutes=20)        # a turn that ended with no stop line
 REVIEW_WAIT = timedelta(minutes=60)
 RUNNER_SILENT, RUNNER_SILENT_DAY, RUNNER_RETIRED = timedelta(minutes=15), timedelta(hours=24), timedelta(days=7)
 MAC_AWAKE = timedelta(minutes=3)           # the Mac's sync calls every 30 seconds
+# 11 Dec: a Wi-Fi that reset connections to the site also silenced the sync, so a blocked Mac looked like a sleeping one.
+RUNNER_SILENT_DAYTIME = timedelta(hours=2)     # this much silence inside the owner's day is told, sync or no sync
+DAY_FROM, DAY_TO = 8, 22                       # the owner's day, on his clock
+RUNNER_NOTICE_CHANNEL = "connection"           # the outbox channel that sends each notice's words as they are
+JOB_AGENTS = ("claude-code", "codex", "grok")  # a queued job of theirs is waiting for a runner
 GREEN_SETTLE = timedelta(minutes=10)
 # A green PR is "ready for your merge" only when GitHub says it merges cleanly and it has changed lately. One that
 # conflicts with main says it needs a rebase; one untouched this long says to check it still applies.
@@ -218,7 +224,7 @@ def check_in(store, github, *, now=None, since=None, runtime=None, sync_view_bou
     try:     # with a runtime too: its snapshot watches its own hosts, not the version 1 runner on the Mac
         if runtime is not None:
             work = store.delegations() if hasattr(store, "delegations") else {"runners": []}
-        items.extend(_silent_runners(store, work["runners"]))
+        items.extend(_silent_runners(store, work["runners"], work.get("jobs") or []))
     except Exception as exc:
         errors.append(f"runner contact unreadable ({type(exc).__name__})")
     try:     # an agent asking Robert through the ledger (needs-you) reaches him once, word for word
@@ -241,27 +247,83 @@ def check_in(store, github, *, now=None, since=None, runtime=None, sync_view_bou
     return summary, items
 
 
-def _silent_runners(store, runners):
-    """The runner that does Claude Code's and Codex's jobs on the Mac stopped reporting: told once per silence. A Mac that is
-    asleep or offline is no fault, so a short silence counts only while the Mac's own sync still reports; a whole day always
-    counts. One quiet for more than RUNNER_RETIRED is no longer in use."""
-    quiet = [(r, r["now"] - r["seen_at"]) for r in runners if r.get("should_report")]
-    quiet = [(r, age) for r, age in quiet if RUNNER_SILENT <= age < RUNNER_RETIRED]
-    if not quiet:
-        return []
-    sync = (store.contacts() or {}).get("worker")
-    awake = sync is not None and sync["now"] - sync["last_at"] <= MAC_AWAKE
+def _daytime(since, now) -> timedelta:
+    """How much of the time from ``since`` to ``now`` fell inside the owner's day."""
+    zone = ZoneInfo(OWNER_TZ)
+    total, day = timedelta(), since.astimezone(zone).date()
+    while day <= now.astimezone(zone).date():
+        start, end = (datetime.combine(day, time(hour), zone) for hour in (DAY_FROM, DAY_TO))
+        total += max(timedelta(), min(end, now) - max(start, since))
+        day += timedelta(days=1)
+    return total
+
+
+def _owner_time(at, now) -> str:
+    zone = ZoneInfo(OWNER_TZ)
+    local = at.astimezone(zone)
+    return local.strftime("%H:%M %Z" if local.date() == now.astimezone(zone).date() else "%d %b %H:%M %Z")
+
+
+def _runner_name(runner_id) -> str:
+    return "Your Mac's job runner" if str(runner_id).startswith("mac") else f"The job runner {runner_id}"
+
+
+def _job_waiting(jobs) -> bool:
+    return any(j.get("state") == "queued" and j.get("actor") in JOB_AGENTS
+               and (j.get("deadline") is None or j["deadline"] > j["now"]) for j in jobs)
+
+
+def _silent_runners(store, runners, jobs=()):
+    """The runner that does Claude Code's and Codex's jobs on the Mac stopped reporting: told once per silence, and once
+    when it is back. A short silence is told when a job is waiting or the Mac's own sync still reports; otherwise only
+    after two hours of the owner's day (a Mac asleep overnight is no fault), and always after a whole day. One quiet for
+    more than RUNNER_RETIRED is no longer in use. ``runners``' ``seen_at`` is its last contact of any kind."""
+    reporting = [(r, r["now"] - r["seen_at"]) for r in runners]
+    quiet = [(r, age) for r, age in reporting if r.get("should_report") and RUNNER_SILENT <= age < RUNNER_RETIRED]
     out = []
-    for r, age in quiet:
-        if awake or age >= RUNNER_SILENT_DAY:
-            minutes = int(age.total_seconds() // 60)
-            out.append({"key": f"runner-silent:{r['runner_id']}:{r['seen_at'].isoformat()}", "kind": "error",
-                        "text": f"The runner {r['runner_id']} has not reported for "
-                                + (f"{minutes} min" if minutes < 120 else f"{minutes // 60} hours")
-                                + (", though the Mac is on" if awake else "")
-                                + ". Work handed to Claude Code or Codex waits until it runs again "
-                                  "(docs/runbooks/delegation_runner.md)."})
-    return out
+    if quiet:
+        sync = (store.contacts() or {}).get("worker")
+        awake = sync is not None and sync["now"] - sync["last_at"] <= MAC_AWAKE
+        waiting = _job_waiting(jobs)
+        for r, age in quiet:
+            local = r["now"].astimezone(ZoneInfo(OWNER_TZ))
+            long_in_the_day = DAY_FROM <= local.hour < DAY_TO and _daytime(r["seen_at"], r["now"]) >= RUNNER_SILENT_DAYTIME
+            if awake or waiting or long_in_the_day or age >= RUNNER_SILENT_DAY:
+                out.append({"key": f"runner-silent:{r['runner_id']}:{r['seen_at'].isoformat()}", "kind": "error",
+                            "text": f"{_runner_name(r['runner_id'])} has not been heard from since "
+                                    f"{_owner_time(r['seen_at'], r['now'])}. New Claude Code and Codex jobs wait, and one "
+                                    "left past its time limit is dropped. A job that was running may have been stopped. "
+                                    "If the Mac is on, try another Wi-Fi or your phone's hotspot."})
+    back = []
+    if hasattr(store, "last_notice_key"):
+        for r, age in reporting:
+            if age >= RUNNER_SILENT:
+                continue
+            prefix = f"runner-silent:{r['runner_id']}:"
+            told = store.last_notice_key(prefix)
+            if told:
+                back.append({"key": f"runner-back:{r['runner_id']}:{told[len(prefix):]}", "kind": "error",
+                             "text": f"{_runner_name(r['runner_id'])} is back ({_owner_time(r['seen_at'], r['now'])}). "
+                                     "Jobs still waiting can start."})
+    return _queued(store, out, back)
+
+
+def _queued(store, silent, back) -> list:
+    """The notices go to the outbox, which sends their words as they are, once, and again after a failed send. Without
+    an outbox a silence is told by the check-in's own message, and no return is said."""
+    if not (silent or back):
+        return []
+    try:
+        store.queue_notices(RUNNER_NOTICE_CHANNEL, silent + back)
+    except Exception:
+        return silent
+    return [dict(item, drained=True) for item in silent]
+
+
+def runner_watch(store) -> list:
+    """The runner rule alone, for the supervisor's tick, so a silence is told at 15 minutes and not a check-in later."""
+    work = store.delegations()
+    return _silent_runners(store, work["runners"], work["jobs"])
 
 
 def _sync_view_stale(store, bound_s):

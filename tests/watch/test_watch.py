@@ -443,3 +443,42 @@ class ShippedConfigAndInstall(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CannotReach(unittest.TestCase):
+    """11 Dec: a Wi-Fi reset connections to the site alone. One sentence, not a hundred failed checks."""
+    CONFIG = {"site": {"base": "https://minimoi.ai", "offline_reference": "https://ref",
+                       "cases": [{"id": f"page-{n}", "path": f"/{n}", "expect": "private"} for n in range(101)]}}
+
+    def run_once(self, state, up, at, said):
+        def get(url):
+            if url == "https://ref" or up:
+                return 403, "", b""
+            return None, "", b""
+
+        def sender(text):
+            said.append(text)
+            return alert.SENT
+
+        return watch.run(self.CONFIG, state, send=True, now=NOW + timedelta(minutes=at), get=get, sleep=lambda _: None,
+                         sender=sender, out=lambda _: None)
+
+    def test_one_sentence_when_the_site_alone_gives_no_answer_and_one_when_it_answers_again(self):
+        state, said = Path(tempfile.mkdtemp()) / "state.json", []
+        self.assertEqual(self.run_once(state, False, 0, said)["results"], {"site-reach": "unreachable"})
+        self.assertIn("this Mac cannot reach minimoi.ai (the internet works), so job runners on it cannot pick up work.",
+                      said[0])
+        self.assertNotIn("FAILED", said[0])
+        self.assertEqual(alert.clean(said[0]), said[0])
+        self.assertEqual(self.run_once(state, False, 15, said)["sent"], "not_needed")
+        self.assertEqual(self.run_once(state, True, 30, said)["results"]["site-reach"], "ok")
+        self.assertIn("this Mac can reach minimoi.ai again.", said[-1])
+        self.assertNotIn("OK again", said[-1])
+        self.assertNotIn("site-reach", self.run_once(state, True, 45, said)["results"])
+
+    def test_other_failures_are_still_listed_beside_it(self):
+        state, failing, _ = watch.plan({}, {"site-reach": "unreachable", "mac-disk": "low_disk"}, NOW)
+        message = watch.words(state, failing, [], NOW, notes={"site-reach": "minimoi.ai"})
+        self.assertIn("cannot reach minimoi.ai", message)
+        self.assertIn("1 check(s) FAILED", message)
+        self.assertIn("mac-disk: low_disk", message)
