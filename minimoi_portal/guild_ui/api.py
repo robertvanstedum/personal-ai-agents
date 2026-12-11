@@ -3231,7 +3231,8 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     # The morning record (INIT-2026-0029 block 7): gathered by plain code, attached when he asks how things are.
     try:
         from . import morning_brief
-        morning = morning_brief.block(principal, owner_text, environ=feature_environ())
+        morning = morning_brief.block(principal, owner_text, environ=feature_environ(),
+                                      conversation=(conv or {}).get("id"))
         if morning:
             extra.append(morning)
             if outside is not None and morning_brief.carries_outside_words(morning):

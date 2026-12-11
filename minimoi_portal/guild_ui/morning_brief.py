@@ -8,6 +8,8 @@ unasked. The owner's turn only. A host that gathers no record has no ``morning``
 from __future__ import annotations
 
 import re
+import threading
+import time
 from pathlib import Path
 
 ROOT = "/app/runtime/mc-observations/morning"          # the portal's mc-observations volume
@@ -17,6 +19,10 @@ ROOT = "/app/runtime/mc-observations/morning"          # the portal's mc-observa
 ASKS = re.compile(
     r"\bhow(?:'s|’s| is| are)\s+(?:things|everything|it going|we doing|minimoi|the house)\b"
     r"|\bhow\s+(?:do things stand|goes it)\b"
+    # The other order, "tell me how things are" (11 Dec: the owner's own words, and nothing was attached). Only where the
+    # question ends there, so "how things are organised" is not it.
+    r"|\bhow\s+(?:things|everything|minimoi|the house)\s+(?:are|is|stand|stands)(?:\s+(?:going|looking))?"
+    r"(?=\s*(?:$|[.?!,;:]|today\b|this morning\b|now\b|with (?:you|us|minimoi|the house)\b|here\b|there\b))"
     r"|\b(?:morning|daily)\s+(?:record|brief(?:ing)?|report|round)\b"
     r"|\b(?:what|anything)\b[^.?!\n]{0,30}\b(?:needs?|waiting (?:on|for))\s+(?:me|my attention)\b"
     r"|^\W*status\W*$"
@@ -37,14 +43,41 @@ def _root(principal, environ) -> str:
     return root if Path(root).is_dir() else ""
 
 
-def block(principal, owner_text, *, environ, now=None) -> str:
+# What follows a question about how things stand ("yes, look at the first one") needs the same record. It stays with that
+# conversation for a few more of the owner's messages, for a short while. In memory: after a restart he asks again.
+FOLLOW_UPS, FOLLOW_UP_S = 3, 30 * 60
+_asked, _asked_lock = {}, threading.Lock()
+STILL = "[Attached again because your last answers were about it. Use it only if this message follows on from it.]\n"
+
+
+def _follow_up(key, asked_now, clock) -> bool:
+    """Whether this message follows a question that brought the record, counting it; a new question starts over."""
+    with _asked_lock:
+        for old in [k for k, (at, _) in _asked.items() if clock - at > FOLLOW_UP_S]:
+            del _asked[old]
+        if asked_now:
+            _asked[key] = (clock, FOLLOW_UPS)
+            return False
+        at, left = _asked.get(key, (0, 0))
+        if left <= 0:
+            return False
+        _asked[key] = (at, left - 1)
+        return True
+
+
+def block(principal, owner_text, *, environ, now=None, conversation=None, clock=None) -> str:
     try:
-        root = _root(principal, environ) if asks(owner_text) else ""
+        root = _root(principal, environ)
         if not root:
+            return ""
+        asked = asks(owner_text)
+        again = bool(conversation) and _follow_up((principal, conversation), asked,
+                                                  time.monotonic() if clock is None else clock)
+        if not (asked or again):
             return ""
         from core.morning import record
         from utils.payment_scrub import scrub
-        return scrub(record.words(root, now=now))
+        return ("" if asked else STILL) + scrub(record.words(root, now=now))
     except Exception:                                   # noqa: BLE001 - the turn goes on
         return "[MiniMoi morning record: it could not be read on this turn. Say so if asked how things are.]"
 

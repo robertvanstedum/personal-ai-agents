@@ -15,6 +15,7 @@ from unittest import mock
 from core.mc_tools import availability, catalogue, policy as P, read_only
 from core.mc_tools import readings as R
 from core.mc_tools.github import API, DEFAULT_REPO
+from core.mc_tools import github_api
 from core.mc_tools.github_api import GitHubRepoReader
 from scripts.ci import merge_effect
 
@@ -110,6 +111,36 @@ class GitHub:
 def readings(stub=None, **kw):
     reader = GitHubRepoReader(stub, token=TOKEN) if stub is not None else None
     return R.Readings(reader, root=ROOT, **kw)
+
+
+class CommitSubjects(unittest.TestCase):
+    """A count of commits comes with what they are (11 Dec: "18 commits" with no titles, and the wrong PRs named)."""
+
+    def test_a_merged_pull_request_is_named_by_number_and_title_newest_first(self):
+        asked = []
+        commit = lambda sha, message: {"sha": sha * 40, "commit": {"message": message}}
+
+        class Hub:
+            def get(self, path, query=None):
+                asked.append(query)
+                return {"commits": [commit("a", "A fix\n\nbody"),
+                                    commit("b", "Merge pull request #925 from owner/branch\n\nThe check \u201cworks\u201d")]}
+
+        reading = R._Reading("live_status")
+        rows = R.Readings(None, root=ROOT)._subjects(reading, Hub(), "base", "head", 205)
+        self.assertEqual([x["subject"] for x in rows], ["#925 The check works", "A fix"])
+        self.assertEqual(asked, [{"per_page": 100, "page": 3}])               # the newest are on the last page
+        self.assertIn("the newest 2 of 205", R._commit_lines(rows, 205)[0])
+        self.assertEqual(R.Readings(None, root=ROOT)._subjects(reading, Hub(), "base", "head", 0), [])
+
+    def test_a_listing_keeps_each_commits_subject_when_it_has_to_be_cut(self):
+        rows = [{"sha": f"{n:040d}", "commit": {"message": f"Change {n}\n\nlong " + "x" * 900}} for n in range(60)]
+        body, shape = github_api.bounded({"ahead_by": 60, "commits": rows})
+        self.assertEqual(body["commits"][0]["subject"], "Change 59")           # a comparison is oldest first
+        self.assertEqual(body["ahead_by"], 60)
+        self.assertIn("projected", shape)
+        alone, _ = github_api.bounded(rows)
+        self.assertEqual(alone[0]["subject"] if isinstance(alone, list) else alone["items"][0]["subject"], "Change 0")
 
 
 class MergeImpact(unittest.TestCase):

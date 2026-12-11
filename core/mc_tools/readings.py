@@ -38,6 +38,7 @@ BUDGET_S = 18.0                    # the runtime stops waiting for a tool at 25 
 CALL_S = 8.0
 MAX_BYTES = 10_000_000             # a comparison carries every patch
 COMPARE_FILES = 300                # GitHub lists no more files than this in one comparison
+SUBJECTS = 20                      # commit subjects a count comes with
 RUNS_READ = 30
 FILES_SHOWN = 40
 ITEMS_SHOWN = 12
@@ -73,6 +74,11 @@ def _said(text, room=WORDS) -> str:
 def _names(paths, shown=5) -> str:
     more = f" and {len(paths) - shown} more" if len(paths) > shown else ""
     return ", ".join(f"“{_said(p, 100)}”" for p in paths[:shown]) + more
+
+
+def _commit_lines(newest, total):
+    shown = "" if len(newest) >= total else f" (the newest {len(newest)} of {total})"
+    return [f"Those commits, newest first{shown}:"] + [f"- {row['sha']} “{row['subject']}”" for row in newest]
 
 
 def _from_fork(side, repo):
@@ -251,6 +257,27 @@ class Readings:
         return {"files": names, "cut": len(names) >= COMPARE_FILES, "ahead_by": got.get("ahead_by"),
                 "behind_by": got.get("behind_by"), "status": got.get("status"),
                 "merge_base": (got.get("merge_base_commit") or {}).get("sha")}
+
+    def _subjects(self, r, gh, base, head, ahead):
+        """The newest commits from ``base`` to ``head`` with their subject lines, newest first, or []. A merged pull
+        request is named by its number and title, so that nobody has to guess which ones a count means."""
+        if not ahead:
+            return []
+        got = r.read("GitHub: those commits' subjects",
+                     lambda: gh.get(f"/compare/{base}...{head}", {"per_page": 100, "page": (int(ahead) + 99) // 100}),
+                     miss="the subjects of those commits")
+        rows = []
+        for item in reversed((got or {}).get("commits") or []):
+            lines = [x.strip() for x in str(((item or {}).get("commit") or {}).get("message") or "").splitlines()
+                     if x.strip()]
+            if not lines:
+                continue
+            merged = re.match(r"Merge pull request #(\d+) ", lines[0])
+            subject = (f"#{merged[1]} {lines[1] if len(lines) > 1 else lines[0]}" if merged else lines[0])
+            rows.append({"sha": _short(item.get("sha")), "subject": _said(subject, 100)})
+            if len(rows) == SUBJECTS:
+                break
+        return rows
 
     def _tree(self, gh, commit):
         got = gh.get(f"/git/trees/{commit}", {"recursive": "1"})
@@ -524,6 +551,10 @@ class Readings:
             if gap:
                 production["main_ahead_by"] = gap["ahead_by"]
                 lines.append(f"main is {gap['ahead_by']} commits ahead of that deploy.")
+                newest = self._subjects(r, gh, deployed["sha"], main_sha, gap["ahead_by"])
+                if newest:
+                    production["main_ahead_commits"] = newest
+                    lines += _commit_lines(newest, gap["ahead_by"])
         mc = r.read("GitHub: Master Craftsman release runs", lambda: self._mc_release(gh),
                     miss="which Master Craftsman image was last released to production")
         if mc:
@@ -564,6 +595,10 @@ class Readings:
                         staging.update(ahead_of_production=gap["ahead_by"], behind_production=gap["behind_by"])
                         lines.append(f"Against production's last deploy, staging has {gap['ahead_by']} commits "
                                      f"production lacks and lacks {gap['behind_by']} it has.")
+                        newest = self._subjects(r, gh, deployed["sha"], commit, gap["ahead_by"])
+                        if newest:
+                            staging["commits_production_lacks"] = newest
+                            lines += _commit_lines(newest, gap["ahead_by"])
             else:
                 r.source("this process: build commit", "absent")
                 r.unseen("which commit this staging portal was built from (the build did not record it)")

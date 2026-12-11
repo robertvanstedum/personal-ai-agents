@@ -128,6 +128,24 @@ class Turn(unittest.TestCase):
                          "[Test turn, not from the owner.] how are things", "wie läuft's"):
             self.assertIn("morning record", morning_brief.block("owner", question, environ=self.env, now=NOW), question)
 
+    def test_the_other_word_order_brings_it_too(self):
+        for question in ("tell me how things are", "Tell me how things are going today.", "how everything is?",
+                         "I want to know how minimoi is this morning"):
+            self.assertIn("morning record", morning_brief.block("owner", question, environ=self.env, now=NOW), question)
+        for question in ("show me how things are organised", "that is how things are done here"):
+            self.assertEqual(morning_brief.block("owner", question, environ=self.env, now=NOW), "", question)
+
+    def test_it_stays_for_the_follow_ups_in_that_conversation_only(self):
+        said = lambda words, chat, at: morning_brief.block("owner", words, environ=self.env, now=NOW,
+                                                           conversation=chat, clock=at)
+        self.assertIn("morning record", said("tell me how things are", "c-follow", 100.0))
+        again = [said("yes, look at the first", "c-follow", 100.0 + n) for n in range(1, 5)]
+        self.assertTrue(all(a.startswith(morning_brief.STILL) for a in again[:3]))
+        self.assertEqual(again[3], "")                                          # three follow-ups, then no more
+        self.assertEqual(said("yes, look", "c-other", 101.0), "")
+        self.assertIn("morning record", said("how are things", "c-late", 100.0))
+        self.assertEqual(said("yes, look", "c-late", 100.0 + morning_brief.FOLLOW_UP_S + 1), "")
+
     def test_other_messages_and_other_people_get_nothing(self):
         for question in ("rename the build item", "what is the status of PR 895?", "how do I say status in German"):
             self.assertEqual(morning_brief.block("owner", question, environ=self.env), "", question)
@@ -203,7 +221,8 @@ class Turn(unittest.TestCase):
     def test_mc_turn_attaches_it(self):
         source = (ROOT / "minimoi_portal" / "guild_ui" / "api.py").read_text()
         body = source[source.index("def _with_context("):]
-        self.assertIn("morning_brief.block(principal, owner_text, environ=feature_environ())", body[:body.index("\ndef ")])
+        self.assertIn("morning_brief.block(principal, owner_text, environ=feature_environ(),", body[:body.index("\ndef ")])
+        self.assertIn('conversation=(conv or {}).get("id"))', body[:body.index("\ndef ")])
 
 
 class Readers(unittest.TestCase):
