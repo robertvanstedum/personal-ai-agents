@@ -2,7 +2,7 @@
 
 The page and Master Craftsman's reading tool both take a row's views from here, through the queue reader
 (queue_reader.normalize), so a tab and what MC is told about it cannot differ. The page's script only reads
-``views``, ``stage_filters`` and ``default_position`` off each row.
+``views``, ``stage_filters``, ``default_position``, ``grouped_position`` and ``stage_place`` off each row.
 """
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ VIEWS = (
     ("unassigned", "Unassigned release", "No explicit release recorded"),
     ("all", "All", "Every item, including done, cancelled and superseded"),
 )
+
+
+# The stages in path order: the order of the groups when a tab is listed by status.
+STAGE_PATH = ("idea", "design", "backlog", "spec_ready", "in_build", "done", "deferred", "cancelled", "superseded")
 
 
 def views_of(row) -> list[str]:
@@ -46,8 +50,19 @@ def stage_filters_of(row) -> list[str]:
 
 
 def place(rows) -> None:
-    """``default_position`` on every row: the table's order before anyone sorts it. Ranked items first (rank 1 before
-    2), then the rest, newest update first within each."""
+    """Each row's place in the orders the page and the reading share.
+
+    ``default_position``: ranked items first (rank 1 before 2), then the rest, newest update first.
+    ``grouped_position``: ranked items first, then the rest by stage in path order, newest update first within a stage.
+    This is how a tab opens (the owner's choice, 11 Dec 2026); the Ranked tab keeps ``default_position``.
+    ``stage_place``: the row's stage along the path, for sorting the Stage column. Unreadable rows come last.
+    """
     newest = sorted(rows, key=lambda r: r["last_transition_at"], reverse=True)
-    for n, row in enumerate(sorted(newest, key=lambda r: (not r["owner_rank"], r["owner_rank"] or 0)), 1):
+    plain = sorted(newest, key=lambda r: (not r["owner_rank"], r["owner_rank"] or 0))
+    for n, row in enumerate(plain, 1):
         row["default_position"] = n
+        known = row["status_known"] and row["stage"] in STAGE_PATH
+        row["stage_place"] = STAGE_PATH.index(row["stage"]) if known else len(STAGE_PATH)
+    grouped = sorted(plain, key=lambda r: (False, 0) if r["owner_rank"] else (True, r["stage_place"]))
+    for n, row in enumerate(grouped, 1):
+        row["grouped_position"] = n

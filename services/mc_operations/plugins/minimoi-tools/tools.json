@@ -2289,7 +2289,7 @@
       "name": "minimoi_build_log_view",
       "capability": "guild.build_log.view",
       "label": "List a Build Log view",
-      "description": "List the rows of one tab of the Build Log page (view), or of its Stage filter (stage), in the table's own order, with number, title, stage, rank, last update and true totals. When he asks what is on a tab, give him every row returned, in order. Call it for what is on the Roadmap, what is ranked, ready, in progress or in trouble, and what is first. Give view or stage, not both. Read-only. It returns its time, its source and what it could not see.",
+      "description": "List the rows of one tab of the Build Log page (view), or of its Stage filter (stage), in the table's own order, with number, title, stage, rank, last update and true totals. When he asks what is on a tab, give him every row returned: grouped by stage unless he asks for another order, such as by date or number. Call it for what is on the Roadmap, what is ranked, ready, in progress or in trouble, and what is first. Give view or stage, not both. Read-only. It returns its time, its source and what it could not see.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,

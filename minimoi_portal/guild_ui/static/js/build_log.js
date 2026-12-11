@@ -86,11 +86,23 @@ function passes(r) {
   return true;
 }
 
+// How a tab opens: grouped by status, in the server's order. The Ranked tab stays in rank order.
+const tabOrder = (r) => (ui.view === 'next' ? r.default_position : r.grouped_position);
+// Whether the rows on show are in blocks by status, so that each block gets a heading.
+const byStatus = () => ui.view !== 'next' && !ui.only && (ui.sort.k === 'status' || (ui.sort.k === 'rank' && ui.sort.dir > 0));
+
+function groupName(r) {
+  if (ui.pin && r.owner_rank) return 'Ranked';
+  if (!r.status_known) return 'Unreadable';
+  const name = nice(stageOf(r) || r.condition);
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
 function sortValue(r, k) {
   switch (k) {
     case 'rank': return r.owner_rank || Number.POSITIVE_INFINITY;
     case 'title': return r.title.toLowerCase();
-    case 'status': return r.status_known ? stageLabel(r) : r.status_label;
+    case 'status': return r.stage_place;
     case 'priority': return { critical: 0, high: 1, normal: 2, low: 3 }[r.priority] ?? 4;
     case 'notes': return (r.notes || '').toLowerCase();
     case 'author': return (r.spec_author || '￿').toLowerCase();
@@ -103,7 +115,7 @@ function sortValue(r, k) {
 
 function compare(a, b) {
   const { k, dir } = ui.sort;
-  if (k === 'rank' && dir > 0) return a.default_position - b.default_position;   // the table's own order, from the server
+  if (k === 'rank' && dir > 0) return tabOrder(a) - tabOrder(b);   // the tab's own order, from the server
   const va = sortValue(a, k); const vb = sortValue(b, k);
   if (va < vb) return -dir;
   if (va > vb) return dir;
@@ -135,7 +147,7 @@ function renderHead() {
   const tr = el('tr');
   for (const c of COLS) {
     if (ui.hidden.includes(c.k)) continue;
-    const sorted = ui.sort.k === c.k;
+    const sorted = c.k === (byStatus() ? 'status' : ui.sort.k);
     const th = el('th', { scope: 'col', 'data-col': c.k, 'aria-sort': sorted ? (ui.sort.dir > 0 ? 'ascending' : 'descending') : 'none' });
     const b = el('button', { type: 'button', 'data-bl-sort': c.k }, c.label);
     b.append(el('span', { class: 'bl-ar', 'aria-hidden': 'true' }, sorted && ui.sort.dir < 0 ? ' ▼' : ' ▲'));
@@ -250,6 +262,15 @@ function renderBody() {
     for (const c of visible) tr.append(cell(r, c.k));
     return tr;
   });
+  if (byStatus() && trs.length) {
+    const names = list.map(groupName);
+    for (let n = names.length - 1; n >= 0; n -= 1) {
+      if (n && names[n - 1] === names[n]) continue;
+      const size = names.filter((x) => x === names[n]).length;
+      trs.splice(n, 0, h('tr', { class: 'bl-group' }, h('th', { scope: 'colgroup', colspan: visible.length },
+        names[n], el('span', {}, ` · ${size}`))));
+    }
+  }
   if (!trs.length) {
     const tr = el('tr');
     tr.append(el('td', { colspan: visible.length, class: 'bl-empty' }, 'No items match. Clear filters or pick another view.'));
