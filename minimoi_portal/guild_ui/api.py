@@ -2033,9 +2033,13 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         with_html([reply])
 
     from .jobs_api import make_hook
+    from . import feature_environ
+    from .mc_tools_wiring import guard_card_claims
+    environ = feature_environ()                  # read now: the worker has no request context
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=make_hook(services, conv, principal, note, note_id, attachment_ids),
+        guard=lambda text: guard_card_claims(environ, principal, text),
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         release=lambda: _mc_release(principal), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
         header=lambda: floor_state.mc_view(services, notes_ok=True),
@@ -3006,6 +3010,12 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from domains.cos.claim_truth import enforce_file_claims
         from .mc import TurnResult
         guarded, _ = enforce_file_claims(result.text)
+        result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
+    if result.status == "answered":
+        from .mc import TurnResult
+        from . import feature_environ
+        from .mc_tools_wiring import guard_card_claims
+        guarded = guard_card_claims(feature_environ(), principal, result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
     if result.status == "answered":
         try:

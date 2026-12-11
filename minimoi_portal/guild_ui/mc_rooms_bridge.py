@@ -357,6 +357,11 @@ class Bridge:
         finally:
             conn.close()
 
+    def guard_reply(self, reply):
+        """The room's line for a reply that asks for a yes while Master Craftsman has no such card."""
+        from .mc_tools_wiring import guard_card_claims
+        return guard_card_claims(self.environ, self.principal, reply)
+
     def published_proposal(self, conversation_id):
         """The published, pending tool proposal MC left in this turn's conversation, as Records' room_proposal, or
         None. Code, words and digest come from guild.mc_tool_proposals, never from the model's reply."""
@@ -541,6 +546,7 @@ class Bridge:
                         _log.warning('MC room turn %s: refusal diagnostics unavailable', correlation)
                     if lines:
                         said = said.rstrip() + '\n\n' + '\n'.join(lines)
+                    said = self.guard_reply(said)
                     output = result('done', 'done', said)
                     try:
                         offer = self.published_proposal(conv['id'])
