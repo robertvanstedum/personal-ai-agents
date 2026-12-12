@@ -18,6 +18,7 @@ from pathlib import Path
 
 from core.canonical_json import digest
 from services.helper_seats import spend, types as T
+from services.partnership_tasks.charters import helper_candidate
 from services.partnership_tasks.client import TaskServiceUnavailable, command
 
 _log = logging.getLogger("helper")
@@ -46,19 +47,16 @@ class Worker:
 
     def due(self, task) -> bool:
         """Mine, chartered, and waiting on me: not started, or the lead asked for changes on the current set."""
-        if task.get("holder") != self.seat or (task.get("charter_ref") or {}).get("seat") != self.seat or task["state"] not in ("submitted", "working"):
+        if not helper_candidate(task, self.seat):
             return False
         if not task["artifact_sets"]:
             return True
-        kind = self.charter.types.get((task.get("charter_ref") or {}).get("type_id"))
-        if kind is None or len(task["artifact_sets"]) > kind["max_revisions"]:      # the task service would refuse another set
-            return False
-        current = task["artifact_sets"][-1]["digest"]
-        return any(r["reviewed_set_digest"] == current and r["verdict"] == "changes_requested" for r in task["reviews"])
+        kind = self.charter.types.get(task["charter_ref"].get("type_id"))
+        return kind is not None and len(task["artifact_sets"]) <= kind["max_revisions"]
 
     def pass_once(self) -> int:
         n = 0
-        for tid in self.client.held():
+        for tid in self.client.held(helper_candidates=True):
             task = self.client.get("task", tid)
             if task and self.due(task):
                 self.work(task)

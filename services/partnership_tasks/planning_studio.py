@@ -117,7 +117,9 @@ class Repository:
             yield
 
     def _refresh(self):
-        self._git('fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + self.branch + ':' + self.ref)
+        # Keep automatic maintenance attached so the fetch waits for its children.
+        self._git('-c', 'gc.autoDetach=false', '-c', 'maintenance.autoDetach=false',
+                  'fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/' + self.branch + ':' + self.ref)
         head = self._git('rev-parse', self.ref).decode().strip()
         if not SHA.fullmatch(head):
             raise Unavailable('planning_head_invalid')
