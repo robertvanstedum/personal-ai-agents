@@ -27,9 +27,9 @@ class Client:
     def get(self, kind, rid):
         return self.svc.get(kind, rid, self.token)
 
-    def held(self):
+    def held(self, *, helper_candidates=False):
         from services.partnership_tasks.views import work_for
-        return work_for(self.svc, self.token)["holds"]
+        return work_for(self.svc, self.token, helper_candidates=helper_candidates)["holds"]
 
 
 @pytest.fixture
@@ -171,3 +171,35 @@ def test_a_missing_answer_is_said_not_invented(tmp_path):
     (tmp_path / "repo").mkdir()
     out = T.repo_lookup(T.Ctx(repo_root=tmp_path / "repo", ask_model=lambda *a: 1 / 0), {"question": "what about kubernetes"})
     assert out["answer"] is None and "not proof" in out["note"]
+
+
+def test_idle_pass_uses_one_scoped_request_and_rechecks_candidates(rig):
+    from types import SimpleNamespace
+    from services.partnership_tasks.client import TaskClient
+    from services.partnership_tasks.http_api import create_app
+
+    svc, _, worker, *_ = rig
+    done = task(rig)
+    assert worker.pass_once() == 1
+    http = create_app(svc).test_client()
+    paths = []
+
+    class Session:
+        def request(self, method, url, headers, **kwargs):
+            paths.append(url)
+            response = http.open(url, method=method, headers=headers, data=kwargs["data"])
+            assert response.status_code in (200, 404)
+            return SimpleNamespace(status_code=response.status_code, json=response.get_json)
+
+    worker.client = TaskClient("", "tok-worker", session=Session())
+    assert worker.client.held() == [done]
+    paths.clear()
+    assert worker.pass_once() == 0
+    assert paths == ["/v1/work?helper_candidates=1"]
+    pending = task(rig, n="0002")
+    paths.clear()
+    assert worker.pass_once() == 1
+    assert paths[1] == "/v1/records/task/" + pending
+    assert "/v1/records/task/" + done not in paths
+    assert http.get(paths[0]).status_code == 401
+    assert http.get(paths[0] + "&seat=mc", headers={"Authorization": "Bearer tok-worker"}).status_code == 404

@@ -359,9 +359,10 @@ class TaskClient:
             raise TaskServiceUnavailable(f"outbox read failed: HTTP {r.status_code}")
         return r.json()
 
-    def held(self) -> list:
-        """The task ids this seat holds now."""
-        r = self._call("GET", "/v1/work")
+    def held(self, *, helper_candidates=False) -> list:
+        """Older servers ignore the filter and return all holds, still checked by the worker."""
+        path = "/v1/work?helper_candidates=1" if helper_candidates else "/v1/work"
+        r = self._call("GET", path)
         if r.status_code != 200:
             raise TaskServiceUnavailable(f"work read failed: HTTP {r.status_code}")
         return r.json().get("holds", [])

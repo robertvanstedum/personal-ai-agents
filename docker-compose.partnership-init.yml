@@ -1,0 +1,5 @@
+# Append to the staging operator stack that already defines partnership-tasks.
+# Do not import the planning writer's secrets or production settings into staging.
+services:
+  partnership-tasks:
+    init: true

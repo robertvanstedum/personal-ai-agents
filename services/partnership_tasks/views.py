@@ -13,6 +13,7 @@ again: saved items replay their receipts, missing ones are saved, nothing is dup
 from __future__ import annotations
 
 from core.canonical_json import digest
+from services.partnership_tasks.charters import helper_candidate
 from services.partnership_tasks.journal import JournalDamaged
 from services.partnership_tasks.service import ACTIVE_TASK, DIRS, StoreUnavailable
 
@@ -85,7 +86,7 @@ def primary_status(svc, token: str, task: dict) -> dict | None:
     return {"task_id": task["task_id"], "primary": primary, "ladder": ladder}
 
 
-def work_for(svc, token: str, seat: str | None = None) -> dict | None:
+def work_for(svc, token: str, seat: str | None = None, *, helper_candidates=False) -> dict | None:
     """A seat's own work; the principal may ask about any seat. Scoped to the caller's read scopes."""
     binding = svc.bindings.resolve(token, svc._clock())
     if binding is None:
@@ -94,6 +95,9 @@ def work_for(svc, token: str, seat: str | None = None) -> dict | None:
     if seat != binding.seat and not binding.is_owner:
         return None
     readable = binding.read_scopes
+    if helper_candidates:
+        return {"seat": seat, "holds": sorted(t["task_id"] for t in _all(svc, "task", readable)
+                                              if helper_candidate(t, seat))}
     tasks = {t["task_id"]: t for t in _all(svc, "task", readable)}
     active = [t for t in tasks.values() if t["state"] in ACTIVE_TASK]
     roles = {"leads": [], "holds": [], "waiting_on": [], "delegate_or_verifier": []}

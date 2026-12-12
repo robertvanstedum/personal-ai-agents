@@ -390,7 +390,8 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
         t = authenticated()
         if t is None:
             return jsonify(error="not_authenticated"), 401
-        out = work_for(svc, t, request.args.get("seat"))
+        out = work_for(svc, t, request.args.get("seat"),
+                       helper_candidates=request.args.get("helper_candidates") == "1")
         return _json(out) if out is not None else (jsonify(error="not_found"), 404)
 
     @app.get("/v1/open")

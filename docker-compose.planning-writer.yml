@@ -2,6 +2,7 @@
 # Only partnership-tasks receives this directory; never mount it into workers or agents.
 services:
   partnership-tasks:
+    init: true
     environment:
       PARTNERSHIP_PLANNING_CONFIG: /run/secrets/planning-writer/config.json
       PARTNERSHIP_REPOSITORIES_CONFIG: ${PARTNERSHIP_REPOSITORIES_CONFIG:-}

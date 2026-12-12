@@ -26,6 +26,19 @@ SEAT_FIELDS = {"seat", "version", "leads", "scopes", "readers", "daily_budget_us
 MAX_REVISIONS = 3
 
 
+def helper_candidate(task: dict, seat: str) -> bool:
+    """Cheap prefilter only. The worker rechecks the current task and its local revision budget."""
+    if task.get("holder") != seat or (task.get("charter_ref") or {}).get("seat") != seat:
+        return False
+    if task["state"] not in ("submitted", "working"):
+        return False
+    if not task["artifact_sets"]:
+        return True
+    current = task["artifact_sets"][-1]["digest"]
+    return any(r["reviewed_set_digest"] == current and r["verdict"] == "changes_requested"
+               for r in task["reviews"])
+
+
 class CharterRefused(ValueError):
     pass
 

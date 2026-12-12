@@ -201,6 +201,7 @@ services:
     mem_limit: 256m
 
   partnership-tasks:
+    init: true
     <<: *new-service
     image: ${MINIMOI_COS_SCHEDULER_IMAGE:?immutable reviewed scheduler image digest required}
     container_name: minimoi-partnership-tasks
