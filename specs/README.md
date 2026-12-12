@@ -1,0 +1,24 @@
+# MiniMoi specifications
+
+Start here to find the live area specs, their intent, and the code or procedures to check when a change crosses an area. Handoffs link to an area entry. A delivery record should link to the spec at the revision it describes.
+
+## Area map
+
+This table also defines the proposed path-to-spec map for advisory checks. Covered paths are repository-relative. A trailing slash means the whole directory. A path can belong to multiple areas. The map describes documentation coverage; the application release classifier decides what deploys.
+
+| Area | Purpose | Intent and build spec | Covered paths | Status |
+| --- | --- | --- | --- | --- |
+| [release-path](#release-path) | Test and promote the exact candidate safely | [Release path spec](release-path.md) | `.github/workflows/deploy.yml`, `.github/workflows/deploy-mc-agent.yml`, `.github/workflows/deploy-iotconnect.yml`, `.github/workflows/branch-guards.yml`, `.github/workflows/merge-note.yml`, `scripts/ci/`, `scripts/sync_docs.sh`, `scripts/operations/deploy_scoped_release.sh`, `scripts/operations/write_production_delivery_record.py`, `scripts/staging/beta_dev_deploy.py` | Starter |
+| [master-craftsman-tools](#master-craftsman-tools) | Expose approved tools and trustworthy build and release evidence | [Master Craftsman tools spec](../core/mc_tools/SPEC.md) | `core/mc_tools/`, `minimoi_portal/guild_ui/mc_tools_wiring.py`, `scripts/operations/write_production_delivery_record.py` | Starter |
+
+### Release path
+
+See the [release path spec](release-path.md). This is the first area to flesh out before changing staging or production promotion.
+
+### Master Craftsman tools
+
+See the [Master Craftsman tools spec](../core/mc_tools/SPEC.md). This is the starting point for work affecting Master Craftsman's reading surface or tool authority.
+
+## Decisions and architecture
+
+See [architecture decision records](../decisions/README.md) and the [architecture overview](../ARCHITECTURE.md).
