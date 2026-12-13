@@ -1,7 +1,9 @@
 """The release classifier must minimize restarts without guessing ownership."""
 
 from pathlib import Path
-from scripts.ci.classify_release import ALL_SERVICES, classify, guildhall
+from scripts.ci.classify_release import (
+    ALL_SERVICES, classify, guildhall, mc_agent_changes, release_class_with_stacks,
+)
 
 
 def test_document_only_release_has_no_services():
@@ -1403,3 +1405,25 @@ def test_mc_agent_cli_mode(tmp_path):
 
 def test_production_connector_is_a_workstation_operator_not_a_service():
     assert classify(["scripts/rooms/production_connector.py"]) == ("documents", ())
+
+def test_area_spec_layout_does_not_trigger_service_or_host_deploys():
+    paths = [
+        "specs/README.md", "specs/release-path.md", "decisions/0001-example.md",
+        "core/mc_tools/SPEC.md", "domains/records/SPEC.md", "core/jobs/INTENT.md",
+    ]
+    kind, services = classify(paths)
+    stacks = guildhall(paths, services)
+    assert services == ()
+    assert release_class_with_stacks(kind, stacks, paths, shipped=frozenset()) == "documents"
+    assert mc_agent_changes(paths, ("core/mc_tools/",)) == []
+
+
+def test_area_docs_preserve_real_code_and_explicit_host_shipments():
+    for changed in ("domains/records/api.py", "core/jobs/task.py", "specs/runner.py"):
+        paths = [changed, "domains/records/SPEC.md"]
+        assert classify(paths) == classify([changed])
+        assert guildhall(paths, classify(paths)[1]) == guildhall([changed], classify([changed])[1])
+    kind, services = classify(["core/jobs/SPEC.md"])
+    assert release_class_with_stacks(
+        kind, guildhall([], services), ["core/jobs/SPEC.md"], shipped={"core/jobs/SPEC.md"},
+    ) == "host"
