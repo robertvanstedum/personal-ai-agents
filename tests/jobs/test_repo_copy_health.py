@@ -37,6 +37,7 @@ def seen(path, text):
     (f"status=skipped commit={B} wanted={A} at=2026-11-14T10:00:00Z\n", "yellow", "repo_skipped"),
     (f"status=skipped commit= wanted={A} at=2026-11-14T10:00:00Z\n", "yellow", "repo_skipped"),
     (f"status=ok commit={B} wanted={A} at=2026-11-14T10:00:00Z\n", "yellow", "repo_behind"),
+    (f"status=held commit={B} wanted=unknown at=2026-11-14T10:00:00Z\n", "yellow", "repo_skipped"),
     ("garbage\n", "yellow", "repo_unreadable"),
     ("status=ok " + "x" * 2000, "yellow", "repo_unreadable"),
     (None, "unknown", "not_tracked"),                                 # no record yet: not watched, never healthy
@@ -70,7 +71,7 @@ def test_a_fail_marker_is_refused_for_this_kind(tmp_path):
 def test_the_shipped_list_reads_the_file_where_the_deploy_writes_it():
     job = registry.load().get("mc-repo-copy-deploy")
     assert job.host == "ec2" and job.evidence == {"kind": "repo_copy", "path": "/opt/minimoi/mc/work/REPO_COPY_STATUS.txt"}
-    assert "S=/opt/minimoi/mc/work/REPO_COPY_STATUS.txt" in (REPO / ".github/workflows/deploy.yml").read_text()
+    assert '"$MC_DIR/work/REPO_COPY_STATUS.txt"' in (REPO / "scripts/operations/mc_repo_refresh.sh").read_text()
 
 
 def test_mc_job_health_block_shows_it(tmp_path):
@@ -84,3 +85,16 @@ def test_mc_job_health_block_shows_it(tmp_path):
     text = jobs_health.block("robert", environ={"MINIMOI_SUPERVISION_OWNER": "robert"}, now=NOW, root=str(folder),
                              registry_loader=lambda: reg)
     assert "[watch] MC repository copy (ec2): the deploy could not refresh MC's repository copy" in text
+
+
+@pytest.mark.parametrize("kind", ["pipe", "link"])
+def test_only_a_plain_file_is_read(tmp_path, kind):
+    import os
+    path = tmp_path / "s.txt"
+    if kind == "pipe":
+        os.mkfifo(path)                                              # opening it the ordinary way would wait for ever
+    else:
+        (tmp_path / "other").write_text(f"status=ok commit={A} wanted={A} at=2026-11-14T10:00:00Z\n")
+        path.symlink_to(tmp_path / "other")
+    _, verdict = health.observe(entry(path).jobs[0], {}, NOW)
+    assert (verdict.state, verdict.code) == ("yellow", "repo_unreadable")

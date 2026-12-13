@@ -259,7 +259,8 @@ def test_the_scheduler_image_holds_what_the_helpers_run():
     assert "COPY services/helper_seats/" in text and "COPY config/partnership/charters/" in text
 
 
-def test_mc_nightly_refresh_works_from_cron_as_the_repos_owner():
+def test_mc_nightly_refresh_is_scheduled_by_the_refresh_script():
     text = _text("scripts/operations/deploy_mc_container_ec2.sh")
-    assert "root /usr/sbin/runuser -u ec2-user -- /usr/bin/env HOME=/home/ec2-user git -C %s pull -q --ff-only" in text
+    assert 'bash "$REPO_REFRESH" install-cron' in text
+    assert "scripts/mc_repo_refresh.sh refresh nightly >>" in _text("scripts/operations/mc_repo_refresh.sh")
     assert 'install -d -m 0711 -o root -g root "$MC_DIR"' in text and 'install -d -m 0700 -o root -g root "$MC_DIR"' not in text

@@ -85,6 +85,8 @@ class Job:
     active_from: datetime | None = None
     healthy: str = ""
     retired: bool = False
+    optional: bool = False              # a best-effort extra (e.g. the Dropbox copy; S3 is the main backup): never red,
+    #                                     never escalates, never pages; its problems show as watch (Robert, 29 Nov 2026)
     status_root: str = "jobs"
     evidence: dict = field(default_factory=lambda: {"kind": "status_file"})
 
@@ -207,6 +209,9 @@ def parse(doc: object) -> Registry:
         retired = raw.get("retired", False)
         if not isinstance(retired, bool):
             raise RegistryError(f"{where}: retired must be true or false")
+        optional = raw.get("optional", False)
+        if not isinstance(optional, bool):
+            raise RegistryError(f"{where}: optional must be true or false")
         healthy = raw.get("healthy", "")
         if not isinstance(healthy, str):
             raise RegistryError(f"{where}: healthy must be text")
@@ -223,8 +228,8 @@ def parse(doc: object) -> Registry:
             expected_every_s=expected, missed_after_s=missed, stuck_after_s=_int(raw, "stuck_after_s", where),
             status_file=status_file, owner=_text(raw, "owner", where), runbook=_text(raw, "runbook", where),
             grace_s=_int(raw, "grace_s", where, minimum=0) if "grace_s" in raw else DEFAULT_GRACE_S,
-            active_from=active, healthy=healthy.strip(), retired=retired, status_root=status_root,
-            evidence=evidence))
+            active_from=active, healthy=healthy.strip(), retired=retired, optional=optional,
+            status_root=status_root, evidence=evidence))
     return Registry(tuple(jobs))
 
 

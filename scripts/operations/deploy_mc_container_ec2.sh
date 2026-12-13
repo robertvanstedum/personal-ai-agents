@@ -30,6 +30,7 @@ JUDGMENT_TOOL=$ROOT/scripts/judgment_store.py
 # database from the host would create root-owned side files in MC's volume.
 MC_DB_DIR=/var/lib/docker/volumes/minimoi-mc-state/_data/agents/mc-chat/agent
 CRON_FILE=/etc/cron.d/minimoi-mc-judgment
+REPO_REFRESH=$ROOT/scripts/mc_repo_refresh.sh
 REGISTRY=332704997792.dkr.ecr.us-east-1.amazonaws.com
 RELAY_URL=http://mc-relay:8790/v1
 CHAT_MODEL=openclaw/mc-chat
@@ -92,17 +93,18 @@ relay_health() {
 
 prepare() {
   install -d -m 0750 -o 1000 -g 1000 "$MC_DIR/work" "$MC_DIR/inbox" "$MC_DIR/workshops" "$MC_DIR/apprenticeship"
-  # 0711, not 0700: the repo's owner (uid 1000) must pass through to pull. Nothing here can be listed, and each thing inside keeps its own mode.
+  # 0711, not 0700: the repo's owner (uid 1000) must pass through to it. Nothing here can be listed, and each thing inside keeps its own mode.
   install -d -m 0711 -o root -g root "$MC_DIR"
   # The judgment store: owner-only and never mounted into any container (spec §7b). The collector runs as root.
   install -d -m 0700 -o root -g root "$ROOT/private" "$JUDGMENT"
   # Nightly collection inside the standing batch window (midnight-6am Chicago), after the other early jobs.
   ( umask 022
-    # 04:40: refresh MC's repo clone from GitHub (MC itself cannot reach GitHub); fast-forward only, as its owner, never root:
-    # MC can write to this clone, so root must not run git in it. The full path because cron's PATH has no sbin; HOME because
-    # runuser keeps root's, which uid 1000 cannot read.
-    printf 'CRON_TZ=America/Chicago\n40 4 * * * root /usr/sbin/runuser -u ec2-user -- /usr/bin/env HOME=/home/ec2-user git -C %s pull -q --ff-only >> %s/logs/mc-repo-refresh.log 2>&1\n50 4 * * * root %s collect >> %s/logs/mc-judgment-collect.log 2>&1\n' \
-      "$MC_DIR/repo" "$ROOT" "$ROOT/scripts/deploy_mc_container_ec2.sh" "$ROOT" > "$CRON_FILE" )
+    printf 'CRON_TZ=America/Chicago\n50 4 * * * root %s collect >> %s/logs/mc-judgment-collect.log 2>&1\n' \
+      "$ROOT/scripts/deploy_mc_container_ec2.sh" "$ROOT" > "$CRON_FILE" )
+  # The 04:40 refresh of MC's repository copy has its own script and cron file (shipped by the main deploy).
+  if [[ -d "$MC_DIR/repo" && -f "$REPO_REFRESH" ]]; then
+    MINIMOI_MC_DIR="$MC_DIR" bash "$REPO_REFRESH" install-cron || log "WARNING: the repository refresh schedule was not written"
+  fi
   if [[ ! -f "$MC_ENV" ]]; then
     ( umask 077
       printf 'MC_CONTAINER_GATEWAY_TOKEN=%s\nMC_RELAY_CALLER_TOKEN=%s\n' \
@@ -120,12 +122,8 @@ prepare() {
   # MC's web fetch (#584): the portal's credential for the mc-fetch service. mc-fetch gets it from mc.env; the portal
   # reads the same value from /run/secrets/mc/mc-fetch-token (written below). Never printed.
   grep -q '^MC_FETCH_TOKEN=' "$MC_ENV" || printf 'MC_FETCH_TOKEN=%s\n' "$(openssl rand -base64 48 | tr -d '/+=\n' | cut -c1-48)" >> "$MC_ENV"
-  # Governed artifacts (same path inside MC as the portal names) and a self-contained repo clone (main only).
+  # Governed artifacts (same path inside MC as the portal names).
   install -d -m 0750 -o 1000 -g 1000 "$MC_DIR/artifacts"
-  if [[ ! -d "$MC_DIR/repo/.git" ]]; then
-    git clone -q --depth 50 --single-branch --branch main https://github.com/robertvanstedum/personal-ai-agents.git "$MC_DIR/repo"
-    chown -R 1000:1000 "$MC_DIR/repo"
-  fi
   # The portal's MC files (mounted read-only at /run/secrets/mc) and stores. The policy comes from the release; its
   # authority record only from `approve-policy` with Robert's words; registries start empty.
   install -d -m 0700 -o root -g root "$MC_DIR/portal" "$ROOT/data/mc-lessons"
@@ -182,6 +180,16 @@ PY
   log "policy ${revision} (${digest:0:12}) approved by Robert"
 }
 
+first_repo_copy() {   # TAG: a self-contained copy of the repository (main), made before MC starts and mounts part of it
+  [[ -d "$MC_DIR/repo/.git" ]] && return 0
+  [[ -f "$REPO_REFRESH" ]] || die "missing $REPO_REFRESH; the main deploy installs it"
+  [[ -d "$MC_DIR/repo" ]] || install -d -m 0755 -o 1000 -g 1000 "$MC_DIR/repo"
+  # The same confined step as every later refresh. A copy that is already there but could not be updated is left as it is.
+  MINIMOI_MC_DIR="$MC_DIR" MINIMOI_MC_REFRESH_IMAGE="$REGISTRY/minimoi/cos-scheduler:$1" bash "$REPO_REFRESH" refresh \
+    || [[ -d "$MC_DIR/repo/prototype-lab" ]] || die "could not make MC's repository copy"
+  MINIMOI_MC_DIR="$MC_DIR" bash "$REPO_REFRESH" install-cron || log "WARNING: the repository refresh schedule was not written"
+}
+
 deploy() {
   local tag="${1:-}"
   [[ "$tag" =~ $TAG_ERE ]] || die "invalid release tag '$tag'"
@@ -190,6 +198,7 @@ deploy() {
   refresh_mc_layer
   aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
   mc_compose "$tag" pull
+  first_repo_copy "$tag"
   mc_compose "$tag" up -d --remove-orphans
   echo "$tag" > "$MC_DIR/RELEASE"
   for _ in $(seq 1 36); do

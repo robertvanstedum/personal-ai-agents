@@ -25,6 +25,14 @@ ALL_SERVICES = (
 PYTHON_SERVICES = ALL_SERVICES[:7]
 
 
+def _is_area_document(path: str) -> bool:
+    """Recognize the spec layout independently of the advisory area map."""
+    directory, _, name = path.rpartition("/")
+    return name in ("SPEC.md", "INTENT.md") or (
+        name.endswith(".md") and directory.split("/", 1)[0] in ("specs", "decisions")
+    )
+
+
 def _is_release_only(path: str) -> bool:
     exact = {
         "README.md", "README.pdf", "ARCHITECTURE.md", "ARCHITECTURE.pdf",
@@ -479,7 +487,7 @@ GUILDHALL_RECORDS_PREFIXES = ("domains/records/", "services/records_runtime.py",
 
 def guildhall(paths: list[str], services: tuple[str, ...]) -> dict:
     """{"guildhall": bool, "rooms_worker_image": bool, "reasons": [...]}: whether this release refreshes the Guildhall stack."""
-    paths = [item.strip() for item in paths if item.strip()]
+    paths = [path for item in paths if (path := item.strip()) and not _is_area_document(path)]
     worker = [p for p in paths if p.startswith(GUILDHALL_WORKER_IMAGE_PREFIXES) or p in GUILDHALL_WORKER_IMAGE_FILES]
     reasons = []
     if worker:
@@ -513,7 +521,7 @@ def shipped_host_scripts(root: Optional[Path] = None) -> frozenset[str]:
 
 def touches_host_scripts(paths, shipped: Optional[frozenset] = None) -> bool:
     shipped = shipped_host_scripts() if shipped is None else shipped
-    return any(p == HOST_SCRIPTS_CONFIG or p in shipped or p.startswith(HOST_SCRIPT_PREFIXES)
+    return any(p in shipped or (not _is_area_document(p) and (p == HOST_SCRIPTS_CONFIG or p.startswith(HOST_SCRIPT_PREFIXES)))
                for p in (item.strip() for item in paths) if p)
 
 
@@ -555,7 +563,8 @@ def mc_image_sources(root: Optional[Path] = None) -> tuple[str, ...]:
 
 def mc_agent_changes(paths: list[str], sources: tuple[str, ...]) -> list[str]:
     """Changed paths the MC image holds."""
-    return sorted({p.strip() for p in paths if p.strip() and any(p.strip() == s or (s.endswith("/") and p.strip().startswith(s))
+    return sorted({p.strip() for p in paths if p.strip() and not _is_area_document(p.strip())
+                   and any(p.strip() == s or (s.endswith("/") and p.strip().startswith(s))
                                                                     for s in sources)})
 
 
@@ -569,6 +578,8 @@ def classify(paths: list[str],
     (or None when it cannot tell); without it a production Compose change is full."""
     services: set[str] = set()
     for path in (item.strip() for item in paths if item.strip()):
+        if _is_area_document(path):
+            continue
         if path == PROD_COMPOSE:
             changed = compose_diff() if compose_diff else None
             if changed is None:
