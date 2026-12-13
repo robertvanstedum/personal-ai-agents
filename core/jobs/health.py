@@ -37,7 +37,8 @@ NEEDS_ACTION, WATCH, FINE = "needs action", "watch", "fine"
 SEVERITY_ORDER = {NEEDS_ACTION: 0, WATCH: 1, FINE: 2}
 RED_CODES = ("failed", "missed", "stuck", "never_ran", "no_success", "not_registered")
 REPO_CODES = ("repo_skipped", "repo_behind", "repo_unreadable")      # MC's repository copy (#585)
-WATCH_CODES = ("late", "warn", "skew", "report_stale", "report_missing", "report_unreadable") + REPO_CODES
+WATCH_CODES = ("late", "warn", "skew", "report_stale", "report_missing", "report_unreadable",
+               "optional_failed") + REPO_CODES
 REPO_COPY_MAX = 1024                # the deploy writes one short line
 TAIL_BYTES = 4096
 TAIL_LINES = 5
@@ -53,6 +54,7 @@ HOW = {"failed": "last run failed", "missed": "no completed run in time", "stuck
        "report_stale": "no new watchdog report", "report_missing": "no watchdog report has arrived",
        "report_unreadable": "watchdog report unreadable", "ok": "ok",
        "not_registered": "expected, but not in the jobs registry, so nothing runs or watches it",
+       "optional_failed": "an optional extra failed (not the main copy); fix when convenient",
        "repo_skipped": "the deploy could not refresh MC's repository copy, so MC reads older code",
        "repo_behind": "MC's repository copy is not at the commit the deploy wanted",
        "repo_unreadable": "the deploy's record of MC's repository copy is unreadable"}
@@ -79,7 +81,16 @@ def _tail_has(path: Path, marker: str) -> bool:
 
 
 def observe(job, roots: dict, now: datetime):
-    """``(doc, verdict)``. ``doc`` is the job's status document (or one built from a file's write time), or None."""
+    """``(doc, verdict)``. ``doc`` is the job's status document (or one built from a file's write time), or None.
+
+    An optional job's red becomes yellow ``optional_failed``: visible, never paged (registry ``optional``)."""
+    doc, verdict = _observe(job, roots, now)
+    if getattr(job, "optional", False) and verdict.state == "red":
+        verdict = judge.Verdict("yellow", "optional_failed", verdict.key)
+    return doc, verdict
+
+
+def _observe(job, roots: dict, now: datetime):
     kind = job.evidence.get("kind", "status_file")
     if kind == "none":
         return None, judge.Verdict("unknown", "not_tracked", "none")
@@ -186,6 +197,8 @@ def host_report(reg, host: str, roots: dict, now: datetime, previous: dict | Non
                       "last_success_at": (doc or {}).get("last_success_at"), "off_since": since,
                       "summary": (doc or {}).get("summary", "")
                       if job.evidence.get("kind") in ("status_file", "repo_copy") else ""})
+        if job.optional:
+            items[-1]["optional"] = True
     report = {"schema_version": REPORT_VERSION, "host": host, "checked_at": status.iso(now),
               "worst": judge.worst(i["light"] for i in items if i["code"] != "not_tracked"),
               "counts": _counts(items), "items": items}
@@ -275,6 +288,8 @@ def _counts(items) -> dict:
 
 def severity(item: dict) -> str:
     code = item.get("code")
+    if item.get("optional"):                          # best-effort extras are watched, never escalated or paged
+        return WATCH if item.get("light") in ("yellow", "red") or code in WATCH_CODES else FINE
     if code in RED_CODES or item.get("light") == "red":
         return NEEDS_ACTION
     if code == "report_stale" and (item.get("off_for_s") or 0) > SILENT_ACTION_S:
