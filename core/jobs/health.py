@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from datetime import datetime
 from pathlib import Path
 
@@ -118,7 +119,10 @@ def _repo_fields(path: Path) -> dict | None:
     """The deploy's ``status=.. commit=.. wanted=.. at=..`` line as a dict, or None when there is no such file yet.
     Raises ValueError when it is there but not that line."""
     try:
-        with open(path, "rb") as f:
+        # The folder is writable by the agent: take only a plain file, and never wait on a pipe put there.
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise ValueError("not a file")
             raw = f.read(REPO_COPY_MAX + 1)
     except FileNotFoundError:
         return None
@@ -131,7 +135,7 @@ def _repo_fields(path: Path) -> dict | None:
         key, sep, value = part.partition("=")
         if sep and key in ("status", "commit", "wanted", "at"):
             fields[key] = value
-    if fields.get("status") not in ("ok", "skipped"):
+    if fields.get("status") not in ("ok", "skipped", "held"):
         raise ValueError("no status")
     return fields
 
@@ -149,7 +153,7 @@ def repo_copy(path: Path):
     commit, wanted = sha(fields.get("commit")), sha(fields.get("wanted"))     # only a commit id reaches a report
     moment = status.iso(status.parse_time(fields.get("at")))
     short = lambda v: v[:12] if v else "unknown"                                              # noqa: E731
-    if fields["status"] == "skipped":
+    if fields["status"] in ("skipped", "held"):                 # held: frozen by the operator, so not at the release
         code = "repo_skipped"
     elif not commit or (wanted and commit != wanted):
         code = "repo_behind"

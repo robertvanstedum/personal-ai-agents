@@ -32,6 +32,24 @@ binding is written for the container).
 - Tokens are generated on the host into `/opt/minimoi/mc/mc.env` (root, 0600) and never printed. `switch mc` copies the
   relay caller token into `/opt/minimoi/.env` as `MC_RUNTIME_TOKEN`. (Moving both into Parameter Store is a follow-up.)
 
+## MC's repository copy
+
+`scripts/operations/mc_repo_refresh.sh` (installed by the main deploy to `/opt/minimoi/scripts/`) keeps
+`/opt/minimoi/mc/repo` current: on each deploy at the released commit, and nightly at 04:40 Chicago from `main`
+(`/etc/cron.d/minimoi-mc-repo-refresh`). It fetches into `mc/repo-source.git` on the host; a container with no network
+writes the files and a fresh `.git`.
+
+- Result: `mc/work/REPO_COPY_STATUS.txt` (`status=ok|skipped|held ... reason=`), read by job health.
+- `reason=local_changes`: a file in the copy differs from what was last applied, so nothing was changed. The log names up
+  to five files. Move or restore them, then run `mc_repo_refresh.sh refresh`. If the copy is simply behind, add the
+  commit it holds to `mc/repo-source.git/pending` and run it again.
+- `reason=local_commits`: the copy's `.git` holds a branch, a stash or a commit that is nowhere else. Move that work
+  out, or delete it, then run it again. A deleted file comes back without being asked.
+- After redeploying an MC release older than this script, run `mc_repo_refresh.sh install-cron`: the older release
+  script writes the earlier schedule again.
+- Freeze the copy: `touch /opt/minimoi/mc/repo-refresh.hold`; remove it to resume.
+- Do not run `git` on the host inside the copy.
+
 ## Steps
 
 1. **Main release** with the gate and the network. No behavior change: `MINIMOI_GUILD_CHAT` stays `cos`. Check the
