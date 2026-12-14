@@ -1,0 +1,15 @@
+a943197ea3955da04845ee95318ba64fc5faa327004e55e444a6d663bc1d414b  native_coordination-1.0.0-py3-none-any.whl
+PASS permissions, cross-domain denial, changed recipient, fresh approval, 16 racing claims
+PASS explicit function grants, direct table denial, expiry and oversight
+PASS pinned recipient, withdrawal retry, altered command, timer and late return
+PASS synthetic consumer, role projections and separate-process JSON reads
+PASS 105 concurrent admissions and revocation after pickup
+PASS crash recovery, replay, revoked twin, verified return and acceptance
+PASS two-page 108-item oversight inbox with held and revoked work
+PASS crash recovery, replay, revoked twin, verified return and acceptance
+PASS two-page 108-item oversight inbox with held and revoked work
+PASS logical restore into an isolated second database
+PASS MiniMoi Bindings, conversation restriction, separate owner, revocation, 8-step review
+PASS isolated private cluster, updated admission validation
+PASS browser 1280 accepted
+PASS browser 390 held

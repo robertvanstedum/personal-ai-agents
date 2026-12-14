@@ -1,0 +1,19 @@
+# Standalone native coordination · 1.0.0
+
+Decision of 14 December 2026. Native PostgreSQL is the implementation. This replaces the proposed Dapr-first sequence in package 43. Preserve the pilot and comparison artifacts through production deployment. Future reuse and retirement remain open. No competing runtime or automatic substitution.
+
+## First complete route
+
+A lead requests a read-only review for a conversation. A coordinator accepts responsibility for arranging it and records a recipient and reason. Only a separate approver may approve that exact offer with its K code. A required recipient cannot be changed. An offer can be replaced before pickup under a new revision and approval. After the due time the approved reviewer claims once and returns text. An independent Python participant verifies the exact returned bytes. The lead accepts the verified result. Both partners can reconstruct what happened. Ordinary conversation uses no command.
+
+Install without application code. PostgreSQL authenticates each principal. A configured route binds one installation, domain, approver, lead, coordinator, reviewer and verifier with an expiry. Work also has its own deadline. Actors have no table privileges. Revoking a route blocks new effects and old retries. Opaque work and command IDs are stable across restart. The work row is the only inbox entry. Store the transition, actor, reason, result digest and replay receipt atomically. Caller retries reuse the command ID and original intent. A stale revision, cross-route read, expired grant or changed packet must fail closed. No external sends, model calls or arbitrary tools are authorized.
+
+The lead can withdraw before pickup. After pickup stop means hold for investigation, never automatic reissue. Late or conflicting results cannot close a hold. An overdue or disabled assignment remains visible to its lead for oversight. The inbox is pulled, with bounded pages and no autonomous retry loop. No external notification guarantee in this slice.
+
+## Acceptance
+
+Use an isolated PostgreSQL installation with distinct login roles, synthetic reviewers and no application imports. Test conflicting claims, wrong approvals, re-routing, revocation, delayed pickup, stale claims, direct access denial, receipt recovery after restart, independent verification and multiple domains. Build a wheel and run tests against its installed contents. Preserve a reproducible receipt. This version is for standalone review and isolated development. Connected MiniMoi authorization, independent external effect reconciliation, production restore and rolling upgrades require separate proof.
+
+## Field visibility and grants
+
+The lead and coordinator share the authorized case history. Only the independent approver sees a pending approval code. A reviewer receives inbox metadata when due and may see the brief only while holding the claim. A verifier sees the submitted text and digest only during verification. A revoked grant removes all operational rights for that route. The original lead retains oversight and the right to stop. Database function privileges apply across all routes assigned to a login, while route checks apply on each call. Deprovision retired login roles separately. Inbox pagination uses stable UUID ordering, without a time-order guarantee.
