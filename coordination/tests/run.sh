@@ -11,11 +11,19 @@ python -m pip wheel --no-deps --no-build-isolation --no-index --no-cache-dir -w 
 python -m pip install --no-deps --no-index --no-cache-dir --target "$trial/lib" "$trial"/*.whl
 shasum -a 256 "$trial"/*.whl
 export PYTHONPATH="$trial/lib"
+python tests/oversight_bounds.py
 initdb -U owner -D "$trial/db" -A trust --encoding=UTF8 --locale=C >/dev/null
 pg_ctl -D "$trial/db" -l "$trial/log" -o "-h '' -k $trial -p $PGPORT" -w start
 python tests/exercise.py
+createdb -T postgres oversight_test
+if [[ -n "${OVERSIGHT_SOAK_SECONDS:-}" ]]; then
+  PGDATABASE=oversight_test python -u tests/oversight.py soak
+else
+  PGDATABASE=oversight_test python tests/oversight.py
+fi
 pg_ctl -D "$trial/db" -m immediate -w stop
 pg_ctl -D "$trial/db" -l "$trial/log" -o "-h '' -k $trial -p $PGPORT" -w start
+PGDATABASE=oversight_test python tests/oversight_recover.py
 pg_dump --format=custom --file="$trial/backup" postgres
 python tests/exercise.py recover
 # Repeat recovery on a logical backup with the same role catalog. No external sends.
@@ -25,4 +33,10 @@ PGDATABASE=restored python tests/exercise.py recover
 echo "PASS logical restore into an isolated second database"
 if [[ -n "${MINIMOI_CHECKOUT:-}" ]]; then
   PYTHONPATH="$trial/lib:$PWD:$MINIMOI_CHECKOUT" python tests/minimoi_contract.py
+fi
+createdb transition_test
+PGDATABASE=transition_test python tests/upgrade.py
+if [[ -n "${REVIEW_SOAK_SECONDS:-}" ]]; then
+  createdb load_test
+  PGDATABASE=load_test python -u tests/endurance.py
 fi

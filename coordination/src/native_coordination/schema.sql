@@ -71,7 +71,7 @@ BEGIN
     END IF;
     SELECT * INTO prior FROM event WHERE actor=who AND command_id=cid;
     IF FOUND THEN
-        IF who<>r.lead AND (r.revoked IS NOT NULL OR clock_timestamp()>=r.expires) THEN
+        IF NOT (who=r.lead AND action_in='stop') AND (r.revoked IS NOT NULL OR clock_timestamp()>=r.expires) THEN
             RAISE EXCEPTION 'unavailable';
         END IF;
         IF prior.intent <> fingerprint THEN RAISE EXCEPTION 'command reused'; END IF;
@@ -110,6 +110,9 @@ BEGIN
         w.phase := 'assigned';
     ELSIF action_in='offer' AND who=r.coordinator AND w.phase IN ('assigned','offered','queued')
         AND why IS NOT NULL AND dest.expires>=w.deadline THEN
+        IF (SELECT count(*) FROM event WHERE work_id=wid AND action='offer') >= 8 THEN
+            RAISE EXCEPTION 'offer budget exhausted';
+        END IF;
         -- Same accountable parties. Approval re-reads the destination grant on its own call.
         w.route_id := dest.id; w.phase := 'offered';
         w.approval := 'K-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,12));
@@ -149,7 +152,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, coordination, pg_tem
        'conversation',w.conversation,'pin',w.pin,'engine',w.engine,
        'approval',CASE WHEN session_user=r.approver AND statement_timestamp()<w.deadline THEN w.approval END,
        'history',(SELECT jsonb_agg(jsonb_build_object('revision',e.revision,'actor',e.actor,
-         'action',e.action,'reason',e.reason,'at',e.recorded,'phase',e.phase,'route',e.route_id,
+         'command_id',e.command_id,'action',e.action,'reason',e.reason,'at',e.recorded,'phase',e.phase,'route',e.route_id,
          'recipient',p.reviewer,'digest',e.digest) ORDER BY e.revision)
          FROM event e JOIN route p ON p.id=e.route_id WHERE e.work_id=w.id))
        ELSE '{}'::jsonb END

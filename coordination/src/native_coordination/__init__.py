@@ -32,7 +32,9 @@ def grant_route(dsn, route, installation, domain, approver, lead, coordinator, r
             cur.execute("""SELECT 1 FROM pg_catalog.pg_roles WHERE rolname::text=%s
                 AND rolcanlogin AND NOT rolsuper AND NOT rolcreaterole
                 AND NOT rolcreatedb AND NOT rolbypassrls AND NOT rolreplication
-                AND rolname<>current_user""", (actor,))
+                AND rolname<>current_user
+                AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m
+                                WHERE m.member=pg_roles.oid)""", (actor,))
             if not cur.fetchone():
                 raise ValueError("Expected a dedicated unprivileged login")
             cur.execute(sql.SQL("GRANT USAGE ON SCHEMA coordination TO {}").format(sql.Identifier(actor)))
