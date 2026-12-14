@@ -83,6 +83,9 @@
               <summary aria-label="More for this chat" title="More">⋯</summary>
               <div class="conv-menu" data-conv-menu>
                 <button id="history-open" type="button">History</button>
+                {% if native_review_thread %}
+                <a data-native-review-thread="{{ native_review_thread }}" hidden>Text reviews</a>
+                {% endif %}
                 <div class="conv-menu-rule"></div>
                 <button id="both-open" type="button" aria-pressed="false">Side by side with MC <kbd>Ctrl `</kbd></button>
                 <button id="popout" type="button" aria-label="Open conversation in a window">Open in its own window</button>

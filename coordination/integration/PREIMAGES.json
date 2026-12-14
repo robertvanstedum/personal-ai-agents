@@ -1,0 +1,61 @@
+{
+  "foundation43_head": "654f5e5d4f82b2c756cfdd24a0491c50be6b8291",
+  "files": {
+    "core/native_review_wire.py": {
+      "before": null,
+      "after": "09e83fdda0f66bca28c2af42865c2fceb95beb193d226defd34b1d6031c0e341"
+    },
+    "domains/cos/chief_of_staff.py": {
+      "before": "eb3560890b856de8859cec621a8e89f42627b35af229703d0720bd0f6c32317f",
+      "after": "63aff4bd503ca04e7c2c4f86a6dbd22d716e3194720dffd099a447dac95ea7a0"
+    },
+    "domains/cos/native_review.py": {
+      "before": null,
+      "after": "93a7d54e1b331ac0d2b0cde89cfcf2ef4363ca97580f2b6f3e13ea394cd8602c"
+    },
+    "domains/cos/static/cos-history-ui.js": {
+      "before": "9d4a9b67140be65848893d8a262b5e016205f89f158d38ce0fd3f12dca946b60",
+      "after": "549da36f1e92227dd0b206f52953a83a74bf75c6dd1ff486a67285e4f54034ec"
+    },
+    "domains/cos/templates/cos_ui.html": {
+      "before": "772d499877c2dadb08d63652f6957c2c5906e6a2485aee6b585dc23f7badc40c",
+      "after": "972b194d205799ae18f78d9b691c49927b1384ab0516fc0961ac943a69c2a5df"
+    },
+    "minimoi_portal/app.py": {
+      "before": "ddf58eba4edf4a5ea1c6ea7c8783b3e5b6bac5744b6d4d4cf991cdde3d2c1cb4",
+      "after": "b7174df3e5aaf894229e1d0ea28c620d8bc38649f33c808f29b6dc5461eef00c"
+    },
+    "minimoi_portal/guild_ui/pages.py": {
+      "before": "ce4c515d3f5f366d27b3575709fb17cbc7287917f5297be4f377ac040ad26f98",
+      "after": "76b38c56ff3fc4051b72b98ed1e1795f3496c5b9bc43afa9b2982847ca2a99e5"
+    },
+    "minimoi_portal/guild_ui/templates/guild_floor/_mc_conversation.html": {
+      "before": "cc1fb60615f1ceb8cf58d264956e1ce99ac2a87c5f2ef68b72f271d2cf33a74e",
+      "after": "3defbf7562ece90cc60137f4f632b9b30b31c27b3f0e1faa6f34b0eea6222df3"
+    },
+    "minimoi_portal/native_review.py": {
+      "before": null,
+      "after": "2aedd6ddbd746aa2488c399c4800a158141a228ddaeaa3847ffb33f85b27a19e"
+    },
+    "minimoi_portal/native_review_store.py": {
+      "before": null,
+      "after": "a07d2d9ba8b4a40f84c3cc966f07d959e95a878a98e39f8133211fa77190541d"
+    },
+    "minimoi_portal/static/native-review.css": {
+      "before": null,
+      "after": "7bc7433620632b8972297d847d130ecdcd36c2f097754dd4ab90973f1d94b1d7"
+    },
+    "minimoi_portal/static/native-review.js": {
+      "before": null,
+      "after": "f843c7f9e929d98fbd8e56f8630a96e0b5c5c3562fe37bed8e3f8da0fa94d765"
+    },
+    "minimoi_portal/templates/native_review.html": {
+      "before": null,
+      "after": "68d5b66343024cfc351755451a718f39518ce827084a2e2a930460924df36436"
+    },
+    "tests/native_review/test_host.py": {
+      "before": null,
+      "after": "9aa944412c2c3b5c159f2621a1a7661e8f8e64ba5983a8fd17f91a149a4f5626"
+    }
+  }
+}

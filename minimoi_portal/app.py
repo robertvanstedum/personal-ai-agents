@@ -155,6 +155,7 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
 from minimoi_portal import auth as _auth          # noqa: E402
 from minimoi_portal import proxy as _proxy        # noqa: E402
 from minimoi_portal import csrf as _csrf          # noqa: E402
+from minimoi_portal import native_review as _native_review  # noqa: E402
 from minimoi_portal import guest_data as _gdata   # noqa: E402
 from minimoi_portal import domain_auth as _dauth  # noqa: E402
 from minimoi_portal.workspaces import (           # noqa: E402
@@ -379,6 +380,7 @@ def login():
                     )
             if _auth.check_must_change_password(user["username"]):
                 return redirect(url_for("account_password", forced=1))
+            _native_review.on_password_login(app, session["user"])
             next_url = _safe_return_path(request.args.get("next")) or url_for("dashboard")
             return redirect(next_url)
 
@@ -421,7 +423,10 @@ def forgot_password():
 
 @app.route("/logout")
 def logout():
+    review_revoked = _native_review.on_logout(app)
     session.clear()
+    if not review_revoked:
+        return _private((jsonify(error="Signed out in this browser. Review session revocation could not be confirmed."), 503))
     return redirect(url_for("landing"))
 
 
@@ -844,6 +849,8 @@ def cos_root():
 @_require_owner
 def cos_proxy(path):
     user = _current_user()
+    if path.startswith("internal/cos/v1/native-review/"):
+        return _private((jsonify(error="not_found"), 404))
     direct_voice = path.strip("/").startswith(COS_DIRECT_VOICE_PREFIX)
     if request.method != "GET":
         managed_voice = path.strip("/").startswith("api/realtime-voice/managed/")
@@ -3217,6 +3224,11 @@ GUILD_MOUNTS = _guild_mounts.mount_all(
     base_url=_cfg.BASE_URL,
     audit=lambda item_id, old, new, note: _queue_audit_insert(item_id, old, new, note),
     database_url=lambda: os.environ.get("DATABASE_URL"),
+)
+_native_review.install(
+    app, os.environ, current_user=_current_user, auth=_auth, cos_origin=_cfg.COS_BACKEND,
+    base_url=_cfg.BASE_URL, cos_csrf_key=COS_CSRF_SESSION_KEY,
+    mc_prefix=_guild_mounts.NEXT_PREFIX, mc_mount=_guild_mounts.NEXT_NAME,
 )
 
 

@@ -1717,6 +1717,10 @@ def _signed_writes_only():
     return jsonify({"error": "not_allowed", "message": "This needs the owner's signed request through mini-moi."}), 403
 
 
+from domains.cos.native_review import install as _install_native_review
+_cos_native_review = _install_native_review(app, os.environ, lambda: _history)
+
+
 from domains.cos.lead_return import install as _install_lead_return
 _install_lead_return(app,_history,os.environ,lambda:_bindings)
 
@@ -1931,7 +1935,9 @@ def ui():
 def ui_tab(tab):
     if tab not in _VALID_TABS:
         return redirect("/ui")
-    return render_template("cos_ui.html", initial_tab=tab, managed_realtime_ready=_cos_managed_realtime_ready)
+    return render_template("cos_ui.html", initial_tab=tab, managed_realtime_ready=_cos_managed_realtime_ready,
+                           native_review_thread=os.environ.get("MINIMOI_NATIVE_REVIEW_COS_THREAD")
+                           if _cos_native_review and tab == "confer" else None)
 
 
 def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
