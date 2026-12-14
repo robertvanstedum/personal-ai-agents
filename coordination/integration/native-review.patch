@@ -304,10 +304,10 @@ index 8fd0c21..5de0fab 100644
      </details>{% endif %}
 diff --git a/minimoi_portal/native_review.py b/minimoi_portal/native_review.py
 new file mode 100644
-index 0000000..e18b614
+index 0000000..cbbf8e6
 --- /dev/null
 +++ b/minimoi_portal/native_review.py
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,477 @@
 +"""Dev-only native review host. The browser supplies intent; this host supplies authority."""
 +from dataclasses import dataclass
 +import hmac
@@ -681,6 +681,7 @@ index 0000000..e18b614
 +
 +
 +def on_password_login(app, user):
++    session.pop(SESSION_KEY, None)
 +    host = app.extensions.get("native_review")
 +    if host:
 +        _session_update(host.start_session, user)
@@ -688,7 +689,9 @@ index 0000000..e18b614
 +
 +def on_logout(app):
 +    host = app.extensions.get("native_review")
-+    return not host or _session_update(host.logout)
++    if not host:
++        return SESSION_KEY not in session
++    return _session_update(host.logout)
 +
 +
 +def _session_update(update, *args):
@@ -784,10 +787,10 @@ index 0000000..e18b614
 +    return f"{mount}/native-reviews/{host.mc_thread}"
 diff --git a/minimoi_portal/native_review_store.py b/minimoi_portal/native_review_store.py
 new file mode 100644
-index 0000000..032b3d8
+index 0000000..89eb71a
 --- /dev/null
 +++ b/minimoi_portal/native_review_store.py
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,149 @@
 +"""Persistent, private host authority for the one Dev review route."""
 +from contextlib import contextmanager
 +import hashlib
@@ -813,13 +816,23 @@ index 0000000..032b3d8
 +        self.path = Path(path)
 +        if not self.path.is_absolute() or not self.path.parent.is_dir():
 +            raise ValueError("Review storage needs a provisioned private directory")
-+        self.path.touch(mode=0o600, exist_ok=True)
-+        with self.connect() as db:
-+            db.executescript("""
++        self.guard = self.path.with_name(self.path.name + ".guard")
++        for target in (self.path, self.guard):
++            if target.is_symlink():
++                raise ValueError("Session files cannot be symlinks")
++            target.touch(mode=0o600, exist_ok=True)
++        if self.guard.samefile(self.path):
++            raise ValueError("Session files must be distinct")
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                db.execute("""
 +                CREATE TABLE IF NOT EXISTS session (
 +                    hash TEXT PRIMARY KEY, route TEXT NOT NULL, account TEXT NOT NULL,
 +                    generation TEXT NOT NULL, expires INTEGER NOT NULL
 +                );
++                """)
++        with self.connect() as db:
++            db.executescript("""
 +                CREATE TABLE IF NOT EXISTS native_case (
 +                    id TEXT PRIMARY KEY, route TEXT NOT NULL, origin TEXT NOT NULL,
 +                    owner TEXT NOT NULL, cohort TEXT NOT NULL,
@@ -832,8 +845,8 @@ index 0000000..032b3d8
 +            """)
 +
 +    @contextmanager
-+    def connect(self):
-+        db = sqlite3.connect(self.path, timeout=5)
++    def connect(self, target=None):
++        db = sqlite3.connect(target or self.path, timeout=0.25 if target else 5)
 +        db.row_factory = sqlite3.Row
 +        try:
 +            with db:
@@ -842,26 +855,48 @@ index 0000000..032b3d8
 +            db.close()
 +
 +    def start_session(self, nonce, route, account, generation, expires):
-+        with self.connect() as db:
-+            db.execute("BEGIN IMMEDIATE")
-+            db.execute("DELETE FROM session WHERE expires <= ?", (int(time.time()),))
-+            db.execute("INSERT INTO session VALUES(?,?,?,?,?)",
-+                       (digest(nonce), route, account, generation, expires))
-+            db.execute("""DELETE FROM session WHERE hash IN (
-+                            SELECT hash FROM session WHERE account = ?
-+                            ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
-+                       (account, SESSIONS_PER_ACCOUNT))
++        for target in (self.guard, self.path):
++            with self.connect(target) as db:
++                db.execute("BEGIN IMMEDIATE")
++                db.execute("DELETE FROM session WHERE expires <= ?", (int(time.time()),))
++                db.execute("INSERT INTO session VALUES(?,?,?,?,?)",
++                           (digest(nonce), route, account, generation, expires))
++                db.execute("""DELETE FROM session WHERE hash IN (
++                                SELECT hash FROM session WHERE account = ?
++                                ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
++                           (account, SESSIONS_PER_ACCOUNT))
 +
 +    def session_valid(self, nonce, route, account, generation, now):
-+        with self.connect() as db:
-+            row = db.execute("""SELECT 1 FROM session WHERE hash = ? AND route = ? AND account = ?
-+                                AND generation = ? AND expires > ?""",
-+                             (digest(nonce), route, account, generation, now)).fetchone()
-+        return row is not None
++        for target in (self.guard, self.path):
++            with self.connect(target) as db:
++                row = db.execute("""SELECT 1 FROM session WHERE hash = ? AND route = ? AND account = ?
++                                    AND generation = ? AND expires > ?""",
++                                 (digest(nonce), route, account, generation, now)).fetchone()
++                if row is None:
++                    return False
++        return True
 +
 +    def logout(self, nonce):
-+        with self.connect() as db:
-+            db.execute("DELETE FROM session WHERE hash = ?", (digest(nonce),))
++        # Both grants are required. One committed absence invalidates the session.
++        failures = 0
++        for target in (self.guard, self.path):
++            try:
++                with self.connect(target) as db:
++                    db.execute("DELETE FROM session WHERE hash = ?", (digest(nonce),))
++            except (OSError, sqlite3.Error):
++                failures += 1
++        if failures == 2:
++            raise sqlite3.OperationalError("Review logout unavailable")
++
++    def invalidate_sessions_offline(self):
++        """Run with portal workers stopped. Failure means stay offline and retry."""
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                db.execute("DELETE FROM session")
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                if db.execute("SELECT 1 FROM session LIMIT 1").fetchone():
++                    raise RuntimeError("Session purge incomplete")
 +
 +    def open_case(self, case, route, origin, owner, cohort):
 +        with self.connect() as db:
@@ -1062,10 +1097,10 @@ index 0000000..fc29ed2
 +</html>
 diff --git a/tests/native_review/test_host.py b/tests/native_review/test_host.py
 new file mode 100644
-index 0000000..eaf630d
+index 0000000..b831808
 --- /dev/null
 +++ b/tests/native_review/test_host.py
-@@ -0,0 +1,420 @@
+@@ -0,0 +1,524 @@
 +"""Synthetic real-app acceptance under a disposable native PostgreSQL cluster."""
 +from contextlib import contextmanager
 +from datetime import datetime, timedelta, timezone
@@ -1428,6 +1463,106 @@ index 0000000..eaf630d
 +        browser.close()
 +
 +
++@pytest.mark.parametrize("outage", ["path", "guard", "both"])
++def test_logout_under_write_lock(real_development, outage):
++    from contextlib import ExitStack, closing
++    fx = real_development
++    app = fx["portal"].app
++    store = app.extensions["native_review"].store
++    browser = app.test_client()
++    credentials = {"username": fx["users"]["lead"], "password": fx["password"]}
++    assert browser.post("/login", data=credentials).status_code == 302
++    path = "/app/cos/native-reviews/" + fx["origin"]
++    assert browser.get(path).status_code == 200
++    cookie = browser.get_cookie("session")
++    with browser.session_transaction() as current:
++        nonce = current["native_review_session"]
++    with ExitStack() as stack:
++        for key in (("path", "guard") if outage == "both" else (outage,)):
++            db = stack.enter_context(closing(sqlite3.connect(getattr(store, key))))
++            db.execute("BEGIN IMMEDIATE")
++        result = browser.get("/logout")
++        assert result.status_code == (503 if outage == "both" else 302)
++        assert browser.get_cookie("session") is None
++        if outage != "both":
++            previous = app.test_client()
++            previous.set_cookie("session", cookie.value)
++            assert previous.get(path).status_code == 404
++    browser.set_cookie("session", cookie.value)
++    if outage != "both":
++        assert browser.get(path).status_code == 404
++    else:
++        assert b"revocation could not be confirmed" in result.data
++    assert browser.get("/logout").status_code == 302
++    with store.connect(store.guard) as db:
++        from minimoi_portal.native_review_store import digest
++        assert db.execute("SELECT 1 FROM session WHERE hash=?", (digest(nonce),)).fetchone() is None
++
++
++@pytest.mark.parametrize("outage", ["path", "guard"])
++def test_review_outage_allows_portal_login(real_development, outage):
++    from contextlib import closing
++    fx = real_development
++    app = fx["portal"].app
++    store = app.extensions["native_review"].store
++    browser = app.test_client()
++    user = fx["users"]["lead"]
++    with closing(sqlite3.connect(getattr(store, outage))) as db:
++        db.execute("BEGIN IMMEDIATE")
++        assert browser.post("/login", data={"username": user, "password": fx["password"]}).status_code == 302
++        with browser.session_transaction() as current:
++            assert current["user"]["username"] == user
++            assert "native_review_session" not in current
++    assert browser.get("/app/cos/native-reviews/" + fx["origin"]).status_code == 404
++
++
++def test_session_guard_reopen_and_capacity(tmp_path):
++    import time
++    from contextlib import closing
++    from minimoi_portal.native_review_store import Store
++    store = Store(tmp_path / "private.sqlite")
++    now = int(time.time())
++    def issue(key, account="lead"):
++        store.start_session(key, "route", account, "generation", now + 600)
++    def valid(key, account="lead"):
++        return store.session_valid(key, "route", account, "generation", now)
++    issue("other", "coordinator")
++    for i in range(5):
++        issue(str(i))
++    store = Store(store.path)
++    assert not valid("0") and all(valid(str(i)) for i in range(1, 5))
++    assert valid("other", "coordinator") and not valid("other")
++    with closing(sqlite3.connect(store.path)) as db:
++        db.execute("BEGIN IMMEDIATE")
++        with pytest.raises(sqlite3.OperationalError):
++            issue("interrupted")
++    assert not valid("interrupted")
++    store.guard.unlink()
++    store = Store(store.path)
++    assert not valid("4") and not valid("other", "coordinator")
++
++
++def test_offline_recovery_preserves_review(tmp_path):
++    import time
++    from contextlib import closing
++    from minimoi_portal.native_review_store import Store
++    store = Store(tmp_path / "host.sqlite")
++    store.open_case("one", "route", "original", "owner", "cohort")
++    with store.connect() as db:
++        db.execute("UPDATE native_case SET delivered=1 WHERE id='one'")
++    store.start_session("test", "route", "lead", "generation", int(time.time()) + 600)
++    with closing(sqlite3.connect(store.guard)) as guard:
++        guard.execute("BEGIN IMMEDIATE")
++        with pytest.raises(sqlite3.OperationalError):
++            store.invalidate_sessions_offline()
++    store.invalidate_sessions_offline()
++    store.invalidate_sessions_offline()
++    for target in (store.path, store.guard):
++        with store.connect(target) as db:
++            assert db.execute("SELECT count(*) FROM session").fetchone()[0] == 0
++    assert store.case("one")["delivered"] == 1
++
++
 +def test_native_revocation_and_account_removal(real_development):
 +    import re
 +    from native_coordination import revoke_route
@@ -1480,6 +1615,10 @@ index 0000000..eaf630d
 +assert client.post("/login", data={"username": "fixture-owner",
 +                                   "password": os.environ["NATIVE_FIXTURE_PASSWORD"]}).status_code == 302
 +assert client.get("/logout").status_code == 302
++with client.session_transaction() as old:
++    old["native_review_session"] = "previously-issued"
++assert client.get("/logout").status_code == 503
++assert client.get_cookie("session") is None
 +"""
 +    environ = os.environ.copy()
 +    environ.update({wire.FLAG: "0", "MINIMOI_NATIVE_REVIEW_CONFIG": "/invalid/path",

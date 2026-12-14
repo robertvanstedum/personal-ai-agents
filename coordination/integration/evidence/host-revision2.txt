@@ -1,0 +1,7 @@
+Processing ./coordination/dist/native_coordination-1.1.0rc1-py3-none-any.whl
+Installing collected packages: native-coordination
+Successfully installed native-coordination-1.1.0rc1
+waiting for server to start.... done
+server started
+............                                                             [100%]
+12 passed in 14.62s

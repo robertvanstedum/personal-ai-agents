@@ -35,11 +35,11 @@
     },
     "minimoi_portal/native_review.py": {
       "before": null,
-      "after": "70926fbca2e27dd73b7aef6c6bc94417325e91b20d0f818d8badf4d2fee3bb46"
+      "after": "2aedd6ddbd746aa2488c399c4800a158141a228ddaeaa3847ffb33f85b27a19e"
     },
     "minimoi_portal/native_review_store.py": {
       "before": null,
-      "after": "de75e5bf201bf31996359d4eebaf47f12a7a15d2eeb883c3fc02fe4c9a37542a"
+      "after": "a07d2d9ba8b4a40f84c3cc966f07d959e95a878a98e39f8133211fa77190541d"
     },
     "minimoi_portal/static/native-review.css": {
       "before": null,
@@ -55,7 +55,7 @@
     },
     "tests/native_review/test_host.py": {
       "before": null,
-      "after": "aecb5288b6fee964278874824fb77f990009cbd97075e12ea292ca143f3d35c9"
+      "after": "9aa944412c2c3b5c159f2621a1a7661e8f8e64ba5983a8fd17f91a149a4f5626"
     }
   }
 }

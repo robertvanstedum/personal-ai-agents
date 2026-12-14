@@ -1,5 +1,6 @@
 # MiniMoi review handoffs · isolated Dev candidate
 
+The [session continuity amendment](SESSION_CONTINUITY.md) governs login, logout and recovery for host revision 2. The native wheel remains 1.1.0rc1.
 See [qualification results and reproduction steps](RESULTS.md) for the tested candidate and remaining release gates.
 **The first release lets five authenticated participants complete one text review across two existing application surfaces.** The owner authorizes one specific assignment in Confer. CoS owns the outcome. MC chooses a configured reviewer and records the reason. A reviewer and a verifier have separate, limited views. CoS accepts the verified result. A return receipt belongs to the original conversation.
 

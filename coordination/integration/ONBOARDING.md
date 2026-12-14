@@ -49,3 +49,5 @@ python -m pytest -q tests/native_review/test_host.py
 ```
 
 To disable, clear the feature switch on both services and restart only through the approved Dev procedure. Existing signed-in users retain normal chat. Revoke the native grant for a retired route. Preserve the host database, canonical history notes and native receipts for audit. Disabling the host leaves the standalone native exercise and rollback available. Credential files and runtime databases stay out of patch and test evidence.
+
+Host revision 2 also provisions a private sibling session store with suffix `.guard`. Follow the [session recovery procedure](SESSION_CONTINUITY.md) before any restored host or downgrade is allowed to receive traffic.
