@@ -42,6 +42,11 @@ def read():
 
 def guidance(words):
     """These files ship with the reviewed overlay. Never read a user-selected path."""
+    if os.getenv("MINIMOI_CARD_READS") == "1":
+        from . import card_reads
+        if card_reads.enabled():
+            from .technical_partner import guidance as technical
+            return technical(words, read())
     if not read():
         return ""
     docs = []

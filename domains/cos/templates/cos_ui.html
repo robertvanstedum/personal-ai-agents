@@ -710,7 +710,9 @@ async function loadCosFiles() {
   const list = document.getElementById('cos-files-list');
   const note = text => { list.textContent = ''; const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.appendChild(li); };
   try {
-    const d = await fetch('/ui/files').then(r => r.json());
+    const cid = window.cosHistory?.conversationId || '';
+    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
+    if (cid !== (window.cosHistory?.conversationId || '')) return;
     if (!d.available) return note('Not available here yet.');
     if (!d.files.length) return note('Nothing yet. Ask CoS to save a result as a file.');
     list.textContent = '';
@@ -719,7 +721,7 @@ async function loadCosFiles() {
       const a = document.createElement('a');
       a.href = downloadHref(f.path);
       a.setAttribute('download', f.name);
-      a.textContent = f.path;
+      a.textContent = f.revision ? f.name + ' @' + f.revision : f.path;
       li.appendChild(a);
       li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + ' · ' + (f.modified || '').replace('T', ' ').slice(0, 16) + ' UTC'));
       list.appendChild(li);

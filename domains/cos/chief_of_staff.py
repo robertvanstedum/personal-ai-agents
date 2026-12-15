@@ -1979,9 +1979,21 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         if _history is not None and not _is_confer_operation(text):
             kept, early = _history_begin(body, owner_text, attachment_names, channel)
             if early is not None:
+                if os.getenv("MINIMOI_COS_FLOW") == "1" and channel == "html_text":
+                    from domains.cos.work_files import replay
+                    return replay(_history, _cos_files, binding, body, early)
                 return early
         routed, model_token, route_token, route_state = None, None, None, None
         try:
+            if kept and os.getenv("MINIMOI_COS_FLOW") == "1":
+                from domains.cos import work_files
+                payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
+                if payload is not None:
+                    payload.update(turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
+                    payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
+                    if not payload["history"].get("reply_saved"):
+                        payload.pop("files", None)
+                    return payload, 200
             before = _cos_files.snapshot() if _cos_files is not None else None
             routed = model_route.for_turn(_history, kept["conversation_id"], owner_text,
                                           attached=bool(attachments),
@@ -2358,11 +2370,19 @@ def ui_upload():
 def ui_files():
     if _cos_files is None:
         return jsonify({"files": [], "available": False})
+    if os.getenv("MINIMOI_COS_FLOW") == "1":
+        from domains.cos.work_files import listing
+        response = jsonify(files=listing(_history, request) + list(_cos_files.listing()), available=True)
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
     return jsonify({"files": _cos_files.listing(), "available": True})
 
 
 @app.route("/ui/files/<path:rel>")
 def ui_file_download(rel):
+    if os.getenv("MINIMOI_COS_FLOW") == "1" and rel.startswith("cos-work/"):
+        from domains.cos.work_files import download
+        return download(_history, request, rel)
     if _cos_files is None:
         return jsonify({"error": "not found"}), 404
     try:

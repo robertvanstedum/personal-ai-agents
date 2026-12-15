@@ -71,9 +71,6 @@ def evidence(request):
         cid = ref["conversation_id"]
         if backend_session(cid) != request.conversation_id:
             return ""
-        release, handoff = _RELEASE.search(request.text), _HANDOFF.search(request.text)
-        if not (release or handoff):
-            return ""
         history = from_environ(os.environ)
         if history is None:
             return ""
@@ -85,12 +82,14 @@ def evidence(request):
         if not turn or turn.get("conversation_id") != cid or turn.get("turn_id") != ref["turn_id"]:
             return ""
         release, handoff = _RELEASE.search(turn["user_text"]), _HANDOFF.search(turn["user_text"])
-        lines = []
+        from domains.cos import work_files
+        executive = work_files.context(history, b, turn["user_text"])
+        lines = [executive] if executive else []
         if release:
             lines.append(_release())
         from core.mc_tools import staging_receipt
         lines.append(staging_receipt.guidance(turn["user_text"]))
-        if handoff:
+        if handoff or re.search(r"\b(?:resume|continue|progress|assignment|where were we)\b", turn["user_text"], re.I):
             lines.append("CoS sends to MC through its own authorized route. A CoS receipt proves only MC intake. "
                          "The Mac listener offers work to an available session. Only a recipient receipt proves "
                          "pickup. Only a result proves a report. Neither proves owner acceptance. Never assume "

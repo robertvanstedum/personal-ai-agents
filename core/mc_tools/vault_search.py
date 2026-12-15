@@ -116,13 +116,13 @@ def shape(answer: dict) -> tuple[str, dict]:
     hits, cited = [], set()
     for label in ("keyword", "meaning"):
         for h in answer.get(label) or []:
-            if isinstance(h, dict):
+            if isinstance(h, dict) and not any(h.get(k, False) is not False for k in ("private", "revoked", "off_record")):
                 r = _hit(h, label)
                 if r["cite"] not in cited:
                     cited.add(r["cite"])
                     hits.append(r)
     slot = answer.get("adjacent")
-    if isinstance(slot, dict) and slot.get("passage"):
+    if isinstance(slot, dict) and slot.get("passage") and not any(slot.get(k, False) is not False for k in ("private", "revoked", "off_record")):
         r = _hit(slot, "adjacent")
         if r["cite"] not in cited:
             hits.append(r)
@@ -142,7 +142,14 @@ def shape(answer: dict) -> tuple[str, dict]:
     if not hits:
         return " ".join(["The Vault has no matching passage MC may see. Try other topic words or a date range; don't conclude it "
                          "never happened.", *down]), data
-    lines = [HEAD] + [f"- {r['source']}, {r['date']} ({r['tier']}, {r['cite']}): {r['passage'][:160]}" for r in data["results"]] + down
+    import os
+    intro = [HEAD]
+    if os.getenv("MINIMOI_CARD_READS") == "1":
+        from .card_reads import enabled
+        if enabled():
+            from core.partner_work.continuity import guide
+            intro.append(guide("mc", hits))
+    lines = intro + [f"- {r['source']}, {r['date']} ({r['tier']}, {r['cite']}): {r['passage'][:160]}" for r in data["results"]] + down
     return "\n".join(lines), data
 
 
