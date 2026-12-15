@@ -46,7 +46,7 @@ from core.realtime_voice.capabilities import (
 )
 from core.realtime_voice.confer import create_confer_voice_blueprint
 from core.realtime_voice.providers import openai_speech
-from domains.cos import model_route
+from domains.cos import model_route, send_now
 from domains.cos.backends import openclaw_backend as openclaw_backend_module
 from domains.cos.confer_service import (
     ConferOperationFailed,
@@ -1935,7 +1935,7 @@ def ui():
 def ui_tab(tab):
     if tab not in _VALID_TABS:
         return redirect("/ui")
-    return render_template("cos_ui.html", initial_tab=tab, managed_realtime_ready=_cos_managed_realtime_ready,
+    return render_template("cos_ui.html", initial_tab=tab, send_now_enabled=send_now.enabled(), managed_realtime_ready=_cos_managed_realtime_ready,
                            native_review_thread=os.environ.get("MINIMOI_NATIVE_REVIEW_COS_THREAD")
                            if _cos_native_review and tab == "confer" else None)
 
@@ -1963,6 +1963,10 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             voice_provider = resolve_agent_conversation_provider(
                 body.get("voice_provider"), "en-US"
             ).provider
+        immediate = body.get("send_now") is True
+        prior = {}
+        if immediate:
+            send_now.validate(body, binding, channel, _history, _is_confer_operation(text))
         owner_text, attachment_names = text, []
         if attachments:
             if _cos_files is None:
@@ -1977,15 +1981,27 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 raise InvalidConferTurn(str(e)) from None
         kept = None
         if _history is not None and not _is_confer_operation(text):
-            kept, early = _history_begin(body, owner_text, attachment_names, channel)
+            check = send_now.admission(body, _stop_history_turn, prior) if immediate else None
+            kept, early = _history_begin(body, owner_text, attachment_names, channel, before_admit=check)
+            if (send_now.enabled() and body.get("_owner") is not None and body.get("request_id")
+                    and (binding or {}).get("origin") == "owner"
+                    and (kept or (early and early[0].get("history", {}).get("saved")))):
+                _history.queue_remove(body.get("_owner"), str(body["request_id"]))
             if early is not None:
                 if os.getenv("MINIMOI_COS_FLOW") == "1" and channel == "html_text":
                     from domains.cos.work_files import replay
                     return replay(_history, _cos_files, binding, body, early)
                 return early
         routed, model_token, route_token, route_state = None, None, None, None
+        serialized = send_now.enabled() and channel == "html_text"
+        handle = None
+        if serialized:
+            send_now.execution.acquire()
         try:
-            if kept and os.getenv("MINIMOI_COS_FLOW") == "1":
+            if serialized and kept and _history.turn(kept["conversation_id"], kept["turn_id"]).get("failure_code") == "owner_stop":
+                return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
+                                                                                     failure_code="owner_stop")}, 200
+            if kept and not immediate and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
                 if payload is not None:
@@ -2003,6 +2019,10 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             route_state = {"route": routed, "route_notice": model_route.notice_for_turn(
                 _history, kept["conversation_id"], kept["turn_id"], routed)} if routed is not None else None
             route_token = openclaw_backend_module.turn_route.set(route_state)
+            if immediate:
+                binding = dict(binding, read_only=True, stopped_context=send_now.continuation(prior))
+            if serialized and kept:
+                handle = send_now.begin(kept, str(body.get("_owner")))
             result = _process_confer_turn(
                 text,
                 channel=channel,
@@ -2036,6 +2056,10 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 _history_fail(kept, exc)
             raise
         finally:
+            if handle is not None:
+                send_now.end(handle)
+            if serialized:
+                send_now.execution.release()
             if model_token is not None:       # this thread's next turn, Telegram's say, must not inherit this choice
                 openclaw_backend_module.turn_model.reset(model_token)
             if route_token is not None:
@@ -2172,7 +2196,7 @@ def _receipt_turn_id(turn_id: str) -> str:
         return turn_id
 
 
-def _history_begin(body: dict, owner_text: str, attachment_names: list, channel: str):
+def _history_begin(body: dict, owner_text: str, attachment_names: list, channel: str, *, before_admit=None):
     """Save Robert's turn in the canonical history before CoS sees it. Returns (kept turn, None) or (None, response).
     A repeated send returns the turn as it stands and never calls the model twice."""
     owner = body.get("_owner")
@@ -2190,7 +2214,7 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
                 "text": words, "channel": "voice" if channel == "html_voice" else "web"}
         if body.get("context_ref") is not None:
             send["context_ref"] = body["context_ref"]
-        turn, replayed = _history.begin(send)
+        turn, replayed = _history.begin(send, before_admit=before_admit) if before_admit else _history.begin(send)
     except cos_history.HistoryRefused as e:
         return None, ({"reply": f"Not sent: {e.code.replace('_', ' ')}. Your draft is preserved.",
                        "history": {"refused": e.code}}, 409 if e.code == "turn_id_reused" else 400)
@@ -2274,7 +2298,9 @@ def ui_send():
         body["_owner"] = resolve_user_id(request)
     if (body.get("channel") or "html_text") == "html_voice":
         body["_user_id"] = resolve_user_id(request)
-    if _history is not None and body.get("request_id") and (_request_binding() or {}).get("origin") == "owner":
+    if (_history is not None and body.get("request_id") and (_request_binding() or {}).get("origin") == "owner"
+            and body.get("send_now") is not True
+            and (not send_now.enabled() or _is_confer_operation(str(body.get("text") or "").strip()))):
         _history.queue_remove(body["_owner"], str(body["request_id"]))     # a waiting message is now being sent
     cid = str(body.get("conversation_id") or "")
     if cid and (_request_binding() or {}).get("origin") == "owner":

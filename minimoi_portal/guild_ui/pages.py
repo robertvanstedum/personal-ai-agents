@@ -18,6 +18,7 @@ from .briefing import LABEL as RULES_LABEL
 from .security import OFF_RECORD_TEXT, csrf_token
 from . import doc_reader
 from .media import MAX_BYTES
+from .mc import send_now
 from .stores import NOTE_MAX, POSTIT_MAX
 from .conversations import public
 
@@ -210,6 +211,7 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
         "jobs": {"enabled": bool(c.get("jobs"))},
         "agent_requests": _agent_requests_state(c, conversation),
         "mc_queue": _mc_queue_on(c),
+        "mc_send_now": _mc_queue_on(c) and send_now.enabled(),
     }
     page.update(extra.pop("page_extra", {}))
     from ..native_review import mc_page_link

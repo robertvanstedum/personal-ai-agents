@@ -70,6 +70,10 @@
       const p = pending();
       if (p && turn.turn_id === 't-' + p.id.replaceAll('-', '')) { state.textContent = 'Saved'; if (turn.status !== 'pending') { if (input.value === JSON.parse(p.key)[0]) { input.value=''; persistDraft(); } const sentIds=new Set((p.files||[]).map(f=>f.file_id)); attached=attached.filter(f=>!sentIds.has(f.file_id));renderTray();window.MiniMoiNotices?.clear('cos-chat:' + cid + ':' + p.id);clearPending(); } }
     }
+    if (!earlier) {
+      const running = d.items.find(t => t.status === 'pending' && t.channel === 'web');
+      window.cosHistory.pendingTyped = running ? {cid, id: running.turn_id} : null;
+    }
     if (!earlier) window.cosHistory.pendingTurn = d.items.some(t => t.status === 'pending');   // a turn still running (perhaps from before a reload)
     for (const note of d.notes || []) {
       const review = note.note_id?.startsWith('consult:native-review-');

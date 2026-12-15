@@ -493,7 +493,8 @@ class ConferTurnService:
                        and origin == "owner" else "")
             elsewhere = (self._said_elsewhere(request.binding) if self._said_elsewhere is not None and scope is None
                          and origin == "owner" else "")
-            brought = [part for part in (elsewhere, answers, told.text if told is not None else "") if part]
+            stopped = request.binding.get("stopped_context", "") if scope is None and origin == "owner" else ""
+            brought = [part for part in (elsewhere, answers, told.text if told is not None else "", stopped) if part]
             if brought:
                 # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
                 # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).

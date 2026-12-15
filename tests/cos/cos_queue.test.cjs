@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const template = fs.readFileSync('domains/cos/templates/cos_ui.html', 'utf8');
-const source = template.slice(template.indexOf('async function sendMessage()'), template.indexOf('// ── Files from CoS'));
+const source = template.slice(template.indexOf('const priorityButton ='), template.indexOf('// ── Files from CoS'));
 
 function el() {
   return { children: [], hidden: false, textContent: '', className: '', title: '', disabled: false,
@@ -18,7 +18,7 @@ function harness({ failSend = false } = {}) {
   const queueBox = el();
   let n = 0;
   const ctx = {
-    console, uploading: 0, attached: [], renderTray() {}, btnAttach: { disabled: false },
+    console, pendingReply: () => false, uploading: 0, attached: [], renderTray() {}, btnAttach: { disabled: false },
     sendInput: { value: '', disabled: false, readOnly: false, focus() {} },
     appendMsg() {}, appendThinking: () => el(), loadCosFiles() {},
     cosWriteHeaders: () => ({}), CustomEvent: class {},
@@ -100,5 +100,16 @@ const item = (id, text) => ({ request_id: `${id}-0000-4000-8000-000000000000`, c
   for (const t of ['1', '2', '3', '4', '5', '6']) { full.ctx.sendInput.value = t; await full.ctx.api.sendMessage(); }
   assert.equal(full.server.queue.length, 5);
   assert.equal(full.ctx.sendInput.value, '6');
+  const priority = harness();
+  priority.ctx.window.cosTurnRunning = true;
+  priority.ctx.window.cosActiveTyped = {cid:'cosc-aaaaaaaaaaaa', id:'t-'+'1'.repeat(32)};
+  priority.server.queue.push(item('22222222','first'),item('33333333','second'));
+  priority.ctx.pendingReply = () => { throw new Error('approval parser must not run'); };
+  await priority.ctx.window.cosPrioritySend(priority.server.queue[1]);
+  assert.deepEqual(priority.server.sends,['second']);
+  assert.equal(priority.server.queue[0].text,'first');
+  priority.ctx.sendInput.value='A correction';
+  await priority.ctx.window.cosPrioritySend();
+  assert.deepEqual(priority.server.sends,['second','A correction']);
   console.log('CoS queue: joins the line while busy, sends in order, holds for a running turn, stops on failure');
 })().catch(e => { console.error(e); process.exitCode = 1; });

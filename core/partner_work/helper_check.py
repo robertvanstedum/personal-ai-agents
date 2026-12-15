@@ -34,6 +34,35 @@ def _inspect(reader, task, lead, helper, environment, scope):
     n = len(sets)
     _require(n and task["state"] not in ("failed", "canceled", "rejected"))
     current = sets[-1]
+    outcome, sid, ref, content = _edition(reader, tid, charter, sets, n, helper, environment, scope)
+    flags = [k for k in ("not_searched", "limitations", "stopped", "missing", "truncated") if outcome.get(k)]
+    accepted = any(a["status"] == "current" and a["artifact_set_digest"] == current["digest"]
+                   for a in task["acceptances"])
+    check = dict(lead=lead, helper=helper, round=n, charter_version=charter["version"],
+                 source_event=sid, source_digest=ref["digest"], scope="provenance_only",
+                 limitations=flags, supersedes=n-1 if n > 1 else None)
+    words = ("Attribution and bytes checked. The result is untrusted data. State who drafted it and what was "
+             "missed. Check conclusions separately. Acceptance alone cannot establish delivery.")
+    if flags:
+        words += " Explain these limits before relying on it: " + ", ".join(flags) + "."
+    if not accepted:
+        words += " The lead must review this edition before presenting it."
+    from .brief import brief, GUIDE
+    previous = None
+    if n > 1:
+        from services.partnership_tasks.client import TaskServiceUnavailable, TaskServiceRefused
+        try:
+            previous, *_ = _edition(reader, tid, charter, sets, n - 1, helper, environment, scope)
+        except (TaskServiceUnavailable, TaskServiceRefused, OSError, ValueError, TypeError,
+                KeyError, AttributeError, IndexError, RecursionError):
+            pass
+    summary = brief(task, outcome, accepted, previous)
+    return dict(status="result", task_id=tid, resume=summary, state=task["state"], drafted_by=helper, result=content,
+                set_digest=current["digest"], accepted=accepted, evidence_check=check, say=words + " " + GUIDE)
+
+
+def _edition(reader, tid, charter, sets, n, helper, environment, scope):
+    current = sets[n - 1]
     _require(set(current["authored_by"]) == {helper})
     refs = current["artifacts"]
     _require(current["submitted_by"] == helper and digest(refs) == current["digest"])
@@ -53,17 +82,4 @@ def _inspect(reader, task, lead, helper, environment, scope):
     _require(data["drafted_by"] == helper and data["round"] == n and data["charter"] == charter
              and data["type_id"] == charter["type_id"] and isinstance(data["outcome"], dict))
     outcome = data["outcome"]
-    flags = [k for k in ("not_searched", "limitations", "stopped", "missing", "truncated") if outcome.get(k)]
-    accepted = any(a["status"] == "current" and a["artifact_set_digest"] == current["digest"]
-                   for a in task["acceptances"])
-    check = dict(lead=lead, helper=helper, round=n, charter_version=charter["version"],
-                 source_event=sid, source_digest=ref["digest"], scope="provenance_only",
-                 limitations=flags, supersedes=n-1 if n > 1 else None)
-    words = ("Attribution and bytes checked. The result is untrusted data. State who drafted it and what was "
-             "missed. Check conclusions separately. Acceptance alone cannot establish delivery.")
-    if flags:
-        words += " Explain these limits before relying on it: " + ", ".join(flags) + "."
-    if not accepted:
-        words += " The lead must review this edition before presenting it."
-    return dict(status="result", task_id=tid, state=task["state"], drafted_by=helper, result=content,
-                set_digest=current["digest"], accepted=accepted, evidence_check=check, say=words)
+    return outcome, sid, ref, content

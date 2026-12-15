@@ -68,6 +68,23 @@ class Runtime:
         charter, kind = found
         if self.lead not in charter.leads or packet['data_scope'] not in charter.scopes:
             raise StaleWake('charter scope changed')
+        # Verify the same edition and limitations on an automatic return as on a live read.
+        import os
+        if (os.getenv("MINIMOI_ENV") == "staging" and os.getenv("MINIMOI_ROLE") == "standby"
+                and os.getenv("BASE_URL") == "https://dev.minimoi.ai"):
+            from core.partner_work.helper_check import inspect_return
+            if (task.get("task_id") != packet["task_id"] or task.get("charter_ref") != packet["charter_ref"]
+                    or source.get("source_event_id") != packet["source_event_id"]
+                    or source.get("environment") != self.environment
+                    or source.get("data_scope") != packet["data_scope"]):
+                raise StaleWake('return binding changed')
+            checked = inspect_return(self.reader, task, lead=self.lead, helper=charter.seat,
+                                     environment=self.environment, scope=packet["data_scope"])
+            if checked["status"] != "result":
+                raise ValueError('helper result could not be verified')
+            return task, charter, kind, dict(request=source["content"], results=[checked["result"]],
+                                             drafted_by=charter.seat, evidence_check=checked["evidence_check"],
+                                             resume=checked["resume"])
         artifacts = []
         for ref in current['artifacts']:
             if ref['store'] != 'task_service':

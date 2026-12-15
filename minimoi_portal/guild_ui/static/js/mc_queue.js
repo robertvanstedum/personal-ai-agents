@@ -40,6 +40,19 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       const cancel = el('button', { type: 'button', class: 'btn-mini', 'data-queued-cancel': '' }, 'Cancel');
       cancel.addEventListener('click', () => cancelEntry(Number(chip.dataset.ledgerId), cancel));
       chip.append(' ', cancel);
+      if (page.mc_send_now) {
+        const now = el('button', { type: 'button', class: 'btn-mini', 'data-queued-now': '' }, 'Send now');
+        now.addEventListener('click', async () => {
+          if (!may() || now.disabled) return;
+          now.disabled = true;
+          const r = await apiPost(`/mc/turns/queue/${chip.dataset.ledgerId}/now`, {});
+          announce(r.body?.message || 'Priority not confirmed. Check the queue.');
+          now.disabled = false;
+          await read();
+          pump();
+        });
+        chip.append(' ', now);
+      }
       row.append(chip);
     }
     return chip;
@@ -55,7 +68,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       live.add(row);
       const chip = chipFor(row);
       chip.dataset.ledgerId = String(e.id);
-      chip.querySelector('[data-queued-text]').textContent = chipWords(e.position, Boolean(v.running));
+      const now = chip.querySelector('[data-queued-now]');
+      if (now) now.hidden = Boolean(e.outcome?.send_now);
+      chip.querySelector('[data-queued-text]').textContent = (e.outcome?.send_now ? 'Priority · ' : '') + chipWords(e.position, Boolean(v.running));
     }
     for (const chip of thread.querySelectorAll('[data-queued-chip]')) if (!live.has(chip.closest('li'))) chip.remove();
     for (const e of v.recent || []) {
@@ -74,12 +89,34 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     }
   }
 
+  // Restore interruption order even after reload. Never manufacture a missing receipt or answer.
+  function orderInterruptions(v) {
+    if (!page.mc_send_now) return;
+    for (const entry of v.recent || []) {
+      if (!entry.previous_partial || entry.conversation_id !== here()) continue;
+      const owner = noteRow(entry.outcome.previous_note);
+      const partial = noteRow(entry.previous_partial);
+      const correction = noteRow(entry.note_request_id);
+      if (!owner || !partial || !correction || partial.dataset.authorKind !== 'platform') continue;
+      if (owner.nextElementSibling !== partial) owner.after(partial);
+      if (partial.nextElementSibling !== correction) partial.after(correction);
+      const replyId = entry.outcome.reply_note_id;
+      const reply = Number.isSafeInteger(replyId) && thread.querySelector(`[data-note="${replyId}"]`);
+      if (reply && correction.nextElementSibling !== reply) correction.after(reply);
+      if (v.running?.id === entry.id) {
+        const liveReply = thread.querySelector('[data-live-turn]');
+        if (liveReply && correction.nextElementSibling !== liveReply) correction.after(liveReply);
+      }
+    }
+  }
+
   async function read() {
     const r = await apiGet('/mc/turns/ledger');
     if (r.status === 401) return { signedOut: true };
     if (!r.ok || !r.body || !Array.isArray(r.body.queued)) return null;
     render(r.body);
     needsReadback = !(await readBack());
+    orderInterruptions(r.body);
     return r.body;
   }
 
@@ -148,7 +185,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     queued(body) {                                                     // the server recorded a waiting message (202)
       if (!view) view = { queued: [], recent: [], running: null, pause: null };
       if (follow) follow();
-      announce(body.paused ? 'Kept and waiting · sending is paused.' : 'Kept and waiting to send.');
+      announce(body.paused ? 'Kept and waiting · sending is paused.' : body.message || 'Kept and waiting to send.');
       read().then(() => pump());                                       // shown at once, even while an earlier answer is still arriving
     },
     pump,

@@ -21,6 +21,7 @@ from .markdown_render import with_html
 from .mc.turn_capture import capturer
 from .mc.turn_log import turn_log_of
 from .payment_scrub import scrub
+from .mc import send_now
 from .security import OFF_RECORD_TEXT, check_private, check_stop, check_upload, check_write, csrf_token, json_error
 from .stores import (ATTACHMENT_ONLY, GUILD_PLATFORM, NOTE_MAX, POSTIT_MAX, Author, FloorStoreNotConfigured,
                      FloorStoreUnavailable)
@@ -1138,7 +1139,7 @@ def _answer_turn(found, turn, host_channel=None):
     phase = "before"
     try:
         phase = "platform"
-        result = _platform_command(found)
+        result = None if send_now.flags(turn).get("send_now") else _platform_command(found)
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -1908,7 +1909,7 @@ def _stream_turn(found, turn):
     phase = "before"
     try:
         phase = "platform"
-        result = _platform_command(found)                 # spoken job commands are answered here, streaming or not
+        result = None if send_now.flags(turn).get("send_now") else _platform_command(found)                 # spoken job commands are answered here, streaming or not
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -2015,7 +2016,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         notice_plan.reset()
         return TurnRequest(conversation_id=session_conversation_id(conv, principal), route=route,
                            text=carried + _with_context(_with_agent(_with_files(sent_text, built), agent_state), sent_text, conv, principal, notice_plan=notice_plan,
-                                                  outside=outside),
+                                                  outside=outside) + send_now.guidance(ledger_turn, floor, principal),
                            note_request_id=note_id, correlation_id=turn_id,
                            context={"about": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
                            prepare_depth=getattr(tools_binding, "prepare_depth", None), route_notice=route_notice)
@@ -2085,6 +2086,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
                                      tools_binding),
         on_run=tools_binding.attach_run,
         on_stop=tools_binding.revoke,
+        typed_claim=(getattr(ledger_turn, "entry", None) or {}).get("id") if ctx.get("page") != "voice" else None,
+        preserve_partial=(lambda visible: send_now.preserve(floor, note_id, visible)) if send_now.enabled() else None,
         on_end=ledger_turn.finish_stream if ledger_turn is not None else None,
         on_answered=agent_state.mark if agent_state is not None else (lambda: None),
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
@@ -2130,13 +2133,40 @@ def _queue_turn(found):
     refusal = _check_bindings(conv, principal, attachment_ids)
     if refusal is not None:
         return refusal                          # nothing recorded
+    priority = request.get_json(silent=True).get("send_now") is True
+    if priority and not send_now.enabled():
+        return json_error("send_now_off", "Send now is not enabled. Nothing was queued.", 409)
     try:
         body = ledger_gate.enqueue(services, feature_environ(), principal=principal, conversation_id=conv["id"],
                                    note_request_id=note_id, request_id=request_id,
-                                   attachment_ids=attachment_ids, topic_refs=_topic_refs_now())
+                                   attachment_ids=attachment_ids, topic_refs=_topic_refs_now(), send_now=priority)
     except ledger_gate.Refusal as refused:
         return jsonify(refused.body), refused.status
+    if priority:
+        entry = body.pop("_priority")
+        body["message"] = send_now.request_stop(entry, body["position"])
     return jsonify(body), 202
+
+
+@owner_api
+def mc_turn_queue_now(ledger_id):
+    from . import feature_environ
+    from .mc import ledger_gate
+    from .mc.turn_ledger import LedgerUnavailable
+    refusal = check_write(cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    if not send_now.enabled() or not ledger_gate.enabled(feature_environ()):
+        return json_error("send_now_off", "Send now is not enabled.", 409)
+    try:
+        promoted = cfg()["services"].turn_ledger.promote(_principal(), ledger_id)
+    except LedgerUnavailable:
+        return json_error("ledger_unavailable", "Priority could not be confirmed. Check the queue.", 503)
+    if not promoted:
+        return json_error("not_queued", "That message is no longer waiting.", 409)
+    entry, position = promoted
+    return jsonify(status="queued", ledger_id=ledger_id, position=position,
+                   message=send_now.request_stop(entry, position)), 202
 
 
 def _queued_found(services, principal, entry):
@@ -2246,7 +2276,14 @@ def mc_turn_ledger_view():
     except LedgerUnavailable:
         return json_error("ledger_unavailable", "The turn ledger cannot be read right now.", 503)
     keep = ("id", "conversation_id", "note_request_id", "state", "created_at", "updated_at", "outcome")
-    entry = lambda e: {k: e.get(k) for k in keep} if e else None
+    def entry(e):
+        if not e:
+            return None
+        value = {k: e.get(k) for k in keep}
+        previous = (e.get("outcome") or {}).get("previous_note")
+        if previous:
+            value["previous_partial"] = send_now.key(previous)
+        return value
     waiting = lambda e, i: {**entry(e), "request_id": e.get("turn_request_id"), "queued_at": e.get("queued_at"),
                             "position": i + 1}
     return jsonify(running=entry(view["running"]), pause=view["pause"],
@@ -2909,6 +2946,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
                                      outside=outside)
+        context_text += send_now.guidance(ledger_turn, floor, principal)
         if board_plan is not None:
             context_text += "\n\n" + board_plan.contract()
         if delivery:
@@ -3648,6 +3686,7 @@ RULES = [
     ("/mc/turns/ledger", "api_mc_turn_ledger", mc_turn_ledger_view, ["GET"]),
     ("/mc/turns/continue", "api_mc_turn_continue", mc_turn_continue, ["POST"]),
     ("/mc/turns/queue/<int:ledger_id>/dispatch", "api_mc_turn_queue_dispatch", mc_turn_queue_dispatch, ["POST"]),
+    ("/mc/turns/queue/<int:ledger_id>/now", "api_mc_turn_queue_now", mc_turn_queue_now, ["POST"]),
     ("/mc/turns/queue/<int:ledger_id>/cancel", "api_mc_turn_queue_cancel", mc_turn_queue_cancel, ["POST"]),
     ("/mc/turns/<turn_id>/stop", "api_mc_turn_stop", mc_turn_stop, ["POST"]),
     ("/conversations/<cid>/deliveries/<delivery_id>", "api_conversation_delivery_download", conversation_delivery_download, ["GET"]),

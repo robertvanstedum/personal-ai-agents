@@ -1,0 +1,105 @@
+"""Spec 770 cases 10–14, real signed send route with a held fake stream."""
+import json
+import threading
+import time
+from uuid import uuid4
+
+import pytest
+from test_history_wiring import cos
+from test_cos_signed_writes_gate import signed, OWNER
+from domains.cos import send_now, history
+from domains.cos.files import CosFiles
+
+
+def post(app, body):
+    path = "/ui/send"
+    data = json.dumps(body).encode()
+    return app.app.test_client().post(path, headers={**OWNER, **signed("owner:1", path, data)}, data=data)
+
+
+@pytest.fixture
+def dev(cos, monkeypatch, tmp_path):
+    for k,v in dict(MINIMOI_ENV="staging", MINIMOI_ROLE="standby", MINIMOI_COS_FLOW="1").items():
+        monkeypatch.setenv(k,v)
+    cos.cid = cos._history.ensure_default()["conversation_id"]
+    cos.fences = []
+    monkeypatch.setattr(cos, "_stop_history_turn", cos.fences.append)
+    for name in ("inbox","outbox"):
+        (tmp_path/name).mkdir()
+    monkeypatch.setattr(cos,"_cos_files",CosFiles(tmp_path/"inbox",tmp_path/"outbox","/in","/out"))
+    return cos
+
+
+def command(app, text, **fields):
+    return dict(request_id=str(uuid4()), conversation_id=app.cid, text=text, **fields)
+
+
+def test_interrupt_keeps_partial_and_prioritizes_without_overlap(dev,monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+    def chat(prompt, context, tools):
+        calls.append((prompt,context))
+        if len(calls)==1:
+            send_now.fragment("Unfinished two-minute specification")
+            started.set()
+            assert release.wait(6)
+            return "late reply"
+        return "Left to finish the decision. Continue with 30 seconds."
+    monkeypatch.setattr(dev._backend,"call_backend",chat)
+    old = command(dev,"Write the timing specification",background=True)
+    old_tid = history.turn_id_for(old["request_id"])
+    original = post(dev,old)
+    assert original.status_code == 202 and started.wait(3)
+    upload=dev._cos_files.save_upload("window.txt", b"30 seconds")
+    queued = [command(dev,"First note"), command(dev,"Second note"), command(dev,"Use 30 seconds")]
+    for i,q in enumerate(queued):
+        dev._history.queue_add(1, **q, attachments=[upload] if i==2 else [])
+    data = dict(queued[-1],send_now=True,from_queue=True,interrupt_turn=old_tid,
+                attachments=[upload["file_id"]],background=True)
+    try:
+        assert post(dev,dict(data,background=False,text="changed words")).status_code==400
+        assert post(dev,dict(data,background=False,interrupt_turn="t-"+"a"*32)).status_code==400
+        assert post(dev,dict(data,background=False,attachments=[])).status_code==400
+        assert not dev.fences
+        now = post(dev,data)
+        assert now.status_code == 202
+        for _ in range(120):
+            if len(dev._history.queue(1))==2:break
+            time.sleep(.01)
+        assert [r["text"] for r in dev._history.queue(1)]==["First note","Second note"]
+        stopped,new=dev._history.turns(dev.cid)["items"]
+        assert stopped["failure_code"]=="owner_stop" and "Unfinished two-minute" in stopped["reply_text"]
+        assert new["status"]=="pending" and new["user_text"]=="Use 30 seconds"
+        assert dev.fences==[old_tid] and len(calls)==1
+    finally:
+        release.set()
+    for _ in range(160):
+        answer=dev.app.test_client().get("/ui/turn/"+now.json["turn"]).json
+        if answer.get("state")=="done":break
+        time.sleep(.01)
+    assert answer["history"]["reply_saved"]
+    assert len(calls)==2 and "window.txt" in calls[1][0]
+    assert "Unfinished two-minute" in calls[1][1]["catch_up"] and "Write the timing" in calls[1][1]["catch_up"]
+    assert calls[1][1]["binding"]["read_only"]
+    assert "late reply" not in str(dev._history.turns(dev.cid))
+    assert post(dev,dict(data,background=False)).json["history"]["replayed"]
+    assert len(calls)==2 and dev.fences==[old_tid]
+
+
+def test_voice_and_pending_approval_untouched(dev):
+    voice = dict(schema="minimoi.cos.send/1", conversation_id=dev.cid, turn_id="t-"+"d"*32,channel="voice",text="speaking")
+    dev._history.begin(voice)
+    assert post(dev,command(dev,"yes",send_now=True)).status_code==200
+    assert dev._history.turn(dev.cid,voice["turn_id"])["status"]=="pending"
+    assert dev._test_sent[-1][1]["binding"]["read_only"] and not dev.fences
+    for text in ["/new", "/file write bad.md\nhello", "/note save this"]:
+        assert post(dev,command(dev,text,send_now=True)).status_code==400
+    assert not dev.fences
+
+
+def test_completed_turn_wins_and_feature_is_dev_only(dev,monkeypatch):
+    first=post(dev,command(dev,"hello")).json
+    ask=command(dev,"Correction",interrupt_turn=first["history"]["turn_id"], send_now=True)
+    assert post(dev,ask).status_code==200 and not dev.fences
+    monkeypatch.setenv("MINIMOI_ENV","production")
+    assert post(dev,command(dev,"never",send_now=True)).status_code==400
