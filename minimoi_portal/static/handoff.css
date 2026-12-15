@@ -1,0 +1,34 @@
+*{box-sizing:border-box}
+body{margin:0;color:#192f32;background:#faf8f2;font:16px/1.5 system-ui,sans-serif}
+header{border-bottom:1px solid #d6dbd6}
+nav,main{width:min(1020px,92%);margin:auto}
+nav,.result,.controls:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:12px}
+nav{padding:16px 0;font-size:14px}
+nav a{font:22px Georgia,serif;color:inherit;text-decoration:none}
+main{padding:36px 0}
+h1,h2,h3{font-family:Georgia,serif;font-weight:400;line-height:1.12;margin:10px 0}
+h1{font-size:clamp(32px,4vw,48px);letter-spacing:-.025em}
+h2{font-size:30px}
+h3{font-size:28px}
+.result{background:#164d47;color:white;padding:20px 24px;border-radius:12px;margin:24px 0 34px}
+.result p,.intro,footer p{margin:4px 0}
+.result small{white-space:nowrap;color:#dbf7eb}
+.intro,footer,em,nav span{color:#506465}
+.overline,dt{font:bold 12px/1.4 system-ui;color:#426660;text-transform:uppercase;letter-spacing:.09em}
+.history{display:grid;grid-template-columns:1fr 1.12fr;gap:24px;margin-top:22px;align-items:start}
+.steps a{display:grid;grid-template-columns:32px 1fr auto;gap:8px;align-items:center;padding:15px 12px;color:inherit;text-decoration:none;border-bottom:1px solid #d6dbd6}
+.steps b,em{font:13px system-ui}
+.steps b{color:#49645e}
+.steps [aria-current],.steps a:hover{background:#e1ede5;border-radius:8px}
+.steps [aria-current]{box-shadow:inset 4px 0 #206454;font-weight:650}
+.reader{background:white;border:1px solid #d6dbd6;border-radius:12px;padding:24px;min-width:0}
+article p:first-child{margin:0 0 10px}
+dt{margin-top:16px}
+dd{margin:4px 0}
+code{font-size:13px;overflow-wrap:anywhere}
+.controls{margin-top:22px}
+button{cursor:pointer;background:#164d47;color:white;padding:10px 14px;border-radius:8px;font:inherit;border:0}
+button:first-child{background:#e1ede5;color:#164d47}
+button:disabled{opacity:.5;cursor:default}
+footer{font-size:14px;margin-top:26px}
+@media(max-width:740px){.history{grid-template-columns:1fr;gap:14px}.result{display:block;padding:16px}.reader{padding:16px}.steps a{padding:10px 8px;font-size:14px;grid-template-columns:22px 1fr auto}em{font-size:11px}nav span{font-size:12px}main{padding:22px 0}button{font-size:14px;padding:10px}}

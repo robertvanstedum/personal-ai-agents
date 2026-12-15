@@ -606,12 +606,23 @@ def _notify_telegram_new_request(display_name: str, email: str, domain: str = "p
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
+from minimoi_portal import handoff_exhibit as _exhibit
+
+
+@app.get("/app/handoffs")
+@_require_login
+@_require_owner
+def handoff_example():
+    return _exhibit.page(_current_user(), _auth)
+
+
 @app.route("/dashboard")
 @_require_login
 def dashboard():
     user = _current_user()
     return render_template(
         "dashboard.html",
+        show_handoffs=_exhibit.visible(user, _auth),
         user=user,
         workspaces=workspace_navigation(user),
     )
