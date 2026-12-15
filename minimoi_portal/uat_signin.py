@@ -108,7 +108,20 @@ def install(app, session) -> None:
         if request.method != "POST" or expected_hash() is None or not token_ok(request.headers.get(HEADER)):
             abort(404)
         session.clear()
-        session["user"] = owner_session_user()
+        user = owner_session_user()
+        # Match regular owner login. Only server-side account data may supply the
+        # linked identity. An absent or ambiguous link cannot authorize task reads.
+        try:
+            from minimoi_portal import auth, domain_auth
+            matches = [row for row in auth.load_users()
+                       if row.get("tier") == "owner" and row.get("username") == user["username"]]
+            if len(matches) == 1 and matches[0].get("email"):
+                linked = domain_auth.get_user_by_email(matches[0]["email"])
+                if linked and linked.get("is_active") and linked.get("id"):
+                    user["auth_id"] = linked["id"]
+        except Exception as exc:
+            app.logger.warning("UAT owner link unavailable (%s)", type(exc).__name__)
+        session["user"] = user
         app.logger.warning("uat sign-in: owner session issued on staging (uat=true, max age %ss)", MAX_AGE_S)
         return {"ok": True, "uat": True}, 200
 

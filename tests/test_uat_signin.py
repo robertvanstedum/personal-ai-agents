@@ -155,3 +155,18 @@ def test_staging_compose_wires_the_door_closed_by_default():
     assert env.get("MINIMOI_UAT_SIGNIN_SHA256") == "${MINIMOI_UAT_SIGNIN_SHA256:-}"
     assert env.get("MINIMOI_ENV") == "staging" and env.get("MINIMOI_ROLE") == "standby"
     assert env.get("BASE_URL") == "https://dev.minimoi.ai"
+
+
+def test_staging_owner_uses_same_linked_identity_as_regular_login(portal_client, monkeypatch):
+    from minimoi_portal import auth, domain_auth
+    _open(monkeypatch)
+    row = dict(username="robert", tier="owner", email="synthetic@example.invalid")
+    monkeypatch.setattr(auth, "load_users", lambda: [row])
+    monkeypatch.setattr(domain_auth, "get_user_by_email",
+                        lambda email: dict(id=91, is_active=True) if email == row["email"] else None)
+    assert _post(portal_client).status_code == 200
+    assert _user(portal_client).get("auth_id") == 91
+    assert _user(portal_client)["uat"] is True
+    monkeypatch.setattr(auth, "load_users", lambda: [row, row])
+    assert _post(portal_client).status_code == 200
+    assert "auth_id" not in _user(portal_client)
