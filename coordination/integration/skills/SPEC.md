@@ -2,28 +2,28 @@
 
 **Package 43 · INIT-2026-0024 · English specification 1.1 · Staging · 14 December 2026**
 
-## What Robert should experience
+## What the owner should experience
 
-Robert can start a conversation with Chief of Staff, leave to work directly with a specialist, and come back to a lead who can explain what happened. He should hear who worked on the question, what they actually checked, what changed, which evidence supports the answer, and what remains open. The lead interprets the evidence, challenges weak work and makes a recommendation. Routine checks should require no extra approval codes from Robert. Existing approval requirements still apply to actions.
+The owner can start a conversation with Chief of Staff, leave to work directly with a specialist, and come back to a lead who can explain what happened. The lead should explain who worked on the question, what they actually checked, what changed, which evidence supports the answer, and what remains open. The lead interprets the evidence, challenges weak work and makes a recommendation. Routine checks should require no extra approval codes from the owner. Existing approval requirements still apply to actions.
 
 The skill is available to a host acting for an authorized agent. Anyone with a suitable role can reuse the same implementation. The ability to run the check gives nobody permission to open another person’s records. The first use is Chief of Staff reviewing the Executive Assistant. Master Craftsman reviews the Apprentice through the same process. An always-on Python agent can participate under a defined role with its own scope and limits. It gets no special authority because it is software.
 
 ## Start with CoS and the Executive Assistant
 
-Imagine Robert asks, “Did we already decide how to handle this supplier? Give me your recommendation.”
+Imagine the owner asks, “Did we already decide how to handle this supplier? Give me your recommendation.”
 
-1. CoS owns the question. It separates a search for the decision from a judgment about whether to keep it. CoS can discuss options freely. If Robert says to keep the discussion here, CoS does not delegate it.
-2. CoS gives the Executive Assistant a bounded search subject under its approved recall task. The platform keeps Robert’s original request and links the assignment to it. A retry with the same request identity must find the existing work.
-3. The Executive Assistant returns candidate records, their dates and status, the scope searched and any exclusions. The current recall implementation searches Build Log items. It identifies conversations and CoS history as outside that search. An empty result cannot establish that Robert never made the decision.
+1. CoS owns the question. It separates a search for the decision from a judgment about whether to keep it. CoS can discuss options freely. If the owner says to keep the discussion here, CoS does not delegate it.
+2. CoS gives the Executive Assistant a bounded search subject under its approved recall task. The platform keeps the owner’s original request and links the assignment to it. A retry with the same request identity must find the existing work.
+3. The Executive Assistant returns candidate records, their dates and status, the scope searched and any exclusions. The current recall implementation searches Build Log items. It identifies conversations and CoS history as outside that search. An empty result cannot establish that the owner never made the decision.
 4. The shared skill verifies the origin and edition of the response. CoS then assesses the contents. A proposal may have been superseded. A later conversation may dispute it. CoS can search its own authorized Vault when needed and must cite the relevant passages or state the gap.
 5. CoS can approve a faithful but limited search and still withhold a conclusion. If the helper answered the wrong question, CoS asks for a correction with a reason, within the approved revision limit. If the source is unavailable, CoS records the uncertainty. It cannot silently widen access.
-6. CoS reports its recommendation and what would change it. If an action requires Robert’s authorization, the approval belongs to that action. Approving a search grants no authority to contact the supplier.
+6. CoS reports its recommendation and what would change it. If an action requires the owner’s authorization, the approval belongs to that action. Approving a search grants no authority to contact the supplier.
 
 **Example answer** — “The Executive Assistant checked the Build Log and found a proposal, but no approval. The search did not include our conversations. I recommend holding the order until I can verify the decision in the original discussion.”
 
 ## Apply the same process to MC and the Apprentice
 
-Robert asks, “Was the communication change deployed? Did it follow the spec?”
+The owner asks, “Was the communication change deployed? Did it follow the spec?”
 
 MC owns the technical answer. It can ask the Apprentice for a bounded repository lookup. A matching source file establishes what that revision contains. A staging deployment requires a separate release receipt. A passing integrity check does not prove the behavior works. MC compares the receipt, applicable spec, installed files and observed test outcome. If the Apprentice searched an older checkout, MC keeps that limitation visible and avoids claiming that a newer build is absent.
 
@@ -38,7 +38,7 @@ The same check runs on first retrieval, on a later request for the result and be
 | Are these the original bytes? | Recompute the canonical digest of the set and the recorded content. Match the producer, source identity, round, work type and recorded charter. Withhold the body on mismatch. |
 | What did the helper miss? | Preserve the original outcome. Flag reported exclusions, missing inputs, truncation, stops and limitations. A helper may omit a limitation. The lead still needs to check coverage. |
 | Has anyone accepted it? | Only a current acceptance for the same set counts. A previous edition’s approval cannot move forward. Review reasons stay with the task service. |
-| Has Robert received it? | Require evidence from the delivery path. A prepared download, a recorded result, lead acceptance and confirmed delivery are separate events. |
+| Has the owner received it? | Require evidence from the delivery path. A prepared download, a recorded result, lead acceptance and confirmed delivery are separate events. |
 | What if a service goes away? | Keep the task ID. Hold an unverified verdict. Reconcile against the original service before retrying a write. Never restart paid work merely because the response was lost. |
 
 The checker makes one authorized result read when a submitted set is present. It starts no model call, sends no message, writes no task and makes no decision. It compares recorded charter information. The existing service enforces current grants, budgets and revision limits. The checks protect against a mismatched return. They cannot independently prove the truth of the content or the honesty of the source service.
@@ -63,6 +63,6 @@ The first two integrations use the existing CoS and MC staging gates. Roll back 
 
 ## How to follow one decision later
 
-Keep the existing identifiers together. The task ID answers which assignment this is. The round, source event and set digest identify what the helper returned. The lead’s review records the verdict and stated reason. The current acceptance names the exact edition. A delivery receipt answers whether that result reached the destination. When an effect needs a separate approval code, retain its link to the assignment and the specific effect. A task ID, digest or quotation of an old code cannot authorize a new action. Robert should be able to ask in plain English and receive the references when he needs them.
+Keep the existing identifiers together. The task ID answers which assignment this is. The round, source event and set digest identify what the helper returned. The lead’s review records the verdict and stated reason. The current acceptance names the exact edition. A delivery receipt answers whether that result reached the destination. When an effect needs a separate approval code, retain its link to the assignment and the specific effect. A task ID, digest or quotation of an old code cannot authorize a new action. The owner should be able to ask in plain English and receive the references when needed.
 
-The lead must distinguish a fact from a recommendation and a recommendation from Robert’s decision. Preserve a correction and the earlier statement it challenges. Record the reason that was given, or say the reason is unknown. Do not collect private reasoning. On a simultaneous request, surface the busy or held state, reconcile the original request before resubmitting and do not treat an HTTP success alone as an answer.
+The lead must distinguish a fact from a recommendation and a recommendation from the owner’s decision. Preserve a correction and the earlier statement it challenges. Record the reason that was given, or say the reason is unknown. Do not collect private reasoning. On a simultaneous request, surface the busy or held state, reconcile the original request before resubmitting and do not treat an HTTP success alone as an answer.

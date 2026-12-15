@@ -1,6 +1,6 @@
 # CoS private documents and executive continuity in Dev
 
-The point is to preserve the original, distinguish an analysis from a receipt, and give Robert an accountable lead through pauses and handoffs. A signed, typed owner turn in a saved Dev chat can create and inspect working documents. The scheduler keeps its own revision store alongside the conversation history. The existing inbox remains the source of original upload bytes. The agent outbox stays read-only for the scheduler.
+The point is to preserve the original, distinguish an analysis from a receipt, and give the owner an accountable lead through pauses and handoffs. A signed, typed owner turn in a saved Dev chat can create and inspect working documents. The scheduler keeps its own revision store alongside the conversation history. The existing inbox remains the source of original upload bytes. The agent outbox stays read-only for the scheduler.
 
 ## Try the document path
 

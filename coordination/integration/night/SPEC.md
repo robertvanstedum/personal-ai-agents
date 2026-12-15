@@ -1,6 +1,6 @@
 # Two accountable partners · INIT-0024 · staging trial
 
-Robert can move between executive and technical work without losing the source of a claim. CoS owns the executive recommendation and MC owns the engineering assessment. Both must keep proposals separate from decisions, cite sources, surface uncertainty and explain the next action. Reading history confers no authority. The principal, conversation, tool grants and permitted effects remain separate.
+The owner can move between executive and technical work without losing the source of a claim. CoS owns the executive recommendation and MC owns the engineering assessment. Both must keep proposals separate from decisions, cite sources, surface uncertainty and explain the next action. Reading history confers no authority. The principal, conversation, tool grants and permitted effects remain separate.
 
 ## Context reconciliation and continuity
 
