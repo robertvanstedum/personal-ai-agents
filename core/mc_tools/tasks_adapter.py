@@ -509,6 +509,14 @@ class TasksAdapter:
             words = ("It's still running." if waited else "Not finished yet.") + (" You can't come back on your own: tell Robert it will be there when he asks, then "
                                                                                   "read it later with minimoi_helper_result.")
             return result("done", "still_running", words, data)
+        from .card_reads import enabled
+        if enabled():
+            from core.partner_work.helper_check import inspect_return
+            checked = inspect_return(self.client, task, lead="mc", helper="apprentice",
+                                     environment=self.env, scope=self.scope)
+            if checked["status"] != "result":
+                return result("refused", "unconfirmed_helper_evidence", checked["say"], {})
+            return result("done", "helper_result", checked["say"], checked)
         current = sets[-1]
         record = self.client.get("source_event", current["artifacts"][0]["id"])
         data.update(set_digest=current["digest"], accepted=any(a["status"] == "current" and a["artifact_set_digest"] == current["digest"] for a in task["acceptances"]),
@@ -593,7 +601,7 @@ class TasksAdapter:
                 self.sleep(self.HELPER_POLL_S)
                 waited += self.HELPER_POLL_S
             return self._helper_answer(self.client.get("task", tid))        # a late result stays on the same task
-        except TaskServiceUnavailable:
+        except (TaskServiceUnavailable, OSError):
             return result("unknown", "task_unconfirmed", f"The task service could not confirm this. Do not repeat it. If it was recorded it is task {tid}; tell Robert.", {"task_id": tid})
 
     def _chartered_task(self, task_id):
@@ -606,7 +614,7 @@ class TasksAdapter:
             host._bind(conn, caller)
         try:
             return self._helper_answer(self._chartered_task(args["task_id"]), waited=False)
-        except TaskServiceUnavailable:
+        except (TaskServiceUnavailable, OSError):
             return result("unknown", "task_unconfirmed", "The task service could not be read now. Tell Robert.")
 
     def helper_review(self, host, args, caller):
@@ -616,11 +624,19 @@ class TasksAdapter:
         from services.partnership_tasks.client import TaskServiceUnavailable
         with host._tx() as conn:
             b = host._bind(conn, caller)
-        task = self._chartered_task(args["task_id"])
-        if task is None:
-            return refused("task_not_found")
-        if not task["artifact_sets"] or task["artifact_sets"][-1]["digest"] != args["set_digest"]:
-            return result("refused", "not_the_current_set", "That isn't the current result. Read it again with minimoi_helper_result.")
+        try:
+            task = self._chartered_task(args["task_id"])
+            if task is None:
+                return refused("task_not_found")
+            if not task["artifact_sets"] or task["artifact_sets"][-1]["digest"] != args["set_digest"]:
+                return result("refused", "not_the_current_set", "That isn't the current result. Read it again with minimoi_helper_result.")
+            from .card_reads import enabled
+            if enabled():
+                checked = self._helper_answer(task)
+                if checked["code"] != "helper_result":
+                    return refused("unconfirmed_helper_evidence")
+        except (TaskServiceUnavailable, OSError, ValueError):
+            return result("unknown", "task_unconfirmed", "Could not verify this result. No verdict submitted.")
         verdict = args["verdict"]
         canonical = {"task": task["task_id"], "set": args["set_digest"], "verdict": verdict, "reasons_digest": hashlib.sha256(args["reasons"].encode("utf-8")).hexdigest(), "source": {"note": b.note_request_id}}
         capability = CAPABILITY["minimoi_helper_review"]
@@ -666,7 +682,7 @@ class TasksAdapter:
                 else:
                     answer["message"] += " Acceptance is saved; presentation is unconfirmed. Do not repeat the review."
             return answer
-        except TaskServiceUnavailable:
+        except (TaskServiceUnavailable, OSError):
             return result("unknown", "task_unconfirmed", "The task service could not confirm this. Do not repeat it; tell Robert.")
 
     def build_item(self, host, args, caller):

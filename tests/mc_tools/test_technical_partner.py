@@ -148,7 +148,7 @@ def test_mismatched_readback_keeps_unknown(mc, monkeypatch):
     original = mc.adapter.client.work_artifacts
 
     def corrupt(*a, **kw):
-        return dict(original(*a, **kw), content="another draft")
+        return dict(original(*a, **kw), content="another draft", redactions=1)
     monkeypatch.setattr(mc.adapter.client, "work_artifacts", corrupt)
     answer = save(mc)
     assert answer["status"] == "unknown", answer
