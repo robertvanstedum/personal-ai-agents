@@ -211,6 +211,8 @@ class Store:
                 code = "S-" + "".join(secrets.choice(_CODE) for _ in range(4))
             card = {"id": code, "to": draft["to"], "text": draft["text"], "state": "pending",
                     "issued_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            if "replaces" in draft:
+                card.update(replaces=draft["replaces"], previous_recipient=draft["previous_recipient"])
             if "context" in draft:
                 card.update(state="context_pending", context=draft["context"])
             cards[code] = card

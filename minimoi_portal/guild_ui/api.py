@@ -1008,7 +1008,12 @@ def _send_card_reply(found, svc, text):
             and agent_ask.owner_ask_proposal(text, {"to": recipients}, ())[0] is not None):
         return None
     issued = store.issue(conv["id"], drafts)
-    result = {"reply": render(issued) + _send_card_routing(drafts, issued, svc),
+    from core.mc_tools import card_reads
+    offers = ""
+    if card_reads.enabled() and len(issued) == 1 and hasattr(svc, "listening"):
+        from .card_context import options
+        offers = options(svc, issued[0])
+    result = {"reply": render(issued) + _send_card_routing(drafts, issued, svc) + offers,
               "operation": {"type": "send_card", "state": "proposed", "cards": [c["id"] for c in issued]}}
     return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
 

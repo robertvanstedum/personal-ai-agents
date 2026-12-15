@@ -671,6 +671,8 @@ class ConnectionManager:
     def note_restart(self, attempts: int, error: str, next_in_s: float = 0.0) -> None:
         """Truthful supervisor status for the owner: how many times the provider's process has been restarted without success, and why."""
         self._restart_info = {"restart_attempts": attempts, "last_restart_error": error[:160], "next_restart_in_s": int(next_in_s), "restart_noted_at": self._now()}
+        if attempts >= 3 and "session_unavailable" in error and next_in_s == 0:
+            self._restart_info["restart_held"] = "operator_session_review"
         if attempts >= 3 and "binary_unpinned" in error and next_in_s == 0:
             self._restart_info["restart_held"] = "operator_pin_review"
         try:
@@ -1078,7 +1080,7 @@ def run_forever(manager: "ConnectionManager", stop, *, interval: float = 1.0, ma
                     failures += 1
                     wait = RESTART_BACKOFF_S[min(failures - 1, len(RESTART_BACKOFF_S) - 1)]
                     next_restart = now + wait
-                    if failures >= 3 and getattr(exc, "code", None) == "binary_unpinned":
+                    if failures >= 3 and getattr(exc, "code", None) in ("binary_unpinned", "session_unavailable"):
                         # A new pin needs an operator restart. Keep the health loop and reminders alive.
                         next_restart, wait = float("inf"), 0
                     try:

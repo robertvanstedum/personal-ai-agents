@@ -1,0 +1,13 @@
+# Package 43 owner and operator notes
+
+The Mac production label is ai.minimoi.connection.codex. The Dev label has a .dev suffix. The production label still uses the historical shared ledger folder. The name of that folder includes staging. The manager checks the production relay manifest before dispatch and explicitly holds the older production request. Dev Codex uses its own ledger with a .dev-codex-only marker, workspace, lease, heartbeat, alert stream and persistent session. Other agents keep their existing routes. This separation is for routing and audit. It is not an OS account boundary.
+
+The two labels have different installed release directories under ~/minimoi-runtime/mc-split43-20261214. The Dev supervision sync has MINIMOI_DEV_CODEX_LEDGER set to the new Dev ledger, enables connection reporting, and remains restricted to the Dev relay. The existing production sync was left alone. Do not restore an unfiltered connection manager over the historical mixed queue. Stop dispatch and reconcile request IDs against both relayed.json files and durable attempts before changing routing. Do not resend a request with an uncertain result.
+
+The deployment trial used the already approved staging S-UG26 and production S-4YVD. The Mac and staging cloud ledger showed one Dev pickup and result. The production Mac ledger recorded one pickup and one report, with both marked sent in the production relay journal. The prior production session was missing and its replacement is recorded in the manager identity history. The separate Dev listener was verified after its first real turn and restart. Do not use an idle marker from an empty first session as evidence of successful resume.
+
+The second, incomplete staging request S-X7JW remains in the earlier queue. The staging chat may still call it awaiting pickup. It has no attached chat, and it was intentionally left out of the new Dev ledger. Never infer that a listener will drain the old backlog.
+
+An unresolved failure is reported to MC again after 15 minutes, then at six-hour intervals. Missing session and executable pin failures pause launch after three refusals. Recheck signed software and operator pins before a managed restart. Session replacement needs an explicit recorded adoption. Dev uses the internal alert channel only. Production retains its pre-existing backstop settings.
+
+For the Dev portal and CoS, retain the prior Compose overlays followed by native43-twins-20261214/portal.json and native43-choice-20261214/portal.json under the staging operators folder. Use python3 staging/release.py rollback from the latest operator directory first. Each rollback verifies its own baseline. Only the two selected services are recreated. No production web deployment is part of this change.

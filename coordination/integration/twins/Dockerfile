@@ -1,4 +1,4 @@
-FROM minimoi-staging/flow43:20261214
+FROM minimoi-staging/twins43:20261214
 COPY core/ /app/core/
 COPY minimoi_portal/ /app/minimoi_portal/
 ARG FLOW_SOURCE

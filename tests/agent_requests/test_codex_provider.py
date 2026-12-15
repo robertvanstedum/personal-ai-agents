@@ -49,6 +49,9 @@ for line in sys.stdin:
     elif m == "thread/start":
         out({"id": i, "result": {"thread": {"id": thread}, "model": "fake-model", "cwd": p.get("cwd"), "approvalPolicy": p.get("approvalPolicy"), "sandbox": {"type": "workspaceWrite" if p.get("sandbox") == "workspace-write" else "readOnly"}}})
     elif m == "thread/resume":
+        if mode == "missing_rollout":
+            out({"id": i, "error": {"code": -32600, "message": "no rollout found for thread id " + thread}})
+            continue
         tid = "99999999-0000-0000-0000-000000000000" if mode == "resume_other" else p.get("threadId")
         cwd = "/somewhere/else" if mode == "resume_cwd" else p.get("cwd")
         pol = "never" if mode == "resume_policy" else p.get("approvalPolicy")
@@ -473,3 +476,14 @@ def test_the_codex_app_servers_own_extras_go_through_the_policys_refusal(tmp_pat
     monkeypatch.setattr(launch_env, "DENY_OVERRIDES", frozenset())                                 # without its review, the ledger name matches ^MINIMOI_ and is refused
     with pytest.raises(launch_env.EnvRefused, match="MINIMOI_AGENT_REQUESTS_DIR"):
         _env_given_to_codex(tmp_path, root, monkeypatch)
+
+
+
+def test_unavailable_saved_thread_becomes_fixed_refusal_without_fresh_identity(fake_codex, tmp_path, root):
+    from core.mc_delegation_runner.launch import LaunchRefused
+    fake_controls(tmp_path, FAKE_MODE="missing_rollout")
+    p = provider(fake_codex, tmp_path, root, thread_id=THREAD)
+    with pytest.raises(LaunchRefused, match="operator_adoption_required") as refusal:
+        p.start()
+    assert p.thread_id == THREAD and THREAD not in str(refusal.value)
+    assert p.probe().state == "offline"

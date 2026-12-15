@@ -482,3 +482,12 @@ def test_separate_relay_only_admits_approved_new_work(root, tmp_path):
     p.finish()
     manifest.write_text("invalid")
     assert m.step()["error"] and p.delivered == [selected]
+
+
+def test_unavailable_saved_session_waits_for_operator_and_keeps_reporting(root):
+    p, a, clock = Dying(refuse=LaunchRefused("session_unavailable", reason="operator_adoption_required")), Alerts(), Clock()
+    m = mgr(root, p, clock, alert=a)
+    _loop(m, p, clock, 80)
+    assert p.starts == 3 and status(root)["restart_held"] == "operator_session_review"
+    assert status(root)["state"] == "failing"
+    assert any(r.get("reminder") for r in alerts(root))

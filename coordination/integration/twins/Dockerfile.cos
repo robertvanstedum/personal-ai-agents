@@ -1,4 +1,4 @@
-FROM minimoi-staging/twin-cos-parent:20261214
+FROM minimoi-staging/choice-cos-parent:20261214
 COPY core/ /app/core/
 COPY domains/ /app/domains/
 ARG FLOW_SOURCE

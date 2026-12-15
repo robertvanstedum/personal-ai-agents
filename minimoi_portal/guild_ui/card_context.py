@@ -44,13 +44,15 @@ def read(services, principal, cid):
 
 
 def candidate(text):
-    return send_cards.parse_reply(text) or _EDIT.fullmatch(text.strip()) or _CHAT.search(text) or send_cards._HEAD.search(text)
+    return _SWITCH.fullmatch(text.strip()) or send_cards.parse_reply(text) or _EDIT.fullmatch(text.strip()) or _CHAT.search(text) or send_cards._HEAD.search(text)
 
 
 def handle(services, principal, conv, svc, text):
     from .api import _BARE_CARD_REPLY
     cid = conv["id"]
     store = send_cards.Store(svc.root)
+    if switch := _SWITCH.fullmatch(text.strip()):
+        return redirect(switch, store, cid, svc)
     parsed = send_cards.parse_reply(text)
     old = None
     if bare := _BARE_CARD_REPLY.match(text.strip()):
@@ -123,6 +125,7 @@ def handle(services, principal, conv, svc, text):
                           f'edit {code}: read the pasted chat and … with the full question. Nothing sent.', card=code)
         preview += (f'\nAttach the latest pasted text from this chat, {meta["name"]}, {meta["bytes"]} bytes, '
                     f'SHA-256 {meta["sha256"]}. Line endings normalized. Check this is the intended paste.')
+    preview += options(svc, new)
     return result("edited" if old else "proposed", f"{preview}\nNothing sent. Reply yes {code} to approve or no {code} to cancel.",
                   cards=[code], card=code)
 
@@ -140,3 +143,47 @@ def approve(services, principal, conv, svc, store, card):
         return result("held", made[0].get("error", "Request refused.") + f" Card {code} is waiting.", card=code)
     store.mark(cid, code, "sent")
     return result("sent", svc.words(made) + f' Approved {code} to {card["to"]}: "{card["text"]}" with {meta["name"]}.', card=code)
+
+
+_SWITCH = re.compile(r"(?:switch|redirect|reassign) (S-[A-Z0-9]{4}) to (codex|claude code|grok)", re.I)
+
+
+def options(svc, card):
+    from .agent_availability import unavailable
+    gone = unavailable(svc.root)
+    if card["to"] not in gone and svc.listening(card["to"]):
+        return ""
+    available = [agent_ask.NAMES[a] for a in ("codex", "claude-code", "grok")
+                 if a != card["to"] and a not in gone and svc.listening(a)
+                 and not agent_ask.held_for_hands(card["text"], a, lambda: agent_ask.managed_claude_code(svc.root))]
+    if not available:
+        return " No alternate listener confirmed. The draft can wait."
+    return (f' Alternate with a recent listener: {", ".join(available)}. '
+            f'To propose a different recipient, reply switch {card["id"]} to {available[0]}. '
+            'That invalidates this approval code. Nothing is rerouted automatically.')
+
+
+def redirect(match, store, cid, svc):
+    from .agent_availability import unavailable
+    code, who = match.groups()
+    old = store.get(cid, code.upper())
+    if not old or old["state"] not in ("pending", "context_pending"):
+        return result("refused", "Only an unsent draft can change recipients. Check pickup before any new request.")
+    to = send_cards.agent_id(who)
+    if (old["to"] == to or to in unavailable(svc.root) or not svc.listening(to)
+            or agent_ask.held_for_hands(old["text"], to, lambda: agent_ask.managed_claude_code(svc.root))
+            or agent_ask.handed_on(old["text"], to)):
+        return result("refused", "The proposed alternative cannot be confirmed for this task. The original draft is unchanged.")
+    draft = dict(to=to, text=old["text"], replaces=old["id"], previous_recipient=old["to"])
+    meta = old.get("context")
+    if "context" in old:
+        if not meta:
+            return result("held", "The attachment is missing. Resolve it before switching.")
+        draft["context"] = meta
+    new = store.revise_context(cid, old, draft)
+    if not new:
+        return result("refused", "Draft changed. Review the latest version.")
+    description = f' Attachment {meta["name"]}, {meta["bytes"]} bytes, SHA-256 {meta["sha256"]}.' if meta else ""
+    return result("edited", f'{old["id"]} for {old["to"]} is void. Proposed for {to}: "{old["text"]}".'
+                  + description + f' Nothing sent. Approve with yes {new["id"]} or cancel with no {new["id"]}.',
+                  card=new["id"], cards=[new["id"]])

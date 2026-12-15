@@ -10,16 +10,18 @@ import http.client
 
 os.umask(0o077)
 root = Path("/opt/minimoi-staging")
-op = root / "operators/native43-twins-20261214"
+parent = root / "operators/native43-twins-20261214"
+op = root / "operators/native43-choice-20261214"
+fourth = parent / "portal.json"
 prior = root / "operators/slice-654f5e5d-partners/overlay.private.json"
 second = root / "operators/native43-portal-review-20261214/portal.json"
 third = root / "operators/native43-flow-20261214/portal.json"
 wrapper = root / "bin/compose.sh"
-old = "sha256:4793d219e389b7f80f7d47c9cbda0ff666669999feda2fb117392f3b00361313"
-base = "minimoi-staging/flow43:20261214"
+old = "sha256:425d5e5bb1f293a5186a2bacdde1e3e5a2a782fbd848eae214bc17db9e3371c3"
+base = "minimoi-staging/twins43:20261214"
 portal = "minimoi-portal"
 overlay = op / "portal.json"
-image = "minimoi-staging/twins43:20261214"
+image = "minimoi-staging/choice43:20261214"
 lock = (root / "uat/.uat.lock").open("a")
 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 if Path.cwd() != op or sys.flags.optimize:
@@ -89,7 +91,7 @@ def acceptance(enabled=True):
 
 
 def up(extra):
-    run(wrapper,"-f",prior,"-f",second,"-f",third,*extra,"up","-d","--no-deps","--no-build","--pull","never","--force-recreate","portal","cos-scheduler")
+    run(wrapper,"-f",prior,"-f",second,"-f",third,"-f",fourth,*extra,"up","-d","--no-deps","--no-build","--pull","never","--force-recreate","portal","cos-scheduler")
     for _ in range(40):
         try:
             if probe_http("/health")[0]==200:
@@ -128,17 +130,17 @@ with psycopg2.connect(os.environ['DATABASE_URL'],connect_timeout=3) as db:
 
 
 cos="minimoi-cos-scheduler"
-cosold="sha256:08ad8a7943b1fd78bd4f2f05e6770d797746d2645a46235cac3ffdc10fe5985e"
-cosbase="minimoi-staging/twin-cos-parent:20261214"
-cosimage="minimoi-staging/twin-cos:20261214"
+cosold="sha256:ad3579c15668d41844b48fe1072e6dc58c12017a060882bb1470ea90471aa3af"
+cosbase="minimoi-staging/choice-cos-parent:20261214"
+cosimage="minimoi-staging/choice-cos:20261214"
 cosbefore=info(cos)
 assert env(cosbefore)["COS_STORE_ENVIRONMENT"]=="dev"
 assert env(cosbefore)["MINIMOI_ENV"]=="staging" and env(cosbefore)["MINIMOI_ROLE"]=="standby"
-shared=op/"receipt"
+shared=parent/"receipt"
 shared.mkdir(exist_ok=True)
 cosreceipt=shared/receipt.name
 def restore():
-    cosreceipt.unlink(missing_ok=True)
+    cosreceipt.write_bytes((op/"saved.json").read_bytes())
     tmp=receipt.with_suffix(".restore")
     tmp.write_bytes((op/"saved.json").read_bytes())
     tmp.replace(receipt)
@@ -154,7 +156,7 @@ if mode=="rollback":
     saved=json.loads((op/"before.private.json").read_text())
     assert signature(saved)==signature(before)
     assert env(before)==dict(env(saved),MINIMOI_CARD_READS="1",MINIMOI_FLOW_SOURCE=source)
-    prior_doc=json.loads(run(wrapper,"-f",prior,"-f",second,"-f",third,"config","--format","json"))
+    prior_doc=json.loads(run(wrapper,"-f",prior,"-f",second,"-f",third,"-f",fourth,"config","--format","json"))
     import hashlib
     assert hashlib.sha256(json.dumps(prior_doc,sort_keys=True).encode()).hexdigest()==(op/"baseline.sha256").read_text()
     idle()
@@ -188,7 +190,7 @@ if mode=="prepare":
 target=(op/"candidate.id").read_text()
 extra=["-f",overlay]
 def config(extras):
-    return json.loads(run(wrapper,"-f",prior,"-f",second,"-f",third,*extras,"config","--format","json"))
+    return json.loads(run(wrapper,"-f",prior,"-f",second,"-f",third,"-f",fourth,*extras,"config","--format","json"))
 baseline=config([])
 changed=config(extra)
 import hashlib
@@ -211,7 +213,7 @@ assert ce==env(cosbefore),"CoS environment drift"
 cs.update(image=(op/"cos.id").read_text(),pull_policy="never")
 vol=changed["services"]["cos-scheduler"]["volumes"][-1]
 assert vol["source"]==str(shared) and vol["read_only"] and vol["target"]=="/app/runtime/release"
-cs["volumes"].append(vol)
+assert vol in cs["volumes"]
 assert baseline==changed
 print("PASS exact running environment, mount set and portal and CoS Compose change",target,flush=True)
 if mode=="prepare":
@@ -243,7 +245,7 @@ try:
     assert cg["Image"]==(op/"cos.id").read_text() and cg["State"]["Running"]
     assert env(cg)==dict(env(cosbefore),MINIMOI_FLOW_SOURCE=source,MINIMOI_COS_FLOW="1")
     mounts, *other=signature(cg)
-    mounts.remove((str(shared),"/app/runtime/release",False))
+    assert (str(shared),"/app/runtime/release",False) in mounts
     assert (mounts,*other)==signature(cosbefore)
     print(run("docker","exec",cos,"python","-c",
         "from domains.cos.flow_context import _release; from core.mc_tools import staging_receipt as r; assert r.read()['commit'] in _release(); assert 'SPEC.md' in r.guidance('spec'); print('PASS CoS receipt and spec')"))

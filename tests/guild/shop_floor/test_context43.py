@@ -94,3 +94,23 @@ def test_no_partial_or_payment_attachment(chat):
     assert say(ASK)["operation"]["state"] == "held"
     assert say("confirm")["operation"]["state"] == "unclear"
     assert not list(ledger.for_conversation(root, CID))
+
+
+def test_explicit_switch_requires_listener_and_new_approval(chat,monkeypatch):
+    say,paste,root=chat
+    svc=agent_ask.service()
+    store=Store(root)
+    [old]=store.issue(CID,[dict(to="codex",text="Review the release")])
+    switch=f'switch {old["id"]} to Claude Code'
+    assert say(switch)["operation"]["state"]=="refused"
+    monkeypatch.setattr(svc,"listening",lambda name:name=="claude-code")
+    from minimoi_portal.guild_ui.card_context import options
+    assert switch in options(svc,old)
+    new=say(switch)["operation"]["card"]
+    assert store.get(CID,new)["replaces"]==old["id"]
+    assert say("yes "+old["id"])["operation"]["state"]=="nothing_pending"
+    assert not list(ledger.for_conversation(root,CID))
+    assert say("yes "+new)["operation"]["state"]=="sent"
+    [row]=ledger.for_conversation(root,CID)
+    assert row["request"]["to"]=="claude-code"
+    assert say(switch)["operation"]["state"]=="refused"
