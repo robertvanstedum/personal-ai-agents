@@ -446,8 +446,8 @@ class ToolService:
                                 instance_id=caller.instance_id,
                                 allowed_agents=self.allowed_agents,
                                 principal=self.principal, environment=self.environment)
-        from . import read_only
-        if not read_only.allowed(b.note_request_id, caller.tool):
+        from . import read_only, card_reads
+        if not card_reads.allowed(b, caller.tool) or not read_only.allowed(b.note_request_id, caller.tool):
             _log.info("mc tool %s refused: tool_read_only", caller.tool)
             raise NotBound("tool_read_only")
         from core.pending_actions.draft import DraftRefused, admit_mc

@@ -851,7 +851,11 @@ def _tool_binder(services, ledger_turn, conv, principal, note_id, outside=None):
     from flask import has_app_context
     # g lives in the app context: a worker's voiced turn (mc_wake.py) has no request, and must not get tools either.
     if has_app_context() and getattr(g, "mc_platform_outcome", None) is not None:
-        return NO_BINDING                             # a voiced platform outcome only speaks (review P2-1): no tools
+        from flask import has_request_context
+        claim = getattr(ledger_turn, "claim", None)
+        if (not has_request_context() or not claim or getattr(g, "mc_card_reads", None) !=
+                (claim.ledger_id, claim.generation)):
+            return NO_BINDING
     return binder(services, ledger_turn, environ=environ, principal=principal, conversation_id=conv["id"],
                   note_id=note_id, session_conversation_id=session_conversation_id(conv, principal),
                   outside_words=None if outside is None else lambda: bool(outside))
@@ -1427,8 +1431,13 @@ def _voiced_turn(found, turn, outcome):
     """MC answers in its own voice with the verified outcome as trusted context; buffered, so nothing about an
     effect is streamed before it is complete. If MC does not answer, the platform's note reports the outcome."""
     services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
+    from flask import has_request_context
+    from core.mc_tools import card_reads
     g.mc_platform_outcome = outcome
+    g.mc_card_reads = None
     try:
+        if has_request_context() and not attachment_ids:
+            g.mc_card_reads = card_reads.restrict(turn, note, outcome)
         answer, status = run_mc_turn(services, conversations=_conversations(), floor=floor, conv=conv,
                                      principal=principal, note=note, note_id=note_id, request_id=request_id,
                                      attachment_ids=attachment_ids, ledger_turn=turn, voice_only=True)
@@ -1437,6 +1446,7 @@ def _voiced_turn(found, turn, outcome):
         answer, status = None, 500
     finally:
         g.mc_platform_outcome = None
+        g.mc_card_reads = None
     if status == 200 and isinstance(answer, dict) and answer.get("status") == "answered":
         answer["operation"] = outcome.result["operation"]
         said = (answer.get("reply_note") or {}).get("text") or ""
@@ -3201,6 +3211,13 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     release = release_context.brief(owner_text) if trim else release_context.block(owner_text)
     if release:
         extra.append(release)
+    if release_context.WANTED.search(owner_text or ""):
+        from core.mc_tools import staging_receipt
+        receipt = staging_receipt.read()
+        if receipt:
+            extra.append("Staging portal overlay verified at {at}, private branch {branch}, commit {commit}. "
+                         "Scope: MC handoff history, limited reads during drafting and staging receipts. "
+                         "Separate from the base release. This does not prove delivery to Codex or a production rollout.".format(**receipt))
     from . import mc_registers, feature_environ
     try:
         fresh_register_conv = _fresh_context_conversation(conv, principal, current_voice) if conv and feature_environ().get('MINIMOI_GUILD_REGISTERS') == '1' else None
@@ -3278,7 +3295,14 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     from flask import has_app_context
     outcome = getattr(g, "mc_platform_outcome", None) if has_app_context() else None   # probes/workers have none
     if outcome is not None:
-        extra.append(outcome.context())
+        if getattr(g, "mc_card_reads", None):
+            extra.append(outcome.context().replace("add no details beyond this.",
+                "keep the proposed send separate from the owner's questions. For those questions you may "
+                "only use minimoi_live_status, minimoi_open_card and minimoi_agent_status. Cite only evidence "
+                "actually returned. Explain unavailable evidence once. Do not retry a refusal, send anything, "
+                "or suggest that a queued request was picked up."))
+        else:
+            extra.append(outcome.context())
     # Owner-adopted lessons: standing guidance for how MC answers, never authority (core/mc_lessons).
     try:
         ledger = _lesson_ledger(principal)

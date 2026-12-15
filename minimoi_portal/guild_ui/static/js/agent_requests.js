@@ -22,6 +22,33 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
   let busy = false;
   let failures = 0;
   let status = null;
+  let receiptBox;
+  function showHandoffs(rows) {
+    if (!Array.isArray(rows) || !rows.length || live.off) {
+      if (receiptBox) receiptBox.hidden = true;
+      return;
+    }
+    if (!receiptBox) {
+      receiptBox = el('details', { 'data-handoff-receipts': '' });
+      Object.assign(receiptBox.style, { maxHeight: '28dvh', overflow: 'auto', overflowWrap: 'anywhere' });
+      thread.after(receiptBox);
+    }
+    receiptBox.hidden = false;
+    const summary = document.createElement('summary');
+    const last = rows[rows.length - 1];
+    summary.textContent = 'Handoffs · ' + last.to + ' · ' + last.state;
+    const list = document.createElement('ol');
+    for (const row of rows.slice().reverse()) {
+      const li = document.createElement('li');
+      li.textContent = [row.request_id, row.to, row.state, 'Recorded ' + row.recorded,
+        row.pickup ? 'Pickup ' + row.pickup : 'No pickup receipt',
+        row.returned ? 'Reported ' + row.returned : ''].filter(Boolean).join(' · ');
+      list.append(li);
+    }
+    const help = document.createElement('small');
+    help.textContent = 'Recent requests in this conversation. A listener does not prove pickup. A report still needs review. Check pending work before resending.';
+    receiptBox.replaceChildren(summary, list, help);
+  }
   const say = (text) => {                                      // a quiet local line, never saved and never a claim about an agent
     if (!text) { if (status) status.hidden = true; return; }
     if (!status) { status = el('p', { class: 'mc-blocker', 'data-ar-status': '', role: 'status' }); thread.after(status); }
@@ -59,6 +86,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
         // Private, or this tab does not know its mode: nothing is sent. It looks again when the mode changes (below).
       } else if (r.ok && usable(r.body)) {
         outstanding = r.body.outstanding;
+        showHandoffs(r.body.custody);
         let added = false;
         for (const note of r.body.notes) {
           if (thread.querySelector(`[data-note="${note.id}"]`)) continue;
@@ -98,7 +126,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
 
   window.addEventListener('online', () => { if (!timer && !busy) { failures = 0; sync(); } });     // connectivity came back after the retries ran out
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !timer && !busy) { failures = 0; sync(); } });
-  onChange(() => { if (!live.off && !busy) { failures = 0; sync(); } });     // back on the record: look now
+  onChange(() => { if (live.off) showHandoffs([]); if (!live.off && !busy) { failures = 0; sync(); } });     // back on the record: look now
   sync();                                                                      // always once at load, whatever the page believed was outstanding
   return { kick() { failures = 0; window.setTimeout(sync, 1200); } };         // a reply just arrived: it may have put a request to an agent
 }

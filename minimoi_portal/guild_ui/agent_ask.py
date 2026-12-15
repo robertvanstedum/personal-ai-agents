@@ -800,6 +800,11 @@ class AskService:
                 return f"**Outcome unknown.** {m['error']} Your message is kept and the request may already exist; check this conversation for {NAMES[m['to']]}'s pickup before asking again."
             if not m.get("ok"):
                 return f"**Not sent.** {m['error']} Nothing was delivered."
+            from core.mc_tools import card_reads
+            if card_reads.enabled() and m.get("request_id") and not m.get("listening"):
+                return (f"{_routed(m)}Request {m['request_id']} for {NAMES[m['to']]} is recorded. "
+                        "No recent listener was seen. "
+                        "Check handoff history for pickup before sending again.")
             return (f"{_routed(m)}Asked {NAMES[m['to']]}: {state(m)}. Nothing has been delivered yet. I will say here when it picks the "
                     "request up and when it answers.")
         if not good and not unsure:
@@ -839,11 +844,16 @@ class AskService:
     def sync(self, conv: dict, floor) -> dict:
         """Keep every new receipt, question and report of this conversation's requests as one note each. Returns the notes (for the page), the
         requests and what is still outstanding. A note that cannot be kept now is retried on the next sync."""
+        from core.mc_tools import card_reads
+        from .custody import project
+        trail = [] if card_reads.enabled() else None
         notes, requests, outstanding, unkept = [], [], 0, 0
         for doc in ar.for_conversation(self.root, conv.get("id", "")):
             r = doc["request"]
             requests.append({"request_id": r["request_id"], "to": r["to"], "stage": doc["stage"], "closed": doc["closed"],
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
+            if trail is not None and r.get("conversation_id") == conv["id"]:
+                trail.append(project(doc, requests[-1]["listening"]))
             if doc["closed"] is None:
                 outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
@@ -866,7 +876,8 @@ class AskService:
                 else:
                     unkept += 1
                     logging.getLogger("guild_ui.agent_ask").warning("agent request note could not be kept (%s)", rid)
-        return {"notes": notes, "requests": requests, "outstanding": outstanding, "unkept": unkept}
+        return {"notes": notes, "requests": requests, "outstanding": outstanding, "unkept": unkept,
+                **({"custody": trail[-12:]} if trail is not None else {})}
 
     # ── slice 2: what MC is told on its next turn ──
     def _told_path(self, conversation_id: str) -> str:
