@@ -21,6 +21,8 @@ Use to=[recipient]. Set title to the purpose: check-in, locate, message, read or
 For saved content use title 'read wa-...' or 'review wa-...' with the exact saved artifact ID.
 For a compound request call minimoi_work_save first, then propose in this same turn.
 For 'just read it' keep the review and change only its purpose. Never pass a title instead of the document.
+A successful replacement cancels all prior preview cards in this conversation. Only the newest is actionable.
+Do not volunteer room health when preparing a request. Distinguish a stale room feed from managed delivery.
 The authenticated owner sees the full preview and approves in the Handoff panel. A draft is never a send.
 For the chassis use minimoi_planning_read with initiative_id INIT-2026-0024 first and then the exact document
 from the staging snapshot. Architecture 0.8 and candidate 5 are current. A matching base commit says
