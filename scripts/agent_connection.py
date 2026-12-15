@@ -12,7 +12,7 @@ Every start goes through the launch contract (host runtime spec v0.5 R6.7-d; cor
 match its pin (``--claude-bin-sha256`` / ``--codex-bin-sha256``: the SHA-256 of the exact file named by --claude-bin / --codex-bin), the plan sign-in must be
 present, and no key setting may sit in the user or project configuration. A failed check refuses the start before any spawn and names the check (never a
 value). The first start and every restart are treated alike: the refusal is written to status.json (``last_restart_error``, ``restart_attempts``) and the start
-is retried on the restart backoff (1, 2, 5 ... 300 s); the manager keeps running, so launchd never restarts it in a loop. ``print-launchd`` runs the same full
+is retried on the restart backoff (1, 2, 5 ... 300 s). Three pin refusals hold launch for operator review while health reporting continues. The manager keeps running, so launchd never restarts it in a loop. ``print-launchd`` runs the same full
 check now (pin, sign-in, key settings) and refuses, naming why, to print a plist whose every start would be refused. A check that passes at print time can
 still fail later (an updated binary, a sign-out): that is what status.json is for. Updating the CLI is a configuration change: a new path and its digest, then
 a reinstall.
@@ -45,6 +45,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--agent", required=True, choices=["claude-code", "codex"])
     p.add_argument("--provider", required=True, choices=["claude-stream", "codex-app-server"])
     p.add_argument("--cwd", required=True)
+    p.add_argument("--relay-manifest", help="Only accept owner MC requests acknowledged by this relay")
+    p.add_argument("--hold-id", action="append", default=[], help="Keep an earlier request queued")
     p.add_argument("--session-id", help="Claude: the UUID of the persistent session (created the first time, resumed after)")
     p.add_argument("--claude-bin")
     p.add_argument("--claude-bin-sha256", help="the pinned SHA-256 of --claude-bin (launch contract); a start without it, or with another digest, is refused")
@@ -194,7 +196,7 @@ def main(argv=None) -> int:
         if not a.no_telegram_backstop:
             from core.jobs.alert import send as alert                          # never raises; answers "sent" or "not_sent"
         manager = ConnectionManager(root, a.agent, provider, session_id=session_id, adopt_identity=a.adopt_identity, limits=getattr(a, "limits_obj", None),
-                                    census_dir=a.census_dir, alert=alert)
+                                    census_dir=a.census_dir, alert=alert, relay_manifest=a.relay_manifest, held_ids=a.hold_id)
 
         def start_or_resume():
             """(Re)start the child. A Claude session exists on disk only after its FIRST TURN, so until then a restart creates it again with the same id; after that every start

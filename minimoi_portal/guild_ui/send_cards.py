@@ -200,7 +200,9 @@ class Store:
         os.replace(tmp, path)
 
     def issue(self, conversation_id: str, drafts: list[dict]) -> list[dict]:
-        doc = self._load(conversation_id)
+        return self._issue(conversation_id, drafts, self._load(conversation_id))
+
+    def _issue(self, conversation_id, drafts, doc):
         cards = doc.setdefault("cards", {})
         issued = []
         for draft in drafts:
@@ -209,6 +211,8 @@ class Store:
                 code = "S-" + "".join(secrets.choice(_CODE) for _ in range(4))
             card = {"id": code, "to": draft["to"], "text": draft["text"], "state": "pending",
                     "issued_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            if "context" in draft:
+                card.update(state="context_pending", context=draft["context"])
             cards[code] = card
             issued.append(card)
         self._save(conversation_id, doc)
@@ -224,11 +228,16 @@ class Store:
         if not old or old.get("state") != "pending":
             return None
         old["state"] = "edited"
-        issued = self.issue(conversation_id, [{"to": old["to"], "text": text}])
+        return self._issue(conversation_id, [{"to": old["to"], "text": text}], doc)[0]
+
+    def revise_context(self, conversation_id, old, draft):
         doc = self._load(conversation_id)
-        doc["cards"][code] = old
-        self._save(conversation_id, doc)
-        return issued[0]
+        if old:
+            current = doc.get("cards", {}).get(old["id"])
+            if current != old or current["state"] not in ("pending", "context_pending"):
+                return None
+            current["state"] = "edited"
+        return self._issue(conversation_id, [draft], doc)[0]
 
     def newest_pending(self, conversation_id: str, *, within_s: float = 3600, now: float | None = None) -> dict | None:
         """The newest pending card issued in this conversation within ``within_s`` seconds, for a bare "Cancel" or

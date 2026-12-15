@@ -176,7 +176,7 @@ def _safe_dir(path: str) -> None:
 
 class ConnectionManager:
     def __init__(self, root: str, agent: str, provider: Provider, *, session_id: str, clock=time.time, helper: str = DEFAULT_HELPER, python: str = sys.executable,
-                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None):
+                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None, relay_manifest=None, held_ids=()):
         if agent not in L.CONNECTED:
             raise L.Refused("invalid", "A connection is for claude-code or codex.")
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
@@ -184,6 +184,12 @@ class ConnectionManager:
         if not os.path.isabs(root) or not os.path.isabs(helper) or not os.path.isabs(python) or not os.path.isfile(helper) or not os.access(python, os.X_OK):
             raise L.Refused("invalid", "The ledger root, the helper and the interpreter must be absolute paths that exist; there is no fallback to a default ledger.")
         self.root, self.agent, self.provider, self.session_id, self.clock, self.helper, self.python = root, agent, provider, session_id, clock, helper, python
+        if relay_manifest is not None and not os.path.isabs(relay_manifest):
+            raise ValueError("absolute relay manifest required")
+        if any(not L.valid_request_id(rid) for rid in held_ids):
+            raise ValueError("invalid held request id")
+        self.relay_manifest = relay_manifest
+        self.held_ids = frozenset(held_ids)
         self.limits = limits                                    # the limits registry (core.limits.Limits), or None: no daily ceiling is enforced then
         if census_dir is not None and (not isinstance(census_dir, str) or not os.path.isabs(census_dir)):
             raise L.Refused("invalid", "The census folder must be an absolute path.")
@@ -665,6 +671,8 @@ class ConnectionManager:
     def note_restart(self, attempts: int, error: str, next_in_s: float = 0.0) -> None:
         """Truthful supervisor status for the owner: how many times the provider's process has been restarted without success, and why."""
         self._restart_info = {"restart_attempts": attempts, "last_restart_error": error[:160], "next_restart_in_s": int(next_in_s), "restart_noted_at": self._now()}
+        if attempts >= 3 and "binary_unpinned" in error and next_in_s == 0:
+            self._restart_info["restart_held"] = "operator_pin_review"
         try:
             doc = self._read_json("status.json") or {}
         except StateUnreadable:
@@ -714,7 +722,9 @@ class ConnectionManager:
             cls = str(rec.get("reason") or "").split(":")[0]
             out["status"], out["class"] = rec["status"], cls
             if rec["status"] == "failing":
-                out["telegram"] = False
+                out["reminded"] = rec.get("reminder") is True
+                if not out["reminded"]:
+                    out["telegram"] = False
                 if isinstance(rec.get("at"), (int, float)) and rec.get("sent") != "repeat_not_sent":
                     out["fail_at"][cls] = float(rec["at"])
                 out["pending"] = ({"alert_id": rec.get("alert_id"), "at": float(rec["at"]), "text": str(rec.get("text") or "")}
@@ -825,14 +835,23 @@ class ConnectionManager:
         alert_id = secrets.token_hex(6)
         if status == "failing":
             if last["status"] == "failing" and last["class"] == cls:
-                return                                          # already announced; it is still failing for the same reason
+                prior = last["fail_at"].get(cls, 0)
+                interval = 21600 if last.get("reminded") else REALERT_S
+                if self.clock() - prior < interval:
+                    return
+                last["reminded"] = True
+            else:
+                last["reminded"] = False
             repeat = self.clock() - last["fail_at"].get(cls, -1e18) < REALERT_S
             text = (f"MC: {name} connection is failing ({reason}) since {self._failing_since or self._now()}. Requests to {name} wait or fail until this is "
                     f"fixed. Master Craftsman has not acknowledged it after {MC_GRACE_S // 60} min.")
             sent = "repeat_not_sent" if repeat else ("awaiting_mc" if self.alert is not None else "mc_only")
             rec = {"alert_id": alert_id, "status": "failing", "reason": reason, "text": text}
             last["pending"] = {"alert_id": alert_id, "at": self.clock(), "text": text} if sent == "awaiting_mc" else None
-            last["telegram"] = False
+            if last["reminded"]:
+                rec["reminder"] = True
+            else:
+                last["telegram"] = False
             if not repeat:
                 last["fail_at"][cls] = self.clock()
         elif last["status"] == "failing":
@@ -925,6 +944,11 @@ class ConnectionManager:
         if hold and not attention:
             attention = hold                                    # shown to the owner; requests wait and are not lost
         attempts = self._attempts()                            # read and VALIDATE the history first: a damaged one raises here, before anything advertises availability
+        if self.relay_manifest is not None:
+            with open(self.relay_manifest, encoding="utf-8") as stream:
+                ids = json.load(stream)
+            if not isinstance(ids, list) or not all(isinstance(i, str) and L.valid_request_id(i) for i in ids):
+                raise StateUnreadable("invalid relay manifest")
         self._last_error = ""                                  # the history reads again: a block that was is over (health is judged on this pass)
         self._observe_turn()
         self._check_signin()
@@ -979,6 +1003,14 @@ class ConnectionManager:
             return summary                                      # at today's reserve line or damaged records: requests wait (and are not lost); nothing is delivered
         for doc in L.pending(self.root, self.agent):           # oldest first; a receipt or a close removes a request from this list
             rid = doc["request"]["request_id"]
+            if rid in self.held_ids:
+                summary["held"][rid] = "operator_hold"
+                continue
+            if self.relay_manifest is not None:
+                req = doc["request"]
+                if rid not in ids or req.get("origin") != "owner_message_via_mc" or req.get("from") != "mc":
+                    summary["held"][rid] = "outside_relay"
+                    continue
             verdict, why = self._plan(rid, attempts.get(rid, []))
             if verdict != "send":
                 summary["held"][rid] = why
@@ -1046,6 +1078,9 @@ def run_forever(manager: "ConnectionManager", stop, *, interval: float = 1.0, ma
                     failures += 1
                     wait = RESTART_BACKOFF_S[min(failures - 1, len(RESTART_BACKOFF_S) - 1)]
                     next_restart = now + wait
+                    if failures >= 3 and getattr(exc, "code", None) == "binary_unpinned":
+                        # A new pin needs an operator restart. Keep the health loop and reminders alive.
+                        next_restart, wait = float("inf"), 0
                     try:
                         manager.note_restart(failures, f"{type(exc).__name__}: {exc}", wait)
                     except Exception:

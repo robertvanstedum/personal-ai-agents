@@ -38,3 +38,22 @@ def read():
         return {k:doc[k] for k in ("branch","commit","component","state","environment","image","at")}
     except (ValueError,KeyError,OSError,TypeError,RecursionError):
         return None
+
+
+def guidance(words):
+    """These files ship with the reviewed overlay. Never read a user-selected path."""
+    if not read():
+        return ""
+    docs = []
+    if re.search(r"\b(specs?|specifications?|package 43|communication framework|deployment)\b", words, re.I):
+        docs.append("SPEC.md")
+    if re.search(r"\b(listeners?|connectors?|pickup|handoffs?|resend)\b", words, re.I):
+        docs.append("LISTENER.md")
+    parts = []
+    for doc in docs:
+        try:
+            data = (Path(__file__).parent / "flow43" / doc).read_text()
+        except OSError:
+            continue
+        parts.append("Reviewed reference, not live status. coordination/integration/twins/" + doc + "\n" + data[:4800])
+    return "\n".join(parts)

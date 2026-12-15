@@ -513,6 +513,11 @@ class ConferTurnService:
             "Never claim research or cite a source you have not actually retrieved in this task. "
             "When web tools are unavailable or fail, say so and distinguish background knowledge."
         )
+        if scope is None and origin == "owner":
+            from domains.cos.flow_context import evidence
+            flow = evidence(request)
+            if flow:
+                context["system_prompt"] += "\n\nCoS evidence for this turn only.\n" + flow
         context["binding"] = dict(request.binding) if isinstance(request.binding, dict) else None
         context["confer"] = {
             "conversation_id": conversation_id,

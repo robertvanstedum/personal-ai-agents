@@ -43,6 +43,11 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       li.textContent = [row.request_id, row.to, row.state, 'Recorded ' + row.recorded,
         row.pickup ? 'Pickup ' + row.pickup : 'No pickup receipt',
         row.returned ? 'Reported ' + row.returned : ''].filter(Boolean).join(' · ');
+      if (row.instruction) {
+        const message = document.createElement('p');
+        message.textContent = row.instruction + ' · ' + (row.attachment ? 'Attached ' + row.attachment : 'No text attachment');
+        li.append(message);
+      }
       list.append(li);
     }
     const help = document.createElement('small');
