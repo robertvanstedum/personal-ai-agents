@@ -215,6 +215,10 @@ class Store:
                 card.update(replaces=draft["replaces"], previous_recipient=draft["previous_recipient"])
             if "context" in draft:
                 card.update(state="context_pending", context=draft["context"])
+            if "binding" in draft:
+                from .saved_handoff import digest
+                card.update(binding=draft["binding"], state="preview_pending",
+                            generation=digest(draft["binding"]))
             cards[code] = card
             issued.append(card)
         self._save(conversation_id, doc)

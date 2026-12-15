@@ -237,6 +237,25 @@ def test_the_twins_keep_the_same_page_list():
     from minimoi_portal.guild_ui.markdown_render import _BOARD_NOTE_HREF, _SITE_PAGE_HREF
     js = (Path(__file__).resolve().parents[3] / "core/founders_ui/static/message-text.js").read_text()
     for page in (r"/guild-next/guild/build(?:\?c=[A-Za-z0-9._:-]{1,96})?", r"/guild-next/guild/board\?note=[1-9][0-9]{0,18}",
-                 "/app/cos"):
+                 "/app/cos",
+                 r"/guild-next/api/v1/conversations/(?:shop-floor-thread|c-[0-9a-f]{12})/agent-requests/r-[0-9a-f]{20,40}/report"):
         assert page in _SITE_PAGE_HREF.pattern + _BOARD_NOTE_HREF.pattern
         assert page.replace("/", r"\/") in js, page
+
+
+@pytest.mark.parametrize("cid", ["c-0123456789ab", "shop-floor-thread"])
+@pytest.mark.parametrize("label", ["Open the whole report", "Full report"])
+def test_agent_report_links_survive_rendering(cid, label):
+    href = f"/guild-next/api/v1/conversations/{cid}/agent-requests/r-{'a' * 24}/report"
+    html = render_markdown(f"[{label}]({href})")
+    assert f'href="{href}"' in html and f">{label}</a>" in html
+    assert 'rel="noopener noreferrer"' in html and 'target="_blank"' in html
+
+
+@pytest.mark.parametrize("change", [
+    ("report", "sync"), ("report", "report?next=/logout"), ("report", "report#fragment"),
+    ("c-0123456789ab", "c-1"), ("r-" + "a" * 24, "r-abc"), ("/guild-next", "//guild-next"),
+])
+def test_agent_report_link_rejects_near_matches(change):
+    href = f"/guild-next/api/v1/conversations/c-0123456789ab/agent-requests/r-{'a' * 24}/report"
+    assert 'href=' not in render_markdown(f"[Full report]({href.replace(*change)})")

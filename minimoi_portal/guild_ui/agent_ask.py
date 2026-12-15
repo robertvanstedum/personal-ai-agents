@@ -638,15 +638,22 @@ class AskService:
         st = self.manager_status(to)
         return not (st and (st.get("error") or st.get("state") not in ("idle", "busy")))          # a blocked, offline or mismatched manager is not a listener, whatever the marker says
 
-    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None) -> list[dict]:
+    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None, *, approval=None) -> list[dict]:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
+        from . import saved_handoff
+        if os.getenv("MINIMOI_HANDOFF_13") == "1" and approval is not saved_handoff.CAPABILITY:
+            if note.get("page") != "voice" and (note.get("context") or {}).get("page") != "voice":
+                return [dict(ok=False, to=who, request_id=None,
+                             error="Open a handoff preview first. No request recorded.") for who in to]
         managed = _Once(lambda: managed_claude_code(self.root))
         planned = []
         for who in to:                                      # #780: a hand-on goes to the agent it names, from Master Craftsman
             action = self.scrub(note.get("text", ""))
-            routed = handed_on(action, who)
+            if approval is saved_handoff.CAPABILITY and action != note.get("text"):
+                raise ValueError("preview changed")
+            routed = None if approval is saved_handoff.CAPABILITY else handed_on(action, who)
             if routed and routed[0] not in to:              # an agent already asked shares the owner's note: not a hand-on
                 planned.append((routed[0], routed[1], who))
             else:
@@ -687,6 +694,11 @@ class AskService:
                 first = (ar.load(self.root, rid) or {}).get("request")
             except Exception:
                 first = None                                 # unreadable: the write below refuses and reconciles, as before
+            if first is not None and approval is saved_handoff.CAPABILITY:
+                if ar.reconcile_request(self.root,rid,**expected) != "recorded":
+                    raise ValueError("conflicting publication")
+                if attachment and ar.read_attachment(self.root,rid) != attachment["text"]:
+                    raise ValueError("unverified copy")
             if first is not None and first.get("action") == action:
                 # A retry of this note: the first accepted request is frozen, even if what would be attached has changed since
                 # (a new push, GitHub down), so a retry never reads as "could not confirm" (review of chain fixes, finding 2).
@@ -854,6 +866,10 @@ class AskService:
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
             if trail is not None and r.get("conversation_id") == conv["id"]:
                 trail.append(project(doc, requests[-1]["listening"]))
+                if r.get("attachment") and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from core.supervision.relay import Relay
+                    trail[-1].update(copy_sha256=r["attachment"]["sha256"],
+                                     relay_ack=Relay(self.root).relayed(r["request_id"]))
             if doc["closed"] is None:
                 outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
@@ -1181,6 +1197,9 @@ def requests_sync(cid):
     from .markdown_render import with_html
     floor = api._conv_floor(conv)
     out = svc.sync(conv, floor)
+    from . import saved_handoff
+    if saved_handoff.enabled() and api._principal()==saved_handoff.owner():
+        out["preview_cards"] = saved_handoff.pending(svc,conv["id"],api._principal())
     from .meeting_action import follow
     more, following = follow(conv, floor)                      # the meetings this conversation opened: one note per milestone, then it stops
     if more:
@@ -1217,7 +1236,35 @@ def request_report(cid, rid):
                                                                  "Content-Disposition": "inline", "Cache-Control": "no-store"})
 
 
+def handoff_action(cid):
+    from flask import request, session
+    from . import saved_handoff, mc_tools_wiring
+    api = _api()
+    refusal = check_write(api.cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    if not saved_handoff.enabled() or api._principal()!=saved_handoff.owner() or request.headers.get("X-Record-Mode")!="on_record":
+        return json_error("unavailable","This handoff is unavailable.",403)
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict) or not isinstance(body.get('code'),str):
+        return json_error("invalid","Choose a card.",400)
+    try:
+        answer=saved_handoff.action(service(),mc_tools_wiring.tasks_adapter(os.environ),
+            api._principal(),conv["id"],body["code"],body.get("op"),
+            session.setdefault("mc_card_session",secrets.token_hex(16)),body.get("ticket",""),body.get("edit",""))
+    except Exception as exc:
+        logging.getLogger(__name__).warning("handoff held %s",type(exc).__name__)
+        return json_error("held","Check the current card and request history. No automatic retry.",409)
+    response=jsonify(answer)
+    response.headers["Cache-Control"]="private, no-store"
+    return response
+
+
 RULES = [
+    ("/conversations/<cid>/agent-requests/card", "api_agent_card", handoff_action, ["POST"]),
     ("/conversations/<cid>/agent-requests", "api_agent_requests", requests_list, ["GET"]),
     ("/conversations/<cid>/agent-requests/<rid>/report", "api_agent_request_report", request_report, ["GET"]),
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),

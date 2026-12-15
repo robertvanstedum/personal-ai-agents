@@ -924,6 +924,15 @@ def _owner_send_card_command(found):
                       "operation": {"type": "send_card", "state": "refused"}}
             return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
         return None
+    from . import saved_handoff
+    if saved_handoff.enabled() and (note.get("context") or {}).get("page") != "voice":
+        from . import send_cards,card_context
+        reply=send_cards.parse_reply(text)
+        if reply and (send_cards.Store(svc.root).get(conv["id"],reply[1]) or {}).get("binding"):
+            result=card_context.result("held","Use the handoff panel to preview, edit, cancel or approve the current card. Nothing was sent.")
+            return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
+        if not reply and not card_context._CHAT.search(text) and not _BARE_CARD_REPLY.match(text.strip()):
+            return None
     from core.mc_tools import card_reads
     if (card_reads.enabled() and note.get("author_kind") == "owner" and note.get("who") == principal and not _voice_named_only()
             and (note.get("context") or {}).get("page") != "voice"):
@@ -3276,6 +3285,9 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
         extra.append(release)
     from core.mc_tools import card_reads, staging_receipt
     if card_reads.enabled() and not voiced:
+        from . import saved_handoff
+        if saved_handoff.enabled():
+            extra.append(saved_handoff.GUIDE)
         guide = staging_receipt.guidance(owner_text or "")
         if guide:
             extra.append(guide)

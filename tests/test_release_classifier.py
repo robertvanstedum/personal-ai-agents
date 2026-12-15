@@ -1427,3 +1427,63 @@ def test_area_docs_preserve_real_code_and_explicit_host_shipments():
     assert release_class_with_stacks(
         kind, guildhall([], services), ["core/jobs/SPEC.md"], shipped={"core/jobs/SPEC.md"},
     ) == "host"
+
+
+# --- F1 · coordination package (Package 43) ------------------------------------------------------------------
+
+def test_coordination_source_rebuilds_portal_only():
+    """The portal is the only production consumer (minimoi_portal/native_review.py)."""
+    release_class, services = classify(["coordination/src/native_coordination/__init__.py"])
+    assert release_class == "domain"
+    assert services == ("portal",)
+
+
+def test_coordination_schema_rebuilds_portal_only():
+    release_class, services = classify(["coordination/src/native_coordination/schema.sql"])
+    assert release_class == "domain"
+    assert services == ("portal",)
+
+
+def test_coordination_tests_and_docs_deploy_nothing():
+    """Package tests, integration tooling, docs and the demo are not in any service image."""
+    for path in (
+        "coordination/tests/run.sh",
+        "coordination/tests/exercise.py",
+        "coordination/integration/staging/service.py",
+        "coordination/integration/skills/SPEC.md",
+        "coordination/demo/local.py",
+        "coordination/adapters/minimoi.py",
+        "coordination/OPERATING_GUIDE.md",
+        "coordination/TEST_RESULTS.txt",
+        "coordination/pyproject.toml",
+    ):
+        release_class, services = classify([path])
+        assert services == (), f"{path} should deploy nothing but got {services}"
+        assert release_class == "documents", f"{path} should be documents but got {release_class}"
+
+
+def test_coordination_mixed_with_service_change():
+    """A coordination source change alongside a CoS change selects both consumers."""
+    release_class, services = classify([
+        "coordination/src/native_coordination/__init__.py",
+        "domains/cos/chief_of_staff.py",
+    ])
+    assert release_class == "domain"
+    assert "portal" in services
+    assert "cos-bot" in services
+    assert "cos-scheduler" in services
+
+
+def test_coordination_does_not_trigger_full_release():
+    """The coordination prefix is known, so it must not hit the unknown-path fallback."""
+    release_class, services = classify([
+        "coordination/src/native_coordination/schema.sql",
+    ])
+    assert release_class != "full"
+
+
+def test_unknown_path_still_falls_back_to_full():
+    """Genuinely unknown paths must still trigger the full-deploy fallback."""
+    release_class, services = classify(["unexpected/runtime_file.py"])
+    assert release_class == "full"
+    assert services == ALL_SERVICES

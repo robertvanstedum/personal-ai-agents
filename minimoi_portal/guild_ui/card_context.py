@@ -135,7 +135,12 @@ def approve(services, principal, conv, svc, store, card):
     attachment, meta = read(services, principal, cid)
     if not meta or meta != card["context"]:
         return result("held", f"Paste unavailable or changed. Edit {code} for a new preview. Nothing sent.", card=code)
-    made = svc.ask(conv, {"text": card["text"]}, f"context:{cid}:{code}", [card["to"]], attachment=attachment)
+    args = {}
+    from . import saved_handoff
+    if saved_handoff.enabled():
+        # This path always rereads a separately approved paste.
+        args["approval"] = saved_handoff.CAPABILITY
+    made = svc.ask(conv, {"text": card["text"]}, f"context:{cid}:{code}", [card["to"]], attachment=attachment, **args)
     if not made or made[0].get("ok") is None:
         store.mark(cid, code, "unknown")
         return result("unknown", f"Recording uncertain for {code}. Check the ledger before any resend.", card=code)

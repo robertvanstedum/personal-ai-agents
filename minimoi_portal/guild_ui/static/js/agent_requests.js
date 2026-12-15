@@ -23,6 +23,94 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
   let failures = 0;
   let status = null;
   let receiptBox;
+  let cards, rendered;
+  const cardPath = path.slice(0, -4) + 'card';
+  const sendCard = (code, op, ticket = '', edit = '') => apiPost(cardPath, {code, op, ticket, edit});
+  function clearCards() {
+    rendered = null;
+    if (cards) cards.replaceChildren();
+  }
+  function displayCards(ids) {
+    if (!Array.isArray(ids) || live.off) return;
+    if (!ids.length) { clearCards(); return; }
+    if (!cards) {
+      cards = document.createElement('section');
+      cards.setAttribute('aria-live', 'polite');
+      thread.after(cards);
+    }
+    if (rendered && ids.includes(rendered.code)) return;
+    clearCards();
+    for (const code of ids) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Handoff ' + code + ' · Review before sending';
+      button.onclick = async () => {
+        if (live.off) return;
+        const reply = await sendCard(code, 'preview');
+        if (!reply.ok || live.off) { button.textContent = 'Preview unavailable. Refresh or request a new card.'; return; }
+        const {ticket, binding: b, body} = reply.body;
+        const panel = document.createElement('dialog');
+        const heading = document.createElement('h3');
+        const names = {'claude-code':'Claude Code', codex:'Codex', grok:'Grok'};
+        heading.textContent = code + ' · ' + b.purpose + ' → Managed ' + names[b.to] + ' (' + b.to + ')';
+        const preview = document.createElement('pre');
+        preview.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(72ch,78vw);max-height:50vh;overflow:auto';
+        let content = 'From ' + b.owner + ' · ' + b.env + '\n\n' + b.text;
+        if (b.document) {
+          const {source:s,file:f} = b.document;
+          content += '\n\n' + [s.title, s.artifact_id, 'Revision '+s.revision, s.author, s.saved_at,
+            'Source SHA-256 '+s.sha256, f.name+' · '+f.bytes+' bytes', 'Copy SHA-256 '+f.sha256,
+            'A copy goes to the managed agent outside MC’s store. It cannot be recalled.', '', body].join('\n');
+        }
+        preview.textContent = content;
+        const line = document.createElement('p');
+        line.textContent = 'Expires ' + new Date(b.expires*1000).toLocaleString() + ' · yes ' + code + ' / no ' + code + ' / edit ' + code + ': ' + (body ? 'read or review' : 'new words');
+        const form = document.createElement('form');
+        const field = document.createElement('input');
+        field.setAttribute('aria-label', 'Handoff command');
+        field.autocomplete = 'off';
+        const submit = document.createElement('button');
+        submit.disabled = true;
+        submit.textContent = 'Confirm command';
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.textContent = 'Close';
+        close.onclick = () => panel.close();
+        form.append(field, submit, close);
+        panel.append(heading, preview, line, form);
+        panel.onclose = () => { panel.remove(); rendered = null; };
+        cards.append(panel);
+        rendered = {code};
+        panel.showModal();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!panel.open || !panel.isConnected || preview.textContent !== content || live.off) return;
+        const ready = await sendCard(code, 'rendered', ticket);
+        if (!ready.ok) { line.textContent = 'Reopen this card to refresh it.'; return; }
+        submit.disabled = false;
+        field.focus();
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (submit.disabled || live.off) return;
+          const text = field.value.trim();
+          const op = text === 'yes '+code ? 'approve' : text === 'no '+code ? 'cancel'
+            : text.startsWith('edit '+code+': ') ? 'edit' : '';
+          if (!op) { field.select(); return; }
+          submit.disabled = true;
+          const response = await sendCard(code, op, ticket, op === 'edit' ? text.slice(text.indexOf(':')+1).trim() : '');
+          panel.close();
+          const report = document.createElement('p');
+          report.textContent = response.ok ? (response.body.state === 'recorded'
+            ? 'Recorded '+response.body.request_id+'. Awaiting pickup.' : 'Handoff '+response.body.state)
+            : 'Could not confirm. Check history before any retry.';
+          cards.before(report);
+          void sync();
+        };
+      };
+      cards.append(button);
+    }
+  }
+  onChange(() => { if (live.off) clearCards(); });
+
   function showHandoffs(rows) {
     if (!Array.isArray(rows) || !rows.length || live.off) {
       if (receiptBox) receiptBox.hidden = true;
@@ -47,6 +135,23 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
         const message = document.createElement('p');
         message.textContent = row.instruction + ' · ' + (row.attachment ? 'Attached ' + row.attachment : 'No text attachment');
         li.append(message);
+      }
+      if (row.copy_sha256) {
+        const proof = document.createElement('p');
+        proof.style.overflowWrap = 'anywhere';
+        proof.textContent = 'Copy SHA-256 ' + row.copy_sha256 + ' · ' +
+          (row.relay_ack ? 'Relay acknowledged the verified copy.' : 'Awaiting relay verification.') +
+          ' Only the agent can report what it read.';
+        li.append(proof);
+      }
+      if (row.returned) {
+        const link = document.createElement('a');
+        link.href = page.urls.api + '/conversations/' + encodeURIComponent(page.conversation.id)
+          + '/agent-requests/' + encodeURIComponent(row.request_id) + '/report';
+        link.textContent = 'Open the whole report';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        li.append(link);
       }
       list.append(li);
     }
@@ -92,6 +197,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       } else if (r.ok && usable(r.body)) {
         outstanding = r.body.outstanding;
         showHandoffs(r.body.custody);
+        displayCards(r.body.preview_cards);
         let added = false;
         for (const note of r.body.notes) {
           if (thread.querySelector(`[data-note="${note.id}"]`)) continue;

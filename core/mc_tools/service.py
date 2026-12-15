@@ -1458,6 +1458,21 @@ class ToolService:
         text, refusal = self._owner_words(b)
         if refusal:
             return refusal
+        from . import card_reads
+        if card_reads.enabled() and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
+            from minimoi_portal.guild_ui import saved_handoff
+            try:
+                with self._tx() as conn:
+                    self._bind_again(conn, caller, b)
+                    card=saved_handoff.proposal(self.agent_ask.asks,self.tasks,self.principal,
+                        b.conversation_id,b.note_request_id,text,to,args["title"])
+                return result("done","card_proposed",
+                    "Nothing sent. Open Handoff "+card["id"]+" for the full preview and owner approval.",
+                    {"card":card["id"],"recipient":card["to"],"purpose":card["binding"]["purpose"]})
+            except Exception as exc:
+                _log.warning("handoff proposal held %s",type(exc).__name__)
+                reason=str(exc) if type(exc) is ValueError and str(exc).startswith(("Which ","What ","Should ","Do you ")) else "Which recipient and saved revision should be used?"
+                return result("refused","handoff_clarify",reason+" Nothing sent.")
         # What is sent: his current note, or, when it only answers MC's "which agent?", the instruction it answers.
         text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, text, to)
         if mismatch:

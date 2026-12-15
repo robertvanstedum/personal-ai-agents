@@ -17,12 +17,13 @@ def probe(root):
     import time
     from services.partnership_tasks.planning_studio import Repository
 
-    assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
     remote, local = root / "remote", root / "local"
     subprocess.run(["git", "init", "-q", "-b", "main", remote], check=True)
     subprocess.run(["git", "-C", remote, "-c", "user.name=test", "-c", "user.email=test@example.org",
                     "commit", "-qm", "seed", "--allow-empty"], check=True)
     subprocess.run(["git", "clone", "-q", "--no-local", remote, local], check=True)
+    # Observe only application operations. A transport used by fixture clone can orphan Git.
+    assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
     repo = Repository(local, principal="test", environment="test", verify_private=lambda: True)
     # Force Git's loose-object sampling threshold even on a tiny repository.
     repo._git("config", "gc.auto", "1")

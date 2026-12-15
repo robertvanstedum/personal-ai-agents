@@ -542,6 +542,57 @@ def test_writer_secret_and_github_egress_are_isolated():
     assert egress['environment']['EGRESS_ALLOW']=='github.com,api.github.com'
 
 
+def test_coordination_design_reads_are_scoped_and_read_only(setup):
+    _,_,call,remote,checkout=setup
+    iid='INIT-2026-0024'
+    folder=checkout/'initiatives'/(iid+'-coordination')
+    folder.mkdir()
+    (folder/'initiative.json').write_text(json.dumps({'initiative_id':iid,'title':'Coordination'}))
+    for doc in PS.COORDINATION_READS:
+        (folder/doc).parent.mkdir(exist_ok=True)
+        (folder/doc).write_text('Design '+doc)
+    commit(checkout)
+    git(checkout,'push','origin','main')
+    before=git(remote,'rev-parse','main')
+    for seat in ('mc','cos'):
+        first=call(seat,'read',{'initiative_id':iid})
+        assert first.status_code==200,first.json
+        assert first.json['document']=='00_START_HERE.md'
+        assert first.json['repository_commit']==before
+        for doc in ('49_MC_HANDOFFS_OF_SAVED_WORK_CANDIDATE_5.md',
+                    '00_START_HERE.md','44_MINIMOI_1.3_ARCHITECTURE_AGENT_COORDINATION_AND_CONTINUITY.md',
+                    '43_COORDINATION_REVIEW_v0.4_2026-12-13/01_DESIGN.md',
+                    '43_COORDINATION_REVIEW_v0.4_2026-12-13/17_LAYER_DECISION.md'):
+            args={'initiative_id':iid,'document':doc}
+            r=call(seat,'read',args)
+            assert r.status_code==200 and r.json['content']=='Design '+doc
+            w=call(seat,'update',{**args,'content':'replace','expected_revision':r.json['revision'],
+                                  'source_event_id':'SE-owner-'+seat})
+            assert w.status_code==422,w.json
+    assert git(remote,'rev-parse','main')==before
+    assert call('mc','read',{'initiative_id':iid,'document':'README.md'}).json['content'] is None
+
+
+def test_numbered_design_paths_do_not_expand_other_reads(setup):
+    _,_,call,_,_=setup
+    for iid,doc in [('INIT-2026-0001','00_START_HERE.md'),('INIT-2026-0024','../00_START_HERE.md'),
+                    ('INIT-2026-0024','43_PRIVATE/01_OTHER.md'),('INIT-2026-0024','99_PRIVATE.md'),
+                    ('INIT-2026-0024','43_COORDINATION_REVIEW_v0.4_2026-12-13/../00_START_HERE.md')]:
+        assert call('mc','read',{'initiative_id':iid,'document':doc}).status_code==422
+
+
+def test_writable_documents_still_work_after_read_document_addition(setup):
+    """Existing writable document paths (README.md, PLAN.md, documents/) are unaffected."""
+    _,_,call,remote,_=setup
+    # README.md read still works
+    r=call('cos','read',{'initiative_id':'INIT-2026-0001','document':'README.md'})
+    assert r.status_code==200 and r.json['content']=='original\n'
+    # PLAN.md write still works
+    r=call('cos','update',{'initiative_id':'INIT-2026-0001','document':'PLAN.md','content':'# Plan',
+                          'expected_revision':r.json['revision'],'source_event_id':'SE-owner-cos'})
+    assert r.status_code==200,r.json
+
+
 def test_health_requires_running_http_listener(monkeypatch):
     from services.partnership_tasks import planning_health as health
     class Repo:
