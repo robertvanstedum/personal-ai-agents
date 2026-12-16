@@ -1,4 +1,4 @@
-# Standalone native coordination · 2.0.0
+# Standalone native coordination · 2.1.0
 
 Decision of 14 December 2026. Native PostgreSQL is the implementation. This replaces the proposed Dapr-first sequence in package 43. Preserve the pilot and comparison artifacts through production deployment. Future reuse and retirement remain open. No competing runtime or automatic substitution.
 
@@ -27,6 +27,14 @@ A piece of work is its first row. It owns the brief, the additions and the one o
 - `send_back` (lead, on a verified answer, with a reason): back to `offered` for the same reviewer, who needs a fresh approval. The earlier answer stays in history.
 - `accept` sets the outcome once. Assignments not yet picked up are withdrawn.
 
-Readers who may see the brief get it composed: original, then additions in order, then any correction. The reviewer gets only the additions present when it claimed. Limits: 8 additions of 2,000 characters, 8 assignments, 4 corrections of 1,000 characters.
+Readers who may see the brief get it composed: original, then additions in order, then any correction. The reviewer gets only the additions present when it claimed. Limits: 100 additions of 2,000 characters, 32 assignments, 20 corrections of 1,000 characters.
 
-Upgrade from 1.0.0 or 1.1.0rc1 with `upgrade.migrate(dsn, installed_schema_sql)`. The new columns and table are kept on rollback, and rollback refuses once 2.0 data exists.
+## 2.1: a deadline limits sending, not the record
+
+- A deadline limits `assign`, `offer`, `approve` and `claim`. `return`, `verify`, `accept`, `send_back`, `add` and `stop` are not bound by it. A revoked or expired route still refuses everything but the lead's stop.
+- `claim` after the deadline needs `at`, the time the pickup happened, between the window's start and its end. The caller asserts that time; the record trusts it as it trusts the rest of what the reviewer login says. `claim` and `return` store it as `occurred`, beside the recorded time.
+- A new round (`send_back`) gets a new window of the same length. An `add` reopens a closed window on what still waits for approval.
+- `accept` of a later assignment also writes a `decided` event on the first row. A verified answer left over after the outcome is not listed as waiting work.
+- `send_back` refuses unless the answer it clears is in history.
+
+Upgrade from 1.0.0, 1.1.0rc1 or 2.0.0 with `upgrade.migrate(dsn, installed_schema_sql)`; from 2.0.0 also as one psql script, `upgrade.script(installed_schema_sql)`. New columns and tables are kept on rollback. Rollback to 1.x refuses once 2.0 data exists; rollback to 2.0.0 stays open.

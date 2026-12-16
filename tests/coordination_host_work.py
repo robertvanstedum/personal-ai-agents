@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -9,7 +10,7 @@ from uuid import uuid4
 from core.agent_requests import ledger
 from core.supervision.relay import Relay
 from minimoi_portal.guild_ui import agent_ask, handoff_work as work, saved_handoff, send_cards
-from native_coordination import grant_route, install
+from native_coordination import grant_route, install, transaction
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -71,8 +72,16 @@ def answer(rid, who, text):
     return work.project(svc, CID)["items"][-1]
 
 
-def panel(op, code, to="", text=""):
-    return work.panel_action(svc, OWNER, CID, op, code, to, text)
+def shown_revision(code):
+    """What a freshly loaded page would hold for this assignment."""
+    found = [a["revision"] for item in work.project(svc, CID)["items"] for a in item["assignments"] if a["id"] == code]
+    return str(found[0]) if found else ""
+
+
+def panel(op, code, to="", text="", seen=None):
+    if seen is None:
+        seen = shown_revision(code) if op in ("work_accept", "work_return", "work_withdraw") else ""
+    return work.panel_action(svc, OWNER, CID, op, code, to, text, seen)
 
 
 refused(lambda: propose("t0", "Anything", "codex", "review"))         # the setting is off
@@ -270,3 +279,145 @@ os.environ["MINIMOI_HANDOFF_WORK"] = "0"
 refused(lambda: card(fresh["card"], "preview"))
 assert not work.enabled()
 print("PASS cancel withdraws; with the setting off a work card cannot be opened or sent")
+
+
+# Faults found in review.
+os.environ["MINIMOI_HANDOFF_WORK"] = "1"
+
+
+def latest():
+    return work.project(svc, CID)["items"][-1]
+
+
+def fresh(turn, title):
+    made = propose(turn, "Question " + title, "codex", "new " + title)
+    rid, _ = approve(made["card"])
+    return rid, latest()["id"]
+
+
+def close_window(assignment):
+    with transaction("user=owner") as cur:
+        cur.execute("UPDATE coordination.work SET due=now()-interval '61 minutes', deadline=now()-interval '1 minute' "
+                    "WHERE id=%s", (assignment,))
+
+
+# A decision applies to what the page showed.
+rid, one = fresh("f1", "stale click")
+answer(rid, "codex", "Answer A")
+on_screen = str(latest()["assignments"][0]["revision"])
+back = panel("work_return", one, text="Incomplete.")
+rid_b, _ = approve(back["code"])
+answer(rid_b, "codex", "Answer B")
+refused(lambda: panel("work_accept", one, seen=on_screen), "changed since")
+refused(lambda: panel("work_withdraw", one, seen=on_screen), "changed since")
+refused(lambda: work.panel_action(svc, OWNER, CID, "work_accept", one), "Reload")
+assert not latest()["settled"]
+panel("work_accept", one)
+assert latest()["answer"] == "Answer B"
+print("PASS faults: a stale or blind click decides nothing")
+
+# A pickup that is not in the record yet blocks a change, and the answer is not lost.
+rid, two = fresh("f2", "lost pickup")
+ledger.receipt(root, rid, "codex")
+real = work.Store.apply
+
+
+def no_claim(self, seat, wid, key, action, *args, **kwargs):
+    if action == "claim":
+        raise RuntimeError("claim unavailable")
+    return real(self, seat, wid, key, action, *args, **kwargs)
+
+
+work.Store.apply = no_claim
+refused(lambda: panel("work_note", two, text="Late note."), "not recorded yet")
+assert latest()["assignments"][0]["state"] == "picked up; not in the record yet" and not latest()["additions"]
+work.Store.apply = real
+ledger.result(root, rid, "codex", "Answer to the first version")
+assert latest()["assignments"][0]["answer"] == "Answer to the first version"
+print("PASS faults: an unrecorded pickup holds the change and keeps the answer")
+
+# A refused change leaves the send as it was.
+rid, three = fresh("f3", "refused note")
+for n in range(100):
+    with transaction("user=approver") as cur:
+        cur.execute("SELECT coordination.apply_v1(%s,%s,(coordination.read_v1(%s)->>'revision')::bigint,'add',%s)",
+                    (three, str(uuid4()), three, json.dumps(dict(text="n"))))
+card_code = panel("work_card", three)["code"]
+rid_after, _ = approve(card_code)
+try:
+    panel("work_note", three, text="One too many.")
+    raise AssertionError("expected the limit")
+except Exception as exc:
+    assert "budget" in str(exc), exc
+assert latest()["assignments"][0]["phase"] == "queued" and ledger.load(root, rid_after)["closed"] is None
+panel("work_withdraw", three)
+assert ledger.load(root, rid_after)["closed"] == "cancelled"
+print("PASS faults: a refused change cancels nothing")
+
+# An answer that arrived in time is recorded with no page open, after the window has closed.
+rid, four = fresh("f4", "late look")
+ledger.receipt(root, rid, "codex")
+ledger.result(root, rid, "codex", "On time")
+with transaction("user=owner") as cur:           # the window ends just after the reply, long before anyone looks
+    cur.execute("UPDATE coordination.work SET due=now()-interval '1 hour', deadline=now()+interval '1 second' WHERE id=%s",
+                (four,))
+time.sleep(2)
+thread = work.catch_up_soon(root, every=0)
+assert thread is not None
+thread.join(30)
+store = work.Store(svc, CID)
+view = store.read(four)
+assert view["phase"] == "verified" and view["assignments"][0]["answer"] == "On time", view["phase"]
+assert rid in store.done()
+assert [h["what"] for h in latest()["history"] if h["what"] == "answered"] == ["answered"]
+print("PASS faults: the sync records a timely answer after the window, with no page open")
+
+# What never arrived in time is said plainly, and can be withdrawn and sent again.
+rid, five = fresh("f5", "never picked up")
+close_window(five)
+assert latest()["assignments"][0]["state"] == "not picked up in time; withdraw it to send again"
+panel("work_withdraw", five)
+assert ledger.load(root, rid)["closed"] == "cancelled"
+print("PASS faults: a missed window is stated and can be withdrawn")
+
+# Finished work stays listed.
+shown = work.project(svc, CID)
+listed = {i["ref"] for i in shown["items"]} | {e["ref"] for e in shown["earlier"]}
+assert shown["earlier"] and len(listed) == len(work.Store(svc, CID).pieces())
+print("PASS faults: every piece of work in the conversation is listed")
+
+
+
+# A stop still works when catching up records the pickup on the way.
+rid, six = fresh("f6", "stop during catch-up")
+on_screen = str(latest()["assignments"][0]["revision"])
+ledger.receipt(root, rid, "codex")
+panel("work_withdraw", six, seen=on_screen)
+assert latest()["assignments"][0]["phase"] == "held"
+rid, seven = fresh("f7", "stop with an answer waiting")
+on_screen = str(latest()["assignments"][0]["revision"])
+ledger.receipt(root, rid, "codex")
+ledger.result(root, rid, "codex", "Here already")
+refused(lambda: panel("work_withdraw", seven, seen=on_screen), "answer has arrived")
+assert latest()["assignments"][0]["phase"] == "verified"
+rid, eight = fresh("f8", "stop when the pickup cannot be recorded")
+on_screen = str(latest()["assignments"][0]["revision"])
+ledger.receipt(root, rid, "codex")
+work.Store.apply = no_claim
+panel("work_withdraw", eight, seen=on_screen)
+work.Store.apply = real
+assert latest()["assignments"][0]["phase"] == "withdrawn"
+assert "not recorded" in work.Store(svc, CID).read(eight)["history"][-1]["reason"]
+print("PASS faults: the owner can always stop, and an arrived answer is not stopped unseen")
+
+# Cancelling an older card does not stop the newer offer.
+old = propose("f9", "Question old card", "codex", "new old card")
+nine = latest()["id"]
+store = work.Store(svc, CID)
+with transaction("user=approver") as cur:
+    cur.execute("SELECT coordination.apply_v1(%s,%s,(coordination.read_v1(%s)->>'revision')::bigint,'add',%s)",
+                (nine, str(uuid4()), nine, json.dumps(dict(text="Changed elsewhere"))))
+assert card(old["card"], "cancel")["state"] == "cancelled"
+assert latest()["assignments"][0]["phase"] == "offered"
+print("PASS faults: an old card cancels only itself")
+

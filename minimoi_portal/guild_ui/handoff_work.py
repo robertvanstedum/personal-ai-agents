@@ -14,8 +14,11 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 from core.agent_requests import ledger
@@ -29,6 +32,8 @@ SEATS = ("approver", "lead", "coordinator", "verifier")
 REFERENCE = re.compile(r"(?i)^\s*(new|work|note|return)\b(?:\s+W-([0-9a-f]{8})\b)?")
 SAVED = re.compile(r"\bwa-[a-f0-9]{32}\b")
 OPEN = ("requested", "assigned", "offered", "queued", "claimed", "returned", "verified")
+SETTLED = ("verified", "accepted", "withdrawn", "held")      # nothing more will arrive for that round
+UNAPPROVED = ("requested", "assigned", "offered", "withdrawn")
 CORRECTION = "\n\nReturned for correction: "                  # as the coordinator composes a brief
 
 
@@ -100,6 +105,22 @@ class Store:
 
     def save(self, state):
         self.cards._save(self.cid, state)
+
+    def done(self):
+        """Rounds the record has finished with. Its own file: the card file has other writers."""
+        try:
+            return set(json.loads(self._done_path().read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return set()
+
+    def mark_done(self, rounds):
+        path = self._done_path()
+        temp = path.with_suffix(".done.tmp")
+        temp.write_text(json.dumps(sorted(self.done() | set(rounds))), encoding="utf-8")
+        temp.replace(path)
+
+    def _done_path(self):
+        return Path(self.cards._path(self.cid)).with_suffix(".done")
 
     def pieces(self):
         return self.state().get("work", [])
@@ -232,23 +253,58 @@ def send_to(store, owner, turn, piece, to):
     return _card(store, owner, turn, assignment, to)
 
 
-def _cancel_unpicked(store, assignments):
-    """Cancel what was sent for these queued assignments and not picked up. A receipt means it was picked up."""
-    state = store.state()
-    for a in assignments:
-        sent = state.get("work_sent", {}).get(a["id"])
-        if a["phase"] != "queued" or not sent:
-            continue
-        rid = sent[-1]["rid"]
-        if not ledger.load(store.svc.root, rid):
-            continue
-        with ledger._request_lock(store.svc.root, rid):
-            doc = ledger.load(store.svc.root, rid)
-            picked = any(e["kind"] in ("receipt", "result") and e["actor"] == sent[-1]["to"] for e in doc["events"])
-            if not picked and doc["closed"] is None:
-                ledger._event_unlocked(store.svc.root, rid, "mc", "cancel",
-                                       {"content_sha256": hashlib.sha256(b"cancel").hexdigest()}, once=True)
-    reconcile(store)
+def _picked(doc, to):
+    return any(e["kind"] in ("receipt", "result") and e["actor"] == to for e in doc["events"])
+
+
+def _cancel(store, rid):
+    """Only with the request's lock held."""
+    ledger._event_unlocked(store.svc.root, rid, "mc", "cancel",
+                           {"content_sha256": hashlib.sha256(b"cancel").hexdigest()}, once=True)
+
+
+@contextlib.contextmanager
+def _held(store, assignments, stopping=False):
+    """Change the record while nothing sent for these assignments can be picked up. What was not picked up is
+    cancelled only once the change is made, so a refused change leaves the send as it was. A pickup that is not in
+    the record yet blocks the change, except a stop: the owner can always stop."""
+    sends = store.state().get("work_sent", {})
+    with contextlib.ExitStack() as locks:
+        unpicked = []
+        for assignment in sorted(assignments):
+            sent = (sends.get(assignment) or [None])[-1]
+            if not sent or not ledger.load(store.svc.root, sent["rid"]):
+                continue
+            locks.enter_context(ledger._request_lock(store.svc.root, sent["rid"]))
+            doc = ledger.load(store.svc.root, sent["rid"])
+            if store.read(assignment)["phase"] != "queued":
+                continue
+            if _picked(doc, sent["to"]):
+                require(stopping, f"{store.label(sent['to'])} picked this up and that is not recorded yet. Nothing was "
+                        "changed. Try again in a minute, or withdraw it.")
+            elif doc["closed"] is None:
+                unpicked.append(sent["rid"])
+        yield
+        for rid in unpicked:
+            _cancel(store, rid)
+
+
+def _drop_stale(store, assignment, sent):
+    """A send left behind by a change that stopped part way: its row needs approval again, or is withdrawn."""
+    if store.read(assignment)["phase"] not in UNAPPROVED:
+        return
+    if not ledger.load(store.svc.root, sent["rid"]):
+        return
+    with ledger._request_lock(store.svc.root, sent["rid"]):
+        doc = ledger.load(store.svc.root, sent["rid"])
+        if not _picked(doc, sent["to"]) and doc["closed"] is None:
+            _cancel(store, sent["rid"])
+
+
+def _unchanged(view, seen):
+    """A decision applies to what the page showed, not to whatever is there now."""
+    require(seen is None or str(view["revision"]) == str(seen),
+            "This changed since the page showed it. Nothing was done. Check it again.")
 
 
 def add_note(store, owner, turn, piece, text):
@@ -261,9 +317,9 @@ def add_note(store, owner, turn, piece, text):
     key = f"add|{turn}|{hashlib.sha256(text.encode()).hexdigest()}"
     command = str(uuid5(NS, f"{piece}|{key}"))
     if not any(e["command_id"] == command for e in view["history"]):
-        _fits(view["brief"] + "\n\nAdded later, in order:\n9. " + text)
-        _cancel_unpicked(store, view["assignments"])
-        store.apply("approver", piece, key, "add", text=text)
+        _fits(view["brief"] + "\n\nAdded later, in order:\n100. " + text)
+        with _held(store, [a["id"] for a in view["assignments"]]):
+            store.apply("approver", piece, key, "add", text=text)
     cards = []
     for a in store.read(piece)["assignments"]:
         to = store.recipient(a["route"])
@@ -279,56 +335,63 @@ def _assignment_for(store, piece, to, phase):
     return found[-1]["id"]
 
 
-def send_back(store, owner, turn, assignment, reason):
+def send_back(store, owner, turn, assignment, reason, seen=None):
     """Propose returning a checked answer as incomplete. The record changes only when the owner approves."""
     reconcile(store)
     view = store.read(assignment, "approver")
+    _unchanged(view, seen)
     to = store.recipient(view["route"])
     require(to and view["phase"] == "verified", "There is no checked answer to return.")
     require(isinstance(reason, str) and 0 < len(reason.strip()) and len(reason) <= 1000 and scrub(reason) == reason,
             "Give the reason in up to 1000 characters, without private values.")
-    require(sum(e["action"] == "send_back" for e in view["history"]) < 4,
+    require(sum(e["action"] == "send_back" for e in view["history"]) < 20,
             "That answer has been returned as often as this work allows.")
     return _card(store, owner, turn, assignment, to, correction=reason.strip())
 
 
-def accept(store, assignment, reason):
+def accept(store, assignment, reason, seen=None):
     reconcile(store)
     view = store.read(assignment)
     require(view["phase"] == "verified", "There is no checked answer to accept.")
+    _unchanged(view, seen)
     piece = store.read(view["piece"])
-    _cancel_unpicked(store, [a for a in piece["assignments"] if a["id"] != assignment])
-    view = store.read(assignment)
-    store.apply("lead", assignment, f"accept|{view['revision']}", "accept", view["revision"],
-                reason=reason or "Accepted by the owner")
+    with _held(store, [a["id"] for a in piece["assignments"] if a["id"] != assignment]):
+        store.apply("lead", assignment, f"accept|{view['revision']}", "accept", view["revision"],
+                    reason=reason or "Accepted by the owner")
 
 
-def withdraw(store, assignment):
+def withdraw(store, assignment, seen=None):
+    """A stop judges what the page showed, then catches up: a pickup recorded on the way does not defeat it."""
+    _unchanged(store.read(assignment), seen)
     reconcile(store)
     view = store.read(assignment)
     require(view["phase"] in OPEN, "That work is not open.")
-    _cancel_unpicked(store, [dict(id=assignment, phase=view["phase"])])
-    view = store.read(assignment)
-    store.apply("lead", assignment, f"stop|{view['revision']}", "stop", view["revision"],
-                reason="Stopped by the owner")
+    require(seen is None or view["phase"] not in ("returned", "verified") or str(view["revision"]) == str(seen),
+            "The answer has arrived. Nothing was stopped. Check it first.")
+    with _held(store, [assignment], stopping=True):
+        sent = (store.state().get("work_sent", {}).get(assignment) or [None])[-1]
+        doc = ledger.load(store.svc.root, sent["rid"]) if sent else None
+        unrecorded = view["phase"] == "queued" and doc and _picked(doc, sent["to"])
+        store.apply("lead", assignment, f"stop|{view['revision']}", "stop", view["revision"],
+                    reason="Stopped by the owner" + ("; a pickup on the ledger was not recorded" if unrecorded else ""))
 
 
 def _advance(store, assignment, sent):
-    """Move the record on this round's ledger evidence only."""
+    """Move the record on this round's ledger evidence only, saying when the ledger took it in."""
     doc = ledger.load(store.svc.root, sent["rid"])
     if not doc:
         return
     to = sent["to"]
     theirs = [e for e in doc["events"] if e["actor"] == to]
     result = next((e for e in reversed(theirs) if e["kind"] == "result"), None)
+    picked = next((e for e in theirs if e["kind"] == "receipt"), result)
     view = store.read(assignment)
-    picked = result or any(e["kind"] == "receipt" for e in theirs)
     if view["phase"] == "queued" and picked and view["revision"] == sent["revision"]:
-        store.apply(store.reviewer(to), assignment, f"claim|{sent['rid']}", "claim", view["revision"])
+        store.apply(store.reviewer(to), assignment, f"claim|{sent['rid']}", "claim", view["revision"], at=picked["at"])
         view = store.read(assignment)
     if view["phase"] == "claimed" and result:
         store.apply(store.reviewer(to), assignment, f"return|{sent['rid']}", "return", view["revision"],
-                    answer=result["text"])
+                    answer=result["text"], at=result["at"])
         view = store.read(assignment)
     if view["phase"] == "returned" and result:
         checked = store.read(assignment, "verifier")
@@ -338,11 +401,62 @@ def _advance(store, assignment, sent):
 
 
 def reconcile(store):
+    """Bring this conversation's record up to date with the ledger. Safe to repeat."""
+    done, finished = store.done(), []
     for assignment, sent in store.state().get("work_sent", {}).items():
+        rid = sent[-1]["rid"]
+        if rid in done:
+            continue
         try:
+            _drop_stale(store, assignment, sent[-1])
             _advance(store, assignment, sent[-1])
-        except Exception as exc:  # A refused or unreachable record is shown as it stands; nothing is retried here.
+            if store.read(assignment)["phase"] in SETTLED:
+                finished.append(rid)
+        except Exception as exc:  # A refused or unreachable record is shown as it stands; the next pass tries again.
             LOG.warning("work %s not advanced (%s)", ref(assignment), type(exc).__name__)
+    if finished:
+        store.mark_done(finished)
+
+
+def catch_up(root):
+    """Reconcile every conversation with work, so that nothing waits for a page to be opened."""
+    if not enabled():
+        return
+    folder = Path(send_cards.Store(root).root)
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        with lock(root):
+            store = Store(SimpleNamespace(root=root), path.stem)
+            if store.state().get("work_sent"):
+                reconcile(store)
+
+
+_catching, _again = threading.Lock(), threading.Event()
+
+
+def catch_up_soon(root, every=20):
+    """Called as the Mac sync delivers. One pass at a time, at most one each ``every`` seconds, and a delivery that
+    arrives during a pass or its pause gets the next one. It never delays or fails the sync."""
+    if not configured():
+        return None
+    _again.set()
+    if not _catching.acquire(blocking=False):
+        return None
+
+    def run():
+        try:
+            while _again.is_set():
+                _again.clear()
+                try:
+                    catch_up(root)
+                except Exception as exc:
+                    LOG.warning("work catch-up failed (%s)", type(exc).__name__)
+                time.sleep(every)
+        finally:
+            _catching.release()
+
+    thread = threading.Thread(target=run, daemon=True, name="work-catch-up")
+    thread.start()
+    return thread
 
 
 def card_action(svc, principal, cid, code, op, session, challenge=""):
@@ -365,8 +479,9 @@ def card_action(svc, principal, cid, code, op, session, challenge=""):
         view = store.read(assignment, "approver")
         correction = b.get("correction")
         if op == "cancel":
-            if correction is None and view["phase"] == "offered" and not view.get("correction"):
-                withdraw(store, assignment)
+            if (correction is None and view["phase"] == "offered" and not view.get("correction")
+                    and view["revision"] == b["revision"]):
+                withdraw(store, assignment, b["revision"])
                 state = store.state()
             state["cards"][code]["state"] = "cancelled"
             store.save(state)
@@ -423,7 +538,7 @@ def _approve_and_send(store, code, b, view):
     return dict(state="recorded" if outcome == "sent" else outcome, request_id=item.get("request_id"))
 
 
-def panel_action(svc, principal, cid, op, code, to="", text=""):
+def panel_action(svc, principal, cid, op, code, to="", text="", seen=""):
     """The work panel's buttons. Each is one structured operation on a named work."""
     require(enabled() and principal and principal == saved_handoff.owner())
     with lock(svc.root):
@@ -431,21 +546,23 @@ def panel_action(svc, principal, cid, op, code, to="", text=""):
         turn = "panel-" + secrets.token_hex(8)
         known = {a["id"]: p for p in store.pieces() for a in store.read(p)["assignments"]}
         require(code in known, "That work is not in this conversation.")
+        if op in ("work_return", "work_accept", "work_withdraw"):
+            require(seen, "Reload the page, then try again.")
         if op == "work_note":
             cards = add_note(store, principal, "panel", known[code], text)
             return dict(state="proposed" if cards else "noted", code=cards[0]["id"] if cards else None)
         if op == "work_send":
             return dict(state="proposed", code=send_to(store, principal, turn, known[code], to)["id"])
         if op == "work_return":
-            return dict(state="proposed", code=send_back(store, principal, turn, code, text)["id"])
+            return dict(state="proposed", code=send_back(store, principal, turn, code, text, seen)["id"])
         if op == "work_card":
             view = store.read(code)
             return dict(state="proposed", code=_card(store, principal, turn, code, store.recipient(view["route"]))["id"])
         if op == "work_accept":
-            accept(store, code, text)
+            accept(store, code, text, seen)
             return dict(state="noted")
         require(op == "work_withdraw")
-        withdraw(store, code)
+        withdraw(store, code, seen)
         return dict(state="noted")
 
 
@@ -495,6 +612,56 @@ WORDS = dict(requested="preparing", assigned="preparing", offered="waiting for y
              held="stopped after pickup and held")
 
 
+def _past(moment):
+    try:
+        return datetime.fromisoformat(moment) <= datetime.now(timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+
+def _before(moment, limit):
+    try:
+        return datetime.fromisoformat(moment.replace("Z", "+00:00")) < datetime.fromisoformat(limit)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _status(store, assignment, sent):
+    """One line saying where an assignment stands, including what the record has not caught up with."""
+    phase, late = assignment["phase"], _past(assignment.get("deadline"))
+    if phase == "offered":
+        if late:
+            return "the approval window closed; withdraw it to send again"
+        return "correction waiting for your approval" if assignment.get("correction") else WORDS[phase]
+    if phase in ("queued", "claimed") and sent:
+        doc = ledger.load(store.svc.root, sent["rid"])
+        if not doc:
+            return "approved, but not confirmed as sent"
+        theirs = [e for e in doc["events"] if e["actor"] == sent["to"] and e["kind"] in ("receipt", "result")]
+        if theirs:
+            if phase == "queued" and _past(assignment.get("deadline")) and not _before(theirs[0]["at"], assignment["deadline"]):
+                return "picked up after the time window closed; not in the record"
+            if any(e["kind"] == "result" for e in theirs):
+                return "answered; not in the record yet"
+            if phase == "queued":
+                return "picked up; not in the record yet"
+        if phase == "queued" and late:
+            return "not picked up in time; withdraw it to send again"
+    return WORDS.get(phase, phase)
+
+
+def _entry_times(event):
+    """When it happened, and when it was recorded if that was noticeably later."""
+    recorded, occurred = event["at"], event.get("occurred")
+    if not occurred:
+        return dict(at=recorded)
+    try:
+        later = datetime.fromisoformat(recorded) - datetime.fromisoformat(occurred) > timedelta(minutes=1)
+    except ValueError:
+        later = False
+    return dict(at=occurred, recorded=recorded) if later else dict(at=occurred)
+
+
 def _summary(store, view):
     """One current outcome for a piece, with its history beneath."""
     state = store.state()
@@ -505,13 +672,9 @@ def _summary(store, view):
     for a in view["assignments"]:
         to = store.recipient(a["route"])
         sent = (state.get("work_sent", {}).get(a["id"]) or [None])[-1]
-        words = WORDS.get(a["phase"], a["phase"])
-        if a["phase"] == "offered" and a.get("correction"):
-            words = "correction waiting for your approval"
-        if a["phase"] == "queued" and sent and not ledger.load(store.svc.root, sent["rid"]):
-            words = "approved, but not confirmed as sent"
         assignments.append(dict(
-            id=a["id"], to=to, label=store.label(to), phase=a["phase"], state=words, answer=a.get("answer"),
+            id=a["id"], revision=a["revision"], to=to, label=store.label(to), phase=a["phase"],
+            state=_status(store, a, sent), answer=a.get("answer"),
             correction=a.get("correction"), request_id=sent["rid"] if sent else None,
             missing=added - a["seen"] if a.get("seen") is not None and added > a["seen"] else 0))
         for e in store.read(a["id"])["history"]:
@@ -522,7 +685,8 @@ def _summary(store, view):
                     "accept": "accepted: " + str(e["reason"]), "stop": "stopped",
                     "withdraw": "withdrawn because an outcome was recorded"}.get(e["action"])
             if what and not (e["action"] == "add" and a["id"] != view["id"]):
-                entry = dict(at=e["at"], who=who, what=what, to="" if e["action"] in ("add", "offer") else store.label(to))
+                entry = dict(_entry_times(e), who=who, what=what, order=e["at"],
+                             to="" if e["action"] in ("add", "offer") else store.label(to))
                 if e.get("answer"):
                     entry["answer"] = e["answer"]
                 history.append(entry)
@@ -541,7 +705,7 @@ def _summary(store, view):
     return dict(id=view["id"], ref=ref(view["id"]), question=view.get("original", view["brief"]),
                 additions=[a["text"] for a in view.get("additions", [])], outcome=line,
                 answer=chosen["answer"] if chosen else None, settled=bool(chosen), assignments=assignments,
-                history=sorted(history, key=lambda h: h["at"]))
+                history=sorted(history, key=lambda h: h["order"]))
 
 
 def project(svc, cid):
@@ -553,10 +717,17 @@ def project(svc, cid):
         reconcile(store)
         recent = store.pieces()[-5:]
         opens = {v["id"] for v in _open_pieces(store)}
-        items = [_summary(store, store.read(p)) for p in store.pieces() if p in recent or p in opens]
-        rounds = store.state().get("work_sent", {})
-        sent = [s["rid"] for item in items for a in item["assignments"] for s in rounds.get(a["id"], [])]
-        return dict(items=items, requests=sent,
+        items, earlier = [], []
+        for piece in store.pieces():
+            view = store.read(piece)
+            if piece in recent or piece in opens:
+                items.append(_summary(store, view))
+            else:                                       # older finished work stays listed, one line each
+                state = "decided" if view.get("outcome") or view["phase"] == "accepted" else "closed"
+                earlier.append(dict(id=piece, ref=ref(piece), question=view.get("original", view["brief"])[:160],
+                                    outcome=state))
+        sent = [s["rid"] for rounds in store.state().get("work_sent", {}).values() for s in rounds]
+        return dict(items=items, earlier=earlier, requests=sent,
                     recipients=[dict(id=n, label=i["label"]) for n, i in store.settings["recipients"].items()])
 
 

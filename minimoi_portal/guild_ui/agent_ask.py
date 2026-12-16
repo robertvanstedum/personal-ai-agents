@@ -1302,7 +1302,7 @@ def handoff_action(cid):
                 else:
                     answer = handoff_work.panel_action(
                         service(), api._principal(), conv["id"], body["op"], body["code"],
-                        str(body.get("to") or ""), str(body.get("edit") or ""))
+                        str(body.get("to") or ""), str(body.get("edit") or ""), str(body.get("seen") or ""))
             except handoff_work.Refused as exc:
                 return json_error("held", str(exc), 409)
         elif body.get("op") == "reply":

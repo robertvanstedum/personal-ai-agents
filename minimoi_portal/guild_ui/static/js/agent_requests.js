@@ -245,7 +245,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       workBox = workKey = null;
       return;
     }
-    const key = JSON.stringify(items);
+    const key = JSON.stringify([items, work.earlier]);
     if (workKey === key) return;
     if (workBox && [...workBox.querySelectorAll('textarea')].some(t => t.value)) return;   // do not wipe what is being typed
     workKey = key;
@@ -268,11 +268,16 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
         if (busy) refreshPending = true;
         else void sync();
       };
-      const ask = (label, op, code) => {
+      const whole = text => {
+        const block = el('pre', {}, text);
+        Object.assign(block.style, { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' });
+        return block;
+      };
+      const ask = (label, op, code, extra) => {
         const field = el('textarea', {'aria-label':label, placeholder:label, rows:'2', maxlength:'2000'});
         return node('div', {class:'mc-handoff-actions'}, field, button(label, () => {
           const text = field.value.trim();
-          if (text) void act(op, code, {edit:text});
+          if (text) void act(op, code, {...extra, edit:text});
         }));
       };
       article.append(el('strong', {}, item.ref + ' · ' + item.outcome), el('p', {}, item.question));
@@ -280,16 +285,16 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       for (const a of item.assignments) {
         const row = node('div', {}, el('p', {}, a.label + ': ' + a.state +
           (a.missing ? ' · answered before ' + a.missing + ' later addition(s)' : '')));
-        if (a.answer) row.append(el('pre', {}, a.answer));
+        if (a.answer) row.append(whole(a.answer));
         if (!item.settled && a.phase === 'verified') {
-          row.append(button('Accept this answer', () => void act('work_accept', a.id)),
-            ask('Return as incomplete', 'work_return', a.id));
+          row.append(button('Accept this answer', () => void act('work_accept', a.id, {seen:String(a.revision)})),
+            ask('Return as incomplete', 'work_return', a.id, {seen:String(a.revision)}));
         }
         if (!item.settled && a.phase === 'offered') {
           row.append(button('Show approval card', () => void act('work_card', a.id)));
         }
         if (!item.settled && (a.phase === 'offered' || a.phase === 'queued')) {
-          row.append(button('Withdraw', () => void act('work_withdraw', a.id)));
+          row.append(button('Withdraw', () => void act('work_withdraw', a.id, {seen:String(a.revision)})));
         }
         article.append(row);
       }
@@ -305,13 +310,19 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       const history = node('details', {}, el('summary', {}, 'History'));
       const list = el('ol', {});
       for (const h of item.history) {
-        const li = el('li', {}, new Date(h.at).toLocaleString() + ' · ' + h.who + ' ' + h.what + (h.to ? ' (' + h.to + ')' : ''));
-        if (h.answer) li.append(el('pre', {}, h.answer));
+        const li = el('li', {}, new Date(h.at).toLocaleString() + ' · ' + h.who + ' ' + h.what + (h.to ? ' (' + h.to + ')' : '') +
+          (h.recorded ? ' · recorded ' + new Date(h.recorded).toLocaleString() : ''));
+        if (h.answer) li.append(whole(h.answer));
         list.append(li);
       }
       history.append(list);
       article.append(say, history);
       box.append(article);
+    }
+    if (work.earlier?.length) {
+      const older = node('details', {}, el('summary', {}, 'Earlier work (' + work.earlier.length + ')'));
+      for (const e of work.earlier) older.append(el('p', {}, e.ref + ' · ' + e.outcome + ' · ' + e.question));
+      box.append(older);
     }
     workBox?.remove();
     workBox = box;

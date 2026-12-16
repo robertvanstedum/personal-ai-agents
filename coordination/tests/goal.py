@@ -172,22 +172,22 @@ offer(pinned, ROUTE_A, brief="Pinned", conversation="thread", pin="worker")
 assert "pinned" in refuse(lead, str(uuid4()), "request", 0, route=ROUTE_B, ttl="3600", piece=pinned)
 full = str(uuid4())
 offer(full, ROUTE_A, brief="Limits", conversation="thread")
-for i in range(8):
+for i in range(100):
     do(owner, full, "add", text=f"note {i}")
-assert "budget" in refuse(owner, full, "add", text="ninth")
+assert "budget" in refuse(owner, full, "add", text="one too many")
 refuse(owner, full, "add", text="x" * 2001)
-for _ in range(7):
+for _ in range(31):
     do(lead, str(uuid4()), "request", route=ROUTE_B, ttl="3600", piece=full)
 assert "budget" in refuse(lead, str(uuid4()), "request", 0, route=ROUTE_B, ttl="3600", piece=full)
 repeat = str(uuid4())
 offer(repeat, ROUTE_A, brief="Corrections", conversation="thread")
-for round_number in range(5):
+for round_number in range(21):
     approve(repeat)
     do(first, repeat, "claim")
     answer(repeat, first, f"answer {round_number}")
-    if round_number < 4:
+    if round_number < 20:
         do(lead, repeat, "send_back", reason="again")
-assert "budget" in refuse(lead, repeat, "send_back", reason="fifth")
+assert "budget" in refuse(lead, repeat, "send_back", reason="one too many")
 with transaction("user=chief") as cur:
     try:
         cur.execute("SELECT * FROM coordination.addition")

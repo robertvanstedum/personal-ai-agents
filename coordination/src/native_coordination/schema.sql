@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS coordination.addition (
     PRIMARY KEY(piece,seq)
 );
 REVOKE ALL ON coordination.addition FROM PUBLIC;
+-- 2.1: when a pickup or answer happened, beside when it was recorded. Answers kept only on the row are copied to history.
+ALTER TABLE coordination.event ADD COLUMN IF NOT EXISTS occurred timestamptz;
+UPDATE coordination.event e SET answer=w.answer FROM coordination.work w
+    WHERE e.work_id=w.id AND e.action='return' AND e.answer IS NULL AND e.digest=w.digest AND w.answer IS NOT NULL;
 -- upgrade:additive:end
 
 CREATE FUNCTION coordination.apply_v1(wid uuid, cid uuid, expected bigint,
@@ -61,8 +65,9 @@ DECLARE
     why text := nullif(btrim(body->>'reason'),'');
     now_at timestamptz;
     root uuid;
-    p coordination.work; pr coordination.route; s coordination.work;
+    p coordination.work; pr coordination.route; s coordination.work; head coordination.work;
     settled boolean;
+    happened timestamptz;
 BEGIN
     IF wid IS NULL OR cid IS NULL OR expected IS NULL OR action_in IS NULL OR
        body IS NULL OR jsonb_typeof(body) <> 'object' OR octet_length(body::text)>65536
@@ -74,7 +79,8 @@ BEGIN
         WHEN 'send_back' THEN ARRAY['reason']
         WHEN 'offer' THEN ARRAY['route','reason']
         WHEN 'approve' THEN ARRAY['confirmation']
-        WHEN 'return' THEN ARRAY['answer']
+        WHEN 'claim' THEN ARRAY['at']
+        WHEN 'return' THEN ARRAY['answer','at']
         WHEN 'verify' THEN ARRAY['digest']
         WHEN 'accept' THEN ARRAY['reason']
         WHEN 'stop' THEN ARRAY['reason']
@@ -114,6 +120,8 @@ BEGIN
         THEN RAISE EXCEPTION 'ineligible recipient'; END IF;
     END IF;
     now_at := clock_timestamp();
+    happened := (body->>'at')::timestamptz;
+    IF happened > now_at + interval '5 seconds' THEN RAISE EXCEPTION 'invalid time'; END IF;
     -- A piece has one outcome. An accepted first row counts even if it was accepted before 2.0.
     settled := coalesce((SELECT o.outcome IS NOT NULL OR o.phase='accepted' FROM work o
         WHERE o.id=coalesce(w.piece,wid)),false);
@@ -121,7 +129,12 @@ BEGIN
        AND w.phase IN ('requested','assigned','offered','queued','claimed','returned','verified') THEN
         w.phase := CASE WHEN w.phase IN ('claimed','returned','verified') THEN 'held' ELSE 'withdrawn' END;
         w.approval := NULL;
-    ELSIF r.revoked IS NOT NULL OR now_at>=r.expires OR now_at>=w.deadline THEN
+    ELSIF r.revoked IS NOT NULL OR now_at>=r.expires THEN
+        RAISE EXCEPTION 'expired or revoked';
+    -- A deadline limits what may still be sent or picked up. It never stops the record: a pickup made in time,
+    -- its answer and the decisions about it are recorded whenever they arrive.
+    ELSIF now_at>=w.deadline AND (action_in IN ('assign','offer','approve')
+          OR (action_in='claim' AND NOT coalesce(happened>=w.due - interval '1 second' AND happened<w.deadline,false))) THEN
         RAISE EXCEPTION 'expired or revoked';
     ELSIF action_in='request' AND who=r.lead AND expected=0 THEN
         IF body ? 'piece' THEN
@@ -130,12 +143,12 @@ BEGIN
             SELECT * INTO pr FROM route WHERE id=p.route_id FOR SHARE;
             IF (pr.installation,pr.domain,pr.approver,pr.lead,pr.coordinator,pr.verifier)
               IS DISTINCT FROM (r.installation,r.domain,r.approver,r.lead,r.coordinator,r.verifier)
-              OR pr.revoked IS NOT NULL OR now_at>=pr.expires OR now_at>=p.deadline
+              OR pr.revoked IS NOT NULL OR now_at>=pr.expires
             THEN RAISE EXCEPTION 'ineligible recipient'; END IF;
             IF body ?| ARRAY['brief','conversation','pin'] THEN RAISE EXCEPTION 'unexpected fields'; END IF;
             IF p.outcome IS NOT NULL OR p.phase='accepted' THEN RAISE EXCEPTION 'outcome recorded'; END IF;
             IF p.pin IS NOT NULL THEN RAISE EXCEPTION 'pinned work'; END IF;
-            IF (SELECT count(*) FROM work WHERE piece=p.id)>=7 THEN
+            IF (SELECT count(*) FROM work WHERE piece=p.id)>=31 THEN
                 RAISE EXCEPTION 'assignment budget exhausted';
             END IF;
             w.piece := p.id; w.conversation := p.conversation; w.brief := p.brief;
@@ -186,17 +199,31 @@ BEGIN
                 VALUES(s.id,s.revision+1,who,md5(cid::text||s.id::text)::uuid,fingerprint,'withdraw',
                     'outcome recorded',s.route_id,'withdrawn',s.digest);
         END LOOP;
+        IF w.piece IS NOT NULL THEN
+            SELECT * INTO head FROM work WHERE id=w.piece;
+            IF NOT EXISTS (SELECT FROM event WHERE actor=who AND command_id=md5(cid::text||head.id::text)::uuid) THEN
+                UPDATE work SET revision=head.revision+1 WHERE id=head.id;
+                INSERT INTO event(work_id,revision,actor,command_id,intent,action,reason,route_id,phase,digest)
+                    VALUES(head.id,head.revision+1,who,md5(cid::text||head.id::text)::uuid,fingerprint,'decided',
+                        why,head.route_id,head.phase,head.digest);
+            END IF;
+        END IF;
     ELSIF action_in='send_back' AND who=r.lead AND w.phase='verified' AND why IS NOT NULL
         AND length(why)<=1000 AND NOT settled THEN
-        IF (SELECT count(*) FROM event WHERE work_id=wid AND action='send_back')>=4 THEN
+        IF (SELECT count(*) FROM event WHERE work_id=wid AND action='send_back')>=20 THEN
             RAISE EXCEPTION 'correction budget exhausted';
         END IF;
         -- The reason is new content for the same reviewer, so the owner approves again. History keeps the answer.
+        IF NOT EXISTS (SELECT FROM event WHERE work_id=wid AND action='return' AND answer=w.answer) THEN
+            RAISE EXCEPTION 'answer not in history';
+        END IF;
+        -- A new round, a new window of the same length.
+        w.deadline := least(now_at + (w.deadline - w.due), r.expires); w.due := now_at;
         w.phase := 'offered'; w.correction := why; w.answer := NULL; w.digest := NULL; w.seen := NULL;
         w.approval := 'K-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,12));
     ELSIF action_in='add' AND who IN (r.approver,r.lead) AND w.piece IS NULL AND NOT settled
         AND nullif(btrim(body->>'text'),'') IS NOT NULL AND length(body->>'text')<=2000 THEN
-        IF (SELECT count(*) FROM addition WHERE piece=wid)>=8 THEN
+        IF (SELECT count(*) FROM addition WHERE piece=wid)>=100 THEN
             RAISE EXCEPTION 'addition budget exhausted';
         END IF;
         INSERT INTO addition(piece,seq,actor,body)
@@ -206,6 +233,10 @@ BEGIN
         IF w.phase='offered' THEN
             w.approval := 'K-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,12));
         END IF;
+        -- What still waits for approval can be approved: a closed window reopens with the new text.
+        IF w.phase IN ('requested','assigned','offered') AND now_at>=w.deadline THEN
+            w.deadline := least(now_at + (w.deadline - w.due), r.expires); w.due := now_at;
+        END IF;
         FOR s IN SELECT * FROM work WHERE piece=wid
             AND phase IN ('requested','assigned','offered','queued','claimed','returned','verified')
             ORDER BY id FOR UPDATE LOOP
@@ -213,7 +244,13 @@ BEGIN
             IF s.phase='offered' THEN
                 s.approval := 'K-'||upper(substr(replace(gen_random_uuid()::text,'-',''),1,12));
             END IF;
-            UPDATE work SET revision=s.revision+1,phase=s.phase,approval=s.approval WHERE id=s.id;
+            IF s.phase IN ('requested','assigned','offered') AND now_at>=s.deadline THEN
+                SELECT least(now_at + (s.deadline - s.due), q.expires) INTO s.deadline FROM route q
+                    WHERE q.id=s.route_id AND q.revoked IS NULL AND q.expires>now_at;
+                IF FOUND THEN s.due := now_at; ELSE SELECT x.deadline INTO s.deadline FROM work x WHERE x.id=s.id; END IF;
+            END IF;
+            UPDATE work SET revision=s.revision+1,phase=s.phase,approval=s.approval,due=s.due,deadline=s.deadline
+                WHERE id=s.id;
             INSERT INTO event(work_id,revision,actor,command_id,intent,action,reason,route_id,phase,digest)
                 VALUES(s.id,s.revision+1,who,md5(cid::text||s.id::text)::uuid,fingerprint,'add',
                     NULL,s.route_id,s.phase,s.digest);
@@ -221,10 +258,11 @@ BEGIN
     ELSE RAISE EXCEPTION 'transition refused'; END IF;
     w.revision := w.revision+1;
     UPDATE work SET revision=w.revision,phase=w.phase,route_id=w.route_id,approval=w.approval,
-        answer=w.answer,digest=w.digest,correction=w.correction,seen=w.seen WHERE id=wid;
-    INSERT INTO event(work_id,revision,actor,command_id,intent,action,reason,route_id,phase,digest,answer)
+        answer=w.answer,digest=w.digest,correction=w.correction,seen=w.seen,due=w.due,deadline=w.deadline WHERE id=wid;
+    INSERT INTO event(work_id,revision,actor,command_id,intent,action,reason,route_id,phase,digest,answer,occurred)
         VALUES(wid,w.revision,who,cid,fingerprint,action_in,why,w.route_id,w.phase,w.digest,
-            CASE WHEN action_in='return' THEN w.answer END);
+            CASE WHEN action_in='return' THEN w.answer END,
+            CASE WHEN action_in IN ('claim','return') THEN happened END);
     RETURN jsonb_build_object('id',wid,'revision',w.revision,'phase',w.phase,'replay',false);
 END $$;
 
@@ -263,7 +301,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, coordination, pg_tem
          WHERE w.piece IS NULL AND (x.id=w.id OR x.piece=w.id)),
        'approval',CASE WHEN session_user=r.approver AND statement_timestamp()<w.deadline THEN w.approval END,
        'history',(SELECT jsonb_agg(jsonb_build_object('revision',e.revision,'actor',e.actor,
-         'command_id',e.command_id,'action',e.action,'reason',e.reason,'at',e.recorded,'phase',e.phase,'route',e.route_id,
+         'command_id',e.command_id,'action',e.action,'reason',e.reason,'at',e.recorded,'occurred',e.occurred,'phase',e.phase,'route',e.route_id,
          'recipient',p.reviewer,'digest',e.digest)
          || CASE WHEN e.answer IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('answer',e.answer) END
          ORDER BY e.revision)
@@ -272,9 +310,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, coordination, pg_tem
     FROM work w JOIN route r ON r.id=w.route_id
     WHERE w.id=wid AND (session_user=r.lead OR (
       r.revoked IS NULL AND statement_timestamp()<r.expires AND
-      (session_user IN (r.coordinator,r.approver) OR (statement_timestamp()<w.deadline AND
-        ((session_user=r.reviewer AND w.phase='claimed') OR
-         (session_user=r.verifier AND w.phase='returned'))))))
+      (session_user IN (r.coordinator,r.approver) OR (session_user=r.verifier AND w.phase='returned') OR
+        (statement_timestamp()<w.deadline AND session_user=r.reviewer AND w.phase='claimed'))))
 $$;
 CREATE FUNCTION coordination.inbox_v1(after_id uuid DEFAULT NULL) RETURNS TABLE(
     id uuid, revision bigint, phase text, deadline timestamptz, blocked boolean)
@@ -283,11 +320,13 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, coordination, pg_tem
            r.revoked IS NOT NULL OR statement_timestamp()>=least(r.expires,w.deadline)
     FROM work w JOIN route r ON r.id=w.route_id
     WHERE (after_id IS NULL OR w.id>after_id) AND w.phase NOT IN ('accepted','withdrawn')
-      AND (session_user=r.lead OR (r.revoked IS NULL AND statement_timestamp()<least(r.expires,w.deadline)
-       AND ((session_user=r.approver AND w.phase='offered') OR (session_user=r.coordinator AND w.phase IN ('requested','assigned','offered'))
+      -- An answer left over after its piece was decided is history, not work waiting.
+      AND NOT (w.phase='verified' AND EXISTS (SELECT FROM work o WHERE o.id=coalesce(w.piece,w.id) AND o.outcome IS NOT NULL))
+      AND (session_user=r.lead OR (r.revoked IS NULL AND statement_timestamp()<r.expires
+       AND ((session_user=r.verifier AND w.phase='returned') OR (statement_timestamp()<w.deadline AND
+         ((session_user=r.approver AND w.phase='offered') OR (session_user=r.coordinator AND w.phase IN ('requested','assigned','offered'))
          OR (session_user=r.reviewer AND (w.phase='claimed' OR
-           (w.phase='queued' AND w.due<=statement_timestamp())))
-         OR (session_user=r.verifier AND w.phase='returned'))))
+           (w.phase='queued' AND w.due<=statement_timestamp()))))))))
     ORDER BY w.id LIMIT 100
 $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA coordination FROM PUBLIC;

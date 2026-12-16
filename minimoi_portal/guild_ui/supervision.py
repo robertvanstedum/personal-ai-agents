@@ -117,6 +117,9 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         if post is not None and phase == "pull":
             post(s)
         out = s.worker(body, **kw)
+        if relay is not None:                  # what the sync just delivered reaches the work record with no page open
+            from . import handoff_work
+            handoff_work.catch_up_soon(ledger_root)
         if post is not None and phase == "report" and out.get("connection_alerts"):
             post(s)
         return out
