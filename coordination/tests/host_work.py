@@ -149,6 +149,22 @@ refused(lambda: propose("t6", "One more", "grok", "work " + ref), "outcome")
 refused(lambda: panel("work_note", piece, text="late"), "outcome")
 print("PASS 5 one current outcome with all three answers kept beneath it")
 
+# Accepting or withdrawing cancels a sent request that nobody picked up.
+both = propose("t6a", "Which step needs a check?", "codex", "new check")
+rid_unpicked, _ = approve(both["card"])
+other = propose("t6b", "And for you?", "grok", "work " + both["work"])
+rid_done, _ = approve(other["card"])
+answer(rid_done, "grok", "The second step.")
+panel("work_accept", work.project(svc, CID)["items"][-1]["assignments"][1]["id"])
+assert ledger.load(root, rid_unpicked)["closed"] == "cancelled"
+assert [a["phase"] for a in work.project(svc, CID)["items"][-1]["assignments"]] == ["withdrawn", "accepted"]
+lone = propose("t6c", "Name the owner.", "codex", "new owner question")
+rid_lone, _ = approve(lone["card"])
+panel("work_withdraw", work.project(svc, CID)["items"][-1]["id"])
+assert ledger.load(root, rid_lone)["closed"] == "cancelled"
+assert card(lone["card"], "preview")["request_id"] == rid_lone          # an old card reports its own request
+print("PASS accept and withdraw cancel unpicked sends")
+
 # Cancel, separate work, switched off.
 fresh = propose("t7", "Name the rollback step.", "grok", "new rollback question")
 assert card(fresh["card"], "cancel")["state"] == "cancelled"

@@ -204,10 +204,10 @@ def send_to(store, owner, turn, piece, to):
     return _card(store, owner, turn, assignment, to)
 
 
-def _withdraw_unpicked(store, view):
-    """Before the brief changes: cancel what was sent and not picked up. A receipt means it was picked up."""
+def _cancel_unpicked(store, assignments):
+    """Cancel what was sent for these queued assignments and not picked up. A receipt means it was picked up."""
     state = store.state()
-    for a in view["assignments"]:
+    for a in assignments:
         sent = state.get("work_sent", {}).get(a["id"])
         if a["phase"] != "queued" or not sent:
             continue
@@ -234,7 +234,7 @@ def add_note(store, owner, turn, piece, text):
     command = str(uuid5(NS, f"{piece}|{key}"))
     if not any(e["command_id"] == command for e in view["history"]):
         _fits(view["brief"] + "\n\nAdded later, in order:\n9. " + text)
-        _withdraw_unpicked(store, view)
+        _cancel_unpicked(store, view["assignments"])
         store.apply("approver", piece, key, "add", text=text)
     cards = []
     for a in store.read(piece)["assignments"]:
@@ -268,13 +268,19 @@ def accept(store, assignment, reason):
     reconcile(store)
     view = store.read(assignment)
     require(view["phase"] == "verified", "There is no checked answer to accept.")
+    piece = store.read(view["piece"])
+    _cancel_unpicked(store, [a for a in piece["assignments"] if a["id"] != assignment])
+    view = store.read(assignment)
     store.apply("lead", assignment, f"accept|{view['revision']}", "accept", view["revision"],
                 reason=reason or "Accepted by the owner")
 
 
 def withdraw(store, assignment):
+    reconcile(store)
     view = store.read(assignment)
     require(view["phase"] in OPEN, "That work is not open.")
+    _cancel_unpicked(store, [dict(id=assignment, phase=view["phase"])])
+    view = store.read(assignment)
     store.apply("lead", assignment, f"stop|{view['revision']}", "stop", view["revision"],
                 reason="Stopped by the owner")
 
@@ -323,9 +329,9 @@ def card_action(svc, principal, cid, code, op, session, challenge=""):
         assignment, to = b["assignment"], b["to"]
         require(b["cid"] == cid and b["owner"] == principal and saved_handoff.digest(b) == card["generation"])
         if card["state"] in ("sent", "held", "unknown", "reserved"):
-            sent = state.get("work_sent", {}).get(assignment)
-            if sent and ledger.load(svc.root, sent[-1]["rid"]):
-                return dict(state="recorded", request_id=sent[-1]["rid"])
+            rid = ledger.request_id_for("handoff:" + b["op"] + ":" + to)     # this card's own request
+            if ledger.load(svc.root, rid):
+                return dict(state="recorded", request_id=rid)
             return dict(state="held" if card["state"] == "held" else "unknown")
         require(card["state"] == "preview_pending")
         view = store.read(assignment, "approver")

@@ -286,8 +286,10 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
             ask('Return as incomplete', 'work_return', a.id));
         }
         if (!item.settled && a.phase === 'offered') {
-          row.append(button('Show approval card', () => void act('work_card', a.id)),
-            button('Withdraw', () => void act('work_withdraw', a.id)));
+          row.append(button('Show approval card', () => void act('work_card', a.id)));
+        }
+        if (!item.settled && (a.phase === 'offered' || a.phase === 'queued')) {
+          row.append(button('Withdraw', () => void act('work_withdraw', a.id)));
         }
         article.append(row);
       }
