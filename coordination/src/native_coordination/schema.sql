@@ -237,11 +237,13 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, coordination, pg_tem
          -- 'brief' is everything a recipient must see: the original, the additions in order, any correction.
          jsonb_build_object('brief', w.brief
            || coalesce((SELECT E'\n\nAdded later, in order:\n'||string_agg(a.seq||'. '||a.body, E'\n' ORDER BY a.seq)
-                        FROM addition a WHERE a.piece=coalesce(w.piece,w.id)),'')
+                        FROM addition a WHERE a.piece=coalesce(w.piece,w.id)
+                          AND (session_user<>r.reviewer OR a.seq<=w.seen)),'')
            || coalesce(E'\n\nReturned for correction: '||w.correction,''))
          || coalesce((SELECT jsonb_build_object('original',w.brief,'additions',jsonb_agg(jsonb_build_object(
                 'seq',a.seq,'actor',a.actor,'text',a.body,'at',a.recorded) ORDER BY a.seq))
-              FROM addition a WHERE a.piece=coalesce(w.piece,w.id) HAVING count(*)>0),'{}'::jsonb)
+              FROM addition a WHERE a.piece=coalesce(w.piece,w.id) AND (session_user<>r.reviewer OR a.seq<=w.seen)
+              HAVING count(*)>0),'{}'::jsonb)
          || CASE WHEN w.correction IS NULL THEN '{}'::jsonb
                  ELSE jsonb_build_object('correction',w.correction) END
        ELSE '{}'::jsonb END

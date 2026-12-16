@@ -128,8 +128,13 @@ assert [a["phase"] for a in item["assignments"]] == ["verified", "verified"]
 print("PASS 3 second reviewer receives the brief with both notes; the unpicked earlier send was cancelled")
 
 # 4. Returned as incomplete, approved again, corrected.
+dropped = panel("work_return", piece, text="Never sent.")
+assert card(dropped["card"] if "card" in dropped else dropped["code"], "cancel")["state"] == "cancelled"
+kept = work.project(svc, CID)["items"][-1]["assignments"][0]
+assert kept["phase"] == "verified" and kept["answer"] == "Yes."          # nothing is lost until approval
 returned = panel("work_return", piece, text="Says nothing about proof of the effect.")
 assert returned["state"] == "proposed"
+assert work.project(svc, CID)["items"][-1]["assignments"][0]["answer"] == "Yes."
 rid4, sent_text = approve(returned["code"])
 assert "Returned for correction: Says nothing" in sent_text and LATER in sent_text and ledger.load(root, rid4)
 assert work.project(svc, CID)["items"][-1]["assignments"][0]["phase"] == "queued"   # the old report does not count
@@ -207,6 +212,53 @@ status, off = web(agent_ask.handoff_action, {"code": noted["code"], "op": "previ
 assert status == 409 and "switched off" in off["message"], off
 os.environ["MINIMOI_HANDOFF_WORK"] = "1"
 print("PASS web routes: panel operation, work card preview, sync view, refusal when switched off")
+
+# A picked-up request is not lapsed by an addition; an unconfirmed send is withdrawn and sent again, never retried.
+busy = propose("t9a", "Name the owner of the step.", "codex", "new owner")
+rid_busy, _ = approve(busy["card"])
+ledger.receipt(root, rid_busy, "codex")
+panel("work_note", work.project(svc, CID)["items"][-1]["id"], text="One more fact.")
+item = work.project(svc, CID)["items"][-1]
+assert item["assignments"][0]["phase"] == "claimed" and item["assignments"][0]["missing"] == 1
+assert ledger.load(root, rid_busy)["closed"] is None
+lost = propose("t9b", "Name the check.", "grok", "new check two")
+real_ask = svc.ask
+def down(*a, **k):
+    raise OSError("synthetic")
+svc.ask = down
+shown = card(lost["card"], "preview")
+card(lost["card"], "rendered", shown["ticket"])
+assert card(lost["card"], "approve", shown["ticket"])["state"] == "unknown"
+svc.ask = real_ask
+stuck = work.project(svc, CID)["items"][-1]
+assert stuck["assignments"][0]["state"] == "approved, but not confirmed as sent"
+assert card(lost["card"], "preview")["state"] == "unknown" and not Relay(root).pull()[1:]
+panel("work_withdraw", stuck["id"])
+again = panel("work_send", stuck["id"], to="grok")
+approve(again["code"])
+print("PASS picked-up work is not lapsed; an unconfirmed send is withdrawn and approved again")
+
+# A stop part way through preparing a second assignment is finished by asking again.
+part = propose("t10a", "Name the gate.", "codex", "new gate")
+approve(part["card"])
+real_offer = work._to_offer
+work._to_offer = lambda *a: (_ for _ in ()).throw(OSError("synthetic stop"))
+try:
+    propose("t10b", "And you?", "grok", "work " + part["work"])
+except OSError:
+    pass
+work._to_offer = real_offer
+assert work.project(svc, CID)["items"][-1]["assignments"][1]["phase"] == "requested"
+assert propose("t10c", "And you?", "grok", "work " + part["work"])["kind"] == "card"
+assert work.project(svc, CID)["items"][-1]["assignments"][1]["phase"] == "offered"
+# Older open work stays listed with its reports.
+for n in range(5):
+    propose(f"t11{n}", f"Question number {n}.", "codex", f"new question {n}")
+listed = work.project(svc, CID)
+assert busy["work"] in [i["ref"] for i in listed["items"]]
+assert {a["request_id"] for i in listed["items"] for a in i["assignments"] if a["request_id"]} <= set(listed["requests"])
+assert len(listed["items"]) > 5
+print("PASS a half-prepared assignment is finished; open work is never dropped from the panel")
 
 # Cancel, separate work, switched off.
 fresh = propose("t7", "Name the rollback step.", "grok", "new rollback question")

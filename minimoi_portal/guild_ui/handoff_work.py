@@ -29,6 +29,7 @@ SEATS = ("approver", "lead", "coordinator", "verifier")
 REFERENCE = re.compile(r"(?i)^\s*(new|work|note|return)\b(?:\s+W-([0-9a-f]{8})\b)?")
 SAVED = re.compile(r"\bwa-[a-f0-9]{32}\b")
 OPEN = ("requested", "assigned", "offered", "queued", "claimed", "returned", "verified")
+CORRECTION = "\n\nReturned for correction: "                  # as the coordinator composes a brief
 
 
 class Refused(ValueError):
@@ -142,30 +143,52 @@ def _fits(text):
     return text
 
 
-def _card(store, owner, turn, assignment, to):
-    """One live card for an offered assignment, showing exactly what the record says will be sent."""
+def _corrected(view, reason):
+    """What the recipient will receive once this reason replaces any earlier one."""
+    base = view["brief"]
+    if view.get("correction"):
+        base = base[:-len(CORRECTION + view["correction"])]
+    return base + CORRECTION + reason
+
+
+def _card(store, owner, turn, assignment, to, correction=None):
+    """One live card showing exactly what will be sent: an offered assignment, or a correction of a checked answer."""
     view = store.read(assignment, "approver")
-    require(view["phase"] == "offered", "That work is not waiting for approval.")
-    text = _fits(view["brief"])
+    if correction is None:
+        require(view["phase"] == "offered", "That work is not waiting for approval.")
+        text = _fits(view["brief"])
+    else:
+        require(view["phase"] == "verified" and not view.get("outcome"), "There is no checked answer to return.")
+        text = _fits(_corrected(view, correction))
     state = store.state()
     for card in state.setdefault("cards", {}).values():
         binding = card.get("binding", {})
         if card.get("state") == "preview_pending" and binding.get("assignment") == assignment:
-            if binding.get("revision") == view["revision"] and binding["expires"] > time.time():
+            if (binding.get("revision") == view["revision"] and binding["expires"] > time.time()
+                    and binding.get("correction") == correction):
                 return card
             card["state"] = "replaced"
     binding = dict(work=view["piece"], assignment=assignment, revision=view["revision"], route=view["route"],
                    cid=store.cid, owner=owner, turn=turn, env="dev", to=to, purpose="answer", text=text,
                    document=None, expires=int(time.time()) + saved_handoff.TTL,
                    op=saved_handoff.digest([store.cid, assignment, view["revision"]]))
+    if correction is not None:
+        binding.update(correction=correction,
+                       op=saved_handoff.digest([store.cid, assignment, view["revision"], correction]))
     return store.cards._issue(store.cid, [dict(to=to, text=text, binding=binding)], state)[0]
 
 
-def _offer(store, assignment, to, **request):
-    route = store.route(to)
-    store.apply("lead", assignment, "request", "request", 0, route=route, ttl=str(store.ttl), **request)
-    store.apply("coordinator", assignment, "assign", "assign", 1)
-    store.apply("coordinator", assignment, "offer", "offer", 2, route=route, reason="Recipient named by the lead")
+def _request(store, assignment, to, **request):
+    store.apply("lead", assignment, "request", "request", 0, route=store.route(to), ttl=str(store.ttl), **request)
+
+
+def _to_offer(store, assignment, to):
+    """Finish preparing a row. Safe to call again after a stop part way through."""
+    if store.read(assignment)["phase"] == "requested":
+        store.apply("coordinator", assignment, "assign", "assign")
+    if store.read(assignment)["phase"] == "assigned":
+        store.apply("coordinator", assignment, "offer", "offer", route=store.route(to),
+                    reason="Recipient named by the lead")
 
 
 def _outcome_open(view):
@@ -184,8 +207,9 @@ def _open_pieces(store):
 def new_work(store, owner, turn, words, to):
     _fits(words)
     piece = str(uuid5(NS, f"piece|{store.cid}|{turn}|{to}"))
-    _offer(store, piece, to, brief=words, conversation=store.cid)
+    _request(store, piece, to, brief=words, conversation=store.cid)
     store.remember(piece)
+    _to_offer(store, piece, to)
     return _card(store, owner, turn, piece, to)
 
 
@@ -197,10 +221,14 @@ def send_to(store, owner, turn, piece, to):
     mine = [a for a in view["assignments"] if a["route"] == route and a["phase"] in OPEN]
     if mine:
         current = mine[-1]
+        if current["phase"] in ("requested", "assigned"):
+            _to_offer(store, current["id"], to)
+            return _card(store, owner, turn, current["id"], to)
         require(current["phase"] == "offered", f"{store.label(to)} already has this work.")
         return _card(store, owner, turn, current["id"], to)
     assignment = str(uuid5(NS, f"assignment|{piece}|{turn}|{to}"))
-    _offer(store, assignment, to, piece=piece)
+    _request(store, assignment, to, piece=piece)
+    _to_offer(store, assignment, to)
     return _card(store, owner, turn, assignment, to)
 
 
@@ -252,16 +280,16 @@ def _assignment_for(store, piece, to, phase):
 
 
 def send_back(store, owner, turn, assignment, reason):
-    """Return a verified answer as incomplete. The owner approves the correction before it leaves."""
+    """Propose returning a checked answer as incomplete. The record changes only when the owner approves."""
     reconcile(store)
-    view = store.read(assignment)
+    view = store.read(assignment, "approver")
     to = store.recipient(view["route"])
     require(to and view["phase"] == "verified", "There is no checked answer to return.")
     require(isinstance(reason, str) and 0 < len(reason.strip()) and len(reason) <= 1000 and scrub(reason) == reason,
             "Give the reason in up to 1000 characters, without private values.")
-    _fits(view["brief"] + "\n\nReturned for correction: " + reason.strip())
-    store.apply("lead", assignment, f"send_back|{view['revision']}", "send_back", view["revision"], reason=reason)
-    return _card(store, owner, turn, assignment, to)
+    require(sum(e["action"] == "send_back" for e in view["history"]) < 4,
+            "That answer has been returned as often as this work allows.")
+    return _card(store, owner, turn, assignment, to, correction=reason.strip())
 
 
 def accept(store, assignment, reason):
@@ -335,15 +363,18 @@ def card_action(svc, principal, cid, code, op, session, challenge=""):
             return dict(state="held" if card["state"] == "held" else "unknown")
         require(card["state"] == "preview_pending")
         view = store.read(assignment, "approver")
+        correction = b.get("correction")
         if op == "cancel":
-            if view["phase"] == "offered" and not view.get("correction"):
+            if correction is None and view["phase"] == "offered" and not view.get("correction"):
                 withdraw(store, assignment)
                 state = store.state()
             state["cards"][code]["state"] = "cancelled"
             store.save(state)
             return dict(state="cancelled")
-        require(view["phase"] == "offered" and view["revision"] == b["revision"] and view["route"] == b["route"]
-                and view["brief"] == b["text"] and store.route(to) == b["route"] and time.time() < b["expires"],
+        shown = view.get("brief") if correction is None else _corrected(view, correction)
+        require(view["phase"] == ("offered" if correction is None else "verified")
+                and view["revision"] == b["revision"] and view["route"] == b["route"]
+                and shown == b["text"] and store.route(to) == b["route"] and time.time() < b["expires"],
                 "The work changed since this card. Open the current card.")
         if op == "preview":
             ticket = secrets.token_urlsafe(24)
@@ -366,7 +397,12 @@ def card_action(svc, principal, cid, code, op, session, challenge=""):
 
 def _approve_and_send(store, code, b, view):
     assignment, to = b["assignment"], b["to"]
-    receipt = store.apply("approver", assignment, f"approve|{b['revision']}", "approve", b["revision"],
+    if b.get("correction") is not None:
+        store.apply("lead", assignment, f"send_back|{b['revision']}", "send_back", b["revision"],
+                    reason=b["correction"])
+        view = store.read(assignment, "approver")
+        require(view["phase"] == "offered" and view["brief"] == b["text"])
+    receipt = store.apply("approver", assignment, f"approve|{view['revision']}", "approve", view["revision"],
                           confirmation="Yes " + view["approval"])
     rid = ledger.request_id_for("handoff:" + b["op"] + ":" + to)
     state = store.state()
@@ -515,8 +551,11 @@ def project(svc, cid):
         if not store.pieces():
             return dict(items=[], recipients=[], requests=[])
         reconcile(store)
-        items = [_summary(store, store.read(p)) for p in store.pieces()[-5:]]
-        sent = [s["rid"] for rounds in store.state().get("work_sent", {}).values() for s in rounds]
+        recent = store.pieces()[-5:]
+        opens = {v["id"] for v in _open_pieces(store)}
+        items = [_summary(store, store.read(p)) for p in store.pieces() if p in recent or p in opens]
+        rounds = store.state().get("work_sent", {})
+        sent = [s["rid"] for item in items for a in item["assignments"] for s in rounds.get(a["id"], [])]
         return dict(items=items, requests=sent,
                     recipients=[dict(id=n, label=i["label"]) for n, i in store.settings["recipients"].items()])
 

@@ -110,6 +110,13 @@ do(second, other, "claim")
 shown = second.read(other)
 assert shown["original"] == BRIEF and [a["text"] for a in shown["additions"]] == [NOTE, LATER]
 assert shown["brief"].index(BRIEF) < shown["brief"].index(NOTE) < shown["brief"].index(LATER)
+held = str(uuid4())
+offer(held, ROUTE_A, brief=BRIEF, conversation="thread")
+approve(held)
+do(first, held, "claim")
+do(owner, held, "add", text="Added after pickup.")
+assert "Added after pickup." in lead.read(held)["brief"]
+assert first.read(held)["brief"] == BRIEF and "additions" not in first.read(held)    # not approved for them yet
 answer(other, second, "No. Without proof a retry can repeat the effect.")
 assert lead.read(other)["seen"] == 2
 print("PASS 3 second reviewer reads the brief with both additions; lapsed approval cannot be used")
