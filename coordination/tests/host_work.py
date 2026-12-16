@@ -165,11 +165,55 @@ assert ledger.load(root, rid_lone)["closed"] == "cancelled"
 assert card(lone["card"], "preview")["request_id"] == rid_lone          # an old card reports its own request
 print("PASS accept and withdraw cancel unpicked sends")
 
+# The web routes themselves: panel operation, card preview, and the sync the page polls.
+from types import SimpleNamespace
+from flask import Flask
+
+app = Flask("host")
+app.secret_key = "synthetic"
+floor = SimpleNamespace(add_note=lambda *a: SimpleNamespace(outcome="kept"), get_note=lambda rid: None)
+host = SimpleNamespace(cfg=lambda: {"base_url": "https://dev.minimoi.ai"}, _principal=lambda: OWNER,
+                       _conversation=lambda cid: ({"id": cid}, None), _conv_floor=lambda conv: floor)
+agent_ask._api = lambda: host
+agent_ask.check_write = lambda base: None
+agent_ask.service = lambda: svc
+agent_ask.meeting_follow = None
+import minimoi_portal.guild_ui.meeting_action as meeting_action
+meeting_action.follow = lambda conv, floor: ([], 0)
+agent_ask.with_html = None
+
+
+def web(function, body, headers={"X-Record-Mode": "on_record"}):
+    with app.test_request_context(method="POST", json=body, headers=headers):
+        made = function(CID)
+        response, status = made if isinstance(made, tuple) else (made, made.status_code)
+        return status, response.get_json()
+
+
+routed = propose("t6d", "Name the test.", "codex", "new test question")
+status, shown = web(agent_ask.handoff_action, {"code": routed["card"], "op": "preview"})
+assert status == 200 and shown["binding"]["text"] == "Name the test.", shown
+work_id = shown["binding"]["work"]
+status, noted = web(agent_ask.handoff_action, {"code": work_id, "op": "work_note", "edit": "Only one."})
+assert status == 200 and noted["state"] == "proposed", noted
+status, refusal = web(agent_ask.handoff_action, {"code": work_id, "op": "work_send", "to": "nobody"})
+assert status == 409 and refusal["message"] == "That recipient is not set up for this work.", refusal
+status, synced = web(agent_ask.requests_sync, {})
+assert status == 200 and synced["work"]["items"][-1]["additions"] == ["Only one."], synced
+assert noted["code"] in synced["preview_cards"] and synced["work"]["recipients"]
+assert not {r["request_id"] for r in synced.get("custody", [])} & set(synced["work"]["requests"])
+os.environ["MINIMOI_HANDOFF_WORK"] = "0"
+status, off = web(agent_ask.handoff_action, {"code": noted["code"], "op": "preview"})
+assert status == 409 and "switched off" in off["message"], off
+os.environ["MINIMOI_HANDOFF_WORK"] = "1"
+print("PASS web routes: panel operation, work card preview, sync view, refusal when switched off")
+
 # Cancel, separate work, switched off.
 fresh = propose("t7", "Name the rollback step.", "grok", "new rollback question")
 assert card(fresh["card"], "cancel")["state"] == "cancelled"
 assert work.project(svc, CID)["items"][-1]["assignments"][0]["phase"] == "withdrawn"
-fresh = propose("t8", "Name the recovery step.", "grok", "recovery question")
+refused(lambda: propose("t8", "Name the recovery step.", "grok", "recovery question"), "Which work?")
+fresh = propose("t8", "Name the recovery step.", "grok", "new recovery question")
 os.environ["MINIMOI_HANDOFF_WORK"] = "0"
 refused(lambda: card(fresh["card"], "preview"))
 assert not work.enabled()
