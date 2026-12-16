@@ -480,7 +480,7 @@ def _summary(store, view):
                     "accept": "accepted: " + str(e["reason"]), "stop": "stopped",
                     "withdraw": "withdrawn because an outcome was recorded"}.get(e["action"])
             if what and not (e["action"] == "add" and a["id"] != view["id"]):
-                entry = dict(at=e["at"], who=who, what=what, to=store.label(to))
+                entry = dict(at=e["at"], who=who, what=what, to="" if e["action"] in ("add", "offer") else store.label(to))
                 if e.get("answer"):
                     entry["answer"] = e["answer"]
                 history.append(entry)

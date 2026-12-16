@@ -303,7 +303,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       const history = node('details', {}, el('summary', {}, 'History'));
       const list = el('ol', {});
       for (const h of item.history) {
-        const li = el('li', {}, new Date(h.at).toLocaleString() + ' · ' + h.who + ' ' + h.what + ' (' + h.to + ')');
+        const li = el('li', {}, new Date(h.at).toLocaleString() + ' · ' + h.who + ' ' + h.what + (h.to ? ' (' + h.to + ')' : ''));
         if (h.answer) li.append(el('pre', {}, h.answer));
         list.append(li);
       }
