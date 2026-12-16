@@ -83,9 +83,6 @@
               <summary aria-label="More for this chat" title="More">⋯</summary>
               <div class="conv-menu" data-conv-menu>
                 <button id="history-open" type="button">History</button>
-                {% if native_review_thread %}
-                <a data-native-review-thread="{{ native_review_thread }}" hidden>Text reviews</a>
-                {% endif %}
                 <div class="conv-menu-rule"></div>
                 <button id="both-open" type="button" aria-pressed="false">Side by side with MC <kbd>Ctrl `</kbd></button>
                 <button id="popout" type="button" aria-label="Open conversation in a window">Open in its own window</button>
@@ -118,7 +115,6 @@
           </details>
           <textarea id="send-input" rows="1" placeholder="Message CoS…" autocomplete="off" autofocus></textarea>
           <button id="btn-voice" title="Start voice conversation" aria-label="Start voice conversation">🎤</button>
-          {% if send_now_enabled %}<button id="btn-send-now" class="btn-mini" type="button" title="Stop the current typed reply and answer this next. Work already started may finish.">Send now</button>{% endif %}
           <button id="btn-send">Send</button>
         </div>
         {# Her direct voice (Spec 165 v0.3 §6.6): filled only when the capabilities read offers it; empty and hidden otherwise. #}
@@ -417,13 +413,6 @@ async function runTurn(payload, thinking) {
   });
   const data = await resp.json().catch(() => ({}));
   if (resp.status !== 202 || !data.turn) return { resp, data };
-  if (payload.send_now && window.cosHistory?.conversationId === payload.conversation_id) {
-    window.cosVoiceTyped?.(payload.text);
-    const line = document.createElement('div');
-    line.className = 'msg';
-    line.textContent = 'Sending now · ' + payload.text;
-    thinking.before(line);
-  }
   const stop = window.cosHistory?.stopButton(payload.conversation_id, 't-' + payload.request_id.replaceAll('-', ''));
   if (stop) thinking.append(stop);              // a small Stop inside the working line, not a bar of its own
   const started = Date.now();
@@ -544,54 +533,6 @@ function deliverPendingFallback(text) {
   deliver(text, [], requestId).then(drainQueue);
 }
 
-// Priority bypasses pendingReply. No approval or replacement of the current pending request id.
-const priorityButton = document.getElementById('btn-send-now');
-if (priorityButton) {
-  let retry = null;
-  window.cosPrioritySend = async (item = null) => {
-    const h = window.cosHistory;
-    if (!h?.ready || window.cosPriorityBusy || uploading || sendInput.disabled || sendInput.readOnly) return;
-    const cid = h.conversationId;
-    if (item && cid !== item.conversation_id) return;
-    const text = item ? item.text : sendInput.value.trim();
-    const files = item ? item.attachments || [] : attached;
-    if (!text && !files.length) return;
-    const key = JSON.stringify([cid, text, files.map(f => f.file_id), item?.request_id]);
-    const id = item?.request_id || (retry?.key === key ? retry.id : crypto.randomUUID());
-    const active = window.cosActiveTyped;
-    const target = active?.cid === cid ? active.id : h.pendingTyped?.cid === cid ? h.pendingTyped.id : null;
-    retry = {key,id};
-    window.cosPriorityBusy = window.cosTurnRunning = priorityButton.disabled = true;
-    if (!item) { sendInput.value = ''; attached = []; renderTray(); h.persistDraft(); }
-    const thinking = appendThinking();
-    thinking.querySelector('.msg-thinking-text').textContent = 'Sending now…';
-    let confirmed = false;
-    try {
-      const {resp, data} = await runTurn({text, channel:'html_text', conversation_id:cid, device:h.device,
-          request_id:id, send_now:true, from_queue:!!item, interrupt_turn:target, attachments:files.map(f=>f.file_id)}, thinking);
-      confirmed = !!(resp.ok && data?.history?.saved);
-      if (!confirmed) throw new Error(data?.reply || 'Send now unconfirmed. Check the thread before retrying.');
-      retry = null;
-      if (h.conversationId === cid) window.cosVoiceTyped?.(data.reply, 'The chat answered him in writing during the call');
-    } catch (error) {
-      if (h.conversationId === cid && !item) {
-        if (!sendInput.value.trim()) sendInput.value = text;
-        if (!attached.length) { attached = files; renderTray(); }
-        h.persistDraft();
-      }
-      window.MiniMoiNotices?.show('cos-priority', error.message);
-    } finally {
-      thinking.remove();
-      window.cosPriorityBusy = priorityButton.disabled = false;
-      window.cosTurnRunning = !!window.cosActiveTyped;
-      await loadQueue();
-      document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail:{id:cid}}));
-      if (confirmed) drainQueue();
-    }
-  };
-  priorityButton.onclick = () => window.cosPrioritySend();
-}
-
 async function sendMessage() {
   if(sendInput.disabled||sendInput.readOnly)return;
   if (uploading) return;
@@ -615,7 +556,6 @@ async function sendMessage() {
 // One message through the ordinary send path. True when CoS answered and the answer was saved.
 async function deliver(text, files, requestId) {
   const conversationId = window.cosHistory.conversationId;
-  window.cosActiveTyped = {cid: conversationId, id: 't-' + requestId.replaceAll('-', '')};
   window.cosTurnRunning = true;               // ＋ stays usable: a file can go with a queued message
   appendMsg('user', [text, ...files.map(f => '📎 ' + f.name)].filter(Boolean).join('\n'));
   window.cosVoiceTyped?.(text);
@@ -660,8 +600,7 @@ async function deliver(text, files, requestId) {
     window.MiniMoiNotices?.show('cos-chat:' + conversationId + ':' + requestId, 'Delivery is unconfirmed. Your draft is preserved; check the record before retrying.');
     return false;
   } finally {
-    window.cosActiveTyped = null;
-    window.cosTurnRunning = !!window.cosPriorityBusy;
+    window.cosTurnRunning = false;
     sendInput.focus();
   }
 }
@@ -706,15 +645,7 @@ function renderQueue() {
         window.MiniMoiNotices?.show('cos-queue', 'That message could not be removed. It is still queued.');
       }
     };
-    row.append(t);
-    if (window.cosPrioritySend) {
-      const now = document.createElement('button');
-      now.type = 'button'; now.className = 'btn-mini'; now.textContent = 'Send now';
-      now.title = 'Stop the current typed reply and answer this message next';
-      now.onclick = () => window.cosPrioritySend(q);
-      row.append(now);
-    }
-    row.append(x);
+    row.append(t, x);
     queueBox.append(row);
   }
 }
@@ -776,9 +707,7 @@ async function loadCosFiles() {
   const list = document.getElementById('cos-files-list');
   const note = text => { list.textContent = ''; const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.appendChild(li); };
   try {
-    const cid = window.cosHistory?.conversationId || '';
-    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
-    if (cid !== (window.cosHistory?.conversationId || '')) return;
+    const d = await fetch('/ui/files').then(r => r.json());
     if (!d.available) return note('Not available here yet.');
     if (!d.files.length) return note('Nothing yet. Ask CoS to save a result as a file.');
     list.textContent = '';
@@ -787,7 +716,7 @@ async function loadCosFiles() {
       const a = document.createElement('a');
       a.href = downloadHref(f.path);
       a.setAttribute('download', f.name);
-      a.textContent = f.revision ? f.name + ' @' + f.revision : f.path;
+      a.textContent = f.path;
       li.appendChild(a);
       li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + ' · ' + (f.modified || '').replace('T', ' ').slice(0, 16) + ' UTC'));
       list.appendChild(li);
@@ -1124,7 +1053,7 @@ paintPending();
 setInterval(paintPending, 1500);
 void readDirect();
 </script>
-<script src="/static/cos-history-ui.js?v={{ founders_ui_version }}-priority1"></script>
+<script src="/static/cos-history-ui.js?v={{ founders_ui_version }}"></script>
 <script type="module">
 // The shared ⋯ menu (#661), as MC's: the owner's Voice, kept by MiniMoi for every device and chat; the Model follows it.
 import { initPartnerMenu } from '/founders-ui/partner-menu.js?v={{ founders_ui_version }}';

@@ -493,8 +493,7 @@ class ConferTurnService:
                        and origin == "owner" else "")
             elsewhere = (self._said_elsewhere(request.binding) if self._said_elsewhere is not None and scope is None
                          and origin == "owner" else "")
-            stopped = request.binding.get("stopped_context", "") if scope is None and origin == "owner" else ""
-            brought = [part for part in (elsewhere, answers, told.text if told is not None else "", stopped) if part]
+            brought = [part for part in (elsewhere, answers, told.text if told is not None else "") if part]
             if brought:
                 # It goes with the owner's message, not the system text: the agent's session keeps messages but not system
                 # text, and without it CoS later took back what it had rightly said from the catch-up (staging, 7 December).
@@ -514,11 +513,6 @@ class ConferTurnService:
             "Never claim research or cite a source you have not actually retrieved in this task. "
             "When web tools are unavailable or fail, say so and distinguish background knowledge."
         )
-        if scope is None and origin == "owner":
-            from domains.cos.flow_context import evidence
-            flow = evidence(request)
-            if flow:
-                context["system_prompt"] += "\n\nCoS evidence for this turn only.\n" + flow
         context["binding"] = dict(request.binding) if isinstance(request.binding, dict) else None
         context["confer"] = {
             "conversation_id": conversation_id,

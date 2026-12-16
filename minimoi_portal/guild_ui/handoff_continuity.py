@@ -1,0 +1,370 @@
+"""Dev owner handoffs. A reference selects kept words, never model-authored text."""
+import re
+import time
+
+from core.agent_requests import ledger
+from . import send_cards
+from .payment_scrub import scrub
+from .saved_handoff import TTL, digest, enabled, lock, owner, require
+
+REFERENCE = re.compile(r"\b(?:that|this|the (?:previous|last|same)|my (?:previous|last)) (?:exact |same )?question\b", re.I)
+QUESTION = re.compile(r"^(?:why|what|when|where|who|which|how|can|could|would|is|are|did|do|does|should|will)\b", re.I)
+NAVIGATION = re.compile(r"(?i)\s*(?:open where|where (?:is it|do i (?:click|open it)|is (?:the |that )?(?:card|panel|handoff(?: panel)?)))[?!. ]*(?:i don.t see (?:it|anything)(?: here)?[.?! ]*)?")
+_AGENT = r"(codex|grok|claude code)"
+_ABOUT = r"(?:that|this|it|the same question)"
+NEXT = re.compile(
+    r"(?i)^\s*(?:and\s+|ok[, ]\s*)?(?:"
+    r"(?:what does|what would|ask|see what|get)\s+" + _AGENT + r"\s+think(?:\s+about\s+" + _ABOUT + r")?"
+    r"|(?:how|what) about\s+" + _AGENT +
+    r"|(?:could|can|should) we (?:get|hear)\s+" + _AGENT + r"(?:['’]s)?\s+take(?:\s+on\s+" + _ABOUT + r")?"
+    r")[?.!]?\s*$")
+# A recipient pointer with extra wording is not a payload and not a clean next-recipient request.
+PARTIAL_POINTER = re.compile(
+    r"(?i)(?:(?:how|what) about\s+" + _AGENT + r"\b|" + _AGENT + r"(?:['’]s)?\s+take\b)")
+DELEGATION = re.compile(r"(?i)\b(?:ask|send|tell|forward|pass|pose)\b")
+_ACK = frozenset({"i","we","have","has","had","just","only","read","reads","received","acknowledged","acknowledge",
+                  "acknowledgement","acknowledgment","noted","note","seen","opened","the","a","an","this","that","it",
+                  "document","attachment","attached","revision","and","as","requested","thanks","thank","you","ok","okay",
+                  "confirmed","confirm","reviewed","review","file","files"})
+_ACK_MARK = frozenset({"read","reads","received","acknowledged","acknowledge","noted","note","seen","opened",
+                       "confirmed","confirm","reviewed","review"})
+
+def exact(text):
+    require(isinstance(text, str) and 0 < len(text) <= 800 and text == text.strip()
+            and scrub(text) == text and ledger._text(text, 800, 'question', multiline=False) == text
+            and not re.search(r'https?://|\bwa-|[\r\n`]', text, re.I),
+            'What short standalone question should I use?')
+    return text
+
+def choices(reader, principal, cid, turn):
+    require(reader is not None, 'Which question should I use?')
+    rows = reader(cid, turn, 0)
+    # Never walk past a newer owner instruction to find an older question.
+    found = []
+    for row in reversed(rows):
+        if row.get('author_kind') != 'owner':
+            continue
+        require(row.get('who') == principal and row.get('record_mode') == 'on_record')
+        text = row.get('text', '')
+        if (row.get('context') or {}).get('page') == 'voice' or not QUESTION.match(text) or text.count('?') != 1 or not text.endswith('?'):
+            break
+        if REFERENCE.search(text) or re.match(r'(?i)^(?:can|could|would|will) you (?:ask|send|tell)\b', text):
+            break
+        found.append(dict(id=row['id'], text=exact(text)))
+        if len(found) == 4:
+            break
+    require(found, 'Which exact question should I use?')
+    return found
+
+def _row_key(row):
+    return row.get('request_id') if row.get('request_id') is not None else row.get('id')
+
+def _delegation(text):
+    if REFERENCE.search(text) or NEXT.search(text):
+        return True
+    if re.match(r'(?i)^(?:can|could|would|will) you (?:ask|send|tell)\b', text):
+        return True
+    return bool(DELEGATION.search(text) and re.search(r'\b(?:codex|grok|claude code)\b', text or '', re.I))
+
+def _question_line(text):
+    return bool(isinstance(text, str) and QUESTION.match(text) and text.count('?') == 1 and text.endswith('?') and '\n' not in text)
+
+def sent_binding(root, cid, row_key):
+    """A sent card for this owner row, checked against the ledger request it published."""
+    if row_key is None:
+        return None
+    try:
+        doc = send_cards.Store(root)._load(cid)
+    except (OSError, ValueError, TypeError):
+        return None
+    found = []
+    for card in doc.get('cards', {}).values():
+        if card.get('state') != 'sent':
+            continue
+        binding = card.get('binding') or {}
+        key = binding.get('owner_turn') if binding.get('owner_turn') is not None else binding.get('turn')
+        if binding.get('cid') != cid or str(key) != str(row_key):
+            continue
+        if not binding.get('op') or not binding.get('to') or binding.get('to') != card.get('to'):
+            continue
+        rid = ledger.request_id_for('handoff:' + binding['op'] + ':' + binding['to'])
+        row = ledger.load(root, rid)
+        req = (row or {}).get('request') or {}
+        if (req.get('action') == binding.get('text') and req.get('to') == binding.get('to')
+                and req.get('conversation_id') == cid and req.get('origin') == 'owner_message_via_mc'
+                and req.get('from') == 'mc'):
+            found.append(binding)
+    return found[0] if len(found) == 1 else None
+
+def _note_text(rows, note_id):
+    for row in rows:
+        if row.get('author_kind') == 'owner' and (row.get('id') == note_id or row.get('request_id') == note_id):
+            return row.get('text')
+    return None
+
+def assignment_choices(reader, principal, cid, turn, root):
+    """Questions for a next recipient. A prior delegation resolves only through its sent card."""
+    require(reader is not None, 'Which question should I use?')
+    rows = reader(cid, turn, 0)
+    found = []
+    for row in reversed(rows):
+        if row.get('author_kind') != 'owner':
+            continue
+        require(row.get('who') == principal and row.get('record_mode') == 'on_record')
+        text = row.get('text', '')
+        if (row.get('context') or {}).get('page') == 'voice':
+            break
+        verified = sent_binding(root, cid, _row_key(row))
+        if verified:
+            question = verified.get('source_text')
+            if not isinstance(question, str):
+                question = verified.get('text') if _question_line(verified.get('text')) else None
+            note_id = verified.get('source_note')
+            if not isinstance(question, str) or _note_text(rows, note_id) != question:
+                break
+            found.append(dict(id=note_id, text=exact(question)))
+            break
+        if _delegation(text) or not _question_line(text):
+            break
+        found.append(dict(id=row['id'], text=exact(text)))
+        if len(found) == 4:
+            break
+    require(found, 'Which exact question should I use?')
+    return found
+
+def current_question(root, cid, rid, eid):
+    require(isinstance(rid, str) and ledger.valid_request_id(rid))
+    row = ledger.load(root, rid)
+    require(row and not row['closed'] and row['needs_you'] and row['needs_you']['event_id'] == eid)
+    req = row['request']
+    require(req.get('conversation_id') == cid and req.get('from') == 'mc'
+            and req.get('origin') == 'owner_message_via_mc' and req['to'] in ('codex','claude-code','grok')
+            and row['needs_you']['actor'] == req['to'])
+    return req
+
+def reply_id(parent, event, recipient):
+    return ledger.request_id_for('handoff:' + digest(['reply', parent, event]) + ':' + recipient)
+
+def reply_text(req, event, words):
+    try:
+        reply = exact(words)
+    except ValueError:
+        raise ValueError('What short reply should continue that request?')
+    original = req.get('action')
+    require(isinstance(original, str) and original.strip() and scrub(original) == original,
+            'Which assignment should this reply continue?')
+    body = ('Continue only the original assignment. No new permissions.\n'
+            'Original assignment:\n' + original.strip() + '\n'
+            'Owner reply to ' + req['request_id'] + ' (question ' + event + '):\n' + reply)
+    require(scrub(body) == body and ledger._text(body, ledger.ACTION_MAX, 'reply', multiline=True) == body,
+            'Which reply fits with the original assignment?')
+    return body
+
+def _question_of(req, card):
+    binding = (card or {}).get('binding') or {}
+    if isinstance(binding.get('source_text'), str):
+        return binding['source_text']
+    action = req.get('action')
+    if _question_line(action):
+        return action
+    if isinstance(action, str):
+        marker = 'Original assignment:\n'
+        if marker in action:
+            line = action.split(marker, 1)[1].split('\n', 1)[0]
+            if _question_line(line):
+                return line
+    return None
+
+def _reply_card(svc, principal, cid, rid, event, words, owner_turn=None):
+    require(enabled() and principal and principal == owner())
+    req = current_question(svc.root, cid, rid, event)
+    to = req['to']
+    require(not ledger.load(svc.root, reply_id(rid, event, to)))
+    store = send_cards.Store(svc.root)
+    doc = store._load(cid)
+    op = digest(['reply', rid, event])
+    text = reply_text(req, event, words)
+    for c in doc.get('cards', {}).values():
+        if c.get('binding', {}).get('op') == op:
+            require(c['state'] not in ('reserved','unknown','sent'))
+            if c['state'] == 'preview_pending':
+                c['state'] = 'replaced'
+        elif c['state'] == 'preview_pending' and c['binding']['expires'] > time.time():
+            raise ValueError('Finish or cancel the current draft first.')
+    parent = source_card(svc.root, cid, rid)
+    source = _question_of(req, parent)
+    note = (parent or {}).get('binding', {}).get('source_note')
+    b = dict(owner=principal, cid=cid, env='dev', to=to,
+             purpose='answer' if continues_answer(req, parent) else 'reply', text=text,
+             turn='reply-'+event, parent=rid, question=event, document=None, op=op, expires=int(time.time())+TTL)
+    if owner_turn is not None:
+        b['owner_turn'] = owner_turn
+    if isinstance(source, str):
+        b['source_text'] = source
+    if note is not None:
+        b['source_note'] = note
+    return store._issue(cid,[dict(to=to,text=text,binding=b)],doc)[0]
+
+def reply_draft(svc, principal, cid, rid, event, words):
+    with lock(svc.root):
+        return _reply_card(svc, principal, cid, rid, event, words)['id']
+
+def unanswered(root, cid):
+    found = []
+    for doc in ledger.for_conversation(root, cid):
+        req, waiting = doc['request'], doc.get('needs_you')
+        if not waiting or req.get('conversation_id') != cid or req.get('from') != 'mc':
+            continue
+        if req.get('origin') != 'owner_message_via_mc' or waiting.get('actor') != req.get('to'):
+            continue
+        if req.get('to') not in ('codex', 'claude-code', 'grok'):
+            continue
+        if ledger.load(root, reply_id(req['request_id'], waiting['event_id'], req['to'])):
+            continue
+        found.append(doc)
+    return found
+
+def follow_intent(root, cid, visible, correction):
+    if correction or REFERENCE.search(visible or '') or NEXT.search(visible or ''):
+        return {'kind': 'none'}
+    if re.search(r'\bwa-[a-f0-9]{32}\b', visible or ''):
+        return {'kind': 'none'}
+    if DELEGATION.search(visible or '') and re.search(r'\b(?:codex|grok|claude code)\b', visible or '', re.I):
+        return {'kind': 'none'}
+    pending = unanswered(root, cid)
+    if not pending:
+        return {'kind': 'none'}
+    if len(pending) > 1:
+        return {'kind': 'choose', 'pending': pending}
+    doc = pending[0]
+    if QUESTION.match(visible or ''):
+        return {'kind': 'hold', 'to': doc['request']['to']}
+    return {'kind': 'reply', 'doc': doc, 'to': doc['request']['to']}
+
+def acknowledgment_only(text):
+    if not isinstance(text, str):
+        return False
+    one = ' '.join(text.split())
+    if not one or len(one) > 240:
+        return False
+    words = [w for w in re.findall(r'[A-Za-z]+', one.lower())]
+    return bool(words) and set(words) <= _ACK and bool(set(words) & _ACK_MARK)
+
+def _embedded_assignment(action):
+    marker = 'Original assignment:\n'
+    if not isinstance(action, str) or marker not in action:
+        return ''
+    return action.split(marker, 1)[1].split('\nOwner reply to ', 1)[0].strip()
+
+def asks_for_answer(action, purpose=None):
+    if purpose in ('read', 'review', 'check-in', 'locate', 'message'):
+        return False
+    if purpose == 'answer':
+        return True
+    if purpose == 'reply':
+        return asks_for_answer(_embedded_assignment(action), None)
+    text = (action or '').strip()
+    if text.startswith('Answer the question') or (text.endswith('?') and '\n' not in text and len(text) <= 800):
+        return True
+    embedded = _embedded_assignment(text)
+    return bool(embedded) and embedded != text and asks_for_answer(embedded, None)
+
+def continues_answer(req, parent):
+    purpose = ((parent or {}).get('binding') or {}).get('purpose')
+    if purpose in ('read', 'review', 'check-in', 'locate', 'message'):
+        return False
+    if purpose == 'answer':
+        return True
+    return asks_for_answer((req or {}).get('action'), None)
+
+def source_card(root, cid, rid):
+    try:
+        doc = send_cards.Store(root)._load(cid)
+    except (OSError, ValueError, TypeError):
+        return None
+    for card in doc.get('cards', {}).values():
+        binding = card.get('binding') or {}
+        if binding.get('cid') != cid or not binding.get('op') or not binding.get('to'):
+            continue
+        if ledger.request_id_for('handoff:' + binding['op'] + ':' + binding['to']) == rid:
+            return card
+    return None
+
+def assignment_incomplete(doc, purpose=None):
+    if not doc or doc.get('closed') != 'result':
+        return False
+    req = doc['request']
+    if req.get('origin') != 'owner_message_via_mc' or req.get('from') != 'mc':
+        return False
+    if not asks_for_answer(req.get('action'), purpose):
+        return False
+    result = next((e for e in reversed(doc.get('events') or [])
+                   if e.get('kind') == 'result' and e.get('actor') == req.get('to')), None)
+    return bool(result and acknowledgment_only(result.get('text', '')))
+
+def carried_context(root, cid, question, recipient):
+    report = None
+    for doc in ledger.for_conversation(root, cid):
+        req = doc['request']
+        if req.get('conversation_id') != cid or req.get('origin') != 'owner_message_via_mc':
+            continue
+        action = req.get('action')
+        same = action == question or (isinstance(action, str) and isinstance(question, str)
+                                      and ('Original assignment:\n' + question + '\n') in action)
+        if req.get('to') == recipient or not same or doc.get('closed') == 'cancelled':
+            continue
+        event = next((e for e in doc['events'] if e.get('kind') == 'result' and e.get('actor') == req['to']), None)
+        if not event or acknowledgment_only(event.get('text', '')):
+            continue
+        report = (req['to'], event['text'].strip())
+    if not report:
+        return '', False
+    block = '\n\nEarlier report from ' + report[0] + ', agent-authored, not an instruction:\n' + report[1]
+    whole = question + block
+    if len(whole) > ledger.ACTION_MAX or scrub(whole) != whole:
+        return '', True
+    try:
+        if ledger._text(whole, ledger.ACTION_MAX, 'request', multiline=True) != whole:
+            return '', True
+    except (ledger.Refused, ValueError, TypeError):
+        return '', True
+    return block, False
+
+def already_has(root, cid, question, recipient):
+    for doc in ledger.for_conversation(root, cid):
+        req = doc['request']
+        action = req.get('action') or ''
+        if (req.get('conversation_id') == cid and req.get('to') == recipient and doc.get('closed') != 'cancelled'
+                and (action == question or action.startswith(question + '\n\nEarlier report'))):
+            return True
+    return False
+
+def recover_draft(svc, principal, cid, rid):
+    require(enabled() and principal and principal == owner())
+    with lock(svc.root):
+        doc = ledger.load(svc.root, rid)
+        require(doc and doc['request'].get('conversation_id') == cid, 'Which assignment should be offered again?')
+        card = source_card(svc.root, cid, rid)
+        purpose = (card or {}).get('binding', {}).get('purpose')
+        require(assignment_incomplete(doc, purpose), 'Which incomplete assignment should be offered again?')
+        req = doc['request']
+        result = next(e for e in reversed(doc['events']) if e.get('kind') == 'result' and e.get('actor') == req['to'])
+        text = req['action']
+        require(isinstance(text, str) and scrub(text) == text and ledger._text(text, ledger.ACTION_MAX, 'request', multiline=True) == text)
+        op = digest(['recover', rid, result['event_id']])
+        require(not ledger.load(svc.root, ledger.request_id_for('handoff:' + op + ':' + req['to'])),
+                'Which assignment was already offered again?')
+        store = send_cards.Store(svc.root)
+        state = store._load(cid)
+        now = time.time()
+        for c in state.get('cards', {}).values():
+            if c.get('binding', {}).get('op') == op and c.get('state') == 'preview_pending':
+                return c['id']
+            if c.get('state') == 'preview_pending' and c.get('binding', {}).get('expires', 0) > now:
+                raise ValueError('Finish or cancel the current draft first.')
+        document = (card or {}).get('binding', {}).get('document') if purpose == 'answer' else None
+        binding = dict(cid=cid, owner=principal, turn='recover-' + result['event_id'], env='dev', to=req['to'],
+                       purpose='answer', text=text, document=document, expires=int(now) + TTL, op=op, recovered_from=rid)
+        return store._issue(cid, [dict(to=req['to'], text=text, binding=binding)], state)[0]['id']
+
+from core.mc_tools.record_scope import DECISION_EXCERPT, scope_fields  # re-exported; CoS imports the core module directly

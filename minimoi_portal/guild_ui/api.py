@@ -927,9 +927,13 @@ def _owner_send_card_command(found):
     from . import saved_handoff
     if saved_handoff.enabled() and (note.get("context") or {}).get("page") != "voice":
         from . import send_cards,card_context
+        from .handoff_continuity import NAVIGATION
+        if NAVIGATION.fullmatch(text):
+            result=card_context.result("held","Open Handoffs above the message box for past requests and questions. Use Review handoff for a pending draft. Nothing was saved or sent.")
+            return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
         reply=send_cards.parse_reply(text)
         if reply and (send_cards.Store(svc.root).get(conv["id"],reply[1]) or {}).get("binding"):
-            result=card_context.result("held","Use the handoff panel to preview, edit, cancel or approve the current card. Nothing was sent.")
+            result=card_context.result("held","Choose Review handoff above the message box, then Approve & Send. Chat cannot approve a card. Nothing was sent.")
             return _platform_outcome(floor, "send-card-" + str(note_id) + "-reply", result, area="Guild")
         if not reply and not card_context._CHAT.search(text) and not _BARE_CARD_REPLY.match(text.strip()):
             return None

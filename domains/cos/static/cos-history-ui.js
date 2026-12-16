@@ -8,7 +8,6 @@
   greet(); setInterval(greet, 60000);   // a page left open across 12:00, 18:00 or 5:00 follows the clock
   hero.remove();   // it comes back after the first read, and only if the chat is empty
   const base = location.pathname.replace(/\/ui(?:\/[^/]*)?\/?$/, '') + '/ui/';
-  const reviewLink = document.querySelector('[data-native-review-thread]');
   let voiceConversation = null, cid = null, conversation = null, before = null, next = null, busy = false, viewingEarlier = false, generation = 0, signature = '';
   const storage = (key, value) => { try { if (value !== undefined) sessionStorage.setItem(key, value); return sessionStorage.getItem(key); } catch (_) { return null; } };
   let device; try { device = localStorage.getItem('minimoi-device'); if (!device) { device = crypto.randomUUID(); localStorage.setItem('minimoi-device', device); } } catch (_) { device = 'browser'; }
@@ -25,13 +24,13 @@
   // Review 06: your turns on the right; CoS's on the left under its name and the time.
   const clock = iso => { const d = new Date(iso || ''); if (isNaN(d)) return ''; const t = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
     return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], {day:'numeric', month:'short'}) + ', ' + t; };
-  function row(label, text, id, at, plain = false) {
+  function row(label, text, id, at) {
     const mine = label === 'You';
     const item = document.createElement('div'); item.className = 'msg ' + (mine ? 'msg-user' : 'msg-cos'); item.dataset.turn = id || ''; if (at) item.dataset.at = at;
-    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine || plain ? label : 'Chief of Staff';
+    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine ? label : 'Chief of Staff';
     const time = clock(at); if (time) who.dataset.time = time;
     const words = document.createElement('div'); words.className = 'msg-text'; words.textContent = text;
-    if (!mine && !plain) window.MiniMoiMessageText?.render(words, text);
+    if (!mine) window.MiniMoiMessageText?.render(words, text);
     item.append(who, words); return item;
   }
   function stopButton(conversationId, turnId) {
@@ -70,16 +69,8 @@
       const p = pending();
       if (p && turn.turn_id === 't-' + p.id.replaceAll('-', '')) { state.textContent = 'Saved'; if (turn.status !== 'pending') { if (input.value === JSON.parse(p.key)[0]) { input.value=''; persistDraft(); } const sentIds=new Set((p.files||[]).map(f=>f.file_id)); attached=attached.filter(f=>!sentIds.has(f.file_id));renderTray();window.MiniMoiNotices?.clear('cos-chat:' + cid + ':' + p.id);clearPending(); } }
     }
-    if (!earlier) {
-      const running = d.items.find(t => t.status === 'pending' && t.channel === 'web');
-      window.cosHistory.pendingTyped = running ? {cid, id: running.turn_id} : null;
-    }
     if (!earlier) window.cosHistory.pendingTurn = d.items.some(t => t.status === 'pending');   // a turn still running (perhaps from before a reload)
-    for (const note of d.notes || []) {
-      const review = note.note_id?.startsWith('consult:native-review-');
-      frag.append(row(review ? 'Verified review' : 'CoS', note.text || note.body || 'Saved update',
-        undefined, review ? note.created_at : undefined, review));
-    }
+    for (const note of d.notes || []) frag.append(row('CoS', note.text || note.body || 'Saved update'));
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     if (earlier) { viewingEarlier = true; const h = log.scrollHeight; log.prepend(frag); log.scrollTop += log.scrollHeight - h; }
     else {
@@ -131,12 +122,6 @@
     renderTray(); persistDraft();
     state.textContent = pending() ? 'Checking…' : 'Saved';
     window.cosHistory.conversationId = cid; showTitle(doc); markCurrent();
-    if (reviewLink) {
-      const allowed = !doc?.private && !doc?.read_only && cid === reviewLink.dataset.nativeReviewThread;
-      reviewLink.hidden = !allowed;
-      if (allowed) reviewLink.href = '/app/cos/native-reviews/' + encodeURIComponent(cid);
-      else reviewLink.removeAttribute('href');
-    }
     // Direct voice binds its transport and records to this selected, non-private conversation.
     document.body.dataset.historyPrivate = String(Boolean(doc?.private));
     const voice = document.getElementById('btn-voice'); window.cosVoiceConversationId = cid === voiceConversation ? 'owner' : cid;

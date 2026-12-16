@@ -313,6 +313,12 @@ class TasksAdapter:
             data = self.client.planning_initiatives(action, request, scope=self.scope)
             with host._tx() as conn:
                 host._bind_again(conn, caller, b)
+            if action == "read" and args.get("initiative_id") == "INIT-2026-0024":
+                # A separate excerpt pinned to Spec 54, or an explicit limit. Do not alter the snapshot bytes.
+                from core.mc_tools.record_scope import scope_fields
+                extra = scope_fields(data, args.get("initiative_id"), env=self.env)
+                if extra:
+                    data = dict(data, **extra)
             return result("done", "planning_read", "Formal INIT records from the authoritative private repository; no changes.", data)
         except TaskServiceRefused as exc:
             return result("refused", exc.code, "Planning Studio read refused.")
@@ -370,6 +376,11 @@ class TasksAdapter:
         words, refusal = host._owner_words(b)
         if refusal:
             return refusal
+        from . import card_reads
+        if card_reads.enabled() and __import__('os').getenv('MINIMOI_HANDOFF_13') == '1':
+            from minimoi_portal.guild_ui.handoff_continuity import NAVIGATION
+            if NAVIGATION.fullmatch(words):
+                return refused("owner_save_not_requested")
         sid, source = prepare_source(source={"store":"mc-floor", "id":b.conversation_id+":"+b.note_request_id, "position":1},
                                      words=words, environment=self.env, scope=self.scope)
         canonical = {"source_event_id":sid, **args}

@@ -850,7 +850,14 @@ class AskService:
         res = next((e for e in doc["events"] if e["kind"] == "result"), None)
         if res is not None:
             link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
-            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"], link), AUTHORS[to]))
+            body = res["text"]
+            if os.getenv("MINIMOI_HANDOFF_13") == "1":
+                from .handoff_continuity import assignment_incomplete, source_card
+                purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                if assignment_incomplete(doc, purpose):
+                    body = ("This report only acknowledges the assignment. The assignment stays incomplete. "
+                            "The same stored assignment can be prepared again. It is not the answer.\n\n" + body)
+            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], body, link), AUTHORS[to]))
         return out
 
     def sync(self, conv: dict, floor) -> dict:
@@ -866,11 +873,25 @@ class AskService:
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
             if trail is not None and r.get("conversation_id") == conv["id"]:
                 trail.append(project(doc, requests[-1]["listening"]))
+                if doc["needs_you"] and r.get("origin") == "owner_message_via_mc" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from .handoff_continuity import reply_id
+                    event = doc["needs_you"]
+                    child = reply_id(r["request_id"], event["event_id"], r["to"])
+                    if ar.load(self.root, child):
+                        trail[-1].update(state="reply recorded", reply_id=child)
+                    elif event["actor"] == r["to"]:
+                        trail[-1].update(question=event["text"], question_id=event["event_id"])
+                if os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from .handoff_continuity import assignment_incomplete, source_card
+                    purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                    if assignment_incomplete(doc, purpose):
+                        trail[-1].update(state="answer incomplete", incomplete=True)
                 if r.get("attachment") and os.getenv("MINIMOI_HANDOFF_13") == "1":
                     from core.supervision.relay import Relay
                     trail[-1].update(copy_sha256=r["attachment"]["sha256"],
                                      relay_ack=Relay(self.root).relayed(r["request_id"]))
-            if doc["closed"] is None:
+            if doc["closed"] is None and not (trail and trail[-1]['request_id'] == r['request_id']
+                                              and (trail[-1].get('question_id') or trail[-1].get('reply_id'))):
                 outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
             extra = []
@@ -975,6 +996,11 @@ class AskService:
                     line = f"- {r['request_id']}: the request was cancelled at {e['at']} by {e.get('actor')}."
                 else:
                     label = "report" if e["kind"] == "result" else "question for the owner"
+                    if e["kind"] == "result" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                        from .handoff_continuity import assignment_incomplete, source_card
+                        purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                        if assignment_incomplete(d, purpose):
+                            label = "acknowledgment only. The assignment stays incomplete. Do not treat it as the answer"
                     body = self.scrub(e["text"])
                     cut = len(body) - REPORT_CHARS
                     link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
@@ -1252,9 +1278,22 @@ def handoff_action(cid):
     if not isinstance(body,dict) or not isinstance(body.get('code'),str):
         return json_error("invalid","Choose a card.",400)
     try:
-        answer=saved_handoff.action(service(),mc_tools_wiring.tasks_adapter(os.environ),
-            api._principal(),conv["id"],body["code"],body.get("op"),
-            session.setdefault("mc_card_session",secrets.token_hex(16)),body.get("ticket",""),body.get("edit",""))
+        if conv.get("archived") or conv.get("record_mode","on_record") != "on_record":
+            raise ValueError("inactive conversation")
+        if body.get("op") == "reply":
+            from .handoff_continuity import reply_draft
+            code = reply_draft(service(), api._principal(), conv["id"], body["code"],
+                               body.get("event"), body.get("edit"))
+            answer = dict(state="proposed", code=code)
+        elif body.get("op") == "recover":
+            from .handoff_continuity import recover_draft
+            code = recover_draft(service(), api._principal(), conv["id"], body["code"])
+            answer = dict(state="proposed", code=code)
+        else:
+            answer=saved_handoff.action(service(),mc_tools_wiring.tasks_adapter(os.environ),
+                api._principal(),conv["id"],body["code"],body.get("op"),
+                session.setdefault("mc_card_session",secrets.token_hex(16)),body.get("ticket",""),body.get("edit",""),
+                earlier=mc_tools_wiring.continuity_reader(api.cfg()["services"], api._principal()))
     except Exception as exc:
         logging.getLogger(__name__).warning("handoff held %s",type(exc).__name__)
         return json_error("held","Check the current card and request history. No automatic retry.",409)

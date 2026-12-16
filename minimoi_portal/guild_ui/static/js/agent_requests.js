@@ -22,40 +22,64 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
   let busy = false;
   let failures = 0;
   let status = null;
-  let receiptBox;
-  let cards, rendered;
+  let receiptBox, replyPanel, receiptKey;
+  let cards, report, refreshPending = false;
   const cardPath = path.slice(0, -4) + 'card';
   const sendCard = (code, op, ticket = '', edit = '') => apiPost(cardPath, {code, op, ticket, edit});
-  function clearCards() {
-    rendered = null;
-    if (cards) cards.replaceChildren();
-  }
+  const button = (text, action) => {
+    const node = el('button', {type:'button'}, text);
+    node.onclick = action;
+    return node;
+  };
   function displayCards(ids) {
-    if (!Array.isArray(ids) || live.off) return;
-    if (!ids.length) { clearCards(); return; }
-    if (!cards) {
-      cards = document.createElement('section');
-      cards.setAttribute('aria-live', 'polite');
-      thread.after(cards);
+    if (!Array.isArray(ids) || live.off || !live.known || !ids.length) {
+      cards?.remove();
+      cards = null;
+      return;
     }
-    if (rendered && ids.includes(rendered.code)) return;
-    clearCards();
+    if (cards && cards.dataset.ids === JSON.stringify(ids)) return;
+    cards?.remove();
+    cards = el('section', {class:'mc-handoffs', 'aria-label':'Pending handoffs', 'data-ids':JSON.stringify(ids)});
+    thread.after(cards);
     for (const code of ids) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = 'Handoff ' + code + ' · Review before sending';
-      button.onclick = async () => {
-        if (live.off) return;
+      const panel = el('article', {class:'mc-handoff'});
+      cards.append(panel);
+      const current = () => panel.isConnected && !live.off && live.known;
+      const open = button('Review handoff', async () => {
+        if (!current() || open.disabled) return;
+        open.disabled = true;
+        open.textContent = 'Opening…';
         const reply = await sendCard(code, 'preview');
-        if (!reply.ok || live.off) { button.textContent = 'Preview unavailable. Refresh or request a new card.'; return; }
-        const {ticket, binding: b, body} = reply.body;
-        const panel = document.createElement('dialog');
-        const heading = document.createElement('h3');
+        open.textContent = 'Review handoff';
+        if (!current()) { open.disabled = false; return; }
+        if (!reply.ok || !reply.body?.ticket || !reply.body.binding) {
+          open.disabled = false;
+          hint.textContent = 'Preview unavailable. Refresh to check the current card.';
+          return;
+        }
+        const {ticket, binding:b, body} = reply.body;
+        if (typeof b.text !== 'string' || !b.text.trim() || !Number.isFinite(b.expires) ||
+            (b.document && (typeof body !== 'string' || !body || !b.document.source || !b.document.file))) {
+          open.disabled = false;
+          hint.textContent = 'Incomplete preview. Refresh to check the draft.';
+          return;
+        }
         const names = {'claude-code':'Claude Code', codex:'Codex', grok:'Grok'};
-        heading.textContent = code + ' · ' + b.purpose + ' → Managed ' + names[b.to] + ' (' + b.to + ')';
-        const preview = document.createElement('pre');
-        preview.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(72ch,78vw);max-height:50vh;overflow:auto';
-        let content = 'From ' + b.owner + ' · ' + b.env + '\n\n' + b.text;
+        const title = el('strong', {}, 'To Managed ' + names[b.to]);
+        const header = el('div', {class:'mc-handoff-header'});
+        const meta = el('small', {}, [b.owner_edited ? 'Edited · '+b.purpose :
+          (b.source_note || b.source_text) ? 'Your exact question' : b.purpose, code, b.env, 'From '+b.owner,
+          'Expires '+new Date(b.expires*1000).toLocaleString()].join(' · '));
+        if (b.choices) {
+          const choose = el('div', {class:'mc-handoff-actions'});
+          for (const item of b.choices) {
+            choose.append(button(item.text, () => commit('select', String(item.id))));
+          }
+          panel.replaceChildren(title, meta, el('strong', {}, 'Which question should they answer?'), choose);
+          // Selection makes a new draft. No render challenge is accepted on the chooser.
+        }
+        const preview = el('pre', {tabindex:0, 'aria-label':'Complete handoff preview'});
+        let content = b.text;
         if (b.document) {
           const {source:s,file:f} = b.document;
           content += '\n\n' + [s.title, s.artifact_id, 'Revision '+s.revision, s.author, s.saved_at,
@@ -63,59 +87,159 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
             'A copy goes to the managed agent outside MC’s store. It cannot be recalled.', '', body].join('\n');
         }
         preview.textContent = content;
-        const line = document.createElement('p');
-        line.textContent = 'Expires ' + new Date(b.expires*1000).toLocaleString() + ' · yes ' + code + ' / no ' + code + ' / edit ' + code + ': ' + (body ? 'read or review' : 'new words');
-        const form = document.createElement('form');
-        const field = document.createElement('input');
-        field.setAttribute('aria-label', 'Handoff command');
-        field.autocomplete = 'off';
-        const submit = document.createElement('button');
-        submit.disabled = true;
-        submit.textContent = 'Confirm command';
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.textContent = 'Close';
-        close.onclick = () => panel.close();
-        form.append(field, submit, close);
-        panel.append(heading, preview, line, form);
-        panel.onclose = () => { panel.remove(); rendered = null; };
-        cards.append(panel);
-        rendered = {code};
-        panel.showModal();
+        const feedback = el('div', {role:'status'});
+        const actions = el('div', {class:'mc-handoff-actions'});
+        const send = button('Approve & Send', () => commit('approve'));
+        send.className = 'mc-handoff-send';
+        const edit = button('Edit', beginEdit);
+        const cancel = button('Cancel', () => commit('cancel'));
+        const close = button('Close', () => {
+          open.disabled = false;
+          panel.replaceChildren(summary);
+          open.focus();
+        });
+        header.append(title, close);
+        const controls = b.parent ? [send, cancel] : [send, edit, cancel];
+        let submitting = false;
+        function review() {
+          actions.replaceChildren(...controls);
+          panel.replaceChildren(header, meta, preview, feedback, actions);
+        }
+        function beginEdit() {
+          const field = el(b.document ? 'select' : 'input', {'aria-label':b.document ? 'Purpose' : 'Message'});
+          if (b.document) {
+            field.append(new Option('Read only','read'), new Option('Review','review'), new Option('Answer the question','answer'));
+            field.value = b.purpose;
+          } else {
+            field.maxLength = 400;
+            field.value = typeof b.source_text === 'string' ? b.source_text : b.text;
+          }
+          feedback.textContent = b.document ? 'Change the purpose. The document stays the same.' : 'Edit the message, then review the new draft.';
+          const save = button('Update draft', () => {
+            const value = field.value.trim();
+            if (!value || value.length > 400) {
+              feedback.textContent = 'Enter a message of 1 to 400 characters.';
+              return;
+            }
+            void commit('edit', value);
+          });
+          actions.replaceChildren(save, button('Back', () => {
+            feedback.textContent = '';
+            review();
+            edit.focus();
+          }));
+          preview.replaceWith(field);
+          field.focus();
+        }
+        async function commit(op, value = '') {
+          if (submitting || !current() || send.disabled) return;
+          if (op === 'approve' && (!preview.isConnected || preview.textContent !== content ||
+              Date.now() >= b.expires*1000)) {
+            send.disabled = true;
+            feedback.textContent = 'Preview changed or expired. Close and check the current draft.';
+            return;
+          }
+          submitting = true;
+          close.disabled = true;
+          for (const control of actions.children) control.disabled = true;
+          feedback.textContent = 'Checking handoff…';
+          const result = await sendCard(code, op, ticket, value);
+          if (live.off || !live.known) return;
+          const state = result.ok && result.body?.state;
+          report?.remove();
+          report = el('div', {role:'status', class:'mc-handoff-result'},
+            state === 'recorded' ? 'Recorded '+result.body.request_id+'. Awaiting pickup.' :
+            state === 'cancelled' ? 'Handoff cancelled.' :
+            state === 'replaced' ? 'Draft updated. Review the new handoff before sending.' :
+            state === 'held' ? 'Handoff held. Check history before trying again.' :
+            'Could not confirm the change. Check handoff history before retrying.');
+          if (state === 'recorded') report.dataset.request = result.body.request_id;
+          thread.after(report);
+          const notice = report;
+          if (['recorded','cancelled','replaced'].includes(state)) {
+            setTimeout(() => notice.remove(), 4500);
+          } else {
+            notice.append(button('Dismiss', () => notice.remove()));
+          }
+          if (current()) displayCards(state === 'replaced' && result.body.code ? [result.body.code] : []);
+          if (busy) refreshPending = true;
+          else void sync();
+        }
+        if (b.choices) {
+          panel.append(feedback, actions);
+          actions.append(cancel, close);
+          return;
+        }
+        send.disabled = edit.disabled = cancel.disabled = true;
+        review();
+        preview.focus({preventScroll:true});
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        if (!panel.open || !panel.isConnected || preview.textContent !== content || live.off) return;
+        if (!current() || !preview.isConnected || preview.textContent !== content) return;
         const ready = await sendCard(code, 'rendered', ticket);
-        if (!ready.ok) { line.textContent = 'Reopen this card to refresh it.'; return; }
-        submit.disabled = false;
-        field.focus();
-        form.onsubmit = async event => {
-          event.preventDefault();
-          if (submit.disabled || live.off) return;
-          const text = field.value.trim();
-          const op = text === 'yes '+code ? 'approve' : text === 'no '+code ? 'cancel'
-            : text.startsWith('edit '+code+': ') ? 'edit' : '';
-          if (!op) { field.select(); return; }
-          submit.disabled = true;
-          const response = await sendCard(code, op, ticket, op === 'edit' ? text.slice(text.indexOf(':')+1).trim() : '');
-          panel.close();
-          const report = document.createElement('p');
-          report.textContent = response.ok ? (response.body.state === 'recorded'
-            ? 'Recorded '+response.body.request_id+'. Awaiting pickup.' : 'Handoff '+response.body.state)
-            : 'Could not confirm. Check history before any retry.';
-          cards.before(report);
-          void sync();
-        };
-      };
-      cards.append(button);
+        if (!current() || !preview.isConnected) return;
+        if (!ready.ok || ready.body?.state !== 'ready') {
+          feedback.textContent = 'Close and reopen this handoff to refresh the preview.';
+          return;
+        }
+        send.disabled = edit.disabled = cancel.disabled = false;
+      });
+      const hint = el('small', {}, code+' · Awaiting your approval');
+      const summary = el('div', {class:'mc-handoff-actions'});
+      summary.append(hint, open);
+      panel.append(summary);
     }
   }
-  onChange(() => { if (live.off) clearCards(); });
+  onChange(() => {
+    if (live.off || !live.known) {
+      displayCards([]);
+      report?.remove();
+      replyPanel?.remove();
+    }
+  });
+
+  function draftReply(row) {
+    replyPanel?.remove();
+    const panel = el('section', {class:'mc-handoffs'});
+    replyPanel = panel;
+    const box = el('article', {class:'mc-handoff'});
+    const field = el('input', {'aria-label':'Reply text', maxlength:800, autocomplete:'off'});
+    const feedback = el('div', {role:'status'});
+    const actions = el('div', {class:'mc-handoff-actions'});
+    const close = button('Close', () => panel.remove());
+    const submit = button('Prepare reply', async () => {
+      if (!field.value.trim() || !panel.isConnected || live.off || submit.disabled) return;
+      close.disabled = submit.disabled = true;
+      const r = await apiPost(cardPath, {op:'reply', code:row.request_id, event:row.question_id, edit:field.value.trim()});
+      if (!panel.isConnected || live.off || !live.known) return;
+      if (!r.ok || r.body?.state !== 'proposed') {
+        feedback.textContent = 'Could not prepare a reply. Check for another draft or a closed question.';
+        close.disabled = submit.disabled = false;
+        return;
+      }
+      panel.remove();
+      displayCards([r.body.code]);
+      if (busy) refreshPending = true;
+      else void sync();
+    });
+    actions.append(submit, close);
+    box.append(el('strong', {}, 'Reply to '+row.to), el('small', {}, row.request_id),
+      el('pre', {}, row.question), field, feedback, actions);
+    panel.append(box);
+    receiptBox.open = false;
+    thread.after(panel);
+    field.focus();
+  }
 
   function showHandoffs(rows) {
     if (!Array.isArray(rows) || !rows.length || live.off) {
+      receiptKey = null;
+      replyPanel?.remove();
       if (receiptBox) receiptBox.hidden = true;
       return;
     }
+    const key = JSON.stringify(rows);
+    if (receiptKey === key) return;
+    receiptKey = key;
     if (!receiptBox) {
       receiptBox = el('details', { 'data-handoff-receipts': '' });
       Object.assign(receiptBox.style, { maxHeight: '28dvh', overflow: 'auto', overflowWrap: 'anywhere' });
@@ -124,7 +248,9 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
     receiptBox.hidden = false;
     const summary = document.createElement('summary');
     const last = rows[rows.length - 1];
-    summary.textContent = 'Handoffs · ' + last.to + ' · ' + last.state;
+    const questions = rows.filter(row => row.question_id);
+    summary.textContent = 'Handoffs · ' + last.to + ' · ' + last.state +
+      (questions.length ? ' · '+questions.length+' awaiting your reply' : '');
     const list = document.createElement('ol');
     for (const row of rows.slice().reverse()) {
       const li = document.createElement('li');
@@ -136,6 +262,20 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
         message.textContent = row.instruction + ' · ' + (row.attachment ? 'Attached ' + row.attachment : 'No text attachment');
         li.append(message);
       }
+      if (row.question_id) {
+        li.append(el('p', {}, row.question), button('Reply to '+row.to, () => draftReply(row)));
+      }
+      if (row.incomplete) {
+        li.append(el('p', {}, 'The report only acknowledges the assignment. It can be prepared again from the stored words.'),
+          button('Prepare the same assignment', async () => {
+            const prepared = await apiPost(cardPath, {op:'recover', code:row.request_id, edit:''});
+            if (!prepared.ok || prepared.body?.state !== 'proposed' || !prepared.body.code) return;
+            displayCards([prepared.body.code]);
+            if (busy) refreshPending = true;
+            else void sync();
+          }));
+      }
+      if (row.reply_id) li.append(el('small', {}, 'Reply request '+row.reply_id));
       if (row.copy_sha256) {
         const proof = document.createElement('p');
         proof.style.overflowWrap = 'anywhere';
@@ -197,6 +337,9 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       } else if (r.ok && usable(r.body)) {
         outstanding = r.body.outstanding;
         showHandoffs(r.body.custody);
+        if (report?.dataset.request && r.body.custody?.some(row => row.request_id === report.dataset.request)) {
+          report.remove();
+        }
         displayCards(r.body.preview_cards);
         let added = false;
         for (const note of r.body.notes) {
@@ -227,6 +370,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       window.clearTimeout(cutoff);
       busy = false;
     }
+    if (refreshPending) { refreshPending = false; return sync(); }
     if (retry) {
       if (failures < RETRY_MS.length) timer = window.setTimeout(sync, RETRY_MS[failures++]);
       else say('Could not refresh agent replies. Reconnect or reload to try again.');

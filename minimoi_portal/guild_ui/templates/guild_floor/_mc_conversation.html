@@ -105,7 +105,6 @@
         <button type="button" data-fb-rename>Rename</button>
         {# FF-02: archives this chat in place (conversations.js), lands on the next chat or a new one, with Undo. Archived chats are under the list's own Archived link. #}
         {% if fb_conv and not fb_conv.archived %}<button type="button" data-fb-archive>Archive this chat</button>{% endif %}
-        {% if native_review_link %}<a href="{{ native_review_link }}">Text reviews</a>{% endif %}
         <a href="/app/cos/ui/confer">Chief of Staff ↗</a>
       </div>
     </details>{% endif %}

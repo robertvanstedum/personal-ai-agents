@@ -373,8 +373,6 @@ class OpenClawBackend:
                     role = delta.get("role") or role
                     if isinstance(delta.get("content"), str):
                         parts.append(delta["content"])
-                        from domains.cos.send_now import fragment
-                        fragment(delta["content"])
                     tool_calls = tool_calls or bool(delta.get("tool_calls") or delta.get("function_call"))
                     refusal = refusal or bool(delta.get("refusal"))
                     finish = choice.get("finish_reason") or finish

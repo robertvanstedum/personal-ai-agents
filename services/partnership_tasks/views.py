@@ -86,16 +86,6 @@ def primary_status(svc, token: str, task: dict) -> dict | None:
     return {"task_id": task["task_id"], "primary": primary, "ladder": ladder}
 
 
-def _eligible_helper(svc, task, seat):
-    if not helper_candidate(task, seat):
-        return False
-    # The first submission still needs the worker's own eligibility check.
-    if not task['artifact_sets']:
-        return True
-    active = svc.charters.chartered(task['charter_ref'])
-    return active is not None and len(task['artifact_sets']) <= active[1]['max_revisions']
-
-
 def work_for(svc, token: str, seat: str | None = None, *, helper_candidates=False) -> dict | None:
     """A seat's own work; the principal may ask about any seat. Scoped to the caller's read scopes."""
     binding = svc.bindings.resolve(token, svc._clock())
@@ -107,7 +97,7 @@ def work_for(svc, token: str, seat: str | None = None, *, helper_candidates=Fals
     readable = binding.read_scopes
     if helper_candidates:
         return {"seat": seat, "holds": sorted(t["task_id"] for t in _all(svc, "task", readable)
-                                              if _eligible_helper(svc, t, seat))}
+                                              if helper_candidate(t, seat))}
     tasks = {t["task_id"]: t for t in _all(svc, "task", readable)}
     active = [t for t in tasks.values() if t["state"] in ACTIVE_TASK]
     roles = {"leads": [], "holds": [], "waiting_on": [], "delegate_or_verifier": []}

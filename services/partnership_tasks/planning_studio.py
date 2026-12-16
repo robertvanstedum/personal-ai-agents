@@ -23,16 +23,6 @@ ID = re.compile(r"INIT-(\d{4})-(\d{4})\Z")
 PREFIX = re.compile(r"initiatives/(INIT-(\d{4})-(\d{4}))(?:-|/)")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 MAX_CONTENT = 120_000
-COORDINATION_ID = 'INIT-2026-0024'
-COORDINATION_READS = frozenset({
-    '00_START_HERE.md',
-    '20_FOUNDATIONAL_ARCHITECTURE_SPEC_v1.0_2026-12-03.md',
-    '43_COORDINATION_REVIEW_v0.4_2026-12-13/01_DESIGN.md',
-    '43_COORDINATION_REVIEW_v0.4_2026-12-13/17_LAYER_DECISION.md',
-    '44_MINIMOI_1.3_ARCHITECTURE_AGENT_COORDINATION_AND_CONTINUITY.md',
-    '49_MC_HANDOFFS_OF_SAVED_WORK_CANDIDATE_5.md',
-    '46_MINIMOI_1.3_CONSOLIDATED_STAGING_BUILD_PLAN_v0.1_2026-12-15.md',
-})
 # Initiative metadata only: these record Robert's decisions, never runtime grants.
 METADATA_FIELDS = {'title': 160, 'status': 80, 'roadmap_authority': 80,
                    'implementation_authority': 80, 'next_gate': 240,
@@ -65,13 +55,6 @@ def _document(value):
     if any(not re.fullmatch(r'[A-Za-z0-9_. -]+', x) for x in p.parts):
         raise Refused('planning_document_invalid')
     return value
-
-
-def _read_document(iid, value):
-    """Only the coordination initiative exposes its selected design records."""
-    if iid == COORDINATION_ID and isinstance(value, str) and value in COORDINATION_READS:
-        return value
-    return _document(value)
 
 
 class Repository:
@@ -199,21 +182,7 @@ class Repository:
         if not isinstance(args, dict) or set(args) - {'initiative_id', 'document'}:
             raise Refused('planning_arguments_invalid')
         iid = args.get('initiative_id')
-        doc = _read_document(iid, args.get('document', 'README.md'))
-        # A pinned Dev snapshot is identified separately from the private Git head.
-        snapshot = os.environ.get("MINIMOI_DESIGN_SNAPSHOT")
-        if snapshot and self.environment == "dev" and iid == COORDINATION_ID:
-            name = args.get("document", "00_START_HERE.md")
-            if name in COORDINATION_READS and (Path(snapshot) / name).is_file():
-                if self.verify_private() is not True:
-                    raise Refused("planning_private_destination_unverified")
-                data = (Path(snapshot) / name).read_bytes()
-                sha = hashlib.sha256(data).hexdigest()
-                if json.loads((Path(snapshot) / "manifest.json").read_text())[name] != sha:
-                    raise Refused("planning_snapshot_changed")
-                return dict(initiative_id=iid, document=name, content=data.decode("utf-8"),
-                            metadata={"source":"staging snapshot", "sha256":sha},
-                            revision="snapshot:" + sha, repository_commit=None)
+        doc = _document(args.get('document', 'README.md'))
         with self._lock():
             if self.verify_private() is not True:
                 raise Refused('planning_private_destination_unverified')
@@ -226,10 +195,6 @@ class Repository:
                     for i, (_, m) in sorted(catalog.items())]}
             if not isinstance(iid, str) or not ID.fullmatch(iid):
                 raise Refused('planning_id_invalid')
-            if iid == COORDINATION_ID and 'document' not in args:
-                folder, _ = self._catalog(tree)[0].get(iid, (None, None))
-                if folder and folder + '/README.md' not in tree and folder + '/00_START_HERE.md' in tree:
-                    doc = '00_START_HERE.md'
             return self._read(head, tree, iid, doc)
 
     def receipt(self, operation_id):

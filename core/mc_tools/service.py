@@ -1465,13 +1465,18 @@ class ToolService:
                 with self._tx() as conn:
                     self._bind_again(conn, caller, b)
                     card=saved_handoff.proposal(self.agent_ask.asks,self.tasks,self.principal,
-                        b.conversation_id,b.note_request_id,text,to,args["title"])
+                        b.conversation_id,b.note_request_id,text,to,args["title"], earlier=getattr(self.agent_ask,"earlier_notes",None))
                 return result("done","card_proposed",
-                    "Nothing sent. Open Handoff "+card["id"]+" for the full preview and owner approval.",
-                    {"card":card["id"],"recipient":card["to"],"purpose":card["binding"]["purpose"]})
+                    "Nothing sent. Open Handoff "+card["id"]+" for the full preview and owner approval. "
+                    "recorded_text is the preview. Do not rewrite it. Chat cannot approve.",
+                    {"card":card["id"],"recipient":card["to"],"purpose":card["binding"]["purpose"],
+                     "choose_question": bool(card["binding"].get("choices")),
+                     "recorded_text": card.get("text"),
+                     "context_omitted": bool(card["binding"].get("context_omitted"))})
             except Exception as exc:
                 _log.warning("handoff proposal held %s",type(exc).__name__)
-                reason=str(exc) if type(exc) is ValueError and str(exc).startswith(("Which ","What ","Should ","Do you ")) else "Which recipient and saved revision should be used?"
+                reason=str(exc) if type(exc) is ValueError and str(exc).startswith((
+                    "Which ","What ","Should ","Do you ","The open ","That recipient ")) else "Which recipient and saved revision should be used?"
                 return result("refused","handoff_clarify",reason+" Nothing sent.")
         # What is sent: his current note, or, when it only answers MC's "which agent?", the instruction it answers.
         text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, text, to)
