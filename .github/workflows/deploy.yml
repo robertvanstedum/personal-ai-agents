@@ -249,7 +249,7 @@ jobs:
           MINIMOI_CHECKOUT: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          python -m pip install 'setuptools>=68' wheel 'psycopg2-binary>=2.9.10,<3'
+          python -m pip install -r requirements.test.txt 'setuptools>=68' wheel 'psycopg2-binary>=2.9.10,<3'
           bash coordination/tests/run.sh | tee "$RUNNER_TEMP/native.log"
           grep -E '^[0-9a-f]{64}  .*\.whl$' "$RUNNER_TEMP/native.log" >> "$GITHUB_STEP_SUMMARY"
 

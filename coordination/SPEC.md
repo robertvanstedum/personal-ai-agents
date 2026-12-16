@@ -27,6 +27,6 @@ A piece of work is its first row. It owns the brief, the additions and the one o
 - `send_back` (lead, on a verified answer, with a reason): back to `offered` for the same reviewer, who needs a fresh approval. The earlier answer stays in history.
 - `accept` sets the outcome once. Assignments not yet picked up are withdrawn.
 
-Readers who may see the brief get it composed: original, then additions in order, then any correction. Limits: 8 additions of 2,000 characters, 8 assignments, 4 corrections of 1,000 characters.
+Readers who may see the brief get it composed: original, then additions in order, then any correction. The reviewer gets only the additions present when it claimed. Limits: 8 additions of 2,000 characters, 8 assignments, 4 corrections of 1,000 characters.
 
 Upgrade from 1.0.0 or 1.1.0rc1 with `upgrade.migrate(dsn, installed_schema_sql)`. The new columns and table are kept on rollback, and rollback refuses once 2.0 data exists.
