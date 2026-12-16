@@ -1439,6 +1439,30 @@ class ToolService:
                                               "undo": {"reference": ref_id, "revision": revision} if code == "recorded"
                                               else None, "receipt_id": str(receipt["receipt_id"])})
 
+    def _work_ask(self, args, caller, bound, text, to, handoff_work):
+        """A handoff whose record is the coordinator: the model names a recipient and which work; the words are the
+        owner's. With the setting on and the record unusable nothing is sent, and the earlier route is not used."""
+        try:
+            with self._tx() as conn:
+                self._bind_again(conn, caller, bound)
+                made = handoff_work.propose(self.agent_ask.asks, self.principal, bound.conversation_id,
+                                            bound.note_request_id, text, to, args["title"])
+        except handoff_work.Refused as exc:
+            return result("refused", "handoff_clarify", str(exc) + " Nothing sent.")
+        except Exception as exc:
+            _log.warning("work handoff held %s", type(exc).__name__)
+            return result("refused", "handoff_clarify", "The work record could not be used. Nothing sent.")
+        if made["kind"] == "note":
+            return result("done", "work_note_added", "Added to " + made["work"] + ". Nothing sent. " +
+                          ("The owner must approve the updated card." if made["cards"] else
+                           "No offer is waiting; send it to a recipient when the owner asks."),
+                          {"work": made["work"], "cards": made["cards"]})
+        return result("done", "card_proposed",
+                      "Nothing sent. Open Handoff " + made["card"] + " for the full preview and owner approval. "
+                      "recorded_text is exactly what will be sent. Do not rewrite it. Chat cannot approve.",
+                      {"card": made["card"], "recipient": made["recipient"], "work": made["work"],
+                       "recorded_text": made["text"]})
+
     # ── tier 2: Robert's own message handed to his agents (the front door, OPS-2026-10-27) ───────────────────────
     def _agent_ask(self, args, caller, observation):
         """Robert's current kept note, word for word, as one request per named agent in the request ledger. The model
@@ -1460,7 +1484,10 @@ class ToolService:
             return refusal
         from . import card_reads
         if card_reads.enabled() and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
-            from minimoi_portal.guild_ui import saved_handoff
+            from minimoi_portal.guild_ui import handoff_work, saved_handoff
+            if handoff_work.configured() and handoff_work.handled(
+                    self.agent_ask.asks.root, b.conversation_id, b.note_request_id, args["title"], text):
+                return self._work_ask(args, caller, b, text, to, handoff_work)
             try:
                 with self._tx() as conn:
                     self._bind_again(conn, caller, b)

@@ -65,7 +65,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
           return;
         }
         const names = {'claude-code':'Claude Code', codex:'Codex', grok:'Grok'};
-        const title = el('strong', {}, 'To Managed ' + names[b.to]);
+        const title = el('strong', {}, 'To Managed ' + (names[b.to] || b.to));
         const header = el('div', {class:'mc-handoff-header'});
         const meta = el('small', {}, [b.owner_edited ? 'Edited · '+b.purpose :
           (b.source_note || b.source_text) ? 'Your exact question' : b.purpose, code, b.env, 'From '+b.owner,
@@ -99,7 +99,8 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
           open.focus();
         });
         header.append(title, close);
-        const controls = b.parent ? [send, cancel] : [send, edit, cancel];
+        // A work card's text comes from the work record, so it is changed there (add a note), not edited here.
+        const controls = b.parent || b.assignment ? [send, cancel] : [send, edit, cancel];
         let submitting = false;
         function review() {
           actions.replaceChildren(...controls);
@@ -230,6 +231,91 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
     field.focus();
   }
 
+  // The work record: one current outcome for each piece of work, with its history beneath.
+  let workBox, workKey;
+  const node = (tag, attrs, ...children) => {                 // el() takes text only; this takes elements
+    const made = el(tag, attrs);
+    made.append(...children);
+    return made;
+  };
+  function showWork(work) {
+    const items = work?.items;
+    if (!Array.isArray(items) || !items.length || live.off) {
+      workBox?.remove();
+      workBox = workKey = null;
+      return;
+    }
+    const key = JSON.stringify(items);
+    if (workKey === key) return;
+    if (workBox && [...workBox.querySelectorAll('textarea')].some(t => t.value)) return;   // do not wipe what is being typed
+    workKey = key;
+    const box = el('section', {class:'mc-work', 'aria-label':'Work record'});
+    Object.assign(box.style, { maxHeight: '40dvh', overflow: 'auto', overflowWrap: 'anywhere' });
+    for (const item of items.slice().reverse()) {
+      const article = el('article', {'data-work':item.ref});
+      const say = el('div', {role:'status'});
+      const act = async (op, code, extra = {}) => {
+        say.textContent = 'Checking…';
+        const reply = await apiPost(cardPath, {op, code, ...extra});
+        if (!reply.ok) {
+          say.textContent = reply.body?.message || reply.body?.error || 'Could not confirm. Check the record before retrying.';
+          return;
+        }
+        say.textContent = '';
+        for (const field of article.querySelectorAll('textarea')) field.value = '';
+        workKey = null;
+        if (reply.body?.code) displayCards([reply.body.code]);
+        if (busy) refreshPending = true;
+        else void sync();
+      };
+      const ask = (label, op, code) => {
+        const field = el('textarea', {'aria-label':label, placeholder:label, rows:'2', maxlength:'2000'});
+        return node('div', {class:'mc-handoff-actions'}, field, button(label, () => {
+          const text = field.value.trim();
+          if (text) void act(op, code, {edit:text});
+        }));
+      };
+      article.append(el('strong', {}, item.ref + ' · ' + item.outcome), el('p', {}, item.question));
+      for (const added of item.additions) article.append(el('p', {}, 'Added: ' + added));
+      for (const a of item.assignments) {
+        const row = node('div', {}, el('p', {}, a.label + ': ' + a.state +
+          (a.missing ? ' · answered before ' + a.missing + ' later addition(s)' : '')));
+        if (a.answer) row.append(el('pre', {}, a.answer));
+        if (!item.settled && a.phase === 'verified') {
+          row.append(button('Accept this answer', () => void act('work_accept', a.id)),
+            ask('Return as incomplete', 'work_return', a.id));
+        }
+        if (!item.settled && a.phase === 'offered') {
+          row.append(button('Show approval card', () => void act('work_card', a.id)),
+            button('Withdraw', () => void act('work_withdraw', a.id)));
+        }
+        article.append(row);
+      }
+      if (!item.settled) {
+        article.append(ask('Add a note to this work', 'work_note', item.id));
+        const others = work.recipients.filter(r => !item.assignments.some(a => a.to === r.id && a.phase !== 'withdrawn'));
+        if (others.length) {
+          const choose = node('div', {class:'mc-handoff-actions'}, el('span', {}, 'Send this work to:'));
+          for (const r of others) choose.append(button(r.label, () => void act('work_send', item.id, {to:r.id})));
+          article.append(choose);
+        }
+      }
+      const history = node('details', {}, el('summary', {}, 'History'));
+      const list = el('ol', {});
+      for (const h of item.history) {
+        const li = el('li', {}, new Date(h.at).toLocaleString() + ' · ' + h.who + ' ' + h.what + ' (' + h.to + ')');
+        if (h.answer) li.append(el('pre', {}, h.answer));
+        list.append(li);
+      }
+      history.append(list);
+      article.append(say, history);
+      box.append(article);
+    }
+    workBox?.remove();
+    workBox = box;
+    thread.after(workBox);
+  }
+
   function showHandoffs(rows) {
     if (!Array.isArray(rows) || !rows.length || live.off) {
       receiptKey = null;
@@ -337,6 +423,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
       } else if (r.ok && usable(r.body)) {
         outstanding = r.body.outstanding;
         showHandoffs(r.body.custody);
+        showWork(r.body.work);
         if (report?.dataset.request && r.body.custody?.some(row => row.request_id === report.dataset.request)) {
           report.remove();
         }
@@ -381,7 +468,8 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
 
   window.addEventListener('online', () => { if (!timer && !busy) { failures = 0; sync(); } });     // connectivity came back after the retries ran out
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !timer && !busy) { failures = 0; sync(); } });
-  onChange(() => { if (live.off) showHandoffs([]); if (!live.off && !busy) { failures = 0; sync(); } });     // back on the record: look now
+  onChange(() => { if (live.off) showWork(null);
+    if (live.off) showHandoffs([]); if (!live.off && !busy) { failures = 0; sync(); } });     // back on the record: look now
   sync();                                                                      // always once at load, whatever the page believed was outstanding
   return { kick() { failures = 0; window.setTimeout(sync, 1200); } };         // a reply just arrived: it may have put a request to an agent
 }

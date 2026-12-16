@@ -33,6 +33,12 @@ PGDATABASE=restored python tests/exercise.py recover
 echo "PASS logical restore into an isolated second database"
 if [[ -n "${MINIMOI_CHECKOUT:-}" ]]; then
   PYTHONPATH="$trial/lib:$PWD:$MINIMOI_CHECKOUT" python tests/minimoi_contract.py
+  if python -c 'import flask, requests' 2>/dev/null; then
+    createdb host_work
+    PGDATABASE=host_work PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python tests/host_work.py
+  else
+    echo "SKIP host_work: install requirements.test.txt to test the application's handoff route"
+  fi
 fi
 createdb transition_test
 PGDATABASE=transition_test python tests/upgrade.py

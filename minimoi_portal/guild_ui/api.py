@@ -3289,8 +3289,11 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
         extra.append(release)
     from core.mc_tools import card_reads, staging_receipt
     if card_reads.enabled() and not voiced:
-        from . import saved_handoff
-        if saved_handoff.enabled():
+        from . import handoff_work, saved_handoff
+        if conv and handoff_work.enabled() and principal == saved_handoff.owner():
+            from . import agent_ask
+            extra.append(handoff_work.guide(agent_ask.service(), conv["id"]))
+        elif saved_handoff.enabled():
             extra.append(saved_handoff.GUIDE)
         guide = staging_receipt.guidance(owner_text or "")
         if guide:

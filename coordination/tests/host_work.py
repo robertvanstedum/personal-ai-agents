@@ -1,0 +1,160 @@
+"""MC's handoff route on the coordinator: real request ledger, relay and card store. Empty database, test roles installed."""
+import json
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from core.agent_requests import ledger
+from core.supervision.relay import Relay
+from minimoi_portal.guild_ui import agent_ask, handoff_work as work, saved_handoff, send_cards
+from native_coordination import grant_route, install
+
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+admin = "user=owner"
+install(admin)
+tmp = Path(tempfile.mkdtemp())
+root, fence = str(tmp / "ledger"), tmp / "fence"
+fence.touch()
+expires = datetime.now(timezone.utc) + timedelta(days=5)
+recipients = {}
+for name, login, label in (("codex", "worker", "First reviewer"), ("grok", "second", "Second reviewer")):
+    rid = str(uuid4())
+    grant_route(admin, rid, "host", "personal", "approver", "chief", "planner", login, "checker", expires)
+    recipients[name] = dict(route=rid, reviewer="user=" + login, label=label)
+settings = tmp / "work.json"
+settings.write_text(json.dumps(dict(
+    seats=dict(approver="user=approver", lead="user=chief", coordinator="user=planner", verifier="user=checker"),
+    recipients=recipients)))
+os.environ.update(
+    MINIMOI_HANDOFF_13="1", MINIMOI_HANDOFF_FENCE=str(fence), MINIMOI_MC_TOOLS_PRINCIPAL="synthetic",
+    MINIMOI_CARD_READS="1", MINIMOI_ENV="staging", MINIMOI_ROLE="standby", MINIMOI_MC_TOOLS_ENV="dev",
+    BASE_URL="https://dev.minimoi.ai", MINIMOI_HANDOFF_WORK_CONFIG=str(settings))
+svc = agent_ask.AskService(root)
+CID, OWNER = "c-1234567890ab", "synthetic"
+
+
+def refused(call, contains=""):
+    try:
+        call()
+    except ValueError as exc:
+        assert contains in str(exc), str(exc)
+        return
+    raise AssertionError("expected a refusal")
+
+
+def propose(turn, words, to, title):
+    return work.propose(svc, OWNER, CID, turn, words, [to], title)
+
+
+def card(code, op, ticket="", session="session"):
+    return work.card_action(svc, OWNER, CID, code, op, session, ticket)
+
+
+def approve(code):
+    shown = card(code, "preview")
+    refused(lambda: card(code, "approve", shown["ticket"]))           # not before the preview was rendered
+    assert card(code, "rendered", shown["ticket"])["state"] == "ready"
+    refused(lambda: card(code, "approve", shown["ticket"], "another session"))
+    sent = card(code, "approve", shown["ticket"])
+    assert sent["state"] == "recorded", sent
+    request = ledger.load(root, sent["request_id"])["request"]
+    assert request["action"] == shown["binding"]["text"] and request["to"] == shown["binding"]["to"]
+    return sent["request_id"], request["action"]
+
+
+def answer(rid, who, text):
+    ledger.receipt(root, rid, who)
+    ledger.result(root, rid, who, text)
+    return work.project(svc, CID)["items"][-1]
+
+
+def panel(op, code, to="", text=""):
+    return work.panel_action(svc, OWNER, CID, op, code, to, text)
+
+
+refused(lambda: propose("t0", "Anything", "codex", "review"))         # the setting is off
+os.environ["MINIMOI_HANDOFF_WORK"] = "1"
+assert work.enabled() and work.handled(root, CID, "t0", "review retry", "Ask about retries")
+assert not work.handled(root, CID, "t0", "read wa-" + "a" * 32, "x")
+send_cards.Store(root)._save(CID, {"recent_save": {"turn": "t0"}})
+assert not work.handled(root, CID, "t0", "review", "Save it, then ask about it")
+assert work.handled(root, CID, "t1", "review", "x")
+
+BRIEF = "Is it safe to retry after a timeout?"
+NOTE = "The destination cannot prove or deduplicate the effect."
+LATER = "Payments are in scope."
+
+# 1. MC asks a first reviewer; the owner approves; the reviewer answers.
+made = propose("t1", BRIEF, "codex", "ask about retries")
+assert made["kind"] == "card" and made["text"] == BRIEF
+assert propose("t1", BRIEF, "codex", "ask about retries")["card"] == made["card"]   # a retried turn
+assert not Relay(root).pull()                                          # nothing leaves before approval
+rid1, _ = approve(made["card"])
+item = answer(rid1, "codex", "Yes.")
+assert item["assignments"][0]["phase"] == "verified" and item["assignments"][0]["answer"] == "Yes."
+ref, piece = item["ref"], item["id"]
+print("PASS 1 structured proposal, approval bound to the preview, verified answer in the work record")
+
+# 2. The owner's clarification joins the brief.
+noted = propose("t2", NOTE, "codex", "note " + ref)
+assert noted == dict(kind="note", work=ref, cards=[])
+assert propose("t2", NOTE, "codex", "note " + ref)["kind"] == "note"
+item = work.project(svc, CID)["items"][-1]
+assert item["additions"] == [NOTE] and item["assignments"][0]["missing"] == 1
+print("PASS 2 clarification recorded once; the earlier answer is marked as given without it")
+
+# 3. The same work to a second reviewer, clarification included: the case that failed.
+refused(lambda: propose("t3", "What does the other one think?", "grok", "second opinion"), "Which work?")
+second = propose("t3", "What does the other one think?", "grok", "work " + ref)
+assert BRIEF in second["text"] and NOTE in second["text"] and "What does the other one think" not in second["text"]
+rid2, sent_text = approve(second["card"])
+assert NOTE in sent_text
+assert any(r["request_id"] == rid2 and NOTE in r["action"] for r in Relay(root).pull())
+# A further note before pickup: what was sent is cancelled and needs a new approval.
+noted = panel("work_note", piece, text=LATER)
+assert noted["state"] == "proposed"
+assert ledger.load(root, rid2)["closed"] == "cancelled"
+assert all(r["request_id"] != rid2 for r in Relay(root).pull())
+pending = saved_handoff.pending(svc, CID, OWNER)
+assert pending == [noted["code"]]
+refused(lambda: card(second["card"], "preview")) if send_cards.Store(root).get(CID, second["card"])["state"] == "preview_pending" else None
+rid3, sent_text = approve(noted["code"])
+assert sent_text.index(BRIEF) < sent_text.index(NOTE) < sent_text.index(LATER)
+item = answer(rid3, "grok", "No. A retry can repeat the effect.")
+assert [a["phase"] for a in item["assignments"]] == ["verified", "verified"]
+print("PASS 3 second reviewer receives the brief with both notes; the unpicked earlier send was cancelled")
+
+# 4. Returned as incomplete, approved again, corrected.
+returned = panel("work_return", piece, text="Says nothing about proof of the effect.")
+assert returned["state"] == "proposed"
+rid4, sent_text = approve(returned["code"])
+assert "Returned for correction: Says nothing" in sent_text and LATER in sent_text and ledger.load(root, rid4)
+assert work.project(svc, CID)["items"][-1]["assignments"][0]["phase"] == "queued"   # the old report does not count
+CORRECTED = "No. Record the outcome as unknown and do not retry."
+item = answer(rid4, "codex", CORRECTED)
+assert item["assignments"][0]["answer"] == CORRECTED and item["assignments"][0]["phase"] == "verified"
+print("PASS 4 correction with a reason, its own approval, corrected answer")
+
+# 5. One outcome, history beneath.
+panel("work_accept", piece)
+shown = work.project(svc, CID)
+item = shown["items"][-1]
+assert item["settled"] and item["outcome"] == "Accepted from First reviewer" and item["answer"] == CORRECTED
+assert [h["answer"] for h in item["history"] if h["what"] == "answered"] == ["Yes.", "No. A retry can repeat the effect.", CORRECTED]
+assert set(shown["requests"]) >= {rid1, rid2, rid3, rid4}
+refused(lambda: propose("t6", "One more", "grok", "work " + ref), "outcome")
+refused(lambda: panel("work_note", piece, text="late"), "outcome")
+print("PASS 5 one current outcome with all three answers kept beneath it")
+
+# Cancel, separate work, switched off.
+fresh = propose("t7", "Name the rollback step.", "grok", "new rollback question")
+assert card(fresh["card"], "cancel")["state"] == "cancelled"
+assert work.project(svc, CID)["items"][-1]["assignments"][0]["phase"] == "withdrawn"
+fresh = propose("t8", "Name the recovery step.", "grok", "recovery question")
+os.environ["MINIMOI_HANDOFF_WORK"] = "0"
+refused(lambda: card(fresh["card"], "preview"))
+assert not work.enabled()
+print("PASS cancel withdraws; with the setting off a work card cannot be opened or sent")

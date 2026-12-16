@@ -1223,7 +1223,15 @@ def requests_sync(cid):
     from .markdown_render import with_html
     floor = api._conv_floor(conv)
     out = svc.sync(conv, floor)
-    from . import saved_handoff
+    from . import handoff_work, saved_handoff
+    if handoff_work.enabled() and api._principal()==saved_handoff.owner():
+        try:
+            out["work"] = handoff_work.project(svc, conv["id"])
+            if "custody" in out:                              # one place says where a work stands
+                hidden = set(out["work"]["requests"])
+                out["custody"] = [r for r in out["custody"] if r["request_id"] not in hidden]
+        except Exception as exc:
+            logging.getLogger(__name__).warning("work view unavailable %s", type(exc).__name__)
     if saved_handoff.enabled() and api._principal()==saved_handoff.owner():
         out["preview_cards"] = saved_handoff.pending(svc,conv["id"],api._principal())
     from .meeting_action import follow
@@ -1280,7 +1288,24 @@ def handoff_action(cid):
     try:
         if conv.get("archived") or conv.get("record_mode","on_record") != "on_record":
             raise ValueError("inactive conversation")
-        if body.get("op") == "reply":
+        from . import handoff_work, send_cards
+        card = send_cards.Store(service().root).get(conv["id"], body["code"])
+        work_card = bool(((card or {}).get("binding") or {}).get("assignment"))
+        if str(body.get("op")).startswith("work_") or work_card:
+            try:
+                if not handoff_work.enabled():                    # never send a work card by the earlier route
+                    raise handoff_work.Refused("This work route is switched off. Nothing was sent.")
+                if work_card:
+                    answer = handoff_work.card_action(
+                        service(), api._principal(), conv["id"], body["code"], body.get("op"),
+                        session.setdefault("mc_card_session", secrets.token_hex(16)), body.get("ticket", ""))
+                else:
+                    answer = handoff_work.panel_action(
+                        service(), api._principal(), conv["id"], body["op"], body["code"],
+                        str(body.get("to") or ""), str(body.get("edit") or ""))
+            except handoff_work.Refused as exc:
+                return json_error("held", str(exc), 409)
+        elif body.get("op") == "reply":
             from .handoff_continuity import reply_draft
             code = reply_draft(service(), api._principal(), conv["id"], body["code"],
                                body.get("event"), body.get("edit"))

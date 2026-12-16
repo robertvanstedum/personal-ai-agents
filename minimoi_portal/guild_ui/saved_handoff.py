@@ -132,7 +132,8 @@ def proposal(svc, tasks, principal, cid, turn, words, recipients, label, *, earl
             if c.get('binding',{}).get('turn') == turn:
                 require(c['binding']['owner']==principal and c['to']==to and c['state']=='preview_pending', 'This turn already has a handoff. Check its history.')
                 return c
-        active=[c for c in cards.values() if c['state']=='preview_pending' and c.get('binding',{}).get('owner')==principal]
+        active=[c for c in cards.values() if c['state']=='preview_pending' and c.get('binding',{}).get('owner')==principal
+                and not c['binding'].get('assignment')]  # a work card is replaced only by its own route
         previous=active[0] if len(active)==1 else None
         require(not any(c['binding'].get('parent') for c in active if c['binding']['expires'] > now),
                 'Which pending reply should be finished first?')
