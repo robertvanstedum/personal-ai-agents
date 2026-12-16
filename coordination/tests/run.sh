@@ -36,6 +36,10 @@ if [[ -n "${MINIMOI_CHECKOUT:-}" ]]; then
 fi
 createdb transition_test
 PGDATABASE=transition_test python tests/upgrade.py
+createdb transition11_test
+PGDATABASE=transition11_test python tests/upgrade_1_1.py
+createdb goal_test
+PGDATABASE=goal_test python tests/goal.py
 if [[ -n "${REVIEW_SOAK_SECONDS:-}" ]]; then
   createdb load_test
   PGDATABASE=load_test python -u tests/endurance.py

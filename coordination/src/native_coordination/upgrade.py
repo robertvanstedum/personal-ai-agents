@@ -7,6 +7,13 @@ import re
 from . import transaction
 
 V1_SHA = "0312f7fff24f678160f6da5ef2e94b7382d0c4fc4155e732c95bcee96e13bb56"
+V11_SHA = "c0b3c35493ae7596638fcdce7d3710d36fd150e1b4003d4a5e321cefa9eb64dd"
+BASELINES = {V1_SHA: "1.0.0", V11_SHA: "1.1.0rc1"}
+
+# What 1.x functions would misread. An outcome alone is not here: the accepted phase already carries it.
+NEWER_DATA = """SELECT EXISTS (SELECT FROM coordination.addition)
+    OR EXISTS (SELECT FROM coordination.work WHERE piece IS NOT NULL OR correction IS NOT NULL)
+    OR EXISTS (SELECT FROM coordination.event WHERE action='send_back')"""
 
 
 def _functions(source):
@@ -14,12 +21,18 @@ def _functions(source):
         r"CREATE FUNCTION coordination\.(\w+)\(.*?AS \$\$(.*?)\$\$;", source, re.S)}
 
 
+def _additive(source):
+    return source.split("-- upgrade:additive:begin\n", 1)[1].split("-- upgrade:additive:end", 1)[0]
+
+
 def migrate(dsn, baseline, *, rollback=False):
+    """Move between an installed 1.x baseline and this version. The baseline file names the installed version."""
     raw = Path(baseline).read_bytes()
-    if sha256(raw).hexdigest() != V1_SHA:
-        raise ValueError("Expected the original 1.0.0 schema.sql")
+    if sha256(raw).hexdigest() not in BASELINES:
+        raise ValueError("Expected a released 1.x schema.sql")
     original = _functions(raw.decode())
-    candidate = _functions(files(__package__).joinpath("schema.sql").read_text())
+    source = files(__package__).joinpath("schema.sql").read_text(encoding="utf8")
+    candidate = _functions(source)
     if set(original) != {"apply_v1", "read_v1", "inbox_v1"} or set(original) != set(candidate):
         raise ValueError("Unexpected function set")
     before, after = (candidate, original) if rollback else (original, candidate)
@@ -30,5 +43,11 @@ def migrate(dsn, baseline, *, rollback=False):
         installed = cur.fetchall()
         if len(installed) != len(before) or dict(installed) != {k:v[1] for k,v in before.items()}:
             raise ValueError("Wrong version, changed functions or wrong installer")
+        if rollback:
+            cur.execute(NEWER_DATA)
+            if cur.fetchone()[0]:
+                raise ValueError("Data written by 2.0 exists; an older version would misread it")
+        else:
+            cur.execute(_additive(source))  # new columns and table only; idempotent, kept on rollback
         for definition, _ in after.values():
             cur.execute(definition.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1))

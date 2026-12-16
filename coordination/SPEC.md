@@ -1,4 +1,4 @@
-# Standalone native coordination · 1.0.0
+# Standalone native coordination · 2.0.0
 
 Decision of 14 December 2026. Native PostgreSQL is the implementation. This replaces the proposed Dapr-first sequence in package 43. Preserve the pilot and comparison artifacts through production deployment. Future reuse and retirement remain open. No competing runtime or automatic substitution.
 
@@ -17,3 +17,16 @@ Use an isolated PostgreSQL installation with distinct login roles, synthetic rev
 ## Field visibility and grants
 
 The lead and coordinator share the authorized case history. Only the independent approver sees a pending approval code. A reviewer receives inbox metadata when due and may see the brief only while holding the claim. A verifier sees the submitted text and digest only during verification. A revoked grant removes all operational rights for that route. The original lead retains oversight and the right to stop. Database function privileges apply across all routes assigned to a login, while route checks apply on each call. Deprovision retired login roles separately. Inbox pagination uses stable UUID ordering, without a time-order guarantee.
+
+## 2.0: one piece of work
+
+A piece of work is its first row. It owns the brief, the additions and the one outcome. An assignment is one reviewer's turn: a row with its own recipient, approval, pickup, return and verification. Every rule above applies to each assignment.
+
+- `add` (approver or lead, on the piece): an attributed addition. The brief is never rewritten. It raises the revision of the piece and of each open assignment. A pending code is replaced, and an approval not yet picked up lapses. A claim already made stands, and `seen` records how many additions it was given.
+- `request` with `piece` (lead): another assignment. Brief and conversation come from the piece. Same installation, domain, approver, lead, coordinator and verifier. A pinned piece takes none.
+- `send_back` (lead, on a verified answer, with a reason): back to `offered` for the same reviewer, who needs a fresh approval. The earlier answer stays in history.
+- `accept` sets the outcome once. Assignments not yet picked up are withdrawn.
+
+Readers who may see the brief get it composed: original, then additions in order, then any correction. Limits: 8 additions of 2,000 characters, 8 assignments, 4 corrections of 1,000 characters.
+
+Upgrade from 1.0.0 or 1.1.0rc1 with `upgrade.migrate(dsn, installed_schema_sql)`. The new columns and table are kept on rollback, and rollback refuses once 2.0 data exists.
