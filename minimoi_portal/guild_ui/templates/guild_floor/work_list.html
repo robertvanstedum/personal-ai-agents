@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All work</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{ url_for('.asset', filename='tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
+</head>
+<body>
+  <main>
+    <header>
+      <a href="{{ url_for('.floor') }}">Back to the Shop floor</a>
+      <h1>All work</h1>
+    </header>
+    {% if works is none %}
+      <p>The list could not be read just now.</p>
+    {% elif not works %}
+      <p>No work threads yet. Ask Codex, Claude Code or Grok in a conversation and one starts.</p>
+    {% else %}
+      {% for heading, wanted in [('Waiting for you', 'needs'), ('Open', 'open'), ('Stopped', 'stopped'), ('Concluded', 'concluded')] %}
+        {% set group = works | selectattr('needs_owner') | list if wanted == 'needs'
+                       else works | rejectattr('needs_owner') | selectattr('state', 'equalto', wanted) | list %}
+        {% if group %}
+          <h2>{{ heading }}</h2>
+          <ul>
+          {% for w in group %}
+            <li>
+              <p class="body">{% if w.conversation %}<a href="{{ url_for('.work_thread', cid=w.conversation) }}">{{ w.ref }} · {{ w.title }}</a>{% else %}{{ w.ref }} · {{ w.title }}{% endif %}</p>
+              {% if w.decision %}<p class="body">{{ w.decision }}</p>{% endif %}
+              <p class="meta">last activity {{ w.at[:16] | replace('T', ' ') }} UTC</p>
+            </li>
+          {% endfor %}
+          </ul>
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+  </main>
+</body>
+</html>

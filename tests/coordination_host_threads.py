@@ -386,6 +386,37 @@ work_threads.heard_from_sync(root)
 assert call(work_threads_api.read, cid=BARE)[1]["programs"][0]["state"] == "connected"
 print("PASS 12 a proposal naming only the pull request gets its commit from the runner, and a mismatch is shown")
 
+# Step 4: Master Craftsman's last line proposes a conclusion; only the owner settles it; finished work is listed.
+assert work_threads.lead_concludes(BARE, "I would not conclude yet.", "turn-1") is None
+assert work_threads.lead_concludes("c-0000000000ff", "PROPOSE CONCLUSION: no thread here.", "turn-2") is None
+LINE = "Both say so.\n\nPROPOSE CONCLUSION: Merge it after the checks, both agree."
+work_threads.lead_concludes(BARE, LINE, "turn-3")
+work_threads.lead_concludes(BARE, LINE, "turn-3")
+shown = call(work_threads_api.read, cid=BARE)[1]
+offered = shown["outcome"]["proposed"]
+assert offered["by"] == "mc" and offered["body"] == "Proposed conclusion: Merge it after the checks, both agree."
+assert sum(m["body"] == offered["body"] for m in shown["messages"]) == 1
+assert "PROPOSE CONCLUSION" in work_threads.guide(BARE)
+assert call(work_threads_api.conclude, "POST", {"id": "conclude-000001", "no": offered["no"] + 9, "yes": True},
+            cid=BARE)[0] == 409
+assert call(work_threads_api.conclude, "POST", {"id": "conclude-000002", "no": offered["no"], "yes": True},
+            cid=BARE) == (200, {"ok": True})
+shown = call(work_threads_api.read, cid=BARE)[1]
+assert shown["thread"]["state"] == "concluded" and shown["outcome"]["decision"]["body"].startswith("Concluded: Merge it")
+(said,) = svc.ask({"id": BARE}, {"text": "One more."}, "note-33", ["codex"])
+assert not said["ok"] and "concluded" in said["error"], said
+row = next(w for w in work_threads.listing() if w["conversation"] == BARE)
+assert row["state"] == "concluded" and row["decision"].startswith("Concluded:") and not row["needs_owner"]
+assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000001", "reason": " "}, cid=BARE)[0] == 409
+assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000002", "reason": "checks failed"}, cid=BARE)[0] == 200
+assert call(work_threads_api.read, cid=BARE)[1]["thread"]["state"] == "open"
+from jinja2 import Environment, FileSystemLoader
+pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
+html = pages.get_template("guild_floor/work_list.html").render(
+    works=work_threads.listing(), url_for=lambda name, **kw: f"/x/{name}/{kw.get('cid', '')}")
+assert "All work" in html and BARE in html and "<h2>Open</h2>" in html
+print("PASS 13 the lead proposes a conclusion, the owner settles and reopens it, and all work is listed")
+
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]
 assert asked_on_thread and not work_threads.is_thread_request(root, "r-" + "0" * 24)
 host._principal = lambda: "someone else"

@@ -151,6 +151,64 @@ def decide(cid):
     return jsonify({"ok": True})
 
 
+def conclude(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    body = request.get_json(silent=True) or {}
+    number, yes, words = body.get("no"), body.get("yes"), body.get("words", "")
+    if (number is not None and (type(number) is not int or number < 1)) or type(yes) is not bool \
+            or not isinstance(words, str) or len(words) > 2000:
+        return json_error("invalid", "Bad request.", 422)
+    try:
+        done = work_threads.conclude(conv["id"], command_id, number, yes, words, svc.scrub)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread conclusion failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread before pressing again.", 503)
+    return _settled(done)
+
+
+def reopen(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    reason = (request.get_json(silent=True) or {}).get("reason")
+    if not isinstance(reason, str) or len(reason) > 500:
+        return json_error("invalid", "Say why it is reopened.", 422)
+    try:
+        done = work_threads.reopen(conv["id"], command_id, reason, svc.scrub)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread reopen failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread.", 503)
+    return _settled(done)
+
+
+def _settled(done):
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    if done.get("refused"):
+        return json_error("refused", done["refused"], 409)
+    return jsonify({"ok": True})
+
+
+def work_list():
+    """The page that lists all work, open and finished."""
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    if not work_threads.enabled() or agent_ask.service() is None or api._principal() != saved_handoff.owner():
+        abort(404)
+    try:
+        works = work_threads.listing()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)
+        works = None
+    return render_template("guild_floor/work_list.html", works=works)
+
+
 def _base_url():
     from . import agent_ask
     return agent_ask._api().cfg()["base_url"]

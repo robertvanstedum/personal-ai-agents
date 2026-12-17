@@ -42,6 +42,9 @@ LOOKUPS_PER_WORK = 5
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
 STOPPED = "The work thread is stopped. Resume it on the thread page first. Nothing was sent."
+CONCLUDED = "This work is concluded. Reopen it on the thread page first. Nothing was sent."
+# Master Craftsman, as lead, proposes a conclusion with one line at the end of its reply. Only the owner settles it.
+CONCLUSION = re.compile(r"PROPOSE CONCLUSION: (.{1,1900})")
 
 
 def installation():
@@ -108,7 +111,7 @@ def mirror(conversation_id, words, note_id, scrub=lambda t: t):
     try:
         return store.post(work, OWNER, key("owner", note_id), "note", _clip(words))
     except Refused as exc:
-        if exc.code == "key_conflict":            # this note opened the thread: it is already message 1
+        if exc.code in ("key_conflict", "closed"):   # it opened the thread; or the work is concluded and takes no more
             return None
         raise
 
@@ -152,12 +155,85 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None):
                              "paused": paused,
                              "thread_url": page_url(svc, conv.get("id"))})
             except Refused as exc:
-                no(who, STOPPED if exc.code == "closed" else
+                no(who, (CONCLUDED if _concluded(conv.get("id")) else STOPPED) if exc.code == "closed" else
                    "The work thread refused it (" + exc.code.replace("_", " ") + "). Nothing was sent.")
             except Exception as exc:
                 LOG.warning("a thread ask for %s is unconfirmed (%s)", who, type(exc).__name__)
                 no(who, "I could not confirm whether it reached the thread. Check the thread before asking again.", None)
     return made
+
+
+def _concluded(conversation_id):
+    try:
+        store = client()
+        work = find(conversation_id, store)
+        return bool(work) and _state(store, work) == "concluded"
+    except Exception:
+        return False
+
+
+def lead_concludes(conversation_id, reply, turn_id):
+    """A reply from Master Craftsman whose last line proposes a conclusion puts that proposal on the thread. The reply
+    itself is left as it is, and nothing here can fail it."""
+    lines = [x.strip() for x in (reply or "").split("\n") if x.strip()]
+    found = CONCLUSION.fullmatch(lines[-1].strip("`*")) if lines else None
+    if not found or not conversation_id:
+        return None
+    try:
+        store = client()
+        work = find(conversation_id, store)
+        if work:
+            return store.propose_conclusion(work, LEAD, key("conclude", conversation_id, turn_id), found[1])
+    except Exception as exc:
+        LOG.warning("a proposed conclusion was not recorded (%s)", getattr(exc, "code", type(exc).__name__))
+    return None
+
+
+def conclude(conversation_id, command_id, proposal_no, yes, words, scrub=lambda t: t):
+    """The owner confirms, turns down, or writes their own conclusion."""
+    from native_coordination.threads import Refused
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    try:
+        store.conclude(work, OWNER, key("conclusion", command_id), proposal_no, yes,
+                       scrub(words).strip() if words else None)
+    except Refused as exc:
+        return {"refused": {"closed": "This work is already concluded.",
+                            "key_conflict": "That is no longer the proposal on offer.",
+                            "invalid": "Write the conclusion first (up to 2,000 characters)."}.get(exc.code, "Not recorded.")}
+    return {}
+
+
+def reopen(conversation_id, command_id, reason, scrub=lambda t: t):
+    from native_coordination.threads import Refused
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    try:
+        store.reopen(work, OWNER, key("reopen", command_id), scrub(reason or "").strip())
+    except Refused as exc:
+        return {"refused": "Say why it is reopened." if exc.code == "invalid" else "Not recorded."}
+    return {}
+
+
+def listing():
+    """Every piece of work the owner is on, newest first, with what it came to."""
+    out = []
+    for w in client().works(OWNER):
+        out.append({"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"],
+                    "decision": w["decision"], "conversation": w["source_key"] if w["source_kind"] == SOURCE else None})
+    return out
+
+
+def _outcome(store, work):
+    try:
+        return store.outcome(work, OWNER)
+    except Exception as exc:                      # the thread is still read if this part of the record is missing
+        LOG.warning("outcome unavailable (%s)", type(exc).__name__)
+        return {}
 
 
 def page_url(svc, conversation_id):
@@ -203,7 +279,12 @@ def guide(conversation_id):
             view = client().read(work, OWNER, 0, 1)["work"]
             text.append(f"This conversation's thread is {view['ref']}." + (
                 " It is stopped: nothing can be asked until Robert resumes it on the thread page."
-                if view["state"] == "stopped" else ""))
+                if view["state"] == "stopped" else
+                " It is concluded: nothing more goes on it until Robert reopens it."
+                if view["state"] == "concluded" else
+                " You lead it. Once the answers on it settle what Robert asked, end your reply with one line, exactly: "
+                "PROPOSE CONCLUSION: <one sentence with the reason>. It is only a proposal; Robert confirms or changes it on "
+                "the thread page. Do not propose one before an agent has answered."))
     except Exception as exc:
         LOG.warning("thread guide unavailable (%s)", type(exc).__name__)
     return "\n".join(text)
@@ -677,7 +758,7 @@ def view(svc, conversation_id, after=0):
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
             "waiting": waiting, "presence": presence(svc, asks), "programs": programs(svc.root),
             "cursors": store.cursors(work, OWNER),
-            "effects": _effects(store, work), "runner": runner_ready(svc.root),
+            "effects": _effects(store, work), "runner": runner_ready(svc.root), "outcome": _outcome(store, work),
             "lookups": [{"repo": e["repo"], "number": e["number"], "by": NAMES[e["who"]], "failed": e["failed"],
                          "url": f"https://github.com/{e['repo']}/pull/{e['number']}"}
                         for e in _lookups(svc.root) if e["work"] == str(work)],

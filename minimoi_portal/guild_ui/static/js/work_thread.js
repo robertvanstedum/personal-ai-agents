@@ -26,7 +26,7 @@ function line(m) {
   }
   const meta = el('div', 'meta');
   meta.append(`#${m.no} `, el('span', 'who', names[m.author] || m.author));
-  const what = { proposal: 'proposes', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
+  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
   if (m.kind === 'ask' && m.body === lastSaid) li.append(meta);
@@ -56,6 +56,7 @@ function show(view) {
   report();
   $('waiting').replaceChildren(...view.waiting.map(w => el('li', '', `#${w.no} to ${w.name}: ${w.state}`)));
   proposals(view);
+  outcome(view);
   if (atEnd && view.messages.length) window.scrollTo(0, document.body.scrollHeight);
 }
 
@@ -129,6 +130,62 @@ function proposals(view) {
     return li;
   }));
 }
+
+let shownOutcome = '';
+let offered = null;                          // the number of the conclusion on offer, as shown
+
+function outcome(view) {
+  const o = view.outcome || {};
+  const state = JSON.stringify([o, view.thread.state]);
+  if (state === shownOutcome) return;
+  shownOutcome = state;
+  const done = view.thread.state === 'concluded';
+  offered = o.proposed ? o.proposed.no : null;
+  $('outcome').hidden = false;
+  $('outcome-said').textContent = done ? (o.decision ? o.decision.body : 'Concluded.') : o.proposed ? o.proposed.body : 'Not concluded yet.';
+  let meta = '';
+  if (done && o.decision && o.decision.rests_on) meta = `Rests on ${o.decision.rests_on.map(n => `#${n}`).join(', ')}.`;
+  else if (!done && o.proposed) meta = `Proposed by ${names[o.proposed.by] || o.proposed.by}. It changes nothing until you confirm.`;
+  $('outcome-meta').textContent = meta;
+  $('confirm').hidden = done || !o.proposed;
+  $('not-yet').hidden = done || !o.proposed;
+  $('own').hidden = done;
+  $('again').hidden = !done;
+}
+
+const settlements = {};                      // a repeat of an unconfirmed press keeps its id
+
+async function settle(kind, body, button) {
+  const press = `${kind}:${JSON.stringify(body)}`;
+  settlements[press] = settlements[press] || crypto.randomUUID();
+  button.disabled = true;
+  try {
+    const r = await fetch(document.body.dataset[kind], {
+      method: 'POST', headers: headers(), body: JSON.stringify({ id: settlements[press], ...body }),
+    });
+    const said = await r.json().catch(() => ({}));
+    delete settlements[press];
+    $('concluded').textContent = r.ok ? '' : said.message || 'Not recorded.';
+    if (r.ok) { $('words').value = ''; $('reason').value = ''; }
+  } catch {
+    $('concluded').textContent = 'I could not confirm that. Press again.';
+  } finally {
+    button.disabled = false;
+    shownOutcome = '';
+    look();
+  }
+}
+
+$('confirm').addEventListener('click', () => settle('conclude', { no: offered, yes: true }, $('confirm')));
+$('not-yet').addEventListener('click', () => settle('conclude', { no: offered, yes: false }, $('not-yet')));
+$('conclude').addEventListener('click', () => {
+  const words = $('words').value.trim();
+  if (words) settle('conclude', { no: null, yes: true, words }, $('conclude'));
+});
+$('reopen').addEventListener('click', () => {
+  const reason = $('reason').value.trim();
+  if (reason) settle('reopen', { reason }, $('reopen'));
+});
 
 const decisions = {};                        // a repeat of an unconfirmed press keeps its id
 

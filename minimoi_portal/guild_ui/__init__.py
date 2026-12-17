@@ -192,7 +192,8 @@ def _make_blueprint(name: str, routes) -> Blueprint:
                   ("/", "home", pages.home), ("/guild", "guild_home", pages.home),
                   ("/guild/tasks", "tasks", task_view.page),
                   # Spec 60: the live work thread of one conversation (404 while work threads are off).
-                  ("/guild/threads/<cid>", "work_thread", work_threads_api.page)],
+                  ("/guild/threads/<cid>", "work_thread", work_threads_api.page),
+                  ("/guild/threads", "work_list", work_threads_api.work_list)],
         "bench": [("/guild/build/bench", "bench", pages.bench)],
         "labs": [("/guild/labs", "labs", pages.labs)],
         "workshop": [("/guild/workshop", "workshop", pages.workshop)],

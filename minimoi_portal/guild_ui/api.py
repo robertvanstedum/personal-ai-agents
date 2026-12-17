@@ -1878,6 +1878,20 @@ def mc_private():
     return jsonify(answer), 200
 
 
+def _lead_hook(principal, conv, turn_id):
+    """What to run on Master Craftsman's finished reply: a proposed conclusion goes on the conversation's work thread
+    (Spec 60 step 4). Decided now, in the request; the returned function needs no request and never changes the text."""
+    from . import saved_handoff, work_threads
+    owns = bool(conv) and work_threads.enabled() and principal == saved_handoff.owner()
+    cid = conv.get("id") if owns else None
+
+    def run(text):
+        if cid:
+            work_threads.lead_concludes(cid, text, turn_id)
+        return text
+    return run
+
+
 def _reply_key(note_id: str) -> str:
     import hashlib
     return "mc-" + hashlib.sha256(note_id.encode("utf-8")).hexdigest()[:40]
@@ -2086,10 +2100,11 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     from . import feature_environ
     from .mc_tools_wiring import guard_card_claims
     environ = feature_environ()                  # read now: the worker has no request context
+    concludes = _lead_hook(principal, conv, turn_id)
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=make_hook(services, conv, principal, note, note_id, attachment_ids),
-        guard=lambda text: guard_card_claims(environ, principal, text),
+        guard=lambda text: concludes(guard_card_claims(environ, principal, text)),
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         release=lambda: _mc_release(principal), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
         header=lambda: floor_state.mc_view(services, notes_ok=True),
@@ -3104,6 +3119,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc_tools_wiring import guard_card_claims
         guarded = guard_card_claims(feature_environ(), principal, result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
+    if result.status == "answered" and not voice_only:
+        _lead_hook(principal, conv, turn_id)(result.text)
     if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified

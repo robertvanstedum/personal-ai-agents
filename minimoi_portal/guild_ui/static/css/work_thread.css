@@ -21,3 +21,10 @@ button:disabled { opacity: .5; cursor: default; }
 #proposals .controls button { margin-right: .5rem; }
 #decided:empty { display: none; }
 #proposals .commit { overflow-wrap: anywhere; }
+#outcome { margin: 1rem 0; border: 1px solid var(--gu-border-strong); border-radius: 8px; padding: .6rem .8rem; }
+#outcome h2 { font-size: 1rem; margin: 0 0 .4rem; }
+#outcome textarea { display: block; width: 100%; box-sizing: border-box; margin: .3rem 0; }
+#outcome .controls button { margin-right: .5rem; }
+#concluded:empty { display: none; }
+main > h2 { font-size: 1rem; margin: 1rem 0 .4rem; }
+main > ul > li { background: var(--gu-surface); border: 1px solid var(--gu-border); border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; }
