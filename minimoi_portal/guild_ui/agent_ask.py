@@ -1234,6 +1234,9 @@ def requests_sync(cid):
         try:
             if work_threads.find(conv["id"]):
                 out["thread_url"] = work_threads.page_url(svc, conv["id"])
+                if "custody" in out:            # the thread shows these; listing them again as handoffs only confuses
+                    out["custody"] = [r for r in out["custody"]
+                                      if not work_threads.is_thread_request(svc.root, r["request_id"])]
         except Exception as exc:
             logging.getLogger(__name__).warning("work thread link unavailable %s", type(exc).__name__)
     if handoff_work.enabled() and api._principal()==saved_handoff.owner():

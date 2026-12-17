@@ -288,6 +288,8 @@ assert answers == {"codex": "Report after the stop.", "claude-code": "Report aft
 assert shown["thread"]["state"] == "open" and not shown["waiting"]
 print("PASS 10 Stop keeps back what is not collected, keeps late answers, and resume releases both")
 
+asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]
+assert asked_on_thread and not work_threads.is_thread_request(root, "r-" + "0" * 24)
 host._principal = lambda: "someone else"
 assert call(work_threads_api.read)[0] == 403
 print("PASS 6 the page reads what is new and adds the owner's note once; others are refused")

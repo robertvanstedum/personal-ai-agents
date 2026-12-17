@@ -334,6 +334,11 @@ def _state(store, work):
     return store.read(work, OWNER, 0, 1)["work"]["state"]
 
 
+def is_thread_request(root, rid):
+    doc = ar.load(root, rid)
+    return bool(doc) and ((doc["request"].get("attachment") or {}).get("name") or "").startswith("thread-")
+
+
 def held_back(doc):
     """For the relay: a thread question whose work is not open stays on the server. When that can't be told, it stays."""
     request = doc["request"]
