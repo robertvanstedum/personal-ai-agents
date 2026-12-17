@@ -466,11 +466,11 @@
       "name": "Build supervision relay, Mac to Dev (ai.minimoi.supervision-sync.dev)",
       "host": "mac",
       "schedule": {
-        "text": "every 5 s (launchd StartInterval)",
+        "text": "every 10 s (launchd StartInterval; the server allows 30 requests a minute)",
         "kind": "interval",
-        "every_s": 5
+        "every_s": 10
       },
-      "expected_every_s": 5,
+      "expected_every_s": 10,
       "missed_after_s": 3600,
       "stuck_after_s": 600,
       "grace_s": 300,
