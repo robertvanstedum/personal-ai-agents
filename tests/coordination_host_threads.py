@@ -500,7 +500,7 @@ work = str(work_threads.find(BARE))
 for n in range(work_threads.LOOKUPS_PER_WORK + 1):
     work_threads._save_lookup(root, {"key": f"r-failed{n}", "work": work, "who": "codex", "repo": "a/b", "number": n,
                                      "branch": "", "at": work_threads.time.time(), "failed": "no"})
-work_threads._ask_lookup(root, work, "codex", "r-next", ("a/b", 99, ""))
+work_threads._ask_lookup(root, work, "codex", "r-next", ("a/b", 99, ""), 10 ** 6)
 assert work_threads.lookup_next(root)["number"] == 99                        # failures use up nothing
 for name in os.listdir(os.path.join(root, "merge-lookups")):
     os.unlink(os.path.join(root, "merge-lookups", name))
@@ -546,6 +546,19 @@ work_threads._save_lookup(root, {"key": "r-slow", "work": work, "who": "codex", 
 assert work_threads.lookup_result(root, "r-slow", "", "", "GitHub did not answer")
 assert [x["number"] for x in work_threads._lookups(root)] == [6]               # the failure is there to be seen
 os.unlink(os.path.join(root, "merge-lookups", "r-slow.json"))
+# Already read by the runner while the work was concluded and reopened: the database refuses it.
+listen("codex")
+svc.ask({"id": BARE}, {"text": "Propose 16."}, "note-42", ["codex"])
+no = max(a["no"] for a in store.pending("mc") if a["work"] == work)
+entry = {"key": "r-crossed", "work": work, "asked": no, "who": "codex", "repo": "robertvanstedum/personal-ai-agents",
+         "number": 16, "branch": "", "at": work_threads.time.time(), "failed": ""}
+assert call(work_threads_api.conclude, "POST", {"id": "conclude-000012", "no": None, "yes": True, "words": "Done."},
+            cid=BARE)[0] == 200
+assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000012", "reason": "again"}, cid=BARE)[0] == 200
+work_threads._save_lookup(root, entry)                                          # as the runner still holds it
+before = len(call(work_threads_api.read, cid=BARE)[1]["effects"])
+assert work_threads.lookup_result(root, "r-crossed", "d" * 40, "feature-base", "")
+assert len(call(work_threads_api.read, cid=BARE)[1]["effects"]) == before and not work_threads._lookups(root)
 print("PASS 17 nothing from before a reopening is sent or proposed, and a late failure is still shown")
 
 from jinja2 import Environment, FileSystemLoader

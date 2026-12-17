@@ -149,7 +149,22 @@ BEGIN
     ORDER BY waits DESC, last.at DESC LIMIT greatest(1, least(coalesce(lim, 100), 200))) x);
 END $$;
 
-REVOKE ALL ON FUNCTION work_threads.owns(text,uuid,text), work_threads.conclude_propose_v1(text,uuid,text,uuid,text),
+-- A merge whose commit was looked up later. The lock makes the check and the proposal one step, so a conclusion and a
+-- reopening can't fall between them: nothing asked before a reopening is proposed after it.
+CREATE OR REPLACE FUNCTION work_threads.propose_looked_up_v1(inst text, wid uuid, actor text, cid uuid, tgt text,
+                                                             asked bigint)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
+DECLARE w work%ROWTYPE;
+BEGIN
+  PERFORM may_act(inst, actor);
+  SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
+  IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
+  IF coalesce(w.reopened_no, 0) > asked THEN RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'over', true); END IF;
+  RETURN propose_v1(inst, wid, actor, cid, tgt);
+END $$;
+
+REVOKE ALL ON FUNCTION work_threads.propose_looked_up_v1(text,uuid,text,uuid,text,bigint),
+  work_threads.owns(text,uuid,text), work_threads.conclude_propose_v1(text,uuid,text,uuid,text),
   work_threads.conclude_v1(text,uuid,text,uuid,bigint,boolean,text), work_threads.reopen_v1(text,uuid,text,uuid,text),
   work_threads.outcome_v1(text,uuid,text), work_threads.list_v1(text,text,integer) FROM PUBLIC;
 
@@ -157,7 +172,8 @@ DO $$
 DECLARE who name;
 BEGIN
   FOR who IN SELECT DISTINCT a.login FROM work_threads.acts_for a LOOP
-    EXECUTE format('GRANT EXECUTE ON FUNCTION work_threads.conclude_propose_v1(text,uuid,text,uuid,text), '
+    EXECUTE format('GRANT EXECUTE ON FUNCTION work_threads.propose_looked_up_v1(text,uuid,text,uuid,text,bigint), '
+                   'work_threads.conclude_propose_v1(text,uuid,text,uuid,text), '
                    'work_threads.conclude_v1(text,uuid,text,uuid,bigint,boolean,text), '
                    'work_threads.reopen_v1(text,uuid,text,uuid,text), work_threads.outcome_v1(text,uuid,text), '
                    'work_threads.list_v1(text,text,integer) TO %I', who);

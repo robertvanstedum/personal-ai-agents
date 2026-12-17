@@ -461,13 +461,13 @@ def _drop_lookup(root, lookup_key):
         pass
 
 
-def _ask_lookup(root, work, who, rid, found):
+def _ask_lookup(root, work, who, rid, found, asked):
     repo, number, branch = found
     waiting = _lookups(root)
     if any(e["key"] == rid for e in waiting):
         return
     full = sum(e["work"] == str(work) and not e["failed"] for e in waiting) >= LOOKUPS_PER_WORK
-    _save_lookup(root, {"key": rid, "work": str(work), "who": who, "repo": repo, "number": number, "branch": branch,
+    _save_lookup(root, {"key": rid, "work": str(work), "asked": asked, "who": who, "repo": repo, "number": number, "branch": branch,
                         "at": time.time(), "failed": "Too many were already waiting on this thread." if full else ""})
 
 
@@ -507,7 +507,8 @@ def lookup_result(root, lookup_key, commit, branch, detail):
             why = "What GitHub returned could not be used."
         else:
             try:
-                client().propose(entry["work"], entry["who"], key("propose", lookup_key), target)
+                client().propose_looked_up(entry["work"], entry["who"], key("propose", lookup_key), target,
+                                           entry.get("asked", 0))        # nothing comes of it after a reopening
             except Refused as exc:
                 if exc.code == "closed":
                     if _state(client(), entry["work"]) != "concluded":
@@ -521,7 +522,7 @@ def lookup_result(root, lookup_key, commit, branch, detail):
     return True
 
 
-def _propose(root, store, work, who, rid, text):
+def _propose(root, store, work, who, rid, text, asked):
     from native_coordination.threads import Refused
     target = proposal_in(text)
     if manual_in(text):
@@ -531,7 +532,7 @@ def _propose(root, store, work, who, rid, text):
             LOG.warning("a proposal was not recorded (%s)", exc.code if isinstance(exc, Refused) else type(exc).__name__)
     if not target and lookup_in(text):
         try:
-            _ask_lookup(root, work, who, rid, lookup_in(text))
+            _ask_lookup(root, work, who, rid, lookup_in(text), asked)
         except OSError as exc:
             LOG.warning("a proposal could not be kept for lookup (%s)", type(exc).__name__)
     if target:
@@ -563,7 +564,7 @@ def collect(root, scrub=None):
                 body = scrub(result["text"]) if result else (
                     f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
                 if result:
-                    _propose(root, store, a["work"], a["target"], rid, body)
+                    _propose(root, store, a["work"], a["target"], rid, body, a["no"])
                 store.post(a["work"], a["target"], key("answer", rid), "answer",
                            _clip(body.strip() or "(empty report)"), reply_no=a["no"])
             elif doc["needs_you"]:

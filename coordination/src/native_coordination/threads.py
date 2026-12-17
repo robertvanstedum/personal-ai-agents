@@ -26,6 +26,7 @@ CALLS = (
     "propose_manual_v1(text,uuid,text,uuid,text,text)",
     "done_by_owner_v1(text,uuid,text,uuid,bigint,text)",
     "propose_v1(text,uuid,text,uuid,text)",
+    "propose_looked_up_v1(text,uuid,text,uuid,text,bigint)",
     "decide_v1(text,uuid,text,uuid,bigint,text,boolean)",
     "claim_v1(text,text)",
     "start_v1(text,uuid,text,bigint,bigint,uuid,text)",
@@ -124,6 +125,10 @@ class Threads:
     def propose(self, work, actor, command, target):
         return self._call("SELECT work_threads.propose_v1(%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), target))
+
+    def propose_looked_up(self, work, actor, command, target, asked):
+        return self._call("SELECT work_threads.propose_looked_up_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), target, asked))
 
     def decide(self, work, actor, command, proposal_no, digest, yes):
         return self._call("SELECT work_threads.decide_v1(%s,%s,%s,%s,%s,%s,%s)",
