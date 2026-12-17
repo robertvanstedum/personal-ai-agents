@@ -343,3 +343,22 @@ own = portal.conclude(D, "owner", cid(), None, words="Neither: keep what we have
 assert portal.outcome(D, "owner")["decision"]["body"] == "Concluded: Neither: keep what we have."
 assert {w["work"] for w in portal.works("guest")} == {str(D), str(G)}           # only work they are on
 print("PASS the lead proposes a conclusion, only the owner settles or reopens it, and finished work is listed")
+
+# A proposed conclusion counts toward the hourly limit, and an ask from before a reopening is never pending again.
+L = portal.open("owner", cid(), "conversation", "conclude-cap", "Cap", "go", "mc", "platform")["work"]
+portal.member(L, "owner", cid(), "join", "codex")
+q = portal.post(L, "mc", cid(), "ask", "one?", target="codex")["no"]
+portal.post(L, "codex", cid(), "answer", "yes", reply_no=q)
+stale = portal.post(L, "mc", cid(), "ask", "unanswered", target="codex")["no"]
+made = 0
+while portal.outcome(L, "owner")["state"] == "open":
+    portal.propose_conclusion(L, "mc", cid(), f"Version {made}.")
+    made += 1
+    assert made < 25, "the lead was never paused"
+assert made == 18                                                              # two asks and eighteen proposals
+portal.conclude(L, "owner", cid(), None, words="Done.")
+portal.reopen(L, "owner", cid(), "again")
+assert not [a for a in portal.pending("mc") if a["work"] == str(L)] and stale
+later = portal.post(L, "mc", cid(), "ask", "after", target="codex")["no"]
+assert [a["no"] for a in portal.pending("mc") if a["work"] == str(L)] == [later]
+print("PASS the limit covers proposed conclusions, and old asks stay behind after a reopening")

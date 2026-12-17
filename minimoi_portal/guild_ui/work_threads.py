@@ -41,6 +41,7 @@ LOOKUP = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}
 # the owner, who does it or does not.
 MANUAL = re.compile(r"PROPOSE (SPEND|PUBLISH): (\S.{0,1799})")
 LOOKUP_KEPT_S = 3600
+LOOKUP_HELD_S = 24 * 3600                  # one still waiting, say through a stop
 LOOKUPS_PER_WORK = 5
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
@@ -98,6 +99,11 @@ def _clip(text):
 # ── the owner's words and Master Craftsman's asks ──
 def find(conversation_id, store=None):
     return (store or client()).find(OWNER, SOURCE, conversation_id)
+
+
+def kept_here(words):
+    """The owner said this stays in the conversation."""
+    return _keep_here(words or "")
 
 
 def mirror(conversation_id, words, note_id, scrub=lambda t: t):
@@ -178,15 +184,15 @@ def _concluded(conversation_id):
 def lead_concludes(conversation_id, reply, turn_id):
     """A reply from Master Craftsman whose last line proposes a conclusion puts that proposal on the thread. The reply
     itself is left as it is, and nothing here can fail it."""
-    lines = [x.strip() for x in (reply or "").split("\n") if x.strip()]
-    found = CONCLUSION.fullmatch(lines[-1].strip("`*")) if lines else None
+    from .payment_scrub import scrub
+    found = CONCLUSION.fullmatch(_last_line(reply))
     if not found or not conversation_id:
         return None
     try:
         store = client()
         work = find(conversation_id, store)
         if work:
-            return store.propose_conclusion(work, LEAD, key("conclude", conversation_id, turn_id), found[1])
+            return store.propose_conclusion(work, LEAD, key("conclude", conversation_id, turn_id), scrub(found[1]))
     except Exception as exc:
         LOG.warning("a proposed conclusion was not recorded (%s)", getattr(exc, "code", type(exc).__name__))
     return None
@@ -225,7 +231,7 @@ def reopen(conversation_id, command_id, reason, scrub=lambda t: t):
 def listing():
     """Every piece of work the owner is on, newest first, with what it came to."""
     out = []
-    for w in client().works(OWNER):
+    for w in client().works(OWNER, 200):
         out.append({"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"],
                     "decision": w["decision"], "conversation": w["source_key"] if w["source_kind"] == SOURCE else None})
     return out
@@ -354,8 +360,8 @@ def _hand_over(root, store, a):
         store.post(a["work"], LEAD, key("too-long", rid), "note",
                    f"{TOO_LONG} {NAMES[to]} whole, so message {a['no']} was not sent. Nothing was cut.")
         return None
-    notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
-              f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
+    head = f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n"
+    tail = ("\n\n" f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
               "later words from the owner: a correction to this question counts, but a separate later question is put to "
               f"you on its own and is not part of this one. Answer the question at message {a['no']}. Report your answer only. Change no files and send nothing elsewhere.\n"
               "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
@@ -365,6 +371,11 @@ def _hand_over(root, store, a):
               "If the task needs money spent, or anything published or sent to someone outside this work, do not do it. "
               "End your report with one line: PROPOSE SPEND: <amount, to whom, for what> or PROPOSE PUBLISH: <where, and "
               "exactly what>. The owner decides and does it themselves.")
+    question, room = a["body"], ar.ACTION_MAX - len(head) - len(tail)
+    if len(question) > room:
+        cut = f"\n[cut here: the whole question is message {a['no']} in the attached thread]"
+        question = question[:room - len(cut)] + cut
+    notice = head + question + tail
     ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
                       conversation_id=a["source_key"], origin="owner_message_via_mc",
                       attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
@@ -377,24 +388,30 @@ def _served(doc):
     return int(found.group(1)) if found else None
 
 
+def _last_line(text):
+    """The last line that has words, without any backticks or asterisks that wrap the whole of it."""
+    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
+    line = lines[-1] if lines else ""
+    while len(line) > 1 and line[0] == line[-1] and line[0] in "`*":
+        line = line[1:-1].strip()
+    return line
+
+
 def proposal_in(text):
     """The target an agent's report proposes, or None. Only the last line that has words counts."""
-    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
-    found = PROPOSAL.fullmatch(lines[-1].strip("`")) if lines else None
+    found = PROPOSAL.fullmatch(_last_line(text))
     return f"{found[1]}#{found[2]}@{found[3]}>{found[4]}" if found else None
 
 
 def lookup_in(text):
     """(repository, number, stated branch or '') when the last line proposes a merge without naming the commit."""
-    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
-    found = LOOKUP.fullmatch(lines[-1].strip("`")) if lines else None
+    found = LOOKUP.fullmatch(_last_line(text))
     return (found[1], int(found[2]), found[3] or "") if found else None
 
 
 def manual_in(text):
     """('spend' or 'publish', what it would take) when the last line proposes one of those."""
-    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
-    found = MANUAL.fullmatch(lines[-1].strip("`")) if lines else None
+    found = MANUAL.fullmatch(_last_line(text))
     return (found[1].lower(), found[2].strip()) if found else None
 
 
@@ -416,7 +433,7 @@ def _lookups(root):
         try:
             with open(path, encoding="utf-8") as saved:
                 entry = json.load(saved)
-            if time.time() - entry["at"] > LOOKUP_KEPT_S:
+            if time.time() - entry["at"] > (LOOKUP_KEPT_S if entry["failed"] else LOOKUP_HELD_S):
                 os.unlink(path)
                 continue
             out.append(entry)
@@ -443,17 +460,25 @@ def _drop_lookup(root, lookup_key):
 def _ask_lookup(root, work, who, rid, found):
     repo, number, branch = found
     waiting = _lookups(root)
-    if any(e["key"] == rid for e in waiting) or sum(e["work"] == str(work) for e in waiting) >= LOOKUPS_PER_WORK:
+    if any(e["key"] == rid for e in waiting):
         return
+    full = sum(e["work"] == str(work) and not e["failed"] for e in waiting) >= LOOKUPS_PER_WORK
     _save_lookup(root, {"key": rid, "work": str(work), "who": who, "repo": repo, "number": number, "branch": branch,
-                        "at": time.time(), "failed": ""})
+                        "at": time.time(), "failed": "Too many were already waiting on this thread." if full else ""})
 
 
 def lookup_next(root):
     """The oldest proposal whose commit the runner should read now."""
     for e in _lookups(root):
-        if not e["failed"]:
-            return {"key": e["key"], "repo": e["repo"], "number": e["number"]}
+        if e["failed"]:
+            continue
+        try:
+            if _state(client(), e["work"]) != "open":      # held until the work is resumed
+                continue
+        except Exception as exc:
+            LOG.warning("a waiting proposal is kept back until its work can be read (%s)", type(exc).__name__)
+            continue
+        return {"key": e["key"], "repo": e["repo"], "number": e["number"]}
     return None
 
 
@@ -477,7 +502,10 @@ def lookup_result(root, lookup_key, commit, branch, detail):
             try:
                 client().propose(entry["work"], entry["who"], key("propose", lookup_key), target)
             except Refused as exc:
-                why = {"closed": "The thread was stopped.", "answered": "That merge is already settled elsewhere.",
+                if exc.code == "closed":
+                    if _state(client(), entry["work"]) != "concluded":
+                        return True                        # stopped: keep it, and read it again after the resume
+                why = {"closed": "The work was concluded.", "answered": "That merge is already settled elsewhere.",
                        "invalid": "Too many proposals are open on this thread."}.get(exc.code, "Not recorded.")
     if why:
         _save_lookup(root, {**entry, "failed": why})
@@ -556,9 +584,9 @@ def tick(root, *, send):
 
 
 # ── Stop ──
-def _unanswered(messages):
+def _unanswered(messages, since=0):
     answered = {m["reply_no"] for m in messages if m["kind"] == "answer"}
-    return [m for m in messages if m["kind"] == "ask" and m["no"] not in answered]
+    return [m for m in messages if m["kind"] == "ask" and m["no"] not in answered and m["no"] > since]
 
 
 def _collected(root, rid):
@@ -584,7 +612,11 @@ def held_back(doc):
     try:
         store = client()
         work = find(request.get("conversation_id"), store)
-        return bool(work) and _state(store, work) != "open"
+        if not work:
+            return False
+        out = store.outcome(work, OWNER)
+        served = _served(doc)
+        return out["state"] != "open" or (served is not None and served < out["reopened_no"])
     except Exception as exc:
         LOG.warning("a thread question is kept back until its state can be read (%s)", type(exc).__name__)
         return True
@@ -600,7 +632,7 @@ def stop(svc, conversation_id, command_id):
     store.stop(work, OWNER, key("stop", command_id))
     view_, messages = _all(store, work)
     held, running = [], []
-    for m in _unanswered(messages):
+    for m in _unanswered(messages, _outcome(store, work).get("reopened_no", 0)):
         rid = request_id(view_["id"], m["no"], m["target"])
         doc = ar.load(svc.root, rid)
         if doc and doc["closed"] is not None:
@@ -721,10 +753,10 @@ def _effects(store, work):
     return out
 
 
-def _held(svc, work, messages):
+def _held(svc, work, messages, since=0):
     """What each unanswered ask is doing while the work is stopped."""
     out = []
-    for m in _unanswered(messages):
+    for m in _unanswered(messages, since):
         rid = request_id(work["id"], m["no"], m["target"])
         doc = ar.load(svc.root, rid)
         name = NAMES[m["target"]]
@@ -786,7 +818,7 @@ def view(svc, conversation_id, after=0):
                      else "on its way")
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
     if got["work"]["state"] == "stopped":
-        waiting = _held(svc, *_all(store, work))
+        waiting = _held(svc, *_all(store, work), since=_outcome(store, work).get("reopened_no", 0))
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
             "waiting": waiting, "presence": presence(svc, asks), "programs": programs(svc.root),
             "cursors": store.cursors(work, OWNER),

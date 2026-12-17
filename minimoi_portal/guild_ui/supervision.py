@@ -153,7 +153,7 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             post(s)
         if relay is not None:
             from . import work_threads
-            if phase is not None:              # any call by the Mac's sync (the runner's own calls returned above)
+            if phase is not None and work_threads.enabled():   # any call by the Mac's sync (the runner's own calls returned above)
                 work_threads.heard_from_sync(ledger_root)
             if phase == "pull":                # waiting thread asks are composed now, just before the Mac collects them
                 work_threads.tick(ledger_root, send=True)

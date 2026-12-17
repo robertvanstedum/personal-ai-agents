@@ -19,6 +19,7 @@
     {% elif not works %}
       <p>No work threads yet. Ask Codex, Claude Code or Grok in a conversation and one starts.</p>
     {% else %}
+      {% if works | length >= 200 %}<p class="meta">Only 200 are listed: what waits for you, then the most recently used.</p>{% endif %}
       {% for heading, wanted in [('Waiting for you', 'needs'), ('Open', 'open'), ('Stopped', 'stopped'), ('Concluded', 'concluded')] %}
         {% set group = works | selectattr('needs_owner') | list if wanted == 'needs'
                        else works | rejectattr('needs_owner') | selectattr('state', 'equalto', wanted) | list %}

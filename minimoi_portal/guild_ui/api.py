@@ -1878,18 +1878,23 @@ def mc_private():
     return jsonify(answer), 200
 
 
-def _lead_hook(principal, conv, turn_id):
-    """What to run on Master Craftsman's finished reply: a proposed conclusion goes on the conversation's work thread
-    (Spec 60 step 4). Decided now, in the request; the returned function needs no request and never changes the text."""
+def _lead_hook(principal, conv, turn_id, note):
+    """For a proposed conclusion on the conversation's work thread (Spec 60 step 4). ``see`` notes the reply as it will
+    be kept, without changing it; ``record`` puts a proposal on the thread and is called only once a complete reply has
+    been kept. Decided now, in the request: neither needs one later. Nothing the owner said to keep here goes there."""
     from . import saved_handoff, work_threads
     owns = bool(conv) and work_threads.enabled() and principal == saved_handoff.owner()
-    cid = conv.get("id") if owns else None
+    cid = conv.get("id") if owns and not work_threads.kept_here((note or {}).get("text")) else None
+    seen = []
 
-    def run(text):
-        if cid:
-            work_threads.lead_concludes(cid, text, turn_id)
+    def see(text):
+        seen[:] = [text]
         return text
-    return run
+
+    def record():
+        if cid and seen:
+            work_threads.lead_concludes(cid, seen[0], turn_id)
+    return see, record
 
 
 def _reply_key(note_id: str) -> str:
@@ -2100,11 +2105,16 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     from . import feature_environ
     from .mc_tools_wiring import guard_card_claims
     environ = feature_environ()                  # read now: the worker has no request context
-    concludes = _lead_hook(principal, conv, turn_id)
+    see, record = _lead_hook(principal, conv, turn_id, note)
+    mark = agent_state.mark if agent_state is not None else (lambda: None)
+
+    def answered():                              # the reply is complete and kept
+        record()
+        mark()
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=make_hook(services, conv, principal, note, note_id, attachment_ids),
-        guard=lambda text: concludes(guard_card_claims(environ, principal, text)),
+        guard=lambda text: see(guard_card_claims(environ, principal, text)),
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         release=lambda: _mc_release(principal), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
         header=lambda: floor_state.mc_view(services, notes_ok=True),
@@ -2117,7 +2127,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         typed_claim=(getattr(ledger_turn, "entry", None) or {}).get("id") if ctx.get("page") != "voice" else None,
         preserve_partial=(lambda visible: send_now.preserve(floor, note_id, visible)) if send_now.enabled() else None,
         on_end=ledger_turn.finish_stream if ledger_turn is not None else None,
-        on_answered=agent_state.mark if agent_state is not None else (lambda: None),
+        on_answered=answered,
         capture=(capturer(turn_id=turn_id, conversation_id=conv.get("id"), note=note, note_id=note_id,
                           user_text=sent_text, backend_kind=getattr(services.mc, "kind", None)) if capture else None)))
     return "stream", run, browser_events(run, render=render_markdown.__wrapped__)
@@ -3119,8 +3129,6 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         from .mc_tools_wiring import guard_card_claims
         guarded = guard_card_claims(feature_environ(), principal, result.text)
         result = TurnResult("answered", result.backend_kind, text=guarded, usage=result.usage, trace=result.trace)
-    if result.status == "answered" and not voice_only:
-        _lead_hook(principal, conv, turn_id)(result.text)
     if result.status == "answered":
         try:
             # The model packet is deliberately not kept as conversational prose. The verified
@@ -3142,6 +3150,10 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             DISPATCHED.finish(request_id, refused)
             return refused, 200
         answer["reply_note"] = kept.value
+        if not voice_only and (result.trace or {}).get("finish_reason", "stop") == "stop":
+            see, record = _lead_hook(principal, conv, turn_id, note)
+            see(result.text)
+            record()
         if (kept.value or {}).get("author_kind") == "agent":
             # A later bare "yes" is answering this line, not approving an older action.
             try:

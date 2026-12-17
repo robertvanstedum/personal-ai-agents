@@ -458,6 +458,75 @@ work_threads.tick(root, send=False)
 assert call(work_threads_api.read, cid=BARE)[1]["messages"][-1]["body"] == "Done after all."
 print("PASS 15 a dropped agent shows as dropped, and its late answer still lands once")
 
+# What the second review found, each shown not to happen.
+from minimoi_portal.guild_ui import api as guild_api, saved_handoff
+os.environ.setdefault("MINIMOI_MC_TOOLS_PRINCIPAL", "owner")
+RECORDED = []
+real, work_threads.lead_concludes = work_threads.lead_concludes, lambda *a: RECORDED.append(a)
+see, record = guild_api._lead_hook(saved_handoff.owner(), {"id": BARE}, "turn-k", {"text": "Keep this here: the price."})
+assert see("PROPOSE CONCLUSION: the price is 9.") and record() is None and not RECORDED      # a keep-here note
+see, record = guild_api._lead_hook(saved_handoff.owner(), {"id": BARE}, "turn-l", {"text": "Sum up."})
+record()
+assert not RECORDED                                                          # nothing was kept, so nothing to record
+see("PROPOSE CONCLUSION: fine.")
+assert not RECORDED                                                          # seeing a reply records nothing
+record()
+assert len(RECORDED) == 1
+work_threads.lead_concludes = real
+
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "Why? " + "x" * 3900}, "note-36", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+action = ledger.load(root, asked)["request"]["action"]
+assert len(action) <= ledger.ACTION_MAX and "[cut here: the whole question is message" in action and "PROPOSE SPEND" in action
+mac(asked, "codex", "Noted.")
+work_threads.tick(root, send=False)
+
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "Propose 15."}, "note-37", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+mac(asked, "codex", "PROPOSE MERGE robertvanstedum/personal-ai-agents#15")
+work_threads.tick(root, send=False)
+assert work_threads.lookup_next(root)["number"] == 15
+assert call(work_threads_api.stop, "POST", {"id": "press-000010"}, cid=BARE)[0] == 200
+assert work_threads.lookup_next(root) is None                                # not read while stopped
+assert work_threads.lookup_result(root, asked, "e" * 40, "feature-base", "")  # read just before the stop: kept, not spent
+assert [x["failed"] for x in call(work_threads_api.read, cid=BARE)[1]["lookups"] if x["number"] == 15] == [""]
+assert call(work_threads_api.resume, "POST", {"id": "press-000011"}, cid=BARE)[0] == 200
+assert runner.step() is None
+assert 15 in [e.get("number") for e in call(work_threads_api.read, cid=BARE)[1]["effects"]]
+
+work = str(work_threads.find(BARE))
+for n in range(work_threads.LOOKUPS_PER_WORK + 1):
+    work_threads._save_lookup(root, {"key": f"r-failed{n}", "work": work, "who": "codex", "repo": "a/b", "number": n,
+                                     "branch": "", "at": work_threads.time.time(), "failed": "no"})
+work_threads._ask_lookup(root, work, "codex", "r-next", ("a/b", 99, ""))
+assert work_threads.lookup_next(root)["number"] == 99                        # failures use up nothing
+for name in os.listdir(os.path.join(root, "merge-lookups")):
+    os.unlink(os.path.join(root, "merge-lookups", name))
+assert work_threads.manual_in("PROPOSE PUBLISH: notes: run `make test`")[1] == "notes: run `make test`"
+assert work_threads.manual_in("`PROPOSE SPEND: 1 EUR`") == ("spend", "1 EUR")
+
+# Asked before the conclusion: not sent, and not handed to the Mac, after the reopening.
+listen("codex")
+taken = svc.ask({"id": BARE}, {"text": "Composed, not collected."}, "note-38", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+queued = svc.ask({"id": BARE}, {"text": "Never composed."}, "note-39", ["claude-code"])[0]["request_id"]
+assert ledger.load(root, taken) and not ledger.load(root, queued)
+assert call(work_threads_api.conclude, "POST", {"id": "conclude-000010", "no": None, "yes": True, "words": "Enough."},
+            cid=BARE)[0] == 200
+assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000010", "reason": "one more point"}, cid=BARE)[0] == 200
+listen("codex", "claude-code")
+work_threads.tick(root, send=True)
+assert not ledger.load(root, queued) and work_threads.held_back(ledger.load(root, taken))
+assert not [a for a in work_threads.client().pending("mc") if a["work"] == work]
+assert not call(work_threads_api.read, cid=BARE)[1]["waiting"]
+listen("codex")
+fresh = svc.ask({"id": BARE}, {"text": "The new point."}, "note-40", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+assert not work_threads.held_back(ledger.load(root, fresh))
+print("PASS 16 the second review's findings stay fixed")
+
 from jinja2 import Environment, FileSystemLoader
 pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
 html = pages.get_template("guild_floor/work_list.html").render(
