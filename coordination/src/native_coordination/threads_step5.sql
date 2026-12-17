@@ -154,9 +154,14 @@ END $$;
 CREATE OR REPLACE FUNCTION work_threads.propose_looked_up_v1(inst text, wid uuid, actor text, cid uuid, tgt text,
                                                              asked bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
-DECLARE w work%ROWTYPE;
+DECLARE w work%ROWTYPE; p text[];
 BEGIN
   PERFORM may_act(inst, actor);
+  -- The same locks in the same order as propose_v1 (the change first, then the work), so two proposals can't deadlock.
+  p := regexp_match(tgt, '^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})@([0-9a-f]{40})>([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})$');
+  IF p IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(inst || ':effect:' || lower(p[1]) || '>' || p[4] || '@' || p[3], 0));
+  END IF;
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
   IF coalesce(w.reopened_no, 0) > asked THEN RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'over', true); END IF;
