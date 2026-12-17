@@ -21,7 +21,7 @@ CALLS = (
     "propose_v1(text,uuid,text,uuid,text)",
     "decide_v1(text,uuid,text,uuid,bigint,text,boolean)",
     "claim_v1(text,text)",
-    "start_v1(text,uuid,text,bigint,bigint,uuid)",
+    "start_v1(text,uuid,text,bigint,bigint,uuid,text)",
     "finish_v1(text,uuid,text,bigint,uuid,text,text)",
     "effects_v1(text,uuid,text)",
 )
@@ -124,9 +124,9 @@ class Threads:
     def claim(self, actor):
         return self._call("SELECT work_threads.claim_v1(%s,%s)", (self.installation, actor))
 
-    def start(self, work, actor, proposal_no, approval_no, execution):
-        return self._call("SELECT work_threads.start_v1(%s,%s,%s,%s,%s,%s)",
-                          (self.installation, str(work), actor, proposal_no, approval_no, str(execution)))
+    def start(self, work, actor, proposal_no, approval_no, execution, target):
+        return self._call("SELECT work_threads.start_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, proposal_no, approval_no, str(execution), target))
 
     def finish(self, work, actor, proposal_no, execution, outcome, detail=""):
         return self._call("SELECT work_threads.finish_v1(%s,%s,%s,%s,%s,%s,%s)",

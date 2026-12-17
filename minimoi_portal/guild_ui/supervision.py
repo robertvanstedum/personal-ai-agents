@@ -124,10 +124,10 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
             if type(number) is not int:
                 raise ValueError
             if phase == "effect_start":
-                approval = body.get("approval_no")
-                if type(approval) is not int:
+                approval, target = body.get("approval_no"), body.get("target")
+                if type(approval) is not int or not isinstance(target, str):
                     raise ValueError
-                return {"ok": work_threads.effect_start(work, number, approval, run)}
+                return {"ok": work_threads.effect_start(work, number, approval, run, target)}
             outcome, detail = body.get("outcome"), body.get("detail", "")
             if outcome not in ("done", "failed", "held") or not isinstance(detail, str):
                 raise ValueError

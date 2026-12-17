@@ -69,6 +69,7 @@ def test_nothing_is_sent_when_the_approval_no_longer_stands():
     ((1, "gh: Merge conflict (HTTP 409)"), "failed"),
     ((1, "gh: Resource not accessible (HTTP 403)"), "failed"),
     ((1, "Post: read: connection reset by peer"), "held"),      # it may have arrived: never offered again
+    ((1, "Post https://api.github.com: proxy said (HTTP 409) then reset"), "held"),
     ((1, "gh: Server Error (HTTP 502)"), "held"),
     ((None, ""), "held"),
 ])
@@ -114,6 +115,14 @@ def test_after_a_stop_mid_merge_it_only_looks_and_a_broken_note_stops_nothing(tm
     runner._save({**_effect(), "execution": "e", "started": True})
     runner.step()
     assert not hub.merges and portal.results[0]["outcome"] == "held"
+
+
+def test_a_lost_go_ahead_is_not_acted_on_later(tmp_path):
+    hub, portal = Hub(), Portal(None, stands=False)          # asked before; the portal will not say yes twice
+    runner = mr.Runner(str(tmp_path), portal, hub)
+    runner._save({**_effect(), "execution": "e", "asked": True})
+    runner.step()
+    assert not hub.merges and [r["outcome"] for r in portal.results] == ["held"]
 
 
 def test_an_unstarted_note_asks_again_before_acting(tmp_path):

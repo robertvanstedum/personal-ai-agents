@@ -424,13 +424,14 @@ def runner_ready(root):
 
 
 def effect_claim(root):
-    with open(_runner_mark(root), "a"):
+    effect = client().claim(EXECUTOR)
+    with open(_runner_mark(root), "a"):           # only a runner the record accepts counts as connected
         os.utime(_runner_mark(root), None)
-    return client().claim(EXECUTOR)
+    return effect
 
 
-def effect_start(work, proposal_no, approval_no, execution):
-    return client().start(work, EXECUTOR, proposal_no, approval_no, execution)
+def effect_start(work, proposal_no, approval_no, execution, target):
+    return client().start(work, EXECUTOR, proposal_no, approval_no, execution, target)
 
 
 def effect_result(work, proposal_no, execution, outcome, detail):

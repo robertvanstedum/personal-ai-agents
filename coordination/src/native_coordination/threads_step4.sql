@@ -9,6 +9,8 @@ ALTER TABLE work_threads.guarded_effect ADD COLUMN IF NOT EXISTS claimed_by text
 ALTER TABLE work_threads.guarded_effect ADD COLUMN IF NOT EXISTS claimed_at timestamptz;
 ALTER TABLE work_threads.guarded_effect ADD COLUMN IF NOT EXISTS started_at timestamptz;
 ALTER TABLE work_threads.guarded_effect ADD COLUMN IF NOT EXISTS execution uuid;
+-- What would actually happen (repository, branch, commit), whichever pull request number it is put under.
+ALTER TABLE work_threads.guarded_effect ADD COLUMN IF NOT EXISTS action_key text;
 ALTER TABLE work_threads.guarded_effect DROP CONSTRAINT IF EXISTS guarded_effect_state_check;
 ALTER TABLE work_threads.guarded_effect ADD CONSTRAINT guarded_effect_state_check
   CHECK (state IN ('proposed','approved','running','done','failed','held','declined','withdrawn'));
@@ -39,7 +41,7 @@ CREATE TRIGGER withdraw_on_stop AFTER UPDATE OF state ON work_threads.work FOR E
 
 CREATE OR REPLACE FUNCTION work_threads.propose_v1(inst text, wid uuid, actor text, cid uuid, tgt text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
-DECLARE hash text; again jsonb; w work%ROWTYPE; p text[]; dig text; txt text; n bigint;
+DECLARE hash text; again jsonb; w work%ROWTYPE; p text[]; dig text; akey text; txt text; n bigint;
 BEGIN
   PERFORM may_act(inst, actor);
   hash := encode(sha256(convert_to(jsonb_build_array('propose', wid, tgt)::text, 'UTF8')), 'hex');
@@ -48,7 +50,8 @@ BEGIN
   p := regexp_match(tgt, '^([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})@([0-9a-f]{40})>([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})$');
   IF p IS NULL OR p[4] ~ '^(refs|heads)/' THEN PERFORM fail('invalid'); END IF;
   dig := encode(sha256(convert_to(jsonb_build_array('merge', tgt)::text, 'UTF8')), 'hex');
-  PERFORM pg_advisory_xact_lock(hashtextextended(inst || ':effect:' || dig, 0));
+  akey := lower(p[1]) || '>' || p[4] || '@' || p[3];
+  PERFORM pg_advisory_xact_lock(hashtextextended(inst || ':effect:' || akey, 0));
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
   again := replay(inst, actor, cid, hash);
@@ -58,15 +61,15 @@ BEGIN
     AND g.content_digest = dig AND effect_state(g) NOT IN ('failed', 'declined') LIMIT 1;
   IF FOUND THEN RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', n, 'created', false); END IF;
   -- The same action approved, under way, unknown or done on another piece of work is not offered a second time.
-  IF EXISTS (SELECT 1 FROM guarded_effect g WHERE g.installation = inst AND g.content_digest = dig
+  IF EXISTS (SELECT 1 FROM guarded_effect g WHERE g.installation = inst AND g.action_key = akey
              AND effect_state(g) IN ('approved', 'running', 'held', 'done')) THEN PERFORM fail('answered'); END IF;
   IF (SELECT count(*) FROM guarded_effect g WHERE g.installation = inst AND g.work_id = wid
       AND effect_state(g) IN ('proposed', 'approved', 'running')) >= 5 THEN PERFORM fail('invalid'); END IF;
   -- The words the owner reads are made from the target, so they cannot say anything else than what would run.
   txt := format('Merge %s#%s at commit %s into %s', p[1], p[2], p[3], p[4]);
   n := append(inst, wid, actor, 'proposal', txt, NULL, NULL, cid, hash);
-  INSERT INTO guarded_effect (installation, work_id, proposal_no, target, content_digest, state, proposed_by)
-    VALUES (inst, wid, n, tgt, dig, 'proposed', actor);
+  INSERT INTO guarded_effect (installation, work_id, proposal_no, target, content_digest, state, proposed_by, action_key)
+    VALUES (inst, wid, n, tgt, dig, 'proposed', actor, akey);
   RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', n, 'created', true);
 END $$;
 
@@ -74,13 +77,14 @@ END $$;
 CREATE OR REPLACE FUNCTION work_threads.decide_v1(inst text, wid uuid, actor text, cid uuid, pno bigint, dig text,
                                                   yes boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
-DECLARE hash text; again jsonb; w work%ROWTYPE; g guarded_effect%ROWTYPE; txt text; n bigint; now_is text;
+DECLARE hash text; again jsonb; w work%ROWTYPE; g guarded_effect%ROWTYPE; txt text; n bigint; now_is text; akey text;
 BEGIN
   IF may_act(inst, actor) <> 'person' THEN PERFORM fail('forbidden'); END IF;
   hash := encode(sha256(convert_to(jsonb_build_array('decide', wid, pno, dig, yes)::text, 'UTF8')), 'hex');
   again := replay(inst, actor, cid, hash);
   IF again IS NOT NULL THEN RETURN again; END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended(inst || ':effect:' || coalesce(dig, ''), 0));
+  SELECT x.action_key INTO akey FROM guarded_effect x WHERE x.installation = inst AND x.work_id = wid AND x.proposal_no = pno;
+  PERFORM pg_advisory_xact_lock(hashtextextended(inst || ':effect:' || coalesce(akey, ''), 0));
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
   IF NOT EXISTS (SELECT 1 FROM member m WHERE m.installation = inst AND m.work_id = wid AND m.participant = actor
@@ -96,8 +100,9 @@ BEGIN
     IF w.state <> 'open' THEN PERFORM fail('closed'); END IF;
     IF now_is NOT IN ('proposed', 'withdrawn', 'expired') THEN PERFORM fail('answered'); END IF;
     IF split_part(g.target, '>', 2) IN ('main', 'master') THEN PERFORM fail('not_enabled'); END IF;
-    IF EXISTS (SELECT 1 FROM guarded_effect o WHERE o.installation = inst AND o.content_digest = dig
-               AND o.work_id <> wid AND effect_state(o) IN ('approved', 'running', 'held', 'done')) THEN
+    IF EXISTS (SELECT 1 FROM guarded_effect o WHERE o.installation = inst AND o.action_key = g.action_key
+               AND (o.work_id, o.proposal_no) <> (wid, pno)
+               AND effect_state(o) IN ('approved', 'running', 'held', 'done')) THEN
       PERFORM fail('answered'); END IF;
     n := append(inst, wid, actor, 'approval', 'Approved, once, for 24 hours: ' || txt, NULL, pno, cid, hash);
     UPDATE guarded_effect SET state = 'approved', approver = actor, approval_no = n,
@@ -143,8 +148,10 @@ BEGIN
   RETURN NULL;
 END $$;
 
--- Asked immediately before the action. One execution is told yes, and only while the yes still stands.
-CREATE OR REPLACE FUNCTION work_threads.start_v1(inst text, wid uuid, actor text, pno bigint, approval bigint, run uuid)
+-- Asked immediately before the action. The go-ahead is given once, for the approved target, while the yes stands. From
+-- that moment Stop can no longer recall it. A lost reply is not given again.
+CREATE OR REPLACE FUNCTION work_threads.start_v1(inst text, wid uuid, actor text, pno bigint, approval bigint, run uuid,
+                                                 tgt text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE w work%ROWTYPE; g guarded_effect%ROWTYPE;
 BEGIN
@@ -154,8 +161,8 @@ BEGIN
   IF NOT FOUND OR w.state <> 'open' THEN RETURN false; END IF;
   SELECT * INTO g FROM guarded_effect x WHERE x.installation = inst AND x.work_id = wid AND x.proposal_no = pno FOR UPDATE;
   IF NOT FOUND OR g.claimed_by IS DISTINCT FROM actor OR g.approval_no IS DISTINCT FROM approval
+     OR g.target IS DISTINCT FROM tgt OR g.started_at IS NOT NULL
      OR g.expires_at <= clock_timestamp() OR effect_state(g) <> 'running' THEN RETURN false; END IF;
-  IF g.started_at IS NOT NULL THEN RETURN g.execution = run; END IF;
   UPDATE guarded_effect SET started_at = clock_timestamp(), execution = run
     WHERE installation = inst AND work_id = wid AND proposal_no = pno;
   RETURN true;
@@ -165,7 +172,7 @@ END $$;
 CREATE OR REPLACE FUNCTION work_threads.finish_v1(inst text, wid uuid, actor text, pno bigint, run uuid, outcome text,
                                                   detail text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
-DECLARE w work%ROWTYPE; g guarded_effect%ROWTYPE; txt text; said text; n bigint;
+DECLARE w work%ROWTYPE; g guarded_effect%ROWTYPE; txt text; said text; n bigint; now_is text;
 BEGIN
   IF may_act(inst, actor) <> 'program' THEN PERFORM fail('forbidden'); END IF;
   IF outcome NOT IN ('done', 'failed', 'held') THEN PERFORM fail('invalid'); END IF;
@@ -181,7 +188,9 @@ BEGIN
   ELSE
     IF g.execution IS DISTINCT FROM run THEN PERFORM fail('not_found'); END IF;
     IF g.state = outcome THEN RETURN jsonb_build_object('work', wid, 'no', g.result_no, 'created', false); END IF;
-    IF NOT (g.state = 'running' OR (g.state = 'held' AND outcome = 'done')) THEN PERFORM fail('answered'); END IF;
+    -- Once it reads 'held' (stored, or by the 15 minutes), only a confirmed result changes that.
+    now_is := effect_state(g);
+    IF NOT (now_is = 'running' OR (now_is = 'held' AND outcome IN ('done', 'held'))) THEN PERFORM fail('answered'); END IF;
   END IF;
   SELECT m.body INTO txt FROM message m WHERE m.installation = inst AND m.work_id = wid AND m.no = pno;
   said := CASE outcome WHEN 'done' THEN 'Done: ' || txt
@@ -208,7 +217,7 @@ END $$;
 REVOKE ALL ON FUNCTION work_threads.effect_state(work_threads.guarded_effect), work_threads.withdraw_on_stop(),
   work_threads.propose_v1(text,uuid,text,uuid,text),
   work_threads.decide_v1(text,uuid,text,uuid,bigint,text,boolean), work_threads.claim_v1(text,text),
-  work_threads.start_v1(text,uuid,text,bigint,bigint,uuid),
+  work_threads.start_v1(text,uuid,text,bigint,bigint,uuid,text),
   work_threads.finish_v1(text,uuid,text,bigint,uuid,text,text), work_threads.effects_v1(text,uuid,text) FROM PUBLIC;
 
 DO $$
@@ -217,7 +226,7 @@ BEGIN
   FOR who IN SELECT DISTINCT a.login FROM work_threads.acts_for a LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION work_threads.propose_v1(text,uuid,text,uuid,text), '
                    'work_threads.decide_v1(text,uuid,text,uuid,bigint,text,boolean), work_threads.claim_v1(text,text), '
-                   'work_threads.start_v1(text,uuid,text,bigint,bigint,uuid), '
+                   'work_threads.start_v1(text,uuid,text,bigint,bigint,uuid,text), '
                    'work_threads.finish_v1(text,uuid,text,bigint,uuid,text,text), '
                    'work_threads.effects_v1(text,uuid,text) TO %I', who);
   END LOOP;

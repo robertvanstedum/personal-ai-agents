@@ -25,7 +25,8 @@ NEVER_INTO = ("main", "master")
 TARGET = re.compile(r"([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})@([0-9a-f]{40})>"
                     r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
 # GitHub received the request and said no. Anything else that goes wrong after sending leaves the outcome unknown.
-REFUSED = re.compile(r"HTTP (403|404|409|422)\b")
+REFUSED = re.compile(r"^gh: [^\n]*\(HTTP (403|404|409|422)\)[ \t]*$", re.M)
+GRANT_GOOD_S = 30            # a go-ahead older than this (the Mac slept, say) is not acted on
 POLL_S = 30
 GH_S = 90
 GH = os.environ.get("MINIMOI_GH") or "/opt/homebrew/bin/gh"
@@ -91,7 +92,10 @@ def carry_out(target, start, run=gh):
         why = "That is the repository's main branch."
     if why:
         return "failed", why + " Nothing was tried."
-    if not start():
+    granted = start()
+    if granted == "unconfirmed":
+        return "held", "The go-ahead could not be confirmed, so nothing was sent from here. Check the pull request."
+    if not granted:
         return "skipped", "The approval no longer stands. Nothing was tried."
     if merged:
         return "done", "It was already merged."
@@ -157,8 +161,16 @@ class Runner:
 
     def _act(self, note):
         def start():
-            if not (self.post({"phase": "effect_start", **self._ids(note)}) or {}).get("ok"):
-                return False
+            again = note.get("asked")
+            note["asked"] = True
+            self._save(note)
+            asked_at = time.time()
+            answer = self.post({"phase": "effect_start", "target": note["target"], **self._ids(note)}) or {}
+            if not answer.get("ok"):
+                # Refused after an earlier ask: that one may have been granted and its answer lost.
+                return "unconfirmed" if again else False
+            if time.time() - asked_at > GRANT_GOOD_S:
+                return "unconfirmed"
             note["started"] = True                     # written before the request, so a restart only looks
             self._save(note)
             return True
