@@ -23,6 +23,8 @@ CALLS = (
     "reopen_v1(text,uuid,text,uuid,text)",
     "outcome_v1(text,uuid,text)",
     "list_v1(text,text,integer)",
+    "propose_manual_v1(text,uuid,text,uuid,text,text)",
+    "done_by_owner_v1(text,uuid,text,uuid,bigint,text)",
     "propose_v1(text,uuid,text,uuid,text)",
     "decide_v1(text,uuid,text,uuid,bigint,text,boolean)",
     "claim_v1(text,text)",
@@ -47,7 +49,7 @@ def install(dsn):
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
         new = not cur.fetchone()[0]
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
-                                                  "threads_step5.sql"]:
+                                                  "threads_step5.sql", "threads_step6.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -158,6 +160,14 @@ class Threads:
 
     def works(self, actor, limit=100):
         return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
+
+    def propose_manual(self, work, actor, command, what, content):
+        return self._call("SELECT work_threads.propose_manual_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), what, content))
+
+    def done_by_owner(self, work, actor, command, proposal_no, digest):
+        return self._call("SELECT work_threads.done_by_owner_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), proposal_no, digest))
 
     def pending(self, actor):
         found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))

@@ -107,7 +107,8 @@ BEGIN
   IF yes THEN
     IF w.state <> 'open' THEN PERFORM fail('closed'); END IF;
     IF now_is NOT IN ('proposed', 'withdrawn', 'expired') THEN PERFORM fail('answered'); END IF;
-    IF split_part(g.target, '>', 2) IN ('main', 'master') THEN PERFORM fail('not_enabled'); END IF;
+    -- Only a merge has a program that can carry it out. Money and outside publishing are the owner's own to do.
+    IF g.kind <> 'merge' OR split_part(g.target, '>', 2) IN ('main', 'master') THEN PERFORM fail('not_enabled'); END IF;
     IF EXISTS (SELECT 1 FROM guarded_effect o WHERE o.installation = inst AND o.action_key = g.action_key
                AND (o.work_id, o.proposal_no) <> (wid, pno)
                AND effect_state(o) IN ('approved', 'running', 'held', 'done')) THEN
@@ -135,7 +136,7 @@ BEGIN
   IF may_act(inst, actor) <> 'program' THEN PERFORM fail('forbidden'); END IF;
   FOR c IN SELECT x.work_id, x.proposal_no FROM guarded_effect x
       JOIN work y ON y.installation = x.installation AND y.id = x.work_id AND y.state = 'open'
-      WHERE x.installation = inst AND (effect_state(x) = 'approved'
+      WHERE x.installation = inst AND x.kind = 'merge' AND (effect_state(x) = 'approved'
         OR (effect_state(x) = 'running' AND x.started_at IS NULL AND x.claimed_by = actor))
       ORDER BY (x.state <> 'running'), x.expires_at
   LOOP

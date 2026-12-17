@@ -83,6 +83,7 @@ function proposals(view) {
   $('proposals').hidden = !effects.length && !lookups.length;
   $('proposals').querySelector('ul').replaceChildren(...effects.map(e => {
     const li = el('li');
+    if (e.kind !== 'merge') return yours(li, e);
     const link = el('a', '', `${e.repo}#${e.number}`);
     link.href = e.url;
     link.target = '_blank';
@@ -186,6 +187,24 @@ $('reopen').addEventListener('click', () => {
   const reason = $('reason').value.trim();
   if (reason) settle('reopen', { reason }, $('reopen'));
 });
+
+// Money and outside publishing: nothing here does either, so the buttons only record what the owner did.
+function yours(li, e) {
+  const what = el('p', 'body', `${e.kind === 'spend' ? 'Spend money' : 'Publish outside'}: ${e.what}`);
+  const said = e.state === 'done' ? 'You did this.' : STATES[e.state] || e.state;
+  li.append(what, el('p', 'meta', `proposed by ${e.by}`), el('p', 'meta', e.state === 'proposed' ? 'Nothing here can do this. Do it yourself if you want it.' : said));
+  if (e.state === 'proposed') {
+    const buttons = el('p', 'controls');
+    for (const [label, yes] of [['I did this', true], ['Decline', false]]) {
+      const button = el('button', '', label);
+      button.type = 'button';
+      button.addEventListener('click', () => decide(e, yes, button));
+      buttons.append(button);
+    }
+    li.append(buttons);
+  }
+  return li;
+}
 
 const decisions = {};                        // a repeat of an unconfirmed press keeps its id
 

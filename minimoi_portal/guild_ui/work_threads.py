@@ -37,6 +37,9 @@ PROPOSAL = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,10
 # owner is still shown, and approves, one exact commit.
 LOOKUP = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})"
                     r"(?: into ([A-Za-z0-9_][A-Za-z0-9._/-]{0,99}))?")
+# Spending money and publishing outside: no program here does either. The line puts exactly what it would take in front of
+# the owner, who does it or does not.
+MANUAL = re.compile(r"PROPOSE (SPEND|PUBLISH): (\S.{0,1799})")
 LOOKUP_KEPT_S = 3600
 LOOKUPS_PER_WORK = 5
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
@@ -358,7 +361,10 @@ def _hand_over(root, store, a):
               "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
               "exactly: PROPOSE MERGE <owner/repo>#<number> at <full 40-character commit> into <branch>. If you cannot "
               "read the commit, end with only PROPOSE MERGE <owner/repo>#<number> and it will be looked up. Only the "
-              "owner can approve it.")
+              "owner can approve it.\n"
+              "If the task needs money spent, or anything published or sent to someone outside this work, do not do it. "
+              "End your report with one line: PROPOSE SPEND: <amount, to whom, for what> or PROPOSE PUBLISH: <where, and "
+              "exactly what>. The owner decides and does it themselves.")
     ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
                       conversation_id=a["source_key"], origin="owner_message_via_mc",
                       attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
@@ -383,6 +389,13 @@ def lookup_in(text):
     lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
     found = LOOKUP.fullmatch(lines[-1].strip("`")) if lines else None
     return (found[1], int(found[2]), found[3] or "") if found else None
+
+
+def manual_in(text):
+    """('spend' or 'publish', what it would take) when the last line proposes one of those."""
+    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
+    found = MANUAL.fullmatch(lines[-1].strip("`")) if lines else None
+    return (found[1].lower(), found[2].strip()) if found else None
 
 
 def _lookup_dir(root):
@@ -476,6 +489,11 @@ def lookup_result(root, lookup_key, commit, branch, detail):
 def _propose(root, store, work, who, rid, text):
     from native_coordination.threads import Refused
     target = proposal_in(text)
+    if manual_in(text):
+        try:
+            store.propose_manual(work, who, key("propose", rid), *manual_in(text))
+        except Exception as exc:
+            LOG.warning("a proposal was not recorded (%s)", exc.code if isinstance(exc, Refused) else type(exc).__name__)
     if not target and lookup_in(text):
         try:
             _ask_lookup(root, work, who, rid, lookup_in(text))
@@ -661,6 +679,14 @@ def decide(svc, conversation_id, command_id, proposal_no, digest, yes):
     work = find(conversation_id, store)
     if not work:
         return None
+    manual = any(e["no"] == proposal_no and e.get("kind", "merge") != "merge" for e in _effects(store, work))
+    if yes and manual:                            # their own record that they did it; nothing is carried out here
+        try:
+            store.done_by_owner(work, OWNER, key("decide", command_id), proposal_no, digest)
+        except Refused as exc:
+            return {"refused": {"key_conflict": "That is not the proposal you were shown.",
+                                "answered": "That proposal has already been settled."}.get(exc.code, "Not recorded.")}
+        return {}
     if yes and not runner_ready(svc.root):
         return {"refused": "Nothing can carry this out yet: the merge runner is not connected."}
     try:
@@ -680,10 +706,14 @@ def _effects(store, work):
         LOG.warning("proposals unavailable (%s)", type(exc).__name__)
         return out
     for e in found:
+        if e.get("kind", "merge") != "merge":
+            out.append({"no": e["no"], "digest": e["digest"], "state": e["state"], "kind": e["kind"], "what": e["target"],
+                        "by": NAMES.get(e["proposed_by"], e["proposed_by"])})
+            continue
         repo, rest = e["target"].split("#", 1)
         number, rest = rest.split("@", 1)
         sha, branch = rest.split(">", 1)
-        out.append({"no": e["no"], "digest": e["digest"], "state": e["state"], "repo": repo, "number": int(number),
+        out.append({"no": e["no"], "digest": e["digest"], "state": e["state"], "kind": "merge", "repo": repo, "number": int(number),
                     "commit": sha, "branch": branch, "by": NAMES.get(e["proposed_by"], e["proposed_by"]),
                     "expires_at": e["expires_at"], "releases": branch in NEVER_INTO,
                     "url": f"https://github.com/{repo}/pull/{number}",

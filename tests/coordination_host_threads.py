@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from flask import Flask
 
 from core.agent_requests import ledger
+from native_coordination.threads import Refused
 from core.supervision.relay import Relay
 from minimoi_portal.guild_ui import agent_ask, work_threads, work_threads_api
 from native_coordination import threads as T
@@ -410,6 +411,33 @@ assert row["state"] == "concluded" and row["decision"].startswith("Concluded:") 
 assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000001", "reason": " "}, cid=BARE)[0] == 409
 assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000002", "reason": "checks failed"}, cid=BARE)[0] == 200
 assert call(work_threads_api.read, cid=BARE)[1]["thread"]["state"] == "open"
+# Spending and publishing: an agent can only write down what it would take; the owner does it, or not.
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "Ask Codex whether to buy it."}, "note-34", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+assert "PROPOSE SPEND" in ledger.load(root, asked)["request"]["action"]
+mac(asked, "codex", "Worth it.\nPROPOSE SPEND: 12 EUR to Example GmbH for one month of the service")
+work_threads.tick(root, send=False)
+spend = [e for e in call(work_threads_api.read, cid=BARE)[1]["effects"] if e["kind"] == "spend"][0]
+assert spend["state"] == "proposed" and spend["what"].startswith("12 EUR") and runner.step() is None
+work = work_threads.find(BARE)
+for attempt_ in (lambda: work_threads.client().decide(work, "owner", work_threads.key("x1"), spend["no"], spend["digest"], True),
+                 lambda: work_threads.client().done_by_owner(work, "mc", work_threads.key("x2"), spend["no"], spend["digest"]),
+                 lambda: work_threads.client().done_by_owner(work, "codex", work_threads.key("x3"), spend["no"], spend["digest"])):
+    try:
+        attempt_()
+        raise AssertionError("something other than the owner's own record settled it")
+    except Refused:
+        pass
+assert call(work_threads_api.decide, "POST", {"id": "decide-000010", "no": spend["no"], "digest": spend["digest"], "yes": True},
+            cid=BARE) == (200, {"ok": True})
+shown = call(work_threads_api.read, cid=BARE)[1]
+assert [e["state"] for e in shown["effects"] if e["kind"] == "spend"] == ["done"]
+assert shown["messages"][-1]["body"].startswith("Done by the owner: Spend money: 12 EUR") and len(Hub.merged) == 1
+assert work_threads.manual_in("PROPOSE PUBLISH: the public site: the release note\nthen more") is None
+assert work_threads.manual_in("PROPOSE PUBLISH: the public site: the release note") == ("publish", "the public site: the release note")
+print("PASS 14 spending and publishing are only written down; the owner does them and says so")
+
 from jinja2 import Environment, FileSystemLoader
 pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
 html = pages.get_template("guild_floor/work_list.html").render(
