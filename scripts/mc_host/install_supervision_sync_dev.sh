@@ -33,7 +33,8 @@ cat > "$PLIST" <<EOF
     <key>MINIMOI_AGENT_REQUESTS_DIR</key><string>$HOME/minimoi-staging/data/guild/agent_requests</string>
     <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
   </dict>
-  <key>StartInterval</key><integer>30</integer>
+  <key>StartInterval</key><integer>5</integer>
+  <key>ThrottleInterval</key><integer>5</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$ROOT/sync.log</string>
   <key>StandardErrorPath</key><string>$ROOT/sync.log</string>
@@ -41,5 +42,5 @@ cat > "$PLIST" <<EOF
 EOF
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "installed $LABEL (every 30 s; log $ROOT/sync.log)"
+echo "installed $LABEL (every 5 s; log $ROOT/sync.log)"
 security find-generic-password -s minimoi_supervision -a sync_token_dev -w | tr -d '\n' | shasum -a 256 | cut -d' ' -f1
