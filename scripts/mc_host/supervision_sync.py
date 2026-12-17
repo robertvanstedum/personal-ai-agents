@@ -388,6 +388,12 @@ def relay_events(relayed, sent):
     return [e for _, e in found], skip
 
 
+def _failed(what, exc):
+    """One line for the log, with the time: a pull that waits on this Mac is traced to the call that failed."""
+    code = getattr(exc, "code", None)
+    print(f"{_now()} supervision sync{what} failed: {type(exc).__name__}" + (f" {code}" if code else ""), file=sys.stderr)
+
+
 def relay_up(secret, now):
     """The agents' replies to Robert's relayed requests, packed under RELAY_BYTES (always at least one), and which
     agents are listening. A reply production refused for want of its relay marker is tried again next time."""
@@ -593,11 +599,11 @@ def up(secret, now=None):
     try:
         answer.update(relay_up(secret, now))
     except Exception as exc:                           # e.g. a production without the relay yet: decisions still go down
-        print(f"supervision sync: relay up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": relay up", exc)
     try:
         answer.update(connection_up(secret, now))
     except Exception as exc:                           # e.g. a production without #778 yet: everything else still syncs
-        print(f"supervision sync: connection up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": connection up", exc)
     return answer
 
 
@@ -657,5 +663,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        print(f"supervision sync failed: {type(exc).__name__}", file=sys.stderr)
+        _failed("", exc)
         sys.exit(1)

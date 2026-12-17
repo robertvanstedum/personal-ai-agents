@@ -781,7 +781,9 @@ def view(svc, conversation_id, after=0):
             state = ("the thread is too long to send" if too_long and not doc else
                      "waiting to be collected" if not doc else
                      "asked for something first" if doc["needs_you"] else
-                     "working on it" if doc["stage"] in ("acknowledged", "working") else "on its way")
+                     ("working on it" if svc.listening(a["target"]) else
+                      "it had this when its connection dropped, and no answer has come") if doc["stage"] in ("acknowledged", "working")
+                     else "on its way")
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
     if got["work"]["state"] == "stopped":
         waiting = _held(svc, *_all(store, work))

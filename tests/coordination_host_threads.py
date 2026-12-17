@@ -438,6 +438,26 @@ assert work_threads.manual_in("PROPOSE PUBLISH: the public site: the release not
 assert work_threads.manual_in("PROPOSE PUBLISH: the public site: the release note") == ("publish", "the public site: the release note")
 print("PASS 14 spending and publishing are only written down; the owner does them and says so")
 
+# An agent that drops mid-answer is not shown as still working.
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "A long one."}, "note-35", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+ledger.receipt(root, asked, "codex")
+
+
+def waiting_state():
+    return call(work_threads_api.read, cid=BARE)[1]["waiting"][-1]["state"]
+
+
+assert waiting_state() == "working on it"
+os.utime(Path(root) / "pending" / "codex.armed", (1, 1))
+assert waiting_state() == "it had this when its connection dropped, and no answer has come", waiting_state()
+listen("codex")
+ledger.result(root, asked, "codex", "Done after all.")
+work_threads.tick(root, send=False)
+assert call(work_threads_api.read, cid=BARE)[1]["messages"][-1]["body"] == "Done after all."
+print("PASS 15 a dropped agent shows as dropped, and its late answer still lands once")
+
 from jinja2 import Environment, FileSystemLoader
 pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
 html = pages.get_template("guild_floor/work_list.html").render(
