@@ -119,3 +119,17 @@ assert portal.read(work, "owner")["work"]["lead"] == "codex"
 assert [m["role"] for m in portal.read(work, "owner")["members"] if m["participant"] == "mc"] == ["contributor"]
 assert answer["no"] > ask["no"]
 print("PASS grants, membership and the lead decide who reads and who asks")
+
+c = psycopg2.connect(dsn("portal"))
+try:
+    with c, c.cursor() as cur:
+        cur.execute("CREATE TEMP TABLE acts_for (installation text, login name, participant text, kind text)")
+        cur.execute("INSERT INTO acts_for VALUES (%s, 'portal', 'grok', 'person')", (INST,))
+        try:
+            cur.execute("SELECT work_threads.read_v1(%s,%s,'grok',0,10)", (INST, work))
+            raise AssertionError("a temporary table stood in for the grants")
+        except psycopg2.errors.RaiseException as exc:
+            assert "work_threads:forbidden" in str(exc)
+finally:
+    c.close()
+print("PASS a caller's temporary table cannot stand in for the grants")

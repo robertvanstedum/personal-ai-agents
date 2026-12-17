@@ -1,5 +1,6 @@
 -- Work threads (Spec 60, annex 60A), step 1: open, post, join, leave, set lead, read.
 -- The thread is the record. Logins call these functions and hold no table access.
+-- Every function puts pg_temp last, so a caller's temporary table can never stand in for one of these.
 CREATE SCHEMA work_threads;
 REVOKE ALL ON SCHEMA work_threads FROM PUBLIC;
 
@@ -49,12 +50,12 @@ CREATE TABLE work_threads.guarded_effect (
   PRIMARY KEY (installation, work_id, proposal_no));
 
 CREATE FUNCTION work_threads.fail(code text) RETURNS void LANGUAGE plpgsql
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 BEGIN RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'work_threads:' || code; END $$;
 
 -- The kind of the participant this login may act for, or a refusal.
 CREATE FUNCTION work_threads.may_act(inst text, actor text) RETURNS text LANGUAGE plpgsql STABLE
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE k text;
 BEGIN
   SELECT a.kind INTO k FROM acts_for a WHERE a.installation = inst AND a.login = session_user AND a.participant = actor;
@@ -63,13 +64,13 @@ BEGIN
 END $$;
 
 CREATE FUNCTION work_threads.is_member(inst text, wid uuid, who text) RETURNS boolean LANGUAGE sql STABLE
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM member m WHERE m.installation = inst AND m.work_id = wid
                  AND m.participant = who AND m.until_no IS NULL) $$;
 
 -- The original result of a command already committed, or null. Changed input under the same command is refused.
 CREATE FUNCTION work_threads.replay(inst text, actor text, cid uuid, hash text) RETURNS jsonb LANGUAGE plpgsql STABLE
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE r record;
 BEGIN
   SELECT m.work_id, m.no, m.input_hash, w.short_ref INTO r FROM message m
@@ -84,7 +85,7 @@ END $$;
 -- The caller holds the work row lock.
 CREATE FUNCTION work_threads.append(inst text, wid uuid, actor text, k text, txt text, tgt text, reply bigint,
                                     cid uuid, hash text) RETURNS bigint LANGUAGE plpgsql
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE n bigint;
 BEGIN
   UPDATE work SET last_no = last_no + 1 WHERE installation = inst AND id = wid RETURNING last_no INTO n;
@@ -97,7 +98,7 @@ END $$;
 
 CREATE FUNCTION work_threads.open_v1(inst text, actor text, cid uuid, skind text, skey text, ttl text, dom text,
                                      leader text, txt text) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE wid uuid; ref text; hash text; again jsonb; old record;
 BEGIN
   IF may_act(inst, actor) <> 'person' THEN PERFORM fail('forbidden'); END IF;
@@ -131,7 +132,7 @@ END $$;
 
 CREATE FUNCTION work_threads.post_v1(inst text, wid uuid, actor text, cid uuid, k text, txt text, tgt text,
                                      reply bigint, limited text[]) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, work_threads AS $$
+SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE who text; hash text; again jsonb; w work%ROWTYPE; prior message%ROWTYPE; n bigint;
 BEGIN
   who := may_act(inst, actor);
@@ -166,7 +167,7 @@ BEGIN
 END $$;
 
 CREATE FUNCTION work_threads.member_v1(inst text, wid uuid, actor text, cid uuid, op text, who text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE akind text; hash text; again jsonb; w work%ROWTYPE; n bigint; held text;
 BEGIN
   akind := may_act(inst, actor);
@@ -210,7 +211,7 @@ END $$;
 
 -- Current membership gives the history from number 1. No read changes anything.
 CREATE FUNCTION work_threads.read_v1(inst text, wid uuid, actor text, after_no bigint, lim integer)
-RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads AS $$
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE w work%ROWTYPE; rows jsonb; upto bigint;
 BEGIN
   PERFORM may_act(inst, actor);
@@ -231,7 +232,7 @@ BEGIN
 END $$;
 
 CREATE FUNCTION work_threads.find_v1(inst text, actor text, skind text, skey text) RETURNS uuid
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads AS $$
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 BEGIN
   PERFORM may_act(inst, actor);
   RETURN (SELECT w.id FROM work w WHERE w.installation = inst AND w.source_kind = skind AND w.source_key = skey
@@ -240,7 +241,7 @@ END $$;
 
 -- Asks in open works that nobody has answered, oldest first, for works this participant is on.
 CREATE FUNCTION work_threads.pending_v1(inst text, actor text) RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads AS $$
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 BEGIN
   PERFORM may_act(inst, actor);
   RETURN (SELECT coalesce(jsonb_agg(jsonb_build_object('work', w.id, 'ref', w.short_ref, 'no', m.no,
