@@ -1529,6 +1529,7 @@
     }
   ],
   "not_jobs": [
+    {"defined_in": "scripts/mc_host/workshop_status.py", "why": "reads the Mac's launchd definitions to report which programs are up; it schedules nothing"},
     {
       "defined_in": "docker-compose.records-production.yml::restart:",
       "why": "minimoi-records is a long-running service (healthcheck), default off; restart \"no\" because scripts/rooms/deployment.py requires it (#656 tried unless-stopped on 17 Nov and the Guildhall gate refused it), not a one-shot job"
