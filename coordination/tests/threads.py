@@ -120,6 +120,18 @@ assert [m["role"] for m in portal.read(work, "owner")["members"] if m["participa
 assert answer["no"] > ask["no"]
 print("PASS grants, membership and the lead decide who reads and who asks")
 
+head = portal.read(work, "owner")["work"]["head"]
+assert portal.ack(work, "codex", 2) == {"through": 2, "created": True}
+assert portal.ack(work, "codex", 2)["created"] is False and portal.ack(work, "codex", 1)["through"] == 2
+assert portal.ack(work, "codex", head)["created"] is True
+refused("invalid", portal.ack, work, "codex", head + 1)
+refused("invalid", portal.ack, work, "codex", 0)
+refused("not_found", portal.ack, work, "claude-code", 1)                       # it left this work
+reached = {c["participant"]: c["through"] for c in portal.cursors(work, "owner")}
+assert reached == {"codex": head, "mc": None, "owner": None}, reached
+assert T.install(OWNER) is False and len(portal.cursors(work, "owner")) == 3   # step 2 runs again harmlessly
+print("PASS a member's acknowledged position only moves forward, only to what exists, and is kept per membership")
+
 c = psycopg2.connect(dsn("portal"))
 try:
     with c, c.cursor() as cur:

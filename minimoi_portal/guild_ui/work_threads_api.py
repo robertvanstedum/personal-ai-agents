@@ -62,6 +62,25 @@ def note(cid):
     return jsonify({"ok": True, "no": posted["no"]})
 
 
+def seen(cid):
+    """How far the owner's page has shown him, while it is in front."""
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    through = (request.get_json(silent=True) or {}).get("through")
+    if type(through) is not int or through < 1:
+        return json_error("invalid", "Bad position.", 422)
+    try:
+        done = work_threads.read_to(svc, conv["id"], through)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread position not recorded (%s)", type(exc).__name__)
+        return json_error("unavailable", "Not recorded.", 503)
+    return jsonify({"ok": done is not None})
+
+
 def _base_url():
     from . import agent_ask
     return agent_ask._api().cfg()["base_url"]

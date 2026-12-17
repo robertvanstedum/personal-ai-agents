@@ -58,7 +58,7 @@ work_threads.tick(root, send=True)
 assert not Relay(root).pull(), "no listener yet: the question waits on the thread"
 shown = work_threads.view(svc, CID)
 assert shown["waiting"][0]["state"] == "waiting to be collected"
-assert [p["state"] for p in shown["presence"]] == ["never seen", "never seen"]
+assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 2
 print("PASS 1 an ask goes on the thread with no approval and waits while the agent is not seen")
 
 # 2. The connection is seen: the whole thread goes with the request, once.
@@ -75,6 +75,8 @@ work_threads.tick(root, send=False)
 shown = work_threads.view(svc, CID)
 assert [m["kind"] for m in shown["messages"]] == ["request", "system", "ask", "answer"] and shown["waiting"] == []
 assert shown["messages"][-1]["body"] == "Not without a key." and shown["messages"][-1]["author"] == "codex"
+reached = {c["participant"]: c["through"] for c in shown["cursors"]}
+assert reached["codex"] == 3 and reached["owner"] is None, reached          # it was served the thread up to its ask
 print("PASS 2 the report returns as the agent's answer in the thread, once")
 
 # 3. The owner adds a clarification; the second reviewer reads it without anything being copied by hand.
@@ -180,6 +182,63 @@ with app.test_request_context("/x", method="POST", json={"code": "abc", "op": "a
     made = agent_ask.handoff_action(CID)
     assert made.status_code == 409 and "sends nothing new" in made.get_json()["message"]
 print("PASS 7 the earlier route sends nothing new while threads are on")
+work_threads_api.check_write = lambda base: None
+head = call(work_threads_api.read)[1]["thread"]["head"]
+assert call(work_threads_api.seen, "POST", {"through": head}) == (200, {"ok": True})
+assert call(work_threads_api.seen, "POST", {"through": head + 5})[0] == 503
+assert call(work_threads_api.seen, "POST", {"through": "1"})[0] == 422
+assert {c["participant"]: c["through"] for c in call(work_threads_api.read)[1]["cursors"]}["owner"] == head
+
+# An agent that drops away shows as absent before it is asked, keeps its question, and gets everything on return.
+os.utime(os.path.join(root, "pending", "claude-code.armed"), (1, 1))
+shown = work_threads.view(svc, CID)
+assert [p["state"] for p in shown["presence"] if p["participant"] == "claude-code"][0].startswith("not connected since ")
+made = svc.ask({"id": CID}, {"text": "Ask Claude Code to sum up."}, "note-12", ["claude-code"])
+assert "has not been seen" in svc.words(made)
+work_threads.tick(root, send=True)
+assert not ledger.load(root, made[0]["request_id"])
+work_threads.mirror(CID, "Added while it was away.", "note-13", svc.scrub)
+listen("claude-code")
+work_threads.ar.create_request = real
+for ask_ in work_threads.client().pending("mc"):                             # anything still open for it is answered first
+    rid = work_threads.request_id(ask_["work"], ask_["no"], ask_["target"])
+    if ask_["target"] == "claude-code" and ledger.load(root, rid):
+        ledger.result(root, rid, "claude-code", "Done.")
+work_threads.tick(root, send=True)
+assert "Added while it was away." in ledger.read_attachment(root, made[0]["request_id"])
+print("PASS 8 an absent agent shows as absent, keeps its question and catches up from the whole thread")
+
+# Master Craftsman's own tool puts his words on the thread and proposes no card.
+from unittest import mock
+from core.mc_tools import effects
+from core.mc_tools.service import Caller, ToolService
+from core.mc_tools import catalogue
+from minimoi_portal.guild_ui.mc_tools_wiring import agent_asker
+from tests.mc_tools.test_agent_ask_tool import _Conn, _Receipts
+
+os.environ["MINIMOI_CARD_READS"] = "1"
+receipts = _Receipts()
+patches = [mock.patch.object(effects, name, fn) for name, fn in (
+    ("receipt_exists", receipts.exists), ("begin_standing_effect", receipts.begin), ("reconcile_effect", receipts.reconcile),
+    ("record_evidence", lambda *a, **k: "ev-1"), ("RECEIPTS", SimpleNamespace(finish=receipts.finish, read=receipts.read)))]
+for p in patches:
+    p.start()
+OTHER, WORDS_ = "c-abcdefabcdef", "Ask Codex to check the phone path."
+tool = ToolService(lambda: _Conn(), principal="robert", environment="prod", read_owner_note=lambda c, n: {"text": WORDS_},
+                   agent_ask=agent_asker(svc))
+bound = SimpleNamespace(conversation_id=OTHER, note_request_id="note-tool-1", policy_version="p", context=lambda *a: None)
+tool._bind = lambda conn, caller: bound
+tool._bind_again = lambda conn, caller, b: bound
+caller = Caller("guild:robert:" + OTHER, "mc-chat", "run-1", "call-1", None, "minimoi_agent_ask",
+                SimpleNamespace(tier=2, max_operations_per_turn=1))
+made = tool._agent_ask(catalogue.validate("minimoi_agent_ask", {"to": ["codex"], "title": "phone path"}), caller, None)
+assert made["code"] == "asked", made
+seen_ = work_threads.view(svc, OTHER)
+assert [m["kind"] for m in seen_["messages"]] == ["request", "system", "ask"] and seen_["messages"][0]["body"] == WORDS_
+for p in patches:
+    p.stop()
+print("PASS 9 Master Craftsman's tool puts the owner's words on the thread and proposes no card")
+
 host._principal = lambda: "someone else"
 assert call(work_threads_api.read)[0] == 403
 print("PASS 6 the page reads what is new and adds the owner's note once; others are refused")

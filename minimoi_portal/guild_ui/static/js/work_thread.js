@@ -4,6 +4,8 @@ const $ = id => document.getElementById(id);
 let after = 0;
 let names = {};
 let pending = null;                       // the note being sent keeps its id until the server confirms it
+let shownTo = 0;                          // the last number on screen
+let toldTo = 0;                           // the last number reported as shown
 let timer = null;
 let busy = false;
 
@@ -13,6 +15,8 @@ function el(tag, className, text) {
   if (text !== undefined) node.textContent = text;
   return node;
 }
+
+let lastSaid = null;
 
 function line(m) {
   const li = el('li', m.kind === 'system' ? 'system' : (m.author === 'owner' ? 'owner' : ''));
@@ -24,7 +28,10 @@ function line(m) {
   meta.append(el('span', 'who', names[m.author] || m.author));
   const what = { request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered ${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${m.no} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
-  li.append(meta, el('p', 'body', m.body));
+  // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
+  if (m.kind === 'ask' && m.body === lastSaid) li.append(meta);
+  else li.append(meta, el('p', 'body', m.body));
+  if (m.kind === 'request' || m.kind === 'note') lastSaid = m.body;
   return li;
 }
 
@@ -41,8 +48,26 @@ function show(view) {
     $('messages').append(line(m));
     after = m.no;
   }
+  shownTo = after;
+  $('reached').textContent = view.cursors.filter(c => c.participant !== 'mc' && c.participant !== 'owner' && c.through)
+    .map(c => `${names[c.participant] || c.participant} has received up to ${c.through}`).join(' · ');
+  report();
   $('waiting').replaceChildren(...view.waiting.map(w => el('li', '', `Message ${w.no} to ${w.name}: ${w.state}`)));
   if (atEnd && view.messages.length) window.scrollTo(0, document.body.scrollHeight);
+}
+
+function headers() {
+  return { 'Content-Type': 'application/json', 'X-CSRF-Token': document.body.dataset.csrf, 'X-Record-Mode': 'on_record' };
+}
+
+async function report() {
+  if (document.hidden || shownTo <= toldTo) return;
+  const through = shownTo;
+  toldTo = through;
+  try {
+    const r = await fetch(document.body.dataset.seen, { method: 'POST', headers: headers(), body: JSON.stringify({ through }) });
+    if (!r.ok) toldTo = 0;
+  } catch { toldTo = 0; }
 }
 
 async function look() {
@@ -74,7 +99,7 @@ $('add').addEventListener('submit', async event => {
   try {
     const r = await fetch(api, {
       method: 'POST', body: JSON.stringify(pending),
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': document.body.dataset.csrf, 'X-Record-Mode': 'on_record' },
+      headers: headers(),
     });
     if (r.ok) { pending = null; $('text').value = ''; $('status').textContent = ''; look(); }
     else $('status').textContent = (await r.json().catch(() => ({}))).message || 'Not added.';

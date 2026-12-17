@@ -14,6 +14,8 @@ CALLS = (
     "read_v1(text,uuid,text,bigint,integer)",
     "find_v1(text,text,text,text)",
     "pending_v1(text,text)",
+    "ack_v1(text,uuid,text,bigint)",
+    "cursors_v1(text,uuid,text)",
 )
 
 
@@ -27,13 +29,13 @@ class Refused(Exception):
 
 
 def install(dsn):
-    """Run once with the deployment owner. Leaves an existing installation as it is."""
+    """Run with the deployment owner. An existing record is left as it is; later steps only add. True when new."""
     with transaction(dsn) as cur:
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
-        if cur.fetchone()[0]:
-            return False
-        cur.execute(files(__package__).joinpath("threads.sql").read_text(encoding="utf8"))
-        return True
+        new = not cur.fetchone()[0]
+        for name in (["threads.sql"] if new else []) + ["threads_step2.sql"]:
+            cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
+        return new
 
 
 def grant(dsn, installation, login, participants):
@@ -87,6 +89,12 @@ class Threads:
     def find(self, actor, source_kind, source_key):
         return self._call("SELECT work_threads.find_v1(%s,%s,%s,%s)",
                           (self.installation, actor, source_kind, source_key))
+
+    def ack(self, work, actor, through):
+        return self._call("SELECT work_threads.ack_v1(%s,%s,%s,%s)", (self.installation, str(work), actor, through))
+
+    def cursors(self, work, actor):
+        return self._call("SELECT work_threads.cursors_v1(%s,%s,%s)", (self.installation, str(work), actor))
 
     def pending(self, actor):
         found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))

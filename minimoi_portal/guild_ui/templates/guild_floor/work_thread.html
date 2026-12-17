@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
   <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>
 </head>
-<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-csrf="{{ csrf }}">
+<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-csrf="{{ csrf }}">
   <main>
     <header>
       <a href="{{ url_for('.floor') }}">Back to the Shop floor</a>
@@ -19,6 +19,7 @@
     <p id="empty" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
     <ol id="messages" aria-live="polite"></ol>
     <ul id="waiting"></ul>
+    <p id="reached"></p>
     <form id="add" hidden>
       <label for="text">Add to the thread. Whoever is asked next reads it.</label>
       <textarea id="text" rows="3" maxlength="16000"></textarea>

@@ -1352,4 +1352,5 @@ RULES = [
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),
     ("/conversations/<cid>/thread", "api_work_thread", work_threads_api.read, ["GET"]),
     ("/conversations/<cid>/thread", "api_work_thread_note", work_threads_api.note, ["POST"]),
+    ("/conversations/<cid>/thread/seen", "api_work_thread_seen", work_threads_api.seen, ["POST"]),
 ]

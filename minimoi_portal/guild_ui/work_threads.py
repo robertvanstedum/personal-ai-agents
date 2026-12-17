@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import time
 import uuid
 
 from core import agent_requests as ar
@@ -163,7 +165,15 @@ def words(made):
 
 
 def guide(conversation_id):
-    text = ["Work threads are on. Asking Codex or Claude Code (your ask tool, when Robert asks) puts the question straight "
+    text = []
+    try:
+        from . import agent_ask
+        svc = agent_ask.service()
+        if svc:
+            text.append("Right now: " + "; ".join(f"{p['name']} is {p['state']}" for p in presence(svc)) + ".")
+    except Exception as exc:
+        LOG.warning("presence unavailable (%s)", type(exc).__name__)
+    text += ["Work threads are on. Asking Codex or Claude Code (your ask tool, when Robert asks) puts the question straight "
             "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
             "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation. "
             "Do not ask Grok: it is not connected."]
@@ -241,8 +251,14 @@ def _hand_over(root, store, a):
               "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.")
     ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
                       conversation_id=a["source_key"], origin="owner_message_via_mc",
-                      attachment={"name": f"thread-{work['ref']}.txt", "text": text})
+                      attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
     return rid
+
+
+def _served(doc):
+    """The last message number that went with this request, from its own attachment."""
+    found = re.search(r"-to-(\d+)\.txt$", ((doc["request"].get("attachment") or {}).get("name") or ""))
+    return int(found.group(1)) if found else None
 
 
 def collect(root, scrub=None):
@@ -259,6 +275,9 @@ def collect(root, scrub=None):
             doc = ar.load(root, rid)
             if not doc:
                 continue
+            picked_up = any(e["kind"] in ("receipt", "result", "needs_you") for e in doc["events"])
+            if picked_up and _served(doc):                # before the answer: once answered it is no longer pending
+                store.ack(a["work"], a["target"], _served(doc))
             result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
             if result or doc["closed"] == "cancelled":
                 body = scrub(result["text"]) if result else "Cancelled before an answer."
@@ -289,28 +308,41 @@ def tick(root, *, send):
 
 
 # ── what the thread page shows ──
-def presence(svc):
+def presence(svc, asks=()):
+    """Connected, answering, or not connected and since when. A stale or failing connection stops marking itself, so it
+    shows as not connected."""
     out = []
+    answering = {a["target"] for a in asks if _open(ar.load(svc.root, request_id(a["work"], a["no"], a["target"])))}
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
         if svc.listening(who):
-            state = "connected"
+            state = "answering a question" if who in answering else "connected"
         elif age is None:
-            state = "never seen"
+            state = "not connected, never seen"
         else:
-            state = f"not connected for {int(age // 60)} min"
+            state = "not connected since " + time.strftime("%H:%M UTC", time.gmtime(time.time() - age))
         out.append({"participant": who, "name": NAMES[who], "state": state})
     return out
+
+
+def read_to(svc, conversation_id, through):
+    """The owner's page says how far it has shown him."""
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    return store.ack(work, OWNER, through)
 
 
 def view(svc, conversation_id, after=0):
     store = client()
     work = find(conversation_id, store)
+    asks = store.pending(LEAD)
     if not work:
-        return {"thread": None, "presence": presence(svc)}
+        return {"thread": None, "presence": presence(svc, asks)}
     got = store.read(work, OWNER, after, 200)
     waiting = []
-    for a in store.pending(LEAD):
+    for a in asks:
         if a["work"] == str(work):
             doc = ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))
             too_long = any(m["author"] == LEAD and m["body"].startswith(TOO_LONG)
@@ -321,7 +353,8 @@ def view(svc, conversation_id, after=0):
                      "working on it" if doc["stage"] in ("acknowledged", "working") else "on its way")
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
-            "waiting": waiting, "presence": presence(svc), "names": {**NAMES, "owner": "You"}}
+            "waiting": waiting, "presence": presence(svc, asks), "cursors": store.cursors(work, OWNER),
+            "names": {**NAMES, "owner": "You"}}
 
 
 def add_note(svc, conversation_id, text, note_id):
