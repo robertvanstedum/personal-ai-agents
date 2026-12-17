@@ -128,6 +128,12 @@ class CodexAppServerProvider(Provider):
             else:
                 self.close()
                 raise RuntimeError("no thread is configured; creating the first one needs an explicit create")
+        except _RpcError as exc:
+            self.close()
+            if self.thread_id and exc.code == -32600 and "no rollout found for thread id" in str(exc):
+                # A stale session must never trigger a new identity or a crash loop.
+                raise launch.LaunchRefused("session_unavailable", reason="operator_adoption_required") from None
+            raise launch.LaunchRefused("provider_start_refused", reason="rpc_error") from None
         except Exception:
             self.close()
             raise

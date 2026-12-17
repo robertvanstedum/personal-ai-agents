@@ -222,6 +222,18 @@ EXPECTED = {
     "/guild-next/api/v1/library/links",
     "/guild-next/api/v1/",
     "/guild-next/api/v1/<path:rest>",
+    # Work threads (Spec 60) and the send card; each route checks for the owner itself.
+    "/guild-next/guild/threads",
+    "/guild-next/guild/threads/<cid>",
+    "/guild-next/api/v1/conversations/<cid>/agent-requests/card",
+    "/guild-next/api/v1/mc/turns/queue/<int:ledger_id>/now",
+    "/guild-next/api/v1/conversations/<cid>/thread",
+    "/guild-next/api/v1/conversations/<cid>/thread/conclude",
+    "/guild-next/api/v1/conversations/<cid>/thread/decide",
+    "/guild-next/api/v1/conversations/<cid>/thread/reopen",
+    "/guild-next/api/v1/conversations/<cid>/thread/resume",
+    "/guild-next/api/v1/conversations/<cid>/thread/seen",
+    "/guild-next/api/v1/conversations/<cid>/thread/stop",
 }
 
 
