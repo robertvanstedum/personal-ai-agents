@@ -50,8 +50,19 @@ if CODEX_LEDGER:
         raise ValueError("invalid Dev Codex ledger")
 
 
+# Staging's Grok has a ledger of its own too: production's sync reads the shared one and must not see Grok there.
+GROK_LEDGER = os.environ.get("MINIMOI_DEV_GROK_LEDGER")
+if GROK_LEDGER:
+    own = Path(GROK_LEDGER)
+    if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not own.is_absolute() or not own.is_dir()
+            or not (own / ".dev-grok-only").is_file() or own.resolve() != own or own == LEDGER.resolve()):
+        raise ValueError("invalid Dev Grok ledger")
+
+
 def agent_root(agent):
-    return Path(CODEX_LEDGER) if agent == "codex" and CODEX_LEDGER else LEDGER
+    if agent == "codex" and CODEX_LEDGER:
+        return Path(CODEX_LEDGER)
+    return Path(GROK_LEDGER) if agent == "grok" and GROK_LEDGER else LEDGER
 
 
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
@@ -353,6 +364,8 @@ def relay_events(relayed, sent):
         folder = LEDGER / "requests" / rid
         if CODEX_LEDGER and (agent_root("codex") / "requests" / rid).is_dir():
             folder = agent_root("codex") / "requests" / rid
+        if GROK_LEDGER and (agent_root("grok") / "requests" / rid).is_dir():
+            folder = agent_root("grok") / "requests" / rid
         if not _RID.match(rid) or folder.is_symlink() or not folder.is_dir():
             continue
         for ev in _events(folder):

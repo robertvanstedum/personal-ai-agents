@@ -20,7 +20,7 @@ from core import agent_requests as ar
 
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
-AGENTS = ("codex", "claude-code")
+AGENTS = ("codex", "claude-code", "grok")
 NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok"}
 SOURCE = "conversation"
 BODY_MAX = 16000
@@ -180,10 +180,9 @@ def guide(conversation_id):
             text.append("Right now: " + "; ".join(f"{p['name']} is {p['state']}" for p in presence(svc)) + ".")
     except Exception as exc:
         LOG.warning("presence unavailable (%s)", type(exc).__name__)
-    text += ["Work threads are on. Asking Codex or Claude Code (your ask tool, when Robert asks) puts the question straight "
+    text += ["Work threads are on. Asking Codex, Claude Code or Grok (your ask tool, when Robert asks) puts the question straight "
             "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
-            "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation. "
-            "Do not ask Grok: it is not connected."]
+            "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation."]
     try:
         work = find(conversation_id)
         if work:

@@ -486,6 +486,30 @@
       ]
     },
     {
+      "id": "grok-responder-dev",
+      "name": "Grok on staging's work threads (ai.minimoi.grok-responder.dev)",
+      "host": "mac",
+      "schedule": {
+        "text": "always running (launchd KeepAlive), looks every 2 s",
+        "kind": "interval",
+        "every_s": 2
+      },
+      "expected_every_s": 2,
+      "missed_after_s": 3600,
+      "stuck_after_s": 600,
+      "grace_s": 300,
+      "evidence": {
+        "kind": "none",
+        "why": "the thread page shows whether Grok is connected; its log is written only on a question"
+      },
+      "healthy": "the thread page shows Grok connected while the Mac is awake",
+      "owner": "robert",
+      "runbook": "scripts/mc_host/install_grok_responder_dev.sh",
+      "defined_in": [
+        "scripts/mc_host/install_grok_responder_dev.sh::KeepAlive"
+      ]
+    },
+    {
       "id": "rooms-archive",
       "name": "Rooms archive (Mac Dev stack)",
       "host": "mac",

@@ -58,7 +58,7 @@ work_threads.tick(root, send=True)
 assert not Relay(root).pull(), "no listener yet: the question waits on the thread"
 shown = work_threads.view(svc, CID)
 assert shown["waiting"][0]["state"] == "waiting to be collected"
-assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 2
+assert [p["state"] for p in shown["presence"]] == ["not connected, never seen"] * 3
 print("PASS 1 an ask goes on the thread with no approval and waits while the agent is not seen")
 
 # 2. The connection is seen: the whole thread goes with the request, once.
@@ -139,7 +139,7 @@ print("PASS 4b a question back keeps the ask open, reports are scrubbed, and one
 
 # 5. What is refused says so and records nothing.
 before = len(work_threads.view(svc, CID)["messages"])
-made = svc.ask({"id": CID}, {"text": "Ask Grok."}, "note-8", ["grok"])
+made = svc.ask({"id": CID}, {"text": "Ask Gemini."}, "note-8", ["gemini"])
 assert made[0]["ok"] is False and "not connected" in made[0]["error"]
 assert svc.ask({"id": CID}, {"text": "x" * 16001}, "note-9", ["codex"])[0]["ok"] is False
 assert len(work_threads.view(svc, CID)["messages"]) == before
