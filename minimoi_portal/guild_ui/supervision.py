@@ -26,6 +26,7 @@ import os
 import re
 import secrets
 import time
+import uuid
 
 PATH = "/internal/supervision/v1/worker"
 _log = logging.getLogger("supervision")
@@ -110,11 +111,29 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         from . import work_threads
         relay = Relay(ledger_root, held=work_threads.held_back)
 
+    def effects(body, phase):
+        from . import work_threads
+        if not work_threads.enabled():
+            raise Refused("off")
+        if phase == "effect_claim":
+            return {"effect": work_threads.effect_claim(ledger_root)}
+        number, outcome, detail = body.get("no"), body.get("outcome"), body.get("detail", "")
+        if type(number) is not int or outcome not in ("done", "failed", "held") or not isinstance(detail, str):
+            raise Refused("request_invalid")
+        from native_coordination.threads import Refused as NotAllowed
+        try:
+            work_threads.effect_result(str(uuid.UUID(str(body.get("work")))), number, outcome, detail)
+        except (NotAllowed, ValueError):
+            raise Refused("request_invalid") from None
+        return {"ok": True}
+
     def work(body, **kw):
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
         not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
-        s = store_factory()
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
+        if relay is not None and phase in ("effect_claim", "effect_result"):
+            return effects(body, phase)         # the merge runner's two calls; nothing else of the worker is touched
+        s = store_factory()
         if post is not None and phase == "pull":
             post(s)
         if relay is not None:

@@ -1,8 +1,10 @@
 """Spec 60 step 1 end to end in the portal: real thread database, request ledger, relay, ask service and page calls.
 The Mac agent is played by the ledger's own receipt and result functions. Empty database, test roles installed."""
+import hashlib
 import json
 import os
 import tempfile
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -287,6 +289,70 @@ answers = {m["author"]: m["body"] for m in shown["messages"] if m["kind"] == "an
 assert answers == {"codex": "Report after the stop.", "claude-code": "Report after resuming."}, answers
 assert shown["thread"]["state"] == "open" and not shown["waiting"]
 print("PASS 10 Stop keeps back what is not collected, keeps late answers, and resume releases both")
+
+# 11. The guard: an agent's report proposes, only the owner's page approves, the runner claims and reports at the door.
+from minimoi_portal.guild_ui import supervision
+from scripts.mc_host import merge_runner
+
+T.grant(admin, "staging", "chief", {"merger": "program"})
+MERGE, SHA = "c-0000000000b1", "d" * 40
+TOKEN = "t" * 48
+os.environ.setdefault("DATABASE_URL", "postgresql://unused")   # the door asks only that one is named
+door_app = Flask("door")
+assert supervision.attach(door_app, {"MINIMOI_SUPERVISION": "1", "MINIMOI_SUPERVISION_WORKER_TOKEN_SHA256":
+                                     hashlib.sha256(TOKEN.encode()).hexdigest()},
+                          ledger_root=root, per_minute=1000)
+
+
+def post(body, token=TOKEN):
+    answer = door_app.test_client().post("/internal/supervision/v1/worker", json=body,
+                                         headers={"Authorization": f"Bearer {token}"})
+    if answer.status_code != 200:
+        raise urllib.error.HTTPError("door", answer.status_code, "refused", {}, None)
+    return answer.get_json()
+
+
+class Hub:
+    merged = []
+
+    def __call__(self, args):
+        if args[:2] == ["repo", "view"]:
+            return 0, json.dumps({"defaultBranchRef": {"name": "main"}}), ""
+        if args[:2] == ["pr", "view"]:
+            return 0, json.dumps({"state": "MERGED" if self.merged else "OPEN", "isDraft": False,
+                                  "baseRefName": "feature-base", "headRefOid": SHA}), ""
+        self.merged.append(args)
+        return 0, "", ""
+
+
+listen("codex")
+asked = svc.ask({"id": MERGE}, {"text": "Ask Codex to get the change merged."}, "note-30", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+assert "PROPOSE MERGE" in ledger.load(root, asked)["request"]["action"]
+mac(asked, "codex", "Checks pass.\nPROPOSE MERGE robertvanstedum/personal-ai-agents#12 at " + SHA + " into feature-base")
+work_threads.tick(root, send=False)
+shown = call(work_threads_api.read, cid=MERGE)[1]
+(effect,) = shown["effects"]
+assert [m["kind"] for m in shown["messages"]][-2:] == ["proposal", "answer"]
+assert effect["state"] == "proposed" and effect["by"] == "Codex" and effect["commit"] == SHA and not shown["runner"]
+yes = {"id": "decide-000001", "no": effect["no"], "digest": effect["digest"], "yes": True}
+status, got = call(work_threads_api.decide, "POST", yes, cid=MERGE)
+assert status == 409 and "not connected" in got["message"], got                  # nothing to carry it out
+try:
+    post({"phase": "effect_claim"}, token="x" * 48)
+    raise AssertionError("claimed without the token")
+except urllib.error.HTTPError as exc:
+    assert exc.code == 401
+runner = merge_runner.Runner(str(tmp / "runner"), post, Hub())
+assert runner.step() is None and call(work_threads_api.read, cid=MERGE)[1]["runner"]
+assert not Hub.merged
+assert call(work_threads_api.decide, "POST", {**yes, "digest": "0" * 64, "id": "decide-000002"}, cid=MERGE)[0] == 409
+assert call(work_threads_api.decide, "POST", yes, cid=MERGE) == (200, {"ok": True})
+assert runner.step() == "done" and runner.step() is None and len(Hub.merged) == 1
+shown = call(work_threads_api.read, cid=MERGE)[1]
+assert shown["effects"][0]["state"] == "done" and shown["messages"][-1]["body"].startswith("Done: Merge ")
+assert work_threads.proposal_in("PROPOSE MERGE a/b#1 at " + SHA + " into x\nbut not really") is None
+print("PASS 11 a merge is proposed by an agent, approved on the page, done once by the runner, and reported")
 
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]
 assert asked_on_thread and not work_threads.is_thread_request(root, "r-" + "0" * 24)

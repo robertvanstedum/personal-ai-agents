@@ -21,12 +21,19 @@ from core import agent_requests as ar
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
 AGENTS = ("codex", "claude-code", "grok")
-NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok"}
+EXECUTOR = "merger"                     # the program on the owner's Mac that carries out an approved merge
+NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok",
+         "merger": "Merge runner"}
 SOURCE = "conversation"
 BODY_MAX = 16000
 ATTACHMENT_MAX = 64 * 1024
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
 TOO_LONG = "This thread is now too long to hand to"
+# An agent's proposal is one exact line at the end of its report. Nothing else in the report can propose anything.
+PROPOSAL = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,6}) at ([0-9a-f]{40}) into "
+                      r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
+NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
+RUNNER_SEEN_S = 90
 STOPPED = "The work thread is stopped. Resume it on the thread page first. Nothing was sent."
 
 
@@ -258,7 +265,10 @@ def _hand_over(root, store, a):
         return None
     notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
               f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
-              "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.")
+              "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.\n"
+              "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
+              "exactly: PROPOSE MERGE <owner/repo>#<number> at <full 40-character commit> into <branch>. Only the owner "
+              "can approve it.")
     ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
                       conversation_id=a["source_key"], origin="owner_message_via_mc",
                       attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
@@ -269,6 +279,23 @@ def _served(doc):
     """The last message number that went with this request, from its own attachment."""
     found = re.search(r"-to-(\d+)\.txt$", ((doc["request"].get("attachment") or {}).get("name") or ""))
     return int(found.group(1)) if found else None
+
+
+def proposal_in(text):
+    """The target an agent's report proposes, or None. Only the last line that has words counts."""
+    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
+    found = PROPOSAL.fullmatch(lines[-1].strip("`")) if lines else None
+    return f"{found[1]}#{found[2]}@{found[3]}>{found[4]}" if found else None
+
+
+def _propose(store, work, who, rid, text):
+    from native_coordination.threads import Refused
+    target = proposal_in(text)
+    if target:
+        try:
+            store.propose(work, who, key("propose", rid), target)
+        except Refused as exc:                    # the answer itself still goes on the thread
+            LOG.warning("a proposal was not recorded (%s)", exc.code)
 
 
 def collect(root, scrub=None):
@@ -292,6 +319,8 @@ def collect(root, scrub=None):
             if result or doc["closed"] == "cancelled":
                 body = scrub(result["text"]) if result else (
                     f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
+                if result:
+                    _propose(store, a["work"], a["target"], rid, body)
                 store.post(a["work"], a["target"], key("answer", rid), "answer",
                            _clip(body.strip() or "(empty report)"), reply_no=a["no"])
             elif doc["needs_you"]:
@@ -381,6 +410,61 @@ def resume(conversation_id, command_id):
     return {"state": _state(store, work)}
 
 
+# ── the guard ──
+def _runner_mark(root):
+    return os.path.join(root, "merge-runner.seen")
+
+
+def runner_ready(root):
+    """The program that would carry out a merge has asked for work just now. Without it there is nothing to approve."""
+    try:
+        return time.time() - os.path.getmtime(_runner_mark(root)) < RUNNER_SEEN_S
+    except OSError:
+        return False
+
+
+def effect_claim(root):
+    with open(_runner_mark(root), "a"):
+        os.utime(_runner_mark(root), None)
+    return client().claim(EXECUTOR)
+
+
+def effect_result(work, proposal_no, outcome, detail):
+    from .payment_scrub import scrub
+    return client().finish(work, EXECUTOR, proposal_no, outcome, scrub(detail)[:500])
+
+
+def decide(svc, conversation_id, command_id, proposal_no, digest, yes):
+    """The owner's yes or no to one proposal, as he saw it. A refusal comes back as words."""
+    from native_coordination.threads import Refused
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    if yes and not runner_ready(svc.root):
+        return {"refused": "Nothing can carry this out yet: the merge runner is not connected."}
+    try:
+        store.decide(work, OWNER, key("decide", command_id), proposal_no, digest, yes)
+    except Refused as exc:
+        return {"refused": {"not_enabled": "It would merge into main, which releases to production. Do that yourself.",
+                            "closed": STOPPED, "key_conflict": "That is not the proposal you were shown.",
+                            "answered": "That proposal has already been settled."}.get(exc.code, "Not recorded.")}
+    return {}
+
+
+def _effects(store, work):
+    out = []
+    for e in store.effects(work, OWNER):
+        repo, rest = e["target"].split("#", 1)
+        number, rest = rest.split("@", 1)
+        sha, branch = rest.split(">", 1)
+        out.append({"no": e["no"], "digest": e["digest"], "state": e["state"], "repo": repo, "number": int(number),
+                    "commit": sha, "branch": branch, "by": NAMES.get(e["proposed_by"], e["proposed_by"]),
+                    "expires_at": e["expires_at"], "releases": branch in NEVER_INTO,
+                    "url": f"https://github.com/{repo}/pull/{number}"})
+    return out
+
+
 def _held(svc, work, messages):
     """What each unanswered ask is doing while the work is stopped."""
     out = []
@@ -447,6 +531,7 @@ def view(svc, conversation_id, after=0):
         waiting = _held(svc, *_all(store, work))
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
             "waiting": waiting, "presence": presence(svc, asks), "cursors": store.cursors(work, OWNER),
+            "effects": _effects(store, work), "runner": runner_ready(svc.root),
             "names": {**NAMES, "owner": "You"}}
 
 

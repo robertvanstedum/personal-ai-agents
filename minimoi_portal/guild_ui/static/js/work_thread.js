@@ -26,7 +26,7 @@ function line(m) {
   }
   const meta = el('div', 'meta');
   meta.append(`#${m.no} `, el('span', 'who', names[m.author] || m.author));
-  const what = { request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
+  const what = { proposal: 'proposes', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
   if (m.kind === 'ask' && m.body === lastSaid) li.append(meta);
@@ -55,7 +55,81 @@ function show(view) {
     .map(c => `${names[c.participant] || c.participant} has received up to #${c.through}`).join(' · ');
   report();
   $('waiting').replaceChildren(...view.waiting.map(w => el('li', '', `#${w.no} to ${w.name}: ${w.state}`)));
+  proposals(view);
   if (atEnd && view.messages.length) window.scrollTo(0, document.body.scrollHeight);
+}
+
+const STATES = {
+  proposed: 'Not approved yet.',
+  approved: 'Approved. The merge runner will carry it out once.',
+  expired: 'Your yes lapsed after 24 hours.',
+  withdrawn: 'Your yes was taken back by Stop.',
+  running: 'Being carried out now.',
+  done: 'Done.',
+  failed: 'Not done. See the thread for why.',
+  held: 'Unknown whether it happened. It will not be tried again: check the pull request.',
+  declined: 'You declined it.',
+};
+let drawn = '';                              // redraw only on change, so a button keeps its focus
+
+function proposals(view) {
+  const effects = view.effects || [];
+  const open = view.thread.state === 'open';
+  const state = JSON.stringify([effects, open, view.runner]);
+  if (state === drawn) return;
+  drawn = state;
+  $('proposals').hidden = !effects.length;
+  $('proposals').querySelector('ul').replaceChildren(...effects.map(e => {
+    const li = el('li');
+    const link = el('a', '', `${e.repo}#${e.number}`);
+    link.href = e.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const what = el('p', 'body');
+    what.append('Merge ', link, ` into ${e.branch}`);
+    li.append(what, el('p', 'meta', `commit ${e.commit.slice(0, 12)} · proposed by ${e.by}`), el('p', 'meta', STATES[e.state] || e.state));
+    if (['proposed', 'approved', 'expired', 'withdrawn'].includes(e.state)) {
+      const why = e.releases ? 'This would merge into main, which releases to production. Do that yourself.'
+        : !open ? 'Resume the thread to approve.'
+        : !view.runner ? 'Nothing can carry this out yet: the merge runner is not connected.' : '';
+      const buttons = el('p', 'controls');
+      if (e.state !== 'approved') {
+        const yes = el('button', '', 'Approve for 24 hours');
+        yes.type = 'button';
+        yes.disabled = Boolean(why);
+        yes.addEventListener('click', () => decide(e, true, yes));
+        buttons.append(yes);
+      }
+      const no = el('button', '', e.state === 'approved' ? 'Take back' : 'Decline');
+      no.type = 'button';
+      no.addEventListener('click', () => decide(e, false, no));
+      buttons.append(no);
+      li.append(buttons);
+      if (why && e.state !== 'approved') li.append(el('p', 'meta', why));
+    }
+    return li;
+  }));
+}
+
+const decisions = {};                        // a repeat of an unconfirmed press keeps its id
+
+async function decide(effect, yes, button) {
+  const press = `${effect.no}:${yes}`;
+  decisions[press] = decisions[press] || crypto.randomUUID();
+  button.disabled = true;
+  try {
+    const r = await fetch(document.body.dataset.decide, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ id: decisions[press], no: effect.no, digest: effect.digest, yes }),
+    });
+    const said = await r.json().catch(() => ({}));
+    delete decisions[press];
+    $('decided').textContent = r.ok ? '' : said.message || 'Not recorded.';
+  } catch {
+    $('decided').textContent = 'I could not confirm that. Press again.';
+  }
+  drawn = '';
+  look();
 }
 
 function headers() {

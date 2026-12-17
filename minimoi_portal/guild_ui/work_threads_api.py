@@ -128,6 +128,29 @@ def resume(cid):
     return jsonify({"ok": True, **done})
 
 
+def decide(cid):
+    """The owner's yes or no. This is the only way anything gets approved, and only his signed-in browser reaches it."""
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    body = request.get_json(silent=True) or {}
+    number, digest, yes = body.get("no"), body.get("digest"), body.get("yes")
+    if type(number) is not int or number < 1 or not isinstance(digest, str) or len(digest) != 64 or type(yes) is not bool:
+        return json_error("invalid", "Bad request.", 422)
+    try:
+        done = work_threads.decide(svc, conv["id"], command_id, number, digest, yes)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread decision failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread before pressing again.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    if done.get("refused"):
+        return json_error("refused", done["refused"], 409)
+    return jsonify({"ok": True})
+
+
 def _base_url():
     from . import agent_ask
     return agent_ask._api().cfg()["base_url"]

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
   <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>
 </head>
-<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=conversation) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=conversation) }}" data-csrf="{{ csrf }}">
+<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=conversation) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=conversation) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=conversation) }}" data-csrf="{{ csrf }}">
   <main>
     <header>
       <a href="{{ url_for('.floor') }}">Back to the Shop floor</a>
@@ -24,6 +24,11 @@
     <p id="empty" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
     <ol id="messages" aria-live="polite"></ol>
     <ul id="waiting"></ul>
+    <section id="proposals" hidden>
+      <h2>Proposed actions</h2>
+      <ul></ul>
+      <p id="decided" role="status"></p>
+    </section>
     <p id="reached"></p>
     <form id="add" hidden>
       <label for="text">Add to the thread. Whoever is asked next reads it.</label>
