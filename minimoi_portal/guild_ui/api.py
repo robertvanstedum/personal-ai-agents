@@ -3150,7 +3150,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
             DISPATCHED.finish(request_id, refused)
             return refused, 200
         answer["reply_note"] = kept.value
-        if not voice_only and (result.trace or {}).get("finish_reason", "stop") == "stop":
+        if not voice_only and (result.trace or {}).get("finish_reason") == "stop":
             see, record = _lead_hook(principal, conv, turn_id, note)
             see(result.text)
             record()

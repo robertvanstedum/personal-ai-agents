@@ -180,7 +180,7 @@ def reopen(cid):
     if not isinstance(reason, str) or len(reason) > 500:
         return json_error("invalid", "Say why it is reopened.", 422)
     try:
-        done = work_threads.reopen(conv["id"], command_id, reason, svc.scrub)
+        done = work_threads.reopen(conv["id"], command_id, reason, svc.scrub, root=svc.root)
     except Exception as exc:
         logging.getLogger(__name__).warning("thread reopen failed (%s)", type(exc).__name__)
         return json_error("unavailable", "I could not confirm that. Check the thread.", 503)

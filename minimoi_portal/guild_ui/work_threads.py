@@ -40,8 +40,7 @@ LOOKUP = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}
 # Spending money and publishing outside: no program here does either. The line puts exactly what it would take in front of
 # the owner, who does it or does not.
 MANUAL = re.compile(r"PROPOSE (SPEND|PUBLISH): (\S.{0,1799})")
-LOOKUP_KEPT_S = 3600
-LOOKUP_HELD_S = 24 * 3600                  # one still waiting, say through a stop
+LOOKUP_KEPT_S = 3600                       # how long a failed one is shown; a waiting one is not timed out
 LOOKUPS_PER_WORK = 5
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
@@ -215,12 +214,16 @@ def conclude(conversation_id, command_id, proposal_no, yes, words, scrub=lambda 
     return {}
 
 
-def reopen(conversation_id, command_id, reason, scrub=lambda t: t):
+def reopen(conversation_id, command_id, reason, scrub=lambda t: t, root=None):
     from native_coordination.threads import Refused
     store = client()
     work = find(conversation_id, store)
     if not work:
         return None
+    if root and _state(store, work) == "concluded":       # what was still being looked up belonged to the finished task
+        for entry in _lookups(root):
+            if entry["work"] == str(work):
+                _drop_lookup(root, entry["key"])
     try:
         store.reopen(work, OWNER, key("reopen", command_id), scrub(reason or "").strip())
     except Refused as exc:
@@ -354,6 +357,8 @@ def _hand_over(root, store, a):
     work, messages = _all(store, a["work"])
     if work["state"] != "open":                   # stopped since the pending list was read
         return None
+    if a["no"] <= store.outcome(a["work"], LEAD)["reopened_no"]:     # concluded and reopened since then
+        return None
     text = transcript(work, messages)
     rid = request_id(a["work"], a["no"], to)
     if len(text.encode("utf-8")) > ATTACHMENT_MAX:
@@ -389,12 +394,11 @@ def _served(doc):
 
 
 def _last_line(text):
-    """The last line that has words, without any backticks or asterisks that wrap the whole of it."""
+    """The last line that has words. Backticks or asterisks directly around a whole proposal are taken off."""
     lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
     line = lines[-1] if lines else ""
-    while len(line) > 1 and line[0] == line[-1] and line[0] in "`*":
-        line = line[1:-1].strip()
-    return line
+    wrapped = re.fullmatch(r"([`*]+)(PROPOSE .*?)\1", line)
+    return wrapped[2] if wrapped else line
 
 
 def proposal_in(text):
@@ -433,7 +437,7 @@ def _lookups(root):
         try:
             with open(path, encoding="utf-8") as saved:
                 entry = json.load(saved)
-            if time.time() - entry["at"] > (LOOKUP_KEPT_S if entry["failed"] else LOOKUP_HELD_S):
+            if entry["failed"] and time.time() - entry["at"] > LOOKUP_KEPT_S:
                 os.unlink(path)
                 continue
             out.append(entry)
@@ -473,7 +477,10 @@ def lookup_next(root):
         if e["failed"]:
             continue
         try:
-            if _state(client(), e["work"]) != "open":      # held until the work is resumed
+            state = _state(client(), e["work"])
+            if state != "open":                          # stopped: held until resumed. Concluded: over
+                if state == "concluded":
+                    _drop_lookup(root, e["key"])
                 continue
         except Exception as exc:
             LOG.warning("a waiting proposal is kept back until its work can be read (%s)", type(exc).__name__)
@@ -508,7 +515,7 @@ def lookup_result(root, lookup_key, commit, branch, detail):
                 why = {"closed": "The work was concluded.", "answered": "That merge is already settled elsewhere.",
                        "invalid": "Too many proposals are open on this thread."}.get(exc.code, "Not recorded.")
     if why:
-        _save_lookup(root, {**entry, "failed": why})
+        _save_lookup(root, {**entry, "failed": why, "at": time.time()})
     else:
         _drop_lookup(root, lookup_key)
     return True

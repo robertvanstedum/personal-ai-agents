@@ -527,6 +527,27 @@ work_threads.tick(root, send=True)
 assert not work_threads.held_back(ledger.load(root, fresh))
 print("PASS 16 the second review's findings stay fixed")
 
+assert work_threads.manual_in("* PROPOSE PUBLISH: Release notes: *important*") is None
+assert work_threads.manual_in("**PROPOSE PUBLISH: notes: *all* of them**") == ("publish", "notes: *all* of them")
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "Read before the reopening."}, "note-41", ["claude-code"])[0]["request_id"]
+store = work_threads.client()
+(held,) = [a for a in store.pending("mc") if a["work"] == work and a["target"] == "claude-code"]
+work_threads._save_lookup(root, {"key": "r-old", "work": work, "who": "codex", "repo": "a/b", "number": 5, "branch": "",
+                                 "at": 1.0, "failed": ""})
+assert work_threads.lookup_next(root)["number"] == 5                           # waiting is not timed out
+assert call(work_threads_api.conclude, "POST", {"id": "conclude-000011", "no": None, "yes": True, "words": "Again."},
+            cid=BARE)[0] == 200
+assert call(work_threads_api.reopen, "POST", {"id": "reopen-0000011", "reason": "more"}, cid=BARE)[0] == 200
+assert work_threads.lookup_next(root) is None                                  # it belonged to the finished task
+assert work_threads._hand_over(root, store, held) is None and not ledger.load(root, asked)
+work_threads._save_lookup(root, {"key": "r-slow", "work": work, "who": "codex", "repo": "a/b", "number": 6, "branch": "",
+                                 "at": 1.0, "failed": ""})
+assert work_threads.lookup_result(root, "r-slow", "", "", "GitHub did not answer")
+assert [x["number"] for x in work_threads._lookups(root)] == [6]               # the failure is there to be seen
+os.unlink(os.path.join(root, "merge-lookups", "r-slow.json"))
+print("PASS 17 nothing from before a reopening is sent or proposed, and a late failure is still shown")
+
 from jinja2 import Environment, FileSystemLoader
 pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
 html = pages.get_template("guild_floor/work_list.html").render(
