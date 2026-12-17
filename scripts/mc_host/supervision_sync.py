@@ -52,11 +52,14 @@ if CODEX_LEDGER:
 
 # Staging's Grok has a ledger of its own too: production's sync reads the shared one and must not see Grok there.
 GROK_LEDGER = os.environ.get("MINIMOI_DEV_GROK_LEDGER")
+GROK_BROKEN = False
 if GROK_LEDGER:
     own = Path(GROK_LEDGER)
     if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not own.is_absolute() or not own.is_dir()
             or not (own / ".dev-grok-only").is_file() or own.resolve() != own or own == LEDGER.resolve()):
-        raise ValueError("invalid Dev Grok ledger")
+        # Only Grok stops: the other agents' relay carries on, and Grok's requests wait on the server.
+        print("supervision sync: the Dev Grok ledger is not usable; Grok's requests are left waiting", file=sys.stderr)
+        GROK_LEDGER, GROK_BROKEN = None, True
 
 
 def agent_root(agent):
@@ -186,7 +189,7 @@ def _events(req_dir):
     path = req_dir / "events.jsonl"
     if path.is_symlink() or not path.exists():
         return out
-    for line in path.read_text().splitlines():
+    for line in path.read_text().split("\n"):    # not splitlines(): a reply may hold U+2028, which is not a line end
         try:
             ev = json.loads(line)
         except ValueError:
@@ -345,6 +348,8 @@ def listeners(now):
     """Seconds since each agent's watcher last said it was listening in the shared ledger, for those seen lately."""
     out = {}
     for agent in RECIPIENTS:
+        if agent == "grok" and GROK_BROKEN:
+            continue
         try:
             age = max(0.0, now - (agent_root(agent) / "pending" / f"{agent}.armed").stat().st_mtime)
         except OSError:
@@ -609,6 +614,8 @@ def down(secret):
     made = []
     for r in (got.get("requests") or [])[:MAX_PULL]:
         try:
+            if isinstance(r, dict) and r.get("to") == "grok" and GROK_BROKEN:
+                continue                               # not created, so not acked: the server offers it again
             if isinstance(r, dict) and create_relayed(agent_root(r.get("to")), r):
                 made.append(r["request_id"])
         except OSError:

@@ -40,6 +40,11 @@ cat > "$PLIST" <<EOF
   <key>StandardErrorPath</key><string>$ROOT/sync.log</string>
 </dict></plist>
 EOF
+# Grok on staging has a ledger of its own (install_grok_responder_dev.sh). A reinstall here keeps it that way.
+GROK_LEDGER="$HOME/minimoi-runtime/grok-dev/ledger"
+if [[ -f "$GROK_LEDGER/.dev-grok-only" ]]; then
+  plutil -replace EnvironmentVariables.MINIMOI_DEV_GROK_LEDGER -string "$GROK_LEDGER" "$PLIST"
+fi
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "installed $LABEL (every 10 s; log $ROOT/sync.log)"

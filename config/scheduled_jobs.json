@@ -482,7 +482,8 @@
       "owner": "robert",
       "runbook": "scripts/mc_host/install_supervision_sync_dev.sh",
       "defined_in": [
-        "scripts/mc_host/install_supervision_sync_dev.sh::StartInterval"
+        "scripts/mc_host/install_supervision_sync_dev.sh::StartInterval",
+        "scripts/mc_host/install_grok_responder_dev.sh::StartInterval"
       ]
     },
     {

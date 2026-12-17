@@ -73,6 +73,25 @@ def test_an_interrupted_question_is_closed_not_run_again(tmp_path, monkeypatch):
     assert "restarted during the run" in [e["text"] for e in ar.load(root, rid)["events"] if e["kind"] == "result"][0]
 
 
+def test_a_reply_the_disk_refuses_is_kept_and_recorded_later_without_running_again(tmp_path, monkeypatch):
+    root = str(tmp_path.resolve())
+    rid = _ask(root, "disk")
+    responder, seen = _responder(root, monkeypatch, reply=("Line one.\u2028Line two.", None))
+    real, failures = ar.result, [1]
+
+    def flaky(*args, **kwargs):
+        if failures:
+            failures.pop()
+            raise OSError("disk full")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(grok.ar, "result", flaky)
+    assert responder.step() == rid and ar.load(root, rid)["closed"] is None and responder.owed
+    assert responder.step() is None and not responder.owed and len(seen) == 1
+    assert ar.load(root, rid)["closed"]
+    assert "\u2028" not in grok.clean("a\u2028b") and grok.clean("a\u2028b") == "a\nb"
+
+
 def test_the_command_removes_tools_and_denies_files_and_shell():
     words = grok.command("/tmp/q.txt")
     assert words[words.index("--sandbox") + 1] == "strict" and "--disable-web-search" in words

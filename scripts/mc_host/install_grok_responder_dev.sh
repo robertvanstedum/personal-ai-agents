@@ -46,6 +46,7 @@ plutil -lint "$PLIST" >/dev/null
 [ -e "$DEV/$(basename "$SYNC").before-grok" ] || cp -p "$SYNC" "$DEV/$(basename "$SYNC").before-grok"
 plutil -replace ProgramArguments.2 -string "$DEV/bin/supervision_sync.py" "$SYNC"
 plutil -replace EnvironmentVariables.MINIMOI_DEV_GROK_LEDGER -string "$LEDGER" "$SYNC"
+plutil -replace StartInterval -integer 10 "$SYNC"     # the server allows 30 requests a minute; a run makes up to four
 plutil -lint "$SYNC" >/dev/null
 
 U=$(id -u)

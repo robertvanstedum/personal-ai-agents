@@ -73,7 +73,8 @@ def prompt(root, doc):
 
 
 def clean(text):
-    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text or "").replace("\r", "").strip()
+    text = re.sub(r"[\u2028\u2029\x85]", "\n", text or "")                  # one reply stays one ledger line
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text).replace("\r", "").strip()
     return text.encode("utf-8")[:ANSWER_MAX].decode("utf-8", "ignore")
 
 
@@ -112,10 +113,15 @@ def run_grok(text, keep_alive):
 
 
 def record(root, rid, text):
+    """True once the ledger has settled it; False when the disk refused and it must be tried again."""
     try:
         ar.result(root, rid, AGENT, text)
     except ar.Refused as exc:
         print(f"{rid}: reply not recorded ({exc.code})", flush=True)
+    except OSError as exc:
+        print(f"{rid}: reply not recorded yet ({type(exc).__name__})", flush=True)
+        return False
+    return True
 
 
 def close_interrupted(root):
@@ -130,6 +136,13 @@ class Responder:
     def __init__(self, root, run=run_grok, clock=time.monotonic):
         self.root, self.run, self.clock = root, run, clock
         self.runs, self.rest_until = [], 0.0
+        self.owed = {}                                     # replies the disk would not take yet
+
+    def settle(self, rid, text):
+        if record(self.root, rid, text):
+            self.owed.pop(rid, None)
+        else:
+            self.owed[rid] = text
 
     def ready(self):
         now = self.clock()
@@ -139,7 +152,9 @@ class Responder:
 
     def step(self):
         """One question at most. Listening is advertised only while a question would really be taken."""
-        if not self.ready():
+        for rid, text in list(self.owed.items()):
+            self.settle(rid, text)
+        if self.owed or not self.ready():
             ar.unarm(self.root, AGENT)
             return None
         ar.arm(self.root, AGENT)
@@ -150,11 +165,11 @@ class Responder:
         text = prompt(self.root, doc)
         ar.receipt(self.root, rid, AGENT)
         if text is None:
-            record(self.root, rid, NOT_ANSWERED.format(why="the thread text failed its check"))
+            self.settle(rid, NOT_ANSWERED.format(why="the thread text failed its check"))
             return rid
         self.runs.append(self.clock())
         answer, why = self.run(text, lambda: ar.arm(self.root, AGENT))
-        record(self.root, rid, answer if why is None else NOT_ANSWERED.format(why=why))
+        self.settle(rid, answer if why is None else NOT_ANSWERED.format(why=why))
         if why is not None:
             self.rest_until = self.clock() + REST_AFTER_FAILURE_S
             ar.unarm(self.root, AGENT)
