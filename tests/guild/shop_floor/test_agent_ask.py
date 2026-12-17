@@ -1086,3 +1086,37 @@ def test_mc_is_told_the_diff_went_only_when_it_did(tmp_path):
     hand = AgentAsker(svc, handoffs=lambda cid, text: {"name": "handoff.md", "text": "pasted"})
     made, _ = hand("c-0123456789abcdef", "Review PR 870 with the hand-off.", "n-2", ["claude-code"], pr_attachment=pr)
     assert made[0]["ok"] and not made[0].get("pr_attached")
+
+
+def test_live_request_flow_scoped_and_no_duplicates(asks,monkeypatch):
+    from core.mc_tools import card_reads
+    monkeypatch.setattr(card_reads,"enabled",lambda: True)
+    _reply(asks,"ASK codex: Review it\n")
+    client,token,cid,note,events=_ask(asks,TEXT.replace("Claude Code","Codex"))
+    root,sync=_ledger(asks),f"{API}/conversations/{cid}/agent-requests/sync"
+    rid=_requests(asks)[0]["request"]["request_id"]
+    def read():
+        res=client.post(sync,json={},headers=write_headers(token))
+        assert res.status_code==200
+        [row]=res.json["custody"]
+        assert row["request_id"]==rid and "action" not in row
+        return row
+    assert read()["state"]=="no recent listener"
+    ar.arm(root,"codex")
+    assert read()["state"]=="awaiting pickup" and not read()["pickup"]
+    ar.receipt(root,rid,"codex")
+    assert read()["state"]=="picked up"
+    ar.progress(root,rid,"codex","Reading")
+    assert read()["state"]=="working"
+    ar.result(root,rid,"codex","Recorded")
+    last=read()
+    assert last["state"]=="report returned" and last["returned"] and last==read()
+
+
+def test_cancelled_handoff_never_looks_pending(asks):
+    from minimoi_portal.guild_ui.custody import project
+    _reply(asks, "ASK codex: Review it\n")
+    _ask(asks, TEXT.replace("Claude Code", "Codex"))
+    rid = _requests(asks)[0]["request"]["request_id"]
+    ar.cancel(_ledger(asks), rid, "robert")
+    assert project(_requests(asks)[0], False)["state"] == "cancelled"

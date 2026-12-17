@@ -1,0 +1,56 @@
+--- a/domains/cos/chief_of_staff.py
++++ b/domains/cos/chief_of_staff.py
+@@ -1720,4 +1719,0 @@
+-from domains.cos.native_review import install as _install_native_review
+-_cos_native_review = _install_native_review(app, os.environ, lambda: _history)
+-
+-
+@@ -1938,3 +1934 @@
+-    return render_template("cos_ui.html", initial_tab=tab, send_now_enabled=send_now.enabled(), managed_realtime_ready=_cos_managed_realtime_ready,
+-                           native_review_thread=os.environ.get("MINIMOI_NATIVE_REVIEW_COS_THREAD")
+-                           if _cos_native_review and tab == "confer" else None)
++    return render_template("cos_ui.html", initial_tab=tab, send_now_enabled=send_now.enabled(), managed_realtime_ready=_cos_managed_realtime_ready)
+--- a/domains/cos/static/cos-history-ui.js
++++ b/domains/cos/static/cos-history-ui.js
+@@ -11 +10,0 @@
+-  const reviewLink = document.querySelector('[data-native-review-thread]');
+@@ -28 +27 @@
+-  function row(label, text, id, at, plain = false) {
++  function row(label, text, id, at) {
+@@ -31 +30 @@
+-    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine || plain ? label : 'Chief of Staff';
++    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine ? label : 'Chief of Staff';
+@@ -34 +33 @@
+-    if (!mine && !plain) window.MiniMoiMessageText?.render(words, text);
++    if (!mine) window.MiniMoiMessageText?.render(words, text);
+@@ -78,5 +77 @@
+-    for (const note of d.notes || []) {
+-      const review = note.note_id?.startsWith('consult:native-review-');
+-      frag.append(row(review ? 'Verified review' : 'CoS', note.text || note.body || 'Saved update',
+-        undefined, review ? note.created_at : undefined, review));
+-    }
++    for (const note of d.notes || []) frag.append(row('CoS', note.text || note.body || 'Saved update'));
+@@ -134,6 +128,0 @@
+-    if (reviewLink) {
+-      const allowed = !doc?.private && !doc?.read_only && cid === reviewLink.dataset.nativeReviewThread;
+-      reviewLink.hidden = !allowed;
+-      if (allowed) reviewLink.href = '/app/cos/native-reviews/' + encodeURIComponent(cid);
+-      else reviewLink.removeAttribute('href');
+-    }
+--- a/domains/cos/templates/cos_ui.html
++++ b/domains/cos/templates/cos_ui.html
+@@ -86,3 +85,0 @@
+-                {% if native_review_thread %}
+-                <a data-native-review-thread="{{ native_review_thread }}" hidden>Text reviews</a>
+-                {% endif %}
+--- a/minimoi_portal/guild_ui/pages.py
++++ b/minimoi_portal/guild_ui/pages.py
+@@ -12 +12 @@
+-from flask import current_app, render_template, request, url_for, Response, redirect
++from flask import render_template, request, url_for, Response, redirect
+@@ -217,2 +216,0 @@
+-    from ..native_review import mc_page_link
+-    native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
+@@ -225 +223 @@
+-                conv_notice=conv_notice, native_review_link=native_review_link, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
++                conv_notice=conv_notice, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),

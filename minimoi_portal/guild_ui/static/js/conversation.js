@@ -967,7 +967,10 @@ async function streamMasterCraftsman(t, via) {
       applyHeader(ev);
       const stopped = confirmedStop(ev);
       endLine(li, stopped ? 'Stopped · partial answer not saved' : '(interrupted)');
-      if (!deltas.length) li.remove();          // partial text, if any, stays shown once and is never kept
+      if (stopped && ev.stopped_note) {
+        if ($(`[data-note="${ev.stopped_note.id}"]`)) li.remove();
+        else li.replaceWith(noteLine(ev.stopped_note));
+      } else if (!deltas.length) li.remove();
       const text = ev.message || mcSay('Master Craftsman did not answer. Your message is kept.');
       if (stopped) { const n = stoppedNotice(text); if (n) thread.append(n); }
       else thread.append(failureLine(text));
@@ -1147,11 +1150,11 @@ function clearLength(input) {
 // and mc_queue.js sends waiting messages one at a time, in order. Only the note save and this record are one at a time per tab.
 // An answer that does not say what happened (the connection dropped, a gateway error page): the server may have recorded it.
 const UNCLEAR = (r) => r.status === 0 || ['network', 'unreadable'].includes((r.body || {}).error) || (r.status >= 500 && !(r.body || {}).error);
-async function queueTurn(note, files, ctx, target) {
+async function queueTurn(note, files, ctx, target, priority) {
   clearFailureLines();
   const t = snapshot(note, files, ctx, target);
   queuedHere.set(t.requestId, t);
-  const body = { ...turnBody(t), queue: true };
+  const body = { ...turnBody(t), queue: true, ...(priority ? { send_now: true } : {}) };
   let r = await apiPost('/mc/turns', body);
   // Unclear: ask again with the SAME ids. The server answers an exact repeat with the same waiting entry (or what became
   // of it), so this can never put the message in line twice; nothing is said to be "not sent" until the server says so.
@@ -1177,7 +1180,7 @@ async function queueTurn(note, files, ctx, target) {
   follow();
 }
 
-async function sendNote(input, send) {
+async function sendNote(input, send, priority = false) {
   const originalDraft = input.value;
   const originalDraftKey = draftKey();
   // An attachment with an empty box is a real message (#335). Nothing is invented to stand in for his words.
@@ -1240,9 +1243,10 @@ async function sendNote(input, send) {
     const r2 = $('[data-mc-refusal]');
     if (!live.off) { r2.hidden = true; r2.textContent = ''; }
     announce(body.message);
-    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text } }));
+    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text: body.note.text || text,
+      sendNow: priority, conversationId: page.conversation?.id } }));
     if (body.repeated) { restoreTray(files); restoreTopicContext(ctx); }
-    else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target);
+    else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target, priority);
     else await askMasterCraftsman(body.note, files, undefined, ctx, target);
   } else {
     restoreTray(files);
@@ -1444,6 +1448,18 @@ export function initConversation(p) {
   const form = $('[data-mc-composer]');
   const input = $('[data-mc-input]');
   const send = $('[data-mc-send]');
+  if (page.mc_send_now) {
+    const now = el('button', { type: 'button', class: 'btn-mini', 'data-mc-send-now': '',
+      title: 'Stop a typed reply and continue with this correction first. Calls and platform actions keep running.' }, 'Send now');
+    form.querySelector('.mc-tools').prepend(now);
+    now.addEventListener('click', () => {
+      if (!queue || !live.known || live.off || send.disabled || document.body.dataset.mcTurns !== 'true') return;
+      void sendNote(input, send, true);
+    });
+    const syncNow = () => { now.hidden = !live.known || live.off || document.body.dataset.mcTurns !== 'true'; };
+    syncNow();
+    onChange(syncNow);
+  }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = input.value.trim();

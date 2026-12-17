@@ -13,7 +13,7 @@ function harness(ready=true) {
   const selection = new Promise(resolve=>release=resolve);
   const calls=[];
   const ctx = {window:{cosHistory:{ready,conversationId:'old'},cosVoiceSelecting:false},
-    input,sendInput:input, selecting:false, uploading:0, cid:'old', conversation:{}, generation:0,
+    input,sendInput:input, reviewLink:null, selecting:false, uploading:0, cid:'old', conversation:{}, generation:0,
     device:'test-device',signature:'',before:null,viewingEarlier:false,attached:[],voiceConversation:'voice',
     document:{getElementById:()=>button,querySelectorAll:()=>[button],
       dispatchEvent(){},addEventListener(){},body:{dataset:{}}}, CustomEvent:class {},

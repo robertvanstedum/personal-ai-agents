@@ -10,7 +10,8 @@ stays strict. Two layers:
    off, and single newlines kept as line breaks.
 2. nh3 (ammonia), an allow-list sanitiser: only the tags below survive; a link
    keeps its href only when it is an absolute http, https or mailto URL
-   (plus the exact read-only pages the platform links to: a Board note, Master Craftsman's chat, Chief of Staff's page;
+   (plus the exact read-only pages the platform links to: a Board note, Master Craftsman's chat, Chief of Staff's page,
+   or a conversation's read-only agent report;
    other relative, protocol-relative and backslash URLs are dropped), and gets
    rel="noopener noreferrer" and target="_blank"; no images, no style, no
    event handlers, no classes.
@@ -38,8 +39,9 @@ _BOARD_NOTE_HREF = re.compile(r"/guild-next/guild/board\?note=[1-9][0-9]{0,18}\Z
 # The other read-only pages the platform's own text links to (the owner's waiting view: "Master Craftsman's chat
 # /guild-next/guild/build?c=…", "Chief of Staff's chat /app/cos"), so a [words](path) to them is a link here as in Chief
 # of Staff's replies (core/founders_ui/static/message-text.js keeps the same list: the partners are twins). Exact pages
-# only, never an API, an action or any other path (#261 review, finding 2).
-_SITE_PAGE_HREF = re.compile(r"(?:/guild-next/guild/build(?:\?c=[A-Za-z0-9._:-]{1,96})?|/app/cos)\Z")
+# and the exact read-only report endpoint only, never an action (#261 review, finding 2).
+_SITE_PAGE_HREF = re.compile(r"(?:/guild-next/guild/build(?:\?c=[A-Za-z0-9._:-]{1,96})?|/app/cos"
+                             r"|/guild-next/api/v1/conversations/(?:shop-floor-thread|c-[0-9a-f]{12})/agent-requests/r-[0-9a-f]{20,40}/report)\Z")
 _SAFE_ALIGN = re.compile(r"^text-align:(left|right|center)$")
 
 _ANY_LIST = re.compile(r"^\s*([-*+]|\d{1,3}[.)])\s")

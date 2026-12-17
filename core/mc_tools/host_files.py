@@ -131,4 +131,12 @@ def complete(service, args, caller, completion):
                if output['status'] == 'done' else
                'Nothing exists at that path on the host (missing, not refused).' if output['code'] == 'host_not_found' else
                'The host read was refused safely. No file content is returned.')
+    from . import card_reads
+    if card_reads.enabled() and output["status"] == "done" and caller.tool == "minimoi_host_read":
+        from .technical_partner import owner_words, page_evidence
+        page = page_evidence(owner_words(service, b), data)
+        heading = "Page evidence. Zero-based character offsets. Search covers this page only. "
+        if "continue_with" in page:
+            heading += "Continue on the same path and format with the pinned digest. "
+        message = heading + json.dumps(page) + "\n" + message
     return result(output['status'],output['code'],message,data)

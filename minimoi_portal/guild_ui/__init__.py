@@ -177,7 +177,7 @@ def _asset_url_defaults(endpoint, values):
 
 
 def _make_blueprint(name: str, routes) -> Blueprint:
-    from . import api, board_api, pages, task_view
+    from . import api, board_api, pages, task_view, work_threads_api
 
     bp = Blueprint(name, __name__, template_folder=str(PACKAGE / "templates"))
     bp.after_request(_headers)
@@ -190,7 +190,10 @@ def _make_blueprint(name: str, routes) -> Blueprint:
                   # The mount's own root is the Guild home, paired with Curator
                   # (Guild 1.1 slice 1); it used to redirect to the Shop floor.
                   ("/", "home", pages.home), ("/guild", "guild_home", pages.home),
-                  ("/guild/tasks", "tasks", task_view.page)],
+                  ("/guild/tasks", "tasks", task_view.page),
+                  # Spec 60: the live work thread of one conversation (404 while work threads are off).
+                  ("/guild/threads/<cid>", "work_thread", work_threads_api.page),
+                  ("/guild/threads", "work_list", work_threads_api.work_list)],
         "bench": [("/guild/build/bench", "bench", pages.bench)],
         "labs": [("/guild/labs", "labs", pages.labs)],
         "workshop": [("/guild/workshop", "workshop", pages.workshop)],

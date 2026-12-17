@@ -79,6 +79,7 @@ def _default_connect(url: str):
     return psycopg2.connect(url, connect_timeout=4, options="-c statement_timeout=4000")
 
 
+_ORDER = "COALESCE(outcome->>'send_now', 'false') DESC, id"
 _COLS = ("id, principal, conversation_id, note_request_id, turn_request_id, kind, attachment_ids, topic_refs, "
          "state, claim_generation, lease_until, queued_at, created_at, updated_at, outcome")
 
@@ -265,7 +266,8 @@ class TurnLedger:
 
     @staticmethod
     def _position(cur, principal: str, ledger_id: int) -> int:
-        cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued' AND id <= %s",
+        cur.execute("SELECT position FROM (SELECT id, row_number() OVER (ORDER BY " + _ORDER + ") AS position "
+                    "FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued') q WHERE id = %s",
                     (principal, ledger_id))
         return int(cur.fetchone()[0])
 
@@ -350,7 +352,7 @@ class TurnLedger:
 
     # ── the queue (P2): waiting turns, sent strictly in order ─────────────────
     def enqueue(self, *, principal: str, conversation_id: str, note_request_id: str, turn_request_id: str,
-                attachment_ids: list | None = None, topic_refs: list | None = None) -> Admission:
+                attachment_ids: list | None = None, topic_refs: list | None = None, send_now=False) -> Admission:
         """Record a typed turn as waiting (state queued). Owner-wide FIFO; at most QUEUE_MAX waiting.
         Nothing is dispatched here. An exact replay returns the same entry; a mismatch is refused."""
         files, refs = self._validate(principal, conversation_id, note_request_id, turn_request_id, "typed",
@@ -366,15 +368,46 @@ class TurnLedger:
                 known.released, known.barrier = released, barrier
                 return known
             cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
-            if int(cur.fetchone()[0]) >= QUEUE_MAX:
+            if int(cur.fetchone()[0]) >= QUEUE_MAX + int(send_now is True):
                 return Admission("queue_full", released=released)
             cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
                         "kind, attachment_ids, topic_refs, state, queued_at) "
                         "VALUES (%s, %s, %s, %s, 'typed', %s::jsonb, %s::jsonb, 'queued', now()) RETURNING " + _COLS,
                         (principal, conversation_id, note_request_id, turn_request_id, json.dumps(files), json.dumps(refs)))
             entry = _entry(cur.fetchone())
+            if send_now is True:
+                entry = self._prioritize(cur, principal, entry)
             return Admission("queued", entry=entry, position=self._position(cur, principal, entry["id"]),
                              barrier=barrier, released=released)
+
+    @staticmethod
+    def _prioritize(cur, principal, entry):
+        # Bind only the typed claim visible at admission. A retry must never stop its successor.
+        if (entry.get("outcome") or {}).get("send_now"):
+            return entry
+        flags = {"send_now": True}
+        cur.execute("SELECT id, note_request_id FROM guild.mc_turn_ledger WHERE principal = %s "
+                    "AND conversation_id = %s AND state = 'claimed' AND kind = 'typed'",
+                    (principal, entry["conversation_id"]))
+        prior = cur.fetchone()
+        if prior:
+            flags.update(previous_id=int(prior[0]), previous_note=prior[1])
+        cur.execute("UPDATE guild.mc_turn_ledger SET outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                    "WHERE id = %s AND principal = %s AND state = 'queued' RETURNING " + _COLS,
+                    (json.dumps(flags), entry["id"], principal))
+        return _entry(cur.fetchone())
+
+    def promote(self, principal, ledger_id):
+        with self._tx(principal) as cur:
+            self._release_abandoned(cur, principal)
+            self._expire_waiting(cur, principal)
+            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s "
+                        "AND id = %s AND state = 'queued'", (principal, ledger_id))
+            row = cur.fetchone()
+            if not row:
+                return None
+            entry = self._prioritize(cur, principal, _entry(row))
+            return entry, self._position(cur, principal, ledger_id)
 
     def claim_queued(self, principal: str, ledger_id: int) -> Admission:
         """Claim the owner's next waiting turn, only if it is this one and nothing is running or paused."""
@@ -398,7 +431,7 @@ class TurnLedger:
             row = cur.fetchone()
             if row is None or _entry(row)["state"] != "queued":
                 return Admission("gone", entry=_entry(row) if row else None, released=released)
-            cur.execute("SELECT min(id) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
+            cur.execute("SELECT id FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued' ORDER BY " + _ORDER + " LIMIT 1", (principal,))
             if int(cur.fetchone()[0]) != ledger_id:
                 return Admission("not_next", entry=_entry(row), position=self._position(cur, principal, ledger_id),
                                  released=released)
@@ -543,7 +576,7 @@ class TurnLedger:
             released = self._release_abandoned(cur, principal)
             self._expire_waiting(cur, principal)
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued' "
-                        "ORDER BY id", (principal,))
+                        "ORDER BY " + _ORDER, (principal,))
             waiting = [_entry(r) for r in cur.fetchall()]
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'claimed'",
                         (principal,))

@@ -37,12 +37,14 @@ def test_the_worker_image_builds_in_ci_when_its_files_change():
 
 def test_the_deploy_waits_for_the_worker_build_but_runs_when_it_was_not_needed():
     job = workflow()["jobs"]["deploy"]
-    assert job["needs"] == ["classify", "test", "build-push", "build-worker"]
+    assert job["needs"] == ["classify", "test", "coordination-test", "build-push", "build-worker"]
     condition = job["if"]
     assert condition.startswith("!cancelled()")     # a skipped worker build still deploys; a cancelled run never does
     for need in ("classify", "test", "build-push"):
         assert f"needs.{need}.result == 'success'" in condition
     assert "(needs.build-worker.result == 'success' || needs.build-worker.result == 'skipped')" in condition
+    # The coordination harness runs only when its files change; when it runs, a failure stops the deploy.
+    assert "(needs.coordination-test.result == 'success' || needs.coordination-test.result == 'skipped')" in condition
 
 
 def test_one_deploy_at_a_time_still_covers_the_refresh():

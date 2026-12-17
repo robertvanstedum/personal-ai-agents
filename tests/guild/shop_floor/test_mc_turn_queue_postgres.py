@@ -313,3 +313,21 @@ def test_a_dispatched_cancellation_cannot_silently_clear_uncertainty(owner):
     assert led.finish(first.claim, "unknown", {"status": "stopped"})
     assert led.status(owner)["pause"]["reason"] == "unknown"
     assert led.claim_queued(owner, waiting.entry["id"]).result == "paused"
+
+
+def test_send_now_binds_typed_claim_and_preserves_waiting_order(owner):
+    led = ledger()
+    current = admit(led, owner)
+    a, b = enqueue(led, owner), enqueue(led, owner)
+    now = enqueue(led, owner, send_now=True)
+    assert now.position == 1
+    assert now.entry["outcome"]["previous_id"] == current.entry["id"]
+    assert led.promote("other-" + owner, a.entry["id"]) is None
+    assert led.finish(current.claim, "cancelled", {"status": "stopped", "reason": "owner_stop_acknowledged"})
+    assert led.claim_queued(owner, a.entry["id"]).result == "not_next"
+    assert [e["id"] for e in led.status(owner)["queued"]] == [x.entry["id"] for x in (now, a, b)]
+    nxt = led.claim_queued(owner, now.entry["id"])
+    assert nxt.result == "claimed" and led.finish(nxt.claim, "answered")
+    assert led.promote(owner, b.entry["id"])[1] == 1
+    assert led.claim_queued(owner, b.entry["id"]).result == "claimed"
+    assert led.promote(owner, b.entry["id"]) is None

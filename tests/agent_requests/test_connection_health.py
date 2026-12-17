@@ -448,3 +448,46 @@ def test_codex_sign_in_check_and_a_refused_turn(tmp_path):
     assert p.last_turn() == {"n": 1, "ok": False, "reason": "signed_out:sign_in_refused"}
     p._handle(p._proc, {"method": "turn/completed", "params": {"turn": {"status": "completed"}}})
     assert p.last_turn() == {"n": 2, "ok": True, "reason": ""}
+
+
+def test_pin_failure_stops_launching_and_ack_does_not_suppress_a_new_alarm(root):
+    p, a, clock = Dying(refuse=LaunchRefused("binary_unpinned", reason="digest_mismatch")), Alerts(), Clock()
+    m = mgr(root, p, clock, alert=a)
+    _loop(m, p, clock, 6)
+    ack(root, alerts(root)[0])
+    clock.advance(C.REALERT_S)
+    m.step()
+    assert p.starts == 3
+    assert alerts(root)[-1]["reminder"] and len(alerts(root)) == 2
+    clock.advance(1800)
+    m.step()
+    assert len(a.sent) == 1
+    clock.advance(21600)
+    m.step()
+    assert len([r for r in alerts(root) if r.get("reminder")]) == 2
+
+
+def test_separate_relay_only_admits_approved_new_work(root, tmp_path):
+    p = Fake()
+    manifest = tmp_path/"confirmed.json"
+    def new(seed):
+        return ar.create_request(root, request_id=ar.request_id_for(seed), frm="mc", to="claude-code",
+                                 action="Check deployment", conversation_id=CONV, origin="owner_message_via_mc")[0]["request_id"]
+    old, outside, selected = new("old"), new("dev"), new("selected")
+    manifest.write_text(json.dumps([old, selected]))
+    m = ConnectionManager(root, "claude-code", p, session_id=SID, relay_manifest=manifest, held_ids=[old])
+    out = m.step()
+    assert p.delivered == [selected]
+    assert out["held"][old] == "operator_hold" and out["held"][outside] == "outside_relay"
+    p.finish()
+    manifest.write_text("invalid")
+    assert m.step()["error"] and p.delivered == [selected]
+
+
+def test_unavailable_saved_session_waits_for_operator_and_keeps_reporting(root):
+    p, a, clock = Dying(refuse=LaunchRefused("session_unavailable", reason="operator_adoption_required")), Alerts(), Clock()
+    m = mgr(root, p, clock, alert=a)
+    _loop(m, p, clock, 80)
+    assert p.starts == 3 and status(root)["restart_held"] == "operator_session_review"
+    assert status(root)["state"] == "failing"
+    assert any(r.get("reminder") for r in alerts(root))

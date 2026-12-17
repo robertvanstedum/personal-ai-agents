@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from flask import render_template, request, url_for, Response, redirect
+from flask import current_app, render_template, request, url_for, Response, redirect
 
 from . import cfg, floor_state, owner_page
 from .adapters import ACTIVE, STATUSES, build_log_views, by_recent
@@ -18,6 +18,7 @@ from .briefing import LABEL as RULES_LABEL
 from .security import OFF_RECORD_TEXT, csrf_token
 from . import doc_reader
 from .media import MAX_BYTES
+from .mc import send_now
 from .stores import NOTE_MAX, POSTIT_MAX
 from .conversations import public
 
@@ -210,15 +211,18 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
         "jobs": {"enabled": bool(c.get("jobs"))},
         "agent_requests": _agent_requests_state(c, conversation),
         "mc_queue": _mc_queue_on(c),
+        "mc_send_now": _mc_queue_on(c) and send_now.enabled(),
     }
     page.update(extra.pop("page_extra", {}))
+    from ..native_review import mc_page_link
+    native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
     page_open = extra.pop("page_open", False)
     return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state,
                 page_open=page_open, postit_max=POSTIT_MAX, module_preloads=module_preloads(),
                 user=c["current_user"](), page_json=page, urls=urls, phone_numbers=phone_numbers,
                 filing_off=FILING_OFF, invite_off=INVITE_OFF, rules_label=RULES_LABEL,
                 hhmm=hhmm, age=age, badge=badge, statuses=STATUSES, conversation=conversation,
-                conv_notice=conv_notice, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
+                conv_notice=conv_notice, native_review_link=native_review_link, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
                 dictation_on=_dictation_on(), voice_calls=_saved_voice_calls(conversation), **extra)
 
 

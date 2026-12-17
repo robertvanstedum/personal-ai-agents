@@ -1,0 +1,225 @@
+"""The thread page and its two calls (Spec 60 step 1). Owner only; the record itself is work_threads.py."""
+from __future__ import annotations
+
+import logging
+
+from flask import abort, jsonify, render_template, request
+
+from . import work_threads
+from .security import check_write, csrf_token, json_error
+
+
+def _ready():
+    """(api, service, conversation, refusal) for the signed-in owner of this conversation."""
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    svc = agent_ask.service()
+    cid = (request.view_args or {}).get("cid")
+    if svc is None or not work_threads.enabled():
+        return api, None, None, json_error("work_threads_off", "Work threads are not switched on here.", 409)
+    if api._principal() != saved_handoff.owner():
+        return api, svc, None, json_error("forbidden", "Only the owner reads a work thread here.", 403)
+    conv, refusal = api._conversation(cid)
+    return api, svc, conv, refusal
+
+
+def read(cid):
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except ValueError:
+        return json_error("invalid", "Bad position.", 422)
+    try:
+        return jsonify(work_threads.view(svc, conv["id"], after))
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread read failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "The thread could not be read just now.", 503)
+
+
+def note(cid):
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    body = request.get_json(silent=True) or {}
+    text, note_id = body.get("text"), body.get("id")
+    if not isinstance(text, str) or not text.strip() or len(text) > work_threads.BODY_MAX \
+            or not isinstance(note_id, str) or not 8 <= len(note_id) <= 64:
+        return json_error("invalid", "Write something first (up to 16,000 characters).", 422)
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new words.", 409)
+    try:
+        posted = work_threads.add_note(svc, conv["id"], text.strip(), note_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread note failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the note was added. Check the thread before sending again.", 503)
+    if posted is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, "no": posted["no"]})
+
+
+def seen(cid):
+    """How far the owner's page has shown him, while it is in front."""
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    through = (request.get_json(silent=True) or {}).get("through")
+    if type(through) is not int or through < 1:
+        return json_error("invalid", "Bad position.", 422)
+    try:
+        done = work_threads.read_to(svc, conv["id"], through)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread position not recorded (%s)", type(exc).__name__)
+        return json_error("unavailable", "Not recorded.", 503)
+    return jsonify({"ok": done is not None})
+
+
+def _command():
+    """The signed-in owner's write on this conversation, with the id that makes a repeat harmless."""
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return None, None, None, refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return None, None, None, refusal
+    command_id = (request.get_json(silent=True) or {}).get("id")
+    if not isinstance(command_id, str) or not 8 <= len(command_id) <= 64:
+        return None, None, None, json_error("invalid", "Bad request.", 422)
+    return svc, conv, command_id, None
+
+
+def stop(cid):
+    """Stop works whatever the conversation's recording mode: it only holds things back."""
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    try:
+        done = work_threads.stop(svc, conv["id"], command_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread stop failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the stop. Press Stop again.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, **done})
+
+
+def resume(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    try:
+        done = work_threads.resume(conv["id"], command_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread resume failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the resume. Check the thread.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, **done})
+
+
+def decide(cid):
+    """The owner's yes or no. This is the only way anything gets approved, and only his signed-in browser reaches it."""
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    body = request.get_json(silent=True) or {}
+    number, digest, yes = body.get("no"), body.get("digest"), body.get("yes")
+    if type(number) is not int or number < 1 or not isinstance(digest, str) or len(digest) != 64 or type(yes) is not bool:
+        return json_error("invalid", "Bad request.", 422)
+    try:
+        done = work_threads.decide(svc, conv["id"], command_id, number, digest, yes)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread decision failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread before pressing again.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    if done.get("refused"):
+        return json_error("refused", done["refused"], 409)
+    return jsonify({"ok": True})
+
+
+def conclude(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    body = request.get_json(silent=True) or {}
+    number, yes, words = body.get("no"), body.get("yes"), body.get("words", "")
+    if (number is not None and (type(number) is not int or number < 1)) or type(yes) is not bool \
+            or not isinstance(words, str) or len(words) > 2000:
+        return json_error("invalid", "Bad request.", 422)
+    try:
+        done = work_threads.conclude(conv["id"], command_id, number, yes, words, svc.scrub)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread conclusion failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread before pressing again.", 503)
+    return _settled(done)
+
+
+def reopen(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    reason = (request.get_json(silent=True) or {}).get("reason")
+    if not isinstance(reason, str) or len(reason) > 500:
+        return json_error("invalid", "Say why it is reopened.", 422)
+    try:
+        done = work_threads.reopen(conv["id"], command_id, reason, svc.scrub, root=svc.root)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread reopen failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm that. Check the thread.", 503)
+    return _settled(done)
+
+
+def _settled(done):
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    if done.get("refused"):
+        return json_error("refused", done["refused"], 409)
+    return jsonify({"ok": True})
+
+
+def work_list():
+    """The page that lists all work, open and finished."""
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    if not work_threads.enabled() or agent_ask.service() is None or api._principal() != saved_handoff.owner():
+        abort(404)
+    try:
+        works = work_threads.listing()
+    except Exception as exc:
+        logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)
+        works = None
+    return render_template("guild_floor/work_list.html", works=works)
+
+
+def _base_url():
+    from . import agent_ask
+    return agent_ask._api().cfg()["base_url"]
+
+
+def page(cid):
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    if not work_threads.enabled() or agent_ask.service() is None or api._principal() != saved_handoff.owner():
+        abort(404)
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    return render_template("guild_floor/work_thread.html", conversation=conv["id"], csrf=csrf_token())

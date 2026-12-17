@@ -42,6 +42,32 @@ RELAY_ONLY = os.environ.get("MINIMOI_SUPERVISION_RELAY_ONLY") == "1"
 CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
+CODEX_LEDGER = os.environ.get("MINIMOI_DEV_CODEX_LEDGER")
+if CODEX_LEDGER:
+    split = Path(CODEX_LEDGER)
+    if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not split.is_absolute() or not split.is_dir()
+            or not (split / ".dev-codex-only").is_file() or split.resolve() != split or split == LEDGER.resolve() or not (split / "connection/codex/identity.json").is_file()):
+        raise ValueError("invalid Dev Codex ledger")
+
+
+# Staging's Grok has a ledger of its own too: production's sync reads the shared one and must not see Grok there.
+GROK_LEDGER = os.environ.get("MINIMOI_DEV_GROK_LEDGER")
+GROK_BROKEN = False
+if GROK_LEDGER:
+    own = Path(GROK_LEDGER)
+    if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not own.is_absolute() or not own.is_dir()
+            or not (own / ".dev-grok-only").is_file() or own.resolve() != own or own == LEDGER.resolve()):
+        # Only Grok stops: the other agents' relay carries on, and Grok's requests wait on the server.
+        print("supervision sync: the Dev Grok ledger is not usable; Grok's requests are left waiting", file=sys.stderr)
+        GROK_LEDGER, GROK_BROKEN = None, True
+
+
+def agent_root(agent):
+    if agent == "codex" and CODEX_LEDGER:
+        return Path(CODEX_LEDGER)
+    return Path(GROK_LEDGER) if agent == "grok" and GROK_LEDGER else LEDGER
+
+
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
 WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
@@ -163,7 +189,7 @@ def _events(req_dir):
     path = req_dir / "events.jsonl"
     if path.is_symlink() or not path.exists():
         return out
-    for line in path.read_text().splitlines():
+    for line in path.read_text().split("\n"):    # not splitlines(): a reply may hold U+2028, which is not a line end
         try:
             ev = json.loads(line)
         except ValueError:
@@ -322,8 +348,10 @@ def listeners(now):
     """Seconds since each agent's watcher last said it was listening in the shared ledger, for those seen lately."""
     out = {}
     for agent in RECIPIENTS:
+        if agent == "grok" and GROK_BROKEN:
+            continue
         try:
-            age = max(0.0, now - (LEDGER / "pending" / f"{agent}.armed").stat().st_mtime)
+            age = max(0.0, now - (agent_root(agent) / "pending" / f"{agent}.armed").stat().st_mtime)
         except OSError:
             continue
         if age <= LISTENING_S:
@@ -336,7 +364,13 @@ def relay_events(relayed, sent):
     production would refuse whatever happens (too long, a damaged line) is returned in ``skip`` and never sent."""
     found, skip = [], set()
     for rid in sorted(relayed):
+        if not _RID.fullmatch(rid):
+            continue
         folder = LEDGER / "requests" / rid
+        if CODEX_LEDGER and (agent_root("codex") / "requests" / rid).is_dir():
+            folder = agent_root("codex") / "requests" / rid
+        if GROK_LEDGER and (agent_root("grok") / "requests" / rid).is_dir():
+            folder = agent_root("grok") / "requests" / rid
         if not _RID.match(rid) or folder.is_symlink() or not folder.is_dir():
             continue
         for ev in _events(folder):
@@ -352,6 +386,12 @@ def relay_events(relayed, sent):
                                                "actor": ev["actor"], **({"text": text} if text else {})}))
     found.sort(key=lambda x: x[0])
     return [e for _, e in found], skip
+
+
+def _failed(what, exc):
+    """One line for the log, with the time: a pull that waits on this Mac is traced to the call that failed."""
+    code = getattr(exc, "code", None)
+    print(f"{_now()} supervision sync{what} failed: {type(exc).__name__}" + (f" {code}" if code else ""), file=sys.stderr)
 
 
 def relay_up(secret, now):
@@ -394,7 +434,7 @@ def _count(value, top=999999):
 def waiting(agent, now):
     """Requests to ``agent`` in the shared ledger that it has not acknowledged and that are not closed (the ledger's
     own ``pending``), among those touched in the last week, as the exchanges mirror reads them."""
-    folder, n = LEDGER / "requests", 0
+    folder, n = agent_root(agent) / "requests", 0
     if not folder.is_dir():
         return 0
     for req_dir in folder.iterdir():
@@ -413,7 +453,7 @@ def waiting(agent, now):
 def connection_status(agent, now):
     """The agent's status.json, as much of it as production mirrors (its state, health, restarts) and how many
     requests wait for it; None when there is none or it cannot be read."""
-    path = LEDGER / "connection" / agent / "status.json"
+    path = agent_root(agent) / "connection" / agent / "status.json"
     try:
         if path.is_symlink():
             return None
@@ -442,7 +482,7 @@ def connection_status(agent, now):
 def connection_alerts(agent, sent, now):
     """The agent's alerts (a change to or from failing) not yet sent, from the end of its alerts.jsonl, within the last
     CONNECTION_WINDOW_S. A damaged line is skipped, never guessed at."""
-    path = LEDGER / "connection" / agent / "alerts.jsonl"
+    path = agent_root(agent) / "connection" / agent / "alerts.jsonl"
     try:
         if path.is_symlink():
             return []
@@ -477,7 +517,9 @@ def connection_up(secret, now):
     sent = _keys("connection-sent.json")
     alerts, status = [], {}
     for agent in CONNECTED:
-        folder = LEDGER / "connection" / agent
+        if CODEX_LEDGER and agent != "codex":
+            continue
+        folder = agent_root(agent) / "connection" / agent
         if folder.is_symlink() or not folder.is_dir():
             continue
         doc = connection_status(agent, now)
@@ -522,15 +564,17 @@ def connection_acks(items):
         if not (isinstance(a, dict) and a.get("agent") in CONNECTED and type(a.get("alert_id")) is str
                 and _ALERT_ID.match(a["alert_id"])):
             continue
+        if CODEX_LEDGER and a["agent"] != "codex":
+            continue
         key = f"{a['agent']}:{a['alert_id']}"
         if key not in pending and key not in done:
             try:
-                acknowledge_alert(LEDGER, a["agent"], a["alert_id"], by="mc")
+                acknowledge_alert(agent_root(a["agent"]), a["agent"], a["alert_id"], by="mc")
             except OSError:
                 continue                                   # not written, so not acked: production offers it again
         made.add(key)
     _remember("connection-ack-pending.json", pending, made, keep=2000)
-    return sorted((made | pending) - done)[:MAX_CONNECTION_ACKS]
+    return sorted(k for k in (made | pending) - done if not CODEX_LEDGER or k.startswith("codex:"))[:MAX_CONNECTION_ACKS]
 
 
 def up(secret, now=None):
@@ -555,11 +599,11 @@ def up(secret, now=None):
     try:
         answer.update(relay_up(secret, now))
     except Exception as exc:                           # e.g. a production without the relay yet: decisions still go down
-        print(f"supervision sync: relay up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": relay up", exc)
     try:
         answer.update(connection_up(secret, now))
     except Exception as exc:                           # e.g. a production without #778 yet: everything else still syncs
-        print(f"supervision sync: connection up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": connection up", exc)
     return answer
 
 
@@ -576,7 +620,9 @@ def down(secret):
     made = []
     for r in (got.get("requests") or [])[:MAX_PULL]:
         try:
-            if isinstance(r, dict) and create_relayed(LEDGER, r):
+            if isinstance(r, dict) and r.get("to") == "grok" and GROK_BROKEN:
+                continue                               # not created, so not acked: the server offers it again
+            if isinstance(r, dict) and create_relayed(agent_root(r.get("to")), r):
                 made.append(r["request_id"])
         except OSError:
             continue                                   # not created, so not acked: production offers it again
@@ -617,5 +663,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        print(f"supervision sync failed: {type(exc).__name__}", file=sys.stderr)
+        _failed("", exc)
         sys.exit(1)

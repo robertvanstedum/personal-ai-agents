@@ -226,8 +226,15 @@ def _answer(result) -> dict:
     if not found:
         return {"status": "done", "code": "no_passages", "data": {"passages": 0},
                 "message": "The Vault returned no passage for this search.\n\n" + result.prompt_block}
+    import os
+    extra = ""
+    if (os.getenv("MINIMOI_COS_FLOW") == "1" and os.getenv("MINIMOI_ENV") == "staging"
+            and os.getenv("MINIMOI_ROLE") == "standby" and os.getenv("COS_STORE_ENVIRONMENT") == "dev"
+            and os.getenv("BASE_URL") == "https://dev.minimoi.ai"):
+        from core.partner_work.continuity import cos_guide
+        extra = " " + cos_guide(result.prompt_block)
     return {"status": "done", "code": "ok", "data": {"passages": found},
-            "message": f"{HISTORY} {SYNTHESIS_RULE}\n\n{result.prompt_block}"}
+            "message": f"{HISTORY} {SYNTHESIS_RULE}{extra}\n\n{result.prompt_block}"}
 
 
 def from_environ(environ, *, evidence: TurnEvidence, history) -> CosVault | None:

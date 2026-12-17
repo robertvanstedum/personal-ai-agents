@@ -234,7 +234,10 @@ def test_a_refused_first_start_through_main_is_named_in_status_and_retried_on_th
     assert status["health"]["status"] == "failing" and status["health"]["reason"].startswith(
         "signed_out:" if case == "signed_out" else "restart_failing:")                      # #784: a refused start is failing, never idle; a lost sign-in is named as such
     assert 2 <= status["restart_attempts"] <= 4                                         # 1, then the backoff's 1 s, 2 s, 5 s ...
-    assert status["next_restart_in_s"] >= 1
+    if case in ("wrong_pin", "no_pin") and status["restart_attempts"] >= 3:
+        assert status["next_restart_in_s"] == 0 and status["restart_held"] == "operator_pin_review"
+    else:
+        assert status["next_restart_in_s"] >= 1
     assert not marker.exists()                                                          # nothing was spawned, ever
     assert VALUE not in status_path.read_text() and VALUE not in err and VALUE not in out
 

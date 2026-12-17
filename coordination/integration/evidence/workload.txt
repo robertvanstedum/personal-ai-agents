@@ -1,0 +1,19 @@
+  Created wheel for native-coordination: filename=native_coordination-1.1.0rc1-py3-none-any.whl size=12187 sha256=1c5a6945b3b93256a2acb042429f712fe04c10170b0eeb90902c49025cecaf62
+PASS permissions, cross-domain denial, changed recipient, fresh approval, 16 racing claims
+PASS explicit function grants, direct table denial, expiry and oversight
+PASS pinned recipient, withdrawal retry, altered command, timer and late return
+PASS synthetic consumer, role projections and separate-process JSON reads
+PASS 105 concurrent admissions and revocation after pickup
+PASS oversight alert-before-hold, held-state control, revocation detection and durable deduplication
+PASS oversight SQLite alert and exact-command receipt survived PostgreSQL restart
+PASS crash recovery, replay, revoked twin, verified return and acceptance
+PASS two-page 108-item oversight inbox with held and revoked work
+PASS crash recovery, replay, revoked twin, verified return and acceptance
+PASS two-page 108-item oversight inbox with held and revoked work
+PASS logical restore into an isolated second database
+PASS bounded verifier through MiniMoi host permissions and no second verification
+PASS configuration, approval masking, conversation access withdrawn and regranted, who/why
+PASS MiniMoi Bindings, conversation restriction, separate owner, revocation, 8-step review
+PASS v1 upgrade with outstanding approval and claim, trace, bounded offers, downgrade and re-upgrade
+PASS revoked route refuses prior lead command, permits only oversight and stop recovery
+PASS synthetic workload {"accepted": 330, "duration": 300.0, "held": 30, "max_batch_seconds": 0.207, "receipts": {"accept": 330, "approve": 360, "assign": 360, "claim": 360, "offer": 360, "request": 362, "return": 330, "stop": 31, "verify": 330}}

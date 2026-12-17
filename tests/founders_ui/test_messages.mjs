@@ -112,3 +112,14 @@ test('a [words](address) link is a new-tab link for http(s) and the platform\'s 
  window.MiniMoiMessageText.render(el,'[<img src=x onerror=alert(1)>](/app/cos)');
  assert.equal(walk(el,'img').length,0);assert.equal(walk(el,'a')[0].textContent,'<img src=x onerror=alert(1)>');
 });
+
+test('only the exact read-only agent report path becomes a link',()=>{
+ const {document,window}=page('message-text.js'),el=document.createElement('p');
+ const href='/guild-next/api/v1/conversations/c-0123456789ab/agent-requests/r-0123456789abcdef01234567/report';
+ window.MiniMoiMessageText.render(el,'[Full report]('+href+')');
+ assert.equal(walk(el,'a')[0].attrs.href,href);
+ for (const bad of [href+'?next=/logout',href.replace('/report','/sync'),href.replace('c-0123456789ab','c-1')]) {
+  window.MiniMoiMessageText.render(el,'[Full report]('+bad+')');
+  assert.equal(walk(el,'a').length,0,bad);
+ }
+});

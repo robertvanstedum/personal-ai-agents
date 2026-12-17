@@ -1565,3 +1565,42 @@ body.gu .mc-panel:is([data-mode="floating"], [data-mode="docked"]) [data-mc-reco
   background: var(--gu-warn-bg, #fbeae5); color: var(--gu-warn-fg, #8a2c14); }
 .floor-alert[hidden] { display: none; }
 .floor-alert-link { color: inherit; font-weight: 600; }
+
+/* Owner handoff, alongside the conversation composer. */
+.mc-handoffs, .mc-handoff-result {
+  box-sizing: border-box; width: min(720px, calc(100% - 24px)); margin-inline: auto;
+  flex: none; max-height: min(46dvh, 340px); overflow: auto; overflow-wrap: anywhere;
+}
+.mc-handoff {
+  border: 1px solid #b6c9bf; border-radius: 16px; background: #f7faf7;
+  color: #173c34; padding: 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 7px; font: 16px/1.4 var(--gu-font-body, sans-serif);
+}
+.mc-handoff small, .mc-handoff [role=status], .mc-handoff-result { font-size: 14px; line-height: 1.4; }
+.mc-handoff small { color: #465f57; }
+.mc-handoff [role=status]:empty { display: none; }
+.mc-handoff :is(pre, input, select) {
+  font: inherit; color: #202d28; background: white; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid #d2ded6; border-radius: 9px; padding: 10px; margin: 0;
+  max-height: 18dvh; overflow: auto; box-sizing: border-box; width: 100%;
+}
+.mc-handoff-header { display: flex; align-items: center; justify-content: space-between; }
+.mc-handoff-header button {
+  border: none; background: transparent; color: #385b50; padding: 6px 4px;
+  font: 500 14px/1.4 var(--gu-font-body, sans-serif); cursor: pointer; text-decoration: underline;
+}
+.mc-handoff-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mc-handoff-actions small { flex: 1 1 144px; }
+.mc-handoff-actions button {
+  font: 600 14px/1.2 var(--gu-font-body, sans-serif); cursor: pointer;
+  color: #184338; background: white; border: 1px solid #a9bdb3; border-radius: 24px;
+  min-height: 44px; padding: 8px 12px;
+}
+.mc-handoff-actions .mc-handoff-send { background: #124738; color: white; border-color: #124738; }
+.mc-handoff-actions button:disabled { cursor: wait; opacity: .55; }
+.mc-handoff-actions button:enabled:hover { box-shadow: inset 0 0 0 2px #7d9e8d; }
+.mc-handoff :focus-visible { outline: 2px solid #1a6654; outline-offset: 2px; }
+
+/* Let the thread yield height first. Never shrink a draft behind the composer. */
+[data-handoff-receipts] { flex: 0 0 auto; max-height: 28dvh; overflow: auto; }
+:has(> .mc-handoffs) > [data-handoff-receipts] { flex-shrink: 1; }

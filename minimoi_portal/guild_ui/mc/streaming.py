@@ -139,6 +139,11 @@ class Runs:
         with self._lock:
             self._runs[run.ctx.turn_id] = run
 
+    def for_claim(self, principal, ledger_id):
+        with self._lock:
+            return next((r for r in self._runs.values() if r.ctx.principal == principal
+                         and getattr(r.ctx, "typed_claim", None) == ledger_id), None)
+
     def remove(self, turn_id: str):
         with self._lock:
             self._runs.pop(turn_id, None)
@@ -180,6 +185,8 @@ class StreamContext:
     # calls to that exact run (MC spec v1.2 §7.1). A failure leaves tools refused for the turn, never the chat.
     on_run: Callable[[str], None] = lambda run_id: None
     # The owner's Stop, before the runtime is asked to abort: revoke this turn's tool admission (spec §7.4).
+    typed_claim: int | None = None
+    preserve_partial: Callable | None = None
     on_stop: Callable[[], None] = lambda: None
     on_answered: Callable[[], None] = lambda: None   # called once, only when the turn ended answered and its reply was kept (never for a failure, timeout or cancel)
     job_hook: object = None              # jobs.JobHook: lets the reply PROPOSE a job (None: a reply is kept exactly as written)
@@ -199,6 +206,9 @@ class StreamRun:
         self.started = False
         self.outcome: dict | None = None
         self._stop_lock = threading.Lock()
+        self._interrupt = False
+        self._settling = False
+        self._visible = []
         self.stop_acknowledged: bool | None = None      # None: Stop was never pressed
         self.job: dict | None = None                    # the job this reply started (a view), when the lane proposed one and the server agreed
         self.steps = StepTally()                        # the run's tool steps, names only (issue #545)
@@ -232,7 +242,7 @@ class StreamRun:
             return
         try:
             acknowledged = self.stop_acknowledged
-            if getattr(self, "tool_admission", "none") == "unconfirmed":
+            if getattr(self, "tool_admission", "none") == "unconfirmed" or getattr(self, "_partial_failed", False):
                 acknowledged = False
             args = (status, failure_class, getattr(self.ctx.backend, "kind", None), dispatched, acknowledged)
             if status == "answered":
@@ -242,7 +252,7 @@ class StreamRun:
         except Exception:
             _log.exception("mc turn %s: the ledger end could not be recorded", self.ctx.turn_id)
 
-    def stop(self) -> bool:
+    def stop(self, *, interrupt=False) -> bool:
         """The owner's Stop: end MiniMoi's side now, and ask the runtime to abort. True only when the relay
         acknowledged it; the answer is remembered so the final message says requested or confirmed truthfully."""
         # The worker can see cancel before the relay answers. Serialize terminal
@@ -251,6 +261,9 @@ class StreamRun:
         with self._stop_lock:
             if self.stop_acknowledged is not None:
                 return self.stop_acknowledged
+            if interrupt and self._settling:
+                return False
+            self._interrupt = interrupt
             self.ctx.cancel.set()
             try:
                 # First: no new tool call for this turn, acknowledged or not ("revoked", "fenced" or "none").
@@ -268,6 +281,8 @@ class StreamRun:
         return self.done.wait(timeout)
 
     def _put(self, item, essential: bool = False):
+        if item[0] == "delta" and self.ctx.preserve_partial:
+            self._visible.append(item[1])
         if self.consumer_gone.is_set():
             return
         try:
@@ -379,6 +394,11 @@ class StreamRun:
                     else:
                         self._put(("delta", event.text))
                 elif isinstance(event, Finish):
+                    with self._stop_lock:
+                        self._settling = True
+                        if self._interrupt:
+                            failure = Failure("stopped", "cancelled")
+                            break
                     if final_at is None:
                         final_at = self.clock()
                         self._clean_finish = event.reason == "stop"       # a reply cut short (e.g. "length") is kept, but is not a complete answer
@@ -430,7 +450,16 @@ class StreamRun:
     def _finish(self, started, final_at, parts, usage, failure, answered, reply_note):
         ctx = self.ctx
         with self._stop_lock:
+            self._settling = True
             stop_acknowledged = self.stop_acknowledged is True
+        partial_note = None
+        if self._interrupt and stop_acknowledged and answered is None:
+            failure = Failure("stopped", "cancelled")
+            try:
+                partial_note = ctx.preserve_partial("".join(self._visible))
+            except Exception:
+                _log.exception("mc turn %s: could not keep interrupted text", ctx.turn_id)
+                self._partial_failed = True
         ended = self.clock()
         duration_ms = int(((final_at if final_at is not None else ended) - started) * 1000)
         kind = ctx.backend.kind
@@ -529,6 +558,10 @@ class StreamRun:
                        "reply_note": None, "message": message,
                        "stop_acknowledged": stop_acknowledged,
                        "tool_admission": getattr(self, "tool_admission", "none")}
+        if partial_note:
+            outcome["stopped_note"] = partial_note
+        if getattr(self, "_partial_failed", False):
+            outcome["message"] += " The incomplete text could not be kept. Further messages remain paused."
         self.outcome = outcome
         _log.info("mc turn %s stream end status=%s class=%s caller_gone=%s", ctx.turn_id, status, cls,
                   self.consumer_gone.is_set())

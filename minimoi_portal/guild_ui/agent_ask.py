@@ -638,15 +638,24 @@ class AskService:
         st = self.manager_status(to)
         return not (st and (st.get("error") or st.get("state") not in ("idle", "busy")))          # a blocked, offline or mismatched manager is not a listener, whatever the marker says
 
-    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None) -> list[dict]:
+    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None, *, approval=None) -> list[dict]:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
+        from . import saved_handoff, work_threads
+        if approval is None and work_threads.enabled():          # Spec 60: the ask goes on the work thread, no approval
+            return work_threads.ask(self, conv, note, note_id, to, attachment=attachment, files=files)
+        if os.getenv("MINIMOI_HANDOFF_13") == "1" and approval is not saved_handoff.CAPABILITY:
+            if note.get("page") != "voice" and (note.get("context") or {}).get("page") != "voice":
+                return [dict(ok=False, to=who, request_id=None,
+                             error="Open a handoff preview first. No request recorded.") for who in to]
         managed = _Once(lambda: managed_claude_code(self.root))
         planned = []
         for who in to:                                      # #780: a hand-on goes to the agent it names, from Master Craftsman
             action = self.scrub(note.get("text", ""))
-            routed = handed_on(action, who)
+            if approval is saved_handoff.CAPABILITY and action != note.get("text"):
+                raise ValueError("preview changed")
+            routed = None if approval is saved_handoff.CAPABILITY else handed_on(action, who)
             if routed and routed[0] not in to:              # an agent already asked shares the owner's note: not a hand-on
                 planned.append((routed[0], routed[1], who))
             else:
@@ -687,6 +696,11 @@ class AskService:
                 first = (ar.load(self.root, rid) or {}).get("request")
             except Exception:
                 first = None                                 # unreadable: the write below refuses and reconciles, as before
+            if first is not None and approval is saved_handoff.CAPABILITY:
+                if ar.reconcile_request(self.root,rid,**expected) != "recorded":
+                    raise ValueError("conflicting publication")
+                if attachment and ar.read_attachment(self.root,rid) != attachment["text"]:
+                    raise ValueError("unverified copy")
             if first is not None and first.get("action") == action:
                 # A retry of this note: the first accepted request is frozen, even if what would be attached has changed since
                 # (a new push, GitHub down), so a retry never reads as "could not confirm" (review of chain fixes, finding 2).
@@ -775,6 +789,10 @@ class AskService:
         """What the portal says right after an ask: what is KNOWN, in as few words as honest. One agent: one sentence plus one line. Both: one short line per agent (each with its
         own listener state or its own failure) and one shared line. A recipient that failed says so, and never claims anything about the others. It never says a request was
         delivered; receipts and reports come later, one note each."""
+        if any(m.get("thread") for m in made):
+            from . import work_threads
+            return work_threads.words(made)
+
         def state(m):
             name = NAMES[m["to"]]
             ev = m.get("evidence")
@@ -800,6 +818,11 @@ class AskService:
                 return f"**Outcome unknown.** {m['error']} Your message is kept and the request may already exist; check this conversation for {NAMES[m['to']]}'s pickup before asking again."
             if not m.get("ok"):
                 return f"**Not sent.** {m['error']} Nothing was delivered."
+            from core.mc_tools import card_reads
+            if card_reads.enabled() and m.get("request_id") and not m.get("listening"):
+                return (f"{_routed(m)}Request {m['request_id']} for {NAMES[m['to']]} is recorded. "
+                        "No recent listener was seen. "
+                        "Check handoff history for pickup before sending again.")
             return (f"{_routed(m)}Asked {NAMES[m['to']]}: {state(m)}. Nothing has been delivered yet. I will say here when it picks the "
                     "request up and when it answers.")
         if not good and not unsure:
@@ -833,18 +856,48 @@ class AskService:
         res = next((e for e in doc["events"] if e["kind"] == "result"), None)
         if res is not None:
             link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
-            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], res["text"], link), AUTHORS[to]))
+            body = res["text"]
+            if os.getenv("MINIMOI_HANDOFF_13") == "1":
+                from .handoff_continuity import assignment_incomplete, source_card
+                purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                if assignment_incomplete(doc, purpose):
+                    body = ("This report only acknowledges the assignment. The assignment stays incomplete. "
+                            "The same stored assignment can be prepared again. It is not the answer.\n\n" + body)
+            out.append((f"reqres-{r['request_id']}", report_note(name, r["request_id"], body, link), AUTHORS[to]))
         return out
 
     def sync(self, conv: dict, floor) -> dict:
         """Keep every new receipt, question and report of this conversation's requests as one note each. Returns the notes (for the page), the
         requests and what is still outstanding. A note that cannot be kept now is retried on the next sync."""
+        from core.mc_tools import card_reads
+        from .custody import project
+        trail = [] if card_reads.enabled() else None
         notes, requests, outstanding, unkept = [], [], 0, 0
         for doc in ar.for_conversation(self.root, conv.get("id", "")):
             r = doc["request"]
             requests.append({"request_id": r["request_id"], "to": r["to"], "stage": doc["stage"], "closed": doc["closed"],
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
-            if doc["closed"] is None:
+            if trail is not None and r.get("conversation_id") == conv["id"]:
+                trail.append(project(doc, requests[-1]["listening"]))
+                if doc["needs_you"] and r.get("origin") == "owner_message_via_mc" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from .handoff_continuity import reply_id
+                    event = doc["needs_you"]
+                    child = reply_id(r["request_id"], event["event_id"], r["to"])
+                    if ar.load(self.root, child):
+                        trail[-1].update(state="reply recorded", reply_id=child)
+                    elif event["actor"] == r["to"]:
+                        trail[-1].update(question=event["text"], question_id=event["event_id"])
+                if os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from .handoff_continuity import assignment_incomplete, source_card
+                    purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                    if assignment_incomplete(doc, purpose):
+                        trail[-1].update(state="answer incomplete", incomplete=True)
+                if r.get("attachment") and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                    from core.supervision.relay import Relay
+                    trail[-1].update(copy_sha256=r["attachment"]["sha256"],
+                                     relay_ack=Relay(self.root).relayed(r["request_id"]))
+            if doc["closed"] is None and not (trail and trail[-1]['request_id'] == r['request_id']
+                                              and (trail[-1].get('question_id') or trail[-1].get('reply_id'))):
                 outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
             extra = []
@@ -866,7 +919,8 @@ class AskService:
                 else:
                     unkept += 1
                     logging.getLogger("guild_ui.agent_ask").warning("agent request note could not be kept (%s)", rid)
-        return {"notes": notes, "requests": requests, "outstanding": outstanding, "unkept": unkept}
+        return {"notes": notes, "requests": requests, "outstanding": outstanding, "unkept": unkept,
+                **({"custody": trail[-12:]} if trail is not None else {})}
 
     # ── slice 2: what MC is told on its next turn ──
     def _told_path(self, conversation_id: str) -> str:
@@ -948,6 +1002,11 @@ class AskService:
                     line = f"- {r['request_id']}: the request was cancelled at {e['at']} by {e.get('actor')}."
                 else:
                     label = "report" if e["kind"] == "result" else "question for the owner"
+                    if e["kind"] == "result" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                        from .handoff_continuity import assignment_incomplete, source_card
+                        purpose = ((source_card(self.root, r.get("conversation_id"), r["request_id"]) or {}).get("binding") or {}).get("purpose")
+                        if assignment_incomplete(d, purpose):
+                            label = "acknowledgment only. The assignment stays incomplete. Do not treat it as the answer"
                     body = self.scrub(e["text"])
                     cut = len(body) - REPORT_CHARS
                     link = report_link(self.link_base, r.get("conversation_id", ""), r["request_id"])
@@ -1170,6 +1229,26 @@ def requests_sync(cid):
     from .markdown_render import with_html
     floor = api._conv_floor(conv)
     out = svc.sync(conv, floor)
+    from . import handoff_work, saved_handoff, work_threads
+    if work_threads.enabled() and api._principal()==saved_handoff.owner():
+        try:
+            if work_threads.find(conv["id"]):
+                out["thread_url"] = work_threads.page_url(svc, conv["id"])
+                if "custody" in out:            # the thread shows these; listing them again as handoffs only confuses
+                    out["custody"] = [r for r in out["custody"]
+                                      if not work_threads.is_thread_request(svc.root, r["request_id"])]
+        except Exception as exc:
+            logging.getLogger(__name__).warning("work thread link unavailable %s", type(exc).__name__)
+    if handoff_work.enabled() and api._principal()==saved_handoff.owner():
+        try:
+            out["work"] = handoff_work.project(svc, conv["id"])
+            if "custody" in out:                              # one place says where a work stands
+                hidden = set(out["work"]["requests"])
+                out["custody"] = [r for r in out["custody"] if r["request_id"] not in hidden]
+        except Exception as exc:
+            logging.getLogger(__name__).warning("work view unavailable %s", type(exc).__name__)
+    if saved_handoff.enabled() and api._principal()==saved_handoff.owner():
+        out["preview_cards"] = saved_handoff.pending(svc,conv["id"],api._principal())
     from .meeting_action import follow
     more, following = follow(conv, floor)                      # the meetings this conversation opened: one note per milestone, then it stops
     if more:
@@ -1206,8 +1285,80 @@ def request_report(cid, rid):
                                                                  "Content-Disposition": "inline", "Cache-Control": "no-store"})
 
 
+def handoff_action(cid):
+    from flask import request, session
+    from . import saved_handoff, mc_tools_wiring
+    api = _api()
+    refusal = check_write(api.cfg()["base_url"])
+    if refusal is not None:
+        return refusal
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    if not saved_handoff.enabled() or api._principal()!=saved_handoff.owner() or request.headers.get("X-Record-Mode")!="on_record":
+        return json_error("unavailable","This handoff is unavailable.",403)
+    body=request.get_json(silent=True)
+    if not isinstance(body,dict) or not isinstance(body.get('code'),str):
+        return json_error("invalid","Choose a card.",400)
+    from . import work_threads
+    if work_threads.enabled() and str(body.get("op")) not in ("cancel", "preview", "rendered", "work_accept", "work_withdraw"):
+        return json_error("held", "Work threads are on, so this earlier route sends nothing new. Ask in the "
+                          "conversation and it goes on the thread. Nothing was sent.", 409)
+    try:
+        if conv.get("archived") or conv.get("record_mode","on_record") != "on_record":
+            raise ValueError("inactive conversation")
+        from . import handoff_work, send_cards
+        card = send_cards.Store(service().root).get(conv["id"], body["code"])
+        work_card = bool(((card or {}).get("binding") or {}).get("assignment"))
+        if str(body.get("op")).startswith("work_") or work_card:
+            try:
+                if not handoff_work.enabled():                    # never send a work card by the earlier route
+                    raise handoff_work.Refused("This work route is switched off. Nothing was sent.")
+                if work_card:
+                    answer = handoff_work.card_action(
+                        service(), api._principal(), conv["id"], body["code"], body.get("op"),
+                        session.setdefault("mc_card_session", secrets.token_hex(16)), body.get("ticket", ""))
+                else:
+                    answer = handoff_work.panel_action(
+                        service(), api._principal(), conv["id"], body["op"], body["code"],
+                        str(body.get("to") or ""), str(body.get("edit") or ""), str(body.get("seen") or ""))
+            except handoff_work.Refused as exc:
+                return json_error("held", str(exc), 409)
+        elif body.get("op") == "reply":
+            from .handoff_continuity import reply_draft
+            code = reply_draft(service(), api._principal(), conv["id"], body["code"],
+                               body.get("event"), body.get("edit"))
+            answer = dict(state="proposed", code=code)
+        elif body.get("op") == "recover":
+            from .handoff_continuity import recover_draft
+            code = recover_draft(service(), api._principal(), conv["id"], body["code"])
+            answer = dict(state="proposed", code=code)
+        else:
+            answer=saved_handoff.action(service(),mc_tools_wiring.tasks_adapter(os.environ),
+                api._principal(),conv["id"],body["code"],body.get("op"),
+                session.setdefault("mc_card_session",secrets.token_hex(16)),body.get("ticket",""),body.get("edit",""),
+                earlier=mc_tools_wiring.continuity_reader(api.cfg()["services"], api._principal()))
+    except Exception as exc:
+        logging.getLogger(__name__).warning("handoff held %s",type(exc).__name__)
+        return json_error("held","Check the current card and request history. No automatic retry.",409)
+    response=jsonify(answer)
+    response.headers["Cache-Control"]="private, no-store"
+    return response
+
+
+from . import work_threads_api  # noqa: E402  (the thread page's calls; they import this module lazily)
+
 RULES = [
+    ("/conversations/<cid>/agent-requests/card", "api_agent_card", handoff_action, ["POST"]),
     ("/conversations/<cid>/agent-requests", "api_agent_requests", requests_list, ["GET"]),
     ("/conversations/<cid>/agent-requests/<rid>/report", "api_agent_request_report", request_report, ["GET"]),
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),
+    ("/conversations/<cid>/thread", "api_work_thread", work_threads_api.read, ["GET"]),
+    ("/conversations/<cid>/thread", "api_work_thread_note", work_threads_api.note, ["POST"]),
+    ("/conversations/<cid>/thread/seen", "api_work_thread_seen", work_threads_api.seen, ["POST"]),
+    ("/conversations/<cid>/thread/stop", "api_work_thread_stop", work_threads_api.stop, ["POST"]),
+    ("/conversations/<cid>/thread/resume", "api_work_thread_resume", work_threads_api.resume, ["POST"]),
+    ("/conversations/<cid>/thread/decide", "api_work_thread_decide", work_threads_api.decide, ["POST"]),
+    ("/conversations/<cid>/thread/conclude", "api_work_thread_conclude", work_threads_api.conclude, ["POST"]),
+    ("/conversations/<cid>/thread/reopen", "api_work_thread_reopen", work_threads_api.reopen, ["POST"]),
 ]

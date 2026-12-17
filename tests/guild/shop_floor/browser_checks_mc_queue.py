@@ -248,9 +248,9 @@ def test_a_pause_holds_waiting_messages_until_continue(browser, server, queued):
     ctx, page = _context(browser, server, 390, 900)
     go(page, f"{server['url']}{BUILD}")
     bar = page.locator("[data-mc-queue-bar]")
-    expect(bar).to_contain_text("outcome is unknown")
+    expect(bar).to_contain_text("It may have run, or may still be running.")
     _say(page, "Held behind the pause")
-    expect(bar).to_contain_text("1 message waits until you continue")
+    expect(bar).to_contain_text("1 waiting message is held; Continue sends it.")
     time.sleep(1.0)
     assert _chat_posts(runtime) == []
     cont = page.locator("[data-mc-queue-continue]")
@@ -465,3 +465,23 @@ def test_lost_stream_receipt_recovers_saved_answer_without_failure_or_redispatch
     expect(page.locator('[data-note]').filter(has_text='The saved recovery answer.')).to_have_count(1)
     assert len(_chat_posts(runtime)) == 1
     ctx.close()
+
+
+def test_send_now_posts_priority_while_a_typed_reply_runs(browser, server, queued, monkeypatch):
+    from minimoi_portal.guild_ui.mc import send_now
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    runtime = queued["runtime"]
+    _held(runtime)
+    ctx, page = _context(browser, server, 390, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "Start a comparison")
+        assert _wait(lambda: len(_chat_posts(runtime)) == 1)
+        page.fill("#mc-input", "Focus on operations")
+        page.locator("[data-mc-send-now]").click(timeout=6000)
+        assert _wait(lambda: len(queued["ledger"].rows) == 2, timeout=8)
+        assert queued["ledger"].rows[1]["send_now"] is True
+        assert len(_chat_posts(runtime)) == 1
+    finally:
+        runtime.gate.set()
+        ctx.close()

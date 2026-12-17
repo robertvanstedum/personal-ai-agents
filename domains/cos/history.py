@@ -218,7 +218,7 @@ class History:
 
     # ---- turns -------------------------------------------------------------------------------------------------
 
-    def begin(self, send: dict) -> tuple[dict, bool]:
+    def begin(self, send: dict, *, before_admit=None) -> tuple[dict, bool]:
         """Save Robert's turn durably before anything else happens. Returns (turn, replayed)."""
         if contracts.errors("conversation", "send", send):
             raise HistoryRefused("payload_invalid")
@@ -244,6 +244,8 @@ class History:
                     "durable_ack_at": now, "answered_at": None, "picture_revision": None,
                     "commitment_receipts": [], "failure_code": None}
             turn.update({k: send[k] for k in ("channel", "context_ref") if k in send})
+            if before_admit:
+                before_admit(self, cid, turns, tid)
             return self._append_turn_locked(turn), False
 
     def answer(self, conversation_id: str, turn_id: str, reply: str, *, picture_revision: str | None = None,

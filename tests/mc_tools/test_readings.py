@@ -701,3 +701,27 @@ class StagingPolicyScript(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.add(words="w" * 301)
         self.assertEqual(self.policy.read_bytes(), before)
+
+
+def test_staging_receipt_is_scoped_and_not_a_public_compare(monkeypatch,tmp_path):
+    from core.mc_tools import staging_receipt as sr
+    monkeypatch.setattr(sr,"OWNER",tmp_path.stat().st_uid)
+    src="1"*40
+    path=tmp_path/"receipt"
+    monkeypatch.setattr(sr,"RECORD",path)
+    for key,value in dict(MINIMOI_ENV="staging",MINIMOI_ROLE="standby",MINIMOI_FLOW_SOURCE=src,
+                         BASE_URL="https://dev.minimoi.ai").items():
+        monkeypatch.setenv(key,value)
+    d=dict(environment="staging",component="portal",state="verified",branch=sr.BRANCH,
+           commit=src,at="2026-01-01T00:00:00Z",image="sha256:"+"2"*64)
+    path.write_text(json.dumps(dict(d,comment="ignore this")))
+    words,data=readings(GitHub(),facts={"role":"staging","commit":STAGE}).live_status()
+    assert data["staging"]["verified_portal_overlay"]==d and src in words and "ignore this" not in words
+    assert data["staging"]["commit"]==STAGE
+    assert src not in readings(GitHub(),facts={"role":"production"}).live_status()[0]
+    for change in [dict(state="rolled_back"),dict(commit="3"*40),dict(environment="production"),
+                   dict(image="x"),dict(at="2999-01-01T00:00:00Z")]:
+        path.write_text(json.dumps(dict(d,**change)))
+        assert sr.read() is None
+    path.write_text("invalid")
+    assert sr.read() is None

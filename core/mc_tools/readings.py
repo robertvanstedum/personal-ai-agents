@@ -608,6 +608,22 @@ class Readings:
             else:
                 r.source("this process: build commit", "absent")
                 r.unseen("which commit this staging portal was built from (the build did not record it)")
+            from os import getenv
+            overlay = getenv("MINIMOI_HANDOFF_BUILD")
+            if overlay:
+                staging["handoff_image"] = overlay
+                lines.insert(0, "This staging portal runs the 1.3 handoff overlay " + overlay +
+                             ". The Package 43 receipt and base commit predate this overlay.")
+            from . import staging_receipt
+            receipt = staging_receipt.read()
+            if receipt:
+                staging["verified_portal_overlay"] = receipt
+                r.source("Staging portal: operator deployment receipt", "read")
+                lines.insert(0, f"Staging portal verified {receipt['at']}, private branch {receipt['branch']} "
+                             f"revision {receipt['commit']}. Package 43 adds MC draft lookups and conversation "
+                             "handoff receipts. The dashboard shows a recorded example. The native five-seat service "
+                             "is separate. This record does not prove laptop pickup, production rollout or current health. "
+                             "The following public commit comparisons cover the base build only.")
             r.unseen("staging's other services and Master Craftsman's runtime image: only this portal reports itself")
         elif role == "production":
             if commit:

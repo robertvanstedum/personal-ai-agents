@@ -1,0 +1,179 @@
+"""Work threads (Spec 60, annex 60A): the client for work_threads.*, and the operator's install and grant."""
+from importlib.resources import files
+import json
+
+import psycopg2
+from psycopg2 import sql
+
+from . import transaction
+
+CALLS = (
+    "open_v1(text,text,uuid,text,text,text,text,text,text)",
+    "post_v1(text,uuid,text,uuid,text,text,text,bigint,text[])",
+    "member_v1(text,uuid,text,uuid,text,text)",
+    "read_v1(text,uuid,text,bigint,integer)",
+    "find_v1(text,text,text,text)",
+    "pending_v1(text,text)",
+    "ack_v1(text,uuid,text,bigint)",
+    "cursors_v1(text,uuid,text)",
+    "stop_v1(text,uuid,text,uuid,text)",
+    "resume_v1(text,uuid,text,uuid,text)",
+    "conclude_propose_v1(text,uuid,text,uuid,text)",
+    "conclude_v1(text,uuid,text,uuid,bigint,boolean,text)",
+    "reopen_v1(text,uuid,text,uuid,text)",
+    "outcome_v1(text,uuid,text)",
+    "list_v1(text,text,integer)",
+    "propose_manual_v1(text,uuid,text,uuid,text,text)",
+    "done_by_owner_v1(text,uuid,text,uuid,bigint,text)",
+    "propose_v1(text,uuid,text,uuid,text)",
+    "propose_looked_up_v1(text,uuid,text,uuid,text,bigint)",
+    "decide_v1(text,uuid,text,uuid,bigint,text,boolean)",
+    "claim_v1(text,text)",
+    "start_v1(text,uuid,text,bigint,bigint,uuid,text)",
+    "finish_v1(text,uuid,text,bigint,uuid,text,text)",
+    "effects_v1(text,uuid,text)",
+)
+
+
+class Refused(Exception):
+    """A refusal the database made on purpose: ``code`` is one of forbidden, not_found, closed, key_conflict, answered,
+    invalid, not_enabled."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def install(dsn):
+    """Run with the deployment owner. An existing record is left as it is; later steps only add. True when new."""
+    with transaction(dsn) as cur:
+        cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
+        new = not cur.fetchone()[0]
+        for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
+                                                  "threads_step5.sql", "threads_step6.sql"]:
+            cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
+        return new
+
+
+def grant(dsn, installation, login, participants):
+    """Operator-only. ``participants`` is {participant: 'person'|'agent'|'program'}. The login must already exist."""
+    with transaction(dsn) as cur:
+        cur.execute("""SELECT 1 FROM pg_catalog.pg_roles WHERE rolname::text=%s AND rolcanlogin AND NOT rolsuper
+            AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolbypassrls""", (login,))
+        if not cur.fetchone():
+            raise ValueError("Expected an unprivileged login")
+        cur.execute(sql.SQL("GRANT USAGE ON SCHEMA work_threads TO {}").format(sql.Identifier(login)))
+        for call in CALLS:
+            cur.execute(sql.SQL("GRANT EXECUTE ON FUNCTION work_threads." + call + " TO {}").format(sql.Identifier(login)))
+        for participant, kind in participants.items():
+            cur.execute("""INSERT INTO work_threads.acts_for (installation,login,participant,kind) VALUES (%s,%s,%s,%s)
+                ON CONFLICT (installation,login,participant) DO NOTHING""", (installation, login, participant, kind))
+
+
+class Threads:
+    """One authenticated connection per call. Reuse the command ID on an uncertain reply."""
+
+    def __init__(self, dsn, installation):
+        self._dsn, self.installation = dsn, installation
+
+    def _call(self, query, args):
+        try:
+            with transaction(self._dsn) as cur:
+                cur.execute(query, args)
+                return cur.fetchone()[0]
+        except psycopg2.Error as exc:
+            message = (exc.diag.message_primary or "")
+            if message.startswith("work_threads:"):
+                raise Refused(message.split(":", 1)[1]) from None
+            raise
+
+    def open(self, actor, command, source_kind, source_key, title, body, lead, domain="platform"):
+        return self._call("SELECT work_threads.open_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, actor, str(command), source_kind, source_key, title, domain, lead, body))
+
+    def post(self, work, actor, command, kind, body, target=None, reply_no=None):
+        return self._call("SELECT work_threads.post_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), kind, body, target, reply_no, None))
+
+    def member(self, work, actor, command, op, participant):
+        return self._call("SELECT work_threads.member_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), op, participant))
+
+    def read(self, work, actor, after=0, limit=100):
+        return self._call("SELECT work_threads.read_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, after, limit))
+
+    def find(self, actor, source_kind, source_key):
+        return self._call("SELECT work_threads.find_v1(%s,%s,%s,%s)",
+                          (self.installation, actor, source_kind, source_key))
+
+    def ack(self, work, actor, through):
+        return self._call("SELECT work_threads.ack_v1(%s,%s,%s,%s)", (self.installation, str(work), actor, through))
+
+    def cursors(self, work, actor):
+        return self._call("SELECT work_threads.cursors_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def stop(self, work, actor, command, reason=""):
+        return self._call("SELECT work_threads.stop_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
+
+    def resume(self, work, actor, command, reason=""):
+        return self._call("SELECT work_threads.resume_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
+
+    # ── the guard ──
+    def propose(self, work, actor, command, target):
+        return self._call("SELECT work_threads.propose_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), target))
+
+    def propose_looked_up(self, work, actor, command, target, asked):
+        return self._call("SELECT work_threads.propose_looked_up_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), target, asked))
+
+    def decide(self, work, actor, command, proposal_no, digest, yes):
+        return self._call("SELECT work_threads.decide_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), proposal_no, digest, yes))
+
+    def claim(self, actor):
+        return self._call("SELECT work_threads.claim_v1(%s,%s)", (self.installation, actor))
+
+    def start(self, work, actor, proposal_no, approval_no, execution, target):
+        return self._call("SELECT work_threads.start_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, proposal_no, approval_no, str(execution), target))
+
+    def finish(self, work, actor, proposal_no, execution, outcome, detail=""):
+        return self._call("SELECT work_threads.finish_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, proposal_no, str(execution), outcome, detail))
+
+    def effects(self, work, actor):
+        return self._call("SELECT work_threads.effects_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def propose_conclusion(self, work, actor, command, words):
+        return self._call("SELECT work_threads.conclude_propose_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), words))
+
+    def conclude(self, work, actor, command, proposal_no=None, yes=True, words=None):
+        return self._call("SELECT work_threads.conclude_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), proposal_no, yes, words))
+
+    def reopen(self, work, actor, command, reason):
+        return self._call("SELECT work_threads.reopen_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
+
+    def outcome(self, work, actor):
+        return self._call("SELECT work_threads.outcome_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def works(self, actor, limit=100):
+        return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
+
+    def propose_manual(self, work, actor, command, what, content):
+        return self._call("SELECT work_threads.propose_manual_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), what, content))
+
+    def done_by_owner(self, work, actor, command, proposal_no, digest):
+        return self._call("SELECT work_threads.done_by_owner_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), proposal_no, digest))
+
+    def pending(self, actor):
+        found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))
+        return json.loads(found) if isinstance(found, str) else found

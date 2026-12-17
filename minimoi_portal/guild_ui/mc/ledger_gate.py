@@ -297,14 +297,14 @@ def gate(services, environ, *, principal, conversation_id, note_request_id, requ
 
 # ── the queue (issue #346 P2) ────────────────────────────────────────────────
 def enqueue(services, environ, *, principal, conversation_id, note_request_id, request_id,
-            attachment_ids=None, topic_refs=None) -> dict:
+            attachment_ids=None, topic_refs=None, send_now=False) -> dict:
     """Record a typed turn as waiting. Returns the 202 body; raises Refusal (nothing recorded).
     Waiting is a ledger feature: with the ledger off it is refused, never silently sent."""
     ledger = _ledger(services, environ)
     if ledger is None:
         raise Refusal("queue_off", QUEUE_OFF_WORDS, 409)
     try:
-        admission = ledger.enqueue(principal=principal, conversation_id=conversation_id,
+        admission = ledger.enqueue(**({"send_now": True} if send_now else {}), principal=principal, conversation_id=conversation_id,
                                    note_request_id=note_request_id, turn_request_id=request_id,
                                    attachment_ids=list(attachment_ids or []), topic_refs=list(topic_refs or []))
     except LedgerUnavailable:
@@ -316,7 +316,7 @@ def enqueue(services, environ, *, principal, conversation_id, note_request_id, r
     entry = admission.entry or {}
     if admission.result == "queued":
         barrier = admission.barrier or None
-        return {"status": "queued", "ledger_id": entry.get("id"), "position": admission.position,
+        return {**({"_priority": entry} if send_now else {}), "status": "queued", "ledger_id": entry.get("id"), "position": admission.position,
                 "request_id": entry.get("turn_request_id"), "note_request_id": entry.get("note_request_id"),
                 "paused": barrier is not None,
                 "pause": {"ledger_id": barrier.get("ledger_id"), "reason": barrier.get("reason")} if barrier else None}

@@ -60,5 +60,12 @@ def execute(svc, token, root, payload):
     from core.canonical_json import digest
     # No model-selected operation identity; source and exact intent determine it.
     operation_id = 'save:' + digest([bound.seat, source_id, args])
-    return store.save(**{k: args[k] for k in SAVE - {'source_event_id', 'artifact_id'}},
+    import os, fcntl
+    from contextlib import nullcontext
+    fence = os.environ.get('MINIMOI_HANDOFF_FENCE')
+    with (open(fence, 'rb') if fence else nullcontext()) as guard:
+        if guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            validate(store.binding)
+        return store.save(**{k: args[k] for k in SAVE - {'source_event_id', 'artifact_id'}},
                       artifact_id=args.get('artifact_id'), operation_id=operation_id)
