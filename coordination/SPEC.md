@@ -1,4 +1,4 @@
-# Standalone native coordination · 2.1.0
+# Standalone native coordination · 2.1.1
 
 Decision of 14 December 2026. Native PostgreSQL is the implementation. This replaces the proposed Dapr-first sequence in package 43. Preserve the pilot and comparison artifacts through production deployment. Future reuse and retirement remain open. No competing runtime or automatic substitution.
 
@@ -33,6 +33,8 @@ Readers who may see the brief get it composed: original, then additions in order
 
 - A deadline limits `assign`, `offer`, `approve` and `claim`. `return`, `verify`, `accept`, `send_back`, `add` and `stop` are not bound by it. A revoked or expired route still refuses everything but the lead's stop.
 - `claim` after the deadline needs `at`, the time the pickup happened, between the window's start and its end. The caller asserts that time; the record trusts it as it trusts the rest of what the reviewer login says. `claim` and `return` store it as `occurred`, beside the recorded time.
+- A stated pickup time must also be at or after the round's approval, to the second, and before the deadline to the second, whether or not the deadline has passed (2.1.1).
+- `stop` with `picked: yes` holds the row instead of withdrawing it: the delivery shows a pickup the record could not take in (2.1.1). From 2.x, `upgrade.script` gives the psql form of the step.
 - A new round (`send_back`) gets a new window of the same length. An `add` reopens a closed window on what still waits for approval.
 - `accept` of a later assignment also writes a `decided` event on the first row. A verified answer left over after the outcome is not listed as waiting work.
 - `send_back` refuses unless the answer it clears is in history.

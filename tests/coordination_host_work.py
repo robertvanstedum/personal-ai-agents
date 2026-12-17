@@ -406,9 +406,56 @@ ledger.receipt(root, rid, "codex")
 work.Store.apply = no_claim
 panel("work_withdraw", eight, seen=on_screen)
 work.Store.apply = real
-assert latest()["assignments"][0]["phase"] == "withdrawn"
+assert latest()["assignments"][0]["phase"] == "held"                       # picked up, so never "withdrawn"
 assert "not recorded" in work.Store(svc, CID).read(eight)["history"][-1]["reason"]
 print("PASS faults: the owner can always stop, and an arrived answer is not stopped unseen")
+
+# A note committed, the portal stopped before cancelling the old send, and the recipient then picked it up.
+def interrupted_note(turn, name, pickup):
+    rid, assignment = fresh(turn, name)
+    with transaction("user=approver") as cur:
+        cur.execute("SELECT coordination.apply_v1(%s,%s,(coordination.read_v1(%s)->>'revision')::bigint,'add',%s)",
+                    (assignment, str(uuid4()), assignment, json.dumps(dict(text="Changed, then stopped"))))
+    assert work.Store(svc, CID).read(assignment)["phase"] == "offered"
+    if pickup:
+        ledger.receipt(root, rid, "codex")
+    return rid, assignment
+
+
+rid, ten = interrupted_note("f10", "pickup of a lapsed send", pickup=True)
+panel("work_withdraw", ten)
+assert latest()["assignments"][0]["phase"] == "held"
+# Sent again after such a break: the first send is still open, and its pickup is found beneath the newer one.
+rid, eleven = interrupted_note("f11", "pickup beneath a newer send", pickup=False)
+with work.lock(root):
+    store = work.Store(svc, CID)
+    state = store.state()
+    newer = dict(state["work_sent"][eleven][-1])
+newer_rid, _ = approve(panel("work_card", eleven)["code"])
+ledger.receipt(root, rid, "codex")                                            # the first send, picked up late
+panel("work_withdraw", eleven)
+assert latest()["assignments"][0]["phase"] == "held"
+assert ledger.load(root, newer_rid)["closed"] == "cancelled"
+print("PASS faults: a stop holds work whose pickup the record lacks, from any of its sends")
+
+# Accepting one answer must not call another reviewer's picked-up send "withdrawn".
+rid, twelve = fresh("f12", "accept beside an unrecorded pickup")
+answer(rid, "codex", "The answer to keep")
+asked = propose("f12b", "And you?", "grok", "work " + latest()["ref"])
+old_rid, _ = approve(asked["card"])
+other = [a["id"] for a in latest()["assignments"] if a["id"] != twelve][0]
+with transaction("user=approver") as cur:          # the note commits, the portal stops before cancelling the send
+    cur.execute("SELECT coordination.apply_v1(%s,%s,(coordination.read_v1(%s)->>'revision')::bigint,'add',%s)",
+                (twelve, str(uuid4()), twelve, json.dumps(dict(text="Changed, then stopped"))))
+new_rid, _ = approve(panel("work_card", other)["code"])
+ledger.receipt(root, old_rid, "grok")
+refused(lambda: panel("work_accept", twelve), "not recorded")
+assert [a["phase"] for a in latest()["assignments"]] == ["verified", "queued"] and not latest()["settled"]
+panel("work_withdraw", other)
+panel("work_accept", twelve)
+assert [a["phase"] for a in latest()["assignments"]] == ["accepted", "held"]
+assert ledger.load(root, new_rid)["closed"] == "cancelled"
+print("PASS faults: an outcome does not call a picked-up send withdrawn")
 
 # Cancelling an older card does not stop the newer offer.
 old = propose("f9", "Question old card", "codex", "new old card")

@@ -34,6 +34,7 @@ SAVED = re.compile(r"\bwa-[a-f0-9]{32}\b")
 OPEN = ("requested", "assigned", "offered", "queued", "claimed", "returned", "verified")
 SETTLED = ("verified", "accepted", "withdrawn", "held")      # nothing more will arrive for that round
 UNAPPROVED = ("requested", "assigned", "offered", "withdrawn")
+WITHDRAWABLE = ("requested", "assigned", "offered", "queued")  # what an outcome withdraws
 CORRECTION = "\n\nReturned for correction: "                  # as the coordinator composes a brief
 
 
@@ -263,27 +264,46 @@ def _cancel(store, rid):
                            {"content_sha256": hashlib.sha256(b"cancel").hexdigest()}, once=True)
 
 
+def _recorded(store, assignment, sent):
+    command = str(uuid5(NS, f"{assignment}|claim|{sent['rid']}"))
+    return any(e["command_id"] == command for e in store.read(assignment)["history"])
+
+
+def _unrecorded(store, assignment):
+    """Whether any send of this assignment was picked up without the record saying so."""
+    for sent in store.state().get("work_sent", {}).get(assignment) or []:
+        doc = ledger.load(store.svc.root, sent["rid"])
+        if doc and _picked(doc, sent["to"]) and not _recorded(store, assignment, sent):
+            return True
+    return False
+
+
 @contextlib.contextmanager
-def _held(store, assignments, stopping=False):
+def _held(store, assignments, stopping=False, ending=False):
     """Change the record while nothing sent for these assignments can be picked up. What was not picked up is
     cancelled only once the change is made, so a refused change leaves the send as it was. A pickup that is not in
-    the record yet blocks the change, except a stop: the owner can always stop."""
+    the record yet blocks the change, except a stop: the owner can always stop. A change that ends assignments
+    (a stop, or an outcome that withdraws the others) covers every send of each, an earlier one left open by an
+    interrupted change included."""
     sends = store.state().get("work_sent", {})
+    touched = WITHDRAWABLE if ending else ("queued",)
     with contextlib.ExitStack() as locks:
         unpicked = []
         for assignment in sorted(assignments):
-            sent = (sends.get(assignment) or [None])[-1]
-            if not sent or not ledger.load(store.svc.root, sent["rid"]):
-                continue
-            locks.enter_context(ledger._request_lock(store.svc.root, sent["rid"]))
-            doc = ledger.load(store.svc.root, sent["rid"])
-            if store.read(assignment)["phase"] != "queued":
-                continue
-            if _picked(doc, sent["to"]):
-                require(stopping, f"{store.label(sent['to'])} picked this up and that is not recorded yet. Nothing was "
-                        "changed. Try again in a minute, or withdraw it.")
-            elif doc["closed"] is None:
-                unpicked.append(sent["rid"])
+            rounds = sends.get(assignment) or []
+            for sent in {s["rid"]: s for s in (rounds if stopping or ending else rounds[-1:])}.values():
+                if not ledger.load(store.svc.root, sent["rid"]):
+                    continue
+                locks.enter_context(ledger._request_lock(store.svc.root, sent["rid"]))
+                doc = ledger.load(store.svc.root, sent["rid"])
+                if not stopping and store.read(assignment)["phase"] not in touched:
+                    continue
+                if _picked(doc, sent["to"]):
+                    require(stopping or _recorded(store, assignment, sent),
+                            f"{store.label(sent['to'])} picked this up and that is not recorded yet. Nothing was "
+                            "changed. Try again in a minute, or withdraw it.")
+                elif doc["closed"] is None:
+                    unpicked.append(sent["rid"])
         yield
         for rid in unpicked:
             _cancel(store, rid)
@@ -355,7 +375,7 @@ def accept(store, assignment, reason, seen=None):
     require(view["phase"] == "verified", "There is no checked answer to accept.")
     _unchanged(view, seen)
     piece = store.read(view["piece"])
-    with _held(store, [a["id"] for a in piece["assignments"] if a["id"] != assignment]):
+    with _held(store, [a["id"] for a in piece["assignments"] if a["id"] != assignment], ending=True):
         store.apply("lead", assignment, f"accept|{view['revision']}", "accept", view["revision"],
                     reason=reason or "Accepted by the owner")
 
@@ -369,11 +389,10 @@ def withdraw(store, assignment, seen=None):
     require(seen is None or view["phase"] not in ("returned", "verified") or str(view["revision"]) == str(seen),
             "The answer has arrived. Nothing was stopped. Check it first.")
     with _held(store, [assignment], stopping=True):
-        sent = (store.state().get("work_sent", {}).get(assignment) or [None])[-1]
-        doc = ledger.load(store.svc.root, sent["rid"]) if sent else None
-        unrecorded = view["phase"] == "queued" and doc and _picked(doc, sent["to"])
+        unrecorded = _unrecorded(store, assignment)
         store.apply("lead", assignment, f"stop|{view['revision']}", "stop", view["revision"],
-                    reason="Stopped by the owner" + ("; a pickup on the ledger was not recorded" if unrecorded else ""))
+                    reason="Stopped by the owner" + ("; a pickup on the ledger was not recorded" if unrecorded else ""),
+                    **(dict(picked="yes") if unrecorded else {}))
 
 
 def _advance(store, assignment, sent):
@@ -384,7 +403,7 @@ def _advance(store, assignment, sent):
     to = sent["to"]
     theirs = [e for e in doc["events"] if e["actor"] == to]
     result = next((e for e in reversed(theirs) if e["kind"] == "result"), None)
-    picked = next((e for e in theirs if e["kind"] == "receipt"), result)
+    picked = next((e for e in theirs if e["kind"] == "receipt"), None)  # a report records its own receipt
     view = store.read(assignment)
     if view["phase"] == "queued" and picked and view["revision"] == sent["revision"]:
         store.apply(store.reviewer(to), assignment, f"claim|{sent['rid']}", "claim", view["revision"], at=picked["at"])
@@ -621,7 +640,7 @@ def _past(moment):
 
 def _before(moment, limit):
     try:
-        return datetime.fromisoformat(moment.replace("Z", "+00:00")) < datetime.fromisoformat(limit)
+        return datetime.fromisoformat(moment.replace("Z", "+00:00")) < datetime.fromisoformat(limit).replace(microsecond=0)
     except (TypeError, ValueError, AttributeError):
         return False
 

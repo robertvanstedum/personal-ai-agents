@@ -46,6 +46,8 @@ createdb transition11_test
 PGDATABASE=transition11_test python tests/upgrade_1_1.py
 createdb transition20_test
 PGDATABASE=transition20_test python tests/upgrade_2_0.py
+createdb transition21_test
+PGDATABASE=transition21_test python tests/upgrade_2_1.py
 createdb repair_test
 PGDATABASE=repair_test python tests/repair.py
 createdb goal_test

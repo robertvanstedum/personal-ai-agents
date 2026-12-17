@@ -9,7 +9,8 @@ from . import transaction
 V1_SHA = "0312f7fff24f678160f6da5ef2e94b7382d0c4fc4155e732c95bcee96e13bb56"
 V11_SHA = "c0b3c35493ae7596638fcdce7d3710d36fd150e1b4003d4a5e321cefa9eb64dd"
 V2_SHA = "a59439fb19bef1af0ebd26fc18e5f61ebce19a32b5ffe5d04e2235e919d4a42a"
-BASELINES = {V1_SHA: "1.0.0", V11_SHA: "1.1.0rc1", V2_SHA: "2.0.0"}
+V21_SHA = "a28098f8164a56e7ea83767b504418e97ed15177bfc61c9b78f03689f8647456"
+BASELINES = {V1_SHA: "1.0.0", V11_SHA: "1.1.0rc1", V2_SHA: "2.0.0", V21_SHA: "2.1.0"}
 
 # What 1.x functions would misread. An outcome alone is not here: the accepted phase already carries it.
 NEWER_DATA = """SELECT EXISTS (SELECT FROM coordination.addition)
@@ -30,8 +31,8 @@ def script(baseline, *, rollback=False):
     """The same step as one SQL script, for an owner who can reach the database only through psql. Run it in a
     single transaction with ON_ERROR_STOP. It refuses unless the installed functions are exactly the expected ones."""
     raw = Path(baseline).read_bytes()
-    if BASELINES.get(sha256(raw).hexdigest()) != "2.0.0":
-        raise ValueError("A script is offered from 2.0.0 only")
+    if BASELINES.get(sha256(raw).hexdigest()) not in ("2.0.0", "2.1.0"):
+        raise ValueError("A script is offered from 2.x only")
     source = files(__package__).joinpath("schema.sql").read_text(encoding="utf8")
     original, candidate = _functions(raw.decode()), _functions(source)
     before, after = (candidate, original) if rollback else (original, candidate)

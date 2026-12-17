@@ -64,6 +64,8 @@ def close_window(work):
     with transaction(admin) as cur:
         cur.execute("UPDATE coordination.work SET due=now()-interval '61 minutes', deadline=now()-interval '1 minute' "
                     "WHERE id=%s", (work,))
+        cur.execute("UPDATE coordination.event SET recorded=now()-interval '60 minutes' "
+                    "WHERE work_id=%s AND action='approve'", (work,))
 
 
 def moment(minutes):
@@ -78,7 +80,7 @@ close_window(piece)
 assert "expired" in refuse(first, piece, "claim")                      # picking up now is refused
 assert "expired" in refuse(first, piece, "claim", at=moment(0))        # and so is a pickup after the window
 assert "invalid time" in refuse(first, piece, "claim", at=moment(-10))
-assert "expired" in refuse(first, piece, "claim", at=moment(120))       # nor one dated before the window opened
+assert "invalid time" in refuse(first, piece, "claim", at=moment(120))  # nor one dated before the window opened
 do(first, piece, "claim", at=moment(30))
 do(first, piece, "return", answer="On time", at=moment(20))
 digest = checker.read(piece)["digest"]
@@ -123,3 +125,47 @@ view = lead.read(root)
 assert view["revision"] == before + 1 and view["history"][-1]["action"] == "decided" and view["outcome"] == two
 assert root not in {str(row["id"]) for row in lead.inbox()}
 print("PASS an accepted second answer advances the piece and leaves nothing waiting")
+
+# A pickup cannot be dated before its approval, or at the deadline, whether or not the window has passed.
+def ledger_time(at):
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")      # whole seconds, as a delivery records it
+
+
+def approved_work(brief):
+    work = str(uuid4())
+    offer(work, ROUTE_A, brief=brief, conversation="thread")
+    approve(work)
+    with transaction(admin) as cur:
+        cur.execute("UPDATE coordination.work SET due=due-interval '10 minutes' WHERE id=%s", (work,))
+        cur.execute("SELECT recorded FROM coordination.event WHERE work_id=%s AND action='approve'", (work,))
+        return work, cur.fetchone()[0]
+
+
+work, approved = approved_work("Early pickup")
+assert "invalid time" in refuse(first, work, "claim", at=ledger_time(approved - timedelta(seconds=2)))
+do(first, work, "claim", at=ledger_time(approved))                       # the same second is the same moment
+work, approved = approved_work("Last moment")
+with transaction(admin) as cur:
+    cur.execute("SELECT deadline FROM coordination.work WHERE id=%s", (work,))
+    ends = cur.fetchone()[0]
+    cur.execute("UPDATE coordination.work SET deadline=date_trunc('second',now())+interval '2 seconds' WHERE id=%s", (work,))
+    cur.execute("SELECT deadline FROM coordination.work WHERE id=%s", (work,))
+    ends = cur.fetchone()[0]
+assert "expired" in refuse(first, work, "claim", at=ledger_time(ends))   # before the deadline passes, too
+do(first, work, "claim", at=ledger_time(approved))
+print("PASS a pickup is dated after its approval and before its deadline")
+
+# A stop that knows of a pickup the record lacks holds the work instead of calling it withdrawn.
+for stage in ("queued", "offered", "plain"):
+    work = str(uuid4())
+    offer(work, ROUTE_A, brief="Stop " + stage, conversation="thread")
+    if stage != "offered":
+        approve(work)
+    if stage == "plain":
+        do(lead, work, "stop", reason="Enough")
+        assert lead.read(work)["phase"] == "withdrawn"
+    else:
+        assert "invalid command" in refuse(lead, work, "stop", reason="Enough", picked="no")
+        do(lead, work, "stop", reason="Enough", picked="yes")
+        assert lead.read(work)["phase"] == "held"
+print("PASS a stop after an unrecorded pickup holds the work")

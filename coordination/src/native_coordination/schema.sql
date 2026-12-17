@@ -83,9 +83,10 @@ BEGIN
         WHEN 'return' THEN ARRAY['answer','at']
         WHEN 'verify' THEN ARRAY['digest']
         WHEN 'accept' THEN ARRAY['reason']
-        WHEN 'stop' THEN ARRAY['reason']
+        WHEN 'stop' THEN ARRAY['reason','picked']
         ELSE ARRAY[]::text[] END) <> '{}'::jsonb
     THEN RAISE EXCEPTION 'unexpected fields'; END IF;
+    IF body ? 'picked' AND body->>'picked'<>'yes' THEN RAISE EXCEPTION 'invalid command'; END IF;
     fingerprint := sha256(convert_to(jsonb_build_array(wid,expected,action_in,body)::text,'UTF8'));
     -- One lock order for a piece and its assignments: the piece first. A row's piece never changes.
     SELECT coalesce(piece,id) INTO root FROM work WHERE id=wid;
@@ -127,15 +128,23 @@ BEGIN
         WHERE o.id=coalesce(w.piece,wid)),false);
     IF action_in='stop' AND who=r.lead AND why IS NOT NULL
        AND w.phase IN ('requested','assigned','offered','queued','claimed','returned','verified') THEN
-        w.phase := CASE WHEN w.phase IN ('claimed','returned','verified') THEN 'held' ELSE 'withdrawn' END;
+        -- 'picked': the delivery shows a pickup the record could not take in. It is held, never 'withdrawn'.
+        w.phase := CASE WHEN w.phase IN ('claimed','returned','verified') OR body->>'picked'='yes'
+                        THEN 'held' ELSE 'withdrawn' END;
         w.approval := NULL;
     ELSIF r.revoked IS NOT NULL OR now_at>=r.expires THEN
         RAISE EXCEPTION 'expired or revoked';
     -- A deadline limits what may still be sent or picked up. It never stops the record: a pickup made in time,
     -- its answer and the decisions about it are recorded whenever they arrive.
-    ELSIF now_at>=w.deadline AND (action_in IN ('assign','offer','approve')
-          OR (action_in='claim' AND NOT coalesce(happened>=w.due - interval '1 second' AND happened<w.deadline,false))) THEN
+    ELSIF now_at>=w.deadline AND (action_in IN ('assign','offer','approve') OR (action_in='claim' AND happened IS NULL))
+    THEN RAISE EXCEPTION 'expired or revoked';
+    -- A stated pickup time must fall after this round was approved and due, and before its deadline. Delivery
+    -- times are whole seconds, so each bound is taken to the second.
+    ELSIF action_in='claim' AND happened>=date_trunc('second',w.deadline) THEN
         RAISE EXCEPTION 'expired or revoked';
+    ELSIF action_in='claim' AND happened<date_trunc('second',greatest(w.due,
+            (SELECT max(recorded) FROM event WHERE work_id=wid AND action='approve'))) THEN
+        RAISE EXCEPTION 'invalid time';
     ELSIF action_in='request' AND who=r.lead AND expected=0 THEN
         IF body ? 'piece' THEN
             SELECT * INTO p FROM work WHERE id=(body->>'piece')::uuid FOR UPDATE;
