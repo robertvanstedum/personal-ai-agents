@@ -11,7 +11,7 @@ TARGET = f"{REPO}#12@{SHA}>feature-base"
 
 
 class Hub:
-    def __init__(self, merge=(0, ""), **pr):
+    def __init__(self, merge=(0, 201, ""), **pr):
         self.pr = {"state": "OPEN", "isDraft": False, "baseRefName": "feature-base", "headRefOid": SHA, **pr}
         self.merge, self.calls = merge, []
 
@@ -21,10 +21,10 @@ class Hub:
             return 0, json.dumps({"defaultBranchRef": {"name": "main"}}), ""
         if args[:2] == ["pr", "view"]:
             return (0, json.dumps(self.pr), "") if self.pr else (1, "", "boom")
-        code, error = self.merge
+        code, status, error = self.merge
         if code == 0:
             self.pr["state"] = "MERGED"
-        return code, "", error
+        return code, f"HTTP/2.0 {status} Text\nX: y\n\n{{}}" if status else "", error
 
     @property
     def merges(self):
@@ -40,7 +40,7 @@ def test_merges_exactly_the_approved_commit_into_the_approved_branch_and_nothing
     hub = Hub()
     assert _run(hub) == ("done", "Merged.", [1])
     (sent,) = hub.merges
-    assert sent[:4] == ["api", "--method", "POST", f"repos/{REPO}/merges"]
+    assert sent[:5] == ["api", "-i", "--method", "POST", f"repos/{REPO}/merges"]
     assert f"base=feature-base" in sent and f"head={SHA}" in sent           # named in the request itself
 
 
@@ -66,15 +66,23 @@ def test_nothing_is_sent_when_the_approval_no_longer_stands():
 
 
 @pytest.mark.parametrize("merge,outcome", [
-    ((1, "gh: Merge conflict (HTTP 409)"), "failed"),
-    ((1, "gh: Resource not accessible (HTTP 403)"), "failed"),
-    ((1, "Post: read: connection reset by peer"), "held"),      # it may have arrived: never offered again
-    ((1, "Post https://api.github.com: proxy said (HTTP 409) then reset"), "held"),
-    ((1, "gh: Server Error (HTTP 502)"), "held"),
-    ((None, ""), "held"),
+    ((0, 204, ""), "done"),
+    ((1, 409, "gh: Merge conflict (HTTP 409)"), "failed"),
+    ((1, 403, "gh: Resource not accessible (HTTP 403)"), "failed"),
+    ((1, None, "Post: read: connection reset by peer"), "held"),    # it may have arrived: never offered again
+    ((1, None, "gh: proxy said (HTTP 409)"), "held"),               # words are not a status
+    ((1, 502, "gh: Server Error (HTTP 502)"), "held"),
+    ((0, None, ""), "held"),
+    ((None, None, ""), "held"),
 ])
 def test_only_a_clear_no_from_github_counts_as_not_done(merge, outcome):
     assert _run(Hub(merge=merge))[0] == outcome
+
+
+def test_a_result_from_before_any_start_does_not_carry_the_execution(tmp_path):
+    hub, portal = Hub(isDraft=True), Portal(_effect())
+    mr.Runner(str(tmp_path), portal, hub).step()
+    assert portal.results[0]["outcome"] == "failed" and portal.results[0]["execution"] == mr.NO_RUN
 
 
 def _effect():

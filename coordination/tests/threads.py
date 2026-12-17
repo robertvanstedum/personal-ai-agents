@@ -242,12 +242,14 @@ taken = portal.claim("merger")
 assert taken["target"] == TARGET and portal.claim("merger") == taken              # a lost reply gets the same one
 run = cid()
 assert portal.start(G, "merger", made["no"], taken["approval_no"], run, TARGET + "x") is False   # not what was approved
+refused("invalid", portal.start, G, "merger", made["no"], taken["approval_no"], uuid.UUID(int=0), TARGET)
 assert portal.start(G, "merger", made["no"], taken["approval_no"], run, TARGET) is True
 assert portal.start(G, "merger", made["no"], taken["approval_no"], run, TARGET) is False    # given once
 assert portal.start(G, "merger", made["no"], taken["approval_no"], cid(), TARGET) is False
 assert portal.claim("merger") is None and state() == "running"                    # never handed out after it started
 refused("answered", portal.decide, G, "owner", cid(), made["no"], effect["digest"], False)
 refused("forbidden", portal.finish, G, "codex", made["no"], run, "done")
+refused("not_found", portal.finish, G, "merger", made["no"], uuid.UUID(int=0), "failed")    # "never started" is too late
 refused("not_found", portal.finish, G, "merger", made["no"], cid(), "done")
 late("started_at")                                                            # no word for too long: reads held
 assert state() == "held"

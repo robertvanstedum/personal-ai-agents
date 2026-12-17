@@ -25,7 +25,9 @@ NEVER_INTO = ("main", "master")
 TARGET = re.compile(r"([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})@([0-9a-f]{40})>"
                     r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
 # GitHub received the request and said no. Anything else that goes wrong after sending leaves the outcome unknown.
-REFUSED = re.compile(r"^gh: [^\n]*\(HTTP (403|404|409|422)\)[ \t]*$", re.M)
+STATUS = re.compile(r"HTTP/[0-9.]+ ([0-9]{3})\b")        # the first line `gh api -i` prints
+REFUSED = (403, 404, 409, 422)
+NO_RUN = str(uuid.UUID(int=0))      # says "nothing was started by me"; the record refuses it once anything has been
 GRANT_GOOD_S = 30            # a go-ahead older than this (the Mac slept, say) is not acted on
 POLL_S = 30
 GH_S = 90
@@ -99,11 +101,14 @@ def carry_out(target, start, run=gh):
         return "skipped", "The approval no longer stands. Nothing was tried."
     if merged:
         return "done", "It was already merged."
-    code, _, err = run(["api", "--method", "POST", f"repos/{repo}/merges", "-f", f"base={branch}", "-f", f"head={sha}",
-                        "-f", f"commit_message=Merge pull request #{number} (approved on a work thread)"])
-    if code == 0:
+    code, out, err = run(["api", "-i", "--method", "POST", f"repos/{repo}/merges", "-f", f"base={branch}",
+                          "-f", f"head={sha}",
+                          "-f", f"commit_message=Merge pull request #{number} (approved on a work thread)"])
+    found = STATUS.match(out or "")
+    status = int(found[1]) if found else None
+    if code == 0 and status in (201, 204):
         return "done", "Merged."
-    if code is not None and REFUSED.search(err or ""):
+    if code is not None and status in REFUSED:
         return "failed", "GitHub refused it: " + first_line(err)
     return "held", "The merge was sent and GitHub has not confirmed it."
 
@@ -142,14 +147,16 @@ class Runner:
                 except (OSError, ValueError):
                     print(f"merge runner: {name} cannot be read", flush=True)
 
-    def _ids(self, note):
+    def _ids(self, note, execution=None):
         return {"work": note["work"], "no": note["no"], "approval_no": note["approval_no"],
-                "execution": note["execution"]}
+                "execution": execution or note["execution"]}
 
     def _report(self, note):
         if note["outcome"] != "skipped":
+            never_started = note["outcome"] == "failed" and not note.get("started")
             try:
-                self.post({"phase": "effect_result", **self._ids(note), "outcome": note["outcome"],
+                self.post({"phase": "effect_result", **self._ids(note, NO_RUN if never_started else None),
+                           "outcome": note["outcome"],
                            "detail": note["detail"]})
             except urllib.error.HTTPError as exc:
                 if exc.code != 400:                    # 400: the record will never take it, so stop offering it
@@ -173,6 +180,8 @@ class Runner:
                 return "unconfirmed"
             note["started"] = True                     # written before the request, so a restart only looks
             self._save(note)
+            if time.time() - asked_at > GRANT_GOOD_S:  # looked at again after the write: nothing has been sent yet
+                return "unconfirmed"
             return True
         if note.get("started"):
             note["outcome"], note["detail"] = check_only(note["target"], self.run)
@@ -180,6 +189,10 @@ class Runner:
             note["outcome"], note["detail"] = carry_out(note["target"], start, self.run)
         self._save(note)
         print(f"{note['work']} {note['no']}: {note['outcome']} ({note['detail']})", flush=True)
+
+    def rejected(self):
+        """Results the record would not take: kept on this Mac for the owner to look at."""
+        return [note for note in self._notes() if note.get("rejected")]
 
     def step(self):
         """Finish what is unfinished, then take at most one new action."""
@@ -231,6 +244,9 @@ def main():
     except OSError:
         sys.exit("another merge runner is already running")
     runner = Runner(os.path.join(state, "effects"), poster())
+    for note in runner.rejected():
+        print(f"merge runner: the record never took '{note['outcome']}' for {note['target']}; check the pull request",
+              flush=True)
     while True:
         try:
             runner.step()

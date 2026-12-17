@@ -322,7 +322,7 @@ class Hub:
             return 0, json.dumps({"state": "OPEN", "isDraft": False,
                                   "baseRefName": "feature-base", "headRefOid": SHA}), ""
         self.merged.append(args)
-        return 0, "", ""
+        return 0, "HTTP/2.0 201 Created\n\n{}", ""
 
 
 listen("codex")

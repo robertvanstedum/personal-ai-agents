@@ -156,7 +156,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, 
 DECLARE w work%ROWTYPE; g guarded_effect%ROWTYPE;
 BEGIN
   IF may_act(inst, actor) <> 'program' THEN PERFORM fail('forbidden'); END IF;
-  IF run IS NULL THEN PERFORM fail('invalid'); END IF;
+  IF run IS NULL OR run = '00000000-0000-0000-0000-000000000000'::uuid THEN PERFORM fail('invalid'); END IF;
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR w.state <> 'open' THEN RETURN false; END IF;
   SELECT * INTO g FROM guarded_effect x WHERE x.installation = inst AND x.work_id = wid AND x.proposal_no = pno FOR UPDATE;
