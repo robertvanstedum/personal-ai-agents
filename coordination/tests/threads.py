@@ -1,0 +1,121 @@
+"""Work threads: the record's rules against a real database. Run by run.sh on its own database."""
+import os
+import uuid
+
+import psycopg2
+
+from native_coordination import threads as T
+
+OWNER = f"host={os.environ['PGHOST']} port={os.environ['PGPORT']} dbname={os.environ['PGDATABASE']} user=owner"
+INST = "trial"
+
+
+def dsn(user):
+    return f"host={os.environ['PGHOST']} port={os.environ['PGPORT']} dbname={os.environ['PGDATABASE']} user={user}"
+
+
+def admin(statement, *args, fetch=False):
+    c = psycopg2.connect(OWNER)
+    try:
+        with c, c.cursor() as cur:
+            cur.execute(statement, args)
+            return cur.fetchall() if fetch else None
+    finally:
+        c.close()
+
+
+def refused(code, call, *args, **kw):
+    try:
+        call(*args, **kw)
+    except T.Refused as exc:
+        assert exc.code == code, (exc.code, code)
+        return
+    raise AssertionError(f"expected {code}")
+
+
+def cid():
+    return uuid.uuid4()
+
+
+for role in ("portal", "stranger"):
+    if not admin("SELECT 1 FROM pg_roles WHERE rolname=%s", role, fetch=True):
+        admin(f"CREATE ROLE {role} LOGIN")
+assert T.install(OWNER) is True
+assert T.install(OWNER) is False
+T.grant(OWNER, INST, "portal", {"owner": "person", "mc": "agent", "claude-code": "agent", "codex": "agent"})
+T.grant(OWNER, INST, "portal", {"owner": "person"})                                   # repeating a grant is harmless
+portal, stranger = T.Threads(dsn("portal"), INST), T.Threads(dsn("stranger"), INST)
+
+# The login holds no table access.
+for table in ("work", "message", "member", "cursor", "guarded_effect", "acts_for"):
+    c = psycopg2.connect(dsn("portal"))
+    try:
+        with c, c.cursor() as cur:
+            cur.execute(f"SELECT 1 FROM work_threads.{table}")
+        raise AssertionError(table + " was readable")
+    except psycopg2.errors.InsufficientPrivilege:
+        pass
+    finally:
+        c.close()
+print("PASS the login reaches the record only through the functions")
+
+first = cid()
+opened = portal.open("owner", first, "conversation", "c-1", "Ask Codex", "Ask Codex whether the plan holds.", "mc")
+work = opened["work"]
+assert opened["no"] == 1 and opened["created"] and opened["ref"].startswith("T-")
+again = portal.open("owner", first, "conversation", "c-1", "Ask Codex", "Ask Codex whether the plan holds.", "mc")
+assert again["work"] == work and not again["created"]
+same = portal.open("owner", cid(), "conversation", "c-1", "Other title", "Ask Codex whether the plan holds.", "mc")
+assert same["work"] == work and not same["created"]
+refused("key_conflict", portal.open, "owner", cid(), "conversation", "c-1", "x", "Something else.", "mc")
+refused("forbidden", portal.open, "codex", cid(), "conversation", "c-2", "x", "An agent cannot open work.", "mc")
+refused("not_enabled", portal.open, "owner", cid(), "conversation", "c-3", "x", "Private.", "mc", domain="career")
+assert str(portal.find("owner", "conversation", "c-1")) == work and portal.find("owner", "conversation", "nope") is None
+print("PASS open is the owner's, keeps the words whole and returns the same work for the same source")
+
+refused("invalid", portal.post, work, "mc", cid(), "ask", "Not a member yet", target="codex")
+portal.member(work, "mc", cid(), "join", "codex")
+assert portal.member(work, "mc", cid(), "join", "codex")["created"] is False
+ask_key = cid()
+ask = portal.post(work, "mc", ask_key, "ask", "Does the plan hold?", target="codex")
+assert portal.post(work, "mc", ask_key, "ask", "Does the plan hold?", target="codex")["created"] is False
+refused("key_conflict", portal.post, work, "mc", ask_key, "ask", "Changed words", target="codex")
+assert [a["no"] for a in portal.pending("mc")] == [ask["no"]]
+refused("forbidden", portal.post, work, "codex", cid(), "ask", "An agent that does not lead", target="mc")
+note = portal.post(work, "owner", cid(), "note", "One clarification: staging only.")
+refused("not_found", portal.post, work, "claude-code", cid(), "note", "Not on this work")
+portal.member(work, "mc", cid(), "join", "claude-code")
+refused("invalid", portal.post, work, "claude-code", cid(), "answer", "Not asked", reply_no=ask["no"])
+answer = portal.post(work, "codex", cid(), "answer", "It holds for staging.", reply_no=ask["no"])
+refused("answered", portal.post, work, "codex", cid(), "answer", "Twice", reply_no=ask["no"])
+assert portal.pending("mc") == []
+for kind in ("decision", "proposal", "approval", "result", "system", "request"):
+    refused("not_enabled", portal.post, work, "owner", cid(), kind, "later steps")
+print("PASS one ask, one answer; a retry returns the first result and changed input is refused")
+
+seen = portal.read(work, "claude-code")
+numbers = [m["no"] for m in seen["messages"]]
+assert numbers == list(range(1, seen["work"]["head"] + 1)), numbers
+assert "One clarification: staging only." in [m["body"] for m in seen["messages"]]
+assert seen["messages"][0]["kind"] == "request" and seen["work"]["lead"] == "mc"
+page = portal.read(work, "claude-code", after=note["no"], limit=1)
+assert [m["no"] for m in page["messages"]] == [note["no"] + 1] and page["next"] == note["no"] + 1
+assert portal.read(work, "owner", after=seen["work"]["head"])["messages"] == []
+print("PASS a later member reads everything from number 1, the clarification included")
+
+try:
+    stranger.read(work, "owner")
+    raise AssertionError("an ungranted login read a thread")
+except psycopg2.errors.InsufficientPrivilege:
+    pass
+refused("forbidden", portal.read, work, "grok")
+refused("not_found", portal.read, uuid.uuid4(), "owner")
+refused("forbidden", T.Threads(dsn("portal"), "elsewhere").read, work, "owner")
+portal.member(work, "owner", cid(), "leave", "claude-code")
+refused("not_found", portal.read, work, "claude-code")
+refused("invalid", portal.member, work, "owner", cid(), "leave", "mc")
+portal.member(work, "owner", cid(), "set_lead", "codex")
+assert portal.read(work, "owner")["work"]["lead"] == "codex"
+assert [m["role"] for m in portal.read(work, "owner")["members"] if m["participant"] == "mc"] == ["contributor"]
+assert answer["no"] > ask["no"]
+print("PASS grants, membership and the lead decide who reads and who asks")

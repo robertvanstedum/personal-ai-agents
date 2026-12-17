@@ -50,6 +50,8 @@ createdb transition21_test
 PGDATABASE=transition21_test python tests/upgrade_2_1.py
 createdb repair_test
 PGDATABASE=repair_test python tests/repair.py
+createdb threads_test
+PGDATABASE=threads_test python tests/threads.py
 createdb goal_test
 PGDATABASE=goal_test python tests/goal.py
 if [[ -n "${REVIEW_SOAK_SECONDS:-}" ]]; then
