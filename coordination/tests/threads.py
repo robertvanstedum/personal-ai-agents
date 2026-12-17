@@ -302,3 +302,44 @@ for i in range(6):
     assert state(other, n) == "expired"
     portal.decide(other, "owner", cid(), n, d, False)
 print("PASS only the owner approves, once, for 24 hours; main is refused; every stop withdraws; unknown is never retried")
+
+# ── step 4: the lead proposes a conclusion, the owner settles it, finished work is listed ──
+D = portal.open("owner", cid(), "conversation", "conclude-1", "Which layout?", "pick one", "mc", "platform")["work"]
+portal.member(D, "owner", cid(), "join", "codex")
+refused("invalid", portal.propose_conclusion, D, "mc", cid(), "nothing has been answered")
+q = portal.post(D, "mc", cid(), "ask", "which?", target="codex")["no"]
+answered = portal.post(D, "codex", cid(), "answer", "the second", reply_no=q)["no"]
+refused("forbidden", portal.propose_conclusion, D, "codex", cid(), "not the lead")
+first = portal.propose_conclusion(D, "mc", cid(), "Use the second layout, because it reads better.")["no"]
+assert portal.outcome(D, "owner")["proposed"]["no"] == first and portal.outcome(D, "owner")["state"] == "open"
+assert [w for w in portal.works("owner") if w["work"] == str(D)][0]["needs_owner"]
+refused("forbidden", portal.conclude, D, "mc", cid(), first)                   # the lead cannot settle it
+T.grant(OWNER, INST, "portal", {"guest": "person"})
+portal.member(D, "owner", cid(), "join", "guest")
+refused("forbidden", portal.conclude, D, "guest", cid(), first)                # nor can another person on the work
+assert portal.conclude(D, "owner", cid(), first, yes=False, words="ask Claude too")["created"]
+assert portal.outcome(D, "owner")["state"] == "open" and not portal.outcome(D, "owner")["proposed"]
+refused("key_conflict", portal.conclude, D, "owner", cid(), first)             # no longer on offer
+second = portal.propose_conclusion(D, "mc", cid(), "Still the second.")["no"]
+effect = portal.propose(D, "codex", cid(), "someone/repo#91@" + "1" * 40 + ">feature-base")["no"]
+digest = [e for e in portal.effects(D, "owner") if e["no"] == effect][0]["digest"]
+portal.decide(D, "owner", cid(), effect, digest, True)
+done = portal.conclude(D, "owner", cid(), second)
+got = portal.outcome(D, "owner")
+assert got["state"] == "concluded" and got["decision"]["body"] == "Concluded: Still the second."
+assert got["decision"]["rests_on"] == [answered]
+assert [e for e in portal.effects(D, "owner") if e["no"] == effect][0]["state"] == "withdrawn"
+refused("closed", portal.post, D, "owner", cid(), "note", "too late")
+refused("closed", portal.post, D, "codex", cid(), "note", "too late")
+assert not [a for a in portal.pending("mc") if a["work"] == str(D)]
+listed = [w for w in portal.works("owner") if w["work"] == str(D)][0]
+assert listed["state"] == "concluded" and listed["decision"] == "Concluded: Still the second." and not listed["needs_owner"]
+refused("invalid", portal.reopen, D, "owner", cid(), "  ")
+refused("forbidden", portal.reopen, D, "guest", cid(), "because")
+assert portal.reopen(D, "owner", cid(), "the second broke on phones")["created"]
+assert portal.outcome(D, "owner")["state"] == "open" and not portal.outcome(D, "owner")["decision"]
+third = portal.propose_conclusion(D, "mc", cid(), "Use the first.")["no"]
+own = portal.conclude(D, "owner", cid(), None, words="Neither: keep what we have.")   # the owner overrides
+assert portal.outcome(D, "owner")["decision"]["body"] == "Concluded: Neither: keep what we have."
+assert {w["work"] for w in portal.works("guest")} == {str(D), str(G)}           # only work they are on
+print("PASS the lead proposes a conclusion, only the owner settles or reopens it, and finished work is listed")

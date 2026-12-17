@@ -18,6 +18,11 @@ CALLS = (
     "cursors_v1(text,uuid,text)",
     "stop_v1(text,uuid,text,uuid,text)",
     "resume_v1(text,uuid,text,uuid,text)",
+    "conclude_propose_v1(text,uuid,text,uuid,text)",
+    "conclude_v1(text,uuid,text,uuid,bigint,boolean,text)",
+    "reopen_v1(text,uuid,text,uuid,text)",
+    "outcome_v1(text,uuid,text)",
+    "list_v1(text,text,integer)",
     "propose_v1(text,uuid,text,uuid,text)",
     "decide_v1(text,uuid,text,uuid,bigint,text,boolean)",
     "claim_v1(text,text)",
@@ -41,7 +46,8 @@ def install(dsn):
     with transaction(dsn) as cur:
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
         new = not cur.fetchone()[0]
-        for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql"]:
+        for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
+                                                  "threads_step5.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -134,6 +140,24 @@ class Threads:
 
     def effects(self, work, actor):
         return self._call("SELECT work_threads.effects_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def propose_conclusion(self, work, actor, command, words):
+        return self._call("SELECT work_threads.conclude_propose_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), words))
+
+    def conclude(self, work, actor, command, proposal_no=None, yes=True, words=None):
+        return self._call("SELECT work_threads.conclude_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), proposal_no, yes, words))
+
+    def reopen(self, work, actor, command, reason):
+        return self._call("SELECT work_threads.reopen_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
+
+    def outcome(self, work, actor):
+        return self._call("SELECT work_threads.outcome_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def works(self, actor, limit=100):
+        return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
 
     def pending(self, actor):
         found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))
