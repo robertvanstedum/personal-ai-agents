@@ -134,6 +134,30 @@ for call in ("ack_v1(text,uuid,text,bigint)", "cursors_v1(text,uuid,text)"):
 assert T.install(OWNER) is False and len(portal.cursors(work, "owner")) == 3   # step 2 runs again and grants itself
 print("PASS a member's acknowledged position only moves forward, only to what exists, and is kept per membership")
 
+# Stop and the cap.
+cap = portal.open("owner", uuid.uuid4(), "conversation", "c-cap", "Cap", "Cap test", "mc")["work"]
+portal.member(cap, "mc", uuid.uuid4(), "join", "codex")
+for i in range(19):
+    portal.post(cap, "codex", uuid.uuid4(), "note", f"message {i}")
+assert portal.read(cap, "owner")["work"]["state"] == "open"
+assert portal.post(cap, "codex", uuid.uuid4(), "note", "the twentieth")["created"]
+paused = portal.read(cap, "owner", 0, 200)
+assert paused["work"]["state"] == "stopped" and "reached 20 messages" in paused["messages"][-1]["body"]
+refused("closed", portal.post, cap, "codex", uuid.uuid4(), "note", "one more")
+refused("closed", portal.post, cap, "mc", uuid.uuid4(), "ask", "and?", target="codex")
+assert portal.post(cap, "owner", uuid.uuid4(), "note", "The owner is never refused.")["created"]
+assert not [a for a in portal.pending("mc") if a["work"] == str(cap)]
+refused("forbidden", portal.resume, cap, "mc", uuid.uuid4())
+assert portal.resume(cap, "owner", uuid.uuid4())["created"]
+assert portal.post(cap, "codex", uuid.uuid4(), "note", "counting starts again")["created"]
+assert portal.read(cap, "owner")["work"]["state"] == "open"
+refused("forbidden", portal.stop, cap, "codex", uuid.uuid4())                 # not the lead
+press = uuid.uuid4()
+assert portal.stop(cap, "mc", press, "waiting for the owner")["created"]
+assert portal.stop(cap, "mc", press, "waiting for the owner")["created"] is False
+assert portal.stop(cap, "owner", uuid.uuid4())["created"] is False            # already stopped
+print("PASS the cap pauses at the twentieth agent message, Stop holds agents back, only a person resumes")
+
 c = psycopg2.connect(dsn("portal"))
 try:
     with c, c.cursor() as cur:

@@ -158,11 +158,12 @@ saved_handoff.owner = lambda: "synthetic"
 work_threads_api.check_write = lambda base: None
 
 
-def call(function, method="GET", body=None, query=""):
-    with app.test_request_context(f"/x/{CID}{query}", method=method, json=body):
+def call(function, method="GET", body=None, query="", cid=None):
+    cid = cid or CID
+    with app.test_request_context(f"/x/{cid}{query}", method=method, json=body):
         from flask import request
-        request.view_args = {"cid": CID}
-        made = function(CID)
+        request.view_args = {"cid": cid}
+        made = function(cid)
         response, status = made if isinstance(made, tuple) else (made, made.status_code)
         return status, response.get_json()
 
@@ -241,6 +242,49 @@ assert [m["kind"] for m in seen_["messages"]] == ["request", "system", "ask"] an
 for p in patches:
     p.stop()
 print("PASS 9 Master Craftsman's tool puts the owner's words on the thread and proposes no card")
+
+# Stop: the question the Mac has not taken is withdrawn; the one an agent has cannot be recalled.
+from core.supervision.relay import Relay
+work_threads_api.check_write = lambda base: None
+HALT = "c-0123456789ab"
+listen("codex"), listen("claude-code")
+for _ in range(2):                                                           # finish what earlier checks left open
+    for ask_ in work_threads.client().pending("mc"):
+        rid = work_threads.request_id(ask_["work"], ask_["no"], ask_["target"])
+        doc_ = ledger.load(root, rid)
+        if doc_ and doc_["closed"] is None:
+            ledger.result(root, rid, ask_["target"], "Done.")
+    work_threads.tick(root, send=True)
+for ask_ in work_threads.client().pending("mc"):
+    rid = work_threads.request_id(ask_["work"], ask_["no"], ask_["target"])
+    if ledger.load(root, rid):
+        ledger.result(root, rid, ask_["target"], "Done.")
+work_threads.tick(root, send=False)
+made = svc.ask({"id": HALT}, {"text": "Both of you: check the stop."}, "note-20", ["codex", "claude-code"])
+work_threads.tick(root, send=True)
+taken, waiting_ = made[0]["request_id"], made[1]["request_id"]
+assert ledger.load(root, taken) and ledger.load(root, waiting_)
+assert Relay(root).ack([taken]) == [taken]
+stopped = call(work_threads_api.stop, "POST", {"id": "press-000001"}, cid=HALT)
+assert stopped == (200, {"ok": True, "running": ["Codex"], "withdrawn": ["Claude Code"]}), stopped
+assert ledger.load(root, waiting_)["closed"] == "cancelled" and ledger.load(root, taken)["closed"] is None
+assert waiting_ not in [r["request_id"] for r in Relay(root).pull()]
+assert call(work_threads_api.stop, "POST", {"id": "press-000001"}, cid=HALT)[0] == 200
+ledger.result(root, taken, "codex", "Report after the stop.")
+work_threads.tick(root, send=True)
+shown = work_threads.view(svc, HALT)
+assert shown["thread"]["state"] == "stopped" and "answer" not in [m["kind"] for m in shown["messages"]]
+assert sorted(w["state"] for w in shown["waiting"]) == ["answered; the answer is held until you resume",
+                                                         "withdrawn before it was collected"], shown["waiting"]
+again = svc.ask({"id": HALT}, {"text": "Ask again while stopped."}, "note-21", ["codex"])
+assert again[0]["ok"] is False and "stopped" in again[0]["error"]
+assert call(work_threads_api.resume, "POST", {"id": "press-000002"}, cid=HALT) == (200, {"ok": True})
+work_threads.tick(root, send=True)
+shown = work_threads.view(svc, HALT)
+answers = {m["author"]: m["body"] for m in shown["messages"] if m["kind"] == "answer"}
+assert answers["codex"] == "Report after the stop." and answers["claude-code"].startswith("Withdrawn before"), answers
+assert shown["thread"]["state"] == "open" and not shown["waiting"]
+print("PASS 10 Stop withdraws what is not yet collected, holds the rest, and resume releases it")
 
 host._principal = lambda: "someone else"
 assert call(work_threads_api.read)[0] == 403

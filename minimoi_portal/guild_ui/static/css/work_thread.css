@@ -2,7 +2,7 @@ body { margin: 0; background: var(--gu-bg); color: var(--gu-text); font: 16px/1.
 main { max-width: 46rem; margin: 0 auto; padding: 1rem; }
 header a { color: var(--gu-accent); }
 h1 { margin: .4rem 0; font-size: 1.3rem; }
-#presence, #empty, #reached, label, #status, .meta { color: var(--gu-text-muted); font-size: .875rem; }
+#presence, #empty, #reached, #held, label, #status, .meta { color: var(--gu-text-muted); font-size: .875rem; }
 ol, ul { list-style: none; margin: 0; padding: 0; }
 #messages li { background: var(--gu-surface); border: 1px solid var(--gu-border); border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; }
 #messages li.owner { background: var(--gu-msg-own-bg); }

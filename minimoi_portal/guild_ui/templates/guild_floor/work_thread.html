@@ -9,12 +9,17 @@
   <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
   <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>
 </head>
-<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-csrf="{{ csrf }}">
+<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=conversation) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=conversation) }}" data-csrf="{{ csrf }}">
   <main>
     <header>
       <a href="{{ url_for('.floor') }}">Back to the Shop floor</a>
       <h1 id="title">Work thread</h1>
       <p id="presence"></p>
+      <p class="controls">
+        <button type="button" id="stop" hidden>Stop all agents</button>
+        <button type="button" id="resume" hidden>Resume</button>
+        <span id="held" role="status"></span>
+      </p>
     </header>
     <p id="empty" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
     <ol id="messages" aria-live="polite"></ol>

@@ -83,6 +83,51 @@ def seen(cid):
     return jsonify({"ok": done is not None})
 
 
+def _command():
+    """The signed-in owner's write on this conversation, with the id that makes a repeat harmless."""
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return None, None, None, refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return None, None, None, refusal
+    command_id = (request.get_json(silent=True) or {}).get("id")
+    if not isinstance(command_id, str) or not 8 <= len(command_id) <= 64:
+        return None, None, None, json_error("invalid", "Bad request.", 422)
+    return svc, conv, command_id, None
+
+
+def stop(cid):
+    """Stop works whatever the conversation's recording mode: it only holds things back."""
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    try:
+        done = work_threads.stop(svc, conv["id"], command_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread stop failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the stop. Press Stop again.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, **done})
+
+
+def resume(cid):
+    svc, conv, command_id, refusal = _command()
+    if refusal is not None:
+        return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
+    try:
+        done = work_threads.resume(conv["id"], command_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread resume failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the resume. Check the thread.", 503)
+    if done is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True})
+
+
 def _base_url():
     from . import agent_ask
     return agent_ask._api().cfg()["base_url"]

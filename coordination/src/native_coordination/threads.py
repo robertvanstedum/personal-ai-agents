@@ -16,6 +16,8 @@ CALLS = (
     "pending_v1(text,text)",
     "ack_v1(text,uuid,text,bigint)",
     "cursors_v1(text,uuid,text)",
+    "stop_v1(text,uuid,text,uuid,text)",
+    "resume_v1(text,uuid,text,uuid,text)",
 )
 
 
@@ -33,7 +35,7 @@ def install(dsn):
     with transaction(dsn) as cur:
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
         new = not cur.fetchone()[0]
-        for name in (["threads.sql"] if new else []) + ["threads_step2.sql"]:
+        for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -95,6 +97,14 @@ class Threads:
 
     def cursors(self, work, actor):
         return self._call("SELECT work_threads.cursors_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def stop(self, work, actor, command, reason=""):
+        return self._call("SELECT work_threads.stop_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
+
+    def resume(self, work, actor, command, reason=""):
+        return self._call("SELECT work_threads.resume_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), reason))
 
     def pending(self, actor):
         found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))

@@ -38,7 +38,9 @@ function line(m) {
 function show(view) {
   $('presence').textContent = view.presence.map(p => `${p.name}: ${p.state}`).join(' · ');
   $('empty').hidden = Boolean(view.thread);
-  $('add').hidden = !view.thread || view.thread.state !== 'open';
+  $('add').hidden = !view.thread || view.thread.state === 'concluded';
+  $('stop').hidden = !view.thread || view.thread.state !== 'open';
+  $('resume').hidden = !view.thread || view.thread.state !== 'stopped';
   if (!view.thread) return;
   names = view.names;
   $('title').textContent = `${view.thread.ref} · ${view.thread.title}`;
@@ -110,5 +112,33 @@ $('add').addEventListener('submit', async event => {
   }
 });
 
+const commands = {};                        // a repeat of an unconfirmed press keeps its id
+
+async function control(kind) {
+  const button = $(kind);
+  commands[kind] = commands[kind] || crypto.randomUUID();
+  button.disabled = true;
+  try {
+    const r = await fetch(document.body.dataset[kind], { method: 'POST', headers: headers(), body: JSON.stringify({ id: commands[kind] }) });
+    const said = await r.json().catch(() => ({}));
+    if (!r.ok) { $('held').textContent = said.message || 'Not done.'; return; }
+    delete commands[kind];
+    const parts = [];
+    if (kind === 'stop') {
+      parts.push('Stopped.');
+      if (said.withdrawn.length) parts.push(`Withdrawn before collection: ${said.withdrawn.join(', ')}.`);
+      if (said.running.length) parts.push(`Already with ${said.running.join(', ')}; it can't be recalled.`);
+    }
+    $('held').textContent = parts.join(' ');
+    look();
+  } catch {
+    $('held').textContent = 'I could not confirm that. Press again.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('stop').addEventListener('click', () => control('stop'));
+$('resume').addEventListener('click', () => control('resume'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
 look();

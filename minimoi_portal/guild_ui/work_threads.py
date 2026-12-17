@@ -27,6 +27,7 @@ BODY_MAX = 16000
 ATTACHMENT_MAX = 64 * 1024
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
 TOO_LONG = "This thread is now too long to hand to"
+STOPPED = "The work thread is stopped. Resume it on the thread page first. Nothing was sent."
 
 
 def installation():
@@ -135,7 +136,8 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None):
                              "created": posted["created"], "listening": svc.listening(who), "thread": posted["ref"],
                              "thread_url": page_url(svc, conv.get("id"))})
             except Refused as exc:
-                no(who, "The work thread refused it (" + exc.code.replace("_", " ") + "). Nothing was sent.")
+                no(who, STOPPED if exc.code == "closed" else
+                   "The work thread refused it (" + exc.code.replace("_", " ") + "). Nothing was sent.")
             except Exception as exc:
                 LOG.warning("a thread ask for %s is unconfirmed (%s)", who, type(exc).__name__)
                 no(who, "I could not confirm whether it reached the thread. Check the thread before asking again.", None)
@@ -181,7 +183,9 @@ def guide(conversation_id):
         work = find(conversation_id)
         if work:
             view = client().read(work, OWNER, 0, 1)["work"]
-            text.append(f"This conversation's thread is {view['ref']}.")
+            text.append(f"This conversation's thread is {view['ref']}." + (
+                " It is stopped: nothing can be asked until Robert resumes it on the thread page."
+                if view["state"] == "stopped" else ""))
     except Exception as exc:
         LOG.warning("thread guide unavailable (%s)", type(exc).__name__)
     return "\n".join(text)
@@ -240,6 +244,8 @@ def _open(doc):
 def _hand_over(root, store, a):
     to = a["target"]
     work, messages = _all(store, a["work"])
+    if work["state"] != "open":                   # stopped since the pending list was read
+        return None
     text = transcript(work, messages)
     rid = request_id(a["work"], a["no"], to)
     if len(text.encode("utf-8")) > ATTACHMENT_MAX:
@@ -280,7 +286,8 @@ def collect(root, scrub=None):
                 store.ack(a["work"], a["target"], _served(doc))
             result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
             if result or doc["closed"] == "cancelled":
-                body = scrub(result["text"]) if result else "Cancelled before an answer."
+                body = scrub(result["text"]) if result else (
+                    f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
                 store.post(a["work"], a["target"], key("answer", rid), "answer",
                            _clip(body.strip() or "(empty report)"), reply_no=a["no"])
             elif doc["needs_you"]:
@@ -305,6 +312,64 @@ def tick(root, *, send):
             dispatch(root)
     except Exception as exc:
         LOG.warning("work thread pass failed (%s)", type(exc).__name__)
+
+
+# ── Stop ──
+def _unanswered(messages):
+    answered = {m["reply_no"] for m in messages if m["kind"] == "answer"}
+    return [m for m in messages if m["kind"] == "ask" and m["no"] not in answered]
+
+
+def _collected(root, rid):
+    """The Mac has taken this request, so it can no longer be withdrawn."""
+    from core.supervision.relay import Relay
+    return Relay(root).relayed(rid)
+
+
+def stop(svc, conversation_id, command_id):
+    """Bar anything new, then withdraw the questions the Mac has not taken yet. One already with an agent can't be
+    recalled; its report waits until the work is resumed. Repeating it is safe."""
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    store.stop(work, OWNER, key("stop", command_id))
+    view_, messages = _all(store, work)
+    withdrawn, running = [], []
+    for m in _unanswered(messages):
+        rid = request_id(view_["id"], m["no"], m["target"])
+        doc = ar.load(svc.root, rid)
+        if not doc or doc["closed"] is not None:
+            continue
+        if _collected(svc.root, rid):
+            running.append(NAMES[m["target"]])
+        else:
+            ar.cancel(svc.root, rid, LEAD)
+            withdrawn.append(NAMES[m["target"]])
+    return {"withdrawn": withdrawn, "running": running}
+
+
+def resume(conversation_id, command_id):
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    return store.resume(work, OWNER, key("resume", command_id))
+
+
+def _held(svc, work, messages):
+    """What each unanswered ask is doing while the work is stopped."""
+    out = []
+    for m in _unanswered(messages):
+        rid = request_id(work["id"], m["no"], m["target"])
+        doc = ar.load(svc.root, rid)
+        name = NAMES[m["target"]]
+        state = ("held, not sent" if not doc else
+                 "withdrawn before it was collected" if doc["closed"] == "cancelled" else
+                 "answered; the answer is held until you resume" if doc["closed"] else
+                 f"already with {name} and can't be recalled; its answer will be held until you resume")
+        out.append({"no": m["no"], "to": m["target"], "name": name, "state": state})
+    return out
 
 
 # ── what the thread page shows ──
@@ -353,6 +418,8 @@ def view(svc, conversation_id, after=0):
                      "asked for something first" if doc["needs_you"] else
                      "working on it" if doc["stage"] in ("acknowledged", "working") else "on its way")
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
+    if got["work"]["state"] == "stopped":
+        waiting = _held(svc, *_all(store, work))
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
             "waiting": waiting, "presence": presence(svc, asks), "cursors": store.cursors(work, OWNER),
             "names": {**NAMES, "owner": "You"}}

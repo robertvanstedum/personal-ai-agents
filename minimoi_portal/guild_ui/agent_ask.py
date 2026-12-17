@@ -1353,4 +1353,6 @@ RULES = [
     ("/conversations/<cid>/thread", "api_work_thread", work_threads_api.read, ["GET"]),
     ("/conversations/<cid>/thread", "api_work_thread_note", work_threads_api.note, ["POST"]),
     ("/conversations/<cid>/thread/seen", "api_work_thread_seen", work_threads_api.seen, ["POST"]),
+    ("/conversations/<cid>/thread/stop", "api_work_thread_stop", work_threads_api.stop, ["POST"]),
+    ("/conversations/<cid>/thread/resume", "api_work_thread_resume", work_threads_api.resume, ["POST"]),
 ]
