@@ -10,6 +10,7 @@ connector for staging exists on the Mac and making one needs a new credential.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -32,6 +33,12 @@ TOO_LONG = "This thread is now too long to hand to"
 # An agent's proposal is one exact line at the end of its report. Nothing else in the report can propose anything.
 PROPOSAL = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6}) at ([0-9a-f]{40}) into "
                       r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
+# The same without the commit, for an agent that cannot read GitHub: the runner on the owner's Mac looks it up. The
+# owner is still shown, and approves, one exact commit.
+LOOKUP = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})"
+                    r"(?: into ([A-Za-z0-9_][A-Za-z0-9._/-]{0,99}))?")
+LOOKUP_KEPT_S = 3600
+LOOKUPS_PER_WORK = 5
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
 STOPPED = "The work thread is stopped. Resume it on the thread page first. Nothing was sent."
@@ -267,8 +274,9 @@ def _hand_over(root, store, a):
               f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
               "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.\n"
               "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
-              "exactly: PROPOSE MERGE <owner/repo>#<number> at <full 40-character commit> into <branch>. Only the owner "
-              "can approve it.")
+              "exactly: PROPOSE MERGE <owner/repo>#<number> at <full 40-character commit> into <branch>. If you cannot "
+              "read the commit, end with only PROPOSE MERGE <owner/repo>#<number> and it will be looked up. Only the "
+              "owner can approve it.")
     ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
                       conversation_id=a["source_key"], origin="owner_message_via_mc",
                       attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
@@ -288,9 +296,109 @@ def proposal_in(text):
     return f"{found[1]}#{found[2]}@{found[3]}>{found[4]}" if found else None
 
 
-def _propose(store, work, who, rid, text):
+def lookup_in(text):
+    """(repository, number, stated branch or '') when the last line proposes a merge without naming the commit."""
+    lines = [x.strip() for x in (text or "").split("\n") if x.strip()]
+    found = LOOKUP.fullmatch(lines[-1].strip("`")) if lines else None
+    return (found[1], int(found[2]), found[3] or "") if found else None
+
+
+def _lookup_dir(root):
+    return os.path.join(root, "merge-lookups")
+
+
+def _lookups(root):
+    """Proposals waiting for their commit, oldest first; ones over an hour old are dropped."""
+    out = []
+    try:
+        names = os.listdir(_lookup_dir(root))
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(_lookup_dir(root), name)
+        try:
+            with open(path, encoding="utf-8") as saved:
+                entry = json.load(saved)
+            if time.time() - entry["at"] > LOOKUP_KEPT_S:
+                os.unlink(path)
+                continue
+            out.append(entry)
+        except (OSError, ValueError, KeyError, TypeError):
+            LOG.warning("a waiting proposal cannot be read")
+    return sorted(out, key=lambda e: e["at"])
+
+
+def _save_lookup(root, entry):
+    os.makedirs(_lookup_dir(root), exist_ok=True)
+    path = os.path.join(_lookup_dir(root), entry["key"] + ".json")
+    with open(path + ".new", "w", encoding="utf-8") as out:
+        json.dump(entry, out)
+    os.replace(path + ".new", path)
+
+
+def _drop_lookup(root, lookup_key):
+    try:
+        os.unlink(os.path.join(_lookup_dir(root), lookup_key + ".json"))
+    except OSError:
+        pass
+
+
+def _ask_lookup(root, work, who, rid, found):
+    repo, number, branch = found
+    waiting = _lookups(root)
+    if any(e["key"] == rid for e in waiting) or sum(e["work"] == str(work) for e in waiting) >= LOOKUPS_PER_WORK:
+        return
+    _save_lookup(root, {"key": rid, "work": str(work), "who": who, "repo": repo, "number": number, "branch": branch,
+                        "at": time.time(), "failed": ""})
+
+
+def lookup_next(root):
+    """The oldest proposal whose commit the runner should read now."""
+    for e in _lookups(root):
+        if not e["failed"]:
+            return {"key": e["key"], "repo": e["repo"], "number": e["number"]}
+    return None
+
+
+def lookup_result(root, lookup_key, commit, branch, detail):
+    """What the runner read on GitHub becomes the proposal, in the agent's name; a failure is shown on the thread page."""
+    from native_coordination.threads import Refused
+    from .payment_scrub import scrub
+    entry = next((e for e in _lookups(root) if e["key"] == lookup_key), None)
+    if not entry:
+        return False
+    why = ""
+    if not commit:
+        why = scrub(detail)[:200] or "It could not be read."
+    elif entry["branch"] and entry["branch"] != branch:
+        why = f"It points at {branch}, not {entry['branch']} as {NAMES[entry['who']]} said."
+    else:
+        target = f"{entry['repo']}#{entry['number']}@{commit}>{branch}"
+        if not proposal_in(f"PROPOSE MERGE {entry['repo']}#{entry['number']} at {commit} into {branch}"):
+            why = "What GitHub returned could not be used."
+        else:
+            try:
+                client().propose(entry["work"], entry["who"], key("propose", lookup_key), target)
+            except Refused as exc:
+                why = {"closed": "The thread was stopped.", "answered": "That merge is already settled elsewhere.",
+                       "invalid": "Too many proposals are open on this thread."}.get(exc.code, "Not recorded.")
+    if why:
+        _save_lookup(root, {**entry, "failed": why})
+    else:
+        _drop_lookup(root, lookup_key)
+    return True
+
+
+def _propose(root, store, work, who, rid, text):
     from native_coordination.threads import Refused
     target = proposal_in(text)
+    if not target and lookup_in(text):
+        try:
+            _ask_lookup(root, work, who, rid, lookup_in(text))
+        except OSError as exc:
+            LOG.warning("a proposal could not be kept for lookup (%s)", type(exc).__name__)
     if target:
         try:
             store.propose(work, who, key("propose", rid), target)
@@ -320,7 +428,7 @@ def collect(root, scrub=None):
                 body = scrub(result["text"]) if result else (
                     f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
                 if result:
-                    _propose(store, a["work"], a["target"], rid, body)
+                    _propose(root, store, a["work"], a["target"], rid, body)
                 store.post(a["work"], a["target"], key("answer", rid), "answer",
                            _clip(body.strip() or "(empty report)"), reply_no=a["no"])
             elif doc["needs_you"]:
@@ -543,6 +651,9 @@ def view(svc, conversation_id, after=0):
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
             "waiting": waiting, "presence": presence(svc, asks), "cursors": store.cursors(work, OWNER),
             "effects": _effects(store, work), "runner": runner_ready(svc.root),
+            "lookups": [{"repo": e["repo"], "number": e["number"], "by": NAMES[e["who"]], "failed": e["failed"],
+                         "url": f"https://github.com/{e['repo']}/pull/{e['number']}"}
+                        for e in _lookups(svc.root) if e["work"] == str(work)],
             "names": {**NAMES, "owner": "You"}}
 
 

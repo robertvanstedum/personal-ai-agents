@@ -74,11 +74,12 @@ let drawn = '';                              // redraw only on change, so a butt
 
 function proposals(view) {
   const effects = view.effects || [];
+  const lookups = view.lookups || [];
   const open = view.thread.state === 'open';
-  const state = JSON.stringify([effects, open, view.runner]);
+  const state = JSON.stringify([effects, lookups, open, view.runner]);
   if (state === drawn) return;
   drawn = state;
-  $('proposals').hidden = !effects.length;
+  $('proposals').hidden = !effects.length && !lookups.length;
   $('proposals').querySelector('ul').replaceChildren(...effects.map(e => {
     const li = el('li');
     const link = el('a', '', `${e.repo}#${e.number}`);
@@ -113,6 +114,18 @@ function proposals(view) {
       li.append(buttons);
       if (why && e.state !== 'approved') li.append(el('p', 'meta', why));
     }
+    return li;
+  }), ...lookups.map(x => {
+    const li = el('li');
+    const link = el('a', '', `${x.repo}#${x.number}`);
+    link.href = x.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const what = el('p', 'body');
+    what.append('Merge ', link);
+    li.append(what, el('p', 'meta', `proposed by ${x.by}`), el('p', 'meta', x.failed ? `Not proposed: ${x.failed}`
+      : view.runner ? 'Looking up the commit. Nothing to approve yet.'
+        : 'Waiting for the merge runner to look up the commit. It is not connected.'));
     return li;
   }));
 }

@@ -113,6 +113,23 @@ def carry_out(target, start, run=gh):
     return "held", "The merge was sent and GitHub has not confirmed it."
 
 
+def look_up(wanted, run=gh):
+    """The commit and branch of a pull request an agent proposed by number only. Reads; changes nothing."""
+    repo, number = str(wanted.get("repo")), wanted.get("number")
+    answer = {"phase": "effect_lookup", "key": str(wanted.get("key")), "commit": "", "branch": "", "detail": ""}
+    if repo not in REPOS or type(number) is not int or number < 1:
+        answer["detail"] = "This runner may not merge in that repository."
+        return answer
+    pr = look(run, repo, str(number))
+    if pr is None:
+        answer["detail"] = "The pull request could not be read."
+    elif pr.get("state") != "OPEN":
+        answer["detail"] = "It is not open."
+    else:
+        answer["commit"], answer["branch"] = str(pr.get("headRefOid")), str(pr.get("baseRefName"))
+    return answer
+
+
 def check_only(target, run=gh):
     """After a restart mid-merge: look, never merge."""
     found = TARGET.fullmatch(target or "")
@@ -201,8 +218,11 @@ class Runner:
                 self._act(note)
             if not note.get("reported"):
                 self._report(note)
-        effect = (self.post({"phase": "effect_claim"}) or {}).get("effect")
+        offered = self.post({"phase": "effect_claim"}) or {}
+        effect = offered.get("effect")
         if not effect:
+            if offered.get("lookup"):
+                self.post(look_up(offered["lookup"], self.run))
             return None
         note = {"work": str(uuid.UUID(str(effect["work"]))), "no": int(effect["no"]),
                 "approval_no": int(effect["approval_no"]), "target": effect["target"], "execution": str(uuid.uuid4())}

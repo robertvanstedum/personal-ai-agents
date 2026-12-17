@@ -116,7 +116,13 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         if not work_threads.enabled():
             raise RuntimeError("work threads are off")   # 503: the runner keeps what it has to say and tries later
         if phase == "effect_claim":
-            return {"effect": work_threads.effect_claim(ledger_root)}
+            effect = work_threads.effect_claim(ledger_root)
+            return {"effect": effect, "lookup": None if effect else work_threads.lookup_next(ledger_root)}
+        if phase == "effect_lookup":
+            found = [body.get(k) for k in ("key", "commit", "branch", "detail")]
+            if not all(isinstance(x, str) for x in found):
+                raise Refused("request_invalid")
+            return {"ok": work_threads.lookup_result(ledger_root, *found)}
         from native_coordination.threads import Refused as NotAllowed
         number = body.get("no")
         try:
@@ -140,8 +146,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
         not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
-        if relay is not None and phase in ("effect_claim", "effect_start", "effect_result"):
-            return effects(body, phase)         # the merge runner's three calls; nothing else of the worker is touched
+        if relay is not None and phase in ("effect_claim", "effect_lookup", "effect_start", "effect_result"):
+            return effects(body, phase)         # the merge runner's calls; nothing else of the worker is touched
         s = store_factory()
         if post is not None and phase == "pull":
             post(s)

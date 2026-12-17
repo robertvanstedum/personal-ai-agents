@@ -314,13 +314,14 @@ def post(body, token=TOKEN):
 
 class Hub:
     merged = []
+    head = SHA
 
     def __call__(self, args):
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"defaultBranchRef": {"name": "main"}}), ""
         if args[:2] == ["pr", "view"]:
             return 0, json.dumps({"state": "OPEN", "isDraft": False,
-                                  "baseRefName": "feature-base", "headRefOid": SHA}), ""
+                                  "baseRefName": "feature-base", "headRefOid": self.head}), ""
         self.merged.append(args)
         return 0, "HTTP/2.0 201 Created\n\n{}", ""
 
@@ -353,6 +354,33 @@ shown = call(work_threads_api.read, cid=MERGE)[1]
 assert shown["effects"][0]["state"] == "done" and shown["messages"][-1]["body"].startswith("Done: Merge ")
 assert work_threads.proposal_in("PROPOSE MERGE a/b#1 at " + SHA + " into x\nbut not really") is None
 print("PASS 11 a merge is proposed by an agent, approved on the page, done once by the runner, and reported")
+
+# An agent that cannot read GitHub names only the number; the runner reads the commit; the owner sees it before approving.
+BARE = "c-0000000000b2"
+Hub.head = "e" * 40                                    # the same commit into the same branch is already done
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "Ask Codex to propose merging 13."}, "note-31", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+mac(asked, "codex", "I cannot read GitHub.\nPROPOSE MERGE robertvanstedum/personal-ai-agents#13")
+work_threads.tick(root, send=False)
+shown = call(work_threads_api.read, cid=BARE)[1]
+assert not shown["effects"] and [(x["number"], x["failed"]) for x in shown["lookups"]] == [(13, "")]
+assert runner.step() is None and len(Hub.merged) == 1                            # reading changes nothing
+shown = call(work_threads_api.read, cid=BARE)[1]
+(effect,) = shown["effects"]
+assert effect["state"] == "proposed" and effect["commit"] == "e" * 40 and effect["branch"] == "feature-base"
+assert effect["by"] == "Codex" and not shown["lookups"]
+listen("codex")
+asked = svc.ask({"id": BARE}, {"text": "And 14, into the release branch."}, "note-32", ["codex"])[0]["request_id"]
+work_threads.tick(root, send=True)
+mac(asked, "codex", "PROPOSE MERGE robertvanstedum/personal-ai-agents#14 into release")
+work_threads.tick(root, send=False)
+assert runner.step() is None
+shown = call(work_threads_api.read, cid=BARE)[1]
+assert len(shown["effects"]) == 1 and "not release" in shown["lookups"][0]["failed"], shown["lookups"]
+assert work_threads.lookup_next(root) is None
+assert call(work_threads_api.read, cid=BARE)[1]["messages"][-1]["kind"] == "answer"
+print("PASS 12 a proposal naming only the pull request gets its commit from the runner, and a mismatch is shown")
 
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]
 assert asked_on_thread and not work_threads.is_thread_request(root, "r-" + "0" * 24)

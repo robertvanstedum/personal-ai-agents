@@ -139,3 +139,20 @@ def test_an_unstarted_note_asks_again_before_acting(tmp_path):
     runner._save({**_effect(), "execution": "e"})           # saved, then the Mac slept past the approval
     runner.step()
     assert not hub.merges and not portal.results
+
+
+@pytest.mark.parametrize("wanted,pr,detail", [
+    ({"repo": "someone/else", "number": 3}, {}, "may not merge"),
+    ({"repo": REPO, "number": "3; rm -rf /"}, {}, "may not merge"),
+    ({"repo": REPO, "number": 3}, {"state": "CLOSED"}, "not open"),
+])
+def test_a_lookup_reads_nothing_it_should_not(wanted, pr, detail):
+    hub = Hub(**pr)
+    got = mr.look_up({"key": "r-1", **wanted}, hub)
+    assert detail in got["detail"] and not got["commit"] and not hub.merges
+
+
+def test_a_lookup_returns_the_commit_and_branch_and_changes_nothing():
+    hub = Hub()
+    got = mr.look_up({"key": "r-1", "repo": REPO, "number": 12}, hub)
+    assert (got["commit"], got["branch"], got["detail"]) == (SHA, "feature-base", "") and not hub.merges
