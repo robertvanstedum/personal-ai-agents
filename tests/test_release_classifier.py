@@ -415,6 +415,9 @@ GUILD_ALLOWED_FILES = {"core/limits.py", "scripts/agent_connection.py", "scripts
                        "core/supervision/relay.py",
                        # Host bridge (runs from the installed agent-bridge bundle on the Mac host; no production image).
                        "scripts/mc_host/agent_worker.py", "scripts/mc_host/claude_send_guard.py",
+                       # Staging's Grok connection: a LaunchAgent on the owner's Mac, installed by
+                       # install_grok_responder_dev.sh; no production image holds it.
+                       "scripts/mc_host/grok_responder.py",
                        # Who holds Claude Code's address, for the managed helper's guard (a4309189, in 81f69e16). Both partners
                        # import the module, but only the portal reaches the ledger: Chief of Staff passes no root
                        # (domains/cos/pending_routes.ledger_root), so a core/agent_requests change stays portal-only.
