@@ -84,8 +84,10 @@ def clean_listeners(value):
 
 
 class Relay:
-    def __init__(self, root: str):
+    def __init__(self, root: str, held=None):
+        """``held(doc)`` true means: keep this request here for now (its work is stopped). It is offered again once not."""
         self.root = root
+        self.held = held
 
     def _folder(self, rid):
         return os.path.join(self.root, "requests", rid)
@@ -104,7 +106,8 @@ class Relay:
         out = []
         for rid in L._all_ids(self.root):
             doc = L.load(self.root, rid)
-            if doc and self._eligible(doc) and doc["closed"] is None and not self.relayed(rid):
+            if (doc and self._eligible(doc) and doc["closed"] is None and not self.relayed(rid)
+                    and not (self.held and self.held(doc))):
                 out.append(doc)
         out.sort(key=lambda d: L._order(self.root, d))
         pulled = []

@@ -122,11 +122,13 @@ async function control(kind) {
     const r = await fetch(document.body.dataset[kind], { method: 'POST', headers: headers(), body: JSON.stringify({ id: commands[kind] }) });
     const said = await r.json().catch(() => ({}));
     if (!r.ok) { $('held').textContent = said.message || 'Not done.'; return; }
-    delete commands[kind];
+    delete commands.stop;                 // a confirmed press either way: the next one is a new command
+    delete commands.resume;
     const parts = [];
-    if (kind === 'stop') {
+    if (kind === 'stop' && said.state !== 'stopped') parts.push('Not stopped. Press Stop again.');
+    else if (kind === 'stop') {
       parts.push('Stopped.');
-      if (said.withdrawn.length) parts.push(`Withdrawn before collection: ${said.withdrawn.join(', ')}.`);
+      if (said.held.length) parts.push(`Not collected yet, so held: ${said.held.join(', ')}.`);
       if (said.running.length) parts.push(`Already with ${said.running.join(', ')}; it can't be recalled.`);
     }
     $('held').textContent = parts.join(' ');

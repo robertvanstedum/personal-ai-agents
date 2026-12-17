@@ -132,8 +132,10 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None):
                     mirror(conv.get("id"), words, note_id, svc.scrub)
                 store.member(work, LEAD, key("join", work, who), "join", who)
                 posted = store.post(work, LEAD, key("ask", note_id, who), "ask", body, target=who)
+                paused = _state(store, posted["work"]) != "open"      # this very ask can reach the message limit
                 made.append({"request_id": request_id(str(posted["work"]), posted["no"], who), "to": who, "ok": True,
                              "created": posted["created"], "listening": svc.listening(who), "thread": posted["ref"],
+                             "paused": paused,
                              "thread_url": page_url(svc, conv.get("id"))})
             except Refused as exc:
                 no(who, STOPPED if exc.code == "closed" else
@@ -154,7 +156,10 @@ def words(made):
     lines = []
     for m in made:
         name = NAMES.get(m["to"], m["to"])
-        if m.get("ok") is True:
+        if m.get("ok") is True and m.get("paused"):
+            lines.append(f"{name}: on thread {m['thread']}, but the thread is now paused. It goes to {name} only after "
+                         "you resume it on the thread page.")
+        elif m.get("ok") is True:
             lines.append(f"{name}: on thread {m['thread']}. " + (
                 "Its connection is up, so it should collect this within about half a minute." if m.get("listening")
                 else "Its connection has not been seen just now; the question waits on the thread until it is."))
@@ -321,32 +326,46 @@ def _unanswered(messages):
 
 
 def _collected(root, rid):
-    """The Mac has taken this request, so it can no longer be withdrawn."""
+    """The Mac has taken this request, so it can no longer be held back."""
     from core.supervision.relay import Relay
     return Relay(root).relayed(rid)
 
 
+def _state(store, work):
+    return store.read(work, OWNER, 0, 1)["work"]["state"]
+
+
+def held_back(doc):
+    """For the relay: a thread question whose work is not open stays on the server. When that can't be told, it stays."""
+    request = doc["request"]
+    if not ((request.get("attachment") or {}).get("name") or "").startswith("thread-") or not enabled():
+        return False
+    try:
+        store = client()
+        work = find(request.get("conversation_id"), store)
+        return bool(work) and _state(store, work) != "open"
+    except Exception as exc:
+        LOG.warning("a thread question is kept back until its state can be read (%s)", type(exc).__name__)
+        return True
+
+
 def stop(svc, conversation_id, command_id):
-    """Bar anything new, then withdraw the questions the Mac has not taken yet. One already with an agent can't be
-    recalled; its report waits until the work is resumed. Repeating it is safe."""
+    """Nothing new is asked, and the relay keeps back what the Mac has not collected. What an agent already has can't be
+    recalled; its report is kept until the work is resumed. Nothing is cancelled, so nothing is lost."""
     store = client()
     work = find(conversation_id, store)
     if not work:
         return None
     store.stop(work, OWNER, key("stop", command_id))
     view_, messages = _all(store, work)
-    withdrawn, running = [], []
+    held, running = [], []
     for m in _unanswered(messages):
         rid = request_id(view_["id"], m["no"], m["target"])
         doc = ar.load(svc.root, rid)
-        if not doc or doc["closed"] is not None:
+        if doc and doc["closed"] is not None:
             continue
-        if _collected(svc.root, rid):
-            running.append(NAMES[m["target"]])
-        else:
-            ar.cancel(svc.root, rid, LEAD)
-            withdrawn.append(NAMES[m["target"]])
-    return {"withdrawn": withdrawn, "running": running}
+        (running if doc and _collected(svc.root, rid) else held).append(NAMES[m["target"]])
+    return {"state": view_["state"], "held": held, "running": running}
 
 
 def resume(conversation_id, command_id):
@@ -354,7 +373,8 @@ def resume(conversation_id, command_id):
     work = find(conversation_id, store)
     if not work:
         return None
-    return store.resume(work, OWNER, key("resume", command_id))
+    store.resume(work, OWNER, key("resume", command_id))
+    return {"state": _state(store, work)}
 
 
 def _held(svc, work, messages):
@@ -365,9 +385,10 @@ def _held(svc, work, messages):
         doc = ar.load(svc.root, rid)
         name = NAMES[m["target"]]
         state = ("held, not sent" if not doc else
-                 "withdrawn before it was collected" if doc["closed"] == "cancelled" else
+                 "withdrawn" if doc["closed"] == "cancelled" else
                  "answered; the answer is held until you resume" if doc["closed"] else
-                 f"already with {name} and can't be recalled; its answer will be held until you resume")
+                 f"already with {name} and can't be recalled; its answer will be held until you resume"
+                 if _collected(svc.root, rid) else "not collected yet; held until you resume")
         out.append({"no": m["no"], "to": m["target"], "name": name, "state": state})
     return out
 

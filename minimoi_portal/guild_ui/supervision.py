@@ -107,7 +107,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
     relay = None
     if ledger_root:
         from core.supervision.relay import Relay
-        relay = Relay(ledger_root)
+        from . import work_threads
+        relay = Relay(ledger_root, held=work_threads.held_back)
 
     def work(body, **kw):
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any

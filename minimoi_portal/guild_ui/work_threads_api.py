@@ -125,7 +125,7 @@ def resume(cid):
         return json_error("unavailable", "I could not confirm the resume. Check the thread.", 503)
     if done is None:
         return json_error("not_found", "This conversation has no work thread yet.", 404)
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, **done})
 
 
 def _base_url():
