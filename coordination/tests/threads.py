@@ -281,6 +281,17 @@ T.grant(OWNER, INST, "portal", {"guest": "person"})
 portal.resume(G, "owner", cid())
 portal.member(G, "owner", cid(), "join", "guest")
 refused("forbidden", portal.decide, G, "guest", cid(), nine, digest_nine, True)
+portal.stop(G, "mc", cid())
+refused("forbidden", portal.resume, G, "guest", cid())                         # nor can they start it again
+portal.resume(G, "owner", cid())
+# A proposal is one of an agent's twenty messages an hour.
+CAP = portal.open("owner", cid(), "conversation", "cap-proposal", "Cap", "count to twenty", "mc", "platform")["work"]
+portal.member(CAP, "owner", cid(), "join", "codex")
+for i in range(19):
+    portal.post(CAP, "codex", cid(), "note", f"note {i}")
+portal.propose(CAP, "codex", cid(), "someone/repo#90@" + "9" * 40 + ">feature-base")
+assert portal.read(CAP, "owner")["work"]["state"] == "stopped"
+refused("closed", portal.post, CAP, "codex", cid(), "note", "twenty-one")
 # Claims that died before starting do not use up the room for proposals.
 for i in range(6):
     n = portal.propose(other, "codex", cid(), f"someone/repo#{20 + i}@{format(i, '040x')}>feature-base")["no"]

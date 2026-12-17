@@ -70,6 +70,14 @@ BEGIN
   n := append(inst, wid, actor, 'proposal', txt, NULL, NULL, cid, hash);
   INSERT INTO guarded_effect (installation, work_id, proposal_no, target, content_digest, state, proposed_by, action_key)
     VALUES (inst, wid, n, tgt, dig, 'proposed', actor, akey);
+  -- A proposal is one of an agent's messages, so the cap counts it (see post_v1).
+  IF may_act(inst, actor) <> 'person' AND (SELECT count(*) FROM message m WHERE m.installation = inst AND m.work_id = wid
+        AND m.author = actor AND m.kind IN ('note', 'ask', 'answer', 'proposal') AND m.no > w.cap_from
+        AND m.at > now() - interval '1 hour') >= 20 THEN
+    PERFORM append(inst, wid, actor, 'system', actor || ' reached 20 messages in an hour; paused until the owner resumes',
+                   NULL, NULL, gen_random_uuid(), hash);
+    UPDATE work SET state = 'stopped' WHERE installation = inst AND id = wid;
+  END IF;
   RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', n, 'created', true);
 END $$;
 

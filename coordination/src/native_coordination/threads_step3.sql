@@ -39,7 +39,7 @@ BEGIN
   n := append(inst, wid, actor, k, txt, tgt, reply, cid, hash);
   -- The cap: the twentieth message an agent posts on one work within an hour is kept, and the work then pauses.
   IF who <> 'person' AND (SELECT count(*) FROM message m WHERE m.installation = inst AND m.work_id = wid
-        AND m.author = actor AND m.kind IN ('note', 'ask', 'answer') AND m.no > w.cap_from
+        AND m.author = actor AND m.kind IN ('note', 'ask', 'answer', 'proposal') AND m.no > w.cap_from
         AND m.at > now() - interval '1 hour') >= 20 THEN
     PERFORM append(inst, wid, actor, 'system', actor || ' reached 20 messages in an hour; paused until the owner resumes',
                    NULL, NULL, gen_random_uuid(), hash);
@@ -69,7 +69,7 @@ BEGIN
   RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', n, 'created', true);
 END $$;
 
--- Only a person starts stopped work again. The cap counts afresh from here.
+-- Only the work's owner, a person, starts stopped work again. The cap counts afresh from here.
 CREATE OR REPLACE FUNCTION work_threads.resume_v1(inst text, wid uuid, actor text, cid uuid, reason text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE hash text; again jsonb; w work%ROWTYPE; n bigint;
@@ -80,6 +80,8 @@ BEGIN
   IF again IS NOT NULL THEN RETURN again; END IF;
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM member m WHERE m.installation = inst AND m.work_id = wid AND m.participant = actor
+                 AND m.role = 'owner' AND m.until_no IS NULL) THEN PERFORM fail('forbidden'); END IF;
   IF w.state = 'concluded' THEN PERFORM fail('closed'); END IF;
   IF w.state = 'open' THEN RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', NULL, 'created', false); END IF;
   n := append(inst, wid, actor, 'system',
