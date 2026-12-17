@@ -30,7 +30,7 @@ ATTACHMENT_MAX = 64 * 1024
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
 TOO_LONG = "This thread is now too long to hand to"
 # An agent's proposal is one exact line at the end of its report. Nothing else in the report can propose anything.
-PROPOSAL = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,6}) at ([0-9a-f]{40}) into "
+PROPOSAL = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6}) at ([0-9a-f]{40}) into "
                       r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
@@ -294,8 +294,8 @@ def _propose(store, work, who, rid, text):
     if target:
         try:
             store.propose(work, who, key("propose", rid), target)
-        except Refused as exc:                    # the answer itself still goes on the thread
-            LOG.warning("a proposal was not recorded (%s)", exc.code)
+        except Exception as exc:                  # whatever is wrong with a proposal, the answer still goes on the thread
+            LOG.warning("a proposal was not recorded (%s)", exc.code if isinstance(exc, Refused) else type(exc).__name__)
 
 
 def collect(root, scrub=None):
@@ -429,9 +429,13 @@ def effect_claim(root):
     return client().claim(EXECUTOR)
 
 
-def effect_result(work, proposal_no, outcome, detail):
+def effect_start(work, proposal_no, approval_no, execution):
+    return client().start(work, EXECUTOR, proposal_no, approval_no, execution)
+
+
+def effect_result(work, proposal_no, execution, outcome, detail):
     from .payment_scrub import scrub
-    return client().finish(work, EXECUTOR, proposal_no, outcome, scrub(detail)[:500])
+    return client().finish(work, EXECUTOR, proposal_no, execution, outcome, scrub(detail)[:500])
 
 
 def decide(svc, conversation_id, command_id, proposal_no, digest, yes):
@@ -454,14 +458,20 @@ def decide(svc, conversation_id, command_id, proposal_no, digest, yes):
 
 def _effects(store, work):
     out = []
-    for e in store.effects(work, OWNER):
+    try:
+        found = store.effects(work, OWNER)
+    except Exception as exc:                      # the thread is still read if the guard's part of the record is missing
+        LOG.warning("proposals unavailable (%s)", type(exc).__name__)
+        return out
+    for e in found:
         repo, rest = e["target"].split("#", 1)
         number, rest = rest.split("@", 1)
         sha, branch = rest.split(">", 1)
         out.append({"no": e["no"], "digest": e["digest"], "state": e["state"], "repo": repo, "number": int(number),
                     "commit": sha, "branch": branch, "by": NAMES.get(e["proposed_by"], e["proposed_by"]),
                     "expires_at": e["expires_at"], "releases": branch in NEVER_INTO,
-                    "url": f"https://github.com/{repo}/pull/{number}"})
+                    "url": f"https://github.com/{repo}/pull/{number}",
+                    "commit_url": f"https://github.com/{repo}/commit/{sha}"})
     return out
 
 

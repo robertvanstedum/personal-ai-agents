@@ -204,32 +204,83 @@ refused("not_enabled", portal.decide, G, "owner", cid(), into_main, digest_main,
 portal.decide(G, "owner", cid(), into_main, digest_main, False)
 refused("answered", portal.decide, G, "owner", cid(), into_main, digest_main, True)  # no is final
 
-portal.decide(G, "owner", cid(), made["no"], effect["digest"], True)
+def yes(work=G, no=None, digest=None):
+    return portal.decide(work, "owner", cid(), no or made["no"], digest or effect["digest"], True)
+
+
+def state(work=G, no=None):
+    return [e for e in portal.effects(work, "owner") if e["no"] == (no or made["no"])][0]["state"]
+
+
+def late(column, work=G, no=None):
+    admin(f"UPDATE work_threads.guarded_effect SET {column}=now()-interval '1 day 1 hour' WHERE work_id=%s AND proposal_no=%s",
+          str(work), no or made["no"])
+
+
+yes()
 refused("answered", portal.decide, G, "owner", cid(), made["no"], effect["digest"], True)
-# Stop takes the yes back before anything starts.
+# Stop takes the yes back before anything starts, claimed or not.
+claimed = portal.claim("merger")
 portal.stop(G, "owner", cid())
-assert portal.claim("merger") is None and portal.effects(G, "owner")[0]["state"] == "withdrawn"
+assert state() == "withdrawn" and portal.claim("merger") is None
+assert portal.start(G, "merger", made["no"], claimed["approval_no"], cid()) is False
 refused("closed", portal.decide, G, "owner", cid(), made["no"], effect["digest"], True)
 portal.resume(G, "owner", cid())
 assert portal.claim("merger") is None                                             # resuming does not bring the yes back
-# A yes lapses after 24 hours.
-portal.decide(G, "owner", cid(), made["no"], effect["digest"], True)
-admin("UPDATE work_threads.guarded_effect SET expires_at=now()-interval '1 second' WHERE work_id=%s AND proposal_no=%s",
-      str(G), made["no"])
-assert portal.claim("merger") is None and portal.effects(G, "owner")[0]["state"] == "expired"
-refused("not_found", portal.finish, G, "merger", made["no"], "done")              # never claimed
-portal.decide(G, "owner", cid(), made["no"], effect["digest"], True)
+# A yes lapses after 24 hours, whether or not it was claimed.
+yes()
+late("expires_at")
+assert portal.claim("merger") is None and state() == "expired"
+yes()
+claimed = portal.claim("merger")
+late("expires_at")
+assert state() == "expired" and portal.start(G, "merger", made["no"], claimed["approval_no"], cid()) is False
+refused("answered", portal.finish, G, "merger", made["no"], cid(), "done")          # nothing was started
+# Once, by one execution.
+yes()
 taken = portal.claim("merger")
 assert taken["target"] == TARGET and portal.claim("merger") == taken              # a lost reply gets the same one
-assert portal.effects(G, "owner")[0]["state"] == "running"
+run = cid()
+assert portal.start(G, "merger", made["no"], taken["approval_no"], run) is True
+assert portal.start(G, "merger", made["no"], taken["approval_no"], run) is True    # its own lost reply
+assert portal.start(G, "merger", made["no"], taken["approval_no"], cid()) is False
+assert portal.claim("merger") is None and state() == "running"                    # never handed out after it started
 refused("answered", portal.decide, G, "owner", cid(), made["no"], effect["digest"], False)
-refused("forbidden", portal.finish, G, "codex", made["no"], "done")
-assert portal.finish(G, "merger", made["no"], "held", "the reply was lost")["created"]
-assert portal.claim("merger") is None                                             # unknown is never tried again
-assert portal.propose(G, "codex", cid(), TARGET)["no"] == made["no"]              # nor proposed afresh
-assert portal.finish(G, "merger", made["no"], "done", "it was merged")["created"]  # found out later
-assert portal.finish(G, "merger", made["no"], "done", "it was merged")["created"] is False
-refused("answered", portal.finish, G, "merger", made["no"], "failed")
-assert portal.effects(G, "owner")[0]["state"] == "done"
-assert portal.read(G, "owner")["messages"][-1]["body"].startswith("Done: Merge someone/repo#7")
-print("PASS only a person approves, once, for 24 hours; main is refused; Stop withdraws; unknown is never retried")
+refused("forbidden", portal.finish, G, "codex", made["no"], run, "done")
+refused("not_found", portal.finish, G, "merger", made["no"], cid(), "done")
+assert portal.finish(G, "merger", made["no"], run, "held", "the reply was lost")["created"]
+assert portal.claim("merger") is None
+refused("answered", portal.finish, G, "merger", made["no"], run, "failed")          # unknown is not turned into "no"
+assert portal.propose(G, "codex", cid(), TARGET)["no"] == made["no"]
+other = portal.open("owner", cid(), "conversation", "c-guard-2", "Again", "Merge it from here.", "mc")["work"]
+portal.member(other, "mc", cid(), "join", "codex")
+refused("answered", portal.propose, other, "codex", cid(), TARGET)                  # nor from other work
+assert portal.finish(G, "merger", made["no"], run, "done", "it was merged")["created"]
+assert portal.finish(G, "merger", made["no"], run, "done", "it was merged")["created"] is False
+assert state() == "done"
+assert portal.read(G, "owner", 0, 200)["messages"][-1]["body"].startswith("Done: Merge someone/repo#7")
+
+# The message limit stops the work, and takes a yes back just as Stop does.
+nine = portal.propose(G, "codex", cid(), f"someone/repo#9@{SHA}>feature-base")["no"]
+digest_nine = [e for e in portal.effects(G, "owner") if e["no"] == nine][0]["digest"]
+yes(no=nine, digest=digest_nine)
+for i in range(30):
+    if portal.read(G, "owner")["work"]["state"] != "open":
+        break
+    portal.post(G, "codex", cid(), "note", f"message {i}")
+assert state(no=nine) == "withdrawn"
+# Another person on the work is not its owner.
+T.grant(OWNER, INST, "portal", {"guest": "person"})
+portal.resume(G, "owner", cid())
+portal.member(G, "owner", cid(), "join", "guest")
+refused("forbidden", portal.decide, G, "guest", cid(), nine, digest_nine, True)
+# Claims that died before starting do not use up the room for proposals.
+for i in range(6):
+    n = portal.propose(other, "codex", cid(), f"someone/repo#{20 + i}@{SHA}>feature-base")["no"]
+    d = [e for e in portal.effects(other, "owner") if e["no"] == n][0]["digest"]
+    yes(other, n, d)
+    assert portal.claim("merger")["no"] == n
+    late("claimed_at", other, n)
+    assert state(other, n) == "expired"
+    portal.decide(other, "owner", cid(), n, d, False)
+print("PASS only the owner approves, once, for 24 hours; main is refused; every stop withdraws; unknown is never retried")

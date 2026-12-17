@@ -28,22 +28,25 @@ class Hub:
 
     @property
     def merges(self):
-        return [a for a in self.calls if a[:2] == ["pr", "merge"]]
+        return [a for a in self.calls if a[0] == "api"]
 
 
-def _run(hub, target=TARGET):
+def _run(hub, target=TARGET, stands=True):
     started = []
-    return (*mr.carry_out(target, lambda: started.append(1), hub), started)
+    return (*mr.carry_out(target, lambda: started.append(1) or stands, hub), started)
 
 
-def test_merges_exactly_the_approved_commit_and_nothing_more():
+def test_merges_exactly_the_approved_commit_into_the_approved_branch_and_nothing_more():
     hub = Hub()
     assert _run(hub) == ("done", "Merged.", [1])
-    assert hub.merges == [["pr", "merge", "12", "--repo", REPO, "--merge", "--match-head-commit", SHA]]
+    (sent,) = hub.merges
+    assert sent[:4] == ["api", "--method", "POST", f"repos/{REPO}/merges"]
+    assert f"base=feature-base" in sent and f"head={SHA}" in sent           # named in the request itself
 
 
 @pytest.mark.parametrize("target,pr", [
     (f"{REPO}#12@{SHA}>main", {"baseRefName": "main"}),
+    (f"{REPO}#12@{SHA}>refs/heads/main", {"baseRefName": "refs/heads/main"}),
     (f"someone/else#12@{SHA}>feature-base", {}),
     ("nonsense", {}),
     (TARGET, {"headRefOid": "c" * 40}),
@@ -57,10 +60,20 @@ def test_anything_different_from_what_was_approved_is_refused_without_trying(tar
     assert outcome == "failed" and not hub.merges and not started and words
 
 
-def test_a_refusal_by_github_is_not_done_and_no_answer_is_unknown():
-    assert _run(Hub(merge=(1, "Pull request is not mergeable")))[:2] == \
-        ("failed", "GitHub refused it: Pull request is not mergeable")
-    assert _run(Hub(merge=(None, "")))[0] == "held"
+def test_nothing_is_sent_when_the_approval_no_longer_stands():
+    hub = Hub()
+    assert _run(hub, stands=False)[0] == "skipped" and not hub.merges
+
+
+@pytest.mark.parametrize("merge,outcome", [
+    ((1, "gh: Merge conflict (HTTP 409)"), "failed"),
+    ((1, "gh: Resource not accessible (HTTP 403)"), "failed"),
+    ((1, "Post: read: connection reset by peer"), "held"),      # it may have arrived: never offered again
+    ((1, "gh: Server Error (HTTP 502)"), "held"),
+    ((None, ""), "held"),
+])
+def test_only_a_clear_no_from_github_counts_as_not_done(merge, outcome):
+    assert _run(Hub(merge=merge))[0] == outcome
 
 
 def _effect():
@@ -68,12 +81,14 @@ def _effect():
 
 
 class Portal:
-    def __init__(self, effect, fail_results=0):
-        self.effect, self.fail_results, self.results = effect, fail_results, []
+    def __init__(self, effect, fail_results=0, stands=True):
+        self.effect, self.fail_results, self.stands, self.results = effect, fail_results, stands, []
 
     def __call__(self, body):
         if body["phase"] == "effect_claim":
             return {"effect": self.effect}
+        if body["phase"] == "effect_start":
+            return {"ok": self.stands}
         if self.fail_results:
             self.fail_results -= 1
             raise OSError("no network")
@@ -92,9 +107,18 @@ def test_one_approval_is_carried_out_once_even_when_the_report_is_lost_or_the_cl
     assert len(hub.merges) == 1 and [r["outcome"] for r in portal.results] == ["done"]
 
 
-def test_after_a_stop_mid_merge_it_only_looks(tmp_path):
+def test_after_a_stop_mid_merge_it_only_looks_and_a_broken_note_stops_nothing(tmp_path):
     hub, portal = Hub(), Portal(None)
     runner = mr.Runner(str(tmp_path), portal, hub)
-    runner._save({**_effect(), "started": True})
+    (tmp_path / "broken.json").write_text("{")
+    runner._save({**_effect(), "execution": "e", "started": True})
     runner.step()
     assert not hub.merges and portal.results[0]["outcome"] == "held"
+
+
+def test_an_unstarted_note_asks_again_before_acting(tmp_path):
+    hub, portal = Hub(), Portal(None, stands=False)
+    runner = mr.Runner(str(tmp_path), portal, hub)
+    runner._save({**_effect(), "execution": "e"})           # saved, then the Mac slept past the approval
+    runner.step()
+    assert not hub.merges and not portal.results

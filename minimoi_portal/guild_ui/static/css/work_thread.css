@@ -20,3 +20,4 @@ button:disabled { opacity: .5; cursor: default; }
 #proposals li { background: var(--gu-surface); border: 2px solid var(--gu-accent-strong); border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; }
 #proposals .controls button { margin-right: .5rem; }
 #decided:empty { display: none; }
+#proposals .commit { overflow-wrap: anywhere; }

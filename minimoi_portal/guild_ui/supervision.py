@@ -114,15 +114,24 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
     def effects(body, phase):
         from . import work_threads
         if not work_threads.enabled():
-            raise Refused("off")
+            raise RuntimeError("work threads are off")   # 503: the runner keeps what it has to say and tries later
         if phase == "effect_claim":
             return {"effect": work_threads.effect_claim(ledger_root)}
-        number, outcome, detail = body.get("no"), body.get("outcome"), body.get("detail", "")
-        if type(number) is not int or outcome not in ("done", "failed", "held") or not isinstance(detail, str):
-            raise Refused("request_invalid")
         from native_coordination.threads import Refused as NotAllowed
+        number = body.get("no")
         try:
-            work_threads.effect_result(str(uuid.UUID(str(body.get("work")))), number, outcome, detail)
+            work, run = str(uuid.UUID(str(body.get("work")))), str(uuid.UUID(str(body.get("execution"))))
+            if type(number) is not int:
+                raise ValueError
+            if phase == "effect_start":
+                approval = body.get("approval_no")
+                if type(approval) is not int:
+                    raise ValueError
+                return {"ok": work_threads.effect_start(work, number, approval, run)}
+            outcome, detail = body.get("outcome"), body.get("detail", "")
+            if outcome not in ("done", "failed", "held") or not isinstance(detail, str):
+                raise ValueError
+            work_threads.effect_result(work, number, run, outcome, detail)
         except (NotAllowed, ValueError):
             raise Refused("request_invalid") from None
         return {"ok": True}
@@ -131,8 +140,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
         not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
-        if relay is not None and phase in ("effect_claim", "effect_result"):
-            return effects(body, phase)         # the merge runner's two calls; nothing else of the worker is touched
+        if relay is not None and phase in ("effect_claim", "effect_start", "effect_result"):
+            return effects(body, phase)         # the merge runner's three calls; nothing else of the worker is touched
         s = store_factory()
         if post is not None and phase == "pull":
             post(s)

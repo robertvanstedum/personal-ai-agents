@@ -319,7 +319,7 @@ class Hub:
         if args[:2] == ["repo", "view"]:
             return 0, json.dumps({"defaultBranchRef": {"name": "main"}}), ""
         if args[:2] == ["pr", "view"]:
-            return 0, json.dumps({"state": "MERGED" if self.merged else "OPEN", "isDraft": False,
+            return 0, json.dumps({"state": "OPEN", "isDraft": False,
                                   "baseRefName": "feature-base", "headRefOid": SHA}), ""
         self.merged.append(args)
         return 0, "", ""

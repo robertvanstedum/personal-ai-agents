@@ -1,11 +1,14 @@
 """Carries out the merges the owner approved on a staging work thread (Spec 60 section 6), with his GitHub sign-in.
 
-It asks staging's portal for one approved action, checks that the pull request is still exactly what was approved, merges
-it once, and reports what happened. It never merges into main (that releases to production), never deletes a branch,
-never overrides a rule of the repository, and never tries again when it cannot tell whether a merge happened.
+It asks staging's portal for one approved action, checks that the pull request is still exactly what was approved, asks
+the portal once more immediately before acting, and merges with a request that names the destination branch and the exact
+commit. A pull request re-pointed at another branch in the meantime therefore changes nothing about where the commit
+goes. It never names main (that releases to production), never deletes a branch, and never tries again when it cannot
+tell whether a merge happened.
 
 Stdlib only. It keeps a note of each action before it acts, so a restart checks rather than repeats.
 """
+import fcntl
 import json
 import os
 import re
@@ -14,12 +17,15 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 URL = "https://dev.minimoi.ai/internal/supervision/v1/worker"          # staging only
 REPOS = ("robertvanstedum/personal-ai-agents",)
 NEVER_INTO = ("main", "master")
-TARGET = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]{0,6})@([0-9a-f]{40})>"
+TARGET = re.compile(r"([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})@([0-9a-f]{40})>"
                     r"([A-Za-z0-9_][A-Za-z0-9._/-]{0,99})")
+# GitHub received the request and said no. Anything else that goes wrong after sending leaves the outcome unknown.
+REFUSED = re.compile(r"HTTP (403|404|409|422)\b")
 POLL_S = 30
 GH_S = 90
 GH = os.environ.get("MINIMOI_GH") or "/opt/homebrew/bin/gh"
@@ -27,7 +33,7 @@ GH = os.environ.get("MINIMOI_GH") or "/opt/homebrew/bin/gh"
 
 def gh(args):
     """(exit code, output, errors); exit code None when no answer came in time."""
-    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1")
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1", GH_HOST="github.com")
     try:
         done = subprocess.run([GH, *args], capture_output=True, text=True, timeout=GH_S, env=env,
                               stdin=subprocess.DEVNULL)
@@ -60,35 +66,40 @@ def merged_as_approved(pr, sha, branch):
     return pr.get("state") == "MERGED" and pr.get("headRefOid") == sha and pr.get("baseRefName") == branch
 
 
-def carry_out(target, started, run=gh):
-    """(outcome, words). ``started`` is called just before the one command that changes anything."""
+def carry_out(target, start, run=gh):
+    """(outcome, words). ``start`` asks the portal immediately before the one request that changes anything; when it
+    answers no, the outcome is 'skipped' and nothing is sent."""
     found = TARGET.fullmatch(target or "")
     if not found:
         return "failed", "The action could not be read. Nothing was tried."
     repo, number, sha, branch = found.groups()
     if repo not in REPOS:
         return "failed", "This runner may not merge in that repository. Nothing was tried."
-    if branch in NEVER_INTO:
+    if branch in NEVER_INTO or branch.startswith(("refs/", "heads/")):
         return "failed", "It would merge into main, which releases to production. Nothing was tried."
     home = _json(run, ["repo", "view", repo, "--json", "defaultBranchRef"])
     pr = look(run, repo, number)
     if pr is None or not home:
         return "failed", "The pull request could not be read. Nothing was tried."
-    if merged_as_approved(pr, sha, branch):
-        return "done", "It was already merged."
-    why = ("It is not open." if pr.get("state") != "OPEN" else
-           "It is still a draft." if pr.get("isDraft") else
-           "It now points at a different branch than you approved." if pr.get("baseRefName") != branch else
-           "It has changed since it was proposed." if pr.get("headRefOid") != sha else
-           "That is the repository's main branch." if branch == (home.get("defaultBranchRef") or {}).get("name") else None)
+    merged = merged_as_approved(pr, sha, branch)
+    why = None if merged else (
+        "It is not open." if pr.get("state") != "OPEN" else
+        "It is still a draft." if pr.get("isDraft") else
+        "It now points at a different branch than you approved." if pr.get("baseRefName") != branch else
+        "It has changed since it was proposed." if pr.get("headRefOid") != sha else None)
+    if branch == (home.get("defaultBranchRef") or {}).get("name"):
+        why = "That is the repository's main branch."
     if why:
         return "failed", why + " Nothing was tried."
-    started()
-    code, _, err = run(["pr", "merge", number, "--repo", repo, "--merge", "--match-head-commit", sha])
-    after = look(run, repo, number)
-    if after and merged_as_approved(after, sha, branch):
+    if not start():
+        return "skipped", "The approval no longer stands. Nothing was tried."
+    if merged:
+        return "done", "It was already merged."
+    code, _, err = run(["api", "--method", "POST", f"repos/{repo}/merges", "-f", f"base={branch}", "-f", f"head={sha}",
+                        "-f", f"commit_message=Merge pull request #{number} (approved on a work thread)"])
+    if code == 0:
         return "done", "Merged."
-    if code not in (0, None) and after and after.get("state") == "OPEN":
+    if code is not None and REFUSED.search(err or ""):
         return "failed", "GitHub refused it: " + first_line(err)
     return "held", "The merge was sent and GitHub has not confirmed it."
 
@@ -121,28 +132,40 @@ class Runner:
     def _notes(self):
         for name in sorted(os.listdir(self.state)):
             if name.endswith(".json"):
-                with open(os.path.join(self.state, name), encoding="utf-8") as saved:
-                    yield json.load(saved)
+                try:
+                    with open(os.path.join(self.state, name), encoding="utf-8") as saved:
+                        yield json.load(saved)
+                except (OSError, ValueError):
+                    print(f"merge runner: {name} cannot be read", flush=True)
+
+    def _ids(self, note):
+        return {"work": note["work"], "no": note["no"], "approval_no": note["approval_no"],
+                "execution": note["execution"]}
 
     def _report(self, note):
-        try:
-            self.post({"phase": "effect_result", "work": note["work"], "no": note["no"], "outcome": note["outcome"],
-                       "detail": note["detail"]})
-        except urllib.error.HTTPError as exc:
-            if exc.code != 400:                        # 400: the record will never take it, so stop offering it
-                raise
-            print(f"{note['work']} {note['no']}: the record did not take the result", flush=True)
+        if note["outcome"] != "skipped":
+            try:
+                self.post({"phase": "effect_result", **self._ids(note), "outcome": note["outcome"],
+                           "detail": note["detail"]})
+            except urllib.error.HTTPError as exc:
+                if exc.code != 400:                    # 400: the record will never take it, so stop offering it
+                    raise
+                note["rejected"] = True
+                print(f"{note['work']} {note['no']}: the record did not take '{note['outcome']}'", flush=True)
         note["reported"] = True
         self._save(note)
 
     def _act(self, note):
-        def started():
-            note["started"] = True
+        def start():
+            if not (self.post({"phase": "effect_start", **self._ids(note)}) or {}).get("ok"):
+                return False
+            note["started"] = True                     # written before the request, so a restart only looks
             self._save(note)
+            return True
         if note.get("started"):
             note["outcome"], note["detail"] = check_only(note["target"], self.run)
         else:
-            note["outcome"], note["detail"] = carry_out(note["target"], started, self.run)
+            note["outcome"], note["detail"] = carry_out(note["target"], start, self.run)
         self._save(note)
         print(f"{note['work']} {note['no']}: {note['outcome']} ({note['detail']})", flush=True)
 
@@ -156,9 +179,8 @@ class Runner:
         effect = (self.post({"phase": "effect_claim"}) or {}).get("effect")
         if not effect:
             return None
-        note = {k: effect[k] for k in ("work", "no", "approval_no", "target")}
-        note["no"], note["approval_no"] = int(note["no"]), int(note["approval_no"])
-        note["work"] = re.sub(r"[^0-9a-f-]", "", str(note["work"]))
+        note = {"work": str(uuid.UUID(str(effect["work"]))), "no": int(effect["no"]),
+                "approval_no": int(effect["approval_no"]), "target": effect["target"], "execution": str(uuid.uuid4())}
         if os.path.exists(self._path(note)):           # already handled: the loop above reports it
             return None
         self._save(note)
@@ -190,6 +212,12 @@ def main():
     state = os.environ.get("MINIMOI_MERGE_RUNNER_DIR")
     if not state or not os.path.isabs(state):
         sys.exit("MINIMOI_MERGE_RUNNER_DIR must name an absolute folder")
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    lock = open(os.path.join(state, "lock"), "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)      # one runner at a time
+    except OSError:
+        sys.exit("another merge runner is already running")
     runner = Runner(os.path.join(state, "effects"), poster())
     while True:
         try:

@@ -87,7 +87,13 @@ function proposals(view) {
     link.rel = 'noopener noreferrer';
     const what = el('p', 'body');
     what.append('Merge ', link, ` into ${e.branch}`);
-    li.append(what, el('p', 'meta', `commit ${e.commit.slice(0, 12)} · proposed by ${e.by}`), el('p', 'meta', STATES[e.state] || e.state));
+    const commit = el('a', '', e.commit);
+    commit.href = e.commit_url;
+    commit.target = '_blank';
+    commit.rel = 'noopener noreferrer';
+    const exact = el('p', 'meta commit');
+    exact.append('commit ', commit);
+    li.append(what, exact, el('p', 'meta', `proposed by ${e.by}`), el('p', 'meta', STATES[e.state] || e.state));
     if (['proposed', 'approved', 'expired', 'withdrawn'].includes(e.state)) {
       const why = e.releases ? 'This would merge into main, which releases to production. Do that yourself.'
         : !open ? 'Resume the thread to approve.'
