@@ -1,0 +1,16 @@
+body { margin: 0; background: var(--gu-bg); color: var(--gu-text); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 1rem; }
+header a { color: var(--gu-accent); }
+h1 { margin: .4rem 0; font-size: 1.3rem; }
+#presence, #empty, label, #status, .meta { color: var(--gu-text-muted); font-size: .875rem; }
+ol, ul { list-style: none; margin: 0; padding: 0; }
+#messages li { background: var(--gu-surface); border: 1px solid var(--gu-border); border-radius: 8px; padding: .6rem .8rem; margin: .5rem 0; }
+#messages li.owner { background: var(--gu-msg-own-bg); }
+#messages li.system { background: none; border: 0; padding: 0 .8rem; color: var(--gu-text-muted); font-size: .875rem; }
+.who { font-weight: 600; color: var(--gu-text); }
+.body { white-space: pre-wrap; overflow-wrap: anywhere; margin: .25rem 0 0; }
+#waiting li { padding: .3rem .8rem; color: var(--gu-text-muted); font-style: italic; }
+form { margin-top: 1rem; display: grid; gap: .4rem; }
+textarea { font: inherit; padding: .5rem; background: var(--gu-input-bg); border: 1px solid var(--gu-border-strong); border-radius: 8px; }
+button { justify-self: start; font: inherit; padding: .45rem 1rem; border-radius: 8px; border: 1px solid var(--gu-accent-strong); background: var(--gu-accent); color: var(--gu-on-dark); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }

@@ -116,10 +116,15 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
         if post is not None and phase == "pull":
             post(s)
+        if relay is not None:
+            from . import work_threads
+            if phase == "pull":                # waiting thread asks are composed now, just before the Mac collects them
+                work_threads.tick(ledger_root, send=True)
         out = s.worker(body, **kw)
         if relay is not None:                  # what the sync just delivered reaches the work record with no page open
             from . import handoff_work
             handoff_work.catch_up_soon(ledger_root)
+            work_threads.tick(ledger_root, send=False)
         if post is not None and phase == "report" and out.get("connection_alerts"):
             post(s)
         return out

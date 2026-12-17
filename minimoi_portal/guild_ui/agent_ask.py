@@ -642,7 +642,9 @@ class AskService:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
-        from . import saved_handoff
+        from . import saved_handoff, work_threads
+        if approval is None and work_threads.enabled():          # Spec 60: the ask goes on the work thread, no approval
+            return work_threads.ask(self, conv, note, note_id, to, attachment=attachment, files=files)
         if os.getenv("MINIMOI_HANDOFF_13") == "1" and approval is not saved_handoff.CAPABILITY:
             if note.get("page") != "voice" and (note.get("context") or {}).get("page") != "voice":
                 return [dict(ok=False, to=who, request_id=None,
@@ -787,6 +789,10 @@ class AskService:
         """What the portal says right after an ask: what is KNOWN, in as few words as honest. One agent: one sentence plus one line. Both: one short line per agent (each with its
         own listener state or its own failure) and one shared line. A recipient that failed says so, and never claims anything about the others. It never says a request was
         delivered; receipts and reports come later, one note each."""
+        if any(m.get("thread") for m in made):
+            from . import work_threads
+            return work_threads.words(made)
+
         def state(m):
             name = NAMES[m["to"]]
             ev = m.get("evidence")
@@ -1223,7 +1229,13 @@ def requests_sync(cid):
     from .markdown_render import with_html
     floor = api._conv_floor(conv)
     out = svc.sync(conv, floor)
-    from . import handoff_work, saved_handoff
+    from . import handoff_work, saved_handoff, work_threads
+    if work_threads.enabled() and api._principal()==saved_handoff.owner():
+        try:
+            if work_threads.find(conv["id"]):
+                out["thread_url"] = work_threads.page_url(svc, conv["id"])
+        except Exception as exc:
+            logging.getLogger(__name__).warning("work thread link unavailable %s", type(exc).__name__)
     if handoff_work.enabled() and api._principal()==saved_handoff.owner():
         try:
             out["work"] = handoff_work.project(svc, conv["id"])
@@ -1327,9 +1339,13 @@ def handoff_action(cid):
     return response
 
 
+from . import work_threads_api  # noqa: E402  (the thread page's calls; they import this module lazily)
+
 RULES = [
     ("/conversations/<cid>/agent-requests/card", "api_agent_card", handoff_action, ["POST"]),
     ("/conversations/<cid>/agent-requests", "api_agent_requests", requests_list, ["GET"]),
     ("/conversations/<cid>/agent-requests/<rid>/report", "api_agent_request_report", request_report, ["GET"]),
     ("/conversations/<cid>/agent-requests/sync", "api_agent_requests_sync", requests_sync, ["POST"]),
+    ("/conversations/<cid>/thread", "api_work_thread", work_threads_api.read, ["GET"]),
+    ("/conversations/<cid>/thread", "api_work_thread_note", work_threads_api.note, ["POST"]),
 ]

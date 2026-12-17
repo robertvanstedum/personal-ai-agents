@@ -250,6 +250,13 @@ class JobHook:
 def make_hook(services, conv, principal, note, note_id, attachment_ids):
     """A JobHook when jobs or agent requests are on, else None (and then a reply is kept exactly as the model wrote it). Never raises: outside a
     request (the operator probes) there is no manager. With MC's tools on, none: a JOB:, ASK or MEETING line is plain text (A15)."""
+    from . import saved_handoff, work_threads       # Spec 60: the owner's later words reach whoever reads the thread next
+    try:
+        if work_threads.enabled() and principal == saved_handoff.owner() and isinstance(note, dict):
+            from .payment_scrub import scrub
+            work_threads.mirror((conv or {}).get("id"), note.get("text"), note_id, scrub)
+    except Exception as exc:
+        __import__("logging").getLogger("guild_ui.work_threads").warning("a note was not added to the thread (%s)", type(exc).__name__)
     try:
         if _api()._tools_own_actions(principal):
             return None

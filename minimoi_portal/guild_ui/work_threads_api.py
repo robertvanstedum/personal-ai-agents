@@ -1,0 +1,78 @@
+"""The thread page and its two calls (Spec 60 step 1). Owner only; the record itself is work_threads.py."""
+from __future__ import annotations
+
+import logging
+
+from flask import abort, jsonify, render_template, request
+
+from . import work_threads
+from .security import check_write, csrf_token, json_error
+
+
+def _ready():
+    """(api, service, conversation, refusal) for the signed-in owner of this conversation."""
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    svc = agent_ask.service()
+    cid = (request.view_args or {}).get("cid")
+    if svc is None or not work_threads.enabled():
+        return api, None, None, json_error("work_threads_off", "Work threads are not switched on here.", 409)
+    if api._principal() != saved_handoff.owner():
+        return api, svc, None, json_error("forbidden", "Only the owner reads a work thread here.", 403)
+    conv, refusal = api._conversation(cid)
+    return api, svc, conv, refusal
+
+
+def read(cid):
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except ValueError:
+        return json_error("invalid", "Bad position.", 422)
+    try:
+        return jsonify(work_threads.view(svc, conv["id"], after))
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread read failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "The thread could not be read just now.", 503)
+
+
+def note(cid):
+    refusal = check_write(_base_url())
+    if refusal is not None:
+        return refusal
+    _, svc, conv, refusal = _ready()
+    if refusal is not None:
+        return refusal
+    body = request.get_json(silent=True) or {}
+    text, note_id = body.get("text"), body.get("id")
+    if not isinstance(text, str) or not text.strip() or len(text) > work_threads.BODY_MAX \
+            or not isinstance(note_id, str) or not 8 <= len(note_id) <= 64:
+        return json_error("invalid", "Write something first (up to 16,000 characters).", 422)
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new words.", 409)
+    try:
+        posted = work_threads.add_note(svc, conv["id"], text.strip(), note_id)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("thread note failed (%s)", type(exc).__name__)
+        return json_error("unavailable", "I could not confirm the note was added. Check the thread before sending again.", 503)
+    if posted is None:
+        return json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, "no": posted["no"]})
+
+
+def _base_url():
+    from . import agent_ask
+    return agent_ask._api().cfg()["base_url"]
+
+
+def page(cid):
+    from . import agent_ask, saved_handoff
+    api = agent_ask._api()
+    if not work_threads.enabled() or agent_ask.service() is None or api._principal() != saved_handoff.owner():
+        abort(404)
+    conv, refusal = api._conversation(cid)
+    if refusal is not None:
+        return refusal
+    return render_template("guild_floor/work_thread.html", conversation=conv["id"], csrf=csrf_token())

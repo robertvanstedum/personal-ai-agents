@@ -1,0 +1,306 @@
+"""Work threads in the portal (Spec 60, annex 60A, step 1). Off unless MINIMOI_WORK_THREADS names the installation.
+
+The thread in PostgreSQL is the record. The portal acts for the owner, Master Craftsman and the Mac agents. An ask to a
+Mac agent travels on the request ledger and the supervision relay that already exist: ``dispatch`` hands it over, with
+the whole thread attached, only when the Mac is about to collect it; ``collect`` posts the agent's report back into the
+thread as its answer. Nothing here asks the owner to approve a send.
+
+Departs from annex 60A: the Mac is reached through the supervision relay, not new Records endpoints, because no Rooms
+connector for staging exists on the Mac and making one needs a new credential.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import uuid
+
+from core import agent_requests as ar
+
+LOG = logging.getLogger("guild_ui.work_threads")
+OWNER, LEAD = "owner", "mc"
+AGENTS = ("codex", "claude-code")
+NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-code": "Claude Code", "grok": "Grok"}
+SOURCE = "conversation"
+BODY_MAX = 16000
+ATTACHMENT_MAX = 64 * 1024
+SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
+
+
+def installation():
+    return (os.environ.get("MINIMOI_WORK_THREADS") or "").strip()
+
+
+def enabled():
+    """Fails closed: without the installation name and a usable database configuration the route is off."""
+    if not installation() or not os.environ.get("MINIMOI_HANDOFF_WORK_CONFIG"):
+        return False
+    try:
+        client()
+        return True
+    except Exception as exc:
+        LOG.warning("work threads configuration unusable (%s)", type(exc).__name__)
+        return False
+
+
+def client():
+    from native_coordination.threads import Threads
+    from .handoff_work import config
+    # The coordinator's lead login, already provisioned: no new credential.
+    return Threads(config()["seats"]["lead"], installation())
+
+
+def key(*parts):
+    return uuid.uuid5(SPACE, ":".join(str(p) for p in (installation(), *parts)))
+
+
+def request_id(work, no, to):
+    return ar.request_id_for(f"thread:{installation()}:{work}:{no}:{to}")
+
+
+def _keep_here(text):
+    from core.mc_tools import keep_here
+    return keep_here.says_keep_here(text)
+
+
+def _title(words):
+    line = " ".join((words or "").split())
+    return line[:120] or "Work"
+
+
+def _clip(text):
+    return text if len(text) <= BODY_MAX else text[:BODY_MAX - 60] + "\n[cut here: the full report is in the conversation]"
+
+
+# ── the owner's words and Master Craftsman's asks ──
+def find(conversation_id, store=None):
+    return (store or client()).find(OWNER, SOURCE, conversation_id)
+
+
+def mirror(conversation_id, words, note_id, scrub=lambda t: t):
+    """The owner's words in a conversation that already has a thread are added to it, once. A clarification typed to
+    Master Craftsman therefore reaches whoever reads the thread next. Words he said to keep here stay here."""
+    words = scrub(words or "").strip()
+    if not words or not conversation_id or not note_id or _keep_here(words):
+        return None
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    from native_coordination.threads import Refused
+    try:
+        return store.post(work, OWNER, key("owner", note_id), "note", _clip(words))
+    except Refused as exc:
+        if exc.code == "key_conflict":            # this note opened the thread: it is already message 1
+            return None
+        raise
+
+
+def ask(svc, conv, note, note_id, to, attachment=None, files=None):
+    """AskService.ask for a thread: one ``ask`` message per agent, each with its own outcome. Same shape back."""
+    from native_coordination.threads import Refused
+    words = svc.scrub(note.get("text", "")).strip()
+    body = words
+    if isinstance(attachment, dict) and attachment.get("text"):
+        body = f"{words}\n\n--- {attachment.get('name') or 'attached text'} ---\n{svc.scrub(attachment['text'])}"
+    made = []
+
+    def no(who, error, ok=False):
+        made.append({"request_id": None, "to": who, "ok": ok, "error": error, "thread": True})
+
+    for who in dict.fromkeys(to):
+        if who not in AGENTS:
+            no(who, f"{NAMES.get(who, who)} is not connected to work threads yet, so nothing was put to it.")
+        elif files:
+            no(who, "Files can't go on a work thread yet, so nothing was put to it.")
+        elif not words:
+            no(who, "There are no words to send.")
+        elif len(body) > BODY_MAX:
+            no(who, f"That is longer than one thread message holds ({BODY_MAX} characters), so nothing was sent.")
+        else:
+            try:
+                store = client()
+                work = find(conv.get("id"), store)
+                opened = None
+                if not work:
+                    opened = store.open(OWNER, key("owner", note_id), SOURCE, conv.get("id"), _title(words), words, LEAD)
+                    work = opened["work"]
+                else:
+                    mirror(conv.get("id"), words, note_id, svc.scrub)
+                store.member(work, LEAD, key("join", work, who), "join", who)
+                posted = store.post(work, LEAD, key("ask", note_id, who), "ask", body, target=who)
+                made.append({"request_id": request_id(str(posted["work"]), posted["no"], who), "to": who, "ok": True,
+                             "created": posted["created"], "listening": svc.listening(who), "thread": posted["ref"],
+                             "thread_url": page_url(svc, conv.get("id"))})
+            except Refused as exc:
+                no(who, "The work thread refused it (" + exc.code.replace("_", " ") + "). Nothing was sent.")
+            except Exception as exc:
+                LOG.warning("a thread ask for %s is unconfirmed (%s)", who, type(exc).__name__)
+                no(who, "I could not confirm whether it reached the thread. Check the thread before asking again.", None)
+    return made
+
+
+def page_url(svc, conversation_id):
+    base = getattr(svc, "link_base", None)
+    return f"{base}/guild/threads/{conversation_id}" if base else None
+
+
+def words(made):
+    """What the portal says right after an ask: only what is known."""
+    lines = []
+    for m in made:
+        name = NAMES.get(m["to"], m["to"])
+        if m.get("ok") is True:
+            lines.append(f"{name}: on thread {m['thread']}. " + (
+                "Its connection is up, so it should collect this within about half a minute." if m.get("listening")
+                else "Its connection has not been seen just now; the question waits on the thread until it is."))
+        else:
+            lines.append(f"{name}: {m['error']}")
+    url = next((m.get("thread_url") for m in made if m.get("thread_url")), None)
+    if url:
+        lines.append(f"[Open the work thread]({url})")
+    return "\n\n".join(lines)
+
+
+def guide(conversation_id):
+    text = ["Work threads are on. Asking Codex or Claude Code (your ask tool, when Robert asks) puts the question straight "
+            "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
+            "thread, including what Robert added later, and its answer appears in the thread and in this conversation. "
+            "Do not ask Grok: it is not connected."]
+    try:
+        work = find(conversation_id)
+        if work:
+            view = client().read(work, OWNER, 0, 1)["work"]
+            text.append(f"This conversation's thread is {view['ref']}.")
+    except Exception as exc:
+        LOG.warning("thread guide unavailable (%s)", type(exc).__name__)
+    return "\n".join(text)
+
+
+# ── to the Mac and back ──
+def _all(store, work):
+    view = store.read(work, LEAD, 0, 200)
+    messages = list(view["messages"])
+    while view["messages"] and view["next"] < view["work"]["head"]:
+        view = store.read(work, LEAD, view["next"], 200)
+        messages += view["messages"]
+    return view["work"], messages
+
+
+def transcript(work, messages):
+    out = [f"Work thread {work['ref']}: {work['title']}", ""]
+    for m in messages:
+        to = f" to {NAMES.get(m['target'], m['target'])}" if m.get("target") else ""
+        reply = f", replying to {m['reply_no']}" if m.get("reply_no") else ""
+        out += [f"[{m['no']}] {NAMES.get(m['author'], m['author']) if m['author'] != OWNER else 'The owner'} "
+                f"({m['kind']}{to}{reply}):", m["body"], ""]
+    return "\n".join(out)
+
+
+def dispatch(root, svc=None):
+    """Hand each waiting ask to the ledger the Mac collects from: one at a time per agent, and only while its connection
+    is seen, so the thread it reads is as fresh as it can be."""
+    from .agent_ask import AskService
+    svc = svc or AskService(root)
+    store = client()
+    asks = store.pending(LEAD)
+    docs = {(a["work"], a["no"]): ar.load(root, request_id(a["work"], a["no"], a["target"])) for a in asks}
+    busy = {a["target"] for a in asks if docs[(a["work"], a["no"])] and docs[(a["work"], a["no"])]["closed"] is None}
+    sent = []
+    for a in asks:
+        to = a["target"]
+        if docs[(a["work"], a["no"])] or to in busy or to not in AGENTS or not svc.listening(to):
+            continue
+        work, messages = _all(store, a["work"])
+        text = transcript(work, messages)
+        rid = request_id(a["work"], a["no"], to)
+        if len(text.encode("utf-8")) > ATTACHMENT_MAX:
+            store.post(a["work"], LEAD, key("too-long", rid), "note",
+                       f"This thread is now too long to hand to {NAMES[to]} whole, so message {a['no']} was not sent. "
+                       "Nothing was cut.")
+            continue
+        notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
+                  f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
+                  "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.")
+        ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
+                          conversation_id=a["source_key"], origin="owner_message_via_mc",
+                          attachment={"name": f"thread-{work['ref']}.txt", "text": text})
+        busy.add(to)
+        sent.append(rid)
+    return sent
+
+
+def collect(root):
+    """Post each report that has come back as the agent's answer to its ask. Repeating it posts nothing twice."""
+    store = client()
+    posted = []
+    for a in store.pending(LEAD):
+        rid = request_id(a["work"], a["no"], a["target"])
+        doc = ar.load(root, rid)
+        if not doc:
+            continue
+        result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
+        if result:
+            body = result["text"]
+        elif doc["needs_you"]:
+            body = "I need something from you before I can answer:\n" + doc["needs_you"]["text"]
+        elif doc["closed"] == "cancelled":
+            body = "Cancelled before an answer."
+        else:
+            continue
+        store.post(a["work"], a["target"], key("answer", rid), "answer", _clip(body.strip() or "(empty report)"),
+                   reply_no=a["no"])
+        posted.append(rid)
+    return posted
+
+
+def tick(root, *, send):
+    """From the Mac's sync: collect first, so a freed agent gets its next ask in the same pass."""
+    if not root or not enabled():
+        return
+    try:
+        collect(root)
+        if send:
+            dispatch(root)
+    except Exception as exc:
+        LOG.warning("work thread pass failed (%s)", type(exc).__name__)
+
+
+# ── what the thread page shows ──
+def presence(svc):
+    out = []
+    for who in AGENTS:
+        age = ar.armed_age(svc.root, who)
+        if svc.listening(who):
+            state = "connected"
+        elif age is None:
+            state = "never seen"
+        else:
+            state = f"not connected for {int(age // 60)} min"
+        out.append({"participant": who, "name": NAMES[who], "state": state})
+    return out
+
+
+def view(svc, conversation_id, after=0):
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return {"thread": None, "presence": presence(svc)}
+    got = store.read(work, OWNER, after, 200)
+    waiting = []
+    for a in store.pending(LEAD):
+        if a["work"] == str(work):
+            doc = ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))
+            state = ("waiting to be collected" if not doc else
+                     "working on it" if doc["stage"] in ("acknowledged", "working") else "on its way")
+            waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
+    return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
+            "waiting": waiting, "presence": presence(svc), "names": {**NAMES, "owner": "You"}}
+
+
+def add_note(svc, conversation_id, text, note_id):
+    """A note typed on the thread page. It goes to the thread only, not to Master Craftsman."""
+    store = client()
+    work = find(conversation_id, store)
+    if not work:
+        return None
+    return store.post(work, OWNER, key("page", note_id), "note", svc.scrub(text))

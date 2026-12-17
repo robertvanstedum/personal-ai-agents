@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work thread</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{{ url_for('.asset', filename='tokens.css') }}">
+  <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
+  <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>
+</head>
+<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-csrf="{{ csrf }}">
+  <main>
+    <header>
+      <a href="{{ url_for('.floor') }}">Back to the Shop floor</a>
+      <h1 id="title">Work thread</h1>
+      <p id="presence"></p>
+    </header>
+    <p id="empty" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
+    <ol id="messages" aria-live="polite"></ol>
+    <ul id="waiting"></ul>
+    <form id="add" hidden>
+      <label for="text">Add to the thread. Whoever is asked next reads it.</label>
+      <textarea id="text" rows="3" maxlength="16000"></textarea>
+      <button type="submit">Add note</button>
+      <span id="status" role="status"></span>
+    </form>
+  </main>
+</body>
+</html>

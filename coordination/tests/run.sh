@@ -36,6 +36,8 @@ if [[ -n "${MINIMOI_CHECKOUT:-}" ]]; then
   if python -c 'import flask, requests' 2>/dev/null; then
     createdb host_work
     PGDATABASE=host_work PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_work.py"
+    createdb host_threads
+    PGDATABASE=host_threads PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_threads.py"
   else
     echo "SKIP host_work: install requirements.test.txt to test the application's handoff route"
   fi

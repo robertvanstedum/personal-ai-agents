@@ -20,6 +20,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
   const path = `/conversations/${encodeURIComponent(page.conversation.id)}/agent-requests/sync`;
   let timer = null;
   let busy = false;
+  let threadLink = null;
   let failures = 0;
   let status = null;
   let receiptBox, replyPanel, receiptKey;
@@ -238,6 +239,18 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
     made.append(...children);
     return made;
   };
+  function showThread(url) {                  // Spec 60: one link to this conversation's live thread
+    if (!url || live.off) {
+      threadLink?.remove();
+      threadLink = null;
+      return;
+    }
+    if (threadLink?.isConnected) return;
+    threadLink = el('p', { 'data-work-thread': '' });
+    threadLink.append(el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Open the work thread'));
+    thread.after(threadLink);
+  }
+
   function showWork(work) {
     const items = work?.items;
     if (!Array.isArray(items) || !items.length || live.off) {
@@ -437,6 +450,7 @@ export function initAgentRequests({ page, thread, noteLine, follow }) {
         outstanding = r.body.outstanding;
         showHandoffs(r.body.custody);
         showWork(r.body.work);
+        showThread(r.body.thread_url);
         if (report?.dataset.request && r.body.custody?.some(row => row.request_id === report.dataset.request)) {
           report.remove();
         }

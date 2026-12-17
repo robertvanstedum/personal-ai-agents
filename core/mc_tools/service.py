@@ -1483,7 +1483,11 @@ class ToolService:
         if refusal:
             return refusal
         from . import card_reads
-        if card_reads.enabled() and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
+        on_threads = False                       # Spec 60: no send card; the ask goes on the work thread
+        if __import__('os').environ.get('MINIMOI_WORK_THREADS'):
+            from minimoi_portal.guild_ui import work_threads
+            on_threads = work_threads.enabled()
+        if card_reads.enabled() and not on_threads and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
             from minimoi_portal.guild_ui import handoff_work, saved_handoff
             if handoff_work.configured() and handoff_work.handled(
                     self.agent_ask.asks.root, b.conversation_id, b.note_request_id, args["title"], text):
