@@ -129,7 +129,9 @@ refused("invalid", portal.ack, work, "codex", 0)
 refused("not_found", portal.ack, work, "claude-code", 1)                       # it left this work
 reached = {c["participant"]: c["through"] for c in portal.cursors(work, "owner")}
 assert reached == {"codex": head, "mc": None, "owner": None}, reached
-assert T.install(OWNER) is False and len(portal.cursors(work, "owner")) == 3   # step 2 runs again harmlessly
+for call in ("ack_v1(text,uuid,text,bigint)", "cursors_v1(text,uuid,text)"):
+    admin(f"REVOKE EXECUTE ON FUNCTION work_threads.{call} FROM portal")
+assert T.install(OWNER) is False and len(portal.cursors(work, "owner")) == 3   # step 2 runs again and grants itself
 print("PASS a member's acknowledged position only moves forward, only to what exists, and is kept per membership")
 
 c = psycopg2.connect(dsn("portal"))

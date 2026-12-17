@@ -312,7 +312,8 @@ def presence(svc, asks=()):
     """Connected, answering, or not connected and since when. A stale or failing connection stops marking itself, so it
     shows as not connected."""
     out = []
-    answering = {a["target"] for a in asks if _open(ar.load(svc.root, request_id(a["work"], a["no"], a["target"])))}
+    docs = [(a["target"], ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))) for a in asks]
+    answering = {who for who, d in docs if _open(d) and d["stage"] in ("acknowledged", "working")}
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
         if svc.listening(who):

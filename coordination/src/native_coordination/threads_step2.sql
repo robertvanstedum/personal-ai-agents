@@ -1,7 +1,8 @@
 -- Work threads step 2 (annex 60A "Step 2"): how far each member has been served and has acknowledged. Only additions,
 -- so it can be run over a step 1 installation, and run again.
 
--- What the participant's client says it received, up to a number it was actually served. It is not proof of attention.
+-- What the participant's client says it received, up to a number that exists on the thread. The database cannot
+-- check what was served, and it is not proof of attention.
 CREATE OR REPLACE FUNCTION work_threads.ack_v1(inst text, wid uuid, actor text, through bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE w work%ROWTYPE; start bigint; reached bigint;
@@ -35,3 +36,13 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION work_threads.ack_v1(text,uuid,text,bigint), work_threads.cursors_v1(text,uuid,text) FROM PUBLIC;
+
+-- A login that already uses the record gets the new functions with them.
+DO $$
+DECLARE who name;
+BEGIN
+  FOR who IN SELECT DISTINCT a.login FROM work_threads.acts_for a LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION work_threads.ack_v1(text,uuid,text,bigint), '
+                   'work_threads.cursors_v1(text,uuid,text) TO %I', who);
+  END LOOP;
+END $$;

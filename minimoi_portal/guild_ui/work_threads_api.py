@@ -70,6 +70,8 @@ def seen(cid):
     _, svc, conv, refusal = _ready()
     if refusal is not None:
         return refusal
+    if conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+        return json_error("unavailable", "This conversation takes no new writes.", 409)
     through = (request.get_json(silent=True) or {}).get("through")
     if type(through) is not int or through < 1:
         return json_error("invalid", "Bad position.", 422)

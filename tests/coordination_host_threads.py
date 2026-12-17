@@ -187,6 +187,9 @@ head = call(work_threads_api.read)[1]["thread"]["head"]
 assert call(work_threads_api.seen, "POST", {"through": head}) == (200, {"ok": True})
 assert call(work_threads_api.seen, "POST", {"through": head + 5})[0] == 503
 assert call(work_threads_api.seen, "POST", {"through": "1"})[0] == 422
+host._conversation = lambda cid: ({"id": cid, "record_mode": "off_record"}, None)
+assert call(work_threads_api.seen, "POST", {"through": 1})[0] == 409
+host._conversation = lambda cid: ({"id": cid}, None)
 assert {c["participant"]: c["through"] for c in call(work_threads_api.read)[1]["cursors"]}["owner"] == head
 
 # An agent that drops away shows as absent before it is asked, keeps its question, and gets everything on return.
