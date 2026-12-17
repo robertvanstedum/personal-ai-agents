@@ -19,6 +19,14 @@ if ! security find-generic-password -s minimoi_supervision -a sync_token_dev >/d
 fi
 install -d -m 0700 "$ROOT" "$ROOT/bin"
 install -m 0755 "$HERE/supervision_sync.py" "$ROOT/bin/supervision_sync.py"
+# Settings added to the job after it was first installed (Codex's own ledger on Dev, connection alerts) are kept:
+# writing the job afresh without them would send Dev's asks for Codex to the wrong folder.
+KEEP=(MINIMOI_DEV_CODEX_LEDGER MINIMOI_SUPERVISION_CONNECTIONS)
+KEPT=()
+for name in "${KEEP[@]}"; do
+  KEPT+=("$(plutil -extract "EnvironmentVariables.$name" raw -o - "$PLIST" 2>/dev/null || true)")
+done
+[[ -f "$PLIST" ]] && cp -p "$PLIST" "$ROOT/$LABEL.plist.before-reinstall"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,6 +53,9 @@ GROK_LEDGER="$HOME/minimoi-runtime/grok-dev/ledger"
 if [[ -f "$GROK_LEDGER/.dev-grok-only" ]]; then
   plutil -replace EnvironmentVariables.MINIMOI_DEV_GROK_LEDGER -string "$GROK_LEDGER" "$PLIST"
 fi
+for i in "${!KEEP[@]}"; do
+  if [[ -n "${KEPT[$i]}" ]]; then plutil -replace "EnvironmentVariables.${KEEP[$i]}" -string "${KEPT[$i]}" "$PLIST"; fi
+done
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "installed $LABEL (every 10 s; log $ROOT/sync.log)"
