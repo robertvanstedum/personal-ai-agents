@@ -105,8 +105,35 @@ work_threads.tick(root, send=True)
 assert "Both on staging only." in ledger.read_attachment(root, b[0]["request_id"])
 ledger.needs_you(root, b[0]["request_id"], "codex", "Which environment?")
 work_threads.tick(root, send=False)
-assert work_threads.view(svc, CID)["messages"][-1]["body"].endswith("Which environment?")
+work_threads.tick(root, send=False)
+shown = work_threads.view(svc, CID)
+assert shown["messages"][-1]["kind"] == "note" and shown["messages"][-1]["body"].endswith("Which environment?")
+assert [w["state"] for w in shown["waiting"]] == ["asked for something first"], shown["waiting"]
+ledger.result(root, b[0]["request_id"], "codex", "Then: replay the call twice. Card 4111 1111 1111 1111.")
+work_threads.tick(root, send=False)
+last = work_threads.view(svc, CID)["messages"][-1]
+assert last["kind"] == "answer" and "replay the call" in last["body"] and "4111 1111" not in last["body"], last["body"]
+assert work_threads.view(svc, CID)["waiting"] == []
 print("PASS 4 an agent gets one ask at a time, with the thread as it stands when it goes")
+
+# An ask that cannot be handed over never stops another agent's.
+c = svc.ask({"id": CID}, {"text": "Ask Codex for a third test."}, "note-10", ["codex"])
+d = svc.ask({"id": CID}, {"text": "Ask Claude Code to check it."}, "note-11", ["claude-code"])
+listen("codex", "claude-code")
+real = work_threads.ar.create_request
+
+
+def broken(root_, **kw):
+    if kw["to"] == "codex":
+        raise ledger.Refused("id_reused", "half written earlier")
+    return real(root_, **kw)
+
+
+work_threads.ar.create_request = broken
+work_threads.tick(root, send=True)
+work_threads.ar.create_request = real
+assert ledger.load(root, d[0]["request_id"]) and not ledger.load(root, c[0]["request_id"])
+print("PASS 4b a question back keeps the ask open, reports are scrubbed, and one stuck ask blocks no other")
 
 # 5. What is refused says so and records nothing.
 before = len(work_threads.view(svc, CID)["messages"])
@@ -146,6 +173,13 @@ status, noted = call(work_threads_api.note, "POST", {"text": "From the page.", "
 assert status == 200
 assert call(work_threads_api.note, "POST", {"text": "From the page.", "id": "page-note-1"})[1]["no"] == noted["no"]
 assert call(work_threads_api.note, "POST", {"text": " ", "id": "page-note-2"})[0] == 422
+agent_ask.check_write = lambda base: None
+saved_handoff.enabled = lambda: True
+with app.test_request_context("/x", method="POST", json={"code": "abc", "op": "approve"},
+                              headers={"X-Record-Mode": "on_record"}):
+    made = agent_ask.handoff_action(CID)
+    assert made.status_code == 409 and "sends nothing new" in made.get_json()["message"]
+print("PASS 7 the earlier route sends nothing new while threads are on")
 host._principal = lambda: "someone else"
 assert call(work_threads_api.read)[0] == 403
 print("PASS 6 the page reads what is new and adds the owner's note once; others are refused")

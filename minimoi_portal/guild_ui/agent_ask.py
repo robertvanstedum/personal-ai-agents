@@ -1297,6 +1297,10 @@ def handoff_action(cid):
     body=request.get_json(silent=True)
     if not isinstance(body,dict) or not isinstance(body.get('code'),str):
         return json_error("invalid","Choose a card.",400)
+    from . import work_threads
+    if work_threads.enabled() and str(body.get("op")) not in ("cancel", "preview", "rendered", "work_accept", "work_withdraw"):
+        return json_error("held", "Work threads are on, so this earlier route sends nothing new. Ask in the "
+                          "conversation and it goes on the thread. Nothing was sent.", 409)
     try:
         if conv.get("archived") or conv.get("record_mode","on_record") != "on_record":
             raise ValueError("inactive conversation")

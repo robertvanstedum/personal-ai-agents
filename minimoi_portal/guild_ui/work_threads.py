@@ -24,6 +24,7 @@ SOURCE = "conversation"
 BODY_MAX = 16000
 ATTACHMENT_MAX = 64 * 1024
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
+TOO_LONG = "This thread is now too long to hand to"
 
 
 def installation():
@@ -164,7 +165,7 @@ def words(made):
 def guide(conversation_id):
     text = ["Work threads are on. Asking Codex or Claude Code (your ask tool, when Robert asks) puts the question straight "
             "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
-            "thread, including what Robert added later, and its answer appears in the thread and in this conversation. "
+            "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation. "
             "Do not ask Grok: it is not connected."]
     try:
         work = find(conversation_id)
@@ -204,52 +205,74 @@ def dispatch(root, svc=None):
     store = client()
     asks = store.pending(LEAD)
     docs = {(a["work"], a["no"]): ar.load(root, request_id(a["work"], a["no"], a["target"])) for a in asks}
-    busy = {a["target"] for a in asks if docs[(a["work"], a["no"])] and docs[(a["work"], a["no"])]["closed"] is None}
+    busy = {a["target"] for a in asks if _open(docs[(a["work"], a["no"])])}
     sent = []
     for a in asks:
         to = a["target"]
         if docs[(a["work"], a["no"])] or to in busy or to not in AGENTS or not svc.listening(to):
             continue
-        work, messages = _all(store, a["work"])
-        text = transcript(work, messages)
-        rid = request_id(a["work"], a["no"], to)
-        if len(text.encode("utf-8")) > ATTACHMENT_MAX:
-            store.post(a["work"], LEAD, key("too-long", rid), "note",
-                       f"This thread is now too long to hand to {NAMES[to]} whole, so message {a['no']} was not sent. "
-                       "Nothing was cut.")
+        try:
+            rid = _hand_over(root, store, a)
+        except Exception as exc:                  # this ask waits; the others still go
+            LOG.warning("a thread ask could not be handed over (%s)", type(exc).__name__)
             continue
-        notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
-                  f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
-                  "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.")
-        ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
-                          conversation_id=a["source_key"], origin="owner_message_via_mc",
-                          attachment={"name": f"thread-{work['ref']}.txt", "text": text})
-        busy.add(to)
-        sent.append(rid)
+        if rid:
+            busy.add(to)
+            sent.append(rid)
     return sent
 
 
-def collect(root):
-    """Post each report that has come back as the agent's answer to its ask. Repeating it posts nothing twice."""
+def _open(doc):
+    """The agent still owes this request its report, and has not stopped to ask something first."""
+    return bool(doc) and doc["closed"] is None and not doc["needs_you"]
+
+
+def _hand_over(root, store, a):
+    to = a["target"]
+    work, messages = _all(store, a["work"])
+    text = transcript(work, messages)
+    rid = request_id(a["work"], a["no"], to)
+    if len(text.encode("utf-8")) > ATTACHMENT_MAX:
+        store.post(a["work"], LEAD, key("too-long", rid), "note",
+                   f"{TOO_LONG} {NAMES[to]} whole, so message {a['no']} was not sent. Nothing was cut.")
+        return None
+    notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
+              f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
+              "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.")
+    ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
+                      conversation_id=a["source_key"], origin="owner_message_via_mc",
+                      attachment={"name": f"thread-{work['ref']}.txt", "text": text})
+    return rid
+
+
+def collect(root, scrub=None):
+    """Post each report that has come back as the agent's answer to its ask. A question back is added as the agent's
+    note and leaves the ask open for the report. Reports are scrubbed like any other words the portal keeps (the next
+    agent reads them). Repeating it posts nothing twice."""
+    if scrub is None:
+        from .payment_scrub import scrub
     store = client()
     posted = []
     for a in store.pending(LEAD):
         rid = request_id(a["work"], a["no"], a["target"])
-        doc = ar.load(root, rid)
-        if not doc:
-            continue
-        result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
-        if result:
-            body = result["text"]
-        elif doc["needs_you"]:
-            body = "I need something from you before I can answer:\n" + doc["needs_you"]["text"]
-        elif doc["closed"] == "cancelled":
-            body = "Cancelled before an answer."
-        else:
-            continue
-        store.post(a["work"], a["target"], key("answer", rid), "answer", _clip(body.strip() or "(empty report)"),
-                   reply_no=a["no"])
-        posted.append(rid)
+        try:
+            doc = ar.load(root, rid)
+            if not doc:
+                continue
+            result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
+            if result or doc["closed"] == "cancelled":
+                body = scrub(result["text"]) if result else "Cancelled before an answer."
+                store.post(a["work"], a["target"], key("answer", rid), "answer",
+                           _clip(body.strip() or "(empty report)"), reply_no=a["no"])
+            elif doc["needs_you"]:
+                asked = doc["needs_you"]
+                store.post(a["work"], a["target"], key("needs", rid, asked["event_id"]), "note",
+                           _clip(f"About message {a['no']}, I need something first:\n" + scrub(asked["text"])))
+            else:
+                continue
+            posted.append(rid)
+        except Exception as exc:
+            LOG.warning("a thread report was not posted (%s)", type(exc).__name__)
     return posted
 
 
@@ -290,7 +313,11 @@ def view(svc, conversation_id, after=0):
     for a in store.pending(LEAD):
         if a["work"] == str(work):
             doc = ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))
-            state = ("waiting to be collected" if not doc else
+            too_long = any(m["author"] == LEAD and m["body"].startswith(TOO_LONG)
+                           and f"message {a['no']} was not sent" in m["body"] for m in got["messages"])
+            state = ("the thread is too long to send" if too_long and not doc else
+                     "waiting to be collected" if not doc else
+                     "asked for something first" if doc["needs_you"] else
                      "working on it" if doc["stage"] in ("acknowledged", "working") else "on its way")
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
