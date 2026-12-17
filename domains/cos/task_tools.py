@@ -334,6 +334,15 @@ class CosTaskTools:
         except (ValueError, KeyError, OSError):
             return _refuse(422, "initiative_arguments_invalid", message="Nothing was filed: the request was not valid.")
 
+    def _helper_view(self, task):
+        from core.partner_work.helper_check import cos_enabled, inspect_return
+        from services.helper_seats import lead
+        if (cos_enabled() and task.get("artifact_sets")
+                and lead.terminal_result(task) is None):
+            return inspect_return(self.cos, task, lead="cos", helper=self.charter.seat,
+                                  environment=self.environment, scope=self.scope)
+        return lead.view(self.cos, task)
+
     def _helper(self, binding, op, args):
         """CoS and its Executive Assistant (helper seats spec v0.4). Same chain as MC and its Apprentice."""
         from core.mc_tools import keep_here
@@ -345,7 +354,7 @@ class CosTaskTools:
                 task = self.cos.get("task", args["task_id"])
                 if task is None or not task.get("charter_ref") or task["lead"] != "cos":
                     return _refuse(404, "not_found")
-                return {"status": 200, "body": {"schema": SCHEMA, **L.view(self.cos, task)}}
+                return {"status": 200, "body": {"schema": SCHEMA, **self._helper_view(task)}}
             ref = binding.source_ref
             if binding.origin != "owner" or not isinstance(ref, dict):
                 return _refuse(403, "needs_an_owner_conversation_turn")
@@ -358,6 +367,14 @@ class CosTaskTools:
             if op == "helper_review":
                 if args["verdict"] not in ("approve", "changes_requested"):
                     return _refuse(422, "invalid", field="verdict")
+                from core.partner_work.helper_check import cos_enabled
+                if cos_enabled():
+                    current = self.cos.get("task", args["task_id"])
+                    if not current or current.get("lead") != "cos" or not current.get("artifact_sets"):
+                        return _refuse(409, "unconfirmed_helper_evidence")
+                    checked = self._helper_view(current)
+                    if checked.get("status") != "result" or checked.get("set_digest") != args["set_digest"]:
+                        return _refuse(409, "unconfirmed_helper_evidence")
                 task = L.review(self.cos, args["task_id"], args["set_digest"], args["verdict"], str(args["reasons"]), turn_key, self.environment, self.scope, evidence_client=self.platform)
                 answer = {"status": 200, "body": {"schema": SCHEMA, "state": task["state"],
                                                 "say": f"Drafted by {task['holder']}, accepted by you." if args["verdict"] == "approve" else "Sent back with your reasons."}}
@@ -378,11 +395,11 @@ class CosTaskTools:
                         source={"store": "cos-history", "id": turn_key, "position": int(turn.get("seq") or 1)}, words=turn["user_text"], turn_key=turn_key,
                         environment=self.environment, scope=self.scope)
             task = L.wait(self.cos, tid, **({"sleep": self.sleep} if self.sleep else {}))
-            return {"status": 200, "body": {"schema": SCHEMA, **L.view(self.cos, task)}}
+            return {"status": 200, "body": {"schema": SCHEMA, **self._helper_view(task)}}
         except L.Refused as exc:
             return _refuse(409, exc.code, detail=exc.detail)
-        except TaskServiceUnavailable as exc:
-            return {"status": 503, "body": {"error": "task_service_unconfirmed", "answer": exc.answer}}
+        except (TaskServiceUnavailable, OSError) as exc:
+            return {"status": 503, "body": {"error": "task_service_unconfirmed", "answer": getattr(exc, "answer", None)}}
 
     def _propose(self, binding, args):
         # Lane G: an owner-private Guildhall turn may propose too. Its source is the verified trigger text the binding
