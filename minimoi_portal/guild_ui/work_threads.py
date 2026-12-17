@@ -272,7 +272,8 @@ def _hand_over(root, store, a):
         return None
     notice = (f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n{a['body'][:3000]}\n\n"
               f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
-              "later words from the owner. Report your answer only. Change no files and send nothing elsewhere.\n"
+              "later words from the owner: a correction to this question counts, but a separate later question is put to "
+              f"you on its own and is not part of this one. Answer the question at message {a['no']}. Report your answer only. Change no files and send nothing elsewhere.\n"
               "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
               "exactly: PROPOSE MERGE <owner/repo>#<number> at <full 40-character commit> into <branch>. If you cannot "
               "read the commit, end with only PROPOSE MERGE <owner/repo>#<number> and it will be looked up. Only the "
@@ -531,6 +532,31 @@ def runner_ready(root):
         return False
 
 
+def heard_from_sync(root):
+    """The Mac's staging sync has just called in. That is all it takes for it to show as connected."""
+    mark = os.path.join(root, "mac-sync.seen")
+    try:
+        with open(mark, "a"):
+            os.utime(mark, None)
+    except OSError:
+        pass
+
+
+def programs(root):
+    """The programs on the owner's Mac that are not agents: heard from lately, or since when not."""
+    out = []
+    for name, mark in (("Mac sync", os.path.join(root, "mac-sync.seen")), ("Merge runner", _runner_mark(root))):
+        try:
+            seen = os.path.getmtime(mark)
+        except OSError:
+            state = "not connected, never seen"
+        else:
+            state = ("connected" if time.time() - seen < RUNNER_SEEN_S else
+                     "not connected since " + time.strftime("%H:%M UTC", time.gmtime(seen)))
+        out.append({"name": name, "state": state})
+    return out
+
+
 def effect_claim(root):
     effect = client().claim(EXECUTOR)
     with open(_runner_mark(root), "a"):           # only a runner the record accepts counts as connected
@@ -633,7 +659,7 @@ def view(svc, conversation_id, after=0):
     work = find(conversation_id, store)
     asks = store.pending(LEAD)
     if not work:
-        return {"thread": None, "presence": presence(svc, asks)}
+        return {"thread": None, "presence": presence(svc, asks), "programs": programs(svc.root)}
     got = store.read(work, OWNER, after, 200)
     waiting = []
     for a in asks:
@@ -649,7 +675,8 @@ def view(svc, conversation_id, after=0):
     if got["work"]["state"] == "stopped":
         waiting = _held(svc, *_all(store, work))
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
-            "waiting": waiting, "presence": presence(svc, asks), "cursors": store.cursors(work, OWNER),
+            "waiting": waiting, "presence": presence(svc, asks), "programs": programs(svc.root),
+            "cursors": store.cursors(work, OWNER),
             "effects": _effects(store, work), "runner": runner_ready(svc.root),
             "lookups": [{"repo": e["repo"], "number": e["number"], "by": NAMES[e["who"]], "failed": e["failed"],
                          "url": f"https://github.com/{e['repo']}/pull/{e['number']}"}

@@ -380,6 +380,10 @@ shown = call(work_threads_api.read, cid=BARE)[1]
 assert len(shown["effects"]) == 1 and "not release" in shown["lookups"][0]["failed"], shown["lookups"]
 assert work_threads.lookup_next(root) is None
 assert call(work_threads_api.read, cid=BARE)[1]["messages"][-1]["kind"] == "answer"
+assert [(x["name"], x["state"]) for x in call(work_threads_api.read, cid=BARE)[1]["programs"]] == [
+    ("Mac sync", "not connected, never seen"), ("Merge runner", "connected")]
+work_threads.heard_from_sync(root)
+assert call(work_threads_api.read, cid=BARE)[1]["programs"][0]["state"] == "connected"
 print("PASS 12 a proposal naming only the pull request gets its commit from the runner, and a mismatch is shown")
 
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]

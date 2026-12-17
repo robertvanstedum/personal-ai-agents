@@ -36,7 +36,7 @@ function line(m) {
 }
 
 function show(view) {
-  $('presence').textContent = view.presence.map(p => `${p.name}: ${p.state}`).join(' · ');
+  $('presence').textContent = [...view.presence, ...(view.programs || [])].map(p => `${p.name}: ${p.state}`).join(' · ');
   $('empty').hidden = Boolean(view.thread);
   $('add').hidden = !view.thread || view.thread.state === 'concluded';
   $('stop').hidden = !view.thread || view.thread.state !== 'open';
