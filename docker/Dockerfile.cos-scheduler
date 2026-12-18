@@ -8,6 +8,8 @@ COPY docker/requirements.cos-agent.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY core/ core/
+COPY coordination/src/native_coordination/ /app/native_coordination/
+RUN python -B -c "from core.lead_wake.registration import ReviewAccess"
 COPY utils/ utils/
 COPY domains/guild/ domains/guild/
 COPY domains/cos/ domains/cos/

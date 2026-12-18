@@ -4,11 +4,12 @@ import logging
 
 
 class WakeDriver:
-    def __init__(self, wait, principal, environment, lead, guarded_review, *, recover_result=None):
+    def __init__(self, wait, principal, environment, lead, guarded_review, *, recover_result=None, registrations=None):
         self.wait = wait
         self.scope = principal, environment, lead
         self.review = guarded_review
         self.recover_result = recover_result
+        self.registrations = registrations
         self.cv = Condition()
         self.pending = True  # recover missed changes on process start
         self.recheck = True
@@ -49,6 +50,8 @@ class WakeDriver:
                 recheck = self.recheck
                 self.pending = self.recheck = False
             try:
+                if recheck and self.registrations is not None:
+                    self.registrations(self.wait)
                 if self.recover_result is not None:
                     for req, state in self.wait.recover(*self.scope, unresolved=True):
                         with self.cv:

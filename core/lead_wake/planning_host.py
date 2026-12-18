@@ -11,7 +11,7 @@ from .wake_driver import WakeDriver
 
 class PlanningHost:
     def __init__(self, runtime, *, directory, client, allowed, gate, source,
-                 review, result, publication, ask_number):
+                 review, result, publication, ask_number, access=None):
         if runtime.environment != 'dev' or runtime.lead not in ('mc','cos') or gate.actor != runtime.lead:
             raise PermissionError('wrong planning host')
         directory = Path(directory)
@@ -25,6 +25,19 @@ class PlanningHost:
             if lead != runtime.lead:
                 raise PermissionError('wrong planning reader')
             return client.planning_initiatives('read', args, scope='personal')
+
+        if access is not None:
+            if (access.principal != runtime.principal or access.lead != runtime.lead
+                    or gate is not access.gate or publication != access.publication):
+                raise PermissionError('review binding mismatch')
+            host_allowed = allowed
+
+            def allowed(req):
+                try:
+                    access.binding(req)
+                except PermissionError:
+                    return False
+                return host_allowed(req)
 
         self.wait = PlanningWait(runtime.inbox, allowed, read)
 
@@ -47,7 +60,8 @@ class PlanningHost:
                 gate.publish(self.wait, req, runtime.host, result, publication)
 
         self.driver = WakeDriver(self.wait, runtime.principal, runtime.environment,
-                                 runtime.lead, run, recover_result=publish)
+                                 runtime.lead, run, recover_result=publish,
+                                 registrations=access.recover if access is not None else None)
         self.worker = Thread(target=self.driver.run, name=runtime.lead+'-planning', daemon=True)
 
     def after_pass(self):
