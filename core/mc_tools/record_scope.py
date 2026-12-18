@@ -20,13 +20,21 @@ DECISION_EXCERPT = {'content': 'Build the direct route for Guild Workshop and Ch
  'source_sha256': '392cf23faba990bde18511449e9c63a7407af938a2cec5bbd278f1080b1e6dba'}
 
 
-def scope_fields(data, initiative_id, *, env):
+def scope_fields(data, initiative_id, *, env, cos_read=False):
     if os.environ.get('MINIMOI_HANDOFF_13') != '1':
         return {}
     if not isinstance(data, dict) or initiative_id != 'INIT-2026-0024' or data.get('initiative_id') != initiative_id:
         return {}
-    from core.mc_tools import card_reads
-    if (card_reads.enabled() and env == 'dev' and (data.get('metadata') or {}).get('source') == 'staging snapshot'):
+    if cos_read:
+        # The CoS scheduler has no MC tools or card authority.
+        eligible = (os.getenv("MINIMOI_ENV") == "staging" and os.getenv("MINIMOI_ROLE") == "standby"
+                    and os.getenv("COS_STORE_ENVIRONMENT") == "dev"
+                    and os.getenv("PARTNERSHIP_ENVIRONMENT") == "dev"
+                    and os.getenv("BASE_URL") == "https://dev.minimoi.ai")
+    else:
+        from core.mc_tools import card_reads
+        eligible = card_reads.enabled()
+    if (eligible and env == 'dev' and (data.get('metadata') or {}).get('source') == 'staging snapshot'):
         return {'decision_excerpt': dict(DECISION_EXCERPT),
                 'record_limit': 'Pinned Spec 54 decision excerpt, kept separate from the snapshot bytes. '
                                 'It is not deployment evidence and it is not the whole initiative.'}

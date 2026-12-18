@@ -765,6 +765,7 @@ async function turnMasterCraftsman(t, holder, via) {
   if (r && r.body && r.body.job_command) { waiting.remove(); jobsUi.accepted(r.body); return { answered: true, error: null }; }     // a spoken job command: the server answered it
   if (r && r.body && r.body.files && t.note.id) showFiles(t.note.id, r.body.files);
   const out = showAnswer(waiting, r, t);
+  if (r?.body?.mirror_warning) addPlatform('Guild platform', r.body.mirror_warning);
   if (r && r.body && r.body.job) jobsUi.accepted({ job: r.body.job });
   return out;
 }
@@ -899,6 +900,7 @@ async function streamMasterCraftsman(t, via) {
     }
   });
   const handle = (ev) => {
+    if (ev.mirror_warning) addPlatform('Guild platform', ev.mirror_warning);
     if (ev.t === 'ack' && typeof ev.turn_id === 'string') {
       acked = true;
       li.turnId = ev.turn_id;

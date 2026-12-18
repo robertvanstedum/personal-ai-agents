@@ -49,10 +49,12 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
 
     @bp.get("/ui/history/conversations")
     def conversations():
-        if opened is not None and resolve_owner(request) is not None:
+        owner = resolve_owner(request)
+        if opened is not None and owner is not None:
             opened()
         try:
-            return jsonify(history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor")))
+            return jsonify(history.conversations(limit=as_int("limit", 50), cursor=request.args.get("cursor"),
+                                                activity_owner=owner))
         except OSError:
             return unavailable()
 

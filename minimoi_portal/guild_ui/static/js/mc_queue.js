@@ -58,7 +58,26 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     return chip;
   }
 
+  function showActivity(snapshot) {
+    const labels = window.MiniMoiChatSidebar?.activityByConversation?.(
+      snapshot?.running ? [snapshot.running] : [], snapshot?.queued || []);
+    if (!labels) return;
+    for (const row of document.querySelectorAll('[data-conv-list] [data-conv]')) {
+      const meta = row.querySelector('.fh-meta');
+      if (!meta) continue;
+      const label = labels.get(row.dataset.conv);
+      let badge = meta.querySelector('[data-chat-activity]');
+      if (!label) { badge?.remove(); continue; }
+      if (!badge) {
+        badge = el('span', { 'data-chat-activity': '' });
+        meta.append(badge);
+      }
+      if (badge.textContent !== label) badge.textContent = label;
+    }
+  }
+
   function render(v) {
+    showActivity(v);
     view = v;
     onView(v);
     const live = new Set();
@@ -110,12 +129,32 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     }
   }
 
+  let authGeneration = 0;
   async function read() {
+    const generation = authGeneration;
     const r = await apiGet('/mc/turns/ledger');
-    if (r.status === 401) return { signedOut: true };
-    if (!r.ok || !r.body || !Array.isArray(r.body.queued)) return null;
+    if (generation !== authGeneration) return { signedOut: true };
+    if (r.status === 401) {
+      // Invalidate overlapping reads without reporting an empty ledger to recovery.
+      authGeneration++;
+      view = null;
+      needsReadback = false;
+      showActivity(null);
+      for (const chip of thread.querySelectorAll('[data-queued-chip]')) chip.remove();
+      if (bar) {
+        bar.hidden = true;
+        delete bar.dataset.state;
+        text.textContent = '';
+        cont.hidden = true;
+        cont.dataset.ledgerId = '';
+      }
+      return { signedOut: true };
+    }
+    if (!r.ok || !Array.isArray(r.body?.queued)) return null;
     render(r.body);
-    needsReadback = !(await readBack());
+    const saved = await readBack();
+    if (generation !== authGeneration) return { signedOut: true };
+    needsReadback = !saved;
     orderInterruptions(r.body);
     return r.body;
   }
@@ -186,7 +225,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       if (!view) view = { queued: [], recent: [], running: null, pause: null };
       if (follow) follow();
       announce(body.paused ? 'Kept and waiting · sending is paused.' : body.message || 'Kept and waiting to send.');
-      read().then(() => pump());                                       // shown at once, even while an earlier answer is still arriving
+      read().then(v => { if (!v?.signedOut) pump(); });                                       // shown at once, even while an earlier answer is still arriving
     },
     pump,
     get view() { return view; },

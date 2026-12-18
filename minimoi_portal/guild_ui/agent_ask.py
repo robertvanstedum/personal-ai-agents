@@ -896,8 +896,8 @@ class AskService:
                     from core.supervision.relay import Relay
                     trail[-1].update(copy_sha256=r["attachment"]["sha256"],
                                      relay_ack=Relay(self.root).relayed(r["request_id"]))
-            if doc["closed"] is None and not (trail and trail[-1]['request_id'] == r['request_id']
-                                              and (trail[-1].get('question_id') or trail[-1].get('reply_id'))):
+            # A question and its linked reply leave the parent open for a result.
+            if doc["closed"] is None:
                 outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
             extra = []

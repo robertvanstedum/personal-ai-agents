@@ -121,3 +121,68 @@ def test_cos_inline_stop_and_pending_never_prove_presentation(tmp_path):
     with pytest.raises(RuntimeError):r.dest.host.inline_answer(c)
     r.history.stop(cid,tid,lambda:None)
     assert r.dest.host.inline_answer(c) is None
+
+
+def test_split_cos_saved_answers_during_wait_and_review(tmp_path):
+    r = rig(tmp_path)
+    lane = Lane(tmp_path / "lanes", environment="dev", lead="cos", split=True)
+    r.dest.host.execution_lane = lane
+    a = r.p["conversation_id"]
+    b = r.history.create("Independent conversation")["conversation_id"]
+
+    def answer_b(tid):
+        with lane.hold(blocking=False, conversation_id=b) as acquired:
+            assert acquired
+            r.history.begin(send(b, tid))
+            r.history.answer(b, tid, "Saved in B")
+            saved = r.history.turns(b)["items"][-1]
+            assert saved["turn_id"] == tid and saved["status"] == "answered"
+            assert saved["reply_text"] == "Saved in B"
+
+    answer_b("t-000000000002")
+    with r.dest.host.lane(r.op, r.p) as held:
+        assert held
+        with lane.hold(blocking=False, conversation_id=a) as same:
+            assert not same
+        answer_b("t-000000000003")
+        assert not r.dest.host.read(r.p)
+        r.dest.host.write(r.p)
+        assert r.dest.host.read(r.p)
+    assert deliver(r) == deliver(r)
+    assert len(r.history.turns(a)["notes"]) == 1
+    assert not r.history.turns(b)["notes"]
+    assert r.inbox.status(r.p["wake_operation_id"]) == "presented"
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_split_cos_respects_pending_in_source_conversation(tmp_path, same):
+    r = rig(tmp_path)
+    r.dest.host.execution_lane = Lane(tmp_path / "lanes", environment="dev", lead="cos", split=True)
+    cid = r.p["conversation_id"] if same else r.history.create("Independent")["conversation_id"]
+    r.history.begin(send(cid, "t-000000000002"))
+    if same:
+        with pytest.raises(RuntimeError, match="conversation busy"):
+            deliver(r)
+    else:
+        assert deliver(r)["receipt"]["id"] == r.op
+
+
+def test_split_publication_requires_matching_live_slot(tmp_path):
+    from contextvars import copy_context
+    r = rig(tmp_path)
+    host = r.dest.host
+    host.execution_lane = Lane(tmp_path / "lanes", environment="dev", lead="cos", split=True)
+    with pytest.raises(RuntimeError, match="bound publication"):
+        host.write(r.p)
+    with host.lane(r.op, r.p) as held:
+        assert held
+        stale = copy_context()
+        with pytest.raises(RuntimeError, match="bound publication"):
+            host.write(dict(r.p, text="different reply"))
+        r.allowed[0] = False
+        with pytest.raises(PermissionError):
+            host.write(r.p)
+    r.allowed[0] = True
+    with pytest.raises(RuntimeError, match="expired"):
+        stale.run(host.write, r.p)
+    assert not host.read(r.p)

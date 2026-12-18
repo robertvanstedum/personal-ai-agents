@@ -160,6 +160,18 @@
     next=d.next; document.getElementById('history-more').hidden=!next;
   }
   window.cosHistory = {ready:false, device, conversationId:null, persistDraft, stopButton,
+    restoreQueueDraft(id, text, files) {
+      const key = 'cos-draft:' + id;
+      try {
+        // Queue submission cleared this editor. Never replace a newer draft or attachment.
+        const previous = sessionStorage.getItem(key);
+        const attachments = JSON.parse(sessionStorage.getItem(key + ':files') || '[]');
+        if ((previous || '').trim() || !Array.isArray(attachments) || attachments.length) return false;
+        sessionStorage.setItem(key, text);
+        sessionStorage.setItem(key + ':files', JSON.stringify(files));
+        return true;
+      } catch (_) { return false; }
+    },
     requestId(text, files) { const previous=pending(), key=JSON.stringify([text, files.map(f=>f.file_id)]); if(previous && previous.key!==key){state.textContent='Checking the previous message before sending another.';return null;} const id=previous?.id || crypto.randomUUID(); storage(pendingKey(),JSON.stringify({id,key,text,files})); state.textContent='Checking…'; return id; },
     confirm(h, operation) { const receipt = operation && ((['note_save','reminder_set'].includes(operation.type) && ['saved','deduplicated'].includes(operation.status) && operation.operation_id) || (operation.type==='session_reset' && operation.status==='reset')); if (h?.saved || receipt) {clearPending();state.textContent='Saved';} else state.textContent='Save not confirmed'; refreshList(); },
     adopt(id, text, files) { const previous=pending(); if(previous && previous.id!==id){state.textContent='Checking the previous message before sending another.';return null;} storage(pendingKey(),JSON.stringify({id,key:JSON.stringify([text, files.map(f=>f.file_id)]),text,files})); state.textContent='Checking…'; return id; },
@@ -249,7 +261,16 @@
       const t = document.createElement('span'); t.className = 't'; t.textContent = titleOf(c) + (c.private ? ' · Private' : '');
       const at = when(c.last_activity_at || c.created_at);
       const w = document.createElement('time'); w.className = 'w'; w.textContent = at.label; w.title = at.full; w.dateTime = c.last_activity_at || c.created_at || '';
-      b.append(t, w); b.title = t.textContent;
+      const meta = document.createElement('span');
+      meta.append(w);
+      const label = window.MiniMoiChatSidebar?.activityLabel?.(c.pending_count, c.queued_count);
+      if (label) {
+        const activity = document.createElement('span');
+        activity.dataset.chatActivity = '';
+        activity.textContent = label;
+        meta.append(activity);
+      }
+      b.append(t, meta); b.title = t.textContent;
       b.onclick = async () => { try { await select(c.conversation_id, c); activateTab('confer',true); closeDrawer(); } catch (_) { state.textContent = 'Could not open that conversation.'; } };
       rows.append(b);
     }

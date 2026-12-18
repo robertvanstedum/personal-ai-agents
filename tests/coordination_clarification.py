@@ -1,0 +1,106 @@
+"""Exercise the thread and relay against a fresh PostgreSQL probe only."""
+from pathlib import Path
+import os
+import json
+import tempfile
+import psycopg2
+from core.agent_requests import ledger
+from core.supervision.relay import Relay
+from minimoi_portal.guild_ui import agent_ask, work_threads as wt
+from native_coordination import threads as threads
+
+if not __debug__ or not os.environ.get("PROBE_ROOT"):
+    raise RuntimeError("run only with a disposable probe")
+home = Path(os.environ["PROBE_ROOT"]).resolve()
+if str(home) != os.environ.get("PGHOST") or not (home / "data/PG_VERSION").exists():
+    raise RuntimeError("disposable socket required")
+with psycopg2.connect("user=owner") as conn:
+    with conn.cursor() as cur:
+        cur.execute("SHOW data_directory")
+        if Path(cur.fetchone()[0]).resolve() != home / "data":
+            raise RuntimeError("wrong database")
+conn.close()
+threads.install("user=owner")
+threads.grant("user=owner", "staging", "chief", {"owner":"person", "mc":"agent", "codex":"agent"})
+tmp = Path(tempfile.mkdtemp(dir=home))
+root = str(tmp/"ledger")
+settings = tmp/"work.json"
+settings.write_text(json.dumps(dict(seats=dict(approver="user=approver",lead="user=chief",coordinator="user=planner",verifier="user=checker"),recipients=dict(codex=dict(route="x",reviewer="user=worker",label="Codex")))))
+os.environ.update(MINIMOI_ENV="staging",MINIMOI_THREAD_RECHECK="1",MINIMOI_HANDOFF_WORK_CONFIG=str(settings), MINIMOI_HANDOFF_13="1", MINIMOI_WORK_THREADS="staging")
+svc = agent_ask.AskService(root)
+svc.link_base = "/guild-next"
+ledger.arm(root, "codex")
+first = "Why did we choose to leave Kafka out?"
+note = "Compare only the staging design."
+for late in (False, True):
+    cid = "c-aaaaaaaaaaa" + str(int(late))
+    rid = svc.ask({"id":cid},{"text":first},"owner-"+cid,["codex"])[0]["request_id"]
+    assert rid
+    def clarify():
+        for _ in range(2):
+            wt.mirror(cid,note,"clarify-"+cid)
+    if not late:
+        clarify()
+    wt.tick(root,send=True)
+    assert any(r["request_id"]==rid for r in Relay(root).pull())
+    text = ledger.read_attachment(root,rid)
+    assert first in text and text.count(note)==int(not late)
+    ledger.receipt(root,rid,"codex")
+    if late:
+        clarify()
+    ledger.result(root,rid,"codex","Prior answer" if late else "Correct answer")
+    for _ in range(2):
+        wt.tick(root,send=True)
+    store=wt.client()
+    work=wt.find(cid)
+    if late:
+        (pending,)=store.pending("mc")
+        assert pending["work"]==str(work)
+        try:
+            store.conclude(work,"owner",wt.key("early",cid),yes=True,words="Premature")
+        except threads.Refused as exc:
+            assert exc.code=="invalid"
+        else:
+            raise AssertionError("closed on stale answer")
+        follow=wt.request_id(str(work),pending["no"],"codex")
+        assert follow!=rid and ledger.load(root,follow)
+        text=ledger.read_attachment(root,follow)
+        assert text.count(note)==1 and first in text and "Outdated answer" in text
+        ledger.receipt(root,follow,"codex")
+        ledger.result(root,follow,"codex","Correct answer")
+        wt.tick(root,send=True)
+        wt.tick(root,send=True)
+    assert not store.pending("mc")
+    messages=store.read(work,"owner")["messages"]
+    assert sum(m["kind"]=="ask" for m in messages)==1+int(late)
+    assert sum(m["body"]=="Correct answer" for m in messages)==1
+    store.conclude(work,"owner",wt.key("done",cid),yes=True,words="Verified")
+    print("PASS", "after" if late else "before", "pickup, linked answer and conclusion")
+
+# Failure to mirror never stores another copy of the note. Retry resolves the
+# original under the current owner and refuses reassigned conversations.
+from types import SimpleNamespace
+from unittest.mock import patch
+from minimoi_portal.guild_ui import jobs_api, api
+cid="c-a111b222c333"
+rid=svc.ask({"id":cid},{"text":first},"recovery",["codex"])[0]["request_id"]
+owner="synthetic"
+os.environ["MINIMOI_MC_TOOLS_PRINCIPAL"]=owner
+original=dict(who=owner, author_kind="owner", request_id="update", text=note)
+warnings=[]
+with patch.object(agent_ask,"service",return_value=svc), patch.object(wt,"mirror",side_effect=ConnectionError):
+    assert jobs_api.make_hook(None,{"id":cid},owner,original,"update",[],warnings=warnings) is None
+assert warnings and "will retry" in warnings[0]
+(marker,)=Path(wt._mirror_folder(root)).glob("*.json")
+assert note not in marker.read_text()
+assert wt.dispatch(root)==[]
+with patch.object(api,"_conversations",return_value=SimpleNamespace(get=lambda c,p,**kw:{"id":c})), \
+     patch.object(api,"_conv_floor",return_value=SimpleNamespace(get_note=lambda n:original)):
+    original["who"]="someone else"
+    wt.tick(root,send=True)
+    assert marker.exists() and not ledger.load(root,rid)
+    original["who"]=owner
+    wt.tick(root,send=True)
+    assert not marker.exists()
+    assert ledger.read_attachment(root,rid).count(note)==1
+print("PASS failed mirror warns, preserves note reference, checks ownership and blocks stale dispatch")

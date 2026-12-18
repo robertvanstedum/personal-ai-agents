@@ -4,6 +4,7 @@ No fake user message, runtime session or action/tool binding is created.
 Current account access is checked by a host-supplied validator on every operation.
 """
 from contextlib import contextmanager
+from core.canonical_json import digest
 import hashlib
 import uuid
 from contextvars import ContextVar
@@ -104,8 +105,9 @@ class MCHost:
             if claim is None:raise RuntimeError('canonical lane required')
             with self.ledger._tx(self.principal) as cur:
                 cur.execute("SELECT 1 FROM guild.mc_turn_ledger WHERE id=%s AND principal=%s AND state='claimed' "
-                            "AND claim_token=%s AND claim_generation=%s AND lease_until>clock_timestamp() FOR UPDATE",
-                            (claim.ledger_id,self.principal,claim.token,claim.generation))
+                            "AND claim_token=%s AND claim_generation=%s AND conversation_id=%s "
+                            "AND kind='lead_review' AND lease_until>clock_timestamp() FOR UPDATE",
+                            (claim.ledger_id,self.principal,claim.token,claim.generation,source_ids(p,'mc')[0]))
                 if cur.fetchone() is None:raise RuntimeError('canonical lane lost')
                 result=floor.add_note(p['id'],p['text'],MASTER_CRAFTSMAN,page='mc',transaction=cur.connection)
                 if result.outcome!='kept':raise Conflict('canonical write differs')
@@ -115,6 +117,7 @@ class CoSHost:
     def __init__(self, *, history, lane, principal, environment, access, settled):
         if lane is None:raise ValueError('shared CoS lane required')
         self.history,self.execution_lane,self.settled=history,lane,settled
+        self._publication = ContextVar("cos_publication", default=None)
         self.principal,self.environment,self.access=principal,environment,access
 
     def _bound(self,p):
@@ -135,18 +138,41 @@ class CoSHost:
     def lane(self,op,p):
         from domains.cos.history import _fold
         from core import durable_files as fsio
-        with self.execution_lane.hold(blocking=False) as acquired:
+        split = getattr(self.execution_lane, "split", False) is True
+        cid, _ = source_ids(p, "cos")
+        scope = dict(conversation_id=cid, review=True) if split else {}
+        with self.execution_lane.hold(blocking=False, **scope) as acquired:
             if not acquired:
                 yield None
                 return
             with self.history._locked():
                 self._bound(p)
-                pending=not self.settled(p['source_ref']) or any(t['status']=='pending' for path in (self.history.root/'turns').glob('*.jsonl')
-                            for t in _fold(fsio.read_stream(path)).values())
+                turns = self.history.root / "turns"
+                paths = [self.history._turns_path(cid)] if split else turns.glob("*.jsonl")
+                pending = not self.settled(p["source_ref"]) or any(
+                    t["status"] == "pending" for path in paths
+                    for t in _fold(fsio.read_stream(path)).values())
             if pending:
                 yield None
                 return
-            yield Admission(lambda:None)  # flock remains held until exit
+            if not split:
+                yield Admission(lambda: None)
+                return
+            # A review slot is not permission to write. Bind a publication to
+            # the exact packet under the live lock, even across copied contexts.
+            live = [True]
+            expected = digest(p)
+            def check():
+                if not live[0] or digest(p) != expected:
+                    raise RuntimeError("review admission expired or changed")
+                with self.history._locked():
+                    self._bound(p)
+            token = self._publication.set((op, expected, check))
+            try:
+                yield Admission(check)
+            finally:
+                live[0] = False
+                self._publication.reset(token)
 
     def inline_answer(self, candidate):
         with self.history._locked():
@@ -176,6 +202,12 @@ class CoSHost:
     def write(self,p):
         from core import durable_files as fsio
         from domains.cos.store import contracts
+        if getattr(self.execution_lane, "split", False) is True:
+            held = self._publication.get()
+            if (not held or p.get("id") != "consult:" + held[0] or digest(p) != held[1]
+                    or p.get("conversation_id") != source_ids(p, "cos")[0]):
+                raise RuntimeError("bound publication required")
+            held[2]()
         note=self.note(p)
         if contracts.errors('conversation','stream_note',note):raise ValueError('invalid canonical note')
         with self.history._locked():

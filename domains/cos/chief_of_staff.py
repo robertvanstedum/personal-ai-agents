@@ -13,6 +13,7 @@ DISABLE_TELEGRAM_POLL=1 must be set when cos-scheduler runs alongside cos-bot.
 """
 
 import json
+from contextlib import ExitStack
 import hmac
 import logging
 import os
@@ -983,7 +984,7 @@ def _get_routing_receipt(receipt_id: str) -> dict | None:
             return receipt
 
 
-from core.lead_wake.lane import serialize_cos
+from core.lead_wake.lane import owner_execution, serialize_cos
 
 
 @serialize_cos
@@ -1995,9 +1996,12 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         routed, model_token, route_token, route_state = None, None, None, None
         serialized = send_now.enabled() and channel == "html_text"
         handle = None
-        if serialized:
-            send_now.execution.acquire()
+        execution = ExitStack()
         try:
+            backend_id = (cos_history.backend_session(kept["conversation_id"]) if kept
+                          else body.get("conversation_id") or "owner")
+            if serialized:
+                execution.enter_context(owner_execution(send_now.execution, kept, backend_id))
             if serialized and kept and _history.turn(kept["conversation_id"], kept["turn_id"]).get("failure_code") == "owner_stop":
                 return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
                                                                                      failure_code="owner_stop")}, 200
@@ -2026,8 +2030,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             result = _process_confer_turn(
                 text,
                 channel=channel,
-                conversation_id=cos_history.backend_session(kept["conversation_id"]) if kept
-                else body.get("conversation_id") or "owner",
+                conversation_id=backend_id,
                 request_id=body.get("request_id"),
                 turn_id=_receipt_turn_id(kept["turn_id"]) if kept else None,
                 # B4: an owner turn carries where its words were saved, so a task proposal cites them, not the model.
@@ -2056,10 +2059,11 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 _history_fail(kept, exc)
             raise
         finally:
-            if handle is not None:
-                send_now.end(handle)
-            if serialized:
-                send_now.execution.release()
+            try:
+                if handle is not None:
+                    send_now.end(handle)
+            finally:
+                execution.close()
             if model_token is not None:       # this thread's next turn, Telegram's say, must not inherit this choice
                 openclaw_backend_module.turn_model.reset(model_token)
             if route_token is not None:

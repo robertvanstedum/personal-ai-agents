@@ -194,6 +194,7 @@ class StreamContext:
     # The turn ledger's end (mc/ledger_gate.Turn.finish_stream): called exactly once, when the
     # backend work has ended (or never started), never when the browser merely goes away.
     on_end: Callable | None = None
+    mirror_warning: str | None = None
 
 
 class StreamRun:
@@ -562,6 +563,8 @@ class StreamRun:
             outcome["stopped_note"] = partial_note
         if getattr(self, "_partial_failed", False):
             outcome["message"] += " The incomplete text could not be kept. Further messages remain paused."
+        if ctx.mirror_warning:
+            outcome["mirror_warning"] = ctx.mirror_warning
         self.outcome = outcome
         _log.info("mc turn %s stream end status=%s class=%s caller_gone=%s", ctx.turn_id, status, cls,
                   self.consumer_gone.is_set())

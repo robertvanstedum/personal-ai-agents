@@ -176,10 +176,16 @@ class History:
             return None
         return fsio.read_doc(self._conversation_path(conversation_id))
 
-    def conversations(self, *, limit: int = 50, cursor: str | None = None) -> dict:
+    def conversations(self, *, limit: int = 50, cursor: str | None = None, activity_owner=None) -> dict:
         """Newest activity first. ``cursor`` is the opaque ``next`` of the page before."""
         limit = max(1, min(int(limit), PAGE_LIMIT))
         offset = int(cursor) if cursor and cursor.isdigit() else 0
+        # Read only this owner's queue once. Reuse the history fold below so
+        # promoted items still present in the queue file are never counted twice.
+        waiting = {}
+        if activity_owner is not None:
+            for item in self.queue(activity_owner):
+                waiting.setdefault(item["conversation_id"], set()).add(turn_id_for(item["request_id"]))
         rows = []
         for path in sorted((self.root / "conversations").glob("*.json")):
             doc = fsio.read_doc(path)
@@ -187,7 +193,11 @@ class History:
                 continue
             turns = _fold(fsio.read_stream(self._turns_path(doc["conversation_id"])))
             last = max((t.get("answered_at") or t["created_at"] for t in turns.values()), default=doc["created_at"])
-            rows.append({**doc, "turn_count": len(turns), "last_activity_at": last})
+            row = {**doc, "turn_count": len(turns), "last_activity_at": last}
+            if activity_owner is not None:
+                row["pending_count"] = sum(t["status"] == "pending" for t in turns.values())
+                row["queued_count"] = len(waiting.get(doc["conversation_id"], set()).difference(turns))
+            rows.append(row)
         rows.sort(key=lambda r: (_instant(r["last_activity_at"]), r["conversation_id"]), reverse=True)
         page = rows[offset: offset + limit]
         more = offset + limit < len(rows)

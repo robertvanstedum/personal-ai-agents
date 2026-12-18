@@ -1485,10 +1485,20 @@ class ToolService:
         from . import card_reads
         on_threads = False                       # Spec 60: no send card; the ask goes on the work thread
         if __import__('os').environ.get('MINIMOI_WORK_THREADS'):
-            from minimoi_portal.guild_ui import work_threads
-            on_threads = work_threads.enabled()
+            try:
+                from minimoi_portal.guild_ui import work_threads
+                on_threads = work_threads.enabled()
+            except ImportError:
+                on_threads = False
+            if not on_threads:
+                return result("refused", "thread_unavailable",
+                              "The work thread is unavailable. Nothing was sent.")
         if card_reads.enabled() and not on_threads and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
-            from minimoi_portal.guild_ui import handoff_work, saved_handoff
+            try:
+                from minimoi_portal.guild_ui import handoff_work, saved_handoff
+            except ImportError:
+                return result("refused", "handoff_unavailable",
+                              "The handoff panel is unavailable. Nothing was sent.")
             if handoff_work.configured() and handoff_work.handled(
                     self.agent_ask.asks.root, b.conversation_id, b.note_request_id, args["title"], text):
                 return self._work_ask(args, caller, b, text, to, handoff_work)

@@ -17,8 +17,8 @@ export const live = {known:true,off:false};
 export const onChange = () => {};
 export const calls=[];
 export let views=[];
-export const setViews = v => {views=v};
-export const apiGet = async path => {calls.push(path);return {ok:true,body:views.shift()}};
+export const setViews = v => {views=v.map(body=>body?.http || {ok:true,body})};
+export const apiGet = async path => {calls.push(path);return await views.shift()};
 export const apiPost = () => {throw Error('unexpected write')};
 """)
     script = """
@@ -72,3 +72,26 @@ document.hidden=true;setViews([{...view(),queued:[{id:1,note_request_id:'n1',con
 initQueue({page:{conversation:{id:'c1'}},thread,dispatch:async()=>{dispatches++;return {error:null}}});
 await flush();console.log(JSON.stringify([dispatches,calls.length,timers.length]));
 """) == [1,2,0]
+
+
+def test_signed_out_clears_controls_and_fences_late_readback(tmp_path):
+    assert run(tmp_path, """
+let resume, removed=0;
+const delayed=new Promise(resolve=>{resume=resolve});
+setViews([{...view(), queued:[{id:9,note_request_id:'req'}]}, {http:{ok:false,status:401}}]);
+const q=boot(()=>delayed);
+await flush();
+thread.querySelectorAll=()=>[{remove(){removed++}}];
+q.queued({});await flush();
+resume(true);await flush();
+console.log(JSON.stringify([q.view,removed,dispatches,timers.length]));
+""") == [None,1,0,0]
+
+
+def test_signed_out_after_enqueue_stops_refresh(tmp_path):
+    assert run(tmp_path, """
+setViews([view(), {http:{ok:false,status:401}}]);
+const q=boot();await flush();
+q.queued({});await flush();
+console.log(JSON.stringify([q.view,calls.length,dispatches,timers.length]));
+""") == [None,2,0,0]

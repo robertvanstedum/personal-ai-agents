@@ -378,7 +378,7 @@ class TasksAdapter:
             return refusal
         from . import card_reads
         if card_reads.enabled() and __import__('os').getenv('MINIMOI_HANDOFF_13') == '1':
-            from minimoi_portal.guild_ui.handoff_continuity import NAVIGATION
+            from .handoff_intent import NAVIGATION
             if NAVIGATION.fullmatch(words):
                 return refused("owner_save_not_requested")
         sid, source = prepare_source(source={"store":"mc-floor", "id":b.conversation_id+":"+b.note_request_id, "position":1},
@@ -426,9 +426,17 @@ class TasksAdapter:
         if saved.get("inspection") and not saved["inspection"]["exact_fields"]:
             answer["message"] = "Private revision retained after redaction. Report the retained text digest and changes."
         if saved.get("inspection",{}).get("exact_fields") and __import__('os').environ.get("MINIMOI_HANDOFF_13")=="1":
-            from minimoi_portal.guild_ui import saved_handoff
-            if saved_handoff.enabled() and getattr(host.agent_ask, "asks", None):
-                saved_handoff.remember(host.agent_ask.asks.root,b.conversation_id,b.note_request_id,saved)
+            # The scheduler has no portal handoff adapter. A completed save
+            # must not become an apparent failure when the UI is absent.
+            asks = getattr(getattr(host, "agent_ask", None), "asks", None)
+            if asks is not None:
+                try:
+                    from minimoi_portal.guild_ui import saved_handoff
+                except ImportError:
+                    answer["message"] = "The revision was saved. Handoff is unavailable. Do not repeat the save."
+                else:
+                    if saved_handoff.enabled():
+                        saved_handoff.remember(asks.root, b.conversation_id, b.note_request_id, saved)
         answer.setdefault("data", {})["artifact"] = saved
         return answer
 

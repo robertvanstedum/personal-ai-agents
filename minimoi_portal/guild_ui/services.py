@@ -107,4 +107,6 @@ def _turn_ledger(database_url, db_connect):
     import socket
     from .mc.turn_ledger import TurnLedger
     worker = f"{socket.gethostname()[:40]}/{os.getpid()}/{secrets.token_hex(4)}"
-    return TurnLedger(database_url, connect=db_connect, worker=worker)
+    from core.lead_wake.admission import configured_split
+    return TurnLedger(database_url, connect=db_connect, worker=worker,
+                      split=configured_split(os.environ, "mc"))

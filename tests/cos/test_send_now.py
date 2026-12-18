@@ -103,3 +103,34 @@ def test_completed_turn_wins_and_feature_is_dev_only(dev,monkeypatch):
     assert post(dev,ask).status_code==200 and not dev.fences
     monkeypatch.setenv("MINIMOI_ENV","production")
     assert post(dev,command(dev,"never",send_now=True)).status_code==400
+
+
+def test_signed_default_chat_wait_does_not_block_other_chat(dev, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from core.lead_wake import lane
+
+    waiting = threading.Event()
+
+    class ObservedLane(lane.Lane):
+        def hold(self, *, blocking, conversation_id=None, review=False):
+            if blocking and conversation_id == dev.cid:
+                waiting.set()
+            return super().hold(blocking=blocking, conversation_id=conversation_id, review=review)
+
+    slot = ObservedLane(tmp_path / "locks", environment="dev", lead="cos", split=True)
+    monkeypatch.setattr(lane, "configured_cos_lane", lambda: slot)
+    assert history.backend_session(dev.cid) == "owner"
+    b = dev._history.create("Other")["conversation_id"]
+    first = command(dev, "Question in A")
+    second = dict(command(dev, "Question in B"), conversation_id=b)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with slot.hold(blocking=False, conversation_id=dev.cid, review=True) as held:
+            assert held
+            pending = pool.submit(post, dev, first)
+            assert waiting.wait(4)
+            reply = pool.submit(post, dev, second).result(timeout=5)
+            assert reply.status_code == 200
+            assert dev._history.turn(b, history.turn_id_for(second["request_id"]))["status"] == "answered"
+            assert not pending.done()
+        assert pending.result(timeout=5).status_code == 200
+    assert dev._history.turn(dev.cid, history.turn_id_for(first["request_id"]))["status"] == "answered"

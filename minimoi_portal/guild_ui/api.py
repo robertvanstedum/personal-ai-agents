@@ -2111,9 +2111,12 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     def answered():                              # the reply is complete and kept
         record()
         mark()
+    mirror_warnings = []
+    hook = make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
     run = StreamRun(StreamContext(
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
-        job_hook=make_hook(services, conv, principal, note, note_id, attachment_ids),
+        job_hook=hook,
+        mirror_warning=next(iter(mirror_warnings), None),
         guard=lambda text: see(guard_card_claims(environ, principal, text)),
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         release=lambda: _mc_release(principal), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
@@ -3027,6 +3030,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                                         (result.trace or {}).get("served"), note.get("id"))
         duration_ms = int((time.monotonic() - started) * 1000)
         job_started = None
+        mirror_warnings = []
         if delivery and result.status == "answered" and (result.trace or {}).get("finish_reason") == "length":
             # Preserve the incomplete answer as model text, but never create a package from it.
             delivery_operation = {'type':'artifact_bundle','saved':False,'state':'refused','reason':'output_limit'}
@@ -3076,7 +3080,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                 agent_state.mark()                              # a complete ("stop") answer: MC has seen the status. A failure, timeout, cancel or cut-off reply consumes nothing
                 # voice_only: MC was told to say only the platform outcome, so nothing in the status counts as told by it
             from .jobs_api import make_hook
-            hook = (make_hook(services, conv, principal, note, note_id, attachment_ids)
+            hook = (make_hook(services, conv, principal, note, note_id, attachment_ids, warnings=mirror_warnings)
                     if board_plan is None and not delivery and not voice_only else None)
             if voice_only:
                 from .mc import TurnResult
@@ -3110,6 +3114,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         answer['operation'] = delivery_operation
     if files is not None and files.report:
         answer["files"] = _files_view(files)
+    if mirror_warnings:
+        answer["mirror_warning"] = mirror_warnings[0]
     if job_started is not None:
         answer["job"] = job_started
     if result.status == "answered" and not delivery and board_plan is None:

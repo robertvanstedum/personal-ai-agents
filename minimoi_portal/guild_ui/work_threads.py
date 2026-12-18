@@ -105,6 +105,61 @@ def kept_here(words):
     return _keep_here(words or "")
 
 
+def _mirror_folder(root):
+    return os.path.join(root, "mirror-pending", key("installation", installation()).hex)
+
+
+def remember_mirror(root, principal, cid, note_id):
+    """Keep a reference only. The conversation remains the authority for the words."""
+    import tempfile
+    if not root or not installation() or not principal or not cid or not note_id:
+        raise ValueError("missing mirror identity")
+    folder = _mirror_folder(root)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    name = key("retry", principal, cid, note_id).hex + ".json"
+    with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as out:
+        json.dump([principal, cid, note_id], out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, os.path.join(folder, name))
+
+
+def _pending_mirrors(root, retry=False):
+    """Retry on existing sync only. Unreadable markers must never allow a stale send."""
+    from . import api, saved_handoff
+    from .payment_scrub import scrub
+    folder = _mirror_folder(root)
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return set()
+    pending = set()
+    for name in sorted(names):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            with open(path, encoding="utf-8") as source:
+                principal, cid, note_id = json.load(source)
+        except FileNotFoundError:
+            continue  # another worker completed the same retry
+        if name != key("retry", principal, cid, note_id).hex + ".json":
+            raise ValueError("invalid mirror reference")
+        if retry and principal and principal == saved_handoff.owner():
+            try:
+                conv = api._conversations().get(cid, principal, migrate_legacy=False)
+                note = api._conv_floor(conv).get_note(note_id)
+                if (conv["id"] == cid and note and note["who"] == principal
+                        and note["author_kind"] == "owner" and note["request_id"] == note_id):
+                    mirror(cid, note["text"], note_id, scrub)
+                    os.unlink(path)
+                    continue
+            except Exception as exc:
+                LOG.warning("owner note sync still pending (%s)", type(exc).__name__)
+        pending.add(cid)
+    return pending
+
+
 def mirror(conversation_id, words, note_id, scrub=lambda t: t):
     """The owner's words in a conversation that already has a thread are added to it, once. A clarification typed to
     Master Craftsman therefore reaches whoever reads the thread next. Words he said to keep here stay here."""
@@ -331,8 +386,11 @@ def dispatch(root, svc=None):
     asks = store.pending(LEAD)
     docs = {(a["work"], a["no"]): ar.load(root, request_id(a["work"], a["no"], a["target"])) for a in asks}
     busy = {a["target"] for a in asks if _open(docs[(a["work"], a["no"])])}
+    blocked = _pending_mirrors(root)
     sent = []
     for a in asks:
+        if a["source_key"] in blocked:
+            continue
         to = a["target"]
         if docs[(a["work"], a["no"])] or to in busy or to not in AGENTS or not svc.listening(to):
             continue
@@ -549,24 +607,35 @@ def collect(root, scrub=None):
     if scrub is None:
         from .payment_scrub import scrub
     store = client()
+    blocked = _pending_mirrors(root, retry=True)
     posted = []
     for a in store.pending(LEAD):
+        if a["source_key"] in blocked:
+            continue
         rid = request_id(a["work"], a["no"], a["target"])
         try:
             doc = ar.load(root, rid)
             if not doc:
                 continue
             picked_up = any(e["kind"] in ("receipt", "result", "needs_you") for e in doc["events"])
+            check_revision = (os.environ.get("MINIMOI_ENV") == "staging"
+                              and os.environ.get("MINIMOI_THREAD_RECHECK") == "1")
             if picked_up and _served(doc):                # before the answer: once answered it is no longer pending
                 store.ack(a["work"], a["target"], _served(doc))
             result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
             if result or doc["closed"] == "cancelled":
                 body = scrub(result["text"]) if result else (
                     f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
-                if result:
-                    _propose(root, store, a["work"], a["target"], rid, body, a["no"])
-                store.post(a["work"], a["target"], key("answer", rid), "answer",
-                           _clip(body.strip() or "(empty report)"), reply_no=a["no"])
+                answer = _clip(body.strip() or "(empty report)")
+                if result and check_revision:
+                    state = store.record_review(a["work"], a["target"], _served(doc), a["no"],
+                                                key("answer", rid), answer, LEAD, OWNER, key("refresh", rid))
+                    if state == "current":
+                        _propose(root, store, a["work"], a["target"], rid, body, a["no"])
+                else:
+                    if result:
+                        _propose(root, store, a["work"], a["target"], rid, body, a["no"])
+                    store.post(a["work"], a["target"], key("answer", rid), "answer", answer, reply_no=a["no"])
             elif doc["needs_you"]:
                 asked = doc["needs_you"]
                 store.post(a["work"], a["target"], key("needs", rid, asked["event_id"]), "note",

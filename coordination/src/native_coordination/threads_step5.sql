@@ -28,6 +28,21 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, work_threads, pg_temp AS $$
                  AND m.role = 'owner' AND m.until_no IS NULL) $$;
 
 -- The lead says what the work came to. It is a proposal: nothing changes until the owner says so.
+-- An explicit follow-up ask to the same reviewer blocks conclusion. Unlinked asks
+-- retain the existing owner policy. Called by the two locked paths below.
+CREATE OR REPLACE FUNCTION work_threads.correction_pending(inst text, wid uuid, reopened bigint)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, work_threads, pg_temp AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM message q JOIN message old_answer
+      ON (old_answer.installation, old_answer.work_id, old_answer.no) = (q.installation, q.work_id, q.reply_no)
+    WHERE q.installation = inst AND q.work_id = wid AND q.kind = 'ask'
+      AND q.no > coalesce(reopened, 0) AND old_answer.kind = 'answer'
+      AND q.target = old_answer.author
+      AND NOT EXISTS (SELECT 1 FROM message r WHERE r.installation = inst AND r.work_id = wid
+                      AND r.kind = 'answer' AND r.reply_no = q.no))
+$$;
+REVOKE ALL ON FUNCTION work_threads.correction_pending(text,uuid,bigint) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION work_threads.conclude_propose_v1(inst text, wid uuid, actor text, cid uuid, txt text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
 DECLARE hash text; again jsonb; w work%ROWTYPE; n bigint;
@@ -43,6 +58,7 @@ BEGIN
   IF actor <> w.lead THEN PERFORM fail('forbidden'); END IF;
   IF w.state <> 'open' THEN PERFORM fail('closed'); END IF;
   IF txt IS NULL OR btrim(txt) = '' OR char_length(txt) > 2000 THEN PERFORM fail('invalid'); END IF;
+  IF correction_pending(inst, wid, w.reopened_no) THEN PERFORM fail('invalid'); END IF;
   -- Nothing to conclude from until somebody has answered.
   IF NOT EXISTS (SELECT 1 FROM message m WHERE m.installation = inst AND m.work_id = wid AND m.kind = 'answer') THEN
     PERFORM fail('invalid'); END IF;
@@ -84,6 +100,7 @@ BEGIN
     UPDATE work SET conclusion_no = NULL WHERE installation = inst AND id = wid;
     RETURN jsonb_build_object('work', wid, 'ref', w.short_ref, 'no', n, 'created', true);
   END IF;
+  IF correction_pending(inst, wid, w.reopened_no) THEN PERFORM fail('invalid'); END IF;
   SELECT regexp_replace(m.body, '^Proposed conclusion: ', '') INTO said FROM message m
     WHERE m.installation = inst AND m.work_id = wid AND m.no = pno;
   n := append(inst, wid, actor, 'decision', 'Concluded: ' || coalesce(own, said), NULL, pno, cid, hash);

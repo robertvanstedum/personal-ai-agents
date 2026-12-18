@@ -43,6 +43,11 @@ def replica():
 
 
 def lookup(config, principal, rid):
+    item = _progress(config, principal, rid)
+    return item[0] if item else None
+
+
+def _progress(config, principal, rid):
     from core.agent_requests import ledger
     from .guild_ui.conversations import ConversationNotFound, conversations_of
     if not re.fullmatch(r"r-[a-f0-9]{20,40}", rid):
@@ -60,34 +65,36 @@ def lookup(config, principal, rid):
     if conv["id"] != cid or conv["principal"] != principal:
         return None
     state = "cancelled" if doc["closed"] == "cancelled" else "needs owner" if doc["needs_you"] else doc["stage"]
+    if doc["needs_you"] and doc["closed"] is None:
+        from .guild_ui.handoff_continuity import reply_id
+        recipient = doc["request"]["to"]
+        child = reply_id(rid, doc["needs_you"]["event_id"], recipient)
+        linked = (ledger.load(config["agent_asks"].root, child) or {}).get("request", {})
+        if (linked.get("conversation_id") == cid and linked.get("to") == recipient
+                and linked.get("from") == "mc" and linked.get("origin") == "owner_message_via_mc"):
+            state = "reply recorded"
     if doc["closed"] == "result":
         from .guild_ui.handoff_continuity import assignment_incomplete, source_card
         purpose = ((source_card(config["agent_asks"].root, cid, rid) or {}).get("binding") or {}).get("purpose")
         if assignment_incomplete(doc, purpose):
             state = "answer incomplete"
     return {"id": rid, "recipient": doc["request"]["to"], "state": state,
-            "recorded": doc["request"]["created_at"]}
+            "recorded": doc["request"]["created_at"]}, doc["request"]
 
 
 def recent(config, principal):
     """On-demand, bounded by the existing recent ledger window. Never return message text."""
     from core.agent_requests import ledger
-    from .guild_ui.handoff_continuity import reply_id
     root = config["agent_asks"].root
     items = []
     for rid in ledger._all_ids(root):
-        item = lookup(config, principal, rid)
-        if not item:
+        progress = _progress(config, principal, rid)
+        if not progress:
             continue
-        doc = ledger.load(root, rid)
-        req = doc["request"]
+        item, req = progress
         cid = req["conversation_id"]
         if req.get("from") != "mc" or not re.fullmatch(r"c-[A-Za-z0-9_-]{1,90}", cid):
             continue
-        if doc["needs_you"]:
-            child = reply_id(rid, doc["needs_you"]["event_id"], req["to"])
-            if ledger.load(root, child):
-                item["state"] = "reply recorded"
         items.append(dict(item, conversation=cid))
         if len(items) == 8:
             break

@@ -174,7 +174,7 @@ def proposal(svc, tasks, principal, cid, turn, words, recipients, label, *, earl
                 from .handoff_continuity import already_has, carried_context
                 require(not already_has(svc.root, cid, options[0]['text'], to),
                         'That recipient already has this question.')
-                block, omitted = carried_context(svc.root, cid, options[0]['text'], to)
+                block, omitted = carried_context(svc.root, cid, options[0]['text'], to, source_note=options[0]['id'])
                 extra.update(bound_context=True, context_text=block if block else '')
                 if block:
                     text += block
@@ -280,7 +280,7 @@ def action(svc,tasks,principal,cid,code,op,session,challenge='',edit='', *, earl
             if b.get('bound_context'):
                 context = b.get('context_text', '')
                 require(isinstance(context, str) and b['text']==b['source_text']+context)
-                block, omitted = carried_context(svc.root, cid, b['source_text'], b['to'])
+                block, omitted = carried_context(svc.root, cid, b['source_text'], b['to'], source_note=b['source_note'])
                 require(context==(block or '') and bool(b.get('context_omitted'))==bool(omitted))
         if op=='select':
             resolve(c,tasks,principal,cid)
@@ -291,7 +291,7 @@ def action(svc,tasks,principal,cid,code,op,session,challenge='',edit='', *, earl
             omitted=False
             if carry:
                 from .handoff_continuity import carried_context
-                block, omitted = carried_context(svc.root, cid, chosen, b['to'])
+                block, omitted = carried_context(svc.root, cid, chosen, b['to'], source_note=selected['id'])
                 context=block or ''
                 if block:
                     chosen += block

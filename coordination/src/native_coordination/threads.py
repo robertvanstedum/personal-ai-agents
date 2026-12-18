@@ -1,5 +1,6 @@
 """Work threads (Spec 60, annex 60A): the client for work_threads.*, and the operator's install and grant."""
 from importlib.resources import files
+import os
 import json
 
 import psycopg2
@@ -75,6 +76,51 @@ class Threads:
 
     def __init__(self, dsn, installation):
         self._dsn, self.installation = dsn, installation
+
+    def record_review(self, work, agent, served, ask, answer_id, body, lead, owner, refresh_id):
+        """Serialize the served revision check with the answer and any corrective ask.
+
+        ack_v1 locks the work row. Use the same client credentials and existing
+        membership, replay, Stop and cap checks for every operation.
+        """
+        if (os.getenv("MINIMOI_ENV") != "staging" or os.getenv("MINIMOI_THREAD_RECHECK") != "1"
+                or self.installation != os.getenv("MINIMOI_WORK_THREADS")):
+            raise Refused("not_enabled")
+        with transaction(self._dsn) as cur:
+            def call(name, *args):
+                cur.execute("SELECT work_threads." + name + "(" +
+                            ",".join(["%s"] * (len(args) + 2)) + ")",
+                            (self.installation, str(work), *args))
+                return cur.fetchone()[0]
+
+            if type(served) is not int or served < ask:
+                raise Refused("invalid")
+            call("ack_v1", agent, served)
+            offset = served
+            latest = None
+            while True:
+                page = call("read_v1", lead, offset, 200)
+                for message in page["messages"]:
+                    if message["kind"] == "answer" and message["reply_no"] == ask:
+                        return "already_recorded"
+                    if message["kind"] == "note" and message["author"] == owner:
+                        latest = message["no"]
+                if not page["messages"] or page["next"] >= page["work"]["head"]:
+                    break
+                offset = page["next"]
+            if latest:
+                question = (f"Update your answer to message {ask}. Your previous input ended at "
+                            f"message {served}. Read the owner's later notes through #{latest} "
+                            "in the attached thread and return a corrected report only.")
+                body = (f"[Outdated answer to #{ask}. Input through #{served}, owner update #{latest}.]\n"
+                        + body)
+            if not body.strip() or len(body) > 16000:
+                raise Refused("invalid")
+            result = call("post_v1", agent, str(answer_id), "answer", body, None, ask, None)
+            if latest:
+                call("post_v1", lead, str(refresh_id), "ask", question, agent, result["no"], None)
+                return "refresh_requested"
+            return "current"
 
     def _call(self, query, args):
         try:

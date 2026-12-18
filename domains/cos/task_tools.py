@@ -185,6 +185,9 @@ class CosTaskTools:
                 operation_handle = operation_id(self.environment, "cos", sid, op.removeprefix("planning_"),
                                                 {k: v for k, v in outgoing.items() if k != "source_event_id"})
             data = self.cos.planning_initiatives(op.removeprefix("planning_"), outgoing, scope=self.scope)
+            if op == "planning_read" and outgoing.get("initiative_id") == "INIT-2026-0024":
+                from core.mc_tools.record_scope import scope_fields
+                data = dict(data, **scope_fields(data, outgoing["initiative_id"], env=self.environment, cos_read=True))
             return {"status": 200, "body": {**data, "message":
                     "Authoritative Planning Studio repository result. Owner-requested initiative changes; no build starts or runtime permissions change. Mirror freshness is separate."}}
         except TaskServiceRefused as exc:

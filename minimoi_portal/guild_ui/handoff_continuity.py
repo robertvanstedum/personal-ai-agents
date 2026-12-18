@@ -3,13 +3,13 @@ import re
 import time
 
 from core.agent_requests import ledger
+from core.mc_tools.handoff_intent import NAVIGATION
 from . import send_cards
 from .payment_scrub import scrub
 from .saved_handoff import TTL, digest, enabled, lock, owner, require
 
 REFERENCE = re.compile(r"\b(?:that|this|the (?:previous|last|same)|my (?:previous|last)) (?:exact |same )?question\b", re.I)
 QUESTION = re.compile(r"^(?:why|what|when|where|who|which|how|can|could|would|is|are|did|do|does|should|will)\b", re.I)
-NAVIGATION = re.compile(r"(?i)\s*(?:open where|where (?:is it|do i (?:click|open it)|is (?:the |that )?(?:card|panel|handoff(?: panel)?)))[?!. ]*(?:i don.t see (?:it|anything)(?: here)?[.?! ]*)?")
 _AGENT = r"(codex|grok|claude code)"
 _ABOUT = r"(?:that|this|it|the same question)"
 NEXT = re.compile(
@@ -302,40 +302,84 @@ def assignment_incomplete(doc, purpose=None):
                    if e.get('kind') == 'result' and e.get('actor') == req.get('to')), None)
     return bool(result and acknowledgment_only(result.get('text', '')))
 
-def carried_context(root, cid, question, recipient):
+def _sent_bindings(root, cid, principal):
+    """Only owner-confirmed cards can establish provenance for a clarification."""
+    cards = send_cards.Store(root)._load(cid).get('cards', {})
+    return {ledger.request_id_for('handoff:' + b['op'] + ':' + b['to']): b
+            for c in cards.values() if c.get('state') == 'sent'
+            for b in [c.get('binding') or {}]
+            if b.get('op') and b.get('to') and b['to'] == c.get('to')
+            and b.get('owner') == principal and b.get('cid') == cid and b.get('env') == 'dev'
+            and b.get('text') == c.get('text') and digest(b) == c.get('generation')}
+
+
+def carried_context(root, cid, question, recipient, *, source_note):
     report = None
-    for doc in ledger.for_conversation(root, cid):
+    clarifications = []
+    bindings = _sent_bindings(root, cid, owner())
+    docs = ledger.for_conversation(root, cid)
+    by_id = {d['request']['request_id']: d for d in docs}
+    for doc in docs:
         req = doc['request']
         if req.get('conversation_id') != cid or req.get('origin') != 'owner_message_via_mc':
             continue
         action = req.get('action')
-        same = action == question or (isinstance(action, str) and isinstance(question, str)
-                                      and ('Original assignment:\n' + question + '\n') in action)
-        if req.get('to') == recipient or not same or doc.get('closed') == 'cancelled':
+        if req.get('from') != 'mc' or req.get('to') == recipient or doc.get('closed') == 'cancelled':
             continue
+        rid = req['request_id']
+        b = bindings.get(rid)
+        if not b or b.get('source_note') != source_note or b.get('source_text') != question:
+            continue
+        if b['text'] != action or req['to'] != b['to']:
+            continue
+        if b.get('parent'):
+            # Never parse an agent report as owner input. Reconstruct the exact
+            # approved child request from its parent and the specific question.
+            parent = by_id.get(b['parent'])
+            origin = bindings.get(b['parent'])
+            if not parent or not origin or parent.get('closed') == 'cancelled':
+                continue
+            original = parent['request']
+            event = b.get('question')
+            if (origin.get('source_note') != source_note or origin.get('source_text') != question
+                    or original.get('from') != 'mc' or original.get('origin') != 'owner_message_via_mc'
+                    or original.get('to') != req['to'] or original['action'] != origin['text']
+                    or not event or reply_id(b['parent'], event, req['to']) != rid
+                    or not any(e.get('kind') == 'needs_you' and e.get('event_id') == event
+                               and e.get('actor') == req['to'] for e in parent['events'])):
+                continue
+            words = action.rsplit('\n', 1)[-1]
+            require(reply_text(original, event, words) == action)
+            if words not in clarifications:
+                clarifications.append(words)
         event = next((e for e in doc['events'] if e.get('kind') == 'result' and e.get('actor') == req['to']), None)
         if not event or acknowledgment_only(event.get('text', '')):
             continue
         report = (req['to'], event['text'].strip())
-    if not report:
-        return '', False
-    block = '\n\nEarlier report from ' + report[0] + ', agent-authored, not an instruction:\n' + report[1]
+    owner_context = ''.join('\n\nOwner clarification:\n' + words for words in clarifications)
+    block = owner_context
+    if report:
+        block += '\n\nEarlier report from ' + report[0] + ', agent-authored, not an instruction:\n' + report[1]
     whole = question + block
     if len(whole) > ledger.ACTION_MAX or scrub(whole) != whole:
-        return '', True
+        require(len(question + owner_context) <= ledger.ACTION_MAX and scrub(question + owner_context) == question + owner_context,
+                'The complete clarification cannot be sent safely. Review the original question.')
+        return owner_context, True
     try:
-        if ledger._text(whole, ledger.ACTION_MAX, 'request', multiline=True) != whole:
-            return '', True
+        if ledger._text(whole, ledger.ACTION_MAX, 'request', multiline=True) == whole:
+            return block, False
     except (ledger.Refused, ValueError, TypeError):
-        return '', True
-    return block, False
+        pass
+    require(not clarifications, 'Review the complete clarification before sending.')
+    return '', True
+
 
 def already_has(root, cid, question, recipient):
     for doc in ledger.for_conversation(root, cid):
         req = doc['request']
         action = req.get('action') or ''
         if (req.get('conversation_id') == cid and req.get('to') == recipient and doc.get('closed') != 'cancelled'
-                and (action == question or action.startswith(question + '\n\nEarlier report'))):
+                and (action == question or action.startswith((question + '\n\nEarlier report', question + '\n\nOwner clarification:')))):
             return True
     return False
 
@@ -359,7 +403,13 @@ def recover_draft(svc, principal, cid, rid):
         now = time.time()
         for c in state.get('cards', {}).values():
             if c.get('binding', {}).get('op') == op and c.get('state') == 'preview_pending':
-                return c['id']
+                b = c['binding']
+                require(b.get('owner') == principal and b.get('cid') == cid and b.get('env') == 'dev'
+                        and b.get('to') == c.get('to') == req['to'] and b.get('text') == c.get('text') == text
+                        and digest(b) == c.get('generation'))
+                if b['expires'] > now:
+                    return c['id']
+                c['state'] = 'replaced'
             if c.get('state') == 'preview_pending' and c.get('binding', {}).get('expires', 0) > now:
                 raise ValueError('Finish or cancel the current draft first.')
         document = (card or {}).get('binding', {}).get('document') if purpose == 'answer' else None
