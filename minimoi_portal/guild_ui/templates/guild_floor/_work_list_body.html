@@ -4,7 +4,7 @@
   <p class="wt-line"><span class="wt-title">{% if w.conversation %}<a href="{{ url_for('.work_thread', cid=w.conversation) }}">{{ w.ref }} · {{ w.title }}</a>{% else %}{{ w.ref }} · {{ w.title }}{% endif %}</span>
     <span class="wt-state{% if needs %} needs{% endif %}">{% if needs %}Waiting for you{% else %}{{ {'open': 'Open', 'stopped': 'Stopped', 'concluded': 'Concluded'}.get(w.state, w.state) }}{% endif %}</span></p>
   {% if w.decision %}<p class="wt-body">{{ w.decision }}</p>{% endif %}
-  <p class="meta">last activity {{ w.at[:16] | replace('T', ' ') }} UTC</p>
+  <p class="meta">last activity {{ w.at[:16] | replace('T', ' ') }} UTC{% if w.agents %} · with {% for a in w.agents %}{{ {'codex': 'Codex', 'claude-code': 'Claude Code', 'grok': 'Grok'}.get(a, a) }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if w.unread %} · <strong>{{ w.unread }} unread</strong>{% endif %}{% if w.pending %} · <strong>{{ w.pending }} to decide</strong>{% endif %}</p>
 </li>
 {% endmacro %}
 {% if result is none %}
@@ -20,9 +20,11 @@
     <a class="chip" href="{{ url_for('.work_list') }}">All · {{ result.counts.all }}</a>
   </p>
   <form class="wt-filters" method="get" action="{{ url_for('.work_list') }}" role="search">
-    <div><label for="f-q">Search title, label or conclusion</label><input id="f-q" type="search" name="q" value="{{ filters.q }}" maxlength="100"></div>
+    <div><label for="f-q">Search {{ 'titles, labels, conclusions and messages' if result.full else 'title, label or conclusion' }}</label><input id="f-q" type="search" name="q" value="{{ filters.q }}" maxlength="100"></div>
     <div><label for="f-state">State</label>
       <select id="f-state" name="state">{% for v, t in [('', 'Any'), ('open', 'Open'), ('stopped', 'Stopped'), ('concluded', 'Concluded')] %}<option value="{{ v }}"{% if filters.state == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    {% if result.full %}<div><label for="f-agent">Agent</label>
+      <select id="f-agent" name="agent">{% for v, t in [('', 'Any'), ('codex', 'Codex'), ('claude-code', 'Claude Code'), ('grok', 'Grok')] %}<option value="{{ v }}"{% if filters.agent == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>{% endif %}
     <div><label for="f-since">Active from</label><input id="f-since" type="date" name="since" value="{{ filters.since }}"></div>
     <div><label for="f-until">Active until</label><input id="f-until" type="date" name="until" value="{{ filters.until }}"></div>
     <div><label for="f-waiting"><input id="f-waiting" type="checkbox" name="waiting" value="1"{% if filters.waiting %} checked{% endif %}> Waiting for you only</label></div>

@@ -331,6 +331,43 @@ def browse(works, q="", state="", since="", until="", waiting=False, page=1, siz
             "page": page, "pages": pages, "size": size, "capped": len(works) >= LIST_MAX}
 
 
+def _row(w):
+    return {"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"],
+            "decision": w["decision"], "conversation": w["source_key"] if w["source_kind"] == SOURCE else None,
+            "agents": w.get("agents") or [], "unread": w.get("unread") or 0, "pending": w.get("pending") or 0}
+
+
+def _undefined(exc):
+    """The database has not had step 7 installed yet (function does not exist): the page then falls back to the
+    200-thread list rather than failing."""
+    return getattr(exc, "pgcode", None) == "42883" or "list_page_v1" in str(exc)
+
+
+def page_of(q="", state="", since="", until="", waiting=False, agent="", page=1, size=PAGE_SIZE):
+    """The All work page's data. From the database function when it is installed (no thread limit, unread and approval
+    counts, agent filter, message-text search); otherwise from the newest-200 list, with ``full`` false."""
+    state = state if state in STATES else ""
+    agent = agent if agent in AGENTS else ""
+    day = lambda d: d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d or "") else None
+    size = max(1, min(int(size), 200))
+    try:
+        first = client().works_page(OWNER, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
+                                    waiting=bool(waiting), agent=agent, limit=size, offset=(max(1, int(page)) - 1) * size)
+    except Exception as exc:
+        if not _undefined(exc):
+            raise
+        out = browse(listing(), q=q, state=state, since=since, until=until, waiting=waiting, page=page, size=size)
+        out["full"] = False
+        return out
+    pages = max(1, -(-first["matched"] // size))
+    if int(page) > pages and not waiting:                      # a page past the end: show the last one
+        first = client().works_page(OWNER, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
+                                    waiting=False, agent=agent, limit=size, offset=(pages - 1) * size)
+    return {"waiting": [_row(w) for w in first["waiting"]], "rows": [_row(w) for w in first["rows"]], "counts": first["counts"],
+            "matched": len(first["waiting"]) + first["matched"], "page": min(max(1, int(page)), pages), "pages": pages,
+            "size": size, "capped": False, "full": True}
+
+
 _WAITING = {"at": 0.0, "n": None}
 
 
@@ -341,7 +378,12 @@ def waiting_count(max_age=10.0):
     if _WAITING["n"] is not None and now - _WAITING["at"] < max_age:
         return _WAITING["n"]
     try:
-        n = sum(1 for w in listing() if w["needs_owner"])
+        try:
+            n = client().works_page(OWNER, limit=1)["counts"]["waiting"]
+        except Exception as exc:
+            if not _undefined(exc):
+                raise
+            n = sum(1 for w in listing() if w["needs_owner"])
     except Exception as exc:
         LOG.warning("waiting count unavailable (%s)", type(exc).__name__)
         return None

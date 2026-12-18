@@ -566,7 +566,7 @@ pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).pare
 everything = work_threads.listing()
 shown = work_threads.browse(everything)
 html = pages.get_template("guild_floor/_work_list_body.html").render(
-    result=shown, filters={"q": "", "state": "", "since": "", "until": "", "waiting": ""}, qs={},
+    result=shown, filters={"q": "", "state": "", "since": "", "until": "", "agent": "", "waiting": ""}, qs={},
     url_for=lambda name, **kw: f"/x/{name}/{kw.get('cid', '')}")
 assert BARE in html and "Everything else" in html and f"All · {len(everything)}" in html
 assert work_threads.browse(everything, q="no-such-thing-anywhere")["rows"] == []

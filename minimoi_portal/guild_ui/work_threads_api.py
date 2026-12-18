@@ -199,7 +199,7 @@ def _filters():
     """The list's own query string, cleaned: only what the page offers, so a pasted address cannot carry anything else."""
     a = request.args
     f = {"q": (a.get("q") or "").strip()[:100], "state": a.get("state", ""), "since": a.get("since", ""),
-         "until": a.get("until", ""), "waiting": "1" if a.get("waiting") == "1" else ""}
+         "until": a.get("until", ""), "agent": a.get("agent", ""), "waiting": "1" if a.get("waiting") == "1" else ""}
     try:
         page = max(1, int(a.get("page", "1")))
     except ValueError:
@@ -228,8 +228,8 @@ def work_list():
         abort(404)
     filters, page = _filters()
     try:
-        result = work_threads.browse(work_threads.listing(), page=page, size=work_threads.PAGE_SIZE,
-                                     **{k: (v == "1") if k == "waiting" else v for k, v in filters.items()})
+        result = work_threads.page_of(page=page, size=work_threads.PAGE_SIZE,
+                                      **{k: (v == "1") if k == "waiting" else v for k, v in filters.items()})
     except Exception as exc:
         logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)
         result = None

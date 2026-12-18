@@ -74,3 +74,33 @@ def test_the_list_renders_with_paging_links_and_a_clear_empty_state():
     assert "Waiting for you · 12" in empty                       # nothing matches, and what waits is still there
     failed = t.render(result=None, filters={}, qs={}, url_for=url)
     assert "could not be read" in failed
+
+
+class _NoStep7:
+    def works_page(self, *a, **k):
+        err = RuntimeError("function work_threads.list_page_v1 does not exist")
+        err.pgcode = "42883"
+        raise err
+
+    def works(self, actor, limit):
+        return [{"ref": "T-1", "title": "One", "state": "open", "at": "2026-12-10T10:00:00+00:00", "needs_owner": True,
+                 "decision": None, "source_kind": "conversation", "source_key": "c-1"}]
+
+
+def test_the_page_falls_back_to_the_short_list_before_the_database_has_step_7(monkeypatch):
+    monkeypatch.setattr(work_threads, "client", lambda: _NoStep7())
+    got = work_threads.page_of()
+    assert got["full"] is False and [w["ref"] for w in got["waiting"]] == ["T-1"]
+    assert work_threads.waiting_count(max_age=0) == 1
+
+
+def test_any_other_database_error_is_not_hidden(monkeypatch):
+    class Broken:
+        def works_page(self, *a, **k):
+            raise RuntimeError("connection lost")
+    monkeypatch.setattr(work_threads, "client", lambda: Broken())
+    try:
+        work_threads.page_of()
+    except RuntimeError:
+        return
+    raise AssertionError("a real failure was swallowed")
