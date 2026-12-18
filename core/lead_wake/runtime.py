@@ -103,10 +103,12 @@ class Runtime:
         ledger = self.ledger_for(charter)
         cap = kind['per_task_budget_usd']
         ledger.allocate_task(task['task_id'], task_cap=cap, review_reserve=self.review_reserve)
-        ledger.reserve('review-'+op, bound_usd=self.review_bound, task_spent=0,
+        reservation=ledger.reserve('review-'+op, bound_usd=self.review_bound, task_spent=0,
                        task_cap=cap, purpose='lead-review', task_id=task['task_id'], part='review')
         # Conservative bound remains charged until independently verified usage;
         # provider prose and token guesses never release spend.
+        # Only the invoking frame may prove it never entered the reviewer.
+        return lambda: ledger.settle(reservation,0)
 
     def commit(self, op, packet, result, existing_review_id=None):
         with self.inbox._db() as db:
@@ -199,13 +201,21 @@ class Runtime:
                             continue
                         try:
                             try:
-                                self.reserve(op,task,charter,kind)
+                                release_unsent=self.reserve(op,task,charter,kind)
                             except CapReached:
                                 self.inbox.budget_blocked(op,claim)
                                 report.append((op,'budget_blocked'))
                                 continue
-                            if self.inbox.resolve(op) != packet:
-                                raise StaleWake('wake changed')
+                            try:
+                                if self.inbox.resolve(op) != packet:
+                                    raise StaleWake('wake changed')
+                                try:
+                                    admitted.check()
+                                except PermissionError as exc:
+                                    raise StaleWake('access lost before review') from exc
+                            except Exception:
+                                release_unsent()
+                                raise
                             result=self.reviewer(packet,context)
                             self.inbox.save_review(op,claim,result)
                         except StaleWake:

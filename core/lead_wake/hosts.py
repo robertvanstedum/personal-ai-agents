@@ -64,6 +64,9 @@ class MCHost:
             yield None
             return
         def check():
+            # A healthy ledger lease alone cannot authorize another disclosure.
+            with self.conversations._lock():
+                self._bound(p)
             if not self.ledger.heartbeat(admission.claim):
                 raise RuntimeError('conversation lane lost')
         try:
@@ -156,7 +159,10 @@ class CoSHost:
                 yield None
                 return
             if not split:
-                yield Admission(lambda: None)
+                def check_current():
+                    with self.history._locked():
+                        self._bound(p)
+                yield Admission(check_current)
                 return
             # A review slot is not permission to write. Bind a publication to
             # the exact packet under the live lock, even across copied contexts.
