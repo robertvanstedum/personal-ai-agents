@@ -76,3 +76,8 @@ def test_new_project_is_not_a_request_to_forward_the_old_question(choice):
              text='The other prototype uses the broker. I forgot the language.'),
         dict(who='master_craftsman', author_kind='agent', record_mode='on_record', text=OFFER)])
     assert admit(DIRECTIVE, ['codex'])[0] is None
+
+def test_conversational_choice(choice):
+    _, admit = choice
+    assert admit("sure, let’s ask Codex", ["codex"]) == (QUESTION, None)
+    assert admit("sure, let’s ask MC", ["codex"])[0] is None

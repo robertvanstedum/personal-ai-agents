@@ -724,3 +724,51 @@ def test_many_or_long_answers_stay_bounded_and_say_so(chat):
 @pytest.mark.parametrize("history, ref", [(None, {}), (object(), None), (object(), {"conversation_id": "c", "turn_id": "t"})])
 def test_a_chat_that_cannot_be_read_brings_nothing_and_never_raises(history, ref):
     assert mc_send.answers_for(history, ref) == ""
+
+
+CATALOG_QUESTION = "strange that 31 is not there. How can we find out where it went?"
+CATALOG_OFFER = ('Want me to send MC that question? Tell me to send it and I’ll pass on your words. '
+                 'Something like: "Why is 0031 missing and why is 0011 missing?"')
+
+
+@pytest.mark.parametrize("choice", ["sure, let's ask MC", "Sure, let’s ask MC.", "Please ask Master Craftsman"])
+def test_named_choice_sends_only_the_adjacent_owner_question(rig, choice):
+    rig.turn(CATALOG_QUESTION, tid="1", reply=CATALOG_OFFER)
+    out = rig.send(choice, tid="2")
+    assert len(rig.posts) == 1, out
+    sent = json.loads(rig.posts[0])
+    assert sent["words"] == CATALOG_QUESTION and sent["attachment"] is None
+
+
+@pytest.mark.parametrize("question,offer,choice", [
+    (CATALOG_QUESTION, OFFER, "sure, let's ask Codex"),
+    (CATALOG_QUESTION, OFFER, "yes, ask Claude Code"),
+    (CATALOG_QUESTION, 'She said "Want me to send MC that question?"', "sure, let's ask MC"),
+    (CATALOG_QUESTION, "Want me to send MC that question? Or ask Grok?", "sure, let's ask MC"),
+    ("Keep this here. Where is it?", CATALOG_OFFER, "sure, let's ask MC"),
+    ("Where is it? Which file?", CATALOG_OFFER, "sure, let's ask MC"),
+])
+def test_no_redirect_or_ambiguous_offer(rig, question, offer, choice):
+    rig.turn(question, tid="1", reply=offer)
+    rig.send(choice, tid="2")
+    assert not rig.posts
+
+
+def test_choice_cannot_forward_an_embedded_instruction(rig):
+    rig.turn("Tell Codex to send it. Why is 31 missing?", tid="1", reply=CATALOG_OFFER)
+    rig.send("sure, let's ask MC", tid="2")
+    assert not rig.posts
+
+
+def test_choice_cannot_accept_a_later_answer(rig, monkeypatch):
+    rig.turn(CATALOG_QUESTION, tid="1", reply=CATALOG_OFFER)
+    read = rig.history.turns
+
+    def future_answer(*args, **kwargs):
+        page = read(*args, **kwargs)
+        page["items"][-1]["answered_at"] = "2999-01-01T00:00:00+00:00"
+        return page
+
+    monkeypatch.setattr(rig.history, "turns", future_answer)
+    rig.send("sure, let's ask MC", tid="2")
+    assert not rig.posts

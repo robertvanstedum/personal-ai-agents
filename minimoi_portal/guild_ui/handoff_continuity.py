@@ -3,6 +3,7 @@ import re
 import time
 
 from core.agent_requests import ledger
+from core.owner_referent import question_choice
 from core.mc_tools.handoff_intent import NAVIGATION
 from . import send_cards
 from .payment_scrub import scrub
@@ -31,10 +32,7 @@ _ACK_MARK = frozenset({"read","reads","received","acknowledged","acknowledge","n
 
 # This path permits only an explicit request to ask one agent. Neither a
 # tool title nor an agent's suggestion supplies the recipient or the payload.
-FOLLOWUP = re.compile(
-    r"(?i)(?:(?:yes|ok|okay|sure)[, ]+)?(?:please +)?ask +(?P<agent>codex|claude code)"
-    r"(?: +(?:that|this|the same)(?: exact)? question)?"
-    r"(?:[, ]+(?:it|they|he|she) (?:may|might|could) have (?:some )?(?:better|more) context)?[.!]?")
+FOLLOWUP = question_choice("codex", "claude code")
 _OFFER = re.compile(r"(?i)\b(?:do you want me to|would you like me to|shall I|should I|can I) ask "
                     r"(?P<agents>(?:codex|claude code)(?: or (?:codex|claude code))?)\b"
                     r"(?: (?:that|this|your|the same)(?: exact)? question|"

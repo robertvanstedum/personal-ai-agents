@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 import requests
 
 from core import owner_referent as R
+from core.mc_tools.keep_here import says_keep_here
 from core import portal_assertion as PA
 from core.canonical_json import digest
 from domains.cos.in_flight import _TZ
@@ -76,6 +77,14 @@ _NOTHING = re.compile(r"(?:nothing|no\b|not\b|never\b)", re.I)
 _ACK = re.compile(r"(?:(?:thanks|thank\s+you|ok|okay|great|perfect|good|nice|yes|yeah|right|cool)[\s,.!]*)*", re.I)
 _SPLIT = re.compile(r"[.!?;\n]")
 # #652: a plain yes to CoS's own offer to ask MC (_accepted_offer). It must open his message and nothing may decline.
+_MC_CHOICE = R.question_choice("mc", "master craftsman")
+_QUESTION_OFFER = re.compile(
+    r"(?:^|[.!?]\s+)(?:(?:do you )?want me to|would you like me to|shall I|should I) "
+    r"(?:ask|send) " + _MC + r" (?:that|this|your|the same) question\?", re.I)
+_OWNER_QUESTION = re.compile(
+    r"(?:(?:strange|odd|interesting) that [\w ’'-]+\. +)?"
+    r"(?:how|what|where|why|when|who|which) +[^?!;\r\n]+\?", re.I)
+_OTHER_AGENT = re.compile(r"\b(?:codex|claude|grok)\b", re.I)
 _YES_LEAD = re.compile(r"\A\W*(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please(?:\s+do)?|go\s+ahead|do\s+(?:it|that)|send\s+it"
                        r"|ask\s+(?:him|mc|master\s+craftsman)|put\s+it\s+there|ja|bitte|mach\s+das)\b", re.I)
 _DECLINE = re.compile(r"\b(?:no|nope|don'?t|don’t|do\s+not|not\s+now|never\s*mind|cancel|stop|nein|forget\s+it)\b", re.I)
@@ -174,7 +183,7 @@ class CosMcSend:
         source, conversation, refusal = self._words(binding)
         if refusal:
             return refusal
-        asked = parse(source)
+        asked = None if _MC_CHOICE.fullmatch(source.strip()) else parse(source)
         if asked is None:
             accepted = self._accepted_offer(binding, source, conversation)
             if accepted is None:
@@ -227,7 +236,10 @@ class CosMcSend:
         attachment) or None."""
         if binding.origin != "owner" or conversation is None:
             return None
-        if not _YES_LEAD.match(source or "") or _DECLINE.search(_masked(source)):
+        choice = _MC_CHOICE.fullmatch(source.strip())
+        if _OTHER_AGENT.search(source) or _DECLINE.search(_masked(source)) or says_keep_here(source):
+            return None
+        if not choice and not _YES_LEAD.match(source):
             return None
         turn = conversation["turn"]
         try:
@@ -245,6 +257,18 @@ class CosMcSend:
         last = prior.get("answered_at") or prior["created_at"]
         if any(_after(n["created_at"], last) and not _after(n["created_at"], turn["created_at"]) for n in page.get("notes") or ()):
             return None                                        # a note came between: the yes may answer that
+        if says_keep_here(words) or _after(last, turn["created_at"]):
+            return None
+        if choice:
+            # Ignore quoted examples. Only the adjacent owner question travels.
+            visible = _masked(reply).strip()
+            if (_OTHER_AGENT.search(reply) or visible.count("?") != 1
+                    or not _QUESTION_OFFER.search(visible)
+                    or not prior.get("answered_at") or _OTHER_AGENT.search(words)
+                    or not _OWNER_QUESTION.fullmatch(words.strip())
+                    or re.search(r"\b(?:private|confidential|attached|ask|tell|send|forward|delegate|contact|deploy|publish|delete)\b", words, re.I)):
+                return None
+            return words.strip(), None
         offer = [part for part in re.split(r"(?<=[.!?])\s+", reply.strip()) if part.strip()]
         if not offer or not _OFFER_TO_MC.search(offer[-1]) or not re.search(_MC, reply, re.I):
             return None
