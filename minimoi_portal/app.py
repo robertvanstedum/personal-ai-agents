@@ -622,7 +622,6 @@ def dashboard():
     user = _current_user()
     return render_template(
         "dashboard.html",
-        show_handoffs=_exhibit.visible(user, _auth),
         user=user,
         workspaces=workspace_navigation(user),
     )

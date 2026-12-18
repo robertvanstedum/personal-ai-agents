@@ -36,7 +36,8 @@ def test_access(exhibit, monkeypatch):
     assert r.data.count(b"Audit reference")==8 and b"K-" not in r.data
     assert c.post(path,json={}).status_code==405
     assert c.get(path,headers={"X-Test-Host":"wrong.example"}).status_code==404
-    assert b"/app/handoffs" in c.get("/dashboard").data
+    dashboard = c.get("/dashboard")
+    assert dashboard.status_code == 200 and b"/app/handoffs" not in dashboard.data
     monkeypatch.setattr(auth,"load_users",lambda: [])
     assert c.get(path).status_code==404
     assert b"/app/handoffs" not in c.get("/dashboard").data
@@ -71,7 +72,8 @@ def test_browser(exhibit):
                 page.fill("#username","trial")
                 page.fill("#password","local-test-password")
                 page.locator("button[type=submit]").click()
-                page.locator('a[href="/app/handoffs"]').click(timeout=4500)
+                expect(page.locator('a[href="/app/handoffs"]')).to_have_count(0)
+                page.goto(f"http://127.0.0.1:{server.server_port}/app/handoffs")
                 expect(page.locator("article:visible")).to_contain_text("covers catalogue access")
                 page.locator("#next").focus()
                 page.keyboard.press("Enter")
