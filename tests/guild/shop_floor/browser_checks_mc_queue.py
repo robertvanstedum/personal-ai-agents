@@ -57,6 +57,11 @@ class BrowserLedger:
                 return Admission("queue_full")
             row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
                    "claim_generation": 0, "outcome": {}, "kind": "typed", **kw}
+            if kw.get("send_now"):
+                prior = next((r for r in self.rows if r["state"] == "claimed" and
+                              r["conversation_id"] == kw["conversation_id"]), None)
+                if prior:
+                    row["outcome"].update(send_now=True, previous_id=prior["id"], previous_note=prior["note_request_id"])
             self.rows.append(row)
             return Admission("queued", entry=dict(row), position=self._pos(row), barrier=self.barrier)
 
@@ -106,7 +111,7 @@ class BrowserLedger:
             row = self.rows[claim.ledger_id - 1]
             if row["state"] != "claimed":
                 return False
-            row["state"], row["outcome"] = state, clean
+            row["state"], row["outcome"] = state, {**row["outcome"], **(clean or {})}
             if state in ("failed", "unknown") and self.barrier is None:
                 self.barrier = {"principal": row["principal"], "ledger_id": row["id"], "reason": state,
                                 "created_at": "2026-10-19T22:00:00+00:00"}
@@ -482,6 +487,50 @@ def test_send_now_posts_priority_while_a_typed_reply_runs(browser, server, queue
         assert _wait(lambda: len(queued["ledger"].rows) == 2, timeout=8)
         assert queued["ledger"].rows[1]["send_now"] is True
         assert len(_chat_posts(runtime)) == 1
+    finally:
+        runtime.gate.set()
+        ctx.close()
+
+
+@pytest.mark.parametrize("width,partial", [(390, ""), (1440, "An unfinished greeting")])
+def test_happy_friday_interrupt(browser, server, queued, monkeypatch, width, partial):
+    from minimoi_portal.guild_ui.mc import send_now
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    runtime = queued["runtime"]
+    runtime.script = _script(*([partial] if partial else []), "WAIT", *FINISH)
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "Happy Friday!")
+        assert _wait(runtime.waiting.is_set, page=page)
+        if partial:
+            expect(page.locator("[data-live-turn]")).to_contain_text(partial)
+        runtime.script = _script("Schönen Freitag!", *FINISH)
+        page.fill("#mc-input", "how do you say that in german")
+        page.locator("[data-mc-send-now]").click(timeout=6000)
+        thread = page.locator("[data-mc-thread]")
+        for replay in ("live", "reload", "older"):
+            if replay == "older":
+                status = queued["ledger"].status
+                monkeypatch.setattr(queued["ledger"], "status", lambda *a, **kw: {**status(*a, **kw), "recent": []})
+            if replay != "live":
+                page.reload()
+                page.wait_for_selector("body[data-ready=true]")
+            expect(thread).to_contain_text("Schönen Freitag!", timeout=12000)
+            details = thread.locator('[data-author-kind="owner"] [data-send-now-details]')
+            expect(details).to_have_count(1)
+            expect(details.locator("summary")).to_be_visible()
+            assert "No reply text was shown" not in thread.inner_text()
+            assert "cancellation confirmed" not in thread.inner_text().lower()
+            assert "relay confirmed" not in thread.inner_text()
+            expect(thread.locator('[data-stop-notice]')).to_have_count(0)
+            from browser_checks_b1 import SHOTS
+            if SHOTS and replay == "reload":
+                page.screenshot(path=f"{SHOTS}/send-now-{width}.png")
+            details.locator("summary").click()
+            expect(details).to_contain_text("billed")
+            if partial:
+                expect(details).to_contain_text(partial)
     finally:
         runtime.gate.set()
         ctx.close()

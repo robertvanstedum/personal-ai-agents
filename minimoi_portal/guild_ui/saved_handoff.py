@@ -15,6 +15,13 @@ from .payment_scrub import scrub
 
 TTL = 8 * 3600
 CAPABILITY = object()
+DECISION_GUIDE = """For MiniMoi agent messaging decisions including Kafka, call minimoi_planning_read with initiative_id INIT-2026-0024 and no document.
+Use the dated decision_excerpt from Spec 54 if present. If absent describe the limits of the snapshot.
+Distinguish design from deployment. Do not infer a rejection from a comparison of different products.
+Keep each decision tied to its project. A technology deferred in one project can be in use in another.
+Preserve the owner's correction in later turns and handoffs. If a short follow-up could refer to two projects, clarify.
+Describe only the sources and revisions you checked. Never treat an incomplete search as proof that no decision exists.
+"""
 GUIDE = """Dev owner handoff policy. For a typed request to contact one managed Codex, Grok or Claude Code,
 use minimoi_agent_ask to PROPOSE only, even after informal wording or a typo. Never output ASK tokens.
 Use to=[recipient]. Set title to the purpose: check-in, locate, message, read or review.
@@ -28,10 +35,7 @@ For "read and answer" use read with the artifact ID. The portal preserves the an
 When choose_question is true, tell the owner to select the question in Review handoff.
 Use Review handoff then Approve & Send. Chat cannot approve. Reply to an agent question in Handoffs.
 Do not retry a refused proposal in the same turn. A returned acknowledgment is not an answer.
-For messaging decisions including Kafka, call minimoi_planning_read with initiative_id INIT-2026-0024 and no document.
-Use the dated decision_excerpt from Spec 54 if present. If absent describe the limits of the snapshot.
-Distinguish design from deployment. Do not infer a rejection from a comparison of different products.
-For 'just read it' keep the review and change only its purpose. Never pass a title instead of the document.
+""" + DECISION_GUIDE + """For 'just read it' keep the review and change only its purpose. Never pass a title instead of the document.
 A successful replacement cancels all prior preview cards in this conversation. Only the newest is actionable.
 Do not volunteer room health when preparing a request. Distinguish a stale room feed from managed delivery.
 The authenticated owner sees the full preview and approves in the Handoff panel. A draft is never a send.

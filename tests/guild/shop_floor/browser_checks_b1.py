@@ -2733,7 +2733,7 @@ def test_s1_stop_ends_it_and_says_what_it_cannot_save(browser, server, streaming
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/s1-desktop-writing-with-stop.png")
     line.locator("[data-mc-stop]").click()
-    expect(line.locator('[data-slot="state"]')).to_have_text("Stopped")
+    expect(line.locator('[data-slot="state"]')).to_have_text("Stopped · partial answer not saved")
     expect(line).to_contain_text("A partial")                             # shown once, never kept
     expect(line).not_to_have_attribute("aria-busy", "true")
     platform = page.locator('[data-mc-thread] [data-kind="platform"]').last

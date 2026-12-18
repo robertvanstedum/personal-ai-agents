@@ -30,6 +30,38 @@ os.environ.update(MINIMOI_ENV="staging",MINIMOI_THREAD_RECHECK="1",MINIMOI_HANDO
 svc = agent_ask.AskService(root)
 svc.link_base = "/guild-next"
 ledger.arm(root, "codex")
+# An authenticated recipient choice in a second turn must reach the transport.
+from minimoi_portal.guild_ui.mc_tools_wiring import AgentAsker
+os.environ.update(MINIMOI_CARD_READS="1", MINIMOI_ROLE="standby", BASE_URL="https://dev.minimoi.ai",
+                  MINIMOI_MC_TOOLS_ENV="dev", MINIMOI_MC_TOOLS_PRINCIPAL="robert")
+question = "Can you remind me why we deffered Kafka?"
+choice = "Yes, ask Codex, it might have some better context"
+offer = "Do you want me to ask Codex or Claude Code to check the planning files for Kafka? Say which one."
+cid = "c-101010101010"
+def earlier(chat, turn, after):
+    assert (chat, turn, after) == (cid, "pick", 0)
+    return [dict(who="robert", author_kind="owner", record_mode="on_record", text=question),
+            dict(who="master_craftsman", author_kind="agent", record_mode="on_record", text=offer)]
+adapter = AgentAsker(svc, earlier)
+payload, refusal = adapter.admit(cid, "pick", choice, ["codex"])
+assert payload == question and refusal is None
+for _ in range(2):
+    made, _words = adapter(cid, payload, "pick", ["codex"])
+    assert made[0]["ok"]
+    wt.tick(root, send=True)
+rid = made[0]["request_id"]
+pulled = Relay(root).pull()
+assert [m["request_id"] for m in pulled] == [rid] and pulled[0]["to"] == "codex"
+assert question in ledger.read_attachment(root, rid) and offer not in ledger.read_attachment(root, rid)
+assert question in ledger.load(root, rid)["request"]["action"]
+ledger.receipt(root, rid, "codex")
+ledger.result(root, rid, "codex", "Spec 54 chose direct delivery first.")
+wt.tick(root, send=False)
+msgs = wt.client().read(wt.find(cid), "owner")["messages"]
+assert [m["body"] for m in msgs if m["kind"] == "ask"] == [question]
+assert len([m for m in msgs if m["kind"] == "answer"]) == 1
+print("PASS owner selection, exact question, one Codex relay request and one answer")
+
 first = "Why did we choose to leave Kafka out?"
 note = "Compare only the staging design."
 for index, (late, cap) in enumerate(((False, False), (True, False), (True, True), (False, True))):

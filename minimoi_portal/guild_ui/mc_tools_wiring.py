@@ -644,7 +644,7 @@ class AgentAsker:
     ``check`` is the ASK line's own owner-intent check on Robert's kept note, run before anything is recorded: the
     agents MC names must be exactly the agents his own words ask, never inferred, quoted, negated or broadened.
     Calling it asks them: ``(conversation_id, note_text, note_request_id, to) -> (made, words)``.
-    ``earlier_notes`` is continuity_reader's ``read``: only ``admit`` uses it, and only for a note that is nothing but a name."""
+    ``earlier_notes`` is continuity_reader's ``read``: only ``admit`` uses it, for a recipient choice or an explicit thread follow-up."""
 
     def __init__(self, asks, earlier_notes=None, handoffs=None):
         self.asks = asks
@@ -654,6 +654,19 @@ class AgentAsker:
     def admit(self, conversation_id, note_request_id, note_text, to):
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
         names an agent, answering MC's question, sends his instruction from just before it (agent_ask.answered_ask)."""
+        from . import handoff_continuity, work_threads
+        follow = handoff_continuity.FOLLOWUP.fullmatch(note_text.strip())
+        if follow and handoff_continuity.enabled() and work_threads.enabled():
+            recipient = follow["agent"].lower()
+            try:
+                if list(to) == [recipient.replace(" ", "-")]:
+                    words = handoff_continuity.thread_question(
+                        self.earlier_notes, conversation_id, note_request_id, recipient, handoff_continuity.owner())
+                    if not self._already_asked(conversation_id, words, to):
+                        return words, None
+            except (ValueError, TypeError, OSError, KeyError):
+                pass
+            return None, ("question_unavailable", "I couldn't verify one question and recipient. Nothing was sent.")
         mismatch = self.check(note_text, to)
         if mismatch is None:
             return self._with_item(conversation_id, note_request_id, note_text)

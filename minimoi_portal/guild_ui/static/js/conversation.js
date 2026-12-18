@@ -19,7 +19,7 @@ import { applyConversation } from './conversations.js';
 import { takeTray, restoreTray, trayBusy, trayCount } from './attachments.js';
 import { initJobs } from './jobs.js';
 import { initAgentRequests } from './agent_requests.js';
-import { initQueue } from './mc_queue.js';
+import { initQueue, foldSendNow } from './mc_queue.js';
 import { interruptions } from './mc_interruption.js';
 
 let page, panel, thread, pill;
@@ -27,6 +27,11 @@ let latestStreamRequest = null;
 const interruptedRows = new Map();
 const interrupted = interruptions((id, state, text) => {
   let row = interruptedRows.get(id);
+  if (state === 'cancelled' && thread.querySelector(`[data-note-request="${CSS.escape(id)}"] [data-send-now-details]`)) {
+    row?.remove();
+    interruptedRows.delete(id);
+    return;
+  }
   if (state === 'recovered') {
     if (row) row.remove();
     interruptedRows.delete(id);
@@ -974,6 +979,13 @@ async function streamMasterCraftsman(t, via) {
         else li.replaceWith(noteLine(ev.stopped_note));
       } else if (!deltas.length) li.remove();
       const text = ev.message || mcSay('Master Craftsman did not answer. Your message is kept.');
+      if (stopped && ev.stopped_note && foldSendNow(thread, note.request_id,
+          thread.querySelector(`[data-note="${ev.stopped_note.id}"]`), text)) {
+        answerStopped();
+        announce('Interrupted by Send now');
+        follow();
+        return;
+      }
       if (stopped) { const n = stoppedNotice(text); if (n) thread.append(n); }
       else thread.append(failureLine(text));
       announce(text);

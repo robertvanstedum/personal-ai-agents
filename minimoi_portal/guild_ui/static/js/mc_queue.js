@@ -15,6 +15,32 @@ const OTHER_SENDER = ['busy', 'not_next', 'not_queued'];
 // This tab may not send (Private, record mode unknown) or cannot (signed out): stop, and start again only when that changes.
 const may = () => live.known && !live.off;
 const QUEUE_ROUNDS = 6;          // at most five wait, so six rounds empty the queue
+// A saved partial is also a context receipt. Keep its note ID in the thread for
+// readback, but present the interruption once, on the owner's original message.
+export function foldSendNow(thread, requestId, partial, warning) {
+  if (!requestId || !partial || partial.dataset.authorKind !== 'platform'
+      || !/^mc-partial-[0-9a-f]{64}$/.test(partial.dataset.noteRequest || '')) return false;
+  const owner = thread.querySelector(`[data-author-kind="owner"][data-note-request="${CSS.escape(requestId)}"]`);
+  const body = partial.querySelector('.msg-text');
+  if (!owner || !body) return false;
+  let details = owner.querySelector('[data-send-now-details]');
+  if (!details) {
+    const empty = body.textContent.replace(/\s+/g, ' ').trim() ===
+      'Stopped · incomplete reply. No completion or action is implied. (No reply text was shown.)';
+    details = el('details', {class: 'small', 'data-send-now-details': partial.dataset.note});
+    details.append(el('summary', {}, empty ? 'Interrupted by Send now' : 'Interrupted by Send now · partial reply'));
+    if (!empty) details.append(el('p', {}, body.textContent));
+    details.append(el('p', {'data-stop-detail': ''}, 'Cancellation confirmed. No final answer was saved. Earlier actions may still run and usage may still be billed.'));
+    owner.append(details);
+  }
+  if (details.dataset.sendNowDetails !== partial.dataset.note) return false;
+  if (warning) details.querySelector('[data-stop-detail]').textContent = warning;
+  partial.hidden = true;
+  thread.querySelector(`[data-interrupted-request="${CSS.escape(requestId)}"][data-interrupted-state="cancelled"]`)?.remove();
+  owner.querySelector('[data-not-sent="cancelled"]')?.remove();
+  return true;
+}
+
 export function initQueue({ page, thread, dispatch, follow, readBack = async () => true, onView = () => {} }) {
   const bar = $('[data-mc-queue-bar]');
   const text = $('[data-mc-queue-text]');
@@ -95,7 +121,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     for (const e of v.recent || []) {
       const words = notSentWords(e);
       const row = words && noteRow(e.note_request_id);
-      if (row && !row.querySelector('[data-not-sent]')) row.append(el('p', { class: 'mc-queued small', 'data-not-sent': e.state }, words));
+      if (row && !row.querySelector('[data-not-sent], [data-send-now-details]')) row.append(el('p', { class: 'mc-queued small', 'data-not-sent': e.state }, words));
     }
     const line = barWords(v, here()) || (v.running?.conversation_id === here() && !thread.querySelector('[data-live-turn]') && !thread.querySelector(`[data-interrupted-request="${CSS.escape(v.running.note_request_id || '')}"]`)
       ? 'An earlier reply is still running. Its saved answer will appear here.' : '');
@@ -117,6 +143,11 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       const partial = noteRow(entry.previous_partial);
       const correction = noteRow(entry.note_request_id);
       if (!owner || !partial || !correction || partial.dataset.authorKind !== 'platform') continue;
+      const prior = v.recent.find(e => e.id === entry.outcome.previous_id && e.conversation_id === here()
+        && e.note_request_id === entry.outcome.previous_note);
+      if (prior?.state === 'cancelled' && prior.outcome?.reason === 'owner_stop_acknowledged') {
+        foldSendNow(thread, prior.note_request_id, partial);
+      }
       if (owner.nextElementSibling !== partial) owner.after(partial);
       if (partial.nextElementSibling !== correction) partial.after(correction);
       const replyId = entry.outcome.reply_note_id;
@@ -125,6 +156,29 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       if (v.running?.id === entry.id) {
         const liveReply = thread.querySelector('[data-live-turn]');
         if (liveReply && correction.nextElementSibling !== liveReply) correction.after(liveReply);
+      }
+    }
+  }
+
+  // A saved Send now receipt can outlive the ten-entry ledger window. Rebuild
+  // its link from send_now.key, never from adjacency, words or a timestamp.
+  async function foldHistory(v) {
+    if (!page.mc_send_now || !globalThis.crypto?.subtle || v.pause) return;
+    const receipts = new Map();
+    for (const n of thread.querySelectorAll('[data-author-kind="platform"][data-note-request^="mc-partial-"]:not([hidden])')) {
+      receipts.set(n.dataset.noteRequest, n);
+    }
+    if (!receipts.size) return;
+    for (const owner of thread.querySelectorAll('[data-author-kind="owner"][data-note-request]')) {
+      const id = owner.dataset.noteRequest;
+      if (v.running?.note_request_id === id || v.recent?.some(e => e.note_request_id === id)) continue;
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
+      const key = 'mc-partial-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      const receipt = receipts.get(key);
+      if (receipt && thread.contains(receipt) && thread.contains(owner)) {
+        foldSendNow(thread, id, receipt, 'The earlier reply was interrupted. Check any actions separately. Usage may still be billed.');
+        receipts.delete(key);
+        if (!receipts.size) break;
       }
     }
   }
@@ -156,6 +210,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     if (generation !== authGeneration) return { signedOut: true };
     needsReadback = !saved;
     orderInterruptions(r.body);
+    void foldHistory(r.body).catch(() => {});
     return r.body;
   }
 

@@ -29,6 +29,45 @@ _ACK = frozenset({"i","we","have","has","had","just","only","read","reads","rece
 _ACK_MARK = frozenset({"read","reads","received","acknowledged","acknowledge","noted","note","seen","opened",
                        "confirmed","confirm","reviewed","review"})
 
+# This path permits only an explicit request to ask one agent. Neither a
+# tool title nor an agent's suggestion supplies the recipient or the payload.
+FOLLOWUP = re.compile(
+    r"(?i)(?:(?:yes|ok|okay|sure)[, ]+)?(?:please +)?ask +(?P<agent>codex|claude code)"
+    r"(?: +(?:that|this|the same)(?: exact)? question)?"
+    r"(?:[, ]+(?:it|they|he|she) (?:may|might|could) have (?:some )?(?:better|more) context)?[.!]?")
+_OFFER = re.compile(r"(?i)\b(?:do you want me to|would you like me to|shall I|should I|can I) ask "
+                    r"(?P<agents>(?:codex|claude code)(?: or (?:codex|claude code))?)\b"
+                    r"(?: (?:that|this|your|the same)(?: exact)? question|"
+                    r" (?:to (?:check|search) (?:the )?(?:planning files|records|documentation) for|about) "
+                    r"(?P<topic>[\w.-]+(?: +[\w.-]+){0,5}))?\?")
+
+
+def thread_question(reader, cid, turn, recipient, principal):
+    """Resolve one adjacent informational question in the authenticated on-record conversation."""
+    from .work_threads import _keep_here
+    from .agent_ask import HANDOFF_WORDS
+    from core.mc_tools.service import _PR_NAMED
+    rows = reader(cid, turn, 0)
+    require(len(rows) >= 2)
+    question, offer = rows[-2:]
+    require(principal and question.get('who') == principal and question.get('author_kind') == 'owner')
+    require(offer.get('author_kind') == 'agent' and offer.get('who') == 'master_craftsman')
+    for row in (question, offer):
+        require(row.get('record_mode') == 'on_record' and (row.get('context') or {}).get('page') != 'voice')
+    offers = list(_OFFER.finditer(offer.get('text') or ''))
+    require(len(offers) == 1 and recipient in offers[0]['agents'].lower().split(' or '))
+    text = exact(question.get('text'))
+    # Avoid both automatic attachment paths (pasted handoffs and PR diffs).
+    require(not HANDOFF_WORDS.search(text) and not _PR_NAMED.search(text))
+    topic = offers[0]['topic']
+    if topic:
+        require(re.search(r'(?<!\w)' + re.escape(topic) + r'(?!\w)', text, re.I))
+    require(_question_line(text) and not _delegation(text) and not _keep_here(text))
+    require(re.match(r'(?i)^(?:(?:can|could|would) you (?:remind|tell) me )?(?:why|what|when|where|how|which|who)\b', text))
+    require(not re.search(r'(?i)[#;]|\b(?:files?|attached|attachments?|hand[ -]?off|pull request|private|confidential|only between us)\b', text))
+    return text
+
+
 def exact(text):
     require(isinstance(text, str) and 0 < len(text) <= 800 and text == text.strip()
             and scrub(text) == text and ledger._text(text, 800, 'question', multiline=False) == text

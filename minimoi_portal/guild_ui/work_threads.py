@@ -332,7 +332,11 @@ def words(made):
 
 
 def guide(conversation_id):
-    text = []
+    from .saved_handoff import DECISION_GUIDE
+    text = [DECISION_GUIDE,
+            "If Robert answers your offer to ask an agent by explicitly asking one named agent, "
+            "use minimoi_agent_ask for that recipient. The portal checks the previous owner question. "
+            "If ambiguous, ask which question he means. Never invent or broaden his request."]
     try:
         from . import agent_ask
         svc = agent_ask.service()
