@@ -563,9 +563,14 @@ print("PASS 17 nothing from before a reopening is sent or proposed, and a late f
 
 from jinja2 import Environment, FileSystemLoader
 pages = Environment(loader=FileSystemLoader(str(Path(work_threads.__file__).parent / "templates")), autoescape=True)
-html = pages.get_template("guild_floor/work_list.html").render(
-    works=work_threads.listing(), url_for=lambda name, **kw: f"/x/{name}/{kw.get('cid', '')}")
-assert "All work" in html and BARE in html and "<h2>Open</h2>" in html
+everything = work_threads.listing()
+shown = work_threads.browse(everything)
+html = pages.get_template("guild_floor/_work_list_body.html").render(
+    result=shown, filters={"q": "", "state": "", "since": "", "until": "", "waiting": ""}, qs={},
+    url_for=lambda name, **kw: f"/x/{name}/{kw.get('cid', '')}")
+assert BARE in html and "Everything else" in html and f"All · {len(everything)}" in html
+assert work_threads.browse(everything, q="no-such-thing-anywhere")["rows"] == []
+assert [w["ref"] for w in work_threads.browse(everything, q="no-such-thing-anywhere")["waiting"]] == [w["ref"] for w in everything if w["needs_owner"]]
 print("PASS 13 the lead proposes a conclusion, the owner settles and reopens it, and all work is listed")
 
 asked_on_thread = [r for r in os.listdir(os.path.join(root, "requests")) if work_threads.is_thread_request(root, r)]

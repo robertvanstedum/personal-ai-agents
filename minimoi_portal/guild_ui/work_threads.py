@@ -289,13 +289,64 @@ def reopen(conversation_id, command_id, reason, scrub=lambda t: t, root=None):
     return {}
 
 
+LIST_MAX = 200                                  # what the database function returns at most (waiting first, then newest)
+PAGE_SIZE = 50
+STATES = ("open", "stopped", "concluded")
+
+
 def listing():
     """Every piece of work the owner is on, newest first, with what it came to."""
     out = []
-    for w in client().works(OWNER, 200):
+    for w in client().works(OWNER, LIST_MAX):
         out.append({"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"],
                     "decision": w["decision"], "conversation": w["source_key"] if w["source_kind"] == SOURCE else None})
     return out
+
+
+def browse(works, q="", state="", since="", until="", waiting=False, page=1, size=PAGE_SIZE):
+    """One page of the owner's work (annex 60A R3, R6). What waits for him is always on the first screen: no search,
+    filter or page removes it, and its count is the full count. The counts per state ignore the filters."""
+    needle = (q or "").strip().lower()
+    state = state if state in STATES else ""
+    since, until = (d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d or "") else "" for d in (since, until))
+
+    def wanted(w):
+        if state and w["state"] != state:
+            return False
+        day = (w["at"] or "")[:10]
+        if (since and day < since) or (until and day > until):
+            return False
+        if needle and needle not in f"{w['ref']} {w['title']} {w['decision'] or ''}".lower():
+            return False
+        return True
+
+    needing = [w for w in works if w["needs_owner"]]
+    counts = {"waiting": len(needing), "all": len(works), **{s: sum(1 for w in works if w["state"] == s) for s in STATES}}
+    rest = [w for w in works if not w["needs_owner"] and wanted(w)] if not waiting else []
+    top = list(needing)                                    # never narrowed by a search or a filter
+    size = max(1, min(int(size), 200))
+    pages = max(1, -(-len(rest) // size))
+    page = max(1, min(int(page), pages))
+    return {"waiting": top, "rows": rest[(page - 1) * size: page * size], "counts": counts, "matched": len(top) + len(rest),
+            "page": page, "pages": pages, "size": size, "capped": len(works) >= LIST_MAX}
+
+
+_WAITING = {"at": 0.0, "n": None}
+
+
+def waiting_count(max_age=10.0):
+    """How many threads wait for the owner, for the link in the Guild menu. Kept for a few seconds so a page load costs
+    one database call at most every ten; a failure shows no count rather than a wrong one."""
+    now = time.time()
+    if _WAITING["n"] is not None and now - _WAITING["at"] < max_age:
+        return _WAITING["n"]
+    try:
+        n = sum(1 for w in listing() if w["needs_owner"])
+    except Exception as exc:
+        LOG.warning("waiting count unavailable (%s)", type(exc).__name__)
+        return None
+    _WAITING.update(at=now, n=n)
+    return n
 
 
 def _outcome(store, work):

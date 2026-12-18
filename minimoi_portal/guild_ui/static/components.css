@@ -1608,3 +1608,8 @@ body.gu .mc-panel:is([data-mode="floating"], [data-mode="docked"]) [data-mc-reco
 /* Let the thread yield height first. Never shrink a draft behind the composer. */
 [data-handoff-receipts] { flex: 0 0 auto; max-height: 28dvh; overflow: auto; }
 :has(> .mc-handoffs) > [data-handoff-receipts] { flex-shrink: 1; }
+
+/* All work (ticket 959): the link in the Guild header, with how many threads wait for the owner. */
+.gu .workshop-work { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--r6-soft); font: 15px var(--r6-sans); text-decoration: none; white-space: nowrap; }
+.gu .workshop-work:hover, .gu .workshop-work[aria-current="page"] { color: var(--r6-ink); }
+.gu .workshop-work-count { background: var(--gu-accent); color: var(--gu-on-dark); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 18px; min-width: 18px; text-align: center; }

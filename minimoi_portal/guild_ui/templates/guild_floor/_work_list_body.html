@@ -1,0 +1,49 @@
+{# The All work list. Standalone-renderable (the tests do): it needs result, filters and url_for. #}
+{% macro row(w, needs) %}
+<li class="card wt-row{% if needs %} needs{% endif %}">
+  <p class="wt-line"><span class="wt-title">{% if w.conversation %}<a href="{{ url_for('.work_thread', cid=w.conversation) }}">{{ w.ref }} · {{ w.title }}</a>{% else %}{{ w.ref }} · {{ w.title }}{% endif %}</span>
+    <span class="wt-state{% if needs %} needs{% endif %}">{% if needs %}Waiting for you{% else %}{{ {'open': 'Open', 'stopped': 'Stopped', 'concluded': 'Concluded'}.get(w.state, w.state) }}{% endif %}</span></p>
+  {% if w.decision %}<p class="wt-body">{{ w.decision }}</p>{% endif %}
+  <p class="meta">last activity {{ w.at[:16] | replace('T', ' ') }} UTC</p>
+</li>
+{% endmacro %}
+{% if result is none %}
+  <p role="alert">The list could not be read just now. Nothing is lost; reload to try again.</p>
+{% elif not result.counts.all %}
+  <p>No work threads yet. Ask Codex, Claude Code or Grok in a conversation and one starts.</p>
+{% else %}
+  <p class="wt-counts" aria-label="Counts">
+    <a class="chip" href="{{ url_for('.work_list', waiting='1') }}">Waiting for you · {{ result.counts.waiting }}</a>
+    <a class="chip" href="{{ url_for('.work_list', state='open') }}">Open · {{ result.counts.open }}</a>
+    <a class="chip" href="{{ url_for('.work_list', state='stopped') }}">Stopped · {{ result.counts.stopped }}</a>
+    <a class="chip" href="{{ url_for('.work_list', state='concluded') }}">Concluded · {{ result.counts.concluded }}</a>
+    <a class="chip" href="{{ url_for('.work_list') }}">All · {{ result.counts.all }}</a>
+  </p>
+  <form class="wt-filters" method="get" action="{{ url_for('.work_list') }}" role="search">
+    <div><label for="f-q">Search title, label or conclusion</label><input id="f-q" type="search" name="q" value="{{ filters.q }}" maxlength="100"></div>
+    <div><label for="f-state">State</label>
+      <select id="f-state" name="state">{% for v, t in [('', 'Any'), ('open', 'Open'), ('stopped', 'Stopped'), ('concluded', 'Concluded')] %}<option value="{{ v }}"{% if filters.state == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div><label for="f-since">Active from</label><input id="f-since" type="date" name="since" value="{{ filters.since }}"></div>
+    <div><label for="f-until">Active until</label><input id="f-until" type="date" name="until" value="{{ filters.until }}"></div>
+    <div><label for="f-waiting"><input id="f-waiting" type="checkbox" name="waiting" value="1"{% if filters.waiting %} checked{% endif %}> Waiting for you only</label></div>
+    <div><button class="btn" type="submit">Apply</button> <a class="btn-quiet" href="{{ url_for('.work_list') }}">Clear</a></div>
+  </form>
+  {% if result.waiting %}
+    <h2 class="h2">Waiting for you · {{ result.waiting | length }} <span class="small">always shown</span></h2>
+    <ul class="wt-rows">{% for w in result.waiting %}{{ row(w, true) }}{% endfor %}</ul>
+  {% endif %}
+  {% if result.rows %}
+    <h2 class="h2">{{ 'Matching' if (filters.q or filters.state or filters.since or filters.until) else 'Everything else' }} · page {{ result.page }} of {{ result.pages }}</h2>
+    <ul class="wt-rows">{% for w in result.rows %}{{ row(w, false) }}{% endfor %}</ul>
+  {% elif not result.waiting %}
+    <p>Nothing matches. <a href="{{ url_for('.work_list') }}">Clear the filters</a>.</p>
+  {% endif %}
+  {% if result.pages > 1 %}
+  <nav class="wt-pager" aria-label="Pages">
+    <a class="btn-quiet" href="{{ url_for('.work_list', page=result.page - 1, **qs) }}"{% if result.page <= 1 %} aria-disabled="true" tabindex="-1"{% endif %}>← Newer</a>
+    <span class="small">Page {{ result.page }} of {{ result.pages }}</span>
+    <a class="btn-quiet" href="{{ url_for('.work_list', page=result.page + 1, **qs) }}"{% if result.page >= result.pages %} aria-disabled="true" tabindex="-1"{% endif %}>Older →</a>
+  </nav>
+  {% endif %}
+  {% if result.capped %}<p class="meta">The most recent {{ result.counts.all }} threads are listed, with everything waiting for you first. Older work is not shown yet.</p>{% endif %}
+{% endif %}
