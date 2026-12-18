@@ -33,6 +33,17 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, work_threads, pg_temp AS $$
 CREATE OR REPLACE FUNCTION work_threads.correction_pending(inst text, wid uuid, reopened bigint)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, work_threads, pg_temp AS $$
   SELECT EXISTS (
+    SELECT 1 FROM message q JOIN message held
+      ON (held.installation, held.work_id, held.reply_no) = (q.installation, q.work_id, q.no)
+    WHERE q.installation = inst AND q.work_id = wid AND q.kind = 'ask'
+      AND q.no > coalesce(reopened, 0) AND held.kind = 'note' AND held.author = q.target
+      AND held.command_id = left(encode(sha256(convert_to(
+          'cap-hold:' || wid::text || ':' || q.no::text || ':' || held.no::text, 'UTF8')), 'hex'), 32)::uuid
+      AND EXISTS (SELECT 1 FROM message pause WHERE pause.installation = inst AND pause.work_id = wid
+                  AND pause.no = held.no + 1 AND pause.kind = 'system' AND pause.author = q.target)
+      AND NOT EXISTS (SELECT 1 FROM message r WHERE r.installation = inst AND r.work_id = wid
+                      AND r.kind = 'answer' AND r.reply_no = q.no)
+  ) OR EXISTS (
     SELECT 1 FROM message q JOIN message old_answer
       ON (old_answer.installation, old_answer.work_id, old_answer.no) = (q.installation, q.work_id, q.reply_no)
     WHERE q.installation = inst AND q.work_id = wid AND q.kind = 'ask'

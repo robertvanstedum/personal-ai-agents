@@ -291,6 +291,10 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
+    from .release import refusal
+    blocked = refusal(to) or refusal(frm)
+    if blocked and not _request(root, request_id):
+        raise Refused("invalid", blocked)
     if frm not in ACTORS:
         raise Refused("invalid", "Unknown sender.")
     if to not in RECIPIENTS:

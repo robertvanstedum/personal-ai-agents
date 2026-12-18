@@ -18,6 +18,7 @@ import time
 import uuid
 
 from core import agent_requests as ar
+from core.agent_requests import release
 
 LOG = logging.getLogger("guild_ui.work_threads")
 OWNER, LEAD = "owner", "mc"
@@ -192,7 +193,9 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None):
         made.append({"request_id": None, "to": who, "ok": ok, "error": error, "thread": True})
 
     for who in dict.fromkeys(to):
-        if who not in AGENTS:
+        if release.refusal(who):
+            no(who, release.refusal(who))
+        elif who not in AGENTS:
             no(who, f"{NAMES.get(who, who)} is not connected to work threads yet, so nothing was put to it.")
         elif files:
             no(who, "Files can't go on a work thread yet, so nothing was put to it.")
@@ -392,7 +395,7 @@ def dispatch(root, svc=None):
         if a["source_key"] in blocked:
             continue
         to = a["target"]
-        if docs[(a["work"], a["no"])] or to in busy or to not in AGENTS or not svc.listening(to):
+        if docs[(a["work"], a["no"])] or release.refusal(to) or to in busy or to not in AGENTS or not svc.listening(to):
             continue
         try:
             rid = _hand_over(root, store, a)
@@ -531,6 +534,8 @@ def _ask_lookup(root, work, who, rid, found, asked):
 
 def lookup_next(root):
     """The oldest proposal whose commit the runner should read now."""
+    if release.restricted():
+        return None
     for e in _lookups(root):
         if e["failed"]:
             continue
@@ -735,7 +740,7 @@ def _runner_mark(root):
 def runner_ready(root):
     """The program that would carry out a merge has asked for work just now. Without it there is nothing to approve."""
     try:
-        return time.time() - os.path.getmtime(_runner_mark(root)) < RUNNER_SEEN_S
+        return not release.restricted() and time.time() - os.path.getmtime(_runner_mark(root)) < RUNNER_SEEN_S
     except OSError:
         return False
 
@@ -761,11 +766,15 @@ def programs(root):
         else:
             state = ("connected" if time.time() - seen < RUNNER_SEEN_S else
                      "not connected since " + time.strftime("%H:%M UTC", time.gmtime(seen)))
+        if name == "Merge runner" and release.restricted():
+            state = "disabled for staging 1.3"
         out.append({"name": name, "state": state})
     return out
 
 
 def effect_claim(root):
+    if release.restricted():
+        return None
     effect = client().claim(EXECUTOR)
     with open(_runner_mark(root), "a"):           # only a runner the record accepts counts as connected
         os.utime(_runner_mark(root), None)
@@ -773,6 +782,8 @@ def effect_claim(root):
 
 
 def effect_start(work, proposal_no, approval_no, execution, target):
+    if release.restricted():
+        return False
     return client().start(work, EXECUTOR, proposal_no, approval_no, execution, target)
 
 
@@ -796,6 +807,8 @@ def decide(svc, conversation_id, command_id, proposal_no, digest, yes):
             return {"refused": {"key_conflict": "That is not the proposal you were shown.",
                                 "answered": "That proposal has already been settled."}.get(exc.code, "Not recorded.")}
         return {}
+    if yes and release.restricted():
+        return {"refused": "Merge execution is disabled for staging 1.3."}
     if yes and not runner_ready(svc.root):
         return {"refused": "Nothing can carry this out yet: the merge runner is not connected."}
     try:
@@ -855,7 +868,9 @@ def presence(svc, asks=()):
     answering = {who for who, d in docs if _open(d) and d["stage"] in ("acknowledged", "working")}
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
-        if svc.listening(who):
+        if release.refusal(who):
+            state = "disabled for staging 1.3"
+        elif svc.listening(who):
             state = "answering a question" if who in answering else "connected"
         elif age is None:
             state = "not connected, never seen"

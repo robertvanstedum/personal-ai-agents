@@ -37,14 +37,19 @@
   function stopButton(conversationId, turnId) {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'btn-mini'; button.textContent = 'Stop';
+    const shownAt = generation;
+    const current = () => cid === conversationId && generation === shownAt && button.isConnected;
     button.onclick = async () => {
+      if (!current() || button.disabled) return;
       button.disabled = true;
       try {
         const result = await api('history/conversations/' + encodeURIComponent(conversationId) + '/turns/' + encodeURIComponent(turnId) + '/stop', {});
+        if (!current()) { refreshList(true); return; }
         button.textContent = result.stop_requested ? 'Stop requested' : 'Answer already saved';
         state.textContent = result.stop_requested ? 'Stop requested; already-started work may still finish.' : 'Saved';
         signature = ''; await reload();
       } catch (_) {
+        if (!current()) return;
         button.disabled = false; state.textContent = 'Stop not confirmed. You can try Stop again.';
       }
     };
@@ -285,9 +290,16 @@
     if (selected) { conversation = selected; showTitle(selected); }
     paintList();
   }
-  function refreshList() {   // one read at a time; a request while one runs is folded into it
-    if (listing) return listing;
-    listing = loadList().catch(() => {}).finally(() => { listing = null; });
+  let listInvalidated = false;
+  function refreshList(afterCompletion = false) {
+    if (listing) {
+      if (afterCompletion === true) listInvalidated = true;
+      return listing;
+    }
+    listing = loadList().catch(() => {}).finally(() => {
+      listing = null;
+      if (listInvalidated) { listInvalidated = false; return refreshList(); }
+    });
     return listing;
   }
   filter.addEventListener('input', paintList);
@@ -348,7 +360,11 @@
     try { await api('history/selection', {device, conversation_id:wanted}); } catch (_) { state.textContent = 'That conversation could not be opened.'; }
   }
   (async()=>{try{await openLinked();const d=await api('history/selection?device='+encodeURIComponent(device)); voiceConversation=d.voice_conversation_id; await select(d.conversation_id,d.conversation,true);window.cosHistory.ready=true;document.dispatchEvent(new CustomEvent('cos:history-ready'));}catch(_){state.textContent='History is unavailable. Nothing will be sent until it returns.';}})();
-  document.addEventListener('cos:turn-completed', () => { reload().catch(() => {}); });
+  document.addEventListener('cos:turn-completed', event => {
+    const id = event.detail?.id;
+    if (id && conversations.some(c => c.conversation_id === id && (c.pending_count || c.queued_count))) refreshList(true);
+    if (!id || id === cid) reload().catch(() => {});
+  });
   setInterval(()=>{if(!document.hidden)reload().catch(()=>{state.textContent='History could not be refreshed.';});},5000);
 })();
 // ── One voice at a time beside MC (FF-04, #526). With MC open in #mc-both both pages have a microphone. MC's pane posts a

@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from datetime import datetime, timezone
-from core.agent_requests import ledger
+from core.agent_requests import ledger, release
 from core.mc_tools import card_reads
 from . import send_cards
 from .card_context import lock
@@ -122,6 +122,7 @@ def proposal(svc, tasks, principal, cid, turn, words, recipients, label, *, earl
     named = {send_cards.agent_id(m[0]) for m in send_cards._NAMED.finditer(visible.lower().replace('claude-code','claude code'))}
     require(len(recipients)==1 and named==set(recipients), 'Which one managed agent should receive it?')
     to = recipients[0]
+    require(not release.refusal(to), release.refusal(to))
     require(to in ('codex','claude-code','grok'))
     with lock(svc.root):
         store = send_cards.Store(svc.root)
@@ -265,6 +266,7 @@ def action(svc,tasks,principal,cid,code,op,session,challenge='',edit='', *, earl
             c['state']='cancelled'
             store._save(cid,doc)
             return dict(state='cancelled')
+        require(not release.refusal(b['to']), release.refusal(b['to']))
         if (b.get('source_note') or b.get('choices')) and not b.get('parent'):
             from .handoff_continuity import assignment_choices, carried_context, choices
             if b.get('bound_context') or b.get('carry_report'):

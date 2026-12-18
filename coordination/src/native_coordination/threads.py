@@ -1,5 +1,7 @@
 """Work threads (Spec 60, annex 60A): the client for work_threads.*, and the operator's install and grant."""
 from importlib.resources import files
+import hashlib
+import uuid
 import os
 import json
 
@@ -98,29 +100,58 @@ class Threads:
             call("ack_v1", agent, served)
             offset = served
             latest = None
+            held = None
+            if not body.strip() or len(body) > 16000:
+                raise Refused("invalid")
+
+            def annotated(prefix):
+                value = prefix + body
+                if len(value) > 16000:
+                    return value[:15930] + "\n[cut here: the full report is in the conversation]"
+                return value
+
+            held_text = annotated(f"[Outdated report on #{ask}, held at the cap. Input through #{served}.]\n")
             while True:
                 page = call("read_v1", lead, offset, 200)
                 for message in page["messages"]:
                     if message["kind"] == "answer" and message["reply_no"] == ask:
                         return "already_recorded"
+                    if (message["kind"] == "note" and message["author"] == agent
+                            and message["reply_no"] == ask and message["body"] == held_text):
+                        held = message["no"]
                     if message["kind"] == "note" and message["author"] == owner:
                         latest = message["no"]
                 if not page["messages"] or page["next"] >= page["work"]["head"]:
                     break
                 offset = page["next"]
+            if page["work"]["state"] != "open":
+                return "held"
             if latest:
                 question = (f"Update your answer to message {ask}. Your previous input ended at "
                             f"message {served}. Read the owner's later notes through #{latest} "
                             "in the attached thread and return a corrected report only.")
-                body = (f"[Outdated answer to #{ask}. Input through #{served}, owner update #{latest}.]\n"
-                        + body)
-            if not body.strip() or len(body) > 16000:
-                raise Refused("invalid")
+                if held:
+                    body = f"Report held at message #{held}."
+                body = annotated(f"[Outdated answer to #{ask}. Input through #{served}, owner update #{latest}.]\n")
+                cur.execute("SAVEPOINT before_reply")
             result = call("post_v1", agent, str(answer_id), "answer", body, None, ask, None)
+            stopped = call("read_v1", lead, result["no"], 1)["work"]["state"] == "stopped"
             if latest:
+                if stopped:
+                    # Message 20 pauses this work. Keep the report as a linked note
+                    # and the original ask outstanding until the owner resumes.
+                    cur.execute("ROLLBACK TO SAVEPOINT before_reply")
+                    # Bind the hold to the locked append position. A second cap after
+                    # a resume gets a distinct receipt and references the first report.
+                    stamp = f"cap-hold:{work}:{ask}:{result['no']}"
+                    hold_id = uuid.UUID(bytes=hashlib.sha256(stamp.encode()).digest()[:16])
+                    if held:
+                        held_text = f"Correction still held at the cap. See report #{held}."
+                    call("post_v1", agent, str(hold_id), "note", held_text, None, ask, None)
+                    return "held_at_cap"
                 call("post_v1", lead, str(refresh_id), "ask", question, agent, result["no"], None)
                 return "refresh_requested"
-            return "current"
+            return "recorded_at_cap" if stopped else "current"
 
     def _call(self, query, args):
         try:

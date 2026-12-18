@@ -40,6 +40,15 @@ def exercise(tmp,who):
     reject(lambda:propose(0,'Ask '+label+' for the location and summary','locate'))
     reject(lambda:propose(0,'Ask '+label+' to read a saved review','read'))
     h.remember(root,cid,'1',doc)
+    if who=='grok':
+        try:
+            propose(1,'Please save my review then ask Grok to review the document.','review')
+        except ValueError as exc:
+            assert 'disabled for staging 1.3' in str(exc)
+        else:
+            raise AssertionError('excluded staging participant received a preview')
+        assert not Relay(root).pull()
+        return
     c=propose(1,'Please save my review then ask '+label+' to review the document.','review')
     assert c['id']==propose(1,'Please save my review then ask '+label+' to review the document.','review')['id']
     k=preview(c)

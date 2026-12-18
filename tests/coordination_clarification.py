@@ -32,8 +32,8 @@ svc.link_base = "/guild-next"
 ledger.arm(root, "codex")
 first = "Why did we choose to leave Kafka out?"
 note = "Compare only the staging design."
-for late in (False, True):
-    cid = "c-aaaaaaaaaaa" + str(int(late))
+for index, (late, cap) in enumerate(((False, False), (True, False), (True, True), (False, True))):
+    cid = "c-aaaaaaaaaaa" + str(index)
     rid = svc.ask({"id":cid},{"text":first},"owner-"+cid,["codex"])[0]["request_id"]
     assert rid
     def clarify():
@@ -48,11 +48,40 @@ for late in (False, True):
     ledger.receipt(root,rid,"codex")
     if late:
         clarify()
-    ledger.result(root,rid,"codex","Prior answer" if late else "Correct answer")
+    if cap:
+        store=wt.client()
+        work=wt.find(cid)
+        for i in range(19):
+            store.post(work,"codex",wt.key("cap",cid,str(i)),"note",f"progress {i}")
+    ledger.result(root,rid,"codex",("Prior answer" + "x"*15988) if late else "Correct answer")
     for _ in range(2):
         wt.tick(root,send=True)
     store=wt.client()
     work=wt.find(cid)
+    if cap:
+        view=store.read(work,"owner")
+        print("Cap outcome",view["work"]["state"],view["messages"][-1]["kind"])
+        assert view["work"]["state"]=="stopped"
+        assert not store.pending("mc")
+        if not late:
+            assert sum(m["body"]=="Correct answer" for m in view["messages"])==1
+            store.resume(work,"owner",wt.key("resume",cid))
+    if cap and late:
+        assert sum("Prior answer" in m["body"] for m in view["messages"])==1
+        try:
+            store.conclude(work,"owner",wt.key("held",cid),yes=True,words="Premature")
+        except threads.Refused as exc:
+            assert exc.code=="invalid"
+        else:
+            raise AssertionError("closed during cap recovery")
+        store.resume(work,"owner",wt.key("resume",cid))
+        for i in range(19):
+            store.post(work,"codex",wt.key("second",cid,str(i)),"note",f"progress {i}")
+        wt.tick(root,send=True)
+        assert store.read(work,"owner")["work"]["state"]=="stopped"
+        store.resume(work,"owner",wt.key("resume-again",cid))
+        wt.tick(root,send=True)
+        wt.tick(root,send=True)
     if late:
         (pending,)=store.pending("mc")
         assert pending["work"]==str(work)
@@ -73,6 +102,8 @@ for late in (False, True):
     assert not store.pending("mc")
     messages=store.read(work,"owner")["messages"]
     assert sum(m["kind"]=="ask" for m in messages)==1+int(late)
+    if late:
+        assert sum("Prior answer" in m["body"] for m in messages)==1
     assert sum(m["body"]=="Correct answer" for m in messages)==1
     store.conclude(work,"owner",wt.key("done",cid),yes=True,words="Verified")
     print("PASS", "after" if late else "before", "pickup, linked answer and conclusion")
@@ -104,3 +135,12 @@ with patch.object(api,"_conversations",return_value=SimpleNamespace(get=lambda c
     assert not marker.exists()
     assert ledger.read_attachment(root,rid).count(note)==1
 print("PASS failed mirror warns, preserves note reference, checks ownership and blocks stale dispatch")
+
+# A linked progress note on its own is not a correction.
+cid="c-123456789abc"
+svc.ask({"id":cid},{"text":first},"progress",["codex"])
+work=wt.find(cid)
+ask=next(m["no"] for m in store.read(work,"owner")["messages"] if m["kind"]=="ask")
+store.post(work,"codex",wt.key("ordinary",cid),"note","Working",reply_no=ask)
+store.conclude(work,"owner",wt.key("ordinary-close",cid),yes=True,words="No longer needed")
+print("PASS ordinary linked note does not bar an owner conclusion")

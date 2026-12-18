@@ -632,6 +632,9 @@ class AskService:
         return re.sub(r"[^\w .,;:/\-]", "", err[len("blocked:"):])[:160]
 
     def listening(self, to: str) -> bool:
+        from core.agent_requests.release import refusal
+        if refusal(to):
+            return False
         age = ar.armed_age(self.root, to)
         if age is None or age > LISTENING_S:
             return False
@@ -666,7 +669,8 @@ class AskService:
             if who in seen:
                 continue
             seen.add(who)
-            gone = _unavailable(who, self.root, NAMES)          # chain break 16: an agent at its limit is never sent work
+            from core.agent_requests.release import refusal
+            gone = refusal(who) or _unavailable(who, self.root, NAMES)          # chain break 16: an agent at its limit is never sent work
             if gone:
                 made.append({"request_id": None, "to": who, "ok": False, "unavailable": True, "error": gone})
                 continue

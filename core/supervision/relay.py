@@ -103,10 +103,11 @@ class Relay:
 
     def pull(self) -> list[dict]:
         """Open requests for the Mac to take, oldest first, at most MAX_PULL."""
+        from core.agent_requests.release import refusal
         out = []
         for rid in L._all_ids(self.root):
             doc = L.load(self.root, rid)
-            if (doc and self._eligible(doc) and doc["closed"] is None and not self.relayed(rid)
+            if (doc and self._eligible(doc) and not refusal(doc["request"]["to"]) and doc["closed"] is None and not self.relayed(rid)
                     and not (self.held and self.held(doc))):
                 out.append(doc)
         out.sort(key=lambda d: L._order(self.root, d))

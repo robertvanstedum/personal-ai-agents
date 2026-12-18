@@ -457,7 +457,15 @@ function pendingIsLast() {
   return !pendingSeenAt || created >= pendingSeenAt;
 }
 
+let pendingView = 0, pendingRead = 0;
+const pendingReplies = new Set();
+document.addEventListener('cos:conversation', () => {
+  pendingView++;
+  const box = document.getElementById('cos-pending');
+  if (box) { box.replaceChildren(); box.hidden = true; }
+});
 async function paintPending() {
+  const view = pendingView, read = ++pendingRead;
   const box = document.getElementById('cos-pending');
   const cid = window.cosHistory?.conversationId;
   if (!box || !cid) return;
@@ -466,6 +474,7 @@ async function paintPending() {
     const res = await fetch('/ui/pending?conversation_id=' + encodeURIComponent(cid), { headers: { Accept: 'application/json' }, cache: 'no-store' });
     data = await res.json();
   } catch (err) { return; }
+  if (view !== pendingView || read !== pendingRead || cid !== window.cosHistory?.conversationId) return;
   const items = Array.isArray(data.items) ? data.items : [];
   box.replaceChildren();
   if (!items.length) { box.hidden = true; return; }
@@ -519,24 +528,35 @@ async function paintPending() {
 function pendingReply(text) {
   const cid = window.cosHistory?.conversationId;
   if (!cid || attached.length || !PENDING_WORDS.test(text)) return false;
+  if (!window.cosHistory.ready || pendingReplies.has(cid)) return true;
+  const view = pendingView, version = draftVersion;
+  const current = () => view === pendingView && window.cosHistory?.ready &&
+    window.cosHistory.conversationId === cid && version === draftVersion &&
+    !attached.length && !uploading && sendInput.value.trim() === text;
+  pendingReplies.add(cid);
   fetch('/ui/pending/reply', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() },
     body: JSON.stringify({ conversation_id: cid, text }) })
-    .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
-    .then((res) => {
-      const body = res.data || {};
-      const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
-        && !(body.outcome === 'gone' && !body.action);
-      if (!taken) { deliverPendingFallback(text); return; }
+    .then(async res => {
+      const body = await res.json();
+      if (!res.ok || typeof body?.handled !== 'boolean' || body.available === false) throw new Error('unknown');
+      if (!current()) return;
+      if (!body.handled || body.outcome === 'ignored' || (body.outcome === 'gone' && !body.action)) {
+        return deliverPendingFallback(text);
+      }
       sendInput.value = '';
       window.cosHistory.persistDraft();
       paintPending();
     })
-    .catch(() => deliverPendingFallback(text));
+    .catch(() => {
+      if (view === pendingView && cid === window.cosHistory?.conversationId)
+        window.MiniMoiNotices?.show('cos-pending-reply', 'Approval status unconfirmed. Check the original conversation before retrying.');
+    })
+    .finally(() => pendingReplies.delete(cid));
   return true;
 }
 
 function deliverPendingFallback(text) {
-  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length) return queueMessage(text, []);
+  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length || queueWrites.has(window.cosHistory.conversationId)) return queueMessage(text, attached);
   pendingSeenAt = Date.now();
   const requestId = window.cosHistory.requestId(text, []);
   if (!requestId) return;
@@ -602,7 +622,7 @@ async function sendMessage() {
   if (!window.cosHistory?.ready) return;
   pendingSeenAt = Date.now();
   // While CoS works, or while others already wait, a new message joins the line: it never jumps it.
-  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length) return queueMessage(text, files);
+  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length || queueWrites.has(window.cosHistory.conversationId)) return queueMessage(text, files);
   const requestId = window.cosHistory.requestId(text, files);
   if (!requestId) return;
   sendInput.value = '';
@@ -678,8 +698,62 @@ window.cosTurnRunning = false;
 // Each write names its path inside fetch('…') itself: the portal prefixes only those literals (proxy._rewrite_js).
 const queueInit = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...cosWriteHeaders() }, body: JSON.stringify(body) });
 
+// Keep each uncertain submission separate from the draft being typed.
+const recoveredQueues = new Map();
+function recoveredDrafts(id) {
+  if (!recoveredQueues.has(id)) {
+    let rows;
+    try { rows = JSON.parse(sessionStorage.getItem('cos-recovery:' + id)); } catch (_) {}
+    recoveredQueues.set(id, Array.isArray(rows) ? rows : []);
+  }
+  return recoveredQueues.get(id);
+}
+function storeRecovered(id) {
+  try { sessionStorage.setItem('cos-recovery:' + id, JSON.stringify(recoveredDrafts(id))); }
+  catch (_) { window.MiniMoiNotices?.show('cos-recovery', 'Keep this tab open to recover your draft.'); }
+}
+function recoverSubmission(id, text, files) {
+  const active = window.cosHistory.conversationId === id && window.cosHistory.ready;
+  if (active && !sendInput.value && !attached.length) {
+    sendInput.value = text;
+    attached = files;
+    renderTray();
+    window.cosHistory.persistDraft();
+  } else if (active || !window.cosHistory.restoreQueueDraft(id, text, files)) {
+    recoveredDrafts(id).push({text, files});
+    storeRecovered(id);
+    if (active) renderQueue();
+  }
+}
+function renderRecovery() {
+  const id = window.cosHistory?.conversationId;
+  if (!id || !window.cosHistory.ready) return;
+  const drafts = recoveredDrafts(id);
+  if (!drafts.length) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-mini';
+  button.textContent = 'Recover draft (' + drafts.length + ') · check chat before resending';
+  button.onclick = () => {
+    if (!window.cosHistory.ready || window.cosHistory.conversationId !== id || !drafts.length) return;
+    if (sendInput.value || attached.length || uploading) {
+      button.textContent = 'Finish your current draft first';
+      return;
+    }
+    const row = drafts.shift();
+    sendInput.value = row.text;
+    attached = row.files;
+    renderTray();
+    window.cosHistory.persistDraft();
+    storeRecovered(id);
+    renderQueue();
+  };
+  queueBox.append(button);
+}
+
 function renderQueue() {
   queueBox.replaceChildren();
+  renderRecovery();
   if (queueUnavailable) {
     queueBox.hidden = false;
     const retry = document.createElement('button');
@@ -690,7 +764,7 @@ function renderQueue() {
     queueBox.append(retry);
     return;
   }
-  queueBox.hidden = !queued.length;
+  queueBox.hidden = !queued.length && !queueBox.childElementCount;
   if (!queued.length) return;
   const head = document.createElement('div');
   head.className = 'cos-queue-head';
@@ -765,8 +839,31 @@ async function loadQueue() {
   }
 }
 
+const queueWrites = new Map();
 async function queueMessage(text, files) {
   const conversationId = window.cosHistory.conversationId;
+  const prior = queueWrites.get(conversationId);
+  if (prior) {
+    // Leave the later draft in its editor until the preceding save is known.
+    const version = draftVersion;
+    const originalFiles = JSON.stringify(files.map(f => [f.file_id, f.name]));
+    const saved = await prior;
+    if (!saved || version !== draftVersion || !window.cosHistory.ready ||
+        window.cosHistory.conversationId !== conversationId ||
+        sendInput.value.trim() !== text || attached !== files || uploading ||
+        JSON.stringify(attached.map(f => [f.file_id, f.name])) !== originalFiles) return;
+  }
+  const write = saveQueuedMessage(conversationId, text, files);
+  queueWrites.set(conversationId, write);
+  try { return await write; }
+  finally { if (queueWrites.get(conversationId) === write) queueWrites.delete(conversationId); }
+}
+
+let draftVersion = 0;
+sendInput.addEventListener?.('input', () => { draftVersion++; });
+document.addEventListener('cos:conversation', () => { draftVersion++; });
+
+async function saveQueuedMessage(conversationId, text, files) {
   const body = { conversation_id: conversationId, request_id: crypto.randomUUID(), text,
                  attachments: files.map(f => ({ file_id: f.file_id, name: f.name })) };
   sendInput.value = ''; attached = []; renderTray(); window.cosHistory.persistDraft();
@@ -778,19 +875,13 @@ async function queueMessage(text, files) {
       // The POST may already have succeeded. Read back without repeating it.
       const saved = window.cosHistory.conversationId === conversationId ? await loadQueue() : [];
       if (!saved.some(q => q.request_id === body.request_id)) {
-        if (window.cosHistory.conversationId === conversationId && window.cosHistory.ready) {
-          if (!sendInput.value && !attached.length) {
-            sendInput.value = text; attached = files; renderTray(); window.cosHistory.persistDraft();
-          }
-        } else {
-          window.cosHistory.restoreQueueDraft(conversationId, text, files);
-        }
+        recoverSubmission(conversationId, text, files);
         window.MiniMoiNotices?.show('cos-queue', 'Queue save unconfirmed. Check the original conversation before retrying.');
         return;
       }
       if (window.cosHistory.conversationId !== conversationId) return;
       if (window.cosHistory.ready && !window.cosTurnRunning && !window.cosHistory.pendingTurn) drainQueue();
-      return;
+      return true;
     }
     if (window.cosHistory.conversationId === conversationId) {
       window.MiniMoiNotices?.clear('cos-queue');
@@ -800,20 +891,12 @@ async function queueMessage(text, files) {
       renderQueue();
       if (!window.cosTurnRunning && window.cosHistory.ready && !window.cosHistory.pendingTurn) drainQueue();
     }
+    return true;
   } catch (e) {
-    if (window.cosHistory.conversationId !== conversationId || !window.cosHistory.ready) {
-      const saved = window.cosHistory.restoreQueueDraft(conversationId, text, files);
-      window.MiniMoiNotices?.show('cos-queue', saved
-        ? 'Queueing failed. Your draft is in the original chat.'
-        : 'Queueing failed. Check the original chat before retrying.');
-      return;
-    }
-    if (!sendInput.value.trim()) sendInput.value = text;
-    if (!attached.length) { attached = files; renderTray(); }
-    window.cosHistory.persistDraft();
+    recoverSubmission(conversationId, text, files);
     window.MiniMoiNotices?.show('cos-queue', e.message === 'queue_full'
       ? 'Five messages are already queued. Your draft is kept.'
-      : 'That message could not be queued. Your draft is kept.');
+      : 'Queue save unconfirmed. Check the original chat before retrying.');
   }
 }
 
