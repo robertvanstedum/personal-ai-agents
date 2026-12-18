@@ -1,5 +1,6 @@
 // The thread page: reads what is new every 1.5 s (10 s while the tab is hidden) and adds the owner's notes.
-const api = document.body.dataset.api;
+const root = document.getElementById('wt');
+const api = root.dataset.api;
 const $ = id => document.getElementById(id);
 let after = 0;
 let names = {};
@@ -8,6 +9,7 @@ let shownTo = 0;                          // the last number on screen
 let toldTo = 0;                           // the last number reported as shown
 let timer = null;
 let busy = false;
+let more = false;                         // the read stopped at its limit, with more behind it
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -16,10 +18,16 @@ function el(tag, className, text) {
   return node;
 }
 
-let lastSaid = null;
+const WINDOW = 50;                        // how many messages are drawn at first, and added by each "Show earlier"
+let all = [];                             // every message read so far, in order
+let from = 0;                             // index in `all` of the first message drawn
+let primed = false;                       // false until the whole thread has been read once; nothing is drawn or reported before
+let owned = 0;                            // how far the owner had read when the page opened
 
-function line(m) {
+function line(i) {
+  const m = all[i];
   const li = el('li', m.kind === 'system' ? 'system' : (m.author === 'owner' ? 'owner' : ''));
+  li.dataset.no = m.no;
   if (m.kind === 'system') {
     li.textContent = m.body.replace(/^(\S+)/, who => names[who] || who);
     return li;
@@ -29,10 +37,65 @@ function line(m) {
   const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
-  if (m.kind === 'ask' && m.body === lastSaid) li.append(meta);
-  else li.append(meta, el('p', 'body', m.body));
-  if (m.kind === 'request' || m.kind === 'note') lastSaid = m.body;
+  let said = null;
+  for (let j = i - 1; j >= 0 && j >= i - 10 && said === null; j--) if (all[j].kind === 'request' || all[j].kind === 'note') said = all[j].body;
+  if (m.kind === 'ask' && m.body === said) li.append(meta);
+  else li.append(meta, el('p', 'wt-body', m.body));
   return li;
+}
+
+function mark() {
+  const li = el('li', 'unread-mark', 'New since you last looked');
+  li.id = 'unread';
+  return li;
+}
+
+function draw(start) {                      // draw the window from index `start` to the end
+  from = Math.max(0, start);
+  const first = all.findIndex(m => m.no > owned && m.author !== 'owner');
+  const items = [];
+  for (let i = from; i < all.length; i++) {
+    if (i === first) items.push(mark());
+    items.push(line(i));
+  }
+  $('messages').replaceChildren(...items);
+  buttons();
+}
+
+function buttons() {
+  $('earlier').hidden = from <= 0;
+  if (from > 0) $('earlier').textContent = `Show ${Math.min(WINDOW, from)} earlier messages (${from} not shown)`;
+  $('collapse').hidden = all.length - from <= WINDOW * 2;
+  $('latest').hidden = !all.length;
+}
+
+function earlier() {                        // the page keeps its place while older messages are added above it
+  const anchor = $('messages').firstElementChild;
+  const before = anchor ? anchor.getBoundingClientRect().top : 0;
+  const start = Math.max(0, from - WINDOW);
+  const items = [];
+  for (let i = start; i < from; i++) items.push(line(i));
+  $('messages').prepend(...items);
+  from = start;
+  buttons();
+  if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+}
+
+$('earlier').addEventListener('click', earlier);
+$('collapse').addEventListener('click', () => { draw(all.length - WINDOW); window.scrollTo(0, document.body.scrollHeight); });
+$('latest').addEventListener('click', () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }));
+
+function attention(view) {                  // what waits for the owner is said at the top of the page, whatever is scrolled
+  const effects = (view.effects || []).filter(e => e.state === 'proposed' && !(e.kind === 'merge' && e.releases));
+  const o = view.outcome || {};
+  const parts = [];
+  if (effects.length) parts.push(['#proposals', `${effects.length} proposed action${effects.length > 1 ? 's' : ''} to decide`]);
+  if (o.proposed && view.thread.state !== 'concluded') parts.push(['#outcome', 'a conclusion to confirm']);
+  const bar = $('attention');
+  bar.hidden = !parts.length;
+  if (!parts.length) { bar.replaceChildren(); return; }
+  const links = parts.map(([href, text]) => { const a = el('a', '', text); a.href = href; return a; });
+  bar.replaceChildren('Waiting for you: ', ...links);
 }
 
 function show(view) {
@@ -41,23 +104,44 @@ function show(view) {
   $('add').hidden = !view.thread || view.thread.state === 'concluded';
   $('stop').hidden = !view.thread || view.thread.state !== 'open';
   $('resume').hidden = !view.thread || view.thread.state !== 'stopped';
-  if (!view.thread) return;
+  if (!view.thread) { $('loading').hidden = true; return; }
   names = view.names;
   $('title').textContent = `${view.thread.ref} · ${view.thread.title}`;
+  document.title = `${view.thread.ref} · ${view.thread.title} — mini-moi`;
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;
+  const fresh = [];
   for (const m of view.messages) {
     if (m.no <= after) continue;
-    $('messages').append(line(m));
+    all.push(m);
+    fresh.push(all.length - 1);
     after = m.no;
   }
-  shownTo = after;
+  more = view.messages.length > 0 && view.next < view.thread.head;
+  if (!primed) {
+    if (more) { $('loading').textContent = `Reading the thread… ${all.length} of ${view.thread.head} messages`; }
+    else {
+      primed = true;
+      $('loading').hidden = true;
+      owned = ((view.cursors || []).find(c => c.participant === 'owner') || {}).through || 0;
+      const first = all.findIndex(m => m.no > owned && m.author !== 'owner');
+      draw(first >= 0 ? Math.max(first - 3, all.length - 200) : all.length - WINDOW);
+      shownTo = after;
+      const at = $('unread');
+      if (at) at.scrollIntoView({ block: 'start' }); else window.scrollTo(0, document.body.scrollHeight);
+    }
+  } else if (fresh.length) {
+    for (const i of fresh) $('messages').append(line(i));
+    shownTo = after;
+    buttons();
+  }
   $('reached').textContent = view.cursors.filter(c => c.participant !== 'mc' && c.participant !== 'owner' && c.through)
     .map(c => `${names[c.participant] || c.participant} has received up to #${c.through}`).join(' · ');
   report();
   $('waiting').replaceChildren(...view.waiting.map(w => el('li', '', `#${w.no} to ${w.name}: ${w.state}`)));
   proposals(view);
   outcome(view);
-  if (atEnd && view.messages.length) window.scrollTo(0, document.body.scrollHeight);
+  attention(view);
+  if (primed && atEnd && fresh.length) window.scrollTo(0, document.body.scrollHeight);
 }
 
 const STATES = {
@@ -103,13 +187,13 @@ function proposals(view) {
         : !view.runner ? 'Nothing can carry this out yet: the merge runner is not connected.' : '';
       const buttons = el('p', 'controls');
       if (e.state !== 'approved') {
-        const yes = el('button', '', 'Approve for 24 hours');
+        const yes = el('button', 'btn', 'Approve for 24 hours');
         yes.type = 'button';
         yes.disabled = Boolean(why);
         yes.addEventListener('click', () => decide(e, true, yes));
         buttons.append(yes);
       }
-      const no = el('button', '', e.state === 'approved' ? 'Take back' : 'Decline');
+      const no = el('button', 'btn', e.state === 'approved' ? 'Take back' : 'Decline');
       no.type = 'button';
       no.addEventListener('click', () => decide(e, false, no));
       buttons.append(no);
@@ -161,7 +245,7 @@ async function settle(kind, body, button) {
   settlements[press] = settlements[press] || crypto.randomUUID();
   button.disabled = true;
   try {
-    const r = await fetch(document.body.dataset[kind], {
+    const r = await fetch(root.dataset[kind], {
       method: 'POST', headers: headers(), body: JSON.stringify({ id: settlements[press], ...body }),
     });
     const said = await r.json().catch(() => ({}));
@@ -196,7 +280,7 @@ function yours(li, e) {
   if (e.state === 'proposed') {
     const buttons = el('p', 'controls');
     for (const [label, yes] of [['I did this', true], ['Decline', false]]) {
-      const button = el('button', '', label);
+      const button = el('button', 'btn', label);
       button.type = 'button';
       button.addEventListener('click', () => decide(e, yes, button));
       buttons.append(button);
@@ -213,7 +297,7 @@ async function decide(effect, yes, button) {
   decisions[press] = decisions[press] || crypto.randomUUID();
   button.disabled = true;
   try {
-    const r = await fetch(document.body.dataset.decide, {
+    const r = await fetch(root.dataset.decide, {
       method: 'POST', headers: headers(),
       body: JSON.stringify({ id: decisions[press], no: effect.no, digest: effect.digest, yes }),
     });
@@ -228,7 +312,7 @@ async function decide(effect, yes, button) {
 }
 
 function headers() {
-  return { 'Content-Type': 'application/json', 'X-CSRF-Token': document.body.dataset.csrf, 'X-Record-Mode': 'on_record' };
+  return { 'Content-Type': 'application/json', 'X-CSRF-Token': root.dataset.csrf, 'X-Record-Mode': 'on_record' };
 }
 
 async function report() {
@@ -236,7 +320,7 @@ async function report() {
   const through = shownTo;
   toldTo = through;
   try {
-    const r = await fetch(document.body.dataset.seen, { method: 'POST', headers: headers(), body: JSON.stringify({ through }) });
+    const r = await fetch(root.dataset.seen, { method: 'POST', headers: headers(), body: JSON.stringify({ through }) });
     if (!r.ok) toldTo = 0;
   } catch { toldTo = 0; }
 }
@@ -254,7 +338,7 @@ async function look() {
     $('status').textContent = 'Offline. Trying again.';
   } finally {
     busy = false;
-    timer = window.setTimeout(look, document.hidden ? 10000 : 1500);
+    timer = window.setTimeout(look, more ? 0 : (document.hidden ? 10000 : 1500));
   }
 }
 
@@ -288,7 +372,7 @@ async function control(kind) {
   commands[kind] = commands[kind] || crypto.randomUUID();
   button.disabled = true;
   try {
-    const r = await fetch(document.body.dataset[kind], { method: 'POST', headers: headers(), body: JSON.stringify({ id: commands[kind] }) });
+    const r = await fetch(root.dataset[kind], { method: 'POST', headers: headers(), body: JSON.stringify({ id: commands[kind] }) });
     const said = await r.json().catch(() => ({}));
     if (!r.ok) { $('held').textContent = said.message || 'Not done.'; return; }
     delete commands.stop;                 // a confirmed press either way: the next one is a new command

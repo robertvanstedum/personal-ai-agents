@@ -1,62 +1,58 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Work thread</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="{{ url_for('.asset', filename='tokens.css') }}">
-  <link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
-  <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>
-</head>
-<body data-api="{{ url_for('.api_work_thread', cid=conversation) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=conversation) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=conversation) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=conversation) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=conversation) }}" data-conclude="{{ url_for('.api_work_thread_conclude', cid=conversation) }}" data-reopen="{{ url_for('.api_work_thread_reopen', cid=conversation) }}" data-csrf="{{ csrf }}">
-  <main>
-    <header>
-      <a href="{{ url_for('.floor') }}">Back to the Shop floor</a> · <a href="{{ url_for('.work_list') }}">All work</a>
-      <h1 id="title">Work thread</h1>
-      <p id="presence"></p>
-      <p class="controls">
-        <button type="button" id="stop" hidden>Stop all agents</button>
-        <button type="button" id="resume" hidden>Resume</button>
-        <span id="held" role="status"></span>
-      </p>
-    </header>
-    <p id="empty" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
-    <ol id="messages" aria-live="polite"></ol>
-    <ul id="waiting"></ul>
-    <section id="proposals" hidden>
-      <h2>Proposed actions</h2>
-      <ul></ul>
-      <p id="decided" role="status"></p>
-    </section>
-    <section id="outcome" hidden>
-      <h2>Conclusion</h2>
-      <p id="outcome-said" class="body"></p>
-      <p id="outcome-meta" class="meta"></p>
-      <p class="controls">
-        <button type="button" id="confirm" hidden>Confirm</button>
-        <button type="button" id="not-yet" hidden>Not yet</button>
-      </p>
-      <details id="own">
-        <summary>Conclude in your own words</summary>
-        <label for="words">What did this come to?</label>
-        <textarea id="words" rows="2" maxlength="2000"></textarea>
-        <button type="button" id="conclude">Conclude</button>
-      </details>
-      <div id="again" hidden>
-        <label for="reason">Why reopen it?</label>
-        <textarea id="reason" rows="2" maxlength="500"></textarea>
-        <button type="button" id="reopen">Reopen</button>
-      </div>
-      <p id="concluded" role="status"></p>
-    </section>
-    <p id="reached"></p>
-    <form id="add" hidden>
-      <label for="text">Add to the thread. Whoever is asked next reads it.</label>
-      <textarea id="text" rows="3" maxlength="16000"></textarea>
-      <button type="submit">Add note</button>
-      <span id="status" role="status"></span>
-    </form>
-  </main>
-</body>
-</html>
+{% extends 'guild_floor/_base.html' %}
+{% block title %}Work thread · Guild{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
+<script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>{% endblock %}
+{% block main %}
+<div class="wt" id="wt" data-api="{{ url_for('.api_work_thread', cid=thread_cid) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=thread_cid) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=thread_cid) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=thread_cid) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=thread_cid) }}" data-conclude="{{ url_for('.api_work_thread_conclude', cid=thread_cid) }}" data-reopen="{{ url_for('.api_work_thread_reopen', cid=thread_cid) }}" data-csrf="{{ csrf }}">
+  <header class="wt-head sticky">
+    <p class="small"><a href="{{ url_for('.work_list') }}">← All work</a></p>
+    <h1 id="title">Work thread</h1>
+    <p id="presence" class="small"></p>
+    <p class="controls">
+      <button type="button" class="btn" id="stop" hidden>Stop all agents</button>
+      <button type="button" class="btn" id="resume" hidden>Resume</button>
+      <button type="button" class="btn-quiet" id="latest" hidden>Jump to latest</button>
+      <span id="held" class="small" role="status"></span>
+    </p>
+    <p id="attention" class="wt-attention" role="status" hidden></p>
+  </header>
+  <p id="empty" class="small" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
+  <p id="loading" class="small" role="status">Reading the thread…</p>
+  <p class="controls"><button type="button" class="btn-quiet" id="earlier" hidden>Show earlier messages</button></p>
+  <ol id="messages" aria-live="polite"></ol>
+  <p class="controls"><button type="button" class="btn-quiet" id="collapse" hidden>Hide older messages</button></p>
+  <ul id="waiting"></ul>
+  <section id="proposals" class="card" hidden>
+    <h2 class="h2">Proposed actions</h2>
+    <ul></ul>
+    <p id="decided" role="status"></p>
+  </section>
+  <section id="outcome" class="card" hidden>
+    <h2 class="h2">Conclusion</h2>
+    <p id="outcome-said" class="wt-body"></p>
+    <p id="outcome-meta" class="meta"></p>
+    <p class="controls">
+      <button type="button" class="btn" id="confirm" hidden>Confirm</button>
+      <button type="button" class="btn-quiet" id="not-yet" hidden>Not yet</button>
+    </p>
+    <details id="own">
+      <summary>Conclude in your own words</summary>
+      <label for="words">What did this come to?</label>
+      <textarea id="words" rows="2" maxlength="2000"></textarea>
+      <button type="button" class="btn" id="conclude">Conclude</button>
+    </details>
+    <div id="again" hidden>
+      <label for="reason">Why reopen it?</label>
+      <textarea id="reason" rows="2" maxlength="500"></textarea>
+      <button type="button" class="btn" id="reopen">Reopen</button>
+    </div>
+    <p id="concluded" role="status"></p>
+  </section>
+  <p id="reached" class="small"></p>
+  <form id="add" hidden>
+    <label for="text">Add to the thread. Whoever is asked next reads it.</label>
+    <textarea id="text" rows="3" maxlength="16000"></textarea>
+    <p class="controls"><button type="submit" class="btn">Add note</button><span id="status" class="small" role="status"></span></p>
+  </form>
+</div>
+{% endblock %}

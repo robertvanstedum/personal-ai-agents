@@ -195,18 +195,47 @@ def _settled(done):
     return jsonify({"ok": True})
 
 
-def work_list():
-    """The page that lists all work, open and finished."""
+def _filters():
+    """The list's own query string, cleaned: only what the page offers, so a pasted address cannot carry anything else."""
+    a = request.args
+    f = {"q": (a.get("q") or "").strip()[:100], "state": a.get("state", ""), "since": a.get("since", ""),
+         "until": a.get("until", ""), "agent": a.get("agent", ""), "waiting": "1" if a.get("waiting") == "1" else ""}
+    try:
+        page = max(1, int(a.get("page", "1")))
+    except ValueError:
+        page = 1
+    return f, page
+
+
+def nav_state():
+    """What every Guild page needs to draw the All work link: whether it shows, and how many threads wait for the owner."""
     from . import agent_ask, saved_handoff
+    try:
+        if not work_threads.enabled() or agent_ask.service() is None or agent_ask._api()._principal() != saved_handoff.owner():
+            return {"on": False, "waiting": None}
+        return {"on": True, "waiting": work_threads.waiting_count()}
+    except Exception as exc:
+        logging.getLogger(__name__).warning("work link state unavailable (%s)", type(exc).__name__)
+        return {"on": False, "waiting": None}
+
+
+def work_list():
+    """The page that lists all work, open and finished: waiting for the owner first, then paged, searchable, filterable."""
+    from . import agent_ask, saved_handoff
+    from .pages import _context
     api = agent_ask._api()
     if not work_threads.enabled() or agent_ask.service() is None or api._principal() != saved_handoff.owner():
         abort(404)
+    filters, page = _filters()
     try:
-        works = work_threads.listing()
+        result = work_threads.page_of(page=page, size=work_threads.PAGE_SIZE,
+                                      **{k: (v == "1") if k == "waiting" else v for k, v in filters.items()})
     except Exception as exc:
         logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)
-        works = None
-    return render_template("guild_floor/work_list.html", works=works)
+        result = None
+    return render_template("guild_floor/work_list.html", result=result, filters=filters,
+                           qs={k: v for k, v in filters.items() if v},
+                           **_context("work", "Work", "All work", page_open=True))
 
 
 def _base_url():
@@ -222,4 +251,6 @@ def page(cid):
     conv, refusal = api._conversation(cid)
     if refusal is not None:
         return refusal
-    return render_template("guild_floor/work_thread.html", conversation=conv["id"], csrf=csrf_token())
+    from .pages import _context
+    return render_template("guild_floor/work_thread.html", thread_cid=conv["id"], csrf=csrf_token(),
+                           **_context("work_thread", "Work", "Work thread", page_open=True))

@@ -217,7 +217,8 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
     from ..native_review import mc_page_link
     native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
     page_open = extra.pop("page_open", False)
-    return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state,
+    from .work_threads_api import nav_state
+    return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state, work_nav=nav_state(),
                 page_open=page_open, postit_max=POSTIT_MAX, module_preloads=module_preloads(),
                 user=c["current_user"](), page_json=page, urls=urls, phone_numbers=phone_numbers,
                 filing_off=FILING_OFF, invite_off=INVITE_OFF, rules_label=RULES_LABEL,

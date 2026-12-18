@@ -25,6 +25,7 @@ CALLS = (
     "conclude_v1(text,uuid,text,uuid,bigint,boolean,text)",
     "reopen_v1(text,uuid,text,uuid,text)",
     "outcome_v1(text,uuid,text)",
+    "list_page_v1(text,text,text,text,date,date,boolean,text,integer,integer)",
     "list_v1(text,text,integer)",
     "propose_manual_v1(text,uuid,text,uuid,text,text)",
     "done_by_owner_v1(text,uuid,text,uuid,bigint,text)",
@@ -53,7 +54,7 @@ def install(dsn):
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
         new = not cur.fetchone()[0]
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
-                                                  "threads_step5.sql", "threads_step6.sql"]:
+                                                  "threads_step5.sql", "threads_step6.sql", "threads_step7.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -242,6 +243,12 @@ class Threads:
 
     def works(self, actor, limit=100):
         return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
+
+    def works_page(self, actor, q="", state="", since=None, until=None, waiting=False, agent="", limit=50, offset=0):
+        """One page of the actor's threads, with what waits for them always included (ticket 959)."""
+        found = self._call("SELECT work_threads.list_page_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                           (self.installation, actor, q, state, since, until, waiting, agent, limit, offset))
+        return json.loads(found) if isinstance(found, str) else found
 
     def propose_manual(self, work, actor, command, what, content):
         return self._call("SELECT work_threads.propose_manual_v1(%s,%s,%s,%s,%s,%s)",
