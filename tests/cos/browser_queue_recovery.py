@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 import pytest
 
 @pytest.mark.parametrize('width',[1440,390])
-@pytest.mark.parametrize('hold',[False,True,'stop','stop_error','priority','same_stop','same_error','return_stop','add','add_fail','add_edit','add_switch','add_attach','reply_move','reply_edit','reply_unknown','reply_offline','reply_bad','reply_ignore','card_move'])
+@pytest.mark.parametrize('hold',[False,True,'stop','stop_error','priority','same_stop','same_error','return_stop','add','add_fail','add_upload','add_edit','add_switch','add_attach','reply_move','reply_edit','reply_unknown','reply_offline','reply_bad','reply_ignore','card_move'])
 def test_completion_while_drafting(width,hold):
     env=Environment(loader=ChoiceLoader([FileSystemLoader(ROOT/'domains/cos/templates'),PrefixLoader({'founders_ui':FileSystemLoader(ROOT/'core/founders_ui/templates')})]))
     html=env.get_template('cos_ui.html').render(initial_tab='confer',send_now_enabled=True, founders_ui_version='test',managed_realtime_ready=False)
@@ -125,17 +125,22 @@ def test_completion_while_drafting(width,hold):
                 browser.close()
                 return
             if hold.startswith('add'):
-                if hold=='add_fail':
+                if hold in ('add_fail','add_upload'):
                     page.evaluate("attached.push({file_id:'first',name:'first.txt'})")
                 box.fill('First note')
                 with page.expect_request('**/ui/queue'):
                     page.locator('#btn-send').click()
                 box.fill('Second note')
-                if hold=='add_fail':
+                if hold in ('add_fail','add_upload'):
+                    if hold=='add_upload':
+                        box.fill('')
+                        page.evaluate('uploading=true')
                     pending.pop().fulfill(status=503,json={'error':'unavailable'})
                     recovery=page.get_by_role('button',name=re.compile('Recover draft'))
                     expect(recovery).to_be_visible()
-                    expect(box).to_have_value('Second note')
+                    expect(box).to_have_value('' if hold=='add_upload' else 'Second note')
+                    if hold=='add_upload':
+                        page.evaluate('uploading=false')
                     assert page.evaluate('attached.length')==0
                     box.fill('')
                     recovery.click()

@@ -714,7 +714,7 @@ function storeRecovered(id) {
 }
 function recoverSubmission(id, text, files) {
   const active = window.cosHistory.conversationId === id && window.cosHistory.ready;
-  if (active && !sendInput.value && !attached.length) {
+  if (active && !uploading && !sendInput.value && !attached.length) {
     sendInput.value = text;
     attached = files;
     renderTray();
