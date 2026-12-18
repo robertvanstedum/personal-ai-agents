@@ -6,8 +6,9 @@ import pytest
 from tests.partnership.test_planning_studio import setup,commit,git
 from core.lead_wake.inbox import Inbox
 from core.lead_wake.planning_wait import PlanningWait, Request
-from core.lead_wake.wake_driver import WakeDriver
-from core.lead_wake.mirror_signal import MirrorSignal
+from core.lead_wake.planning_host import PlanningHost
+from types import SimpleNamespace
+from scripts.operations.planning_refresh_notice import emit
 
 
 
@@ -36,8 +37,7 @@ def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
             observed.set()
         return doc
 
-    wait=PlanningWait(inbox,lambda r:r==req,read)
-    packet['id']='consult:'+wait.publication_id(req,sha)
+    packet['id']='consult:'+PlanningWait.publication_id(req,sha)
     calls=[]
     def save(request,revision,lane):
         assert request==req and revision==sha
@@ -46,15 +46,35 @@ def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
         host.write(packet)
         host.write(packet)
         assert host.read(packet)
-    def review(r):
-        assert wait._with_admission(r,host,lambda _:packet,save)
-        assert wait.reconcile(r,host,lambda _:packet)
-        ready.set()
-    driver=WakeDriver(wait,owner,'dev',lead,review)
+    # This fixture exercises the notice and host path with scripted work.
+    # The separate database trial checks the real WorkGate.
+    class FixtureGate:
+        actor = lead
+
+        def review(self, journal, request, runtime, source, run, *, ask_no):
+            assert ask_no == 1 and runtime.host is host
+            return journal._with_admission(request,host,source,run)
+
+        def publish(self, journal, request, target, result, lock):
+            assert target is host
+            assert journal.reconcile(request,target,result)
+            ready.set()
+
+    def lookup(op,args,*,scope):
+        assert op == 'read' and scope == 'personal'
+        return read(lead,args)
+
     root = tmp_path/'mirror'
-    signal = MirrorSignal(root/'tree',driver)
+    notice = root/'wake-notice'
+    notice.mkdir(parents=True)
+    runtime=SimpleNamespace(principal=owner,environment='dev',lead=lead,host=host,inbox=inbox)
+    signal=PlanningHost(runtime,directory=notice,client=SimpleNamespace(planning_initiatives=lookup),
+                        allowed=lambda r:r==req,gate=FixtureGate(),source=lambda _:packet,
+                        review=save,result=lambda _:packet,publication=None,ask_number=lambda _:1)
+    driver=signal.driver
+    wait=signal.wait
     driver.register(req)
-    worker = threading.Thread(target=driver.run,daemon=True)
+    worker=signal.worker
     worker.start()
     try:
         assert observed.wait(5)
@@ -65,17 +85,23 @@ def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
         git(seed,'push',str(remote),'HEAD:main')
         subprocess.run(['bash','scripts/operations/planning_mirror.sh','refresh'],check=True,
             env=dict(os.environ,MINIMOI_PLANNING_ROOT=str(root),MINIMOI_PLANNING_REMOTE=str(remote),MINIMOI_PLANNING_BRANCH='main'))
+        assert emit(root)
+        assert [p.name for p in notice.iterdir()]==['refresh']
+        assert (notice/'refresh').read_bytes()==b'refresh\n'
         assert signal.after_pass()
         assert not signal.after_pass()
         assert ready.wait(5), (revision, call(lead,'read',{'initiative_id':iid}).json.get('revision'))
 
         assert wait.status(req)=='saved'
         assert host.read(packet)
+        assert emit(root)
+        assert signal.after_pass()
         assert calls==[req.identity]
     finally:
         driver.close()
         worker.join(5)
     assert not worker.is_alive()
+    assert calls==[req.identity]
     assert not list(wait.recover(owner,'dev',lead))
 
 def test_cos_unsplit(setup,tmp_path):
@@ -124,8 +150,6 @@ def test_mc_unsplit(tmp_path, setup):
         for file in ("001_floor_b1.sql", "002_board.sql", "003_media.sql", "004_board_place.sql",
                      "005_board_size.sql", "006_agent_reply_size.sql", "007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql"):
             sql((SQL / file).read_text())
-        up = (SQL / "011_split_admission.sql").read_text()
-        down = (SQL / "011_split_admission_down.sql").read_text()
         legacy = TurnLedger(lambda: url)
 
         a=b=legacy

@@ -4,10 +4,11 @@ import logging
 
 
 class WakeDriver:
-    def __init__(self, wait, principal, environment, lead, guarded_review):
+    def __init__(self, wait, principal, environment, lead, guarded_review, *, recover_result=None):
         self.wait = wait
         self.scope = principal, environment, lead
         self.review = guarded_review
+        self.recover_result = recover_result
         self.cv = Condition()
         self.pending = True  # recover missed changes on process start
         self.recheck = True
@@ -48,6 +49,16 @@ class WakeDriver:
                 recheck = self.recheck
                 self.pending = self.recheck = False
             try:
+                if self.recover_result is not None:
+                    for req, state in self.wait.recover(*self.scope, unresolved=True):
+                        with self.cv:
+                            if self.closed:
+                                return
+                        if state in ('completion_unknown', 'cancelled_after_claim'):
+                            try:
+                                self.recover_result(req)
+                            except Exception:
+                                logging.error('Planning result unavailable')
                 for req, state in self.wait.recover(*self.scope):
                     with self.cv:
                         if self.closed:
