@@ -63,6 +63,33 @@ assert len([m for m in msgs if m["kind"] == "answer"]) == 1
 print("PASS owner selection, exact question, one Codex relay request and one answer")
 
 store=wt.client()
+# Stop after pickup. A result can arrive in the agent ledger before the work resumes.
+from minimoi_portal.guild_ui import mc_wake
+import time
+cid = "c-222222222222"
+rid = svc.ask({"id": cid}, {"text": question}, "e22-owner", ["codex"])[0]["request_id"]
+wt.tick(root, send=True)
+assert any(r["request_id"] == rid for r in Relay(root).pull())
+Relay(root).ack([rid])
+ledger.receipt(root, rid, "codex")
+assert wt.stop(svc, cid, "e22-stop")["running"] == ["Codex"]
+marker = "E22 held report"
+ledger.result(root, rid, "codex", marker)
+work = wt.find(cid)
+
+
+def e22_delivery():
+    wt.tick(root, send=True)
+    reports = [m for m in store.read(work, "owner")["messages"] if m["kind"] == "answer"]
+    wakes = [i for i in mc_wake.request_items(root, time.time()) if i.conversation_id == cid]
+    return len(reports), len(wakes), marker in svc.status_block(cid, teach=False)[0]
+
+
+assert e22_delivery() == (0, 0, False)
+assert wt.resume(cid, "e22-resume")["state"] == "open"
+assert e22_delivery() == e22_delivery() == (1, 1, True)
+print("PASS E22 picked up, stopped, held thread and chat, resumed once")
+
 # Native thread mode bypasses saved cards. A reply must resume the exact ask.
 cid = "c-121212121212"
 original = "Which environment is the birch-673 fixture for?"

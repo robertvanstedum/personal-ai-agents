@@ -893,6 +893,29 @@ def is_thread_request(root, rid):
     return bool(doc) and ((doc["request"].get("attachment") or {}).get("name") or "").startswith("thread-")
 
 
+def chat_held(request, outcomes=None):
+    """Keep native reports private until Resume. Only share outcomes within one scan."""
+    name = (request.get("attachment") or {}).get("name") or ""
+    if not name.startswith("thread-"):
+        return False
+    cid = request.get("conversation_id")
+    if outcomes is None:
+        outcomes = {}
+    if cid not in outcomes:
+        try:
+            store = client()
+            work = find(cid, store)
+            outcomes[cid] = store.outcome(work, OWNER) if work else None
+        except Exception as exc:
+            LOG.warning("thread chat delivery deferred (%s)", type(exc).__name__)
+            outcomes[cid] = None
+    out = outcomes[cid]
+    if not out or out.get("state") != "open":
+        return True
+    served = _served({"request": request})
+    return served is None or served < out["reopened_no"]
+
+
 def held_back(doc):
     """For the relay: a thread question whose work is not open stays on the server. When that can't be told, it stays."""
     request = doc["request"]

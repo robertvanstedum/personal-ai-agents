@@ -86,6 +86,8 @@ def line(root: str, *, conversation_id: str | None = None, now: float | None = N
     """(text, finish event ids it names) or ("", []) when nothing MC proposed has finished since it last told Robert."""
     now = time.time() if now is None else now
     seen, done, still_open = _seen(root), [], 0
+    from .work_threads import chat_held
+    outcomes = {}
     for doc in ar.sent_by(root, "mc", changed_since=now - WINDOW_S):
         event = _finish(doc)
         if event is None:
@@ -93,6 +95,8 @@ def line(root: str, *, conversation_id: str | None = None, now: float | None = N
             continue
         at = _when(event.get("at"))
         if event["event_id"] in seen or at is None or at.timestamp() < now - WINDOW_S:
+            continue
+        if chat_held(doc["request"], outcomes):
             continue
         done.append((at, doc["request"], event))
     if not done:

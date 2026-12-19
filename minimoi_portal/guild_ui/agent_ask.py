@@ -900,8 +900,12 @@ class AskService:
         notes, requests, unkept = [], [], 0
         docs = ar.for_conversation(self.root, conv.get("id", ""))
         outstanding = _outstanding(self.root, docs)
+        from .work_threads import chat_held
+        outcomes = {}
         for doc in docs:
             r = doc["request"]
+            if chat_held(r, outcomes):
+                continue
             requests.append({"request_id": r["request_id"], "to": r["to"], "stage": doc["stage"], "closed": doc["closed"],
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
             if trail is not None and r.get("conversation_id") == conv["id"]:
@@ -984,7 +988,10 @@ class AskService:
         """(text, event ids included). Only THIS conversation's requests, bounded, with a boundary code; empty when there is nothing to say. What did not
         fit is not marked, so it comes next turn: nothing is lost and nothing is repeated. ``teach=False`` (MC's tools own its actions, A15): the
         status of existing requests only, never the reminder that teaches ASK or MEETING lines."""
-        docs = ar.for_conversation(self.root, conversation_id)
+        from .work_threads import chat_held
+        outcomes = {}
+        docs = [d for d in ar.for_conversation(self.root, conversation_id)
+                if not chat_held(d["request"], outcomes)]
         told = self._told(conversation_id)
         from .meeting_action import enabled as meetings_enabled, REMINDER as MEETING_REMINDER
         extra_reminder = ("\n" + MEETING_REMINDER) if meetings_enabled() and teach else ""
@@ -1298,6 +1305,16 @@ def request_report(cid, rid):
     if doc is None or doc["request"].get("conversation_id") != conv["id"]:
         return json_error("not_found", "There is no such request in this conversation.", 404)
     parts = [e for e in doc["events"] if e["kind"] in ("result", "needs_you", "progress")]
+    from .work_threads import chat_held
+    if parts and chat_held(doc["request"]):
+        # A later Stop, conclusion or reopen must not break an already posted report link.
+        from .mc_wake import note_id_for
+        floor = api._conv_floor(conv)
+        delivered = floor.get_note("reqres-" + rid) or any(
+            floor.get_note(note_id_for(f"req:{rid}:{event['event_id']}"))
+            for event in parts if event["kind"] == "result")
+        if not delivered:
+            parts = []
     if not parts:
         return json_error("no_report", "That request has no report yet.", 404)
     name = NAMES.get(doc["request"]["to"], doc["request"]["to"])
