@@ -62,6 +62,74 @@ assert [m["body"] for m in msgs if m["kind"] == "ask"] == [question]
 assert len([m for m in msgs if m["kind"] == "answer"]) == 1
 print("PASS owner selection, exact question, one Codex relay request and one answer")
 
+store=wt.client()
+# Native thread mode bypasses saved cards. A reply must resume the exact ask.
+cid = "c-121212121212"
+original = "Which environment is the birch-673 fixture for?"
+rid = svc.ask({"id":cid},{"text":original},"birch-owner",["codex"])[0]["request_id"]
+wt.tick(root,send=True)
+ledger.receipt(root,rid,"codex")
+ledger.needs_you(root,rid,"codex","Which environment?")
+wt.tick(root,send=True)
+event = ledger.load(root,rid)["needs_you"]["event_id"]
+from minimoi_portal.guild_ui.handoff_continuity import reply_id
+child = reply_id(rid,event,"codex")
+from minimoi_portal.guild_ui.agent_ask import _outstanding
+before_reply = ledger.for_conversation(root,cid)
+assert svc.outstanding(cid) == 1
+shown = [dict(who="codex",author_kind="agent",record_mode="on_record",request_id=f"reqnu-{rid}-{event}")]
+adapter=AgentAsker(svc,lambda *_:shown)
+reply="Reply to Codex on the same birch-673 work thread with my exact answer: Staging only."
+def allowed(words=reply,recipient="codex"):
+    return adapter.admit(cid,"birch-answer",words,[recipient])[0]
+assert allowed()==reply and not allowed(recipient="claude-code")
+for bad in ("Staging only.","Do not "+reply,reply.replace("birch","maple"),reply+" Ask Grok.",'>'+reply,reply.replace('Staging only.', 'send files.')):
+    assert not allowed(bad), bad
+shown[0]["who"]="claude_code"
+assert not allowed()
+shown[0]["who"]="codex"
+work=wt.find(cid)
+store.stop(work,"owner",wt.key("stop",cid),"Check stop")
+assert not allowed() and not ledger.load(root,child)
+store.resume(work,"owner",wt.key("resume",cid))
+for _ in range(2):
+    made,_=adapter(cid,reply,"birch-answer",["codex"])
+    assert made[0]["request_id"]==child
+for _ in range(2):
+    wt.tick(root,send=True)
+assert not allowed()
+linked=ledger.read_attachment(root,child)
+assert linked.count(reply)==1 and original in linked
+assert any(r["request_id"]==child for r in Relay(root).pull())
+assert _outstanding(root, before_reply) == 1
+assert svc.outstanding(cid) == 1
+# Branch the fixture before closing the parent. A second question supersedes
+# the first even when its earlier child has already returned.
+import shutil
+with tempfile.TemporaryDirectory() as tmp:
+    branch = shutil.copytree(root, Path(tmp)/"branch")
+    ledger.receipt(branch,child,"codex")
+    ledger.result(branch,child,"codex","Staging")
+    assert _outstanding(branch, ledger.for_conversation(branch,cid)) == 0
+    ledger.needs_you(branch,rid,"codex","Which colour?")
+    assert wt._current(branch,rid)[0] == rid
+    assert _outstanding(branch, ledger.for_conversation(branch,cid)) == 1
+ledger.result(root,rid,"codex","Late parent report")
+wt.tick(root,send=True)
+assert not any(m["kind"]=="answer" for m in store.read(work,"owner")["messages"])
+ledger.receipt(root,child,"codex")
+ledger.result(root,child,"codex","Staging")
+assert svc.outstanding(cid) == 0
+assert _outstanding(root, before_reply + [ledger.load(root, child)]) == 0
+for _ in range(2):
+    wt.tick(root,send=True)
+messages=store.read(work,"owner")["messages"]
+ask,=[m for m in messages if m["kind"]=="ask"]
+answer,=[m for m in messages if m["kind"]=="answer"]
+assert answer["reply_no"]==ask["no"] and answer["body"]=="Staging"
+assert not any(r["work"]==str(work) for r in store.pending("mc"))
+print("PASS linked owner reply, Stop, duplicate retry, exact input and one native answer")
+
 first = "Why did we choose to leave Kafka out?"
 note = "Compare only the staging design."
 for index, (late, cap) in enumerate(((False, False), (True, False), (True, True), (False, True))):

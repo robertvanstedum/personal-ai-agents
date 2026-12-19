@@ -440,6 +440,10 @@ def guide(conversation_id):
     text += ["Work threads are on. Asking Codex, Claude Code or Grok (your ask tool, when Robert asks) puts the question straight "
             "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
             "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation."]
+    if os.getenv("MINIMOI_ENV") == "staging" and os.getenv("MINIMOI_THREAD_RECHECK") == "1":
+        text.append("If the owner writes Reply to Claude Code: or Reply to Codex: with a short answer to a pending "
+                    "question, call minimoi_agent_ask for that exact recipient. A short answer alone stays in the thread. "
+                    "Suggest the explicit reply format once instead of asking the owner for the same information again.")
     try:
         work = find(conversation_id)
         if work:
@@ -477,6 +481,82 @@ def transcript(work, messages):
     return "\n".join(out)
 
 
+# Explicit short replies only. A bare answer or a model-supplied recipient
+# cannot authorize a handoff. Keep this route separate from a fresh ask.
+REPLY = re.compile(
+    r"(?i)(?:please )?reply to (?P<name>claude code|codex)"
+    r"(?: on the same (?:(?P<label>[a-z0-9-]+) )?work thread)?(?: with my exact answer)?: "
+    r"(?P<answer>[\w][\w ,'-]{0,159}[.!]?)")
+
+
+def _current(root, rid):
+    """Follow only event-bound thread continuations, including after a late parent result."""
+    from .handoff_continuity import reply_id
+    doc = ar.load(root, rid)
+    for _ in range(33):
+        if not doc:
+            return rid, None
+        r = doc["request"]
+        for event in reversed(doc["events"]):
+            if event["kind"] != "needs_you" or event["actor"] != r["to"]:
+                continue
+            child = reply_id(rid, event["event_id"], r["to"])
+            linked = ar.load(root, child)
+            if not linked:
+                # Never resolve the latest question with an earlier reply.
+                return rid, doc
+            req = linked["request"]
+            if (req["from"] != LEAD or req["to"] != r["to"] or req["origin"] != "owner_message_via_mc"
+                    or req["conversation_id"] != r["conversation_id"] or _served(linked) is None):
+                raise ValueError("invalid thread reply")
+            rid, doc = child, linked
+            break
+        else:
+            return rid, doc
+    raise ValueError("thread reply depth exceeded")
+
+
+def _continue_text(rid, event):
+    return f"Continue the original assignment using the owner's reply to {rid}, question {event}."
+
+
+def thread_reply(svc, reader, cid, turn, text, to, *, record):
+    """Bind the kept owner instruction to a single, already displayed question."""
+    from .handoff_continuity import current_question, enabled as allowed, exact, reply_id, require
+    match = REPLY.fullmatch(text)
+    require(os.getenv("MINIMOI_ENV") == "staging" and match and allowed() and enabled() and os.getenv("MINIMOI_THREAD_RECHECK") == "1")
+    who = match["name"].lower().replace(" ", "-")
+    require(list(to) == [who] and not release.refusal(who) and not _keep_here(text))
+    require(not re.search(r"(?i)\b(?:codex|claude|grok|send|ask|tell|file|files|attach|forward|private|confidential|if|unless|instead|cancel|stop)\b", match["answer"]))
+    require(exact(text) == svc.scrub(text))
+    store = client()
+    work = find(cid, store)
+    require(work and _state(store, work) == "open")
+    asks = [a for a in store.pending(LEAD) if a["work"] == str(work) and a["target"] == who]
+    require(len(asks) == 1)
+    ask = asks[0]
+    if match["label"]:
+        require(match["label"].lower() in re.findall(r"[a-z0-9-]+", ask["body"].lower()))
+    rid, doc = _current(svc.root, request_id(work, ask["no"], who))
+    require(doc and doc["needs_you"] and _served(doc) is not None)
+    event = doc["needs_you"]["event_id"]
+    require(current_question(svc.root, cid, rid, event)["to"] == who)
+    rows = reader(cid, turn, 0)
+    require(any(row.get("who") == who.replace("-", "_") and row.get("request_id") == f"reqnu-{rid}-{event}" and row.get("record_mode") == "on_record"
+                and row.get("author_kind") == "agent" for row in rows))
+    if not record:
+        return
+    owner = mirror(cid, text, turn, svc.scrub)
+    require(owner and str(owner["work"]) == str(work))
+    # A durable lead-authored link. The dispatch loop still enforces listener
+    # availability, Stop, cap, current question and the full input revision.
+    marker = store.post(work, LEAD, key("continue", rid, event), "note",
+                        _continue_text(rid, event) + f" See owner message {owner['no']}.", reply_no=ask["no"])
+    return dict(request_id=reply_id(rid, event, who), to=who, ok=True, thread=marker["ref"],
+                created=marker["created"], listening=svc.listening(who), paused=_state(store, work) != "open",
+                thread_url=page_url(svc, cid))
+
+
 def dispatch(root, svc=None):
     """Hand each waiting ask to the ledger the Mac collects from: one at a time per agent, and only while its connection
     is seen, so the thread it reads is as fresh as it can be."""
@@ -484,7 +564,7 @@ def dispatch(root, svc=None):
     svc = svc or AskService(root)
     store = client()
     asks = store.pending(LEAD)
-    docs = {(a["work"], a["no"]): ar.load(root, request_id(a["work"], a["no"], a["target"])) for a in asks}
+    docs = {(a["work"], a["no"]): _current(root, request_id(a["work"], a["no"], a["target"]))[1] for a in asks}
     busy = {a["target"] for a in asks if _open(docs[(a["work"], a["no"])])}
     blocked = _pending_mirrors(root)
     sent = []
@@ -492,10 +572,11 @@ def dispatch(root, svc=None):
         if a["source_key"] in blocked:
             continue
         to = a["target"]
-        if docs[(a["work"], a["no"])] or release.refusal(to) or to in busy or to not in AGENTS or not svc.listening(to):
+        doc = docs[(a["work"], a["no"])]
+        if (doc and not doc["needs_you"]) or release.refusal(to) or to in busy or to not in AGENTS or not svc.listening(to):
             continue
         try:
-            rid = _hand_over(root, store, a)
+            rid = _hand_over(root, store, a, waiting=doc)
         except Exception as exc:                  # this ask waits; the others still go
             LOG.warning("a thread ask could not be handed over (%s)", type(exc).__name__)
             continue
@@ -510,7 +591,7 @@ def _open(doc):
     return bool(doc) and doc["closed"] is None and not doc["needs_you"]
 
 
-def _hand_over(root, store, a):
+def _hand_over(root, store, a, *, waiting=None):
     to = a["target"]
     work, messages = _all(store, a["work"])
     if work["state"] != "open":                   # stopped since the pending list was read
@@ -519,6 +600,27 @@ def _hand_over(root, store, a):
         return None
     text = transcript(work, messages)
     rid = request_id(a["work"], a["no"], to)
+    if waiting:
+        from .handoff_continuity import current_question, enabled as allowed, reply_id
+        if (os.getenv("MINIMOI_ENV") != "staging" or not allowed()
+                or os.getenv("MINIMOI_THREAD_RECHECK") != "1"):
+            return None
+        parent = waiting["request"]["request_id"]
+        event = waiting["needs_you"]["event_id"]
+        prefix = _continue_text(parent, event) + " See owner message "
+        links = [m for m in messages if m["kind"] == "note" and m["author"] == LEAD
+                 and m["reply_no"] == a["no"] and m["body"].startswith(prefix)]
+        if len(links) != 1:
+            return None
+        link = links[0]
+        owners = [m for m in messages if m["author"] == OWNER and m["kind"] == "note"
+                  and a["no"] < m["no"] < link["no"] and link["body"] == prefix + str(m["no"]) + "."]
+        match = REPLY.fullmatch(owners[0]["body"]) if len(owners) == 1 else None
+        if not match or match["name"].lower().replace(" ", "-") != to:
+            return None
+        rid = reply_id(parent, event, to)
+        a = dict(a, body=link["body"] + " Read the original question and the linked owner's answer. "
+                 "Return the final answer, not an acknowledgment. No new permissions.")
     if len(text.encode("utf-8")) > ATTACHMENT_MAX:
         store.post(a["work"], LEAD, key("too-long", rid), "note",
                    f"{TOO_LONG} {NAMES[to]} whole, so message {a['no']} was not sent. Nothing was cut.")
@@ -539,9 +641,17 @@ def _hand_over(root, store, a):
         cut = f"\n[cut here: the whole question is message {a['no']} in the attached thread]"
         question = question[:room - len(cut)] + cut
     notice = head + question + tail
-    ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
-                      conversation_id=a["source_key"], origin="owner_message_via_mc",
-                      attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
+    from contextlib import nullcontext
+    from core.agent_requests import ledger
+    # Serialize the final question check and child creation with any arriving
+    # parent result, cancellation or replacement question.
+    with ledger._request_lock(root, parent) if waiting else nullcontext():
+        if waiting:
+            if current_question(root, a["source_key"], parent, event)["to"] != to or ar.load(root, rid):
+                return None
+        ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
+                          conversation_id=a["source_key"], origin="owner_message_via_mc",
+                          attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
     return rid
 
 
@@ -716,7 +826,7 @@ def collect(root, scrub=None):
             continue
         rid = request_id(a["work"], a["no"], a["target"])
         try:
-            doc = ar.load(root, rid)
+            rid, doc = _current(root, rid)
             if not doc:
                 continue
             picked_up = any(e["kind"] in ("receipt", "result", "needs_you") for e in doc["events"])
@@ -813,7 +923,7 @@ def stop(svc, conversation_id, command_id):
     held, running = [], []
     for m in _unanswered(messages, _outcome(store, work).get("reopened_no", 0)):
         rid = request_id(view_["id"], m["no"], m["target"])
-        doc = ar.load(svc.root, rid)
+        rid, doc = _current(svc.root, rid)
         if doc and doc["closed"] is not None:
             continue
         (running if doc and _collected(svc.root, rid) else held).append(NAMES[m["target"]])
@@ -945,7 +1055,7 @@ def _held(svc, work, messages, since=0):
     out = []
     for m in _unanswered(messages, since):
         rid = request_id(work["id"], m["no"], m["target"])
-        doc = ar.load(svc.root, rid)
+        rid, doc = _current(svc.root, rid)
         name = NAMES[m["target"]]
         state = ("held, not sent" if not doc else
                  "withdrawn" if doc["closed"] == "cancelled" else
@@ -961,7 +1071,7 @@ def presence(svc, asks=()):
     """Connected, answering, or not connected and since when. A stale or failing connection stops marking itself, so it
     shows as not connected."""
     out = []
-    docs = [(a["target"], ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))) for a in asks]
+    docs = [(a["target"], _current(svc.root, request_id(a["work"], a["no"], a["target"]))[1]) for a in asks]
     answering = {who for who, d in docs if _open(d) and d["stage"] in ("acknowledged", "working")}
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
@@ -996,7 +1106,7 @@ def view(svc, conversation_id, after=0):
     waiting = []
     for a in asks:
         if a["work"] == str(work):
-            doc = ar.load(svc.root, request_id(a["work"], a["no"], a["target"]))
+            doc = _current(svc.root, request_id(a["work"], a["no"], a["target"]))[1]
             too_long = any(m["author"] == LEAD and m["body"].startswith(TOO_LONG)
                            and f"message {a['no']} was not sent" in m["body"] for m in got["messages"])
             state = ("the thread is too long to send" if too_long and not doc else

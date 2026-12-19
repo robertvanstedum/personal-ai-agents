@@ -585,6 +585,27 @@ def answered_ask(current_text, earlier, to):
     return instruction, None
 
 
+def _outstanding(root, docs):
+    """Count from one listing so a continuation arriving mid-read cannot stop refresh."""
+    ids = {d["request"]["request_id"] for d in docs}
+    count = 0
+    for doc in docs:
+        if doc["closed"] is not None:
+            continue
+        req = doc["request"]
+        if doc["needs_you"] and (req.get("attachment") or {}).get("name", "").startswith("thread-"):
+            from .work_threads import _current
+            try:
+                current, _ = _current(root, req["request_id"])
+            except ValueError:
+                # Invalid links do not establish that the original request is done.
+                current = req["request_id"]
+            if current != req["request_id"] and current in ids:
+                continue
+        count += 1
+    return count
+
+
 class AskService:
     link_base = None                       # the portal's mount ("/guild-next"), set at attach: reports carry the owner's link
 
@@ -876,8 +897,10 @@ class AskService:
         from core.mc_tools import card_reads
         from .custody import project
         trail = [] if card_reads.enabled() else None
-        notes, requests, outstanding, unkept = [], [], 0, 0
-        for doc in ar.for_conversation(self.root, conv.get("id", "")):
+        notes, requests, unkept = [], [], 0
+        docs = ar.for_conversation(self.root, conv.get("id", ""))
+        outstanding = _outstanding(self.root, docs)
+        for doc in docs:
             r = doc["request"]
             requests.append({"request_id": r["request_id"], "to": r["to"], "stage": doc["stage"], "closed": doc["closed"],
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
@@ -900,9 +923,6 @@ class AskService:
                     from core.supervision.relay import Relay
                     trail[-1].update(copy_sha256=r["attachment"]["sha256"],
                                      relay_ack=Relay(self.root).relayed(r["request_id"]))
-            # A question and its linked reply leave the parent open for a result.
-            if doc["closed"] is None:
-                outstanding += 1
             blocked = self.blocked_words(r["to"]) if doc["closed"] is None else ""
             extra = []
             if blocked:
@@ -1057,7 +1077,7 @@ class AskService:
             return True                                              # cannot tell: hold it (the safe side)
 
     def outstanding(self, conversation_id: str) -> int:
-        return sum(1 for d in ar.for_conversation(self.root, conversation_id) if d["closed"] is None)
+        return _outstanding(self.root, ar.for_conversation(self.root, conversation_id))
 
 
 _ATTENTION_WORDS = {
@@ -1212,7 +1232,7 @@ def requests_list(cid):
     if refusal is not None:
         return refusal
     docs = ar.for_conversation(svc.root, conv["id"])
-    return jsonify({"enabled": True, "outstanding": sum(1 for d in docs if d["closed"] is None),
+    return jsonify({"enabled": True, "outstanding": _outstanding(svc.root, docs),
                     "requests": [{"request_id": d["request"]["request_id"], "to": d["request"]["to"], "stage": d["stage"], "closed": d["closed"],
                                   "listening": svc.listening(d["request"]["to"]), "needs_you": bool(d["needs_you"]),
                                   "created_at": d["request"]["created_at"]} for d in docs]})

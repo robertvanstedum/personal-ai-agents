@@ -46,7 +46,8 @@ class Request:
 
 
 class PlanningWait:
-    def __init__(self, inbox, allowed, read):
+    def __init__(self, inbox, allowed, read, *, on_busy=None):
+        self.on_busy = on_busy
         self.inbox, self.allowed, self.read = inbox, allowed, read
         with inbox._db() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS planning_receipts(
@@ -59,6 +60,11 @@ class PlanningWait:
                 id TEXT PRIMARY KEY, binding TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN ('waiting','ready','cancelled')),
                 observed_commit TEXT, request_json TEXT NOT NULL)""")
+
+    def _lane(self, host, op, packet):
+        if self.on_busy is None:
+            return host.lane(op, packet)
+        return host.lane(op, packet, on_busy=self.on_busy)
 
     def register(self, req):
         if self.allowed(req) is not True:
@@ -252,7 +258,7 @@ class PlanningWait:
             return False
         source = resolve_source(req)
         self._check_source(req,source)
-        with host.lane(self.publication_id(req,sha), source) as admission:
+        with self._lane(host, self.publication_id(req,sha), source) as admission:
             if not admission:
                 return False
             admission.check()
@@ -376,7 +382,7 @@ class PlanningWait:
         if self.allowed(req) is not True or self._verified_commit(req) != row[0]:
             return False
         expected = digest(packet)
-        with host.lane(op,packet) as held:
+        with self._lane(host, op, packet) as held:
             if not held or self.status(req) != 'completion_unknown':
                 return False
             current = resolve_result(op)

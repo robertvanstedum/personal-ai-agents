@@ -655,6 +655,13 @@ class AgentAsker:
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
         names an agent, answering MC's question, sends his instruction from just before it (agent_ask.answered_ask)."""
         from . import handoff_continuity, work_threads
+        if work_threads.REPLY.fullmatch(note_text):
+            try:
+                work_threads.thread_reply(self.asks, self.earlier_notes, conversation_id, note_request_id,
+                                          note_text, to, record=False)
+                return note_text, None
+            except Exception:
+                return None, ("question_unavailable", "I could not bind this reply to one current question. Nothing was sent.")
         follow = handoff_continuity.FOLLOWUP.fullmatch(note_text.strip())
         if follow and handoff_continuity.enabled() and work_threads.enabled():
             recipient = follow["agent"].lower()
@@ -730,6 +737,13 @@ class AgentAsker:
         return self.asks.withdraw_typed(conversation_id, request_id)
 
     def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None):
+        from . import work_threads
+        if work_threads.REPLY.fullmatch(note_text):
+            if pr_attachment:
+                raise ValueError("unexpected reply attachment")
+            made = work_threads.thread_reply(self.asks, self.earlier_notes, conversation_id, note_request_id,
+                                             note_text, to, record=True)
+            return [made], work_threads.words([made])
         attachment = None
         if self.handoffs is not None:
             from .agent_ask import HANDOFF_TRUNCATED

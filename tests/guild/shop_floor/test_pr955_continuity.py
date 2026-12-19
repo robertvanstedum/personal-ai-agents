@@ -111,7 +111,9 @@ def test_pr955_04_expired_recovery_can_be_previewed_again(trial, monkeypatch):
     def retry():
         return hc.recover_draft(trial.svc, OWNER, CID, trial.rid)
     old = retry()
-    expires = trial.act(old)["binding"]["expires"]
+    preview = trial.act(old)
+    expires = preview["binding"]["expires"]
+    assert trial.act(old, "rendered", preview["ticket"])["state"] == "ready"
     monkeypatch.setattr(hc.time, "time", lambda: expires)
     fresh = retry()
     assert fresh != old and retry() == fresh
@@ -119,6 +121,8 @@ def test_pr955_04_expired_recovery_can_be_previewed_again(trial, monkeypatch):
     assert trial.act(fresh)["binding"]["text"] == QUESTION
     with pytest.raises(ValueError):
         trial.act(old)
+    with pytest.raises(ValueError):
+        trial.act(old, "approve", preview["ticket"])
     assert len(ledger.for_conversation(trial.root, CID)) == 1
 
 

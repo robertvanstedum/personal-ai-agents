@@ -47,8 +47,11 @@ class MCHost:
             raise PermissionError('canonical owner source unavailable')
         return floor
 
+    def review_available(self, cid):
+        return self.ledger.review_available(self.principal, cid)
+
     @contextmanager
-    def lane(self, op, p):
+    def lane(self, op, p, *, on_busy=None):
         cid,tid=source_ids(p,'mc')
         with self.conversations._lock(): self._bound(p)
         if self.run_end is not None and hasattr(self.ledger,'settle_unknown'):
@@ -61,6 +64,10 @@ class MCHost:
         admission=self.ledger.admit_service_review(principal=self.principal,conversation_id=cid,
                           source_note_request_id=tid,operation_id=key)
         if admission.result!='claimed':
+            # A missing or uncertain origin also returns busy, without a blocker.
+            if on_busy and (admission.result == 'queue_pending' or
+                            (admission.result == 'busy' and admission.entry is not None)):
+                on_busy(cid)
             yield None
             return
         def check():
@@ -137,8 +144,12 @@ class CoSHost:
         if source['status']=='pending':raise RuntimeError('source turn unsettled')
         return cid
 
+    def review_available(self, cid):
+        with self.execution_lane.hold(blocking=False, conversation_id=cid, review=True) as held:
+            return bool(held)
+
     @contextmanager
-    def lane(self,op,p):
+    def lane(self, op, p, *, on_busy=None):
         from domains.cos.history import _fold
         from core import durable_files as fsio
         split = getattr(self.execution_lane, "split", False) is True
@@ -146,6 +157,8 @@ class CoSHost:
         scope = dict(conversation_id=cid, review=True) if split else {}
         with self.execution_lane.hold(blocking=False, **scope) as acquired:
             if not acquired:
+                if on_busy:
+                    on_busy(cid)
                 yield None
                 return
             with self.history._locked():

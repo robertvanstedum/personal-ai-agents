@@ -308,6 +308,13 @@ class TurnLedger:
                     del by_chat[cid]
         return active, waiting
 
+    def review_available(self, principal, cid):
+        """A scheduling hint only. Never claim, expire or settle a turn here."""
+        with self._tx(principal) as cur:
+            active, waiting = self._schedule(cur, principal)
+            return not self._blocked(active, cid, review=True) and not any(
+                not self.split or row["conversation_id"] == cid for row in waiting)
+
     def _position(self, cur, principal, ledger_id):
         _, waiting = self._schedule(cur, principal)
         return next(i for i, row in enumerate(waiting, 1) if row["id"] == ledger_id)

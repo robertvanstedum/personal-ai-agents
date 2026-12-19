@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +15,7 @@ from scripts.operations.planning_refresh_notice import emit
 
 from tests.partnership.test_lead_return_publication import rig,send
 
-def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
+def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b,second_b):
     repo,svc,call,remote,checkout = setup
     iid = 'INIT-2026-0001'
     seed = tmp_path/'seed'
@@ -53,13 +54,17 @@ def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
 
         def review(self, journal, request, runtime, source, run, *, ask_no):
             assert ask_no == 1 and runtime.host is host
-            return journal._with_admission(request,host,source,run)
+            result = journal._with_admission(request,host,source,run)
+            if not result:
+                attempted.set()
+            return result
 
         def publish(self, journal, request, target, result, lock):
             assert target is host
             assert journal.reconcile(request,target,result)
             ready.set()
 
+    attempted = threading.Event()
     def lookup(op,args,*,scope):
         assert op == 'read' and scope == 'personal'
         return read(lead,args)
@@ -88,7 +93,13 @@ def exercise(setup,tmp_path,lead,owner,host,packet,inbox,answer_b):
         assert emit(root)
         assert [p.name for p in notice.iterdir()]==['refresh']
         assert (notice/'refresh').read_bytes()==b'refresh\n'
-        assert signal.after_pass()
+        with second_b():
+            assert signal.after_pass()
+            assert attempted.wait(5)
+            assert wait.status(req) == 'ready'
+            assert not signal.after_pass()
+            assert not calls
+        # A must resume without another refresh or explicit driver signal.
         assert not signal.after_pass()
         assert ready.wait(5), (revision, call(lead,'read',{'initiative_id':iid}).json.get('revision'))
 
@@ -116,7 +127,17 @@ def test_cos_unsplit(setup,tmp_path):
             r.history.begin(send(b,tid))
             r.history.answer(b,tid,'Saved in B')
         assert r.history.turn(b,tid)['reply_text']=='Saved in B'
-    exercise(setup,tmp_path,'cos','robert',host,r.p,r.inbox,answer_b)
+    @contextmanager
+    def second_b():
+        tid='t-000000000003'
+        with host.execution_lane.hold(blocking=False,conversation_id=b) as held:
+            assert held
+            r.history.begin(send(b,tid))
+            yield
+            r.history.answer(b,tid,'Second reply')
+        assert [t['reply_text'] for t in r.history.turns(b)['items']] == ['Saved in B','Second reply']
+
+    exercise(setup,tmp_path,'cos','robert',host,r.p,r.inbox,answer_b,second_b)
     assert len(r.history.turns(r.p['conversation_id'])['notes'])==1
 
 """Run only in a newly created local test database. Never use a deployed DSN."""
@@ -194,9 +215,23 @@ def test_mc_unsplit(tmp_path, setup):
 
         from core.lead_wake.inbox import Inbox
 
+        @contextmanager
+        def second_b():
+            key = 'note-second-123'
+            right_notes.add_note(key, "Check the queue.", author)
+            admission = b.admit(**turn(right["id"], key))
+            assert admission.result == "claimed"
+            yield
+            reply = _reply_key(key)
+            right_notes.add_note(reply, "Queue checked.", MASTER_CRAFTSMAN)
+            saved = right_notes.get_note(reply)
+            assert b.finish(admission.claim, "answered", {"reply_note_id": saved["id"]})
+            assert not left_notes.get_note(reply)
+            assert right_notes.get_note(_reply_key('note-first-123'))["id"] != saved["id"]
+
         packet.update(task_id='work',conversation_id=left['id'])
         exercise(setup,tmp_path,'mc',owner,host,packet,Inbox(tmp_path/'inbox',None),
-                 lambda:answer_b('note-first-123'))
+                 lambda:answer_b('note-first-123'),second_b)
         assert sql("SELECT count(*) FROM guild.floor_messages WHERE request_id='"+packet['id']+"'") == [(1,)]
     finally:
         conn.close()

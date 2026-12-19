@@ -3,7 +3,7 @@ import logging
 import os
 from pathlib import Path
 import stat
-from threading import Thread
+from threading import Lock, Thread
 
 from .planning_wait import PlanningWait
 from .wake_driver import WakeDriver
@@ -39,7 +39,9 @@ class PlanningHost:
                     return False
                 return host_allowed(req)
 
-        self.wait = PlanningWait(runtime.inbox, allowed, read)
+        self._busy = set()
+        self._lock = Lock()
+        self.wait = PlanningWait(runtime.inbox, allowed, read, on_busy=self._contended)
 
         def run(req):
             # The host supplies the work, ask, destination and operation. A pulse
@@ -64,8 +66,29 @@ class PlanningHost:
                                  registrations=access.recover if access is not None else None)
         self.worker = Thread(target=self.driver.run, name=runtime.lead+'-planning', daemon=True)
 
+    def _contended(self, cid):
+        with self._lock:
+            self._busy.add(cid)
+
+    def _check_capacity(self):
+        # Other processes can hold either lane. Probe only after contention,
+        # outside the lock. One wake rechecks all ready and unpublished work.
+        with self._lock:
+            pending, self._busy = self._busy, set()
+        if not pending:
+            return
+        try:
+            if any(self.runtime.host.review_available(cid) for cid in pending):
+                self.driver.capacity_available()
+                return
+        except Exception:
+            logging.warning('Planning capacity unavailable')
+        with self._lock:
+            self._busy.update(pending)
+
     def after_pass(self):
         """Called by the existing helper pass. No new timer or network poll."""
+        self._check_capacity()
         try:
             info = self.path.lstat()
             key = (info.st_dev, info.st_ino, info.st_mtime_ns)
