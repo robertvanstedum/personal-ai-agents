@@ -410,6 +410,12 @@ class Waker:
                                      "the file is left as it is")
             return "unreadable"
         with self.app.app_context(), _worker_config(self.app, self.mount):
+            receiver = self.mount.get("cos_receiver")
+            if receiver is not None:
+                try:
+                    receiver.return_one()
+                except Exception as exc:
+                    _log.warning("CoS return deferred (%s)", type(exc).__name__)
             found = job_items(self.mount.get("jobs"), now)
             if self.mount.get("agent_asks") is not None:
                 found += request_items(self.root, now)

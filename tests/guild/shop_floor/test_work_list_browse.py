@@ -104,3 +104,27 @@ def test_any_other_database_error_is_not_hidden(monkeypatch):
     except RuntimeError:
         return
     raise AssertionError("a real failure was swallowed")
+
+
+def test_unavailable_questions_leave_work_visible_without_a_false_count(monkeypatch):
+    class Unavailable(_NoStep7):
+        def pending(self, actor):
+            raise OSError("offline")
+
+    monkeypatch.setattr(work_threads, "client", lambda: Unavailable())
+    page = work_threads.page_of(root="test")
+    assert page["questions_incomplete"] and page["waiting"][0]["ref"] == "T-1"
+    assert work_threads.waiting_count(max_age=0, root="test") is None
+
+
+def test_unreadable_request_does_not_pin_or_hide_other_threads(monkeypatch):
+    class Store:
+        def pending(self, actor):
+            return [{"target": "codex", "work": w, "no": n, "source_key": "c"} for n, w in enumerate(("x", "y"))]
+
+    monkeypatch.setattr(work_threads, "client", lambda: Store())
+    valid = {"request": {"from": "mc", "to": "codex", "conversation_id": "c"},
+             "closed": None, "needs_you": {"actor": "codex"}}
+    reads = iter([None, ("id", valid)])
+    monkeypatch.setattr(work_threads, "_inspect_request", lambda root, rid: next(reads))
+    assert work_threads._owner_questions("test") == ({"y"}, True)

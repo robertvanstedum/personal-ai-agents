@@ -81,3 +81,85 @@ def test_conversational_choice(choice):
     _, admit = choice
     assert admit("sure, let’s ask Codex", ["codex"]) == (QUESTION, None)
     assert admit("sure, let’s ask MC", ["codex"])[0] is None
+
+
+@pytest.mark.parametrize("failure", ["invalid", "depth"])
+def test_bad_continuation_isolated_during_dispatch_and_stop(tmp_path, monkeypatch, failure):
+    wt = work_threads
+    asks = [dict(work="bad", no=1, target="codex", source_key="bad"),
+            dict(work="same-agent", no=3, target="codex", source_key="other2"),
+            dict(work="other", no=2, target="claude-code", source_key="other")]
+    messages = [dict(a, kind="ask") for a in asks]
+    stopped, sent = [], []
+    store = SimpleNamespace(pending=lambda lead: asks, find=lambda *args: "bad",
+                            stop=lambda *args: stopped.append(args[0]), outcome=lambda *args: {})
+    svc = SimpleNamespace(root=str(tmp_path), listening=lambda who: True)
+    monkeypatch.setattr(wt, "client", lambda: store)
+    monkeypatch.setattr(wt, "_all", lambda *args: (dict(id="bad", state="stopped"), messages[:1]))
+    monkeypatch.setattr(wt.release, "refusal", lambda who: None)
+    monkeypatch.setattr(wt, "_hand_over", lambda root, store, a, waiting: sent.append(a["work"]) or "sent")
+    monkeypatch.setattr(wt, "request_id", lambda work, no, to: work)
+    from minimoi_portal.guild_ui import handoff_continuity
+    monkeypatch.setattr(handoff_continuity, "reply_id", lambda rid, event, who: rid + "-child")
+
+    def load(root, rid, *, strict):
+        assert strict
+        if rid in ("other", "same-agent"):
+            return None
+        cid = "wrong" if failure == "invalid" and rid != "bad" else "bad"
+        return {"request": {"from": wt.LEAD, "to": "codex", "origin": "owner_message_via_mc",
+                            "conversation_id": cid, "attachment": {"name": "thread-T-12345678-to-3.txt"}},
+                "events": [{"kind": "needs_you", "actor": "codex", "event_id": "e"}]}
+
+    monkeypatch.setattr(wt.ar, "load", load)
+    with pytest.raises(ValueError):
+        wt._current(svc.root, "bad")
+    assert wt.dispatch(svc.root, svc) == ["sent"] and sent == ["other"]
+    assert wt.presence(svc, asks)
+    result = wt.stop(svc, "bad", "test-stop")
+    assert stopped == ["bad"] and result["state"] == "stopped"
+    assert result["unknown"] == ["Codex"] and not result["held"] and not result["running"]
+    assert "cannot verify" in wt._held(svc, {"id": "bad"}, messages[:1])[0]["state"]
+
+
+@pytest.mark.parametrize("broken", ["request.json", "events.jsonl", "attachment"])
+def test_unreadable_handoff_is_never_treated_as_unsent(tmp_path, broken):
+    import json
+    wt = work_threads
+    root = str(tmp_path)
+    rid = "r-" + "d" * 20
+    assert wt._inspect_request(root, rid) == (rid, None)
+    wt.ar.create_request(root, request_id=rid, frm="mc", to="codex", action="Review",
+                         conversation_id="c-0123456789ab", origin="owner_message_via_mc",
+                         attachment={"name": "thread-T-12345678-to-3.txt", "text": "Test"})
+    assert wt._inspect_request(root, rid)[1]["stage"] == "queued"
+    folder = tmp_path / "requests" / rid
+    if broken == "attachment":
+        p = folder / "request.json"
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), attachment="unexpected")))
+    else:
+        (folder / broken).write_text("{")
+    assert wt._inspect_request(root, rid) is None
+
+
+def test_missing_child_events_does_not_complete_parent_or_break_sync(tmp_path):
+    from minimoi_portal.guild_ui.agent_ask import _outstanding
+    from minimoi_portal.guild_ui.handoff_continuity import reply_id
+    wt = work_threads
+    root = str(tmp_path)
+    rid = "r-" + "e" * 20
+    kwargs = dict(frm="mc", to="codex", action="Review", conversation_id="c-0123456789ab",
+                  origin="owner_message_via_mc", attachment={"name": "thread-T-12345678-to-3.txt", "text": "Test"})
+    wt.ar.create_request(root, request_id=rid, **kwargs)
+    wt.ar.needs_you(root, rid, "codex", "Which version?")
+    parent = wt.ar.load(root, rid)
+    child = reply_id(rid, parent["needs_you"]["event_id"], "codex")
+    wt.ar.create_request(root, request_id=child, **kwargs)
+    wt.ar.result(root, child, "codex", "Done")
+    docs = [parent, wt.ar.load(root, child)]
+    assert _outstanding(root, docs) == 0
+    (tmp_path / "requests" / child / "events.jsonl").unlink()
+    assert _outstanding(root, docs) == 1
+    parent["request"]["attachment"] = "bad"
+    assert _outstanding(root, docs) == 1
+    assert wt.chat_held(parent["request"]) and wt.held_back(parent)

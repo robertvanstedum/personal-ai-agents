@@ -593,15 +593,12 @@ def _outstanding(root, docs):
         if doc["closed"] is not None:
             continue
         req = doc["request"]
-        if doc["needs_you"] and (req.get("attachment") or {}).get("name", "").startswith("thread-"):
-            from .work_threads import _current
-            try:
-                current, _ = _current(root, req["request_id"])
-            except ValueError:
-                # Invalid links do not establish that the original request is done.
-                current = req["request_id"]
-            if current != req["request_id"] and current in ids:
-                continue
+        if doc["needs_you"]:
+            from .work_threads import _attachment_name, _inspect_request
+            if (_attachment_name(req) or "").startswith("thread-"):
+                current = _inspect_request(root, req["request_id"])
+                if current and current[0] != req["request_id"] and current[0] in ids:
+                    continue
         count += 1
     return count
 

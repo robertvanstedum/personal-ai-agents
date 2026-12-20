@@ -346,6 +346,7 @@ class ConferTurnService:
         mc_answers: Callable[[dict], str] | None = None,
         recent_chat: Callable[[], str] | None = None,
         said_elsewhere: Callable[[dict], str] | None = None,
+        mc_send=None,
     ) -> None:
         self._call_backend = call_backend
         self._build_context = build_context
@@ -366,6 +367,7 @@ class ConferTurnService:
         self._recent_chat = recent_chat
         # said_elsewhere(binding) quotes his other CoS chats and his own meetings for an ordinary message of his, or "".
         self._said_elsewhere = said_elsewhere
+        self._mc_send = mc_send
 
     def handle(self, request: ConferTurnRequest) -> ConferTurnResult:
         text = request.text.strip()
@@ -487,11 +489,20 @@ class ConferTurnService:
             context = ({"recent_memory": "", "system_prompt": CLOSED_ROOM_PROMPT} if scope == "closed"
                        else dict(self._build_context()))
             origin = request.binding.get("origin") if isinstance(request.binding, dict) else None
-            told = (self._catch_up(request.binding) if self._catch_up is not None and scope is None
+            handoff = None
+            task = False
+            if (self._mc_send is not None and origin == "owner" and request.channel == "html_text"
+                    and request.turn_id and not request.binding.get("read_only") and not request.binding.get("draft")):
+                ref = request.binding.get("history") or {}
+                from domains.cos.mc_send import explicit_agent_task
+                task = explicit_agent_task(request.text)
+                if self._mc_send.is_fresh_question(ref, request.text):
+                    handoff = ref["conversation_id"]
+            told = (self._catch_up(request.binding) if not task and not handoff and self._catch_up is not None and scope is None
                     and origin in CATCH_UP_ORIGINS else None)
             answers = (self._mc_answers(request.binding) if self._mc_answers is not None and scope is None
                        and origin == "owner" else "")
-            elsewhere = (self._said_elsewhere(request.binding) if self._said_elsewhere is not None and scope is None
+            elsewhere = (self._said_elsewhere(request.binding) if not task and not handoff and self._said_elsewhere is not None and scope is None
                          and origin == "owner" else "")
             stopped = request.binding.get("stopped_context", "") if scope is None and origin == "owner" else ""
             brought = [part for part in (elsewhere, answers, told.text if told is not None else "", stopped) if part]
@@ -519,6 +530,12 @@ class ConferTurnService:
             flow = evidence(request)
             if flow:
                 context["system_prompt"] += "\n\nCoS evidence for this turn only.\n" + flow
+        if handoff:
+            context["system_prompt"] += (
+                "\nThis message explicitly asks for a handoff through MC. An older answer does not "
+                "establish delivery for this turn. Use cos_send_to_mc for the current request when "
+                "permitted. Respect Stop, privacy and any uncertain prior delivery. Do not retry or "
+                "choose another route. Leave unrelated work out of the reply.")
         context["binding"] = dict(request.binding) if isinstance(request.binding, dict) else None
         context["confer"] = {
             "conversation_id": conversation_id,
@@ -580,6 +597,8 @@ class ConferTurnService:
         # operations above keep notes or set reminders, with their own receipts. Any
         # sentence claiming one, or promising a later action, is removed (claim_truth).
         reply, _ = enforce_claim_truth(reply)
+        if handoff:
+            reply = self._mc_send.delivery_status(turn_id, handoff)
         self._increment_chat()
         backend_label, model_label = self._backend_metadata()
         runtime_route = context.get("runtime_route") or {}

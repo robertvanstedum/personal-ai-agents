@@ -213,7 +213,7 @@ def nav_state():
     try:
         if not work_threads.enabled() or agent_ask.service() is None or agent_ask._api()._principal() != saved_handoff.owner():
             return {"on": False, "waiting": None}
-        return {"on": True, "waiting": work_threads.waiting_count()}
+        return {"on": True, "waiting": work_threads.waiting_count(root=agent_ask.service().root)}
     except Exception as exc:
         logging.getLogger(__name__).warning("work link state unavailable (%s)", type(exc).__name__)
         return {"on": False, "waiting": None}
@@ -228,7 +228,7 @@ def work_list():
         abort(404)
     filters, page = _filters()
     try:
-        result = work_threads.page_of(page=page, size=work_threads.PAGE_SIZE,
+        result = work_threads.page_of(root=agent_ask.service().root, page=page, size=work_threads.PAGE_SIZE,
                                       **{k: (v == "1") if k == "waiting" else v for k, v in filters.items()})
     except Exception as exc:
         logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)

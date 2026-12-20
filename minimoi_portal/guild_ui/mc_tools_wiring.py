@@ -674,6 +674,12 @@ class AgentAsker:
             except (ValueError, TypeError, OSError, KeyError):
                 pass
             return None, ("question_unavailable", "I couldn't verify one question and recipient. Nothing was sent.")
+        pair = work_threads.paired_checks(note_text)
+        if pair:
+            if (not work_threads.enabled() or sorted(pair) != sorted(to)
+                    or self.asks.scrub(note_text) != note_text):
+                return None, ("owner_intent_mismatch", "Both named recipients must match the original instruction. Nothing sent.")
+            return note_text, None
         mismatch = self.check(note_text, to)
         if mismatch is None:
             return self._with_item(conversation_id, note_request_id, note_text)
@@ -758,6 +764,12 @@ class AgentAsker:
                 return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
         if attachment is None and pr_attachment is not None:   # a pasted hand-off wins; else the named PR's diff (break 49)
             attachment = pr_attachment
+        pair = work_threads.paired_checks(note_text)
+        if pair:
+            if attachment is not None or sorted(pair) != sorted(to) or not work_threads.enabled():
+                raise ValueError("Paired check changed")
+            made = work_threads.ask(self.asks, {"id": conversation_id}, {"text": note_text}, note_request_id, to)
+            return made, self.asks.words(made)
         made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
         if pr_attachment is not None and attachment is pr_attachment:     # what went, for MC's words (finding 1)
             name = pr_attachment.get("name")

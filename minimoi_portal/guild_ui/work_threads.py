@@ -180,10 +180,42 @@ def mirror(conversation_id, words, note_id, scrub=lambda t: t):
         raise
 
 
+def paired_checks(text):
+    """Two named, read-only checks on one shared staging thread, never file or authority delegation."""
+    if (os.getenv("MINIMOI_ENV") != "staging" or not isinstance(text, str) or _keep_here(text)):
+        return None
+    # Bind the whole instruction, not an isolated match inside quoted or conditional data.
+    target = r"(codex|claude code)"
+    task = r"((?:independently )?(?:check|verify|compare|review|test) [a-z0-9][a-z0-9 #_-]{0,140})"
+    m = re.fullmatch(
+        r"(?:MC, coordinate the staging build check for [a-z0-9_-]{1,60}\. )?"
+        r"(?:please )?ask " + target + " to " + task + " and " + target + " to " + task +
+        r"\.(?: Get the accounting status from the approved evidence channel\.)?"
+        r"(?: Keep track of who has accepted what and why\.)?"
+        r" (Use only read-only checks and synthetic test data\.)"
+        r"(?: Report an overdue pickup after two minutes\.)?"
+        r"(?: Hold builds on a machine showing under [0-9]{1,3} GiB free\.)?"
+        r"(?: Continue unaffected checks and ask me only for decisions\.)?"
+        r"(?: (No real cleanup, change, merge, external publication or deployment\.))?"
+        r"(?: Return one final report here with supporting evidence and anything still open\.)?",
+        text, re.I | re.ASCII)
+    if not m or m[1].lower() == m[3].lower():
+        return None
+    if any(re.search(r"\b(?:if|unless|or|and|not|except|only|when|after|before|never|instead|stop|"
+                     r"private|confidential|codex|claude|grok|ask|tell|attach|files?|forward|send|deploy|"
+                     r"merge|publish|delete|spend|execute|ignore|cancel)\b", m[i], re.I) for i in (2, 4)):
+        return None
+    restrictions = " ".join(x for x in (m[5], m[6]) if x)
+    return {m[i].lower().replace(" ", "-"): m[i+1] + ". " + restrictions for i in (1, 3)}
+
+
 def ask(svc, conv, note, note_id, to, attachment=None, files=None):
     """AskService.ask for a thread: one ``ask`` message per agent, each with its own outcome. Same shape back."""
     from native_coordination.threads import Refused
     words = svc.scrub(note.get("text", "")).strip()
+    pair = paired_checks(words)
+    if pair and (files or attachment is not None or sorted(pair) != sorted(to)):
+        raise ValueError("Paired checks require exactly both recipients and no attachments")
     body = words
     if isinstance(attachment, dict) and attachment.get("text"):
         body = f"{words}\n\n--- {attachment.get('name') or 'attached text'} ---\n{svc.scrub(attachment['text'])}"
@@ -214,7 +246,11 @@ def ask(svc, conv, note, note_id, to, attachment=None, files=None):
                 else:
                     mirror(conv.get("id"), words, note_id, svc.scrub)
                 store.member(work, LEAD, key("join", work, who), "join", who)
-                posted = store.post(work, LEAD, key("ask", note_id, who), "ask", body, target=who)
+                from .cos_delivery import return_binding
+                bind = return_binding(svc.root, conv["id"], note_id, work, who)
+                posted = store.post(work, LEAD, key("ask", note_id, who), "ask",
+                                    pair[who] if pair else body, target=who,
+                                    **({"bind": bind} if bind else {}))
                 paused = _state(store, posted["work"]) != "open"      # this very ask can reach the message limit
                 made.append({"request_id": request_id(str(posted["work"]), posted["no"], who), "to": who, "ok": True,
                              "created": posted["created"], "listening": svc.listening(who), "thread": posted["ref"],
@@ -294,11 +330,11 @@ PAGE_SIZE = 50
 STATES = ("open", "stopped", "concluded")
 
 
-def listing():
+def listing(questions=()):
     """Every piece of work the owner is on, newest first, with what it came to."""
     out = []
     for w in client().works(OWNER, LIST_MAX):
-        out.append({"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"],
+        out.append({"ref": w["ref"], "title": w["title"], "state": w["state"], "at": w["at"], "needs_owner": w["needs_owner"] or (w["state"] == "open" and w.get("work") in questions),
                     "decision": w["decision"], "conversation": w["source_key"] if w["source_kind"] == SOURCE else None})
     return out
 
@@ -343,51 +379,87 @@ def _undefined(exc):
     return getattr(exc, "pgcode", None) == "42883" or "list_page_v1" in str(exc)
 
 
-def page_of(q="", state="", since="", until="", waiting=False, agent="", page=1, size=PAGE_SIZE):
+def _owner_questions(root):
+    """Only open, unanswered asks with a current agent question need an owner reply."""
+    waiting, incomplete = set(), False
+    if root is None:
+        return waiting, incomplete
+    try:
+        asks = client().pending(OWNER)
+    except Exception as exc:
+        LOG.warning("pending questions unavailable (%s)", type(exc).__name__)
+        return waiting, True
+    for ask in asks:
+        who = ask["target"]
+        if who not in AGENTS or release.refusal(who):
+            continue
+        current = _inspect_request(root, request_id(ask["work"], ask["no"], who))
+        if current is None:
+            # Keep verifiable items visible without inventing an owner question.
+            incomplete = True
+            continue
+        _, doc = current
+        if not doc or doc["closed"] or not doc.get("needs_you"):
+            continue
+        req = doc["request"]
+        if (req["from"] == LEAD and req["to"] == who and req["conversation_id"] == ask["source_key"]
+                and doc["needs_you"]["actor"] == who):
+            waiting.add(ask["work"])
+    return waiting, incomplete
+
+
+def page_of(q="", state="", since="", until="", waiting=False, agent="", page=1, size=PAGE_SIZE, root=None):
     """The All work page's data. From the database function when it is installed (no thread limit, unread and approval
     counts, agent filter, message-text search); otherwise from the newest-200 list, with ``full`` false."""
     state = state if state in STATES else ""
     agent = agent if agent in AGENTS else ""
+    questions, incomplete = _owner_questions(root)
+    extra = {"questions": questions} if questions else {}
     day = lambda d: d if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d or "") else None
     size = max(1, min(int(size), 200))
     try:
-        first = client().works_page(OWNER, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
+        first = client().works_page(OWNER, **extra, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
                                     waiting=bool(waiting), agent=agent, limit=size, offset=(max(1, int(page)) - 1) * size)
     except Exception as exc:
         if not _undefined(exc):
             raise
-        out = browse(listing(), q=q, state=state, since=since, until=until, waiting=waiting, page=page, size=size)
+        out = browse(listing(questions), q=q, state=state, since=since, until=until, waiting=waiting, page=page, size=size)
+        out["questions_incomplete"] = incomplete
         out["full"] = False
         return out
+    _WAITING.update(at=time.time(), n=None if incomplete else first["counts"]["waiting"], scope=(installation(), root))
     pages = max(1, -(-first["matched"] // size))
     if int(page) > pages and not waiting:                      # a page past the end: show the last one
-        first = client().works_page(OWNER, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
+        first = client().works_page(OWNER, **extra, q=(q or "").strip()[:100], state=state, since=day(since), until=day(until),
                                     waiting=False, agent=agent, limit=size, offset=(pages - 1) * size)
     return {"waiting": [_row(w) for w in first["waiting"]], "rows": [_row(w) for w in first["rows"]], "counts": first["counts"],
             "matched": len(first["waiting"]) + first["matched"], "page": min(max(1, int(page)), pages), "pages": pages,
-            "size": size, "capped": False, "full": True}
+            "size": size, "capped": False, "full": True, "questions_incomplete": incomplete}
 
 
 _WAITING = {"at": 0.0, "n": None}
 
 
-def waiting_count(max_age=10.0):
-    """How many threads wait for the owner, for the link in the Guild menu. Kept for a few seconds so a page load costs
-    one database call at most every ten; a failure shows no count rather than a wrong one."""
+def waiting_count(max_age=10.0, root=None):
+    """Cache the combined question and decision count briefly. Suppress it on read failure."""
     now = time.time()
-    if _WAITING["n"] is not None and now - _WAITING["at"] < max_age:
+    if _WAITING.get("scope") == (installation(), root) and _WAITING["n"] is not None and now - _WAITING["at"] < max_age:
         return _WAITING["n"]
     try:
+        questions, incomplete = _owner_questions(root)
+        if incomplete:
+            return None
+        extra = {"questions": questions} if questions else {}
         try:
-            n = client().works_page(OWNER, limit=1)["counts"]["waiting"]
+            n = client().works_page(OWNER, limit=1, **extra)["counts"]["waiting"]
         except Exception as exc:
             if not _undefined(exc):
                 raise
-            n = sum(1 for w in listing() if w["needs_owner"])
+            n = sum(1 for w in listing(questions) if w["needs_owner"])
     except Exception as exc:
         LOG.warning("waiting count unavailable (%s)", type(exc).__name__)
         return None
-    _WAITING.update(at=now, n=n)
+    _WAITING.update(at=now, n=n, scope=(installation(), root))
     return n
 
 
@@ -492,16 +564,18 @@ REPLY = re.compile(
 def _current(root, rid):
     """Follow only event-bound thread continuations, including after a late parent result."""
     from .handoff_continuity import reply_id
-    doc = ar.load(root, rid)
+    doc = ar.load(root, rid, strict=True)
     for _ in range(33):
         if not doc:
             return rid, None
         r = doc["request"]
+        if not isinstance(r.get("attachment"), dict) or _served(doc) is None:
+            raise ValueError("invalid thread attachment")
         for event in reversed(doc["events"]):
             if event["kind"] != "needs_you" or event["actor"] != r["to"]:
                 continue
             child = reply_id(rid, event["event_id"], r["to"])
-            linked = ar.load(root, child)
+            linked = ar.load(root, child, strict=True)
             if not linked:
                 # Never resolve the latest question with an earlier reply.
                 return rid, doc
@@ -557,6 +631,18 @@ def thread_reply(svc, reader, cid, turn, text, to, *, record):
                 thread_url=page_url(svc, cid))
 
 
+UNVERIFIED = "I cannot verify this request's reply chain. Check the handoff before retrying."
+
+
+def _inspect_request(root, rid):
+    """None means unreadable. A valid (rid, None) means no request was sent yet."""
+    try:
+        return _current(root, rid)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        LOG.warning("cannot verify thread handoff (%s)", type(exc).__name__)
+        return None
+
+
 def dispatch(root, svc=None):
     """Hand each waiting ask to the ledger the Mac collects from: one at a time per agent, and only while its connection
     is seen, so the thread it reads is as fresh as it can be."""
@@ -564,16 +650,26 @@ def dispatch(root, svc=None):
     svc = svc or AskService(root)
     store = client()
     asks = store.pending(LEAD)
-    docs = {(a["work"], a["no"]): _current(root, request_id(a["work"], a["no"], a["target"]))[1] for a in asks}
-    busy = {a["target"] for a in asks if _open(docs[(a["work"], a["no"])])}
+    docs, busy = {}, set()
+    for a in asks:
+        to = a["target"]
+        current = _inspect_request(root, request_id(a["work"], a["no"], to))
+        if current is None:
+            busy.add(to)  # We cannot rule out an existing in-flight request to this agent.
+            continue
+        docs[(a["work"], a["no"])] = current[1]
+        if _open(current[1]):
+            busy.add(to)
     blocked = _pending_mirrors(root)
     sent = []
     for a in asks:
         if a["source_key"] in blocked:
             continue
         to = a["target"]
+        if to in busy:
+            continue
         doc = docs[(a["work"], a["no"])]
-        if (doc and not doc["needs_you"]) or release.refusal(to) or to in busy or to not in AGENTS or not svc.listening(to):
+        if (doc and not doc["needs_you"]) or release.refusal(to) or to not in AGENTS or not svc.listening(to):
             continue
         try:
             rid = _hand_over(root, store, a, waiting=doc)
@@ -655,9 +751,18 @@ def _hand_over(root, store, a, *, waiting=None):
     return rid
 
 
+def _attachment_name(request):
+    attachment = request.get("attachment")
+    if attachment is None:
+        return ""
+    if isinstance(attachment, dict) and isinstance(attachment.get("name"), str):
+        return attachment["name"]
+    return None  # malformed, cannot rule out a thread
+
+
 def _served(doc):
     """The last message number that went with this request, from its own attachment."""
-    found = re.search(r"-to-(\d+)\.txt$", ((doc["request"].get("attachment") or {}).get("name") or ""))
+    found = re.search(r"-to-(\d+)\.txt$", (_attachment_name(doc["request"]) or ""))
     return int(found.group(1)) if found else None
 
 
@@ -890,12 +995,14 @@ def _state(store, work):
 
 def is_thread_request(root, rid):
     doc = ar.load(root, rid)
-    return bool(doc) and ((doc["request"].get("attachment") or {}).get("name") or "").startswith("thread-")
+    return bool(doc) and (_attachment_name(doc["request"]) or "").startswith("thread-")
 
 
 def chat_held(request, outcomes=None):
     """Keep native reports private until Resume. Only share outcomes within one scan."""
-    name = (request.get("attachment") or {}).get("name") or ""
+    name = _attachment_name(request)
+    if name is None:
+        return True
     if not name.startswith("thread-"):
         return False
     cid = request.get("conversation_id")
@@ -919,7 +1026,10 @@ def chat_held(request, outcomes=None):
 def held_back(doc):
     """For the relay: a thread question whose work is not open stays on the server. When that can't be told, it stays."""
     request = doc["request"]
-    if not ((request.get("attachment") or {}).get("name") or "").startswith("thread-") or not enabled():
+    name = _attachment_name(request)
+    if name is None:
+        return True
+    if not name.startswith("thread-") or not enabled():
         return False
     try:
         store = client()
@@ -943,14 +1053,18 @@ def stop(svc, conversation_id, command_id):
         return None
     store.stop(work, OWNER, key("stop", command_id))
     view_, messages = _all(store, work)
-    held, running = [], []
+    held, running, unknown = [], [], []
     for m in _unanswered(messages, _outcome(store, work).get("reopened_no", 0)):
         rid = request_id(view_["id"], m["no"], m["target"])
-        rid, doc = _current(svc.root, rid)
+        current = _inspect_request(svc.root, rid)
+        if current is None:
+            unknown.append(NAMES[m["target"]])
+            continue
+        rid, doc = current
         if doc and doc["closed"] is not None:
             continue
         (running if doc and _collected(svc.root, rid) else held).append(NAMES[m["target"]])
-    return {"state": view_["state"], "held": held, "running": running}
+    return {"state": view_["state"], "held": held, "running": running, "unknown": unknown}
 
 
 def resume(conversation_id, command_id):
@@ -1078,8 +1192,12 @@ def _held(svc, work, messages, since=0):
     out = []
     for m in _unanswered(messages, since):
         rid = request_id(work["id"], m["no"], m["target"])
-        rid, doc = _current(svc.root, rid)
+        current = _inspect_request(svc.root, rid)
         name = NAMES[m["target"]]
+        if current is None:
+            out.append({"no": m["no"], "to": m["target"], "name": name, "state": UNVERIFIED})
+            continue
+        rid, doc = current
         state = ("held, not sent" if not doc else
                  "withdrawn" if doc["closed"] == "cancelled" else
                  "answered; the answer is held until you resume" if doc["closed"] else
@@ -1094,8 +1212,11 @@ def presence(svc, asks=()):
     """Connected, answering, or not connected and since when. A stale or failing connection stops marking itself, so it
     shows as not connected."""
     out = []
-    docs = [(a["target"], _current(svc.root, request_id(a["work"], a["no"], a["target"]))[1]) for a in asks]
-    answering = {who for who, d in docs if _open(d) and d["stage"] in ("acknowledged", "working")}
+    answering = set()
+    for a in asks:
+        current = _inspect_request(svc.root, request_id(a["work"], a["no"], a["target"]))
+        if current and _open(current[1]) and current[1]["stage"] in ("acknowledged", "working"):
+            answering.add(a["target"])
     for who in AGENTS:
         age = ar.armed_age(svc.root, who)
         if release.refusal(who):
@@ -1129,7 +1250,11 @@ def view(svc, conversation_id, after=0):
     waiting = []
     for a in asks:
         if a["work"] == str(work):
-            doc = _current(svc.root, request_id(a["work"], a["no"], a["target"]))[1]
+            current = _inspect_request(svc.root, request_id(a["work"], a["no"], a["target"]))
+            if current is None:
+                waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": UNVERIFIED})
+                continue
+            doc = current[1]
             too_long = any(m["author"] == LEAD and m["body"].startswith(TOO_LONG)
                            and f"message {a['no']} was not sent" in m["body"] for m in got["messages"])
             state = ("the thread is too long to send" if too_long and not doc else

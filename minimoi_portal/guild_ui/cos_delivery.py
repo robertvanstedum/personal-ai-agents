@@ -3,7 +3,7 @@
     POST /internal/mc/v1/from-cos     on MC's tool listener, never on the browser portal
     X-CoS-Assertion: <assertion>      audience mc-from-cos, subject service:cos, this exact request, spent once
 
-It becomes an ordinary on-record turn in Robert's MC history, in one conversation ("Through CoS"): his note, labelled as his
+It becomes an ordinary on-record turn in Robert's MC history, in a separate "Through CoS" conversation per source chat: his note, labelled as his
 words through CoS, whose text is exactly the words, so MC's owner-intent guard reads them and nothing else. An item he pointed
 at is a separate platform note beside it, quoted, with its true author. The claim comes from the normal turn ledger before
 anything is kept, so a busy or paused MC refuses honestly, nothing queues, and the deploy guard sees the turn in flight. The
@@ -11,6 +11,7 @@ ledger's ids come from the CoS turn, so a replay never dispatches twice. MC's an
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import os
 import re
@@ -63,6 +64,13 @@ def attachment_key(note_request_id):
 
 def _clean(body):
     """The delivery, or None. Strict: anything else is refused before anything is touched."""
+    if isinstance(body, dict) and body.get("schema") == "minimoi.cos.to_mc/2":
+        source = body.get("source")
+        if body.get("origin") != "owner" or not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source):
+            return None
+        legacy = dict(body, schema="minimoi.cos.to_mc/1")
+        del legacy["source"]
+        return body if _clean(legacy) else None
     if not isinstance(body, dict) or set(body) != {"schema", "delivery_id", "words", "attachment", "origin"} \
             or body["schema"] != "minimoi.cos.to_mc/1" or not isinstance(body["delivery_id"], str) \
             or not _DELIVERY.fullmatch(body["delivery_id"]) or body["origin"] not in ("owner", "service:telegram") \
@@ -79,6 +87,88 @@ def _clean(body):
 
 def _refused(code, message, status=409):
     return jsonify(state="refused", code=code, message=message), status
+
+
+# Staging only. The CoS conversation never travels with the agent. CoS resolves
+# the original signed delivery ID against its own binding store on every reply.
+def _returns_on():
+    return enabled() and os.environ.get("MINIMOI_ENV") == "staging"
+
+
+@contextmanager
+def _routes(root):
+    import sqlite3
+    folder = os.path.join(root, "cos-returns")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    db = sqlite3.connect(os.path.join(folder, "routes-v1.sqlite3"), timeout=1)
+    try:
+        with db:
+            db.execute("""CREATE TABLE IF NOT EXISTS sources(
+                did TEXT PRIMARY KEY, cid TEXT, principal TEXT, installation TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pending(
+                did TEXT, work TEXT, ask INTEGER, agent TEXT, stamp TEXT, next_check REAL DEFAULT 0,
+                PRIMARY KEY(did,agent))""")
+            # Only newly registered asks may return questions. Never bulk-send old waits.
+            db.execute("""CREATE TABLE IF NOT EXISTS question_routes(
+                did TEXT, agent TEXT, work TEXT, ask INTEGER, stamp TEXT, last_event TEXT,
+                PRIMARY KEY(did,agent))""")
+            yield db
+    finally:
+        db.close()
+
+
+def return_binding(root, cid, note_id, work, agent):
+    """Only a signed owner message can register a return. No report text is stored here."""
+    if not _returns_on() or not is_delivered_note(note_id) or agent not in ("codex", "claude-code"):
+        return None
+    from .work_threads import installation
+    did = note_id[len(NOTE_PREFIX):]
+    with _routes(root) as db:
+        if not db.execute("SELECT 1 FROM sources WHERE did=? AND cid=? AND installation=?",
+                          (did, cid, installation())).fetchone():
+            return None
+
+    def remember(message):
+        # Save before PG commit. After a rollback a message number can be reused.
+        # The original server timestamp must match as well before sending anything.
+        with _routes(root) as db:
+            changed = db.execute("""INSERT INTO pending(did,work,ask,agent,stamp) VALUES(?,?,?,?,?)
+                       ON CONFLICT(did,agent) DO UPDATE SET work=excluded.work,ask=excluded.ask,
+                       stamp=excluded.stamp,next_check=0 WHERE pending.stamp<>excluded.stamp""",
+                       (did, str(work), message["no"], agent, message["at"]))
+            if changed.rowcount:
+                db.execute("INSERT OR REPLACE INTO question_routes VALUES(?,?,?,?,?,NULL)",
+                           (did, agent, str(work), message["no"], message["at"]))
+    return remember
+
+
+def _linked_report(root, cid, work, ask, agent, rows):
+    """Follow only MC's corrective ask linked to this answer in this work."""
+    from . import work_threads as wt
+    from .payment_scrub import scrub
+    for _ in range(33):
+        _, doc = wt._current(root, wt.request_id(work, ask, agent))
+        if not doc or doc["closed"] != "result":
+            return None
+        req = doc["request"]
+        if req["conversation_id"] != cid or req["to"] != agent or req["from"] != wt.LEAD:
+            return None
+        answers = [m for m in rows if m["kind"] == "answer" and m["reply_no"] == ask and m["author"] == agent]
+        if len(answers) != 1:
+            return None
+        answer = answers[0]
+        if answer["body"].startswith(f"[Outdated answer to #{ask}. "):
+            linked = [m for m in rows if m["kind"] == "ask" and m.get("reply_no") == answer["no"]
+                      and m["author"] == wt.LEAD and m["target"] == agent and m["no"] > answer["no"]
+                      and m["body"].startswith(f"Update your answer to message {ask}. ")]
+            if len(linked) != 1:
+                return None
+            ask = linked[0]["no"]
+            continue
+        report = next(e["text"] for e in reversed(doc["events"]) if e["kind"] == "result")
+        text = wt._clip(scrub(report).strip() or "(empty report)")
+        return (req, text) if answer["body"] == text else None
+    return None
 
 
 class Receiver:
@@ -135,7 +225,9 @@ class Receiver:
         turn = None
         try:
             conversations = conversations_of(services)
-            conv, repeated = conversations.create(principal, key=KEY)
+            # Old deliveries retain their replay key. New signed sources never use the shared floor.
+            key = KEY + "-" + body["source"] if "source" in body else KEY
+            conv, repeated = conversations.create(principal, key=key)
             if not repeated:
                 conv = conversations.rename(conv["id"], principal, TITLE)
             if conv.get("archived"):
@@ -166,6 +258,11 @@ class Receiver:
             kept = floor.add_note(note_id, scrub(body["words"]), Author(principal, "owner", LABEL))
             if kept.outcome != "kept":
                 raise ValueError("note_not_kept")
+            svc = self.mount.get("agent_asks")
+            if body["origin"] == "owner" and svc and _returns_on():
+                from .work_threads import installation
+                with _routes(svc.root) as db:
+                    db.execute("INSERT INTO sources VALUES(?,?,?,?)", (did, conv["id"], principal, installation()))
         except Exception:
             _log.exception("through cos: the note could not be confirmed")
             turn.finish_not_sent({"error": "unavailable"})
@@ -199,17 +296,125 @@ class Receiver:
         else:
             outcome = "not_answered"
             text = str((answer or {}).get("message") or "The turn ended without an answer. MC's history shows what is known.")
+        return self._send_reply(did, outcome, text)
+
+    def return_one(self):
+        """Re-read the exact linked answer. No polling of models, no saved report copies."""
+        from . import work_threads as wt
+        from .conversations import conversations_of
+        svc = self.mount.get("agent_asks")
+        if not svc or not _returns_on() or not wt.installation():
+            return
+        if not os.path.exists(os.path.join(svc.root, "cos-returns", "routes-v1.sqlite3")):
+            return
+        with _routes(svc.root) as db:
+            now = time.time()
+            row = db.execute("""SELECT did,cid,work,ask,agent,stamp FROM pending JOIN sources USING(did)
+                WHERE principal=? AND installation=? AND next_check<=? ORDER BY next_check LIMIT 1""",
+                (self.principal, wt.installation(), now)).fetchone()
+            if not row:
+                return
+            did, cid, work, ask, agent, stamp = row
+            # Claim before reading either kind of event. Even a stream of distinct
+            # questions gets at most one HTTP attempt per route per 15 seconds.
+            if not db.execute("""UPDATE pending SET next_check=? WHERE did=? AND agent=? AND next_check<=?""",
+                              (now + 15, did, agent, now)).rowcount:
+                return
+        conv = conversations_of(self.services).get(cid, self.principal)
+        if not conv or conv.get("archived") or conv.get("record_mode", "on_record") != "on_record":
+            return
+        store = wt.client()
+        if str(wt.find(cid, store)) != work:
+            return
+        outcome = store.outcome(work, wt.OWNER)
+        if outcome["state"] != "open" or outcome["reopened_no"] >= ask:
+            return
+        _, rows = wt._all(store, work)
+        if not any(m["kind"] == "ask" and m["author"] == wt.LEAD and m["target"] == agent
+                   and m["no"] == ask and m["at"] == stamp for m in rows):
+            return
+        result = _linked_report(svc.root, cid, work, ask, agent, rows)
+        if result is None:
+            self._return_question(svc, conv, did, cid, work, ask, agent, stamp, rows)
+            return
+        req, text = result
+        if wt.chat_held(req):
+            return
+        if self._send_reply(did, "report", text, agent=agent):
+            with _routes(svc.root) as db:
+                db.execute("UPDATE pending SET next_check=NULL WHERE did=? AND agent=? AND work=? AND ask=? AND stamp=?",
+                           (did, agent, work, ask, stamp))
+                db.execute("DELETE FROM question_routes WHERE did=? AND agent=? AND work=? AND ask=? AND stamp=?",
+                           (did, agent, work, ask, stamp))
+
+    def _return_question(self, svc, conv, did, cid, work, ask, agent, stamp, rows):
+        root = svc.root
+        from . import work_threads as wt
+        from .payment_scrub import scrub
+        from .handoff_continuity import current_question
+        if agent not in ("codex", "claude-code") or wt.release.refusal(agent):
+            return
+        binding = (did, agent, work, ask, stamp)
+        where = "did=? AND agent=? AND work=? AND ask=? AND stamp=?"
+        with _routes(root) as db:
+            linked = db.execute("SELECT last_event FROM question_routes WHERE " + where, binding).fetchone()
+        if not linked or any(m["kind"] == "answer" and m.get("reply_no") == ask for m in rows):
+            return
+        rid, doc = wt._current(root, wt.request_id(work, ask, agent))
+        if not doc or doc["closed"] or not doc.get("needs_you"):
+            return
+        question = doc["needs_you"]
+        event = question["event_id"]
+        if event == linked[0] or question["actor"] != agent:
+            return
+        text = scrub(question["text"])
+        kept = wt._clip(f"About message {ask}, I need something first:\n" + text)
+        if not any(m["kind"] == "note" and m["author"] == agent and m["no"] > ask
+                   and m["body"] == kept for m in rows):
+            return
+        req = current_question(root, cid, rid, event)
+        if req["to"] != agent or wt.chat_held(req):
+            return
+        # A reply can only reference an earlier on-record question. Persist the
+        # exact same note as MC sync before CoS can invite an immediate reply.
+        key = f"reqnu-{rid}-{event}"
+        if conv.get("id") != cid or not conv.get("notes_floor"):
+            return
+        floor = self.services.floor.for_floor(conv["notes_floor"])
+        for note_id, body, author in svc._notes_for(doc):
+            if note_id == key:
+                saved = floor.add_note(key, body, author)
+                note = saved.value or {}
+                if (saved.outcome != "kept" or note.get("request_id") != key
+                        or note.get("who") != agent.replace("-", "_")
+                        or note.get("author_kind") != "agent" or note.get("record_mode") != "on_record"):
+                    return
+                break
+        else:
+            return
+        if wt.chat_held(req) or current_question(root, cid, rid, event)["to"] != agent:
+            return
+        if self._send_reply(did, "question", text, agent=agent, event=event):
+            with _routes(root) as db:
+                db.execute("UPDATE question_routes SET last_event=? WHERE " + where, (event, *binding))
+
+    def _send_reply(self, did, outcome, text, *, agent=None, event=None):
         marker = "\n\n[Cut here: the whole answer is in MC's history under Through CoS.]"
         if len(text) > REPLY_MAX:
             text = text[: REPLY_MAX - len(marker)] + marker
         import json
-        raw = json.dumps({"delivery_id": did, "outcome": outcome, "text": text}, ensure_ascii=False).encode("utf-8")
+        payload = {"delivery_id": did, "outcome": outcome, "text": text}
+        if agent:
+            payload["agent"] = agent
+        if event:
+            payload["event"] = event
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         base = str(self.environ.get("COS_BACKEND") or os.environ.get("COS_BACKEND") or "").rstrip("/")
         key, env = PA.load_key(os.environ.get("PORTAL_COS_OWNER_KEY_FILE")), os.environ.get("PORTAL_COS_OWNER_ENV")
         if not base or key is None or not env:
             _log.warning("through cos %s: reply not returned to CoS (not configured)", did[:8])
             return False
-        for wait in REPLY_TRIES:
+        for wait in ((0,) if agent else REPLY_TRIES):
             self.sleep(wait)
             try:
                 header = PA.sign(key, audience="cos-owner", subject="service:mc", method="POST", target=REPLY_PATH, body=raw, env=env)
@@ -231,4 +436,5 @@ def attach(listener, portal_app, mount, services, environ, cfg, **kw):
         return None
     receiver = Receiver(portal_app=portal_app, mount=mount, services=services, environ=environ, principal=cfg["principal"], **kw)
     listener.add_url_rule(PATH, "from_cos", receiver.handle, methods=["POST"])
+    mount["cos_receiver"] = receiver
     return receiver

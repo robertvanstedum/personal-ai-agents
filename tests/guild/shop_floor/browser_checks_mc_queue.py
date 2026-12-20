@@ -534,3 +534,70 @@ def test_happy_friday_interrupt(browser, server, queued, monkeypatch, width, par
     finally:
         runtime.gate.set()
         ctx.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_new_chat_protects_old_chat_during_creation(browser, server, queued, width):
+    from browser_checks_b1 import _fresh_conversation
+
+    runtime = queued["runtime"]
+    runtime.script = ["WAIT", *_script("A response", *FINISH)]
+    ctx, page = _context(browser, server, width=width, height=844)
+    pending = []
+
+    def hold(route):
+        if route.request.method == "POST":
+            pending.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.clock.install()
+        a = _fresh_conversation(page, server)
+        _say(page, "Synthetic A")
+        assert runtime.waiting.wait(3)
+        expect(page.locator("[data-mc-send]")).to_be_enabled()
+        page.route("**/conversations", hold)
+        new = page.locator("[data-conv-new]:visible,[data-conv-new-proxy]:visible").first
+        box = page.locator("#mc-input")
+        box.fill("draft belongs to A")
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        new.click()
+        expect(box).not_to_be_editable()
+        page.locator("[data-mc-composer]").dispatch_event("submit")
+        assert not _wait(lambda: len(pending) > 1 or len(queued["ledger"].rows) > 1, timeout=0.4, page=page)
+        pending.pop().fulfill(status=409, json={"message": "Denied for test"})
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+        page.get_by_role("button", name="Dismiss notice").click()
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        expect(box).not_to_be_editable()
+        page.clock.fast_forward(12500)
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+        pending.pop().fulfill(status=200, json={"conversation": {"id": "c-late"}})
+        page.get_by_role("button", name="Dismiss notice").click()
+        assert "c=" + a in page.url
+        assert len(queued["ledger"].rows) == 1
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        pending.pop().continue_()
+        page.wait_for_url(lambda url: "c=" in url and a not in url)
+        page.wait_for_selector("body[data-ready=true]")
+        expect(box).to_be_editable()
+        expect(box).to_have_value("")
+        _say(page, "Synthetic B in B")
+        rows = queued["ledger"].rows
+        assert _wait(lambda: len(rows) == 2, timeout=3, page=page)
+        assert rows[0]["conversation_id"] == a
+        assert rows[1]["conversation_id"] != a
+        assert "c=" + rows[1]["conversation_id"] in page.url
+        page.go_back()
+        page.wait_for_selector("body[data-ready=true]")
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+    finally:
+        runtime.gate.set()
+        ctx.close()

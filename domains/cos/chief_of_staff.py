@@ -1021,6 +1021,7 @@ def _process_confer_turn(
         mc_answers=_mc_answers_for,
         recent_chat=_recent_chat,
         said_elsewhere=_said_elsewhere,
+        mc_send=_mc_send() if channel == "html_text" else None,
     )
     return service.handle(ConferTurnRequest(
         text=text,

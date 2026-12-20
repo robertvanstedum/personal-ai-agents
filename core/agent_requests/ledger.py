@@ -143,22 +143,33 @@ def _read_json(path: str):
         return None
 
 
-def _events(root: str, rid: str) -> list[dict]:
+def _events(root: str, rid: str, *, strict=False) -> list[dict]:
     path = os.path.join(_dirs(root, rid), "events.jsonl")
     out: list[dict] = []
     try:
         if os.path.islink(path):
+            if strict:
+                raise ValueError("linked event log")
             return out
         with open(path, "rb") as fh:
-            for raw in fh.read(8 * 1024 * 1024).splitlines():
+            limit = 8 * 1024 * 1024
+            data = fh.read(limit + int(strict))
+            if strict and (len(data) > limit or not data.endswith(b"\n")):
+                raise ValueError("incomplete event log")
+            for raw in data.splitlines():
                 try:
                     ev = json.loads(raw.decode("utf-8"))
                 except ValueError:
+                    if strict:
+                        raise
                     continue                                  # a damaged line is skipped, never guessed at
                 if isinstance(ev, dict) and ev.get("kind") in EVENT_KINDS:
                     out.append(ev)
+                elif strict:
+                    raise ValueError("invalid handoff event")
     except OSError:
-        pass
+        if strict:
+            raise
     return out
 
 
@@ -384,11 +395,20 @@ def _waiting_for_party(request: dict, derived: dict) -> dict | None:
     return {"party": request["to"], "age_s": max(0, int(age))}
 
 
-def load(root: str, rid: str) -> dict | None:
+def load(root: str, rid: str, *, strict: bool = False) -> dict | None:
+    """Strict handoff reads only treat an absent request as unsent."""
+    if strict and (not valid_request_id(rid) or os.path.islink(_dirs(root, rid))):
+        raise ValueError("invalid handoff request")
     request = _request(root, rid)
     if request is None:
+        if strict:
+            try:
+                os.lstat(os.path.join(_dirs(root, rid), "request.json"))
+            except FileNotFoundError:
+                return None
+            raise ValueError("unreadable handoff request")
         return None
-    events = _events(root, rid)
+    events = _events(root, rid, strict=True) if strict else _events(root, rid)
     derived = _derive(request, events)
     return {"request": request, "events": events, **derived, "waiting_for_party": _waiting_for_party(request, derived)}
 

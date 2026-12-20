@@ -47,7 +47,7 @@ class Floor:
         have = self.notes.get(request_id)
         if have is not None and have["text"] != text:
             return SimpleNamespace(outcome="idempotency_mismatch", value=None)
-        note = have or {"id": len(self.notes) + 1, "request_id": request_id, "who": author.id, "author_kind": author.kind,
+        note = have or {"record_mode": "on_record", "id": len(self.notes) + 1, "request_id": request_id, "who": author.id, "author_kind": author.kind,
                         "author_label": author.label, "text": text, "created_at": "2026-11-06T23:36:00+00:00"}
         self.notes[request_id] = note
         return SimpleNamespace(outcome="kept", value=note)
@@ -218,6 +218,9 @@ def test_a_model_written_message_is_rejected_and_the_tool_takes_no_text(rig):
 def test_only_his_words_reach_mc_as_an_on_record_turn_marked_through_cos(rig):
     out = rig.send(ASK_CLAUDE)
     assert out["status"] == 200 and out["body"]["state"] == "sent" and "receipt" in out["body"]["message"]
+    envelope = json.loads(rig.posts[0])
+    assert envelope["schema"] == "minimoi.cos.to_mc/2"
+    assert len(envelope["source"]) == 40 and rig.cid not in str(envelope)
     note = rig.floor.notes[out["body"]["note_request_id"]]
     assert note["text"] == "ask Claude Code: GitHub isn't working for you"
     assert (note["who"], note["author_kind"], note["author_label"]) == ("robert", "owner", "Robert, through CoS")
@@ -772,3 +775,332 @@ def test_choice_cannot_accept_a_later_answer(rig, monkeypatch):
     monkeypatch.setattr(rig.history, "turns", future_answer)
     rig.send("sure, let's ask MC", tid="2")
     assert not rig.posts
+
+
+@pytest.mark.parametrize("prefix", ["ja, über MC: ", "Yes, via MC: ", ""])
+def test_via_mc_explicit_codex_request(rig, tmp_path, prefix):
+    words = "ask Codex: What is 12 plus 30? Give only the answer."
+    binding = rig.bound(prefix + "ask MC to " + words)
+    for _ in range(2):
+        out = rig.tool.serve(binding, "send", {})
+    assert len(rig.posts) == 1
+    note = rig.floor.notes[out["body"]["note_request_id"]]
+    assert note["text"] == words
+    _, asker = _asker(tmp_path, rig)
+    assert asker.admit("c", note["request_id"], words, ["codex"]) == (words, None)
+    assert asker.admit("c", note["request_id"], words, ["claude-code"])[1][0] == "owner_intent_mismatch"
+
+
+@pytest.mark.parametrize("source", [
+    'yes, "do not send" via MC: ask MC to ask Codex: What is 12 plus 30?',
+    "ja, über MC: ask MC to ask Codex: What is 12 plus 30? Cancel.",
+    "Yes, via MC: ask MC to ask Codex: What is 12 plus 30? Keep this between us.",
+    "ja, über MC", "ja, über MC: ask Codex: What is 12 plus 30?",
+    "No, via MC: ask MC to ask Codex: What is 12 plus 30?",
+    "ja, über MC: ask MC to deploy this", "ja, über MC: ask MC to ask Codex:",
+    '"ja, über MC: ask MC to ask Codex: What is 12 plus 30?"',
+    "    ja, über MC: ask MC to ask Codex: What is 12 plus 30?",
+    "Do not send. ja, über MC: ask MC to ask Codex: What is 12 plus 30?",
+])
+def test_via_mc_prefix_is_not_authority(rig, source):
+    assert rig.send(source)["body"]["error"] == "not_asked"
+    assert not rig.posts
+
+
+def test_late_report_survives_stop_restart_and_lost_ack(rig, tmp_path, monkeypatch):
+    from minimoi_portal.guild_ui import work_threads as wt
+    monkeypatch.setenv("MINIMOI_ENV", "staging")
+    monkeypatch.setenv("MINIMOI_WORK_THREADS", "staging")
+    root = str(tmp_path / "requests")
+    rig.receiver.mount["agent_asks"] = AskService(root)
+    cid = "c-123456789abc"
+    rig.conversations.conv["id"] = cid
+    rig.conversations.get = lambda c, p: rig.conversations.conv if (c, p) == (cid, "robert") else None
+    out = rig.send("ja, über MC: ask MC to ask Codex: What is 12 plus 30?")
+    assert out["body"]["state"] == "sent"
+    first = rig.replies[0][1]
+    assert rig.tool.reply(first)[0] == 200
+    note = out["body"]["note_request_id"]
+    ask = dict(no=3, kind="ask", at="stamp", target="codex", author="mc")
+    cos_delivery.return_binding(root, cid, note, "work", "codex")(ask)
+    assert cos_delivery.return_binding(root, "wrong", note, "other", "claude-code") is None
+    other = rig.history.create("B")["conversation_id"]
+    rig.turn("B message", conversation=other, tid="7", reply="B only")
+    before = rig.history.turns(other)
+    rid = wt.request_id("work", 3, "codex")
+    ar.create_request(root, request_id=rid, frm="mc", to="codex", action="Math",
+                      conversation_id=cid, origin="owner_message_via_mc",
+                      attachment={"name": "thread-T-12345678-to-3.txt", "text": "Question"})
+    ar.receipt(root, rid, "codex")
+    state = dict(state="stopped", reopened_no=0)
+    store = SimpleNamespace(find=lambda *args: "work", outcome=lambda *args: state)
+    monkeypatch.setattr(wt, "client", lambda: store)
+    answer = dict(kind="answer", author="codex", reply_no=3, body="42")
+    monkeypatch.setattr(wt, "_all", lambda *args: ({}, [ask, answer]))
+    ar.result(root, rid, "codex", "42")
+    receiver = rig.receiver
+
+    def retry():
+        with cos_delivery._routes(root) as db:
+            assert db.execute("SELECT count(*) FROM pending").fetchone()[0] == 1
+            db.execute("UPDATE pending SET next_check=0 WHERE next_check IS NOT NULL")
+        receiver.return_one()
+
+    retry()
+    assert len(rig.replies) == 1
+    state["state"] = "open"
+    ask["at"] = "reused after rollback"
+    retry()
+    assert len(rig.replies) == 1
+    ask["at"] = "stamp"
+    answer["body"] = "Outdated"
+    retry()
+    assert len(rig.replies) == 1
+    answer["body"] = "42"
+    rig.conversations.conv["archived"] = True
+    retry()
+    assert len(rig.replies) == 1
+    rig.conversations.conv["archived"] = False
+    rig.tool.bindings = BindingStore(tmp_path / "b" / "b.sqlite3", "dev")
+    rig.tool.history = History(tmp_path / "h", "dev")
+    sent = []
+
+    def delayed(url, **kw):
+        assert PA.verify(kw["headers"]["X-Portal-Owner-Assertion"], KEY, audience="cos-owner", env="test",
+                         method="POST", target="/internal/cos/v1/mc-reply", body=kw["data"],
+                         spend=lambda *_: True) == "service:mc"
+        payload = json.loads(kw["data"])
+        sent.append(payload)
+        status, _ = rig.tool.reply(payload)
+        assert status == 200
+        if len(sent) == 1:
+            raise requests.Timeout()
+        return SimpleNamespace(status_code=status)
+
+    receiver.post = delayed
+    retry()
+    retry()
+    retry()
+    assert len(sent) == 2 and sent[0] == sent[1]
+    for i in range(55):
+        tid = f"t-{100+i:032x}"
+        rig.history.begin({"schema": "minimoi.cos.send/1", "conversation_id": rig.cid,
+                           "turn_id": tid, "text": "later question", "channel": "web"})
+        rig.history.answer(rig.cid, tid, "later answer")
+    with mock.patch.object(rig.tool.history, "turns", side_effect=AssertionError("must not use recent page")):
+        assert rig.tool.reply(sent[0])[0] == 200
+        assert rig.tool.reply(dict(sent[0], text="other result"))[0] == 409
+    assert rig.tool.reply(dict(sent[0], conversation_id=other))[0] == 400
+    assert rig.tool.reply(dict(sent[0], agent="grok"))[0] == 400
+    notes = rig.history.turns(rig.cid, limit=100)["notes"]
+    assert len(notes) == 2 and notes[0]["text"].endswith("On it.") and notes[1]["text"].endswith("42")
+    assert rig.history.turns(other) == before
+
+
+FRESH = "ja, über MC: ask MC to ask Codex: What is 12 plus 30? Give only the answer."
+
+
+def _confer(rig, b, text, *, send=False, read_only=False):
+    from domains.cos.confer_service import ConferTurnRequest, ConferTurnService
+    contexts = []
+
+    def backend(prompt, context, policy):
+        contexts.append(context)
+        if send:
+            rig.tool.serve(b, "send", {})
+        return "Already done in another chat, old-result."
+
+    svc = ConferTurnService(call_backend=backend, build_context=lambda: {"system_prompt": "policy"},
+                            increment_chat=lambda: None, backend_metadata=lambda: ("test", "test"),
+                            said_elsewhere=lambda _: "unrelated-clarification", mc_send=rig.tool)
+    result = svc.handle(ConferTurnRequest(text=text, channel="html_text", turn_id=b.turn_id,
+                        binding={"origin": b.origin, "history": b.source_ref, "read_only": read_only}))
+    return result.reply, contexts[0]
+
+
+def test_earlier_receipt_cannot_answer_a_new_handoff(rig):
+    a = rig.bound(FRESH)
+    reply, ctx = _confer(rig, a, FRESH, send=True)
+    assert "MC received" in reply and "old-result" not in reply
+    assert "cos_send_to_mc" in ctx["system_prompt"] and "unrelated-clarification" not in str(ctx)
+    b = rig.bound(FRESH, tid="3", conversation=rig.history.create("next")["conversation_id"])
+    reply, _ = _confer(rig, b, FRESH)
+    assert "couldn't confirm" in reply and len(rig.posts) == 1
+    assert "MC received" in _confer(rig, b, FRESH, send=True)[0]
+    assert "MC received" in _confer(rig, b, FRESH, send=True)[0]
+    assert len(rig.posts) == 2
+    assert len({json.loads(p)["source"] for p in rig.posts}) == 2
+    assert len({json.loads(p)["delivery_id"] for p in rig.posts}) == 2
+
+
+@pytest.mark.parametrize("text", ["What did Codex say earlier?", "Did I ask MC to ask Codex: What is 12 plus 30?",
+                                  "A fresh perspective please.", "Send that to MC", "Do not ask MC to ask Codex: run",
+                                  '"Ask MC to ask Codex: what is 1+1?"', "Yes, via MC"])
+def test_recall_and_ambiguous_messages_keep_context(rig, text):
+    reply, ctx = _confer(rig, rig.bound(text), text)
+    assert "unrelated-clarification" in ctx["catch_up"] and "old-result" in reply
+    assert not rig.posts
+
+
+def test_handoff_receipts_are_bound_to_the_chat_and_turn(rig):
+    b = rig.bound(FRESH)
+    did = delivery_id("dev", b.turn_id)
+    assert rig.bindings.claim_delivery(did, b.turn_id, rig.cid)
+    assert "couldn't confirm" in _confer(rig, b, FRESH)[0]
+    rig.bindings.finish_delivery(did, "sent", {"conversation_id": "c-synthetic"})
+    assert "couldn't confirm" in rig.tool.delivery_status(b.turn_id, "unrelated")
+    assert "cos_send_to_mc" not in _confer(rig, b, FRESH, read_only=True)[1]["system_prompt"]
+    assert not rig.posts
+
+
+def test_private_or_mismatched_source_never_prompts_a_handoff(rig):
+    private = rig.history.create("private", private=True)["conversation_id"]
+    b = rig.bound(FRESH, conversation=private)
+    assert "cos_send_to_mc" not in _confer(rig, b, FRESH)[1]["system_prompt"]
+    assert not rig.tool.is_fresh_question(rig.bound("Recall", tid="4").source_ref, FRESH)
+    assert not rig.posts
+
+
+@pytest.mark.parametrize("text", ["Ask MC to ask Codex: What is new? Do not send.",
+                                  "Ask MC to ask Codex: What is new? Also give me your own summary.",
+                                  "Ask MC to ask Codex: deploy it", "Ask MC to ask Codex: What is new? Stop."])
+def test_other_intents_do_not_force_a_receipt(text):
+    assert not mc_send.fresh_agent_question(text)
+
+
+@pytest.mark.parametrize("state, receipt, expected", [
+    ("refused", {"code": "paused"}, "holding new requests"),
+    ("refused", {"code": "mc_unreachable"}, "not accepted"),
+    ("unknown", {}, "couldn't confirm"),
+    ("sent", {}, "couldn't confirm"),
+])
+def test_failed_or_incomplete_receipt_never_becomes_success(rig, state, receipt, expected):
+    b = rig.bound(FRESH)
+    did = delivery_id("dev", b.turn_id)
+    assert rig.bindings.claim_delivery(did, b.turn_id, rig.cid)
+    rig.bindings.finish_delivery(did, state, receipt)
+    reply, _ = _confer(rig, b, FRESH)
+    assert expected in reply and not rig.posts and "old-result" not in reply
+
+
+def test_question_and_final_result_use_separate_receipts(rig, tmp_path, monkeypatch):
+    from minimoi_portal.guild_ui import work_threads as wt
+    monkeypatch.setenv("MINIMOI_ENV", "staging")
+    monkeypatch.setenv("MINIMOI_WORK_THREADS", "staging")
+    root = str(tmp_path / "requests")
+    rig.receiver.mount["agent_asks"] = AskService(root)
+    cid = "c-123456789abc"
+    rig.conversations.conv["id"] = cid
+    rig.conversations.get = lambda c, p: rig.conversations.conv if (c, p) == (cid, "robert") else None
+    out = rig.send("ja, über MC: ask MC to ask Codex: What is 12 plus 30?")
+    assert out["body"]["state"] == "sent"
+    first = rig.replies[0][1]
+    assert rig.tool.reply(first)[0] == 200
+    note = out["body"]["note_request_id"]
+    ask = dict(no=3, kind="ask", at="stamp", target="codex", author="mc")
+    cos_delivery.return_binding(root, cid, note, "work", "codex")(ask)
+    assert cos_delivery.return_binding(root, "wrong", note, "other", "claude-code") is None
+    other = rig.history.create("B")["conversation_id"]
+    rig.turn("B message", conversation=other, tid="7", reply="B only")
+    before = rig.history.turns(other)
+    rid = wt.request_id("work", 3, "codex")
+    ar.create_request(root, request_id=rid, frm="mc", to="codex", action="Math",
+                      conversation_id=cid, origin="owner_message_via_mc",
+                      attachment={"name": "thread-T-12345678-to-3.txt", "text": "Question"})
+    ar.receipt(root, rid, "codex")
+    state = dict(state="stopped", reopened_no=0)
+    store = SimpleNamespace(find=lambda *args: "work", outcome=lambda *args: state)
+    monkeypatch.setattr(wt, "client", lambda: store)
+    rows = [ask]
+    monkeypatch.setattr(wt, "_all", lambda *args: ({}, rows))
+    sent = []
+
+    def deliver(url, **kw):
+        assert PA.verify(kw["headers"]["X-Portal-Owner-Assertion"], KEY, audience="cos-owner", env="test",
+                         method="POST", target="/internal/cos/v1/mc-reply", body=kw["data"],
+                         spend=lambda *_: True) == "service:mc"
+        payload = json.loads(kw["data"])
+        if payload["outcome"] == "question":
+            key = f"reqnu-{rid}-{payload['event']}"
+            saved = rig.floor.notes.get(key)
+            assert saved and saved["who"] == "codex" and saved["author_kind"] == "agent"
+        sent.append(payload)
+        assert rig.tool.reply(payload)[0] == 200
+        if len(sent) == 1:
+            raise requests.Timeout()
+        return SimpleNamespace(status_code=200)
+
+    rig.receiver.post = deliver
+
+    def tick():
+        with cos_delivery._routes(root) as db:
+            db.execute("UPDATE pending SET next_check=0 WHERE next_check IS NOT NULL")
+        rig.receiver.return_one()
+
+    def ask_again(text):
+        ar.needs_you(root, rid, "codex", text)
+        rows.append(dict(kind="note", no=len(rows)+3, author="codex",
+                         body="About message 3, I need something first:\n" + text))
+
+    ask_again("Which colour?")
+    tick()
+    assert not sent
+    state["state"] = "open"
+    rows[-1]["author"] = "mc"
+    tick()
+    assert not sent
+    rows[-1]["author"] = "codex"
+    with mock.patch.object(rig.floor, "add_note", return_value=SimpleNamespace(outcome="idempotency_mismatch", value=None)):
+        tick()
+        assert not sent
+    tick()
+    tick()
+    tick()
+    assert len(sent) == 2 and sent[0] == sent[1] and sent[0]["outcome"] == "question"
+    # Simulate the snapshot just before a prompt owner reply, without MC sync.
+    from minimoi_portal.guild_ui import handoff_continuity as continuity
+    monkeypatch.setenv("MINIMOI_THREAD_RECHECK", "1")
+    monkeypatch.setattr(continuity, "enabled", lambda: True)
+    monkeypatch.setenv("MINIMOI_HANDOFF_WORK_CONFIG", "fixture")
+    store.pending = lambda *_: [dict(ask, work="work")]
+    store.read = lambda *_: {"work": state}
+    snapshot = list(rig.floor.notes.values())
+    assert len([n for n in snapshot if n["request_id"].startswith("reqnu-")]) == 1
+    words = parse("Ask MC to reply to Codex: teal-9")["words"]
+    wt.thread_reply(rig.receiver.mount["agent_asks"], lambda *_: snapshot, cid,
+                    "cos-" + "a"*40, words, ["codex"], record=False)
+    assert rig.tool.reply(dict(sent[0], event="bad"))[0] == 400
+    assert rig.tool.reply(dict(sent[0], text="changed"))[0] == 409
+    ask_again("Which size?")
+    rig.receiver.return_one()  # No second question inside the same polling interval.
+    assert len(sent) == 2
+    tick()
+    assert len(sent) == 3 and sent[-1]["event"] != sent[0]["event"]
+    ar.result(root, rid, "codex", "42")
+    rows.append(dict(kind="answer", author="codex", reply_no=3, body="42"))
+    tick()
+    tick()
+    notes = rig.history.turns(rig.cid, limit=100)["notes"]
+    assert len(notes) == 4 and notes[-1]["text"].endswith("42")
+    assert "relayed a question" in mc_send._answer(notes[1], "code")
+    assert rig.history.turns(other) == before
+    with cos_delivery._routes(root) as db:
+        assert not db.execute("SELECT 1 FROM question_routes").fetchone()
+
+@pytest.mark.parametrize("words", [
+    "Ask MC to reply to Codex: indigo-47",
+    "Ask MC to reply to Claude Code: 15",
+    "Ask MC to ask Codex: What colour is the kite? Only I know. Ask me for the colour and wait.",
+])
+def test_task_does_not_import_another_chat(rig, words):
+    binding = rig.bound(words)
+    reply, ctx = _confer(rig, binding, words, send=True)
+    assert "unrelated-clarification" not in str(ctx)
+    assert len(rig.posts) == 1
+    if "reply to" in words:
+        assert "MC received" in reply and "old-result" not in reply
+
+def test_non_task_keeps_personal_context(rig):
+    text = "What did we discuss about the kite?"
+    _, ctx = _confer(rig, rig.bound(text), text)
+    assert "unrelated-clarification" in str(ctx) and not rig.posts

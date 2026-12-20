@@ -25,6 +25,7 @@ import os
 import queue
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -144,6 +145,10 @@ def env_name() -> str:
 
 def append(record: dict, folder: str | None = None) -> None:
     """Validate and append one line now (raises on a bad record or a write error)."""
+    _append(record, folder, retry_open=False)
+
+
+def _append(record: dict, folder: str | None, *, retry_open: bool) -> None:
     folder = folder or usage_dir()
     if not folder:
         return
@@ -151,7 +156,18 @@ def append(record: dict, folder: str | None = None) -> None:
     month = rec["occurred_at"][:7] if re.match(r"^\d{4}-\d{2}", rec["occurred_at"]) else now_iso()[:7]
     path = os.path.join(folder, f"usage-{month}.jsonl")
     data = (json.dumps(rec, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    # An open failure precedes every possible write. Never replay an
+    # ambiguous write or close. Only the portal worker waits (1.55 s max).
+    delays = iter((0.05, 0.1, 0.2, 0.4, 0.8) if retry_open else ())
+    while True:
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            break
+        except OSError:
+            delay = next(delays, None)
+            if delay is None:
+                raise
+            time.sleep(delay)
     try:
         os.write(fd, data)
     finally:
@@ -180,7 +196,7 @@ class _Writer:
         while True:
             record, folder = self.q.get()
             try:
-                append(record, folder)
+                _append(record, folder, retry_open=record.get("emitter") == "runtime-stream")
             except Exception as exc:          # never raise anywhere: log the class only, never the record
                 _log.warning("usage record not written (%s)", type(exc).__name__)
             finally:

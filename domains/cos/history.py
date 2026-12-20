@@ -329,7 +329,7 @@ class History:
 
     # ---- proactive notes ---------------------------------------------------------------------------------------
 
-    def add_note(self, note: dict) -> tuple[dict, bool]:
+    def add_note(self, note: dict, *, replay_payload: bool = False) -> tuple[dict, bool]:
         """A briefing, nudge, incident or consultation note. One per note_id; never into a Private conversation."""
         if contracts.errors("conversation", "stream_note", note):
             raise HistoryRefused("payload_invalid")
@@ -343,6 +343,10 @@ class History:
             path = self._notes_path(cid)
             for row in fsio.read_stream(path):
                 if row["note_id"] == note["note_id"]:
+                    # A signed delivery retry has a fresh local receipt time. Compare every
+                    # other field against the immutable note, even outside the visible page.
+                    if replay_payload and row == dict(note, created_at=row["created_at"]):
+                        return row, True
                     if digest(row) != digest(note):
                         raise HistoryRefused("note_id_reused")
                     return row, True

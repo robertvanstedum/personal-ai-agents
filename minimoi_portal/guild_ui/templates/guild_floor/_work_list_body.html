@@ -12,8 +12,9 @@
 {% elif not result.counts.all %}
   <p>No work threads yet. Ask Codex, Claude Code or Grok in a conversation and one starts.</p>
 {% else %}
+  {% if result.questions_incomplete %}<p role="status">Some agent questions could not be checked. Only confirmed waits are shown.</p>{% endif %}
   <p class="wt-counts" aria-label="Counts">
-    <a class="chip" href="{{ url_for('.work_list', waiting='1') }}">Waiting for you · {{ result.counts.waiting }}</a>
+    <a class="chip" href="{{ url_for('.work_list', waiting='1') }}">Waiting for you · {% if result.questions_incomplete %}count unavailable{% else %}{{ result.counts.waiting }}{% endif %}</a>
     <a class="chip" href="{{ url_for('.work_list', state='open') }}">Open · {{ result.counts.open }}</a>
     <a class="chip" href="{{ url_for('.work_list', state='stopped') }}">Stopped · {{ result.counts.stopped }}</a>
     <a class="chip" href="{{ url_for('.work_list', state='concluded') }}">Concluded · {{ result.counts.concluded }}</a>

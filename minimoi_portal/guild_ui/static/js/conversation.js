@@ -1106,6 +1106,7 @@ function closeHistory() {
 // The caller (mc_voice.js) speaks the kept answer; nothing is spoken unless this says an answer was kept.
 export async function submitVoiceUtterance(text, requestId) {
   const say = (reason, message) => ({ ok: false, reason, message });
+  if (document.body.dataset.openingChat) return say('opening_chat', 'Wait for the new chat to open. Nothing was sent.');
   text = (text || '').trim();
   if (!text) return say('empty', 'Nothing was heard, so nothing was sent.');
   if (!live.known) return say('record_unknown', RECORD_UNKNOWN_TEXT);
@@ -1195,6 +1196,7 @@ async function queueTurn(note, files, ctx, target, priority) {
 }
 
 async function sendNote(input, send, priority = false) {
+  if (document.body.dataset.openingChat) return;
   const originalDraft = input.value;
   const originalDraftKey = draftKey();
   // An attachment with an empty box is a real message (#335). Nothing is invented to stand in for his words.
@@ -1477,6 +1479,7 @@ export function initConversation(p) {
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = input.value.trim();
+    if (document.body.dataset.openingChat) return;
     if (text && pendingReply(text, input)) return;
     sendNote(input, send);
   });

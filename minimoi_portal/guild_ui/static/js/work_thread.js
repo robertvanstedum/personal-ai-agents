@@ -382,6 +382,7 @@ async function control(kind) {
     else if (kind === 'stop') {
       parts.push('Stopped.');
       if (said.held.length) parts.push(`Not collected yet, so held: ${said.held.join(', ')}.`);
+      if (said.unknown?.length) parts.push(`Could not verify pickup by ${said.unknown.join(', ')}.`);
       if (said.running.length) parts.push(`Already with ${said.running.join(', ')}; it can't be recalled.`);
     }
     $('held').textContent = parts.join(' ');

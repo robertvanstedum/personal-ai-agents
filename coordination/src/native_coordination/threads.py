@@ -26,6 +26,7 @@ CALLS = (
     "reopen_v1(text,uuid,text,uuid,text)",
     "outcome_v1(text,uuid,text)",
     "list_page_v1(text,text,text,text,date,date,boolean,text,integer,integer)",
+    "list_page_v2(text,text,text,text,date,date,boolean,text,integer,integer,uuid[])",
     "list_v1(text,text,integer)",
     "propose_manual_v1(text,uuid,text,uuid,text,text)",
     "done_by_owner_v1(text,uuid,text,uuid,bigint,text)",
@@ -54,7 +55,8 @@ def install(dsn):
         cur.execute("SELECT to_regnamespace('work_threads') IS NOT NULL")
         new = not cur.fetchone()[0]
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
-                                                  "threads_step5.sql", "threads_step6.sql", "threads_step7.sql"]:
+                                                  "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
+                                                  "threads_step9.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -154,11 +156,14 @@ class Threads:
                 return "refresh_requested"
             return "recorded_at_cap" if stopped else "current"
 
-    def _call(self, query, args):
+    def _call(self, query, args, *, before_commit=None):
         try:
             with transaction(self._dsn) as cur:
                 cur.execute(query, args)
-                return cur.fetchone()[0]
+                result = cur.fetchone()[0]
+                if before_commit is not None:
+                    before_commit(cur, result)
+                return result
         except psycopg2.Error as exc:
             message = (exc.diag.message_primary or "")
             if message.startswith("work_threads:"):
@@ -169,9 +174,18 @@ class Threads:
         return self._call("SELECT work_threads.open_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, actor, str(command), source_kind, source_key, title, domain, lead, body))
 
-    def post(self, work, actor, command, kind, body, target=None, reply_no=None):
+    def post(self, work, actor, command, kind, body, target=None, reply_no=None, *, bind=None):
+        """A binding failure must roll back a new ask before agents can see it."""
+        def remember(cur, posted):
+            cur.execute("SELECT work_threads.read_v1(%s,%s,%s,%s,%s)",
+                        (self.installation, str(work), actor, posted["no"] - 1, 1))
+            message, = cur.fetchone()[0]["messages"]
+            if (message["no"], message["author"], message["kind"], message["target"]) != (posted["no"], actor, "ask", target):
+                raise ValueError("unconfirmed ask")
+            bind(message)
         return self._call("SELECT work_threads.post_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                          (self.installation, str(work), actor, str(command), kind, body, target, reply_no, None))
+                          (self.installation, str(work), actor, str(command), kind, body, target, reply_no, None),
+                          before_commit=remember if bind else None)
 
     def member(self, work, actor, command, op, participant):
         return self._call("SELECT work_threads.member_v1(%s,%s,%s,%s,%s,%s)",
@@ -244,10 +258,14 @@ class Threads:
     def works(self, actor, limit=100):
         return self._call("SELECT work_threads.list_v1(%s,%s,%s)", (self.installation, actor, limit))
 
-    def works_page(self, actor, q="", state="", since=None, until=None, waiting=False, agent="", limit=50, offset=0):
+    def works_page(self, actor, q="", state="", since=None, until=None, waiting=False, agent="", limit=50, offset=0, questions=()):
         """One page of the actor's threads, with what waits for them always included (ticket 959)."""
-        found = self._call("SELECT work_threads.list_page_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                           (self.installation, actor, q, state, since, until, waiting, agent, limit, offset))
+        args = (self.installation, actor, q, state, since, until, waiting, agent, limit, offset)
+        if questions:
+            found = self._call("SELECT work_threads.list_page_v2(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::uuid[])",
+                               (*args, sorted(questions)))
+        else:
+            found = self._call("SELECT work_threads.list_page_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", args)
         return json.loads(found) if isinstance(found, str) else found
 
     def propose_manual(self, work, actor, command, what, content):
