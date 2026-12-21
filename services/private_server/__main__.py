@@ -27,6 +27,7 @@ def serve(session, input_fd=0, output_fd=1):
     lives as long as its input stays open.
     """
     buffer = bytearray()
+    deadline = None       # set at the first byte of a frame, cleared when its newline arrives; None between frames
     # Non-blocking, so a peer that withholds a newline or never reads cannot hold this process for ever.
     os.set_blocking(input_fd, False)
     os.set_blocking(output_fd, False)
@@ -34,7 +35,14 @@ def serve(session, input_fd=0, output_fd=1):
         if b'\n' not in buffer:
             if len(buffer) > MAX_FRAME:
                 return
-            if not select.select([input_fd], [], [], FRAME_SECONDS if buffer else None)[0]:
+            if buffer and deadline is None:
+                deadline = time.monotonic() + FRAME_SECONDS
+            # One deadline for the whole frame. It is not renewed by each fragment: a peer sending one byte at a
+            # time would otherwise hold the session open for as long as it liked.
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return
+            if not select.select([input_fd], [], [], remaining)[0]:
                 return
             chunk = os.read(input_fd, 4096)
             if not chunk:
@@ -43,6 +51,7 @@ def serve(session, input_fd=0, output_fd=1):
             continue
         raw, _, rest = buffer.partition(b'\n')
         buffer = bytearray(rest)
+        deadline = None   # the next frame, even one already begun in the buffer, gets its own full time
         if len(raw) > MAX_FRAME:
             return
         if not raw.strip():

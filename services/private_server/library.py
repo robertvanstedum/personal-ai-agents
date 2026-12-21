@@ -95,6 +95,10 @@ class Library:
         return {'name': name, 'description': description, 'status': fields['status'],
                 'source': fields.get('source', '')[:200], 'version': hashlib.sha256(raw).hexdigest()[:16], 'body': body}
 
+    def knows(self, name):
+        """Whether `name` is a process in this library. Guarantees a plain yes or no for any value, never an error."""
+        return type(name) is str and name in self._skills
+
     def listing(self):
         """One entry per skill: enough to choose by, never the instructions themselves."""
         return [{'name': s['name'], 'description': s['description'], 'status': s['status'], 'version': s['version'],

@@ -58,6 +58,7 @@ def main(argv=None):
     processes = json.loads(listed['content'][0]['text'])['processes']
     check('process_list', not listed['isError'] and len(processes) > 0,
           ', '.join(f"{p['name']} ({p['status']}, {p['version']})" for p in processes))
+    texts = {}
     for process in processes:
         text, offset = '', 0
         while True:                                   # follow `more`, as an agent is told to
@@ -68,8 +69,11 @@ def main(argv=None):
             offset = len(text)
             if not facts['more']:
                 break
+        texts[process['name']] = text
         check(f"process_read {process['name']}", len(text) == process['length'] == facts['total']
               and facts['version'] == process['version'], f"{len(text)} characters, source: {facts['source']}")
+    marker = ask('tools/call', {'name': 'process_read', 'arguments': {'name': 'marker-not-a-process'}})['result']
+    check('refused: a well-formed name that is not a process', marker['content'][0]['text'] == 'process_unknown')
     refused = ask('tools/call', {'name': 'process_read', 'arguments': {'name': '../../etc/passwd'}})['result']
     check('refused: a path as a name', refused == {'content': [{'type': 'text', 'text': 'process_unknown'}],
                                                     'isError': True}, refused['content'][0]['text'])
@@ -82,9 +86,22 @@ def main(argv=None):
     check('server ended cleanly at end of input', server.wait(timeout=10) == 0)
     with open(args.record) as handle:
         written = handle.read().splitlines()[before:]
-    calls = 1 + len(processes) + 2                    # tools/list and resources/list are not calls
+    calls = 1 + len(processes) + 3                    # tools/list and resources/list are not calls
     check('one record line per call', len(written) == calls, f'{len(written)} lines for {calls} calls')
-    check('record holds no process text', all(len(line) < 300 for line in written))
+    # Field by field: a record line may hold only the six known fields, a target that is a listed process or
+    # nothing, an outcome from the fixed words, and no stretch of any process text.
+    names = {process['name'] for process in processes}
+    words = {'ok', 'process_unknown', 'range_invalid', 'call_invalid'}
+    parsed = [json.loads(line) for line in written]
+    check('record fields are the six known ones', all(
+        set(line) == {'at', 'caller', 'tool', 'target', 'outcome', 'version'} for line in parsed))
+    check('record targets are listed processes or empty', all(
+        line['target'] is None or line['target'] in names for line in parsed))
+    check('record outcomes are fixed words', all(line['outcome'] in words for line in parsed))
+    check('record callers are the operator\'s name', all(line['caller'] == args.caller for line in parsed))
+    samples = [text[start:start + 40] for text in texts.values() for start in range(0, max(1, len(text) - 40), 40)]
+    check('record holds no name that is not a process', not any('marker-not-a-process' in line for line in written))
+    check('record holds no process text', not any(sample in line for sample in samples for line in written))
     print('record lines written by this run:')
     for line in written:
         print('  ' + line)

@@ -14,7 +14,6 @@ VERSION = '2025-06-18'
 SERVER = {'name': 'minimoi-private-server', 'version': '0.1.0'}
 MAX_REQUESTS = 10000      # request IDs are remembered to refuse a repeat; this bounds that memory for one session
 CALLER = re.compile(r'[a-z][a-z0-9-]{1,31}\Z')
-TARGET = re.compile(r'[a-z][a-z0-9-]{1,63}\Z')
 
 # Everything below this line, down to TOOLS, is read by a model when it decides what to do. It is interface, not
 # commentary (comments rule 4): a change here changes agent behaviour, and tests/private_server pins its digest so
@@ -96,8 +95,8 @@ class SessionEnded(Exception):
 class Session:
     """One caller's session, from initialize to end of input.
 
-    Guarantees: only `process_list` and `process_read` can be called; each call is in the record before its answer
-    is returned; an answer never carries a path, an operating-system error or anything the caller did not ask for.
+    Guarantees: only `process_list` and `process_read` can be called; each call is in the record, whole and on disk, before its
+    answer is returned; an answer never carries a path, an operating-system error or anything the caller did not ask for.
     Refuses: a call before the session is ready, an unknown tool or argument, a repeated request ID, and every
     call when the record cannot be written (no record, no answer).
     A caller must not assume the `caller` in the record was verified: it is the name the operator started this
@@ -177,8 +176,9 @@ class Session:
                 if set(arguments) - {'name', 'offset', 'length'} or 'name' not in arguments:
                     raise Refused('call_invalid')
                 asked = arguments['name']
-                # Only a well-formed name reaches the record: the record must never hold text a model chose freely.
-                target = asked if type(asked) is str and TARGET.match(asked) else None
+                # Only the name of a process that exists reaches the record. An unknown name, however well formed,
+                # is text a model chose freely, and the record must hold none of that.
+                target = asked if self._library.knows(asked) else None
                 result = self._library.read(asked, arguments.get('offset', 0), arguments.get('length', MAX_READ))
                 version = result['version']
                 text = result.pop('text')

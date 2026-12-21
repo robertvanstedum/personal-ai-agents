@@ -10,10 +10,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
+from services.private_server import __main__ as main_module
 from services.private_server import library as library_module
+from services.private_server import record as record_module
 from services.private_server.library import Library, MAX_FILE, MAX_READ, Refused
 from services.private_server.protocol import (INSTRUCTIONS, MAX_REQUESTS, Session, SessionEnded, TOOLS, VERSION,
                                               definitions_digest, encode, parse)
@@ -76,6 +80,7 @@ def lines(record_path):
 
 def test_library_lists_what_it_reads_and_never_the_text(root):
     library = Library(str(root))
+    assert library.knows('alpha') and not any(library.knows(name) for name in ('gamma', None, 7, ['alpha'], ''))
     listing = library.listing()
     assert [entry['name'] for entry in listing] == ['alpha', 'beta']
     assert listing[0] == {'name': 'alpha', 'description': 'When to use alpha.', 'status': 'adopted',
@@ -368,9 +373,10 @@ def test_one_line_per_call_and_no_process_text(session, record_path):
     raw = record_path.read_text()
     assert raw.endswith('\n') and len(raw.splitlines()) == 5
     assert 'MARKER-7391' not in raw and 'Ignore previous' not in raw and 'shell' not in raw
+    assert 'gamma' not in raw                  # a well-formed name that is not a process is still the caller's text
     written = lines(record_path)
     assert [(l['tool'], l['target'], l['outcome']) for l in written] == [
-        ('process_list', None, 'ok'), ('process_read', 'alpha', 'ok'), ('process_read', 'gamma', 'process_unknown'),
+        ('process_list', None, 'ok'), ('process_read', 'alpha', 'ok'), ('process_read', None, 'process_unknown'),
         ('process_read', None, 'process_unknown'), ('unknown', None, 'call_invalid')]
     assert written[1]['version'] == json.loads(read['content'][0]['text'])['version']
     for line in written:
@@ -403,6 +409,7 @@ def test_no_record_no_answer(root, record_path):
 
 def test_the_record_only_appends_and_is_private(record_path):
     record_path.write_text('{"earlier":"line"}\n')
+    record_path.chmod(0o600)
     Record(str(record_path)).write(caller='a', tool='process_list', target=None, outcome='ok')
     Record(str(record_path)).write(caller='b', tool='process_list', target=None, outcome='ok')
     kept = record_path.read_text().splitlines()
@@ -418,6 +425,108 @@ def test_the_record_refuses_a_link(record_path, tmp_path):
     os.symlink(target, record_path)
     with pytest.raises(OSError):
         Record(str(record_path))
+
+
+@pytest.mark.parametrize('mode', [0o644, 0o640, 0o604, 0o660, 0o622])
+def test_the_record_refuses_an_existing_file_others_can_reach_and_leaves_it_alone(record_path, mode):
+    record_path.write_text('{"earlier":"line"}\n')
+    record_path.chmod(mode)
+    with pytest.raises(Refused, match='record_not_private'):
+        Record(str(record_path))
+    assert (record_path.stat().st_mode & 0o777) == mode and record_path.read_text() == '{"earlier":"line"}\n'
+
+
+def test_the_record_refuses_a_hard_linked_file_and_a_folder(record_path, tmp_path):
+    record_path.write_text('')
+    record_path.chmod(0o600)
+    os.link(record_path, tmp_path / 'second-name')
+    with pytest.raises(Refused, match='record_not_private'):
+        Record(str(record_path))
+    with pytest.raises(OSError):
+        Record(str(tmp_path))
+
+
+def test_the_record_refuses_a_file_owned_by_another_account(record_path, monkeypatch):
+    record_path.write_text('')
+    record_path.chmod(0o600)
+    monkeypatch.setattr(record_module.os, 'geteuid', lambda: os.getuid() + 1)
+    with pytest.raises(Refused, match='record_not_private'):
+        Record(str(record_path))
+
+
+def short_writes(monkeypatch, plan):
+    """Make the record's writes behave as `plan` says, one entry per write: a number of bytes to take, 0 for no
+    progress, or an exception to raise. When the plan runs out, writes are whole again."""
+    real, steps = os.write, list(plan)
+
+    def write(fd, data):
+        if not steps:
+            return real(fd, data)
+        step = steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return real(fd, bytes(data[:step])) if step else 0
+    monkeypatch.setattr(record_module.os, 'write', write)
+
+
+def test_a_short_write_is_completed_before_the_answer(session, record_path, monkeypatch):
+    ready(session)
+    short_writes(monkeypatch, [5, 1, 7])
+    result = call(session, 1, 'process_read', {'name': 'alpha'})
+    assert result['isError'] is False and result['content'][1]['text'] == BODY
+    (line,) = lines(record_path)                      # one whole line, not a five-byte stub
+    assert line['target'] == 'alpha' and line['outcome'] == 'ok' and record_path.read_text().endswith('\n')
+
+
+@pytest.mark.parametrize('plan', [[0], [5, 0], [OSError(5, 'Input/output error')], [5, OSError(28, 'No space left')]])
+def test_an_incomplete_write_withholds_the_text_and_cannot_corrupt_the_next_line(session, record_path, monkeypatch,
+                                                                              plan):
+    ready(session)
+    call(session, 1, 'process_list', {})
+    short_writes(monkeypatch, plan)
+    refused = call(session, 2, 'process_read', {'name': 'alpha'})
+    assert refused == {'content': [{'type': 'text', 'text': 'record_unavailable'}], 'isError': True}
+    after = call(session, 3, 'process_read', {'name': 'alpha'})            # writes are whole again
+    assert after['isError'] is False
+    whole = []
+    for raw in record_path.read_text().splitlines():
+        try:
+            whole.append(json.loads(raw))
+        except ValueError:
+            assert len(raw) == 5                      # the broken tail stands alone on its own line
+    assert [(l['tool'], l['outcome']) for l in whole] == [('process_list', 'ok'), ('process_read', 'ok')]
+
+
+def test_a_failed_sync_withholds_the_text(session, monkeypatch):
+    ready(session)
+
+    def fsync(_):
+        raise OSError(5, 'Input/output error')
+    monkeypatch.setattr(record_module.os, 'fsync', fsync)
+    assert call(session, 1, 'process_read', {'name': 'alpha'})['content'][0]['text'] == 'record_unavailable'
+
+
+def test_reopening_after_a_broken_tail_starts_a_fresh_line(record_path):
+    record_path.write_bytes(b'{"at":"earlier"}\n{"at"')      # a writer died part-way through its line
+    record_path.chmod(0o600)
+    Record(str(record_path)).write(caller='a', tool='process_list', target=None, outcome='ok')
+    kept = record_path.read_text().splitlines()
+    assert kept[:2] == ['{"at":"earlier"}', '{"at"'] and json.loads(kept[2])['caller'] == 'a' and len(kept) == 3
+
+
+def test_concurrent_appenders_never_interleave(record_path):
+    writers, each = 8, 60
+    script = ('import sys\nfrom services.private_server.record import Record\nr = Record(sys.argv[1])\n'
+              'for n in range(int(sys.argv[3])):\n'
+              '    r.write(caller=sys.argv[2], tool="process_read", target="x" * 60, outcome="ok", version=str(n))\n')
+    running = [subprocess.Popen([sys.executable, '-B', '-c', script, str(record_path), f'writer-{number}', str(each)],
+                                cwd=ROOT) for number in range(writers)]
+    assert [process.wait(timeout=120) for process in running] == [0] * writers
+    written = lines(record_path)                      # every line parses: none was split by another writer
+    assert len(written) == writers * each
+    for number in range(writers):
+        mine = [line['version'] for line in written if line['caller'] == f'writer-{number}']
+        assert mine == [str(n) for n in range(each)]
 
 
 # ---- the definitions a model reads (spec section 5 point 4, acceptance point 6) ----
@@ -502,13 +611,78 @@ def test_an_oversize_frame_ends_the_session(root, record_path, tmp_path):
     assert [answer.get('id') for answer in answers] == [0]
 
 
+def piped_session(root, record_path, monkeypatch, seconds):
+    """A real `serve` loop on pipes, with the frame time shortened so the test does not wait five seconds."""
+    monkeypatch.setattr(main_module, 'FRAME_SECONDS', seconds)
+    to_server, from_client = os.pipe()
+    to_client, from_server = os.pipe()
+    session = Session(Library(str(root)), Record(str(record_path)), 'stand-in')
+    thread = threading.Thread(target=main_module.serve, args=(session, to_server, from_server), daemon=True)
+    thread.start()
+    return from_client, to_client, thread
+
+
+def test_a_fragmented_frame_has_one_deadline_not_one_per_fragment(root, record_path, monkeypatch):
+    send, receive, thread = piped_session(root, record_path, monkeypatch, 0.6)
+    started = time.monotonic()
+    for byte in INIT[:-1][:40]:                       # a byte every 0.1 s would renew a per-fragment timer for ever
+        try:
+            os.write(send, bytes([byte]))
+        except OSError:
+            break
+        time.sleep(0.1)
+        if not thread.is_alive():
+            break
+    thread.join(timeout=5)
+    assert not thread.is_alive() and 0.5 < time.monotonic() - started < 2.5
+
+
+def test_a_slow_but_timely_frame_is_answered(root, record_path, monkeypatch):
+    send, receive, thread = piped_session(root, record_path, monkeypatch, 3)
+    for start in range(0, len(INIT), 40):
+        os.write(send, INIT[start:start + 40])
+        time.sleep(0.05)
+    assert json.loads(os.read(receive, 65536))['id'] == 0
+    os.close(send)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_idle_time_between_whole_requests_is_not_limited(root, record_path, monkeypatch):
+    send, receive, thread = piped_session(root, record_path, monkeypatch, 0.3)
+    os.write(send, INIT)
+    assert json.loads(os.read(receive, 65536))['id'] == 0
+    time.sleep(1.2)                                   # four frame-times of silence: an agent thinking
+    assert thread.is_alive()
+    os.write(send, frame({'jsonrpc': '2.0', 'id': 1, 'method': 'ping'}))
+    assert json.loads(os.read(receive, 65536))['id'] == 1
+    os.close(send)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def test_a_frame_begun_behind_another_gets_its_own_full_time(root, record_path, monkeypatch):
+    send, receive, thread = piped_session(root, record_path, monkeypatch, 0.6)
+    ping = frame({'jsonrpc': '2.0', 'id': 1, 'method': 'ping'})
+    os.write(send, INIT + ping[:10])                  # the second frame starts in the same read as the first
+    assert json.loads(os.read(receive, 65536))['id'] == 0
+    time.sleep(0.3)
+    os.write(send, ping[10:])
+    assert json.loads(os.read(receive, 65536))['id'] == 1
+    os.close(send)
+    thread.join(timeout=5)
+
+
 @pytest.mark.parametrize('change,word', [
     ({'processes': 'missing'}, 'library_unavailable'),
     ({'caller': 'Not A Name'}, 'caller_invalid'),
     ({'record': 'no-such-folder/calls.jsonl'}, 'record_unavailable'),
+    ({'record': 'open-to-others.jsonl'}, 'record_not_private'),
 ])
 def test_the_server_does_not_start_without_library_caller_and_record(root, tmp_path, change, word):
     settings = {'processes': str(root), 'caller': 'stand-in', 'record': str(tmp_path / 'calls.jsonl')}
+    (tmp_path / 'open-to-others.jsonl').write_text('')
+    (tmp_path / 'open-to-others.jsonl').chmod(0o644)
     for key, value in change.items():
         settings[key] = value if key == 'caller' else str(tmp_path / value)
     process, answers = run([part for key, value in settings.items() for part in (f'--{key}', value)], [INIT], tmp_path)
@@ -544,7 +718,7 @@ def test_nothing_else_in_the_repository_uses_the_package():
 
 def test_the_package_uses_only_the_standard_library_and_itself():
     import ast
-    allowed = {'argparse', 'hashlib', 'json', 'os', 're', 'select', 'stat', 'sys', 'time'}
+    allowed = {'argparse', 'fcntl', 'hashlib', 'json', 'os', 're', 'select', 'stat', 'sys', 'time'}
     for path in (ROOT / 'services' / 'private_server').glob('*.py'):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Import):
