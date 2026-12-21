@@ -701,7 +701,7 @@ def test_all_three_arguments_are_required(tmp_path):
 def test_nothing_else_in_the_repository_uses_the_package():
     listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
                             capture_output=True, cwd=ROOT, check=True).stdout.decode().split('\0')
-    own = ('services/private_server/', 'tests/private_server/', 'processes/')
+    own = ('services/private_server/', 'tests/private_server/', 'processes/', 'scripts/private_server/')
     users = []
     for name in listed:
         if not name or name.startswith(own) or not name.endswith(('.py', '.sh', '.yml', '.yaml', '.json', '.toml',
