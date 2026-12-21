@@ -664,15 +664,15 @@
     },
     {
       "id": "curator-daily",
-      "name": "Curator daily briefing (run_curator_cron_ec2.sh)",
+      "name": "Curator weekly briefing (run_curator_cron_ec2.sh)",
       "host": "ec2",
       "schedule": {
-        "text": "hourly (ec2-user cron); fires once a day 12:00-20:00 UTC",
+        "text": "Sundays, hourly (ec2-user cron); fires once, 12:00-20:00 UTC",
         "kind": "interval",
-        "every_s": 3600
+        "every_s": 604800
       },
-      "expected_every_s": 86400,
-      "missed_after_s": 180000,
+      "expected_every_s": 604800,
+      "missed_after_s": 1296000,
       "stuck_after_s": 7200,
       "evidence": {
         "kind": "mtime",
@@ -680,7 +680,7 @@
         "fail_marker": "ERROR"
       },
       "active_from": "2026-11-13T15:00:00Z",
-      "healthy": "the briefing went out today; no ERROR in the last lines",
+      "healthy": "the briefing went out last Sunday; no ERROR in the last lines",
       "owner": "robert",
       "runbook": "scripts/setup_ec2_cron.sh",
       "defined_in": [
@@ -689,15 +689,15 @@
     },
     {
       "id": "intelligence-daily",
-      "name": "AI Observations daily (run_intelligence_cron_ec2.sh)",
+      "name": "AI Observations weekly (run_intelligence_cron_ec2.sh)",
       "host": "ec2",
       "schedule": {
-        "text": "15 past each hour (ec2-user cron); runs once a day",
+        "text": "Sundays, 15 past each hour (ec2-user cron); runs once, after the briefing",
         "kind": "interval",
-        "every_s": 3600
+        "every_s": 604800
       },
-      "expected_every_s": 86400,
-      "missed_after_s": 180000,
+      "expected_every_s": 604800,
+      "missed_after_s": 1296000,
       "stuck_after_s": 7200,
       "evidence": {
         "kind": "mtime",
@@ -705,7 +705,7 @@
         "fail_marker": "ERROR"
       },
       "active_from": "2026-11-13T15:00:00Z",
-      "healthy": "today's observations ran; no ERROR in the last lines",
+      "healthy": "last Sunday's observations ran; no ERROR in the last lines",
       "owner": "robert",
       "runbook": "scripts/setup_ec2_cron.sh",
       "defined_in": [
