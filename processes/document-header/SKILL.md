@@ -1,8 +1,8 @@
 ---
 name: document-header
 description: The six-line header that opens every detailed spec, build spec, build brief and handoff on this installation - Initiative, Serves, Purpose, Departs, Supersedes, Status. Read it before writing any such document, and when reviewing one. It is not for code files (see code-comments), commit messages or chat replies.
-status: candidate
-source: Spec-driven development reference, version 1.13 candidate, section 18.3.
+status: adopted
+source: Spec-driven development reference, version 1.13, section 18.3. Adopted by the owner on 16 December 2026.
 ---
 # The header every document carries
 

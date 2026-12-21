@@ -447,7 +447,7 @@ def test_parse_refuses_what_two_parsers_could_read_differently():
 def test_the_shipped_processes_load_and_name_nobody():
     library = Library(str(ROOT / 'processes'))
     listed = {entry['name']: entry['status'] for entry in library.listing()}
-    assert listed == {'development-method': 'adopted', 'document-header': 'candidate', 'code-comments': 'candidate'}
+    assert listed == {'development-method': 'adopted', 'document-header': 'adopted', 'code-comments': 'candidate'}
     header = library.read('document-header')['text']
     for label in ('Initiative:', 'Serves:', 'Purpose:', 'Departs:', 'Supersedes:', 'Status:'):
         assert label in header
