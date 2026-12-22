@@ -296,8 +296,9 @@ class OpenClawBackend:
             "stream": on_run is not None,
         }
         self._enforce_request_cap(body)
-        try:
-            response = self._http_post(
+
+        def _send():
+            return self._http_post(
                 url,
                 headers=headers,
                 json=body,
@@ -305,6 +306,18 @@ class OpenClawBackend:
                 allow_redirects=False,
                 **({"stream": True} if on_run is not None else {}),
             )
+
+        try:
+            from services.helper_seats.turn_spend_host import SpendRefused, run_host_attempt
+            _, response = run_host_attempt(
+                caller="CoS",
+                work_ref=conversation_id,
+                attempt_ref=str(uuid4()),
+                route_ref=str(routed or body["model"]),
+                invoke=_send,
+            )
+        except SpendRefused as exc:
+            raise AgentRuntimeError("COS Agent A spending allowance was refused.") from exc
         except requests.exceptions.Timeout as exc:
             raise AgentRuntimeError("COS Agent A timed out before replying.") from exc
         except requests.exceptions.ConnectionError as exc:

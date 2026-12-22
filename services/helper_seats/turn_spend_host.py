@@ -1,0 +1,81 @@
+"""Host dispatch for TurnSpend. Off unless MINIMOI_TURN_SPEND=1.
+
+When the flag is on, the host must supply an explicit ledger root, daily cap,
+per-attempt bound, and task cap. Missing or invalid values refuse before any
+provider call. Helper seats keep using Ledger directly; they are not callers.
+"""
+from __future__ import annotations
+
+import os
+
+from .spend import AlreadyCalled, AllocationConflict, CapReached, Ledger
+from .turn_spend import CALLERS, ConflictingAttempt, TurnSpend
+
+FLAG = "MINIMOI_TURN_SPEND"
+ROOT_ENV = "MINIMOI_TURN_SPEND_ROOT"
+DAILY_ENV = "MINIMOI_TURN_SPEND_DAILY_CAP"
+BOUND_ENV = "MINIMOI_TURN_SPEND_BOUND_USD"
+TASK_CAP_ENV = "MINIMOI_TURN_SPEND_TASK_CAP"
+TASK_SPENT_ENV = "MINIMOI_TURN_SPEND_TASK_SPENT"
+TASK_ID_ENV = "MINIMOI_TURN_SPEND_TASK_ID"
+
+
+class SpendRefused(RuntimeError):
+    """Flag on with incomplete bounds, or the ledger refused the attempt."""
+
+
+def enabled(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return env.get(FLAG) == "1"
+
+
+def _number(env, name):
+    raw = env.get(name)
+    if raw is None or raw == "":
+        raise SpendRefused("turn spend is on but " + name + " was not supplied")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise SpendRefused("turn spend " + name + " is not a number") from exc
+    if value < 0:
+        raise SpendRefused("turn spend " + name + " is not a number")
+    return value
+
+
+def adapter(environ=None) -> TurnSpend | None:
+    env = os.environ if environ is None else environ
+    if env.get(FLAG) != "1":
+        return None
+    root = env.get(ROOT_ENV)
+    if not root:
+        raise SpendRefused("turn spend is on but " + ROOT_ENV + " was not supplied")
+    try:
+        return TurnSpend(Ledger(root, daily_cap=_number(env, DAILY_ENV)))
+    except (OSError, ValueError) as exc:
+        raise SpendRefused("turn spend ledger is unavailable") from exc
+
+
+def run_host_attempt(*, caller, work_ref, attempt_ref, route_ref, invoke,
+                     usage_of=None, task_id=None, environ=None):
+    """Reserve then invoke when the flag is on. Otherwise invoke once, unchanged."""
+    env = os.environ if environ is None else environ
+    spend = adapter(env)
+    if spend is None:
+        return None, invoke()
+    if caller not in CALLERS:
+        raise SpendRefused("invalid caller")
+    bound = _number(env, BOUND_ENV)
+    task_cap = _number(env, TASK_CAP_ENV)
+    spent_raw = env.get(TASK_SPENT_ENV, "0")
+    try:
+        task_spent = float(spent_raw)
+    except (TypeError, ValueError) as exc:
+        raise SpendRefused("turn spend " + TASK_SPENT_ENV + " is not a number") from exc
+    work = env.get(TASK_ID_ENV) or task_id or work_ref
+    try:
+        return spend.run_attempt(
+            caller=caller, work_ref=work_ref, attempt_ref=attempt_ref, route_ref=route_ref,
+            bound_usd=bound, task_id=work, task_cap=task_cap, task_spent=task_spent,
+            invoke=invoke, usage_of=usage_of)
+    except (CapReached, AlreadyCalled, ConflictingAttempt, AllocationConflict, ValueError) as exc:
+        raise SpendRefused(str(exc) or type(exc).__name__) from exc

@@ -121,9 +121,22 @@ class GatewayIntent:
             return "chat"
         started = time.monotonic()
         try:
-            payload, error = bounded_post(self._post or _streamed(time.monotonic() + TOTAL_TIMEOUT_S), self.url,
-                                          self.request(text, waiting, pending), self._key, total_s=TOTAL_TIMEOUT_S,
-                                          timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), thread="voice-intent-gateway")
+            from services.helper_seats.turn_spend_host import SpendRefused, run_host_attempt
+            from uuid import uuid4
+
+            def _send():
+                return bounded_post(self._post or _streamed(time.monotonic() + TOTAL_TIMEOUT_S), self.url,
+                                    self.request(text, waiting, pending), self._key, total_s=TOTAL_TIMEOUT_S,
+                                    timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), thread="voice-intent-gateway")
+
+            try:
+                _, outcome = run_host_attempt(
+                    caller="voice", work_ref="voice:" + self.key_name, attempt_ref=str(uuid4()),
+                    route_ref=INTENT_MODEL, invoke=_send)
+            except SpendRefused:
+                self._said("chat", "cap_reached", started)
+                return "chat"
+            payload, error = outcome
             if error is not None:
                 self._said("chat", error, started)
                 return "chat"
