@@ -45,22 +45,26 @@ attach)
     chmod -R a-w "$RELEASE"   # a served release is not edited in place; a change is a new commit and a new folder
   fi
   detach
-  start() {  # the start command for one caller, as a JSON list of arguments
-    "$PYTHON" -c 'import json,sys; print(json.dumps(sys.argv[1:]))' -B -m services.private_server \
+  # The start command names the release folder itself. It must not depend on PYTHONPATH or on the folder an agent
+  # happens to start in: one desktop client was seen to start servers without the registered environment, and the
+  # server then failed with "No module named services.private_server".
+  LAUNCH="import sys; sys.path.insert(0, '$RELEASE'); from services.private_server.__main__ import main; raise SystemExit(main())"
+  start() {  # the start command's arguments for one caller, as a JSON list
+    "$PYTHON" -c 'import json,sys; print(json.dumps(sys.argv[1:]))' -B -c "$LAUNCH" \
       --processes "$RELEASE/processes" --caller "$1" --record "$RECORD"
   }
   if have claude; then
     claude mcp add-json --scope user "$NAME" \
-      "{\"command\":\"$PYTHON\",\"args\":$(start claude-code),\"env\":{\"PYTHONPATH\":\"$RELEASE\"}}" >/dev/null
+      "{\"command\":\"$PYTHON\",\"args\":$(start claude-code)}" >/dev/null
     echo "Claude Code: registered (user scope)"
   fi
   if have codex; then
-    codex mcp add "$NAME" --env "PYTHONPATH=$RELEASE" -- "$PYTHON" -B -m services.private_server \
+    codex mcp add "$NAME" -- "$PYTHON" -B -c "$LAUNCH" \
       --processes "$RELEASE/processes" --caller codex --record "$RECORD" >/dev/null
     echo "Codex: registered"
   fi
   if have grok; then
-    grok mcp add -s user -e "PYTHONPATH=$RELEASE" "$NAME" "$PYTHON" -- -B -m services.private_server \
+    grok mcp add -s user "$NAME" "$PYTHON" -- -B -c "$LAUNCH" \
       --processes "$RELEASE/processes" --caller grok --record "$RECORD" >/dev/null < /dev/null
     echo "Grok: registered (user scope)"
   fi
