@@ -41,6 +41,11 @@ def on():
     return os.environ.get("MINIMOI_THREAD_DELEGATION") == "1"
 
 
+def isolate_legacy():
+    """When set, follow() does not adopt unanswered asks that were never a Spec 60 brief."""
+    return bool(os.environ.get("MINIMOI_THREAD_DELEGATION_SINCE"))
+
+
 def to_send(store):
     """What dispatch may hand out: nothing superseded or cancelled, and nothing the owner is calling off."""
     from . import work_threads as wt
@@ -56,7 +61,10 @@ def follow(root, svc=None, store=None):
         svc = AskService(root)
     store = store or wt.client()
     done = {"picked_up": [], "followed_up": [], "needs_owner": []}
+    only_briefs = isolate_legacy()
     for a in store.waiting(wt.LEAD):
+        if only_briefs and not a.get("brief"):
+            continue
         to = a["target"]
         try:
             first = wt.request_id(a["work"], a["no"], to)
@@ -74,11 +82,15 @@ def follow(root, svc=None, store=None):
         except Exception as exc:                       # this ask is looked at again next pass; the others still go
             LOG.warning("a thread ask could not be followed (%s)", type(exc).__name__)
     try:
-        store.track(wt.LEAD, PICKUP_S)                 # the portal posts asks the earlier way; follow those too
+        if not only_briefs:
+            store.track(wt.LEAD, PICKUP_S)             # the portal posts asks the earlier way; follow those too
         late = store.overdue(wt.LEAD)
     except Exception as exc:
         LOG.warning("overdue asks could not be read (%s)", type(exc).__name__)
         return done
+    if only_briefs:
+        allowed = {(a["work"], a["no"]) for a in store.waiting(wt.LEAD) if a.get("brief")}
+        late = [o for o in late if (o["work"], o["no"]) in allowed]
     for o in late:
         if not o["due"]:
             continue
@@ -230,13 +242,68 @@ def _withdraw(root, work, ask_no, target):
         LOG.warning("a replaced or cancelled request was not withdrawn (%s)", type(exc).__name__)
 
 
-def cancel_route(cid):
-    """POST /conversations/<cid>/thread/asks/cancel {id, no, reason}. The signed-in owner only."""
+def brief_route(cid):
+    """POST /conversations/<cid>/thread/asks/brief {id, text, to}. The signed-in owner only."""
     from flask import jsonify, request
-    from native_coordination.threads import Refused
     from . import work_threads_api as api
     if not on():
         return api.json_error("not_found", "Not available.", 404)
+    svc, conv, command_id, refusal = api._command()
+    if refusal is not None:
+        return refusal
+    body = request.get_json(silent=True) or {}
+    text = body.get("text")
+    to = body.get("to")
+    if not isinstance(text, str) or not text.strip() or not isinstance(to, list) or not to:
+        return api.json_error("invalid", "Bad request.", 422)
+    if any(not isinstance(who, str) or not who for who in to):
+        return api.json_error("invalid", "Bad request.", 422)
+    from native_coordination.threads import Refused
+    try:
+        sent = brief(svc, conv, {"text": text}, command_id, to)
+    except Refused as exc:
+        return api.json_error(exc.code, "That brief cannot be sent (" + exc.code.replace("_", " ") + ").", 409)
+    except Exception as exc:
+        LOG.warning("thread brief failed (%s)", type(exc).__name__)
+        return api.json_error("unavailable", "I could not confirm the brief. Try again.", 503)
+    if sent and sent[0].get("error") and not sent[0].get("ok"):
+        return api.json_error("refused", sent[0]["error"], 409)
+    return jsonify({"ok": True, "asks": sent})
+
+
+def correct_route(cid):
+    """POST /conversations/<cid>/thread/asks/correct {id, no, text}. The signed-in owner only."""
+    from flask import jsonify, request
+    from . import work_threads_api as api
+    if not on():
+        return api.json_error("not_found", "Not available.", 404)
+    svc, conv, command_id, refusal = api._command()
+    if refusal is not None:
+        return refusal
+    body = request.get_json(silent=True) or {}
+    if type(body.get("no")) is not int or body["no"] < 1 or not isinstance(body.get("text"), str) \
+            or not body.get("text", "").strip() or len(body.get("text", "")) > 16000:
+        return api.json_error("invalid", "Bad request.", 422)
+    from native_coordination.threads import Refused
+    try:
+        done = correct(svc, conv["id"], command_id, body["no"], body["text"])
+    except Refused as exc:
+        return api.json_error(exc.code, "That ask cannot be corrected (" + exc.code.replace("_", " ") + ").", 409)
+    except Exception as exc:
+        LOG.warning("thread ask correct failed (%s)", type(exc).__name__)
+        return api.json_error("unavailable", "I could not confirm the correction. Try again.", 503)
+    if done is None:
+        return api.json_error("not_found", "This conversation has no work thread yet.", 404)
+    return jsonify({"ok": True, **done})
+
+
+def cancel_route(cid):
+    """POST /conversations/<cid>/thread/asks/cancel {id, no, reason}. The signed-in owner only."""
+    from flask import jsonify, request
+    from . import work_threads_api as api
+    if not on():
+        return api.json_error("not_found", "Not available.", 404)
+    from native_coordination.threads import Refused
     svc, conv, command_id, refusal = api._command()
     if refusal is not None:
         return refusal

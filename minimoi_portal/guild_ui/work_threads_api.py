@@ -363,5 +363,7 @@ def page(cid):
     if refusal is not None:
         return refusal
     from .pages import _context
+    from . import work_delegation
     return render_template("guild_floor/work_thread.html", thread_cid=conv["id"], csrf=csrf_token(),
+                           delegation=work_delegation.on(),
                            **_context("work_thread", "Work", "Work thread", page_open=True))

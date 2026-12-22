@@ -3,7 +3,7 @@
 {% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
 <script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>{% endblock %}
 {% block main %}
-<div class="wt" id="wt" data-api="{{ url_for('.api_work_thread', cid=thread_cid) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=thread_cid) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=thread_cid) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=thread_cid) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=thread_cid) }}" data-conclude="{{ url_for('.api_work_thread_conclude', cid=thread_cid) }}" data-reopen="{{ url_for('.api_work_thread_reopen', cid=thread_cid) }}" data-csrf="{{ csrf }}">
+<div class="wt" id="wt" data-api="{{ url_for('.api_work_thread', cid=thread_cid) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=thread_cid) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=thread_cid) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=thread_cid) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=thread_cid) }}" data-conclude="{{ url_for('.api_work_thread_conclude', cid=thread_cid) }}" data-reopen="{{ url_for('.api_work_thread_reopen', cid=thread_cid) }}" data-brief="{{ url_for('.api_work_thread_ask_brief', cid=thread_cid) }}" data-correct="{{ url_for('.api_work_thread_ask_correct', cid=thread_cid) }}" data-cancel="{{ url_for('.api_work_thread_ask_cancel', cid=thread_cid) }}" data-delegation="{{ '1' if delegation else '0' }}" data-csrf="{{ csrf }}">
   <header class="wt-head sticky">
     <p class="small"><a href="{{ url_for('.work_list') }}">← All work</a></p>
     <h1 id="title">Work thread</h1>
@@ -53,6 +53,16 @@
     <label for="text">Add to the thread. Whoever is asked next reads it.</label>
     <textarea id="text" rows="3" maxlength="16000"></textarea>
     <p class="controls"><button type="submit" class="btn">Add note</button><span id="status" class="small" role="status"></span></p>
+  </form>
+  <form id="brief" hidden>
+    <label for="brief-text">Send the same brief to the agents you tick. This is a new ask, not a note.</label>
+    <textarea id="brief-text" rows="3" maxlength="16000"></textarea>
+    <p class="controls">
+      <label><input type="checkbox" name="to" value="codex"> Codex</label>
+      <label><input type="checkbox" name="to" value="claude-code"> Claude Code</label>
+      <button type="submit" class="btn">Send brief</button>
+      <span id="brief-status" class="small" role="status"></span>
+    </p>
   </form>
 </div>
 {% endblock %}

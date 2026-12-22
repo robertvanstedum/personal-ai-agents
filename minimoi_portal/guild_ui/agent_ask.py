@@ -1397,6 +1397,8 @@ RULES = [
     ("/conversations/<cid>/thread/seen", "api_work_thread_seen", work_threads_api.seen, ["POST"]),
     ("/conversations/<cid>/thread/stop", "api_work_thread_stop", work_threads_api.stop, ["POST"]),
     ("/conversations/<cid>/thread/resume", "api_work_thread_resume", work_threads_api.resume, ["POST"]),
+    ("/conversations/<cid>/thread/asks/brief", "api_work_thread_ask_brief", work_delegation.brief_route, ["POST"]),
+    ("/conversations/<cid>/thread/asks/correct", "api_work_thread_ask_correct", work_delegation.correct_route, ["POST"]),
     ("/conversations/<cid>/thread/asks/cancel", "api_work_thread_ask_cancel", work_delegation.cancel_route, ["POST"]),
     ("/conversations/<cid>/thread/decide", "api_work_thread_decide", work_threads_api.decide, ["POST"]),
     ("/conversations/<cid>/thread/conclude", "api_work_thread_conclude", work_threads_api.conclude, ["POST"]),

@@ -220,7 +220,8 @@ function show(view) {
   $('reached').textContent = view.cursors.filter(c => c.participant !== 'mc' && c.participant !== 'owner' && c.through)
     .map(c => `${names[c.participant] || c.participant} has received up to #${c.through}`).join(' · ');
   report();
-  $('waiting').replaceChildren(...view.waiting.map(w => el('li', '', `#${w.no} to ${w.name}: ${w.state}`)));
+  $('waiting').replaceChildren(...view.waiting.map(w => askLine(w, view)));
+  $('brief').hidden = root.dataset.delegation !== '1' || !view.thread || view.thread.state !== 'open';
   proposals(view);
   outcome(view);
   attention(view);
@@ -393,6 +394,61 @@ async function decide(effect, yes, button) {
   drawn = '';
   look();
 }
+
+function commandId() {
+  return crypto.randomUUID();
+}
+
+function askLine(w, view) {
+  const li = el('li', '', `#${w.no} to ${w.name}: ${w.state}`);
+  if (root.dataset.delegation !== '1' || view.thread?.state !== 'open') return li;
+  const ask = (view.asks || []).find(a => a.no === w.no);
+  if (!ask || ask.answer || ask.state === 'cancelled' || ask.state === 'superseded') return li;
+  const row = el('p', 'controls');
+  const correct = el('button', 'btn-quiet', 'Correct');
+  correct.type = 'button';
+  const cancel = el('button', 'btn-quiet', 'Cancel ask');
+  cancel.type = 'button';
+  row.append(correct, cancel);
+  li.append(row);
+  correct.addEventListener('click', async () => {
+    const text = window.prompt('Corrected wording for ask #' + w.no);
+    if (!text || !text.trim()) return;
+    const response = await fetch(root.dataset.correct, {method:'POST', headers:headers(),
+      body:JSON.stringify({id:commandId(), no:w.no, text:text.trim()})});
+    $('status').textContent = response.ok ? 'Correction saved.' : 'Correction unconfirmed. Refresh to check.';
+    look();
+  });
+  cancel.addEventListener('click', async () => {
+    const reason = window.prompt('Why cancel ask #' + w.no + '?') || '';
+    const response = await fetch(root.dataset.cancel, {method:'POST', headers:headers(),
+      body:JSON.stringify({id:commandId(), no:w.no, reason})});
+    $('status').textContent = response.ok ? 'Cancel recorded.' : 'Cancel unconfirmed. Refresh to check.';
+    look();
+  });
+  return li;
+}
+
+$('brief').addEventListener('submit', async event => {
+  event.preventDefault();
+  const text = $('brief-text').value.trim();
+  const to = [...$('brief').querySelectorAll('input[name="to"]:checked')].map(i => i.value);
+  if (!text || !to.length) {
+    $('brief-status').textContent = 'Choose at least one agent and write the brief.';
+    return;
+  }
+  $('brief-status').textContent = 'Sending…';
+  try {
+    const response = await fetch(root.dataset.brief, {method:'POST', headers:headers(),
+      body:JSON.stringify({id:commandId(), text, to})});
+    const result = await response.json();
+    $('brief-status').textContent = response.ok ? 'Brief sent.' : (result.message || 'Brief unconfirmed. Refresh to check.');
+    if (response.ok) $('brief-text').value = '';
+  } catch {
+    $('brief-status').textContent = 'Brief unconfirmed. Refresh the thread before trying again.';
+  }
+  look();
+});
 
 function headers() {
   return { 'Content-Type': 'application/json', 'X-CSRF-Token': root.dataset.csrf, 'X-Record-Mode': 'on_record' };
