@@ -133,6 +133,7 @@ class OpenClawBackend:
         meeting_agent_id: str = "cos-meeting",
         closed_agent_id: str = "cos-closed",
         http_get=None,
+        output_sink=None,
     ):
         self._write_memory = write_memory
         self._dispatch_tool = dispatch_tool
@@ -164,6 +165,7 @@ class OpenClawBackend:
         # tool can fire, and its binding is recorded before the send and ended in ``finally``. Without one (the
         # default until step 5's config), the adapter behaves exactly as before.
         self._binder = binder
+        self._output_sink = output_sink
         self._meeting_agent_id = meeting_agent_id
         self._closed_agent_id = closed_agent_id
 
@@ -431,6 +433,7 @@ class OpenClawBackend:
         """Send one text turn and return only the final assistant-visible text."""
         # Completion evidence comes from the connector payload, never answer text.
         context.pop("completion_evidence", None)
+        context.pop("output_receipts", None)
         payload = self._call_backend_payload(prompt, context, tool_policy)
         choices = payload.get("choices") if isinstance(payload, dict) else None
         choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
@@ -692,7 +695,16 @@ class OpenClawBackend:
                 active_attempt = {"route_id": moved["route_id"], "run_id": None, "outcome": "started"}
                 attempts.append(active_attempt)
             return active_attempt
+        owner = context.get("binding") if isinstance(context.get("binding"), dict) else {}
+        capture = bool(bound and self._output_sink is not None and scope is None
+                       and context.get("allow_output") is True
+                       and owner.get("origin") == "owner" and owner.get("history")
+                       and not owner.get("read_only") and not owner.get("draft"))
+        opened = False
         try:
+            if capture:
+                self._output_sink.start(bound)
+                opened = True
             try:
                 result = self._post_turn(messages=messages, conversation_id=conversation_id, agent_id=agent,
                                          on_run=on_run)
@@ -732,16 +744,35 @@ class OpenClawBackend:
                         if not self._binder.attach_depth(bound, next_run):
                             raise AgentRuntimeError("The deeper attempt could not acquire this turn. Do not repeat it automatically.")
 
+                        attached["run"] = next_run
+
                     result = self._post_turn(messages=[{"role": "system", "content": DEEP_ANSWER_INSTRUCTION}, *original_messages], conversation_id=conversation_id, agent_id=agent,
                         on_run=on_deep_run, model=f"{deep['provider']}/{deep['model']}")
                     record_result(result)
+            if opened:
+                choice = (result.get("choices") or [{}])[0]
+                msg = choice.get("message") or {}
+                complete = (result.get("object") == "chat.completion"
+                            and result.get("model") == f"openclaw/{agent}"
+                            and result.get("id") == attached.get("run") and bool(attached.get("run"))
+                            and isinstance(result.get("choices"), list) and len(result["choices"]) == 1
+                            and msg.get("role") == "assistant" and not msg.get("function_call")
+                            and not msg.get("refusal")
+                            and choice.get("finish_reason") == "stop" and not msg.get("tool_calls")
+                            and isinstance(msg.get("content"), str) and bool(msg["content"].strip()))
+                context["output_receipts"] = self._output_sink.finish(bound, publish=complete)
+                opened = False
         except Exception:
             if active_attempt is not None:
                 active_attempt["outcome"] = "uncertain"
             timing.emit("gateway_request_failed")
             raise
         finally:
-            if bound:
-                self._binder.end(bound)
+            try:
+                if opened:
+                    self._output_sink.finish(bound, publish=False)
+            finally:
+                if bound:
+                    self._binder.end(bound)
         timing.emit("gateway_request_end")
         return result

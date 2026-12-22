@@ -1072,6 +1072,34 @@ def _chat(
 
 
 _bindings = None
+_OUTPUT_ROOT = Path('/var/lib/minimoi/turn-output-store')
+_turn_output_sink = None
+
+
+def _output_owner(backend_type):
+    flag = os.getenv("COS_TURN_OUTPUTS", "0")
+    if flag in ("", "0"):
+        return None
+    owner = os.getenv("COS_OWNER_PRINCIPAL", "").strip()
+    port = os.getenv("COS_TOOL_LISTENER_PORT", "")
+    digest = os.getenv("COS_TOOL_LISTENER_TOKEN_SHA256", "")
+    database = _OUTPUT_ROOT / "output.sqlite"
+    if not (flag == "1" and backend_type == "openclaw" and owner
+            and owner == os.getenv("COS_OWNER_PRINCIPAL")
+            and os.getenv("MINIMOI_ROLE") == "standby"
+            and os.getenv("COS_STORE_ENVIRONMENT") == "dev"
+            and getattr(_history, "environment", None) == "dev"
+            and getattr(_cos_store_writer, "environment", None) == "dev"
+            and _cos_files is not None and os.getenv("COS_TOOL_BINDINGS_FILE", "").strip()
+            and re.fullmatch("[0-9]{1,5}", port) and 0 < int(port) <= 65535
+            and re.fullmatch("[a-f0-9]{64}", digest)
+            and _OUTPUT_ROOT.is_dir() and _OUTPUT_ROOT.resolve() == _OUTPUT_ROOT
+            and _OUTPUT_ROOT.stat().st_uid == os.geteuid()
+            and not _OUTPUT_ROOT.stat().st_mode & 0o077
+            and not database.is_symlink()
+            and (not database.exists() or (database.is_file() and database.stat().st_nlink == 1))):
+        raise RuntimeError("Turn output configuration refused")
+    return owner
 
 
 def _tool_binder():
@@ -1223,6 +1251,8 @@ def _start_tool_listener():
     """F2 step 2: the bound tool listener on its own port (COS_TOOL_LISTENER_PORT), published on the agent network
     only. Needs the binding store, the CoS store writer and COS_TOOL_LISTENER_TOKEN_SHA256. Otherwise not started,
     and every cos-bound call is refused at the plugin (no listener)."""
+    if os.getenv("COS_TURN_OUTPUTS", "0") not in ("", "0") and _turn_output_sink is None:
+        raise RuntimeError("Output recovery must complete before listener startup")
     port = os.environ.get("COS_TOOL_LISTENER_PORT", "").strip()
     digest = os.environ.get("COS_TOOL_LISTENER_TOKEN_SHA256", "").strip()
     if not port or _bindings is None or _cos_store_writer is None:
@@ -1232,7 +1262,7 @@ def _start_tool_listener():
     from domains.cos.tool_listener import create_app as _tools_app
     from werkzeug.serving import make_server
     server = make_server(os.environ.get("COS_TOOL_LISTENER_HOST", "0.0.0.0"), int(port),
-                         _tools_app(bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
+                         _tools_app(output_sink=_turn_output_sink, bindings=_bindings, writer=_cos_store_writer, token_sha256=digest,
                                     task_tools=_task_tools(), board_tool=_board_tool(), mc_send=_mc_send(),
                                     telegram_send=_telegram_send(), due_reminders=_due_reminders(),
                                     vault=_vault_tool(), own_action=_catch_up().own_action,
@@ -1245,18 +1275,32 @@ def _start_tool_listener():
 
 def init_backend():
     """Initialize the active backend. Called once from main() at startup."""
-    global _backend
+    global _backend, _turn_output_sink
     backend_type = os.environ.get("COS_BACKEND_TYPE", "grok").strip().lower()
+    owner = _output_owner(backend_type)
     if backend_type == "grok":
         from domains.cos.backends.grok_backend import GrokBackend
         _backend = GrokBackend(write_memory=_append_memory, dispatch_tool=_dispatch_tool)
     elif backend_type == "openclaw":
         from domains.cos.backends.openclaw_backend import OpenClawBackend
+        binder = _tool_binder()
+        sink = None
+        if owner:
+            from output_sink import OutputSink
+            from turn_outputs import Outputs
+            from turn_delivery import TurnDelivery
+            _history.recover()
+            sink = OutputSink(Outputs(_OUTPUT_ROOT / "output.sqlite"), _bindings, _history,
+                              lambda dest: dest.owner == owner == os.getenv("COS_OWNER_PRINCIPAL"))
+            sink.recover()
         _backend = OpenClawBackend(
             write_memory=_append_memory,
             dispatch_tool=_dispatch_tool,
-            binder=_tool_binder(),
+            binder=binder, output_sink=sink,
         )
+        if sink:
+            _cos_files.turn_delivery = TurnDelivery(sink)
+            _turn_output_sink = sink
     else:
         raise ValueError(f"Unknown COS_BACKEND_TYPE: {backend_type!r}")
     log.info("Backend initialized: %s (%s)", _backend.backend_label, _backend.model_label)
@@ -2020,7 +2064,8 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 if payload is not None:
                     payload.update(turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
                     return _with_history(kept, payload, channel, owner_text, attachment_names)
-            before = _cos_files.snapshot() if _cos_files is not None else None
+            delivery = getattr(_cos_files, "turn_delivery", None)
+            before = _cos_files.snapshot() if _cos_files is not None and delivery is None else None
             routed = model_route.for_turn(_history, kept["conversation_id"], owner_text,
                                           attached=bool(attachments),
                                           # A background turn has no request to read him from: /ui/send put him here.
@@ -2055,13 +2100,32 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 else:
                     # No file reached the outbox: a sentence claiming a saved or downloadable file is untrue (claim_truth).
                     payload["reply"], _ = enforce_file_claims(payload["reply"])
+            if delivery is not None:
+                payload.pop("files", None)
+                if not result.output_receipts:
+                    payload["reply"], _ = enforce_file_claims(payload["reply"])
             if kept:
                 payload, history_code = _with_history(kept, payload, channel, owner_text, attachment_names)
+                if delivery is not None:
+                    links = delivery.saved(result, kept, binding, payload["history"])
+                    if links:
+                        payload["files"] = links
+                    else:
+                        payload["reply"], _ = enforce_file_claims(payload["reply"])
         except BaseException as exc:
             if kept:
                 if route_state and route_state.get("attempts"):
                     model_route.record(_history, kept["conversation_id"],
                                        route_state.get("deepened") or route_state["route"], None)
+                if isinstance(exc, PermissionError) and _turn_output_sink is not None:
+                    try:
+                        current = _history.turn(kept["conversation_id"], kept["turn_id"])
+                    except (cos_history.HistoryRefused, OSError):
+                        current = None
+                    if current and current.get("failure_code") == "owner_stop":
+                        stopped = {}
+                        stopped["history"] = _stopped_answer(kept, stopped)
+                        return stopped, 200
                 _history_fail(kept, exc)
             raise
         finally:
@@ -2078,10 +2142,10 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             conversation_log.append(_conversations_dir, conversation_id=result.conversation_id, turn_id=result.turn_id,
                                     channel=channel, owner_text=owner_text, attachments=attachment_names,
                                     reply=payload["reply"], files=payload.get("files"))
-        if voice_provider and speech_output:
+        if voice_provider and speech_output and payload.get("history", {}).get("failure_code") != "owner_stop":
             _spoken_replies.put(
                 result.turn_id,
-                text=result.reply,
+                text=payload["reply"],
                 provider=voice_provider,
                 user_id=str(user_id),
             )
@@ -2135,7 +2199,14 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
             model_route.record(_history, kept["conversation_id"], route_state.get("deepened") or route_state.get("switched") or routed,
                                _turn_evidence(_receipt_turn_id(kept["turn_id"])))
         if kept:
-            _history_answer(kept, result.public_dict(), "html_voice", text, [])
+            saved_payload = result.public_dict()
+            status = _history_answer(kept, saved_payload, "html_voice", text, [])
+            delivery = getattr(_cos_files, "turn_delivery", None)
+            if delivery is not None:
+                from dataclasses import replace
+                result = replace(result, reply=saved_payload["reply"],
+                                 output_receipts=tuple(delivery.saved(result, kept, binding, status)),
+                                 output_stopped=status.get("failure_code") == "owner_stop")
     except BaseException as exc:
         if kept:
             if route_state and route_state.get("attempts"):
@@ -2224,10 +2295,24 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
                 "text": words, "channel": "voice" if channel == "html_voice" else "web"}
         if body.get("context_ref") is not None:
             send["context_ref"] = body["context_ref"]
+        if _turn_output_sink is not None:
+            interrupt = before_admit
+
+            def guard(history, chat, turns, new_id):
+                # Executed under History.begin's lock, after duplicate detection.
+                pending = [t for t in turns.values() if t["status"] == "pending"]
+                if pending and (interrupt is None or len(pending) != 1 or pending[0].get("channel") != "web"):
+                    raise cos_history.HistoryRefused("chat_busy")
+                if interrupt is not None:
+                    interrupt(history, chat, turns, new_id)
+                    if pending and history._turn_locked(chat, pending[0]["turn_id"])["status"] == "pending":
+                        raise cos_history.HistoryRefused("chat_busy")
+
+            before_admit = guard
         turn, replayed = _history.begin(send, before_admit=before_admit) if before_admit else _history.begin(send)
     except cos_history.HistoryRefused as e:
         return None, ({"reply": f"Not sent: {e.code.replace('_', ' ')}. Your draft is preserved.",
-                       "history": {"refused": e.code}}, 409 if e.code == "turn_id_reused" else 400)
+                       "history": {"refused": e.code}}, 409 if e.code in ("turn_id_reused", "chat_busy") else 400)
     except OSError:
         _log_file("history_unavailable", "canonical history could not save the turn")
         return None, ({"reply": "Not sent: CoS couldn't save your message. Your draft is preserved.",
@@ -2254,6 +2339,13 @@ def _history_fail(kept: dict, exc: BaseException) -> None:
         _log_file("history_fail_unrecorded", f"turn {kept['turn_id']} failed ({code}) but was not recorded")
 
 
+def _stopped_answer(kept: dict, payload: dict) -> dict:
+    payload["reply"] = "Stop requested. No late answer will be saved. Already-started work may still finish and incur cost."
+    payload.pop("files", None)
+    return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
+            "status": "failed", "failure_code": "owner_stop", "saved": True, "reply_saved": False}
+
+
 def _with_history(kept: dict, payload: dict, channel: str, owner_text: str, attachment_names: list) -> tuple[dict, int]:
     """Attach the canonical history result. Unavailable history after Stop is 503, never a generic 500."""
     payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
@@ -2275,18 +2367,12 @@ def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, at
             turn = _history.answer(kept["conversation_id"], kept["turn_id"], payload["reply"])
     except (cos_history.HistoryRefused, OSError) as exc:
         if isinstance(exc, cos_history.HistoryRefused) and exc.code == "owner_stopped":
-            payload["reply"] = "Stop requested. No late answer will be saved. Already-started work may still finish and incur cost."
-            payload.pop("files", None)
-            return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
-                    "status": "failed", "failure_code": "owner_stop", "saved": True, "reply_saved": False}
+            return _stopped_answer(kept, payload)
         _log_file("history_answer_unrecorded", f"turn {kept['turn_id']} reply save acknowledgement failed")
         try:
             turn = _history.turn(kept["conversation_id"], kept["turn_id"])
             if turn and turn.get("failure_code") == "owner_stop":
-                payload["reply"] = "Stop requested. No late answer will be saved. Already-started work may still finish and incur cost."
-                payload.pop("files", None)
-                return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
-                        "status": "failed", "failure_code": "owner_stop", "saved": True, "reply_saved": False}
+                return _stopped_answer(kept, payload)
             if turn and turn["status"] == "pending":
                 turn = _history.fail(kept["conversation_id"], kept["turn_id"], "history_answer_unavailable")
         except (cos_history.HistoryRefused, OSError):
@@ -2421,6 +2507,15 @@ def ui_upload():
 def ui_files():
     if _cos_files is None:
         return jsonify({"files": [], "available": False})
+    delivery = getattr(_cos_files, "turn_delivery", None)
+    if delivery is not None:
+        rows = delivery.listing(request)
+        if os.getenv("MINIMOI_COS_FLOW") == "1":
+            from domains.cos.work_files import listing
+            rows = listing(_history, request) + rows
+        response = jsonify(files=rows, available=True)
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
     if os.getenv("MINIMOI_COS_FLOW") == "1":
         from domains.cos.work_files import listing
         response = jsonify(files=listing(_history, request) + list(_cos_files.listing()), available=True)
@@ -2436,6 +2531,11 @@ def ui_file_download(rel):
         return download(_history, request, rel)
     if _cos_files is None:
         return jsonify({"error": "not found"}), 404
+    delivery = getattr(_cos_files, "turn_delivery", None)
+    if delivery is not None:
+        if not rel.startswith("turn/"):
+            return jsonify({"error":"not found"}), 404
+        return delivery.serve(request, rel[5:])
     try:
         path = _cos_files.resolve_download(rel)
     except cos_files.FileRefused:
@@ -2654,6 +2754,8 @@ def _start_cos():
         init_backend()
         print(f"   Backend: {_backend.backend_label} initialized ✅")
     except Exception as e:
+        if os.getenv("COS_TURN_OUTPUTS", "0") not in ("", "0"):
+            raise
         print(f"   ⚠️  Backend init failed: {e} — chat will fail")
 
     if os.environ.get('MINIMOI_GUILDHALL_COS') == '1':

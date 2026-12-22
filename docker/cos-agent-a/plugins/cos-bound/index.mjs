@@ -20,7 +20,7 @@ export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process'
 // Meeting entries (review S2/S3): the hook is the second gate behind the config deny list. cos-meeting may call only
 // the bound tools named here, bounded search and public issue reads; cos-closed (a room with anyone outside Robert's team) may call nothing.
 export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'cos_vault', 'cos_github_issues', 'web_search']), 'cos-closed': new Set()});
-export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault']);
+export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault', 'cos_output']);
 const STATE = Symbol.for('cos-bound/process-state/v1');
 globalThis[STATE] ??= Object.freeze({instance: randomBytes(16).toString('hex'), sealKey: randomBytes(32)});
 export const INSTANCE = globalThis[STATE].instance;
@@ -174,7 +174,13 @@ export function announcer({url, token, instance = INSTANCE, fetchImpl = fetch, s
 }
 
 /** The tool factory: cos_actions for an allowed agent whose credential exposure the operator accepted. */
-export function toolFactory({endpoint, token, tokenFile, agents, acceptCredentialReadableBy = [], sealer = PROCESS_SEALER,
+const OUTPUT_SPEC = {
+  name: 'cos_output', label: 'Stage a text file',
+  description: 'Stage a .md, .txt or .csv file for this reply. Delivery requires a saved answer.',
+  parameters: {type: 'object', additionalProperties: false, required: ['operation','name','text'],
+    properties: {operation: {type: 'string', enum: ['stage']}, name: str, text: str}}
+};
+export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, agents, acceptCredentialReadableBy = [], sealer = PROCESS_SEALER,
                              instance = INSTANCE, fetchImpl = fetch}) {
   const url = endpointUrl(endpoint);
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(token) || !Array.isArray(agents) || !agents.length) {
@@ -217,7 +223,8 @@ export function toolFactory({endpoint, token, tokenFile, agents, acceptCredentia
                   // Code mode hands the model's code these details, not the text, so the data must be here too.
                   {message: result.message, status: result.status, code: result.code, data: result.data});
     };
-    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC, VAULT_SPEC]
+    const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC, VAULT_SPEC,
+      ...(outputEnabled === true && agentId === 'cos-agent-a' ? [OUTPUT_SPEC] : [])]
       .filter(spec => !Object.hasOwn(RESTRICTED, agentId) || RESTRICTED[agentId].has(spec.name));
     return offered.map(spec => ({...spec, execute: run(spec)}));
   };
@@ -318,7 +325,7 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
     agents = config.agents || ['cos-agent-a', 'cos-meeting'];
     token = tokenFromFile(config.tokenFile);
     url = endpointUrl(config.endpoint);
-    factory = toolFactory({endpoint: config.endpoint, token, tokenFile: config.tokenFile, agents,
+    factory = toolFactory({outputEnabled: config.outputEnabled === true, endpoint: config.endpoint, token, tokenFile: config.tokenFile, agents,
                            acceptCredentialReadableBy: config.acceptCredentialReadableBy || []});
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'cos-bound: not registered (credential or configuration unavailable)');
@@ -340,5 +347,6 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   } else api.on('before_tool_call', toolsHook);
   api.on('model_call_ended', servedHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
-  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault']});
+  api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault',
+    ...(config.outputEnabled === true ? [OUTPUT_SPEC.name] : [])]});
 }};

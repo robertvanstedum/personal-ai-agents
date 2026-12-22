@@ -477,7 +477,7 @@ class ChiefOfStaff(DirectVoiceAdapter):
         request_id = operation_id(HOST, sid, item)
         files = self._files()
         try:
-            before = files.snapshot() if files is not None else None
+            before = files.snapshot() if files is not None and getattr(files,"turn_delivery",None) is None else None
         except OSError:
             log.exception("cos direct voice: outbox not read")
             before = None
@@ -517,6 +517,8 @@ class ChiefOfStaff(DirectVoiceAdapter):
                 return {"ok": False, "error": "refused", "outcome": "not_done", "spoken": str(exc) if own else FAILED}
             log.error("cos direct voice: consult %s raised after dispatch (%s)", item, type(exc).__name__)
             return {"ok": False, "error": "after_dispatch", "outcome": "unknown"}
+        if getattr(box["result"], "output_stopped", False) is True:
+            return {"ok": False, "error": "owner_stop", "outcome": "unknown"}
         return self._result(name, box["result"], files, before)
 
     @staticmethod
@@ -538,7 +540,7 @@ class ChiefOfStaff(DirectVoiceAdapter):
                     "receipt_kind": "operation" if operation.get("operation_id") else "turn",
                     "spoken": speakable(result.reply)}
         reply = result.reply or ""
-        delivered = []
+        delivered = list(result.output_receipts) if getattr(files,"turn_delivery",None) is not None else []
         if files is not None and before is not None:
             try:
                 delivered = files.delivered_since(before)

@@ -6,6 +6,9 @@
     "type": "object",
     "additionalProperties": false,
     "properties": {
+      "outputEnabled": {
+        "type": "boolean"
+      },
       "enabled": {
         "type": "boolean"
       },
@@ -39,7 +42,8 @@
       "cos_board",
       "cos_send_to_mc",
       "cos_send_telegram",
-      "cos_vault"
+      "cos_vault",
+      "cos_output"
     ]
   }
 }

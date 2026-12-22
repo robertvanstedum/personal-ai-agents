@@ -54,7 +54,7 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # state, about nine calls, and the sixth was refused on its first live run (Dev, 27 Nov 2026).
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
 LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
-          "cos_vault": 2}
+          "cos_vault": 2, "cos_output": 5}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
 # such a turn is refused before admission, so nothing changes and no quota is spent.
@@ -119,7 +119,7 @@ def _actions_done(body: dict) -> str:
 def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agent-a", "cos-meeting"),
                wait_s: float | None = None, task_tools=None, board_tool=None, mc_send=None,
                telegram_send=None, due_reminders=None, vault=None, own_action=None, restarted=None,
-               meeting_open=None) -> Flask:
+               meeting_open=None, output_sink=None) -> Flask:
     """``task_tools`` (``domains.cos.task_tools.CosTaskTools``) serves ``cos_tasks`` and ``board_tool``
     (``domains.cos.board_tool.CosBoardTool``) serves ``cos_board``; ``mc_send`` (``domains.cos.mc_send.CosMcSend``) serves
     ``cos_send_to_mc``; ``telegram_send`` (``domains.cos.telegram_send.CosTelegramSend``) serves ``cos_send_telegram``
@@ -267,6 +267,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return jsonify(error="tool_request_invalid"), 400
         if name not in LIMITS:
             return _answer("refused", "tool_unknown", "That tool is not served here, so nothing was done.")
+        if name == "cos_output" and (output_sink is None or bindings.environment != "dev"):
+            return _answer("refused", "tool_unavailable", "File delivery is unavailable.")
         if name == "cos_tasks" and task_tools is None:
             return _answer("refused", "tool_unavailable", "Task tracking is not connected here, so nothing was done.")
         if name == "cos_board" and board_tool is None:
@@ -293,6 +295,9 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 return _answer("refused", "read_only", READ_ONLY_REFUSAL)
             from core.pending_actions.draft import REFUSAL as draft_refusal
             from core.pending_actions.draft import refused as draft_refused
+            from core.pending_actions.draft import turn_marked, run_blocked
+            if name == "cos_output" and (turn_marked(binding.turn_id) or run_blocked(ids["run_id"])):
+                return _answer("refused", "draft", draft_refusal)
             if draft_refused(name, op, turn_id=binding.turn_id, run_id=ids["run_id"]):
                 _log.info("cos tool %s refused: draft (%s)", name, op[:24])
                 return _answer("refused", "draft", draft_refusal)
@@ -301,6 +306,16 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
         except NotBound as exc:
             _log.info("cos tool %s refused: %s", name, exc.code)
             return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was done.")
+        if name == "cos_output":
+            if op != "stage" or binding.agent_entry != "cos-agent-a" or binding.scope != "owner":
+                return _answer("refused", "output_denied", "File refused.")
+            try:
+                output_sink.write(binding, dict(ids, session_user=user), args)
+            except (PermissionError, ValueError, NotBound):
+                return _answer("refused", "output_denied", "File refused.")
+            except Exception:
+                return _answer("unknown", "output_unknown", "File status unknown. Do not repeat.")
+            return _answer("done", "output_staged", "File staged. Delivery is pending.")
         if name == "cos_tasks":
             try:
                 if op in ("repository_save", "work_save", "planning_create", "planning_update"):

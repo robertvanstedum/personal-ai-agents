@@ -293,7 +293,10 @@ const btnSend   = document.getElementById('btn-send');
 // Downloads are links, not fetches, so the portal does not rewrite them: build them from this page's own place
 // (/app/cos/ui/confer through the portal, /ui/confer directly).
 const UI_BASE = location.pathname.replace(/\/ui(\/[^/]*)?\/?$/, '') + '/ui/';
-function downloadHref(path) {
+function downloadHref(path, chat) {
+  if (chat && /^turn\/[a-f0-9]{32}$/.test(path)) {
+    return UI_BASE + 'files/' + path + '?conversation_id=' + encodeURIComponent(chat);
+  }
   return UI_BASE + 'files/' + String(path).split('/').map(encodeURIComponent).join('/');
 }
 
@@ -317,9 +320,9 @@ function appendMsg(role, text, files) {
     for (const f of files) {
       if (!f || typeof f.path !== 'string') continue;
       const a = document.createElement('a');
-      a.href = downloadHref(f.path);
+      a.href = downloadHref(f.path, f.conversation_id);
       a.setAttribute('download', f.name || '');
-      a.textContent = '⬇ ' + f.path + ' (' + fmtBytes(f.bytes) + ')';
+      a.textContent = '⬇ ' + (f.conversation_id ? f.name : f.path) + ' (' + fmtBytes(f.bytes) + ')';
       list.appendChild(a);
     }
     wrap.appendChild(list);
@@ -962,11 +965,11 @@ async function loadCosFiles() {
     for (const f of d.files) {
       const li = document.createElement('li');
       const a = document.createElement('a');
-      a.href = downloadHref(f.path);
+      a.href = downloadHref(f.path, f.conversation_id);
       a.setAttribute('download', f.name);
-      a.textContent = f.revision ? f.name + ' @' + f.revision : f.path;
+      a.textContent = f.revision ? f.name + ' @' + f.revision : (f.conversation_id ? f.name : f.path);
       li.appendChild(a);
-      li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + ' · ' + (f.modified || '').replace('T', ' ').slice(0, 16) + ' UTC'));
+      li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + (f.modified ? ' · ' + f.modified.replace('T', ' ').slice(0, 16) + ' UTC' : '')));
       list.appendChild(li);
     }
   } catch (err) {

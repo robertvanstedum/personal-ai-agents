@@ -165,6 +165,9 @@ class ConferTurnResult:
     fallback_reason: str | None = None
     completion_verified: bool = False
     output_limit_reached: bool = False
+    # Internal only until the host confirms that the answer was saved.
+    output_receipts: tuple = ()
+    output_stopped: bool = False
 
     def public_dict(self) -> dict:
         """Return response metadata without echoing the user's full input."""
@@ -537,6 +540,8 @@ class ConferTurnService:
                 "permitted. Respect Stop, privacy and any uncertain prior delivery. Do not retry or "
                 "choose another route. Leave unrelated work out of the reply.")
         context["binding"] = dict(request.binding) if isinstance(request.binding, dict) else None
+        context.pop("output_receipts", None)
+        context["allow_output"] = request.channel in ("html_text", "html_voice") and not handoff
         context["confer"] = {
             "conversation_id": conversation_id,
             "input_channel": request.channel,
@@ -633,6 +638,9 @@ class ConferTurnService:
             served_provider=runtime_route.get("served_provider"),
             fallback_position=runtime_route.get("fallback_position"),
             fallback_reason=runtime_route.get("fallback_reason"),
+            output_receipts=tuple(context.get("output_receipts", ()))
+            if context.get("completion_evidence") == {"state":"complete", "source":"openclaw_connector"}
+            and request.channel in ("html_text", "html_voice") and not handoff else (),
             completion_verified=context.get("completion_evidence") == {"state":"complete", "source":"openclaw_connector"},
             output_limit_reached=context.get("completion_evidence") == {"state":"cut_off", "reason":"output_limit", "source":"openclaw_connector"},
         )
