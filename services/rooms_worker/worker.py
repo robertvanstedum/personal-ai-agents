@@ -511,33 +511,67 @@ class Worker:
     def ack(self, turn, claim_id, late_output):
         turn_id = turn["id"]
         key = (turn_id, claim_id)
-        if self._ack_refusals_unreadable:
+        if self.journal is None or self._ack_refusals_unreadable:
             log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
             return False
-        if key in self._ack_revoked:
-            log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+        # Hold the refusal file across re-read and POST so a sibling worker
+        # already running sees this claim's 401/403 before it posts again.
+        path = _ack_refusal_path(self.journal)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
             return False
         try:
-            status, _data = self.work.call("POST", f"/turns/{turn_id}/cancel-ack",
-                                           {"claim_id": claim_id, "late_output": late_output},
-                                           key=str(uuid4()))
-        except Unavailable:
-            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output)
-            return False
-        if status in (401, 403):
-            try:
-                record_ack_refusal(self.journal, turn_id, claim_id, status)
-            except (OSError, RoomBridgeError):
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
                 log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
                 return False
-            self._ack_revoked.add(key)
-            log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or info.st_mode & 0o077:
+                log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+                return False
+            os.lseek(fd, 0, os.SEEK_SET)
+            raw = os.read(fd, info.st_size).decode("utf-8")
+            refused = set()
+            for line in raw.splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                stored_turn, stored_claim, status = row.get("turn_id"), row.get("claim_id"), row.get("status")
+                if not stored_turn or not stored_claim or status not in (401, 403):
+                    raise RoomBridgeError("cancel-ack refusal line is incomplete.")
+                refused.add((stored_turn, stored_claim))
+            self._ack_revoked = refused
+            if key in refused:
+                log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+                return False
+            try:
+                status, _data = self.work.call("POST", f"/turns/{turn_id}/cancel-ack",
+                                               {"claim_id": claim_id, "late_output": late_output},
+                                               key=str(uuid4()))
+            except Unavailable:
+                log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output)
+                return False
+            if status in (401, 403):
+                line = json.dumps({"turn_id": turn_id, "claim_id": claim_id, "status": int(status)},
+                                  sort_keys=True, separators=(",", ":")) + "\n"
+                os.write(fd, line.encode("utf-8"))
+                os.fsync(fd)
+                self._ack_revoked.add(key)
+                log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+                return False
+            if status in (200, 201, 204):
+                log(event="stop_acknowledged", turn=turn_id, late_output=late_output)
+                return True
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, status=status)
             return False
-        if status in (200, 201, 204):
-            log(event="stop_acknowledged", turn=turn_id, late_output=late_output)
-            return True
-        log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, status=status)
-        return False
+        except (OSError, ValueError, RoomBridgeError):
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+            return False
+        finally:
+            os.close(fd)
 
 
 class Watcher(threading.Thread):

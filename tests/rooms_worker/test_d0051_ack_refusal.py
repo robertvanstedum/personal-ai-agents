@@ -65,6 +65,19 @@ def test_unrelated_turn_is_not_blocked_by_another_claim_refusal(tmp_path):
     assert (second["id"], second["claim_id"]) not in stored
 
 
+def test_two_running_workers_share_a_refusal_without_a_second_post(tmp_path):
+    work = Work(status=403)
+    turn = {"id": "turn-shared", "claim_id": "claim-shared"}
+    first = _worker(tmp_path, work)
+    second = _worker(tmp_path, work)
+    assert first.ack(turn, turn["claim_id"], False) is False
+    before = len(work.calls)
+    assert second.ack(turn, turn["claim_id"], False) is False
+    assert len(work.calls) == before
+    stored = read_ack_refusals(second.journal)
+    assert (turn["id"], turn["claim_id"]) in stored
+
+
 def test_rotated_claim_does_not_inherit_old_claim_refusal(tmp_path):
     turn = {"id": "turn-5", "claim_id": "claim-old"}
     original = _worker(tmp_path, Work(status=401))
