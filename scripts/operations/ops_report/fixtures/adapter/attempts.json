@@ -1,0 +1,67 @@
+[
+  {
+    "attempt": "t1",
+    "delivery_id": "d1",
+    "lead": "mc",
+    "channel": "text",
+    "alias": "minimoi-cos-agent-xai-fast",
+    "requested_model": "xai/grok-4.7",
+    "served_model": null,
+    "billing": "unknown",
+    "outcome": "unresolved",
+    "reserved_micros": null,
+    "confirmed_micros": null
+  },
+  {
+    "attempt": "t2",
+    "delivery_id": "d2",
+    "lead": "cos",
+    "channel": "voice",
+    "alias": "minimoi-voice-summary",
+    "requested_model": "xai/grok-4.3",
+    "served_model": "xai/grok-4.3",
+    "billing": "api",
+    "outcome": "ok",
+    "reserved_micros": null,
+    "confirmed_micros": 900
+  },
+  {
+    "attempt": "t3",
+    "delivery_id": "d3",
+    "lead": "mc",
+    "channel": "text",
+    "alias": "minimoi-mc-agent",
+    "requested_model": "openai/gpt-6-astra",
+    "served_model": "xai/grok-4.7",
+    "billing": "plan",
+    "outcome": "late",
+    "reserved_micros": null,
+    "confirmed_micros": 100
+  },
+  {
+    "attempt": "t4",
+    "delivery_id": "d4",
+    "lead": "mc",
+    "channel": "text",
+    "alias": "minimoi-mc-agent",
+    "requested_model": "xai/grok-4.7",
+    "served_model": "xai/grok-4.7",
+    "billing": "reservation",
+    "outcome": "reserved",
+    "reserved_micros": 5000,
+    "confirmed_micros": null
+  },
+  {
+    "attempt": "t5",
+    "delivery_id": "d5",
+    "lead": "cos",
+    "channel": "text",
+    "alias": "minimoi-cos-agent",
+    "requested_model": "xai/grok-4.7",
+    "served_model": null,
+    "billing": "api",
+    "outcome": "failed",
+    "reserved_micros": null,
+    "confirmed_micros": null
+  }
+]

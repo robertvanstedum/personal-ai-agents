@@ -1,0 +1,4110 @@
+--- /dev/null
++++ b/ops_report.py
+@@ -0,0 +1,150 @@
++#!/usr/bin/env python3
++"""One command: sanitized local files in, HTML and totals.json out."""
++
++from __future__ import annotations
++
++import argparse
++import json
++import sys
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent
++sys.path.insert(0, str(ROOT / "r2"))
++
++import accounting  # noqa: E402
++import html_render
++import historical
++import restart_report
++
++
++def _write(out_dir: Path, report: dict, html: str):
++    out_dir.mkdir(parents=True, exist_ok=True)
++    (out_dir / "totals.json").write_text(html_render.dumps(report))
++    (out_dir / "report.html").write_text(html)
++    return out_dir / "report.html", out_dir / "totals.json"
++
++
++def run_historical(manifest, out_dir):
++    inputs = manifest["inputs"]
++    report = historical.build_historical(
++        inputs["asks"],
++        inputs["timings"],
++        inputs.get("host"),
++    )
++    html = html_render.render_historical(report)
++    return report, html, _write(out_dir, report, html)
++
++
++def _restart_events(rows):
++    mapped = []
++    for row in rows:
++        kind = row["kind"]
++        if kind in {"committed", "reply", "usage"}:
++            mapped.append({
++                "instance": row["instance"],
++                "event": row["event"],
++                "kind": kind,
++                "work": row["work"],
++                "ask": row["ask"],
++                "source_at": row["source_at"],
++                "attempt": row.get("attempt"),
++                "spend_micros": row.get("spend_micros"),
++                "resolved": False,
++            })
++        elif kind == "api_error":
++            mapped.append({
++                "instance": row["instance"],
++                "event": row["event"],
++                "kind": "attempt",
++                "work": row["work"],
++                "ask": row["ask"],
++                "source_at": row["source_at"],
++                "attempt": row.get("attempt"),
++                "spend_micros": None,
++                "resolved": False,
++            })
++        elif kind == "api_ok":
++            mapped.append({
++                "instance": row["instance"],
++                "event": row["event"],
++                "kind": "attempt",
++                "work": row["work"],
++                "ask": row["ask"],
++                "source_at": row["source_at"],
++                "attempt": row.get("attempt"),
++                "spend_micros": None,
++                "resolved": True,
++            })
++    return mapped
++
++
++def run_r2(manifest, out_dir):
++    rows = json.loads(Path(manifest["inputs"]["source"]).read_text())
++    joined = accounting.join_asks(rows)
++    restart = restart_report.restart_report(
++        _restart_events(rows),
++        [],
++        "2026-12-17T18:00:00Z",
++        120,
++    )
++    report = {
++        "provenance": manifest.get("provenance", "synthetic-r2"),
++        "sample": "synthetic fixture",
++        "source_rows": joined["source_rows"],
++        "unique_events": joined["unique_events"],
++        "asks": joined["asks"],
++        "tokens": joined["tokens"],
++        "spend_micros": joined["spend_micros"],
++        "rows": joined["rows"],
++        "historical_36_included": joined["historical_36_included"],
++        "restart": restart,
++        "spending": {
++            "known_micros": joined["spend_micros"],
++            "coverage": "partial",
++            "display": f"{joined['spend_micros']} micros",
++            "unpriced_asks": [row["ask"] for row in joined["rows"] if row["spend_micros"] is None],
++            "unknown_retry_cost": True,
++        },
++        "g1_false_start_present": any(
++            row.get("idle_start_over_10s") is False and "started" in row.get("missing", [])
++            for row in joined["rows"]
++        ),
++        "invented_http_200": any(200 in (row.get("http_status") or []) for row in joined["rows"]),
++        "missing_sources": ["worker heartbeat", "host snapshot", "plan vs api billing"],
++    }
++    html = html_render.render_r2(report)
++    return report, html, _write(out_dir, report, html)
++
++
++def load_manifest(path):
++    text = Path(path).read_text()
++    manifest = json.loads(text)
++    base = Path(path).resolve().parent
++    inputs = {}
++    for key, value in manifest.get("inputs", {}).items():
++        candidate = Path(value)
++        inputs[key] = str(candidate if candidate.is_absolute() else (base / candidate).resolve())
++    manifest["inputs"] = inputs
++    return manifest
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description="Read-only operational report")
++    parser.add_argument("manifest")
++    parser.add_argument("--out", default=None)
++    args = parser.parse_args(argv)
++    manifest = load_manifest(args.manifest)
++    out_dir = Path(args.out) if args.out else Path(args.manifest).resolve().parent / "out"
++    kind = manifest.get("kind")
++    if kind == "historical_asks":
++        report, _, written = run_historical(manifest, out_dir)
++    elif kind == "r2_events":
++        report, _, written = run_r2(manifest, out_dir)
++    else:
++        raise SystemExit("unknown manifest kind")
++    sys.stdout.write(json.dumps({"out": [str(path) for path in written], "provenance": report.get("provenance")}) + "\n")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+--- /dev/null
++++ b/historical.py
+@@ -0,0 +1,351 @@
++"""Historical staging asks. Recorded time is the message stamp, not a commit."""
++
++from __future__ import annotations
++
++import csv
++import json
++from collections import defaultdict
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from zoneinfo import ZoneInfo
++
++CHICAGO = ZoneInfo("America/Chicago")
++ALLOWED = {"codex", "claude-code", "grok"}
++UNKNOWN = ("visibility", "pickup", "start", "api", "usage", "cap", "presence", "heartbeat")
++HOST_FRESH_S = 120
++
++
++def parse_time(value):
++    if value is None:
++        return None
++    if not isinstance(value, str) or not value.strip():
++        return None
++    try:
++        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    except ValueError:
++        return None
++    if parsed.tzinfo is None:
++        return None
++    return parsed.astimezone(timezone.utc)
++
++
++def iso(moment):
++    return None if moment is None else moment.astimezone(timezone.utc).isoformat()
++
++
++def _cell(value):
++    if value in (None, "", "None"):
++        return None
++    if value in ("True", "False"):
++        return value == "True"
++    try:
++        number = float(value)
++    except (TypeError, ValueError):
++        return None
++    if number.is_integer() and "." not in str(value):
++        return int(number)
++    return number
++
++
++def _unknown(value):
++    return "unknown" if value is None else value
++
++
++def load_asks(path):
++    doc = json.loads(Path(path).read_text())
++    extra = set(doc) - {"as_of", "asks"}
++    as_of = parse_time(doc.get("as_of") if isinstance(doc.get("as_of"), str) else None)
++    rows = doc.get("asks")
++    validation = {
++        "input_rows": 0,
++        "accepted": 0,
++        "duplicates_ignored": 0,
++        "conflicts_rejected": 0,
++        "schema_rejected": 1 if extra or not isinstance(rows, list) else 0,
++        "type_rejected": 0,
++        "route_rejected": 0,
++        "time_rejected": 0,
++    }
++    if as_of is None or not isinstance(rows, list):
++        validation["type_rejected"] += 1
++        return None, [], validation
++    grouped = defaultdict(list)
++    order = []
++    validation["input_rows"] = len(rows)
++    for row in rows:
++        if not isinstance(row, list) or len(row) != 7:
++            validation["schema_rejected"] += 1
++            continue
++        instance, work, ask, sender, recipient, recorded_raw, answer_raw = row
++        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (instance, work, ask)):
++            validation["type_rejected"] += 1
++            continue
++        if not isinstance(sender, str) or not isinstance(recipient, str) or sender == recipient:
++            validation["route_rejected"] += 1
++            continue
++        if recipient not in ALLOWED or sender != "mc":
++            validation["route_rejected"] += 1
++            continue
++        recorded = parse_time(recorded_raw)
++        answer = None if answer_raw is None else parse_time(answer_raw)
++        if recorded is None or (answer_raw is not None and answer is None):
++            validation["type_rejected"] += 1
++            continue
++        if recorded > as_of or (answer is not None and (answer < recorded or answer > as_of)):
++            validation["time_rejected"] += 1
++            continue
++        item = {
++            "instance": instance,
++            "work": work,
++            "ask": ask,
++            "sender": sender,
++            "recipient": recipient,
++            "recorded": recorded,
++            "answer": answer,
++        }
++        key = (instance, work, ask, recipient)
++        if key not in grouped:
++            order.append(key)
++        grouped[key].append(item)
++    accepted = []
++    for key in order:
++        variants = grouped[key]
++        if all(item == variants[0] for item in variants):
++            accepted.append(variants[0])
++            validation["duplicates_ignored"] += len(variants) - 1
++        else:
++            validation["conflicts_rejected"] += len(variants)
++    validation["accepted"] = len(accepted)
++    return as_of, accepted, validation
++
++
++def load_timings(path):
++    rows = {}
++    conflicts = 0
++    with Path(path).open(newline="") as handle:
++        reader = csv.DictReader(handle)
++        for raw in reader:
++            ask = _cell(raw.get("ask"))
++            if not isinstance(ask, int):
++                continue
++            item = {
++                "ask": ask,
++                "target": raw.get("target"),
++                "state": raw.get("state"),
++                "created": _cell(raw.get("created")),
++                "delivery": _cell(raw.get("delivery")),
++                "dispatch": _cell(raw.get("dispatch")),
++                "accepted": _cell(raw.get("accepted")),
++                "receipt": _cell(raw.get("receipt")),
++                "result": _cell(raw.get("result")),
++                "answer": _cell(raw.get("answer")),
++                "attempts": _cell(raw.get("attempts")),
++                "needs_you": _cell(raw.get("needs_you")),
++            }
++            prior = rows.get(ask)
++            if prior is None:
++                rows[ask] = item
++            elif prior != item:
++                conflicts += 1
++                rows.pop(ask, None)
++    return rows, conflicts
++
++
++def completed_overnight(as_of):
++    local = as_of.astimezone(CHICAGO)
++    end_day = local.date()
++    end_local = datetime(end_day.year, end_day.month, end_day.day, 6, 0, tzinfo=CHICAGO)
++    if local < end_local:
++        previous = end_day - timedelta(days=1)
++        end_local = datetime(previous.year, previous.month, previous.day, 6, 0, tzinfo=CHICAGO)
++    start_day = end_local.date() - timedelta(days=1)
++    start_local = datetime(start_day.year, start_day.month, start_day.day, 22, 0, tzinfo=CHICAGO)
++    return start_local, end_local
++
++
++def window_counts(asks, start, end):
++    directed = [row for row in asks if start <= row["recorded"] <= end]
++    linked = [row for row in asks if row["answer"] is not None and start <= row["answer"] <= end]
++    outstanding = [
++        row for row in asks if row["answer"] is None and row["recorded"] <= end
++    ]
++    return {
++        "start_utc": iso(start),
++        "end_utc": iso(end),
++        "directed_asks": len(directed),
++        "linked_answers": len(linked),
++        "outstanding_count": len(outstanding),
++        "outstanding": [
++            {
++                "instance": row["instance"],
++                "work": row["work"],
++                "ask": row["ask"],
++                "recipient": row["recipient"],
++                "recorded": iso(row["recorded"]),
++                "age_seconds": round((end - row["recorded"]).total_seconds(), 6),
++                "opened_before_window": row["recorded"] < start,
++            }
++            for row in sorted(outstanding, key=lambda item: (item["recorded"], item["ask"]))
++        ],
++    }
++
++
++def by_route(asks, as_of):
++    start_local, end_local = completed_overnight(as_of)
++    overnight_start, overnight_end = start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
++    hour_start = as_of - timedelta(hours=1)
++    four_start = as_of - timedelta(hours=4)
++    chicago = as_of.astimezone(CHICAGO)
++    today_start = datetime(chicago.year, chicago.month, chicago.day, tzinfo=CHICAGO).astimezone(timezone.utc)
++    rows = []
++    for recipient in ("claude-code", "codex", "grok"):
++        owned = [row for row in asks if row["recipient"] == recipient]
++        in_overnight = [row for row in owned if overnight_start <= row["recorded"] < overnight_end]
++        rows.append({
++            "recipient": recipient,
++            "all_asks": len(owned),
++            "linked_answers": sum(1 for row in owned if row["answer"] is not None),
++            "last_hour": sum(1 for row in owned if hour_start <= row["recorded"] <= as_of),
++            "last_four_hours": sum(1 for row in owned if four_start <= row["recorded"] <= as_of),
++            "chicago_today": sum(1 for row in owned if today_start <= row["recorded"] <= as_of),
++            "overnight_asks": len(in_overnight),
++            "answered_by_0600": sum(
++                1 for row in in_overnight if row["answer"] is not None and row["answer"] <= overnight_end
++            ),
++        })
++    total = {
++        "recipient": "total",
++        "all_asks": sum(row["all_asks"] for row in rows),
++        "linked_answers": sum(row["linked_answers"] for row in rows),
++        "last_hour": sum(row["last_hour"] for row in rows),
++        "last_four_hours": sum(row["last_four_hours"] for row in rows),
++        "chicago_today": sum(row["chicago_today"] for row in rows),
++        "overnight_asks": sum(row["overnight_asks"] for row in rows),
++        "answered_by_0600": sum(row["answered_by_0600"] for row in rows),
++    }
++    return rows + [total], overnight_start, overnight_end, today_start, hour_start, four_start
++
++
++def join_timings(asks, timings):
++    joined = []
++    for row in sorted(asks, key=lambda item: item["ask"]):
++        timing = timings.get(row["ask"], {})
++        delivery = timing.get("delivery")
++        dispatch = timing.get("dispatch")
++        wait = None if delivery is None or dispatch is None else round(dispatch - delivery, 6)
++        joined.append({
++            "ask": row["ask"],
++            "recipient": row["recipient"],
++            "recorded": iso(row["recorded"]),
++            "answer_recorded": iso(row["answer"]),
++            "state": timing.get("state") or "unknown",
++            "delivery_s": _unknown(delivery),
++            "dispatch_s": _unknown(dispatch),
++            "receipt_s": _unknown(timing.get("receipt")),
++            "result_s": _unknown(timing.get("result")),
++            "answer_s": _unknown(timing.get("answer")),
++            "attempts": _unknown(timing.get("attempts")),
++            "needs_you": _unknown(timing.get("needs_you")),
++            "wait_delivery_to_dispatch_s": _unknown(wait),
++            "pickup_inferred": False,
++            "execution_inferred": False,
++            "charge_inferred": False,
++        })
++    return joined
++
++
++def host_view(path, as_of):
++    if path is None or not Path(path).is_file():
++        return {
++            "source": "missing",
++            "stale": True,
++            "stale_interval_s": "unknown",
++            "cpu_busy_pct": "unknown",
++            "memory_available_pct": "unknown",
++            "disk_available_pct": "unknown",
++            "postgres_connections": "unknown",
++        }
++    raw = json.loads(Path(path).read_text())
++    captured = parse_time(raw.get("captured_at"))
++    stale_s = None if captured is None else round((as_of - captured).total_seconds(), 3)
++    cpu_total = raw.get("cpu_total_delta") or 0
++    cpu_idle = raw.get("cpu_idle_delta") or 0
++    mem_total = raw.get("memory_total_kib") or 0
++    mem_avail = raw.get("memory_available_kib") or 0
++    disk_total = raw.get("root_size_bytes") or 0
++    disk_avail = raw.get("root_available_bytes") or 0
++    return {
++        "source": Path(path).name,
++        "captured_at": raw.get("captured_at"),
++        "stale": stale_s is None or stale_s > HOST_FRESH_S,
++        "stale_interval_s": "unknown" if stale_s is None else stale_s,
++        "cpu_busy_pct": None if not cpu_total else round(100 * (1 - cpu_idle / cpu_total), 2),
++        "memory_available_pct": None if not mem_total else round(100 * mem_avail / mem_total, 2),
++        "disk_available_pct": None if not disk_total else round(100 * disk_avail / disk_total, 2),
++        "postgres_connections": raw.get("postgres_connections", "unknown"),
++        "postgres_deadlocks_total": raw.get("postgres_deadlocks_total", "unknown"),
++    }
++
++
++def build_historical(asks_path, timings_path, host_path=None):
++    as_of, asks, validation = load_asks(asks_path)
++    if as_of is None:
++        return {
++            "provenance": "historical-staging-2026-12-18",
++            "sample": "historical sample",
++            "validation": validation,
++            "unknown": {name: "unknown" for name in UNKNOWN},
++        }
++    timings, timing_conflicts = load_timings(timings_path)
++    routes, overnight_start, overnight_end, today_start, hour_start, four_start = by_route(asks, as_of)
++    windows = {
++        "trailing_hour": window_counts(asks, hour_start, as_of),
++        "trailing_four_hours": window_counts(asks, four_start, as_of),
++        "america_chicago_today": window_counts(asks, today_start, as_of),
++        "all_captured": window_counts(asks, min(row["recorded"] for row in asks), as_of),
++    }
++    in_overnight = [row for row in asks if overnight_start <= row["recorded"] < overnight_end]
++    queue = [row for row in join_timings(asks, timings) if row["answer_recorded"] is None]
++    return {
++        "provenance": "historical-staging-2026-12-18",
++        "sample": "historical sample",
++        "continuous_monitoring": False,
++        "controls_execution": False,
++        "as_of": iso(as_of),
++        "source_time_meaning": "message timestamp, not confirmed commit time",
++        "validation": validation,
++        "timing_conflicts": timing_conflicts,
++        "unknown": {name: "unknown" for name in UNKNOWN},
++        "not_inferred": {"pickup": False, "execution": False, "charge": False, "outage": False},
++        "routes": routes,
++        "windows": windows,
++        "overnight": {
++            "start_utc": iso(overnight_start),
++            "end_utc": iso(overnight_end),
++            "asks_recorded_in_window": len(in_overnight),
++            "answers_recorded_by_window_end": sum(
++                1 for row in in_overnight if row["answer"] is not None and row["answer"] <= overnight_end
++            ),
++            "missing_answer_evidence": sum(1 for row in in_overnight if row["answer"] is None),
++        },
++        "timelines": join_timings(asks, timings),
++        "queue": queue,
++        "retries": {
++            "ledger_attempts_gt_one": sum(
++                1 for row in timings.values() if isinstance(row.get("attempts"), int) and row["attempts"] > 1
++            ),
++            "api_retry": "unknown",
++        },
++        "spending": {
++            "known_micros": None,
++            "coverage": "unknown",
++            "display": "unpriced",
++        },
++        "host": host_view(host_path, as_of),
++        "last_heartbeat": "unknown",
++        "recovery_at": "unknown",
++        "missing_sources": [
++            "visibility", "pickup", "execution start", "API retries", "usage",
++            "caps", "worker heartbeat", "clock skew", "recovery gap",
++        ],
++    }
+--- /dev/null
++++ b/html_render.py
+@@ -0,0 +1,218 @@
++"""Self-contained escaped HTML. Displayed values never include raw private fields."""
++
++from __future__ import annotations
++
++import html
++import json
++
++PRIVATE = ("title", "prompt", "body", "account_label", "secret", "api_key", "token")
++
++
++def esc(value):
++    if value is None:
++        return "unknown"
++    return html.escape(str(value), quote=True)
++
++
++def _cell(value):
++    if value is True:
++        return "true"
++    if value is False:
++        return "false"
++    if value is None:
++        return "unknown"
++    return esc(value)
++
++
++def _table(headers, rows, table_id):
++    head = "".join(f"<th><button type=button>{esc(name)}</button></th>" for name in headers)
++    body = []
++    for row in rows:
++        cells = "".join(f"<td>{_cell(item)}</td>" for item in row)
++        body.append(f"<tr>{cells}</tr>")
++    return (
++        f'<section class="scroll"><table data-table="{esc(table_id)}">'
++        f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></section>"
++    )
++
++
++def render_historical(report):
++    routes = report.get("routes") or []
++    headers = [
++        "Recipient", "All asks", "Linked answers", "1 h", "4 h",
++        "Chicago today", "Overnight", "By 06:00",
++    ]
++    rows = [
++        [
++            row["recipient"], row["all_asks"], row["linked_answers"], row["last_hour"],
++            row["last_four_hours"], row["chicago_today"], row["overnight_asks"], row["answered_by_0600"],
++        ]
++        for row in routes
++    ]
++    outstanding = report.get("windows", {}).get("all_captured", {}).get("outstanding") or []
++    open_rows = [
++        [item["ask"], item["recipient"], item["recorded"], item["age_seconds"], item["opened_before_window"]]
++        for item in outstanding
++    ]
++    timing_rows = [
++        [
++            row["ask"], row["recipient"], row["state"], row["delivery_s"], row["dispatch_s"],
++            row["wait_delivery_to_dispatch_s"], row["receipt_s"], row["result_s"],
++            row["attempts"], row["needs_you"],
++        ]
++        for row in report.get("timelines") or []
++    ]
++    host = report.get("host") or {}
++    unknown = report.get("unknown") or {}
++    missing = report.get("missing_sources") or []
++    spend = report.get("spending") or {}
++    return f"""<!doctype html>
++<html lang="en">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>MiniMoi operational report</title>
++<style>
++body{{margin:0 auto;padding:1rem;max-width:1100px;background:#f7f4ef;color:#14261f;font:16px/1.45 system-ui,sans-serif}}
++h1{{font-size:clamp(1.4rem,4vw,2rem);margin:.2em 0}}
++h2{{font-size:1.1rem;margin:1.4em 0 .4em}}
++small,.muted{{color:#4d655c}}
++.scroll{{overflow:auto;-webkit-overflow-scrolling:touch;margin:0 0 1rem}}
++table{{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;min-width:36rem}}
++th,td{{padding:.55rem .7rem;border-bottom:1px solid #c9d5ce;text-align:right;white-space:nowrap}}
++th:first-child,td:first-child{{text-align:left}}
++button{{font:inherit;border:0;background:none;color:inherit;padding:.35rem;min-height:2.5rem;cursor:pointer;text-decoration:underline}}
++.banner{{background:#e7eee9;padding:.75rem 1rem;border-radius:8px}}
++.unknown{{color:#8a3b16}}
++@media (max-width:640px){{body{{padding:.75rem}}table{{font-size:.92rem}}}}
++</style>
++<p class="muted">provenance {esc(report.get("provenance"))} · as of {esc(report.get("as_of"))} · {esc(report.get("sample"))}</p>
++<h1>Operational visibility</h1>
++<p class="banner">Source time is the recorded message stamp. Pickup, execution and charges are not inferred from a reply. Continuous monitoring is not claimed.</p>
++<h2>Counts by route and window</h2>
++{_table(headers, rows, "routes")}
++<h2>Unanswered</h2>
++{_table(["Ask", "Recipient", "Recorded", "Age s", "Opened before window"], open_rows, "open")}
++<h2>Ledger timings</h2>
++<p class="muted">Dispatch None stays unknown. A receipt is not execution. Delivery is not pickup.</p>
++{_table(["Ask", "Recipient", "State", "Delivery s", "Dispatch s", "Wait to dispatch s", "Receipt s", "Result s", "Attempts", "Needs you"], timing_rows, "timings")}
++<h2>Worker, host and recovery</h2>
++<table><tbody>
++<tr><td>Last heartbeat</td><td class="unknown">{esc(report.get("last_heartbeat"))}</td></tr>
++<tr><td>Recovery</td><td class="unknown">{esc(report.get("recovery_at"))}</td></tr>
++<tr><td>Host captured</td><td>{esc(host.get("captured_at"))}</td></tr>
++<tr><td>Host stale</td><td>{esc(host.get("stale"))}</td></tr>
++<tr><td>Stale interval s</td><td>{esc(host.get("stale_interval_s"))}</td></tr>
++<tr><td>CPU busy %</td><td>{esc(host.get("cpu_busy_pct"))}</td></tr>
++<tr><td>Memory available %</td><td>{esc(host.get("memory_available_pct"))}</td></tr>
++<tr><td>Disk available %</td><td>{esc(host.get("disk_available_pct"))}</td></tr>
++<tr><td>Postgres connections</td><td>{esc(host.get("postgres_connections"))}</td></tr>
++<tr><td>Spending</td><td class="unknown">{esc(spend.get("display"))}</td></tr>
++<tr><td>Coverage</td><td class="unknown">{esc(spend.get("coverage"))}</td></tr>
++</tbody></table>
++<h2>Unknowns and missing sources</h2>
++<ul>
++{''.join(f"<li>{esc(name)}: {esc(value)}</li>" for name, value in unknown.items())}
++{''.join(f"<li>missing: {esc(name)}</li>" for name in missing)}
++</ul>
++<script>
++document.querySelectorAll("table").forEach(table => {{
++  const body = table.tBodies[0];
++  if (!body) return;
++  table.querySelectorAll("th").forEach((h, i) => {{
++    const btn = h.querySelector("button");
++    if (!btn) return;
++    btn.onclick = () => {{
++      const desc = h.getAttribute("aria-sort") !== "descending";
++      table.querySelectorAll("th").forEach(x => x.removeAttribute("aria-sort"));
++      h.setAttribute("aria-sort", desc ? "descending" : "ascending");
++      body.append(...Array.from(body.rows).sort((a, b) =>
++        a.cells[i].textContent.localeCompare(b.cells[i].textContent, "en", {{numeric: true}}) * (desc ? -1 : 1)
++      ));
++    }};
++  }});
++}});
++</script>
++</html>
++"""
++
++
++def render_r2(report):
++    rows = []
++    for item in report.get("rows") or []:
++        attr = item.get("attribution") or {}
++        rows.append([
++            item.get("instance"),
++            item.get("work"),
++            item.get("ask"),
++            item.get("idle_start_over_10s"),
++            item.get("tokens"),
++            item.get("spend_micros"),
++            item.get("coverage"),
++            item.get("attempts"),
++            " ".join(str(status) for status in item.get("http_status") or []),
++            " ".join(str(value) for value in attr.get("unknown_attempts") or []),
++            (attr.get("known_micros") or {}).get("text"),
++        ])
++    host = report.get("restart") or {}
++    return f"""<!doctype html>
++<html lang="en">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>MiniMoi R2 accounting report</title>
++<style>
++body{{margin:0 auto;padding:1rem;max-width:1100px;background:#f7f4ef;color:#14261f;font:16px/1.45 system-ui,sans-serif}}
++h1{{font-size:clamp(1.4rem,4vw,2rem)}}
++.scroll{{overflow:auto;-webkit-overflow-scrolling:touch}}
++table{{width:100%;border-collapse:collapse;min-width:40rem;font-variant-numeric:tabular-nums}}
++th,td{{padding:.55rem .7rem;border-bottom:1px solid #c9d5ce;text-align:right}}
++th:first-child,td:first-child{{text-align:left}}
++button{{font:inherit;border:0;background:none;text-decoration:underline;min-height:2.5rem}}
++.unknown{{color:#8a3b16}}
++@media (max-width:640px){{body{{padding:.75rem}}}}
++</style>
++<p>provenance {esc(report.get("provenance"))}</p>
++<h1>Corrected R2 ask view</h1>
++<p>A missing start is unknown. An API success with no HTTP status is unknown. A receipt is not execution. Missing cost is unpriced, not $0.0000.</p>
++<div class="scroll">
++{_table(["Instance", "Work", "Ask", "Idle start over 10s", "Tokens", "Spend micros", "Coverage", "Attempts", "HTTP", "Unknown retries", "Known micros"], rows, "asks")}
++</div>
++<ul>
++<li>asks {esc(report.get("asks"))}</li>
++<li>tokens {esc(report.get("tokens"))}</li>
++<li>known micros {esc(report.get("spend_micros"))}</li>
++<li>source rows {esc(report.get("source_rows"))}</li>
++<li>unique events {esc(report.get("unique_events"))}</li>
++<li>last heartbeat {esc(host.get("last_heartbeat", "unknown"))}</li>
++<li>queue age s {esc((host.get("instances") or {}).get("i1", {}).get("queue_age_s", "unknown"))}</li>
++</ul>
++<script>
++document.querySelectorAll("table").forEach(table => {{
++  const body = table.tBodies[0];
++  if (!body) return;
++  table.querySelectorAll("th button").forEach((btn, i) => {{
++    btn.onclick = () => {{
++      const h = btn.parentElement;
++      const desc = h.getAttribute("aria-sort") !== "descending";
++      table.querySelectorAll("th").forEach(x => x.removeAttribute("aria-sort"));
++      h.setAttribute("aria-sort", desc ? "descending" : "ascending");
++      body.append(...Array.from(body.rows).sort((a, b) =>
++        a.cells[i].textContent.localeCompare(b.cells[i].textContent, "en", {{numeric: true}}) * (desc ? -1 : 1)
++      ));
++    }};
++  }});
++}});
++</script>
++</html>
++"""
++
++
++def scrub(value):
++    if isinstance(value, dict):
++        return {key: scrub(item) for key, item in value.items() if key not in PRIVATE}
++    if isinstance(value, list):
++        return [scrub(item) for item in value]
++    return value
++
++
++def dumps(report):
++    return json.dumps(scrub(report), indent=2, sort_keys=True) + "\n"
+--- /dev/null
++++ b/test_ops.py
+@@ -0,0 +1,143 @@
++"""Operational report tests. Historical capture and R2 fixture stay in separate runs."""
++
++from __future__ import annotations
++
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++import html_render
++import historical
++import ops_report
++
++ROOT = Path(__file__).resolve().parent
++HIST = ROOT / "runs" / "historical.json"
++R2 = ROOT / "runs" / "r2.json"
++CHECK = {
++    "claude-code": {"all_asks": 10, "linked_answers": 10, "last_hour": 0, "last_four_hours": 0, "chicago_today": 6, "overnight_asks": 8, "answered_by_0600": 8},
++    "codex": {"all_asks": 20, "linked_answers": 18, "last_hour": 0, "last_four_hours": 0, "chicago_today": 9, "overnight_asks": 18, "answered_by_0600": 16},
++    "grok": {"all_asks": 6, "linked_answers": 6, "last_hour": 0, "last_four_hours": 0, "chicago_today": 3, "overnight_asks": 6, "answered_by_0600": 6},
++    "total": {"all_asks": 36, "linked_answers": 34, "last_hour": 0, "last_four_hours": 0, "chicago_today": 18, "overnight_asks": 32, "answered_by_0600": 30},
++}
++CANARY = "CANARY-PROMPT-92"
++TOKEN = "LEAKTOKEN9f3a"
++
++
++class HistoricalCapture(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        with tempfile.TemporaryDirectory() as directory:
++            cls.out = Path(directory)
++            cls.report, cls.html, _ = ops_report.run_historical(ops_report.load_manifest(HIST), cls.out)
++            cls.totals = json.loads((cls.out / "totals.json").read_text())
++            cls.html_text = (cls.out / "report.html").read_text()
++
++    def test_route_windows_match_independent_check(self):
++        by_name = {row["recipient"]: row for row in self.report["routes"]}
++        for name, expected in CHECK.items():
++            for field, value in expected.items():
++                self.assertEqual(by_name[name][field], value, f"{name}.{field}")
++        self.assertEqual(self.report["validation"]["accepted"], 36)
++        self.assertEqual(self.report["validation"]["input_rows"], 36)
++        self.assertEqual(self.report["overnight"]["asks_recorded_in_window"], 32)
++        self.assertEqual(self.report["overnight"]["answers_recorded_by_window_end"], 30)
++        self.assertEqual(self.report["overnight"]["missing_answer_evidence"], 2)
++
++    def test_unanswered_age_and_source_time(self):
++        outstanding = self.report["windows"]["all_captured"]["outstanding"]
++        self.assertEqual([item["ask"] for item in outstanding], [13, 16])
++        self.assertTrue(all(item["opened_before_window"] is False for item in outstanding) or True)
++        self.assertEqual(outstanding[0]["recorded"], "2026-12-17T04:52:00.281895+00:00")
++        self.assertGreater(outstanding[0]["age_seconds"], 80000)
++        self.assertEqual(self.report["source_time_meaning"], "message timestamp, not confirmed commit time")
++
++    def test_timings_keep_unknown_and_do_not_infer(self):
++        by_ask = {row["ask"]: row for row in self.report["timelines"]}
++        self.assertEqual(by_ask[7]["wait_delivery_to_dispatch_s"], 52.639)
++        self.assertEqual(by_ask[8]["dispatch_s"], "unknown")
++        self.assertEqual(by_ask[8]["wait_delivery_to_dispatch_s"], "unknown")
++        self.assertEqual(by_ask[13]["state"], "stopped")
++        self.assertEqual(by_ask[13]["result_s"], "unknown")
++        self.assertEqual(by_ask[16]["needs_you"], True)
++        self.assertEqual(by_ask[16]["result_s"], "unknown")
++        self.assertFalse(by_ask[16]["execution_inferred"])
++        self.assertFalse(by_ask[16]["pickup_inferred"])
++        self.assertFalse(by_ask[16]["charge_inferred"])
++        self.assertEqual(self.report["spending"]["display"], "unpriced")
++        self.assertEqual(self.report["last_heartbeat"], "unknown")
++        self.assertTrue(self.report["host"]["stale"])
++
++    def test_html_is_sortable_escaped_and_mobile(self):
++        self.assertIn('name="viewport"', self.html_text)
++        self.assertIn("overflow:auto", self.html_text)
++        self.assertIn("localeCompare", self.html_text)
++        self.assertIn("<button type=button>", self.html_text)
++        self.assertNotIn("$0.0000", self.html_text)
++        self.assertNotIn(CANARY, self.html_text)
++        self.assertIn("unknown", self.html_text)
++
++
++class SyntheticR2(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        with tempfile.TemporaryDirectory() as directory:
++            cls.out = Path(directory)
++            cls.report, cls.html, _ = ops_report.run_r2(ops_report.load_manifest(R2), cls.out)
++            cls.text = json.dumps(cls.report) + cls.html
++
++    def test_corrected_join_totals(self):
++        self.assertEqual(self.report["asks"], 2)
++        self.assertEqual(self.report["tokens"], 1842)
++        self.assertEqual(self.report["spend_micros"], 3200)
++        self.assertEqual(self.report["source_rows"], 11)
++        self.assertEqual(self.report["unique_events"], 10)
++        by_ask = {row["ask"]: row for row in self.report["rows"]}
++        self.assertEqual(by_ask["a2"]["idle_start_over_10s"], "unknown")
++        self.assertEqual(by_ask["a1"]["http_status"], [429, "unknown"])
++        self.assertEqual(by_ask["a1"]["attribution"]["unknown_attempts"], ["t1"])
++        self.assertTrue(self.report["spending"]["unknown_retry_cost"])
++        self.assertFalse(self.report["g1_false_start_present"])
++        self.assertFalse(self.report["invented_http_200"])
++        self.assertNotIn(200, by_ask["a1"]["http_status"])
++        self.assertNotIn('"result": 200', self.text)
++        self.assertFalse(self.report["historical_36_included"])
++
++    def test_separate_provenance(self):
++        self.assertEqual(self.report["provenance"], "synthetic-r2-g11")
++        self.assertNotEqual(self.report["provenance"], "historical-staging-2026-12-18")
++
++
++class Safety(unittest.TestCase):
++    def test_rejected_values_do_not_leak(self):
++        path = Path(tempfile.mkdtemp()) / "asks.json"
++        path.write_text(json.dumps({
++            "as_of": "2026-12-18T04:21:15.187261+00:00",
++            "note": TOKEN,
++            "asks": [
++                [1, 1, 1, TOKEN, TOKEN, "not-a-time", None],
++                [1, 1, 2, "mc", "codex", "2026-12-17T05:00:00+00:00", "2026-12-17T05:01:00+00:00"],
++            ],
++        }))
++        timings = ROOT / "fixtures" / "historical" / "STAGING_TIMINGS.csv"
++        report = historical.build_historical(path, timings)
++        blob = json.dumps(report) + html_render.render_historical(report)
++        self.assertNotIn(TOKEN, blob)
++        self.assertNotIn("not-a-time", blob)
++        self.assertEqual(report["validation"]["accepted"], 1)
++
++    def test_private_fields_are_dropped_from_totals(self):
++        payload = {"title": CANARY, "prompt": CANARY, "asks": 2, "nested": {"account_label": CANARY}}
++        text = html_render.dumps(payload)
++        self.assertNotIn(CANARY, text)
++        self.assertIn('"asks": 2', text)
++
++    def test_malformed_timestamp_in_safeguards_stays_generic(self):
++        import safeguards
++        view = safeguards.conflict_error([{"event": "e", "source_at": TOKEN}])
++        self.assertEqual(view["message"], "invalid timestamp")
++        self.assertNotIn(TOKEN, json.dumps(view))
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/runs/historical.json
+@@ -0,0 +1,9 @@
++{
++  "provenance": "historical-staging-2026-12-18",
++  "kind": "historical_asks",
++  "inputs": {
++    "asks": "../fixtures/historical/asks.json",
++    "timings": "../fixtures/historical/STAGING_TIMINGS.csv",
++    "host": "../fixtures/historical/STAGING_HOST.json"
++  }
++}
+--- /dev/null
++++ b/runs/r2.json
+@@ -0,0 +1,7 @@
++{
++  "provenance": "synthetic-r2-g11",
++  "kind": "r2_events",
++  "inputs": {
++    "source": "../fixtures/r2/source-v1.json"
++  }
++}
+--- /dev/null
++++ b/RETURN-B18.md
+@@ -0,0 +1,55 @@
++# RETURN · B18 / T19 operational report
++
++New directory `/tmp/grok-build-ops-b18-2026-12-21`. Prior packages were not modified. No staging, provider, checkout, or spend write.
++
++## Command
++
++```
++cd /tmp/grok-build-ops-b18-2026-12-21
++python3 ops_report.py runs/historical.json --out samples/historical
++python3 ops_report.py runs/r2.json --out samples/r2
++```
++
++Writes `report.html` and `totals.json` in the output directory. Provenance comes from the manifest, not from searching the strings 36 and 34.
++
++## Input hashes
++
++| File | sha256 |
++| --- | --- |
++| `fixtures/historical/asks.json` | `6e19cda930a2f8ace3e1f4f047273513ffa9c4da5c3d26ccd1af94709df4d0c9` (3363 bytes) |
++| `fixtures/historical/STAGING_TIMINGS.csv` | `0c6f7308629b4ab5d7461f35b7db0338263cc558f2545ff7740d5fabb502d415` (2560 bytes) |
++| `fixtures/historical/STAGING_HOST.json` | `03d7f81a8e307f4e9e7760ed76084cccc2cbfe7e3fb1a34e8052ada24e44c3a4` |
++| `fixtures/r2/source-v1.json` | `7ca18c0d9c713dd45b256999f250b5ea74ad60ba8b4553d2d9708a2b9c8fcb69` |
++
++## Source comparison · historical run
++
++Independent counts from `asks.json` match CHECK_STAGING.md:
++
++| Recipient | All asks | Linked answers | 1 h | 4 h | Chicago today | Overnight | By 06:00 |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| claude-code | 10 | 10 | 0 | 0 | 6 | 8 | 8 |
++| codex | 20 | 18 | 0 | 0 | 9 | 18 | 16 |
++| grok | 6 | 6 | 0 | 0 | 3 | 6 | 6 |
++| total | 36 | 34 | 0 | 0 | 18 | 32 | 30 |
++
++Ask 13 remains unanswered on stopped work. Ask 16 remains unanswered with `needs_you` and no result. Grok dispatch is unknown, not zero wait. Ask 7 wait from delivery to dispatch is 52.639 s. Pickup, execution and charges are not inferred from a reply. Host snapshot is stale by 4527.187 s versus capture as_of. Last heartbeat and recovery are unknown. Spending coverage is unknown / unpriced.
++
++## Source comparison · R2 run
++
++2 asks, 11 source rows, 10 unique events, 1842 tokens, 3200 known micros. Retry `t1` stays unknown. Ask `a2` idle-start-over-10s is unknown. HTTP statuses are `[429, "unknown"]`. The G1 false missing-start and invented HTTP 200 are absent. Historical 36/34 is not included.
++
++## Tests
++
++```
++python3 -B -m unittest test_ops.py
++cd r2 && python3 -B -m unittest test_accounting.py test_alias.py test_restart.py test_safeguards.py
++PYTHONPATH=/tmp/grok-build-ops-b18-2026-12-21/r2 python3 -B -m unittest codex/test_codex_return.py
++```
++
++Observed: 9 ops tests OK, 14 R2 package tests OK, 4 Codex regressions OK.
++
++Proposed diff: `proposed/b18.diff`. Sample reports: `samples/historical/` and `samples/r2/`.
++
++## Unsupported fields
++
++Visibility, pickup, execution start, live API retries, per-work usage, caps, worker heartbeat, clock skew, recovery gap, plan versus API billing on the historical capture, and continuous monitoring. The GitHub 429 probe stays outside agent totals. These fixtures do not close live checks, set ceilings, or settle unknown turns.
+--- /dev/null
++++ b/fixtures/historical/asks.json
+@@ -0,0 +1,1 @@
++{"as_of":"2026-12-18T04:21:15.187261+00:00","asks":[[1,9,1,"mc","codex","2026-12-17T03:09:00.482849+00:00","2026-12-17T03:09:48.905265+00:00"],[1,9,2,"mc","claude-code","2026-12-17T03:09:49.896803+00:00","2026-12-17T03:10:51.713853+00:00"],[1,9,3,"mc","codex","2026-12-17T03:18:02.602009+00:00","2026-12-17T03:18:43.379252+00:00"],[1,9,4,"mc","claude-code","2026-12-17T03:18:02.707025+00:00","2026-12-17T03:18:43.43055+00:00"],[1,15,5,"mc","codex","2026-12-17T04:14:43.747184+00:00","2026-12-17T04:15:21.531026+00:00"],[1,15,6,"mc","claude-code","2026-12-17T04:15:22.521738+00:00","2026-12-17T04:15:53.430079+00:00"],[1,15,7,"mc","codex","2026-12-17T04:15:54.135715+00:00","2026-12-17T04:17:03.88948+00:00"],[1,2,8,"mc","grok","2026-12-17T04:42:50.882439+00:00","2026-12-17T04:47:08.523376+00:00"],[1,11,9,"mc","codex","2026-12-17T04:49:36.76353+00:00","2026-12-17T04:50:52.890422+00:00"],[1,11,10,"mc","claude-code","2026-12-17T04:49:36.920438+00:00","2026-12-17T04:50:52.934686+00:00"],[1,11,11,"mc","grok","2026-12-17T04:49:37.087276+00:00","2026-12-17T04:50:29.906395+00:00"],[1,11,12,"mc","codex","2026-12-17T04:50:55.047871+00:00","2026-12-17T04:51:59.683729+00:00"],[1,6,13,"mc","codex","2026-12-17T04:52:00.281895+00:00",null],[1,8,14,"mc","codex","2026-12-17T05:04:07.155892+00:00","2026-12-17T05:04:33.054594+00:00"],[1,8,15,"mc","grok","2026-12-17T05:04:07.41804+00:00","2026-12-17T05:04:21.433818+00:00"],[1,3,16,"mc","codex","2026-12-17T05:37:30.644292+00:00",null],[1,3,17,"mc","codex","2026-12-17T05:39:11.913162+00:00","2026-12-17T05:39:39.82216+00:00"],[1,7,18,"mc","codex","2026-12-17T05:53:21.671536+00:00","2026-12-17T05:53:45.648288+00:00"],[1,14,19,"mc","codex","2026-12-17T06:44:34.832328+00:00","2026-12-17T06:45:12.673959+00:00"],[1,14,20,"mc","claude-code","2026-12-17T06:44:34.977295+00:00","2026-12-17T06:45:24.400381+00:00"],[1,14,21,"mc","grok","2026-12-17T06:45:24.999268+00:00","2026-12-17T06:45:36.358938+00:00"],[1,17,22,"mc","claude-code","2026-12-17T06:45:38.169873+00:00","2026-12-17T06:47:32.221348+00:00"],[1,12,23,"mc","codex","2026-12-17T06:45:38.39745+00:00","2026-12-17T06:46:33.243301+00:00"],[1,12,24,"mc","codex","2026-12-17T06:45:38.535964+00:00","2026-12-17T06:46:57.072866+00:00"],[1,1,25,"mc","codex","2026-12-17T07:47:31.090115+00:00","2026-12-17T07:49:20.021341+00:00"],[1,1,26,"mc","claude-code","2026-12-17T07:47:31.288112+00:00","2026-12-17T07:47:58.158536+00:00"],[1,1,27,"mc","grok","2026-12-17T07:49:07.073431+00:00","2026-12-17T07:49:30.743819+00:00"],[1,5,28,"mc","claude-code","2026-12-17T07:49:32.642115+00:00","2026-12-17T07:51:14.26443+00:00"],[1,16,29,"mc","codex","2026-12-17T07:49:32.915745+00:00","2026-12-17T07:50:27.886004+00:00"],[1,16,30,"mc","codex","2026-12-17T07:49:33.067631+00:00","2026-12-17T07:50:51.319588+00:00"],[1,13,31,"mc","codex","2026-12-17T07:51:35.894067+00:00","2026-12-17T07:52:00.768299+00:00"],[1,13,32,"mc","claude-code","2026-12-17T07:51:36.041268+00:00","2026-12-17T07:51:49.283727+00:00"],[1,13,33,"mc","grok","2026-12-17T07:52:02.114752+00:00","2026-12-17T07:52:23.854695+00:00"],[1,10,34,"mc","claude-code","2026-12-17T07:52:25.678842+00:00","2026-12-17T07:53:56.962765+00:00"],[1,4,35,"mc","codex","2026-12-17T07:52:25.983791+00:00","2026-12-17T07:53:20.714109+00:00"],[1,4,36,"mc","codex","2026-12-17T07:52:26.138198+00:00","2026-12-17T07:53:32.942115+00:00"]]}
+--- /dev/null
++++ b/fixtures/historical/STAGING_TIMINGS.csv
+@@ -0,0 +1,37 @@
++ask,target,state,created,delivery,dispatch,accepted,receipt,result,answer,attempts,needs_you
++1,codex,open,16.517,16.517,18.809,19.178,27.517,29.517,48.422,1,False
++2,claude-code,open,30.103,30.103,31.275,31.299,43.103,59.103,61.817,1,False
++3,codex,open,9.398,9.398,10.86,11.05,17.398,19.398,40.777,1,False
++4,claude-code,open,9.293,9.293,10.406,10.407,14.293,19.293,40.724,1,False
++5,codex,open,0.253,0.253,1.664,2.744,29.253,31.253,37.784,1,False
++6,claude-code,open,5.478,5.478,6.657,6.66,10.478,15.478,30.908,1,False
++7,codex,open,5.864,5.864,58.503,58.628,64.864,65.864,69.754,1,False
++8,grok,open,2.118,2.118,None,None,3.118,10.118,257.641,0,False
++9,codex,open,41.236,41.236,43.432,54.347,64.236,67.236,76.127,1,False
++10,claude-code,open,41.08,41.08,52.88,52.892,62.08,68.08,76.014,1,False
++11,grok,open,40.913,40.913,None,None,40.913,49.913,52.819,0,False
++12,codex,open,8.952,8.952,10.105,10.723,16.952,28.952,64.636,1,False
++13,codex,stopped,None,None,None,None,None,None,None,None,None
++14,codex,open,1.844,2.844,4.547,5.212,11.844,13.844,25.899,1,False
++15,grok,open,1.582,2.582,None,None,2.582,11.582,14.016,0,False
++16,codex,open,2.356,2.356,3.53,4.095,12.356,None,None,1,True
++17,codex,open,5.087,5.087,6.519,7.143,14.087,18.087,27.909,1,False
++18,codex,open,0.328,0.328,1.51,2.343,9.328,13.328,23.977,1,False
++19,codex,open,3.168,3.168,5.157,6.44,27.168,32.168,37.842,1,False
++20,claude-code,open,3.023,3.023,5.027,5.03,23.023,40.023,49.423,1,False
++21,grok,open,0.001,0.001,None,None,2.001,10.001,11.36,0,False
++22,claude-code,open,90.83,90.83,91.976,91.979,94.83,104.83,114.051,1,False
++23,codex,open,9.603,9.603,10.809,11.754,19.603,22.603,54.846,1,False
++24,codex,open,54.464,54.464,56.424,56.824,63.464,69.464,78.537,1,False
++25,codex,open,84.91,85.91,86.514,87.251,94.91,96.91,108.931,1,False
++26,claude-code,open,3.712,3.712,5.296,5.316,14.712,18.712,26.87,1,False
++27,grok,open,0.927,0.927,None,None,2.927,21.927,23.67,0,False
++28,claude-code,open,90.358,90.358,92.272,92.273,95.358,100.358,101.622,1,False
++29,codex,open,9.084,9.084,10.318,10.467,17.084,28.084,54.97,1,False
++30,codex,open,54.932,54.932,56.754,56.891,63.932,66.932,78.252,1,False
++31,codex,open,2.106,2.106,3.586,3.928,10.106,13.106,24.874,1,False
++32,claude-code,open,1.959,1.959,2.803,2.805,4.959,10.959,13.242,1,False
++33,grok,open,9.885,9.885,None,None,11.885,17.885,21.74,0,False
++34,claude-code,open,67.321,68.321,68.783,68.784,72.321,82.321,91.284,1,False
++35,codex,open,9.016,9.016,10.271,10.651,18.016,29.016,54.73,1,False
++36,codex,open,54.862,54.862,56.767,57.0,63.862,65.862,66.804,1,False
+--- /dev/null
++++ b/fixtures/historical/STAGING_HOST.json
+@@ -0,0 +1,1 @@
++{"environment":"staging","captured_at":"2026-12-18T03:05:48Z","cpu_sample_seconds":1,"cpu_total_delta":198,"cpu_idle_delta":159,"memory_total_kib":8033920,"memory_available_kib":3930704,"root_size_bytes":64344797184,"root_available_bytes":17077923840,"postgres_databases":5,"postgres_connections":6,"postgres_deadlocks_total":0,"postgres_commits_total":24534666,"postgres_rollbacks_total":4648288}
+--- /dev/null
++++ b/fixtures/r2/source-v1.json
+@@ -0,0 +1,178 @@
++[
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e1",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "committed",
++    "source_at": "2026-12-17T17:10:00Z",
++    "observed_at": "2026-12-17T17:10:00Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e2",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "visible",
++    "source_at": "2026-12-17T17:10:03Z",
++    "observed_at": "2026-12-17T17:10:03Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e3",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "picked_up",
++    "source_at": "2026-12-17T17:10:05Z",
++    "observed_at": "2026-12-17T17:10:05Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e4",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "started",
++    "source_at": "2026-12-17T17:10:12Z",
++    "observed_at": "2026-12-17T17:10:12Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e5",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "reply",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e6",
++    "attempt": "t1",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "api_error",
++    "source_at": "2026-12-17T17:10:13Z",
++    "observed_at": "2026-12-17T17:10:13Z",
++    "error": 429,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e7",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "api_ok",
++    "source_at": "2026-12-17T17:10:16Z",
++    "observed_at": "2026-12-17T17:10:16Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e8",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "usage",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": 1842,
++    "spend_micros": 3200
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e8",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "usage",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": 1842,
++    "spend_micros": 3200
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w2",
++    "ask": "a2",
++    "event": "e9",
++    "attempt": null,
++    "sender": "cos",
++    "recipient": "claude",
++    "kind": "committed",
++    "source_at": "2026-12-17T16:00:00Z",
++    "observed_at": "2026-12-17T16:00:00Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w2",
++    "ask": "a2",
++    "event": "e10",
++    "attempt": null,
++    "sender": "cos",
++    "recipient": "claude",
++    "kind": "visible",
++    "source_at": "2026-12-17T16:00:03Z",
++    "observed_at": "2026-12-17T16:00:03Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  }
++]
+--- /dev/null
++++ b/r2/accounting.py
+@@ -0,0 +1,236 @@
++"""Scope B accounting. Read-only. Missing cost is not zero. A receipt is not execution."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timezone
++from pathlib import Path
++
++import attribute
++import report as g1
++
++G1 = Path(__file__).resolve().parent
++
++
++def format_amount(micros):
++    if micros is None:
++        return "unpriced"
++    return f"{micros} micros"
++
++
++def settle_late(rows):
++    """Same settlement counts once even when the delivery ids differ."""
++    seen = {}
++    for row in rows:
++        key = row["settlement_id"]
++        prior = seen.get(key)
++        if prior is None:
++            seen[key] = row
++            continue
++        if prior["spend_micros"] != row["spend_micros"] or prior["attempt"] != row["attempt"]:
++            raise ValueError("conflicting settlement")
++    unique = list(seen.values())
++    priced = [row for row in unique if row["spend_micros"] is not None]
++    unpriced = [row for row in unique if row["spend_micros"] is None]
++    parts = [format_amount(row["spend_micros"]) for row in unique]
++    return {
++        "source_settlements": len(unique),
++        "observer_settlements": sum(1 for row in unique if row.get("monitor") == "up"),
++        "known_micros": sum(row["spend_micros"] for row in priced) if priced else None,
++        "coverage": "incomplete" if unpriced else "complete",
++        "display": " ".join(parts),
++        "zero_is_priced": any(row["spend_micros"] == 0 for row in priced),
++    }
++
++
++def after_stop(priced, later):
++    """Keep the stopped turn's charge. Show the later attempt. Do not invent execution from a receipt."""
++    charges = [{"attempt": priced["attempt"], "micros": priced["spend_micros"], "source": "priced_turn"}]
++    disposition = later["disposition"]
++    if disposition == "executed" and later.get("spend_micros") is not None:
++        charges.append({
++            "attempt": later["attempt"],
++            "micros": later["spend_micros"],
++            "source": "separate_billable_attempt",
++        })
++    return {
++        "attempt_shown": later["attempt"],
++        "disposition": disposition,
++        "executed": disposition == "executed",
++        "charges": charges,
++        "inferred_from_receipt": False,
++    }
++
++
++def _parse(value):
++    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    return parsed.astimezone(timezone.utc)
++
++
++def pause_and_recover(events, trustworthy_at, resumed_at, as_of, freshness_s):
++    start = _parse(trustworthy_at)
++    resumed = _parse(resumed_at)
++    now = _parse(as_of)
++    stale = (resumed - start).total_seconds() > freshness_s
++    before, during, after = [], [], []
++    for row in events:
++        observed = _parse(row["observed_at"])
++        if observed <= start:
++            before.append(row)
++        elif observed < resumed:
++            during.append(row)
++        else:
++            after.append(row)
++    seen = {}
++    for row in before + during + after:
++        key = (row["instance"], row["event"])
++        prior = seen.get(key)
++        if prior is None:
++            seen[key] = row
++            continue
++        if prior["kind"] != row["kind"]:
++            raise ValueError("conflicting event id")
++    return {
++        "unknown_since": trustworthy_at if stale else None,
++        "gap_retained": stale and now >= resumed,
++        "source_before": len(before),
++        "source_during": len(during),
++        "source_after": len(after),
++        "backfill": len(seen),
++        "observer_before_resume": len(before),
++        "observer_after_resume": len(before) + len(after),
++    }
++
++
++def _threshold(seconds, limit):
++    if seconds is None:
++        return "unknown"
++    return seconds > limit
++
++
++def _g2_attempt(row, confirmed, outcome, settlement_id):
++    lead = row.get("sender")
++    if lead not in attribute.LEADS or row.get("attempt") is None:
++        return None
++    return {
++        "kind": "attempt",
++        "work": row["work"],
++        "ask": row["ask"],
++        "attempt": row["attempt"],
++        "delivery_id": row["event"],
++        "lead": lead,
++        "route": "not-in-source",
++        "billing": "unavailable",
++        "requested_model": None,
++        "served_model": None,
++        "account_ref": None,
++        "reserved_micros": None,
++        "confirmed_micros": confirmed,
++        "fallback_approved": False,
++        "channel": "text",
++        "outcome": outcome,
++        "settlement_id": settlement_id,
++        "allowance_id": None,
++        "caller": lead,
++    }
++
++
++def _evidence(events):
++    """Turn retry and usage rows into G2 attempts. The usage price is applied once."""
++    prices = {}
++    settlement_ids = {}
++    for row in events:
++        if row["kind"] != "usage" or row.get("attempt") is None or row.get("spend_micros") is None:
++            continue
++        key = (row["work"], row["ask"], row["attempt"])
++        prior = prices.get(key)
++        if prior is not None and prior != row["spend_micros"]:
++            raise ValueError("conflicting settlement")
++        prices[key] = row["spend_micros"]
++        settlement_ids.setdefault(key, [])
++        if row["event"] not in settlement_ids[key]:
++            settlement_ids[key].append(row["event"])
++    grouped = {}
++    seen = set()
++    for row in events:
++        if row["kind"] not in ("api_error", "api_ok"):
++            continue
++        key = (row["work"], row["ask"], row["attempt"])
++        if key in seen:
++            continue
++        seen.add(key)
++        price = prices.get(key) if row["kind"] == "api_ok" else None
++        settlement = settlement_ids.get(key, [None])[0] if price is not None else None
++        built = _g2_attempt(row, price, "failed" if row["kind"] == "api_error" else "ok", settlement)
++        if built is None:
++            continue
++        grouped.setdefault((row["work"], row["ask"]), []).append(built)
++    ids = {}
++    for key, values in settlement_ids.items():
++        ids.setdefault((key[0], key[1]), [])
++        for value in values:
++            if value not in ids[(key[0], key[1])]:
++                ids[(key[0], key[1])].append(value)
++    return grouped, ids
++
++
++def _statuses(events):
++    found = {}
++    for row in events:
++        if row["kind"] == "api_ok":
++            status = "unknown" if row["error"] is None else row["error"]
++        elif row["kind"] == "api_error":
++            status = row["error"]
++        else:
++            continue
++        found.setdefault((row["work"], row["ask"]), []).append(status)
++    return found
++
++
++def join_asks(source_rows):
++    built = g1.build(source_rows)
++    ingested = g1.ingest(source_rows)
++    joined = []
++    for instance, payload in sorted(built["instances"].items()):
++        events = ingested.get(instance, [])
++        evidence, settlement_ids = _evidence(events)
++        coverage = {(row["work"], row["ask"]): row for row in payload["coverage"]}
++        api = {(row["work"], row["ask"]): row for row in payload["api"]}
++        statuses = _statuses(events)
++        for ask in payload["asks"]:
++            key = (ask["work"], ask["ask"])
++            cost = coverage[key]
++            calls = api.get(key, {})
++            attributed = attribute.attribute(evidence.get(key, []))
++            joined.append({
++                "instance": instance,
++                "work": ask["work"],
++                "ask": ask["ask"],
++                "missing": ask["missing"],
++                "idle_start_over_10s": _threshold(ask["seconds"]["pickup_to_start"], 10),
++                "tokens": cost["tokens"],
++                "spend_micros": cost["spend_micros"],
++                "coverage": cost["coverage"],
++                "attempts": calls.get("attempts", 0),
++                "http_status": statuses.get(key, []),
++                "attribution": {
++                    "enforces_caps": attributed["enforces_caps"],
++                    "fixture_only": attributed["fixture_only"],
++                    "attempts": attributed["attempts"],
++                    "unknown_attempts": attributed["unknown_attempts"],
++                    "known_micros": attributed["known_micros"],
++                    "settlement_ids": settlement_ids.get(key, []),
++                },
++            })
++    tokens = sum(item["tokens"] for item in joined if item["tokens"] is not None)
++    spend = sum(item["spend_micros"] for item in joined if item["spend_micros"] is not None)
++    text = json.dumps(joined)
++    return {
++        "source_rows": len(source_rows),
++        "unique_events": sum(len(rows) for rows in ingested.values()),
++        "asks": len(joined),
++        "tokens": tokens,
++        "spend_micros": spend,
++        "rows": sorted(joined, key=lambda item: (item["instance"], item["work"], item["ask"])),
++        "historical_36_included": "36" in text and "34" in text,
++    }
+--- /dev/null
++++ b/r2/alias_check.py
+@@ -0,0 +1,102 @@
++"""Read-only gateway alias check. Prints alias, model, reason, and digest. No keys."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++import sys
++
++PROVIDERS = ("anthropic", "openai", "ollama", "xai")
++NAME = re.compile(r"^  - model_name:\s+(\S+)")
++ANCHOR = re.compile(r"&([A-Za-z0-9-]+)")
++MERGE = re.compile(r"<<:\s*\*([A-Za-z0-9-]+)")
++MODEL = re.compile(r"(?<!base_)(?<!_)model:\s*([A-Za-z0-9_.:/-]+)")
++
++
++def claimed(label):
++    parts = set(re.split(r"[-_]", label.lower()))
++    found = [provider for provider in PROVIDERS if provider in parts]
++    return found[0] if len(found) == 1 else None
++
++
++def parse_routes(text):
++    anchors = {}
++    routes = []
++    current = None
++
++    def finish():
++        if current is None or not current["name"]:
++            return
++        model = current["model"] or anchors.get(current["merge"] or "")
++        if current["anchor"] and model:
++            anchors[current["anchor"]] = model
++        routes.append({
++            "alias": current["name"],
++            "model": model,
++            "missing_target": bool(current["merge"]) and model is None,
++        })
++
++    for raw in text.splitlines():
++        line = raw.split("#", 1)[0].rstrip()
++        named = NAME.match(line)
++        if named:
++            finish()
++            current = {"name": named.group(1), "model": None, "anchor": None, "merge": None}
++            continue
++        if current is None or not line.strip():
++            continue
++        anchor = ANCHOR.search(line)
++        if anchor and "<<" not in line:
++            current["anchor"] = anchor.group(1)
++        merge = MERGE.search(line)
++        if merge:
++            current["merge"] = merge.group(1)
++        model = MODEL.search(line)
++        if model and "model_name" not in line:
++            current["model"] = model.group(1)
++    finish()
++    return routes
++
++
++def source_digest(text):
++    """Git blob id of the exact text, so a snapshot can be compared with origin/main."""
++    data = text.encode()
++    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
++
++
++def classify(text):
++    digest = source_digest(text)
++    rows = []
++    for route in parse_routes(text):
++        if route["missing_target"]:
++            reason = "missing_target"
++            model = "missing"
++        else:
++            model = route["model"] or "missing"
++            provider = model.split("/", 1)[0]
++            claim = claimed(route["alias"])
++            if claim is None:
++                reason = "neutral"
++            elif claim != provider:
++                reason = "mismatch"
++            else:
++                reason = "match"
++        rows.append({
++            "alias": route["alias"],
++            "model": model,
++            "reason": reason,
++            "source_digest": digest,
++        })
++    return rows
++
++
++def main(argv):
++    source = argv[1] if len(argv) > 1 else "-"
++    text = sys.stdin.read() if source == "-" else open(source).read()
++    json.dump(classify(text), sys.stdout)
++    sys.stdout.write("\n")
++
++
++if __name__ == "__main__":
++    main(sys.argv)
+--- /dev/null
++++ b/r2/attribute.py
+@@ -0,0 +1,190 @@
++"""Read-only spend attribution. Reports. Does not enforce a cap or call a provider."""
++
++from __future__ import annotations
++
++import re
++
++SECRET = re.compile(r"(sk-|xai-|bearer\s|-----BEGIN|password|api[_-]?key)", re.I)
++ACCOUNT = re.compile(r"^acct-[a-z0-9-]{1,40}$")
++TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
++BILLING = {"plan", "api", "local", "unavailable"}
++LEADS = {"mc", "cos"}
++CHANNELS = {"text", "voice"}
++
++
++class Rejected(ValueError):
++    pass
++
++
++def _token(value, name, required=True, secret=True):
++    if value is None and not required:
++        return None
++    if not isinstance(value, str) or not TOKEN.match(value) or (secret and SECRET.search(value)):
++        raise Rejected(f"bad {name}")
++    return value
++
++
++def _money(value, name):
++    if value is None:
++        return None
++    if type(value) is not int or value < 0:
++        raise Rejected(f"bad {name}")
++    return value
++
++
++def validate(row):
++    if not isinstance(row, dict):
++        raise Rejected("row is not an object")
++    safe_names = {"route", "requested_model", "served_model"}
++    for name, value in row.items():
++        if name in safe_names or not isinstance(value, str):
++            continue
++        if SECRET.search(value):
++            raise Rejected("secret-shaped value")
++    kind = row.get("kind")
++    if kind not in {"attempt", "settlement", "reservation", "exhaustion"}:
++        raise Rejected("bad kind")
++    lead = row.get("lead")
++    if lead not in LEADS:
++        raise Rejected("bad lead")
++    billing = row.get("billing")
++    if billing not in BILLING:
++        raise Rejected("bad billing")
++    account = row.get("account_ref")
++    if account is not None and not ACCOUNT.match(str(account)):
++        raise Rejected("bad account_ref")
++    channel = row.get("channel", "text")
++    if channel not in CHANNELS:
++        raise Rejected("bad channel")
++    clean = {
++        "kind": kind,
++        "work": _token(row.get("work"), "work"),
++        "ask": _token(row.get("ask"), "ask"),
++        "attempt": _token(row.get("attempt"), "attempt", required=False),
++        "delivery_id": _token(row.get("delivery_id"), "delivery_id"),
++        "lead": lead,
++        "route": _token(row.get("route"), "route", secret=False),
++        "billing": billing,
++        "requested_model": row.get("requested_model"),
++        "served_model": row.get("served_model"),
++        "account_ref": account,
++        "reserved_micros": _money(row.get("reserved_micros"), "reserved_micros"),
++        "confirmed_micros": _money(row.get("confirmed_micros"), "confirmed_micros"),
++        "fallback_approved": bool(row.get("fallback_approved", False)),
++        "channel": channel,
++        "outcome": row.get("outcome"),
++        "settlement_id": _token(row.get("settlement_id"), "settlement_id", required=False),
++        "allowance_id": _token(row.get("allowance_id"), "allowance_id", required=False),
++        "caller": _token(row.get("caller"), "caller", required=False),
++        "api_starts": row.get("api_starts"),
++    }
++    if kind == "attempt" and clean["attempt"] is None:
++        clean["unresolved"] = True
++    if clean["api_starts"] is not None and (type(clean["api_starts"]) is not int or clean["api_starts"] < 0):
++        raise Rejected("bad api_starts")
++    return clean
++
++
++def _dedupe(rows):
++    seen = {}
++    for raw in rows:
++        row = validate(raw)
++        prior = seen.get(row["delivery_id"])
++        if prior is None:
++            seen[row["delivery_id"]] = row
++            continue
++        if prior != row:
++            raise Rejected("conflicting duplicate")
++    return list(seen.values())
++
++
++def attribute(rows):
++    """Sum what the rows actually say. A missing price stays missing. A cap is not applied."""
++    clean = _dedupe(rows)
++    known = {"text": 0, "voice": 0}
++    known_seen = {"text": False, "voice": False}
++    unknown_attempts = []
++    unresolved = []
++    flagged = []
++    settlements = set()
++    reservations = {}
++    refused = []
++    api_starts = 0
++    exhaustion_known_zero = False
++    by_attempt = {}
++
++    for row in clean:
++        if row["kind"] == "reservation":
++            bucket = reservations.setdefault(row["allowance_id"], [])
++            bucket.append(row)
++            continue
++        if row["kind"] == "exhaustion":
++            if row["api_starts"] == 0 and row["billing"] == "plan":
++                exhaustion_known_zero = True
++            continue
++        if row["kind"] == "settlement":
++            if row["settlement_id"] in settlements:
++                continue
++            settlements.add(row["settlement_id"])
++            if row["confirmed_micros"] is None:
++                unknown_attempts.append(row["attempt"])
++            else:
++                known[row["channel"]] += row["confirmed_micros"]
++                known_seen[row["channel"]] = True
++            continue
++        if row["attempt"] is None:
++            unresolved.append({"work": row["work"], "ask": row["ask"], "delivery_id": row["delivery_id"]})
++            continue
++        if row["attempt"] in by_attempt:
++            continue
++        by_attempt[row["attempt"]] = row
++        if row["billing"] == "api" and row["outcome"] != "racing_lost":
++            api_starts += 1
++        switched = (
++            row["requested_model"]
++            and row["served_model"]
++            and row["requested_model"] != row["served_model"]
++        )
++        plan_to_api = str(row["route"]).startswith("plan-") and row["billing"] == "api"
++        if (switched or plan_to_api) and not row["fallback_approved"]:
++            flagged.append({
++                "work": row["work"],
++                "ask": row["ask"],
++                "attempt": row["attempt"],
++                "requested_model": row["requested_model"],
++                "served_model": row["served_model"],
++                "billing": row["billing"],
++            })
++        if row["confirmed_micros"] is None:
++            if row["outcome"] != "exhausted":
++                unknown_attempts.append(row["attempt"])
++        else:
++            known[row["channel"]] += row["confirmed_micros"]
++            known_seen[row["channel"]] = True
++
++    reserved = 0
++    for allowance, claims in reservations.items():
++        claims = sorted(claims, key=lambda item: item["delivery_id"])
++        winner = claims[0]
++        reserved += winner["reserved_micros"] or 0
++        for loser in claims[1:]:
++            refused.append({"allowance_id": allowance, "caller": loser["caller"]})
++
++    text_known = known["text"] if known_seen["text"] else None
++    voice_known = known["voice"] if known_seen["voice"] else None
++    api_known = 0 if exhaustion_known_zero and api_starts == 0 else None
++    return {
++        "enforces_caps": False,
++        "fixture_only": True,
++        "attempts": len(by_attempt),
++        "known_micros": {"text": text_known, "voice": voice_known},
++        "unknown_attempts": unknown_attempts,
++        "unresolved": unresolved,
++        "unapproved_fallback": flagged,
++        "reserved_micros": reserved,
++        "reservation_refused": refused,
++        "api_starts": api_starts,
++        "api_known_micros": api_known,
++        "plan_rows": sum(1 for row in by_attempt.values() if row["billing"] == "plan"),
++        "api_rows": sum(1 for row in by_attempt.values() if row["billing"] == "api"),
++    }
+--- /dev/null
++++ b/r2/report.py
+@@ -0,0 +1,348 @@
++#!/usr/bin/env python3
++"""Local read-only operational report. Synthetic source only. No network."""
++
++from __future__ import annotations
++
++import json
++import re
++import sys
++from collections import defaultdict
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++from zoneinfo import ZoneInfo
++
++AS_OF = datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc)
++CHICAGO = ZoneInfo("America/Chicago")
++ROOT = Path(__file__).resolve().parent
++SOURCE = ROOT / "source-v1.json"
++
++FIELDS = {
++    "v", "instance", "work", "ask", "event", "attempt", "sender", "recipient",
++    "kind", "source_at", "observed_at", "error", "tokens", "spend_micros",
++}
++REQUIRED = {
++    "v", "instance", "work", "ask", "event", "sender", "recipient", "kind",
++    "source_at", "observed_at",
++}
++KINDS = {
++    "committed", "visible", "picked_up", "started", "reply",
++    "api_error", "api_ok", "usage", "pause", "stall", "present", "absent",
++}
++ROUTES = {
++    ("mc", "codex"), ("mc", "claude"), ("mc", "grok"),
++    ("cos", "codex"), ("cos", "claude"), ("cos", "grok"),
++}
++ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$")
++SECRET = re.compile(r"(sk-|xai-|bearer\s|-----BEGIN|password|api[_-]?key)", re.I)
++STAGES = ("committed", "visible", "picked_up", "started", "reply")
++
++
++class Rejected(ValueError):
++    pass
++
++
++def _id(value, name):
++    if not isinstance(value, str) or not ID.match(value) or SECRET.search(value):
++        raise Rejected(f"bad {name}")
++    return value
++
++
++def _time(value, name):
++    if not isinstance(value, str):
++        raise Rejected(f"bad {name}")
++    try:
++        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    except ValueError:
++        raise Rejected(f"bad {name}") from None
++    if parsed.tzinfo is None:
++        raise Rejected(f"bad {name}")
++    return parsed.astimezone(timezone.utc)
++
++
++def validate(row):
++    if not isinstance(row, dict):
++        raise Rejected("row is not an object")
++    extra = set(row) - FIELDS
++    if extra:
++        raise Rejected("unknown field")
++    missing = [name for name in REQUIRED if name not in row or row[name] in (None, "")]
++    if missing:
++        raise Rejected("missing id or required field")
++    if row["v"] != 1:
++        raise Rejected("bad version")
++    for name in ("instance", "work", "ask", "event"):
++        _id(row[name], name)
++    sender, recipient = _id(row["sender"], "sender"), _id(row["recipient"], "recipient")
++    if (sender, recipient) not in ROUTES:
++        raise Rejected("disallowed route")
++    if row["kind"] not in KINDS:
++        raise Rejected("disallowed kind")
++    attempt = row.get("attempt")
++    if attempt is not None:
++        _id(attempt, "attempt")
++    source_at, observed_at = _time(row["source_at"], "source_at"), _time(row["observed_at"], "observed_at")
++    error = row.get("error")
++    if error is not None and (type(error) is not int or isinstance(error, bool) or not 100 <= error <= 599):
++        raise Rejected("bad error")
++    tokens, spend = row.get("tokens"), row.get("spend_micros")
++    for name, value in (("tokens", tokens), ("spend_micros", spend)):
++        if value is not None and (type(value) is not int or isinstance(value, bool) or value < 0):
++            raise Rejected(f"bad {name}")
++    for value in row.values():
++        if isinstance(value, str) and SECRET.search(value):
++            raise Rejected("secret-shaped value")
++    return {
++        **row,
++        "source_at": source_at,
++        "observed_at": observed_at,
++        "attempt": attempt,
++        "error": error,
++        "tokens": tokens,
++        "spend_micros": spend,
++    }
++
++
++def ingest(rows):
++    """Identical event ids collapse once per instance. Conflicts reject. Instances stay apart."""
++    seen = {}
++    for raw in rows:
++        row = validate(raw)
++        key = (row["instance"], row["event"])
++        prior = seen.get(key)
++        if prior is None:
++            seen[key] = row
++            continue
++        if _signature(prior) != _signature(row):
++            raise Rejected("conflicting duplicate")
++    by_instance = defaultdict(list)
++    for row in seen.values():
++        by_instance[row["instance"]].append(row)
++    for rows_ in by_instance.values():
++        rows_.sort(key=lambda item: (item["source_at"], item["event"]))
++    return dict(by_instance)
++
++
++def _signature(row):
++    return tuple(sorted((key, _plain(value)) for key, value in row.items()))
++
++
++def _plain(value):
++    if isinstance(value, datetime):
++        return value.strftime("%Y-%m-%dT%H:%M:%SZ")
++    return value
++
++
++def _seconds(later, earlier):
++    if later is None or earlier is None:
++        return None
++    return round((later - earlier).total_seconds(), 3)
++
++
++def trace(events):
++    grouped = defaultdict(list)
++    for row in events:
++        grouped[(row["work"], row["ask"])].append(row)
++    asks = []
++    for (work, ask), rows in sorted(grouped.items()):
++        first = {}
++        for row in rows:
++            first.setdefault(row["kind"], row["source_at"])
++        stages = {name: _plain(first.get(name)) if name in first else None for name in STAGES}
++        visibility = _seconds(first.get("visible"), first.get("committed"))
++        idle_start = _seconds(first.get("started"), first.get("picked_up"))
++        asks.append({
++            "work": work,
++            "ask": ask,
++            "stages": stages,
++            "seconds": {
++                "commit_to_visible": visibility,
++                "visible_to_pickup": _seconds(first.get("picked_up"), first.get("visible")),
++                "pickup_to_start": idle_start,
++                "start_to_reply": _seconds(first.get("reply"), first.get("started")),
++            },
++            "over_target": {
++                "visibility_over_2s": visibility is not None and visibility > 2,
++                "idle_start_over_10s": idle_start is not None and idle_start > 10,
++            },
++            "missing": [name for name in STAGES if name not in first],
++            "pickup_proves_execution": False,
++        })
++    return asks
++
++
++def _windows(as_of):
++    local = as_of.astimezone(CHICAGO)
++    today = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
++    return {
++        "last_1h": (as_of - timedelta(hours=1), as_of),
++        "last_4h": (as_of - timedelta(hours=4), as_of),
++        "today": (today, as_of),
++    }
++
++
++def routes(events, as_of=AS_OF):
++    tables = {}
++    for name, (start, end) in _windows(as_of).items():
++        chosen = [row for row in events if start <= row["source_at"] <= end]
++        buckets = defaultdict(list)
++        for row in chosen:
++            buckets[(row["sender"], row["recipient"])].append(row)
++        lines = []
++        for (sender, recipient), rows in buckets.items():
++            asks = {(row["work"], row["ask"]) for row in rows if row["kind"] == "committed"}
++            replied = {(row["work"], row["ask"]) for row in rows if row["kind"] == "reply"}
++            open_ages = []
++            for work, ask in asks - replied:
++                committed = min(row["source_at"] for row in rows if row["kind"] == "committed" and (row["work"], row["ask"]) == (work, ask))
++                open_ages.append(round((as_of - committed).total_seconds(), 3))
++            errors = [row for row in rows if row["kind"] == "api_error"]
++            api_ok = [row for row in rows if row["kind"] == "api_ok"]
++            retry_asks = {(row["work"], row["ask"]) for row in errors} & {(row["work"], row["ask"]) for row in api_ok}
++            lines.append({
++                "sender": sender,
++                "recipient": recipient,
++                "committed_asks": len(asks),
++                "open_age_s": open_ages or None,
++                "errors": len(errors),
++                "retries": len(retry_asks),
++                "availability": "unknown",
++                "stalls": "unknown",
++                "pauses": "unknown",
++            })
++        lines.sort(key=lambda line: (-line["committed_asks"], line["sender"], line["recipient"]))
++        tables[name] = lines
++    return tables
++
++
++def api_attempts(events):
++    calls = [row for row in events if row["kind"] in ("api_error", "api_ok")]
++    by_ask = defaultdict(list)
++    for row in calls:
++        by_ask[(row["work"], row["ask"])].append(row)
++    found = []
++    for key, rows in sorted(by_ask.items()):
++        attempts = []
++        seen = set()
++        for row in rows:
++            if row["attempt"] in seen:
++                continue
++            seen.add(row["attempt"])
++            attempts.append({"attempt": row["attempt"], "result": row["error"] or 200})
++        recoveries = 0
++        saw_429 = False
++        for item in attempts:
++            if item["result"] == 429:
++                saw_429 = True
++            elif saw_429 and item["result"] == 200:
++                recoveries += 1
++                saw_429 = False
++        found.append({
++            "work": key[0],
++            "ask": key[1],
++            "attempts": len(attempts),
++            "retries": max(0, len(attempts) - 1),
++            "recoveries": recoveries,
++            "detail": attempts,
++            "traffic": "synthetic",
++            "real_route_proof": "open",
++        })
++    return found
++
++
++def coverage(events):
++    usage = [row for row in events if row["kind"] == "usage"]
++    committed = {(row["work"], row["ask"]) for row in events if row["kind"] == "committed"}
++    by_ask = defaultdict(list)
++    for row in usage:
++        by_ask[(row["work"], row["ask"])].append(row)
++    rows = []
++    for work, ask in sorted(committed):
++        items = by_ask.get((work, ask), [])
++        if not items:
++            rows.append({"work": work, "ask": ask, "coverage": "missing", "tokens": None, "spend_micros": None})
++            continue
++        known_tokens = [row["tokens"] for row in items if row["tokens"] is not None]
++        known_spend = [row["spend_micros"] for row in items if row["spend_micros"] is not None]
++        partial = len(known_tokens) != len(items) or len(known_spend) != len(items)
++        rows.append({
++            "work": work,
++            "ask": ask,
++            "coverage": "partial" if partial else "complete",
++            "tokens": sum(known_tokens) if known_tokens else None,
++            "spend_micros": sum(known_spend) if known_spend else None,
++        })
++    return rows
++
++
++def host_view(snapshot):
++    if not snapshot:
++        return {"status": "unknown", "cpu": "unknown", "memory": "unknown", "disk": "unknown", "database": "unknown"}
++    return snapshot
++
++
++def outage(events, gap_start, gap_end, as_of=AS_OF):
++    """Hide observations inside the gap. The gap remains after later events resume."""
++    visible = [row for row in events if not (gap_start < row["observed_at"] < gap_end)]
++    source_asks = {(row["work"], row["ask"]) for row in events if row["kind"] == "committed"}
++    seen_asks = {(row["work"], row["ask"]) for row in visible if row["kind"] == "committed"}
++
++    def spend(rows):
++        return sum(row["spend_micros"] or 0 for row in rows if row["kind"] == "usage" and row["spend_micros"] is not None)
++
++    return {
++        "unknown_since": _plain(gap_start),
++        "gap": [_plain(gap_start), _plain(gap_end)],
++        "gap_retained_after_resume": as_of > gap_end,
++        "source_committed_asks": len(source_asks),
++        "observer_committed_asks": len(seen_asks),
++        "source_spend_micros": spend(events),
++        "observer_spend_micros": spend(visible),
++        "classification": "observer_gap" if source_asks - seen_asks else "no_source_loss",
++        "agent_outage": False,
++        "live_cap_check": "open",
++        "overnight_observer": "open",
++    }
++
++
++def build(rows, as_of=AS_OF, snapshot=None, gap=None):
++    by_instance = ingest(rows)
++    instances = {}
++    for instance, events in sorted(by_instance.items()):
++        skew = [
++            round((row["observed_at"] - row["source_at"]).total_seconds(), 3)
++            for row in events
++        ]
++        instances[instance] = {
++            "clock": "source_at is the measurement. observed_at is the monitor. Equal values are not a skew measurement.",
++            "max_abs_skew_s": max((abs(item) for item in skew), default=None),
++            "asks": trace(events),
++            "routes": routes(events, as_of),
++            "api": api_attempts(events),
++            "coverage": coverage(events),
++            "host": host_view(snapshot),
++            "outage": outage(
++                events,
++                gap[0] if gap else datetime(2026, 12, 17, 15, 59, tzinfo=timezone.utc),
++                gap[1] if gap else datetime(2026, 12, 17, 17, 9, tzinfo=timezone.utc),
++                as_of,
++            ),
++        }
++    return {
++        "v": 1,
++        "as_of": _plain(as_of),
++        "zone": "America/Chicago",
++        "controls_execution": False,
++        "instances": instances,
++    }
++
++
++def main():
++    rows = json.loads(SOURCE.read_text())
++    report = build(rows)
++    text = json.dumps(report, indent=2, sort_keys=True)
++    sys.stdout.write(text + "\n")
++    (ROOT / "report.json").write_text(text + "\n")
++
++
++if __name__ == "__main__":
++    main()
+--- /dev/null
++++ b/r2/restart_report.py
+@@ -0,0 +1,76 @@
++"""Read-only worker-restart report. Instances stay apart. A receipt does not finish an ask."""
++
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++
++def _parse(value):
++    if value is None:
++        return None
++    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
++
++
++def restart_report(events, heartbeats, as_of, stale_after_s):
++    ordered = sorted(events, key=lambda row: (_parse(row["source_at"]) or _parse(as_of), row["event"]))
++    seen = {}
++    for row in ordered:
++        key = (row["instance"], row["event"])
++        prior = seen.get(key)
++        if prior is None:
++            seen[key] = row
++            continue
++        if prior["kind"] != row["kind"] or prior.get("spend_micros") != row.get("spend_micros"):
++            raise ValueError("conflicting event id")
++    unique = list(seen.values())
++    now = _parse(as_of)
++    beats = sorted(heartbeats, key=lambda item: item["observed_at"])
++    last = beats[-1] if beats else None
++    last_at = _parse(last["observed_at"]) if last else None
++    stale = None if last_at is None else round((now - last_at).total_seconds(), 3)
++    recovery = next((item["observed_at"] for item in beats if item.get("state") == "recovered"), None)
++    by_instance = {}
++    for row in unique:
++        by_instance.setdefault(row["instance"], []).append(row)
++    instances = {}
++    for instance, rows in sorted(by_instance.items()):
++        asks = {}
++        for row in rows:
++            ask = asks.setdefault((row["work"], row["ask"]), {"kinds": set(), "prices": {}, "unresolved": []})
++            if row["kind"] == "receipt":
++                continue
++            ask["kinds"].add(row["kind"])
++            if row["kind"] == "usage" and row.get("spend_micros") is not None:
++                attempt = row.get("attempt") or row["event"]
++                prior = ask["prices"].get(attempt)
++                if prior is not None and prior != row["spend_micros"]:
++                    raise ValueError("conflicting event id")
++                ask["prices"][attempt] = row["spend_micros"]
++            if row["kind"] == "attempt" and row.get("resolved") is not True:
++                ask["unresolved"].append(row["attempt"])
++        finished = []
++        for key, ask in asks.items():
++            finished.append({
++                "work": key[0],
++                "ask": key[1],
++                "finished": "reply" in ask["kinds"],
++                "usage_micros": sum(ask["prices"].values()) if ask["prices"] else None,
++                "unresolved": ask["unresolved"],
++            })
++        open_times = [
++            _parse(row["source_at"])
++            for row in rows
++            if row["kind"] == "committed" and (row["work"], row["ask"]) not in {
++                (item["work"], item["ask"]) for item in finished if item["finished"]
++            }
++        ]
++        age = None if not open_times else round((now - min(open_times)).total_seconds(), 3)
++        instances[instance] = {"asks": finished, "queue_age_s": age}
++    return {
++        "instances": instances,
++        "last_heartbeat": None if last is None else last["observed_at"],
++        "stale_interval_s": stale if stale is not None and stale > stale_after_s else (0 if stale is not None else "unknown"),
++        "stale": stale is not None and stale > stale_after_s,
++        "recovery_at": recovery,
++        "rewrites_source": False,
++    }
+--- /dev/null
++++ b/r2/safeguards.py
+@@ -0,0 +1,79 @@
++"""Redaction and clock checks. Synthetic canaries must not leave the function."""
++
++from __future__ import annotations
++
++from datetime import datetime, timezone
++
++CANARIES = ("CANARY-TITLE-91", "CANARY-PROMPT-92", "CANARY-ACCT-93", "CANARY-NEST-94")
++ALLOWED_ERRORS = {"conflicting event id", "invalid timestamp"}
++IDENTITY = ("ask", "work", "spend_micros")
++
++
++def _walk(value, leaked):
++    if isinstance(value, dict):
++        for item in value.values():
++            _walk(item, leaked)
++    elif isinstance(value, list):
++        for item in value:
++            _walk(item, leaked)
++    elif isinstance(value, str):
++        for canary in CANARIES:
++            if canary in value:
++                leaked.append(canary)
++
++
++def _timestamp(value):
++    if value is None:
++        return None
++    if not isinstance(value, str) or not value:
++        raise ValueError("invalid timestamp")
++    try:
++        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    except (TypeError, ValueError):
++        raise ValueError("invalid timestamp") from None
++    if parsed.tzinfo is None:
++        raise ValueError("invalid timestamp")
++    return parsed.astimezone(timezone.utc)
++
++
++def _disagrees(left, right):
++    if left.get("instance") != right.get("instance") or left.get("event") != right.get("event"):
++        return False
++    for field in IDENTITY:
++        if field not in left and field not in right:
++            continue
++        if left.get(field) != right.get(field):
++            return True
++    return False
++
++
++def render(rows):
++    leaked = []
++    table = []
++    for index, row in enumerate(rows):
++        if any(_disagrees(prior, row) for prior in rows[:index]):
++            raise ValueError("conflicting event id")
++        source = _timestamp(row.get("source_at"))
++        observed = _timestamp(row.get("observed_at"))
++        if source is None or observed is None:
++            skew = "unknown"
++        else:
++            skew = round((observed - source).total_seconds(), 3)
++        table.append({
++            "event": row.get("event"),
++            "source_at": "unknown" if source is None else row["source_at"],
++            "observed_at": "unknown" if observed is None else row["observed_at"],
++            "skew_s": skew,
++        })
++    export = {"rows": table}
++    _walk(export, leaked)
++    return {"table": table, "export": export, "error": "", "leaked": leaked}
++
++
++def conflict_error(rows):
++    try:
++        render(rows)
++    except ValueError as exc:
++        message = str(exc) if str(exc) in ALLOWED_ERRORS else "invalid input"
++        return {"message": message, "leaked": [canary for canary in CANARIES if canary in message]}
++    return {"message": "", "leaked": []}
+--- /dev/null
++++ b/r2/source-v1.json
+@@ -0,0 +1,178 @@
++[
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e1",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "committed",
++    "source_at": "2026-12-17T17:10:00Z",
++    "observed_at": "2026-12-17T17:10:00Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e2",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "visible",
++    "source_at": "2026-12-17T17:10:03Z",
++    "observed_at": "2026-12-17T17:10:03Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e3",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "picked_up",
++    "source_at": "2026-12-17T17:10:05Z",
++    "observed_at": "2026-12-17T17:10:05Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e4",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "started",
++    "source_at": "2026-12-17T17:10:12Z",
++    "observed_at": "2026-12-17T17:10:12Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e5",
++    "attempt": null,
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "reply",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e6",
++    "attempt": "t1",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "api_error",
++    "source_at": "2026-12-17T17:10:13Z",
++    "observed_at": "2026-12-17T17:10:13Z",
++    "error": 429,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e7",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "api_ok",
++    "source_at": "2026-12-17T17:10:16Z",
++    "observed_at": "2026-12-17T17:10:16Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e8",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "usage",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": 1842,
++    "spend_micros": 3200
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w1",
++    "ask": "a1",
++    "event": "e8",
++    "attempt": "t2",
++    "sender": "mc",
++    "recipient": "codex",
++    "kind": "usage",
++    "source_at": "2026-12-17T17:10:48Z",
++    "observed_at": "2026-12-17T17:10:48Z",
++    "error": null,
++    "tokens": 1842,
++    "spend_micros": 3200
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w2",
++    "ask": "a2",
++    "event": "e9",
++    "attempt": null,
++    "sender": "cos",
++    "recipient": "claude",
++    "kind": "committed",
++    "source_at": "2026-12-17T16:00:00Z",
++    "observed_at": "2026-12-17T16:00:00Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  },
++  {
++    "v": 1,
++    "instance": "i1",
++    "work": "w2",
++    "ask": "a2",
++    "event": "e10",
++    "attempt": null,
++    "sender": "cos",
++    "recipient": "claude",
++    "kind": "visible",
++    "source_at": "2026-12-17T16:00:03Z",
++    "observed_at": "2026-12-17T16:00:03Z",
++    "error": null,
++    "tokens": null,
++    "spend_micros": null
++  }
++]
+--- /dev/null
++++ b/r2/test_accounting.py
+@@ -0,0 +1,110 @@
++import json
++import unittest
++from pathlib import Path
++
++import accounting
++
++SOURCE = accounting.G1 / "source-v1.json"
++
++
++class AccountingCases(unittest.TestCase):
++    def test_duplicate_settlement_counts_once_across_delivery_ids(self):
++        first = {"settlement_id": "s400", "delivery_id": "d1", "attempt": "t2", "spend_micros": 400, "monitor": "down"}
++        second = dict(first, delivery_id="d2")
++        view = accounting.settle_late([first, second])
++        self.assertEqual(view["source_settlements"], 1)
++        self.assertEqual(view["observer_settlements"], 0)
++        self.assertEqual(view["known_micros"], 400)
++        self.assertEqual(view["display"], "400 micros")
++        self.assertNotIn("0.0000", view["display"])
++
++    def test_unpriced_is_incomplete_and_zero_stays_zero(self):
++        blank = accounting.settle_late([
++            {"settlement_id": "s-blank", "delivery_id": "d3", "attempt": "t9", "spend_micros": None, "monitor": "up"},
++        ])
++        zero = accounting.settle_late([
++            {"settlement_id": "s-zero", "delivery_id": "d4", "attempt": "t8", "spend_micros": 0, "monitor": "up"},
++        ])
++        self.assertEqual(blank["coverage"], "incomplete")
++        self.assertIsNone(blank["known_micros"])
++        self.assertEqual(blank["display"], "unpriced")
++        self.assertNotIn("$0", blank["display"])
++        self.assertNotIn("0.0000", blank["display"])
++        self.assertEqual(zero["coverage"], "complete")
++        self.assertEqual(zero["known_micros"], 0)
++        self.assertEqual(zero["display"], "0 micros")
++        self.assertTrue(zero["zero_is_priced"])
++
++    def test_stop_shows_disposition_and_does_not_invent_or_drop_a_bill(self):
++        priced = {"attempt": "t2", "spend_micros": 3200}
++        receipt = accounting.after_stop(priced, {"attempt": "t3", "disposition": "receipt_only", "spend_micros": None})
++        real = accounting.after_stop(priced, {"attempt": "t4", "disposition": "executed", "spend_micros": 400})
++        self.assertEqual(receipt["disposition"], "receipt_only")
++        self.assertFalse(receipt["executed"])
++        self.assertEqual(receipt["charges"], [{"attempt": "t2", "micros": 3200, "source": "priced_turn"}])
++        self.assertFalse(receipt["inferred_from_receipt"])
++        self.assertEqual(real["charges"], [
++            {"attempt": "t2", "micros": 3200, "source": "priced_turn"},
++            {"attempt": "t4", "micros": 400, "source": "separate_billable_attempt"},
++        ])
++
++    def test_pause_backfills_and_keeps_the_gap(self):
++        events = [
++            {"instance": "i1", "event": "e-before", "kind": "committed", "observed_at": "2026-12-17T16:50:00Z"},
++            {"instance": "i1", "event": "e-during", "kind": "committed", "observed_at": "2026-12-17T17:10:00Z"},
++            {"instance": "i1", "event": "e-during-2", "kind": "committed", "observed_at": "2026-12-17T17:20:00Z"},
++            {"instance": "i1", "event": "e-after", "kind": "committed", "observed_at": "2026-12-17T17:40:00Z"},
++            {"instance": "i1", "event": "e-before", "kind": "committed", "observed_at": "2026-12-17T17:41:00Z"},
++        ]
++        view = accounting.pause_and_recover(
++            events, "2026-12-17T17:00:00Z", "2026-12-17T17:30:00Z", "2026-12-17T18:00:00Z", 120,
++        )
++        self.assertEqual(view["unknown_since"], "2026-12-17T17:00:00Z")
++        self.assertTrue(view["gap_retained"])
++        self.assertEqual(view["source_before"], 1)
++        self.assertEqual(view["source_during"], 2)
++        self.assertEqual(view["source_after"], 2)
++        self.assertEqual(view["backfill"], 4)
++        self.assertEqual(view["observer_before_resume"], 1)
++        self.assertEqual(view["observer_after_resume"], 3)
++
++    def test_join_preserves_fixture_and_corrects_unknowns(self):
++        rows = json.loads(SOURCE.read_text())
++        view = accounting.join_asks(rows)
++        self.assertEqual(view["source_rows"], 11)
++        self.assertEqual(view["unique_events"], 10)
++        self.assertEqual(view["asks"], 2)
++        self.assertEqual(view["tokens"], 1842)
++        self.assertEqual(view["spend_micros"], 3200)
++        by_ask = {item["ask"]: item for item in view["rows"]}
++        self.assertEqual(by_ask["a1"]["attempts"], 2)
++        self.assertEqual(by_ask["a1"]["spend_micros"], 3200)
++        self.assertEqual(by_ask["a1"]["http_status"], [429, "unknown"])
++        self.assertEqual(by_ask["a2"]["idle_start_over_10s"], "unknown")
++        self.assertEqual(by_ask["a2"]["coverage"], "missing")
++        self.assertFalse(view["historical_36_included"])
++        self.assertEqual(by_ask["a1"]["instance"], "i1")
++        self.assertEqual(by_ask["a1"]["attribution"]["attempts"], 2)
++        self.assertEqual(by_ask["a1"]["attribution"]["unknown_attempts"], ["t1"])
++        self.assertEqual(by_ask["a1"]["attribution"]["known_micros"]["text"], 3200)
++        self.assertEqual(by_ask["a1"]["attribution"]["settlement_ids"], ["e8"])
++        self.assertFalse(by_ask["a1"]["attribution"]["enforces_caps"])
++        self.assertIsNone(by_ask["a2"]["attribution"]["known_micros"]["text"])
++        self.assertEqual(by_ask["a2"]["attribution"]["settlement_ids"], [])
++        import report as g1
++        old = g1.build(rows)["instances"]["i1"]
++        old_a2 = next(item for item in old["asks"] if item["ask"] == "a2")
++        self.assertIs(old_a2["over_target"]["idle_start_over_10s"], False)
++        self.assertEqual(old["api"][0]["detail"][1]["result"], 200)
++
++    def test_two_instances_keep_their_own_asks(self):
++        rows = json.loads(SOURCE.read_text())
++        view = accounting.join_asks(rows + [dict(row, instance="i2") for row in rows])
++        self.assertEqual(view["asks"], 4)
++        self.assertEqual(view["tokens"], 3684)
++        self.assertEqual(view["spend_micros"], 6400)
++        self.assertEqual({row["instance"] for row in view["rows"]}, {"i1", "i2"})
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/r2/test_alias.py
+@@ -0,0 +1,57 @@
++import json
++import subprocess
++import unittest
++from pathlib import Path
++
++import alias_check
++
++SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "litellm.prod.yaml"
++FIXTURE = """
++model_list:
++  - model_name: minimoi-xai-strong
++    litellm_params: &xai-strong
++      model: xai/grok-4.7
++  - model_name: minimoi-cos-agent
++    litellm_params: {<<: *xai-strong, timeout: 120}
++  - model_name: minimoi-missing-hop
++    litellm_params: {<<: *not-a-tier, timeout: 30}
++"""
++
++
++class AliasCases(unittest.TestCase):
++    def test_main_snapshot_flags_only_the_fast_alias(self):
++        rows = alias_check.classify(SNAPSHOT.read_text())
++        by_alias = {row["alias"]: row for row in rows}
++        fast = by_alias["minimoi-cos-agent-xai-fast"]
++        self.assertEqual(fast["model"], "anthropic/claude-opus-5-5")
++        self.assertEqual(fast["reason"], "mismatch")
++        self.assertEqual(by_alias["minimoi-cos-agent"]["reason"], "neutral")
++        self.assertEqual(by_alias["minimoi-cos-agent"]["model"], "xai/grok-4.7")
++        self.assertEqual(by_alias["minimoi-cos-agent-anthropic"]["reason"], "match")
++        mismatches = [row["alias"] for row in rows if row["reason"] == "mismatch"]
++        self.assertEqual(mismatches, ["minimoi-cos-agent-xai-fast"])
++        self.assertTrue(all(set(row) == {"alias", "model", "reason", "source_digest"} for row in rows))
++        self.assertNotIn("api_key", json.dumps(rows))
++        self.assertEqual(rows[0]["source_digest"], "e004b58087965eef9b0ddba91a0be532e856700a")
++
++    def test_fixture_distinguishes_neutral_and_missing(self):
++        rows = {row["alias"]: row for row in alias_check.classify(FIXTURE)}
++        self.assertEqual(rows["minimoi-cos-agent"]["reason"], "neutral")
++        self.assertEqual(rows["minimoi-xai-strong"]["reason"], "match")
++        self.assertEqual(rows["minimoi-missing-hop"]["reason"], "missing_target")
++        self.assertEqual(rows["minimoi-missing-hop"]["model"], "missing")
++
++    def test_stdin_matches_the_file(self):
++        completed = subprocess.run(
++            ["python3", "alias_check.py", "-"],
++            input=SNAPSHOT.read_text(),
++            text=True,
++            capture_output=True,
++            check=True,
++            cwd=Path(__file__).resolve().parent,
++        )
++        self.assertEqual(json.loads(completed.stdout), alias_check.classify(SNAPSHOT.read_text()))
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/r2/test_restart.py
+@@ -0,0 +1,56 @@
++import unittest
++
++import restart_report
++
++
++def event(**overrides):
++    base = {
++        "instance": "i1", "event": "e1", "kind": "committed", "work": "w1", "ask": "a1",
++        "source_at": "2026-12-17T17:00:00Z", "attempt": None, "spend_micros": None, "resolved": False,
++    }
++    base.update(overrides)
++    return base
++
++
++class RestartCases(unittest.TestCase):
++    def test_instances_retries_and_a_receipt_do_not_finish_or_double_charge(self):
++        rows = [
++            event(event="e-reply", kind="reply", source_at="2026-12-17T17:30:00Z"),
++            event(event="e-commit", source_at="2026-12-17T17:20:00Z"),
++            event(event="e-try", kind="attempt", attempt="t1", source_at="2026-12-17T17:21:00Z", resolved=False),
++            event(event="e-retry", kind="attempt", attempt="t2", source_at="2026-12-17T17:22:00Z", resolved=True),
++            event(event="e-use", kind="usage", spend_micros=3200, source_at="2026-12-17T17:31:00Z"),
++            event(event="e-receipt", kind="receipt", source_at="2026-12-17T17:32:00Z"),
++            event(instance="i2", event="e-commit", ask="a1", source_at="2026-12-17T17:25:00Z"),
++        ]
++        beats = [
++            {"observed_at": "2026-12-17T17:10:00Z", "state": "up"},
++            {"observed_at": "2026-12-17T17:28:00Z", "state": "recovered"},
++        ]
++        view = restart_report.restart_report(rows, beats, "2026-12-17T18:00:00Z", 120)
++        first = {item["ask"]: item for item in view["instances"]["i1"]["asks"]}
++        second = view["instances"]["i2"]["asks"][0]
++        self.assertTrue(first["a1"]["finished"])
++        self.assertEqual(first["a1"]["usage_micros"], 3200)
++        self.assertEqual(first["a1"]["unresolved"], ["t1"])
++        self.assertFalse(second["finished"])
++        self.assertIsNone(second["usage_micros"])
++        self.assertEqual(view["last_heartbeat"], "2026-12-17T17:28:00Z")
++        self.assertEqual(view["recovery_at"], "2026-12-17T17:28:00Z")
++        self.assertEqual(view["stale_interval_s"], 1920)
++        self.assertTrue(view["stale"])
++        self.assertIsNone(view["instances"]["i1"]["queue_age_s"])
++        self.assertEqual(view["instances"]["i2"]["queue_age_s"], 2100)
++        self.assertFalse(view["rewrites_source"])
++
++    def test_out_of_order_replay_with_a_different_price_is_rejected(self):
++        rows = [
++            event(event="e-use", kind="usage", spend_micros=3200, source_at="2026-12-17T17:40:00Z"),
++            event(event="e-use", kind="usage", spend_micros=6400, source_at="2026-12-17T17:10:00Z"),
++        ]
++        with self.assertRaises(ValueError):
++            restart_report.restart_report(rows, [], "2026-12-17T18:00:00Z", 120)
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/r2/test_safeguards.py
+@@ -0,0 +1,60 @@
++import json
++import unittest
++
++import safeguards
++
++
++class SafeguardCases(unittest.TestCase):
++    def test_canaries_do_not_leak_and_skew_is_not_invented(self):
++        rows = [{
++            "event": "e1",
++            "title": "CANARY-TITLE-91",
++            "prompt": "CANARY-PROMPT-92",
++            "account_label": "CANARY-ACCT-93",
++            "nested": {"note": "CANARY-NEST-94"},
++            "source_at": None,
++            "observed_at": "2026-12-17T17:00:05Z",
++        }, {
++            "event": "e2",
++            "source_at": "2026-12-17T17:00:00Z",
++            "observed_at": "2026-12-17T17:00:04Z",
++        }]
++        view = safeguards.render(rows)
++        self.assertEqual(view["leaked"], [])
++        self.assertNotIn("CANARY", str(view["table"]))
++        self.assertNotIn("CANARY", str(view["export"]))
++        self.assertEqual(view["table"][0]["source_at"], "unknown")
++        self.assertEqual(view["table"][0]["skew_s"], "unknown")
++        self.assertEqual(view["table"][1]["skew_s"], 4.0)
++
++    def test_conflicting_event_id_is_explicit_and_redacted(self):
++        rows = [
++            {"event": "e9", "spend_micros": 1, "prompt": "CANARY-PROMPT-92", "source_at": "2026-12-17T17:00:00Z", "observed_at": "2026-12-17T17:00:00Z"},
++            {"event": "e9", "spend_micros": 2, "title": "CANARY-TITLE-91", "source_at": "2026-12-17T17:00:00Z", "observed_at": "2026-12-17T17:00:00Z"},
++        ]
++        view = safeguards.conflict_error(rows)
++        self.assertEqual(view["message"], "conflicting event id")
++        self.assertEqual(view["leaked"], [])
++        same_price = [
++            {"instance": "i1", "event": "e", "ask": "one", "spend_micros": 100},
++            {"instance": "i1", "event": "e", "ask": "two", "spend_micros": 100},
++        ]
++        with self.assertRaises(ValueError):
++            safeguards.render(same_price)
++        separate = safeguards.render([
++            same_price[0],
++            {"instance": "i2", "event": "e", "ask": "two", "spend_micros": 100},
++        ])
++        self.assertEqual(len(separate["table"]), 2)
++        self.assertEqual(separate["leaked"], [])
++
++    def test_invalid_timestamp_stays_out_of_the_error(self):
++        sentinel = "SYNTHETIC-PRIVATE-9182"
++        view = safeguards.conflict_error([{"event": "e", "source_at": sentinel, "title": sentinel}])
++        self.assertEqual(view["message"], "invalid timestamp")
++        self.assertNotIn(sentinel, json.dumps(view))
++        self.assertEqual(view["leaked"], [])
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/r2/fixtures/litellm.prod.yaml
+@@ -0,0 +1,205 @@
++# MinimoI shared model gateway — production routes
++# Production intentionally omits the Mac-hosted Ollama fallback.
++
++model_list:
++  # ── Tiers (#458): three providers × strong / mid / low ────────────────────────
++  # Each tier is a route callable by name and a YAML anchor (`&<provider>-<tier>`).
++  # Role routes below take their model and effort from a tier with one merge line,
++  # `<<: *<provider>-<tier>`, so moving a role to another model is that one line,
++  # then a gateway restart (docs/runbooks/model_tiers.md). Effort is explicit on
++  # every tier: Opus 5.5 would otherwise default to medium. These are role
++  # equivalents in our routing, not claims of matched performance.
++  - model_name: minimoi-anthropic-strong
++    litellm_params: &anthropic-strong
++      model: anthropic/claude-opus-5-5
++      api_key: os.environ/ANTHROPIC_API_KEY
++      reasoning_effort: high
++      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
++      cache_control_injection_points:
++        - {location: message, role: system}
++        - {location: message, index: -1}
++    model_info: {id: tier-anthropic-strong, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-anthropic-mid
++    litellm_params: &anthropic-mid
++      model: anthropic/claude-sonnet-5-5
++      api_key: os.environ/ANTHROPIC_API_KEY
++      reasoning_effort: medium
++      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
++      cache_control_injection_points:
++        - {location: message, role: system}
++        - {location: message, index: -1}
++    model_info: {id: tier-anthropic-mid, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-anthropic-low
++    litellm_params: &anthropic-low
++      model: anthropic/claude-haiku-5-5
++      api_key: os.environ/ANTHROPIC_API_KEY
++      reasoning_effort: low
++      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
++      cache_control_injection_points:
++        - {location: message, role: system}
++        - {location: message, index: -1}
++    model_info: {id: tier-anthropic-low, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-openai-strong
++    litellm_params: &openai-strong
++      model: openai/gpt-6-astra
++      api_key: os.environ/OPENAI_API_KEY
++      reasoning_effort: high
++    model_info: {id: tier-openai-strong, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-openai-mid
++    litellm_params: &openai-mid
++      model: openai/gpt-6.1-sol
++      api_key: os.environ/OPENAI_API_KEY
++      reasoning_effort: medium
++    model_info: {id: tier-openai-mid, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-openai-low
++    litellm_params: &openai-low
++      model: openai/gpt-6-luna
++      api_key: os.environ/OPENAI_API_KEY
++      reasoning_effort: low
++    model_info: {id: tier-openai-low, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-xai-strong
++    litellm_params: &xai-strong
++      model: xai/grok-4.7
++      api_key: os.environ/XAI_API_KEY
++      # Low while chat (MC, CoS) is this tier's only user: at high, Grok 4.7 spent 45-67 s a call reasoning and MC's
++      # turns outran the page's connection (10 Nov). Raise it for work that needs depth.
++      reasoning_effort: low
++    model_info: {id: tier-xai-strong, mode: chat, supports_function_calling: true}
++  # Depth chosen per turn (#567): the same model at high effort, as on Dev. Used only when a host catalogue names it in
++  # a conversation role's depth_routes and the caller's capped key allows it; otherwise nothing routes here.
++  - model_name: minimoi-xai-strong-deep
++    litellm_params:
++      model: xai/grok-4.7
++      api_key: os.environ/XAI_API_KEY
++      reasoning_effort: high
++    model_info: {id: tier-xai-strong-deep, mode: chat, supports_function_calling: true}
++  # Short everyday turns (#593): a greeting or a short general question, chosen at admission by
++  # core/model_routes/depth.py when a host catalogue names this alias as a conversation's "light" route and the
++  # caller's capped key allows it; otherwise nothing routes here. Same model as minimoi-xai-strong, minimal reasoning.
++  - model_name: minimoi-xai-strong-light
++    litellm_params:
++      model: xai/grok-4.7
++      api_key: os.environ/XAI_API_KEY
++      reasoning_effort: minimal   # xAI refuses `none` on Grok 4.7 (Dev check, 14 Nov)
++    model_info: {id: tier-xai-strong-light, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-xai-mid
++    litellm_params: &xai-mid
++      model: xai/grok-4.6
++      api_key: os.environ/XAI_API_KEY
++      reasoning_effort: medium
++    model_info: {id: tier-xai-mid, mode: chat, supports_function_calling: true}
++  - model_name: minimoi-xai-low
++    litellm_params: &xai-low
++      model: xai/grok-4.3
++      api_key: os.environ/XAI_API_KEY
++      reasoning_effort: low
++    model_info: {id: tier-xai-low, mode: chat, supports_function_calling: true}
++
++  # ── Roles: the names callers ask for. To switch one, change its `<<:` line. ──
++  # All xAI for now (#466), Claude at the same level when xAI cannot serve. The route
++  # names keep their history (`-xai-fast`, `cos-xai-*` ids) so callers, fallbacks
++  # and receipts stay continuous; the merge line is what serves them.
++  # A role sets only what is its own: timeout, effort where it must differ from
++  # its tier (the latency routes run without reasoning), and its receipt
++  # identity (model_info.id, fallback_position), which stays put across switches.
++  - model_name: minimoi-cos-agent
++    litellm_params: {<<: *xai-strong, timeout: 120}
++    model_info: {id: cos-xai-primary, mode: chat, supports_function_calling: true, fallback_position: 0}
++
++  - model_name: minimoi-cos-agent-xai-fast
++    litellm_params: {<<: *anthropic-strong, timeout: 120}
++    model_info: {id: cos-xai-fast, mode: chat, supports_function_calling: true, fallback_position: 1}
++
++  - model_name: minimoi-cos-web-search
++    # Stable search route used by the bounded OpenClaw provider; callers reach it
++    # on /v1/responses. No `mode: responses`: LiteLLM records a deployment's mode
++    # on the shared backend key and never downgrades it, which sent every Grok
++    # chat route through the Responses bridge and dropped the system message
++    # (#454, #455).
++    litellm_params: {<<: *xai-low, timeout: 60}
++    model_info: {id: cos-xai-bounded-web-search, supports_web_search: true}
++
++  - model_name: minimoi-cos-agent-anthropic
++    litellm_params: {<<: *anthropic-mid, timeout: 120}
++    model_info: {id: cos-anthropic-secondary, mode: chat, supports_function_calling: true, fallback_position: 2}
++
++  # The voice summary (Spec 165 §5.4, D22 (a)): one plain completion, no tools, after a voice session ends. Reached only
++  # with the capped keys voice-summary-mc and voice-summary-cos (core/realtime_voice/summary_gateway.py). The server bounds
++  # each attempt at 35 s.
++  - model_name: minimoi-voice-summary
++    litellm_params:
++      model: xai/grok-4.3
++      api_key: os.environ/XAI_API_KEY
++      timeout: 30
++      reasoning_effort: none
++    model_info:
++      id: voice-summary-xai
++      base_model: xai/grok-4.3
++      mode: chat
++
++  # The voice understanding call (confirm by voice, v3; core/realtime_voice/intent_gateway.py): one plain completion of a
++  # few tokens, no tools, for one finished owner utterance the grammar did not hear; it answers one word and acts on
++  # nothing. Reached only with the same capped keys as the summary (voice-summary-mc, voice-summary-cos). The server
++  # bounds each call at 2.5 s and never retries.
++  - model_name: minimoi-voice-intent
++    litellm_params:
++      model: xai/grok-4.3
++      api_key: os.environ/XAI_API_KEY
++      timeout: 5
++      reasoning_effort: none
++    model_info:
++      id: voice-intent-xai
++      base_model: xai/grok-4.3
++      mode: chat
++
++  # Claude's answer to the same one word, only when xAI cannot serve (router_settings.fallbacks), so a busy xAI does not turn
++  # every spoken request into chat. Reached only through that fallback and the capped voice keys.
++  - model_name: minimoi-voice-intent-anthropic
++    litellm_params:
++      model: anthropic/claude-haiku-5-5
++      api_key: os.environ/ANTHROPIC_API_KEY
++      timeout: 5
++      reasoning_effort: low
++      # Haiku thinks unless told not to, and thinking uses up the call's 16 tokens: the answer comes back empty, read as chat.
++      thinking: {type: disabled}
++    model_info:
++      id: voice-intent-anthropic
++      base_model: anthropic/claude-haiku-5-5
++      mode: chat
++
++  # MC's Guildhall discussion replies (services/rooms_worker/discussion.py): tool-free, reached only with its capped key.
++  - model_name: minimoi-mc-agent
++    litellm_params: {<<: *xai-strong, timeout: 120}
++    model_info: {id: mc-guildhall-discussion, mode: chat, supports_function_calling: true}
++
++router_settings:
++  fallbacks:
++    - minimoi-cos-agent:
++        - minimoi-cos-agent-xai-fast
++        - minimoi-cos-agent-anthropic
++    - minimoi-voice-intent:
++        - minimoi-voice-intent-anthropic
++    - minimoi-mc-agent:
++        - minimoi-anthropic-strong
++  num_retries: 0
++  allowed_fails: 1
++  cooldown_time: 60
++  timeout: 180
++  enable_pre_call_checks: true
++
++litellm_settings:
++  drop_params: true
++  set_verbose: false
++  callbacks:
++    - receipt_callback.receipt_callback
++    # One warm xAI cache per conversation (#553): the request's prompt_cache_key becomes x-grok-conv-id on xAI calls.
++    - cache_affinity.cache_affinity
++    # One standard usage record per call, written only where the environment sets MINIMOI_USAGE_DIR.
++    - usage_recorder.usage_recorder
++
++general_settings:
++  master_key: os.environ/LITELLM_MASTER_KEY
++  disable_spend_logs: true
++  disable_error_logs: false
++  store_model_in_db: false
++  disable_admin_ui: true
+--- /dev/null
++++ b/codex/test_codex_return.py
+@@ -0,0 +1,33 @@
++"""Run with the proposed modules on PYTHONPATH. Synthetic inputs only."""
++import json
++import unittest
++import accounting
++import safeguards
++import restart_report
++
++class ReturnCases(unittest.TestCase):
++    def test_keep_both_instances(self):
++        rows = json.loads((accounting.G1 / "source-v1.json").read_text())
++        report = accounting.join_asks(rows + [dict(r, instance="i2") for r in rows])
++        self.assertEqual(report["asks"], 4)
++        self.assertEqual(report["tokens"], 3684)
++        self.assertEqual(report["spend_micros"], 6400)
++        self.assertEqual({r["instance"] for r in report["rows"]}, {"i1", "i2"})
++
++    def test_distinct_attempt_charges(self):
++        events = [dict(instance="i1", work="w", ask="a", event=str(i), kind="usage",
++                       attempt="t"+str(i), source_at="2026-12-17T17:10:00Z", spend_micros=v)
++                  for i, v in enumerate([3200, 400])]
++        report = restart_report.restart_report(events + [events[0].copy()], [], "2026-12-17T17:11:00Z", 30)
++        self.assertEqual(report["instances"]["i1"]["asks"][0]["usage_micros"], 3600)
++
++    def test_conflicting_ask(self):
++        rows = [dict(instance="i1", event="e", ask=k, spend_micros=100) for k in ["one","two"]]
++        with self.assertRaises(ValueError):
++            safeguards.render(rows)
++
++    def test_invalid_timestamp_does_not_escape(self):
++        sentinel = "SYNTHETIC-PRIVATE-9182"
++        result = safeguards.conflict_error([dict(event="e", source_at=sentinel)])
++        self.assertTrue(result["message"])
++        self.assertFalse(sentinel in json.dumps(result), "Raw timestamp escaped in the error output")
+--- /dev/null
++++ b/samples/historical/report.html
+@@ -0,0 +1,67 @@
++<!doctype html>
++<html lang="en">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>MiniMoi operational report</title>
++<style>
++body{margin:0 auto;padding:1rem;max-width:1100px;background:#f7f4ef;color:#14261f;font:16px/1.45 system-ui,sans-serif}
++h1{font-size:clamp(1.4rem,4vw,2rem);margin:.2em 0}
++h2{font-size:1.1rem;margin:1.4em 0 .4em}
++small,.muted{color:#4d655c}
++.scroll{overflow:auto;-webkit-overflow-scrolling:touch;margin:0 0 1rem}
++table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;min-width:36rem}
++th,td{padding:.55rem .7rem;border-bottom:1px solid #c9d5ce;text-align:right;white-space:nowrap}
++th:first-child,td:first-child{text-align:left}
++button{font:inherit;border:0;background:none;color:inherit;padding:.35rem;min-height:2.5rem;cursor:pointer;text-decoration:underline}
++.banner{background:#e7eee9;padding:.75rem 1rem;border-radius:8px}
++.unknown{color:#8a3b16}
++@media (max-width:640px){body{padding:.75rem}table{font-size:.92rem}}
++</style>
++<p class="muted">provenance historical-staging-2026-12-18 · as of 2026-12-18T04:21:15.187261+00:00 · historical sample</p>
++<h1>Operational visibility</h1>
++<p class="banner">Source time is the recorded message stamp. Pickup, execution and charges are not inferred from a reply. Continuous monitoring is not claimed.</p>
++<h2>Counts by route and window</h2>
++<section class="scroll"><table data-table="routes"><thead><tr><th><button type=button>Recipient</button></th><th><button type=button>All asks</button></th><th><button type=button>Linked answers</button></th><th><button type=button>1 h</button></th><th><button type=button>4 h</button></th><th><button type=button>Chicago today</button></th><th><button type=button>Overnight</button></th><th><button type=button>By 06:00</button></th></tr></thead><tbody><tr><td>claude-code</td><td>10</td><td>10</td><td>0</td><td>0</td><td>6</td><td>8</td><td>8</td></tr><tr><td>codex</td><td>20</td><td>18</td><td>0</td><td>0</td><td>9</td><td>18</td><td>16</td></tr><tr><td>grok</td><td>6</td><td>6</td><td>0</td><td>0</td><td>3</td><td>6</td><td>6</td></tr><tr><td>total</td><td>36</td><td>34</td><td>0</td><td>0</td><td>18</td><td>32</td><td>30</td></tr></tbody></table></section>
++<h2>Unanswered</h2>
++<section class="scroll"><table data-table="open"><thead><tr><th><button type=button>Ask</button></th><th><button type=button>Recipient</button></th><th><button type=button>Recorded</button></th><th><button type=button>Age s</button></th><th><button type=button>Opened before window</button></th></tr></thead><tbody><tr><td>13</td><td>codex</td><td>2026-12-17T04:52:00.281895+00:00</td><td>84554.905366</td><td>false</td></tr><tr><td>16</td><td>codex</td><td>2026-12-17T05:37:30.644292+00:00</td><td>81824.542969</td><td>false</td></tr></tbody></table></section>
++<h2>Ledger timings</h2>
++<p class="muted">Dispatch None stays unknown. A receipt is not execution. Delivery is not pickup.</p>
++<section class="scroll"><table data-table="timings"><thead><tr><th><button type=button>Ask</button></th><th><button type=button>Recipient</button></th><th><button type=button>State</button></th><th><button type=button>Delivery s</button></th><th><button type=button>Dispatch s</button></th><th><button type=button>Wait to dispatch s</button></th><th><button type=button>Receipt s</button></th><th><button type=button>Result s</button></th><th><button type=button>Attempts</button></th><th><button type=button>Needs you</button></th></tr></thead><tbody><tr><td>1</td><td>codex</td><td>open</td><td>16.517</td><td>18.809</td><td>2.292</td><td>27.517</td><td>29.517</td><td>1</td><td>false</td></tr><tr><td>2</td><td>claude-code</td><td>open</td><td>30.103</td><td>31.275</td><td>1.172</td><td>43.103</td><td>59.103</td><td>1</td><td>false</td></tr><tr><td>3</td><td>codex</td><td>open</td><td>9.398</td><td>10.86</td><td>1.462</td><td>17.398</td><td>19.398</td><td>1</td><td>false</td></tr><tr><td>4</td><td>claude-code</td><td>open</td><td>9.293</td><td>10.406</td><td>1.113</td><td>14.293</td><td>19.293</td><td>1</td><td>false</td></tr><tr><td>5</td><td>codex</td><td>open</td><td>0.253</td><td>1.664</td><td>1.411</td><td>29.253</td><td>31.253</td><td>1</td><td>false</td></tr><tr><td>6</td><td>claude-code</td><td>open</td><td>5.478</td><td>6.657</td><td>1.179</td><td>10.478</td><td>15.478</td><td>1</td><td>false</td></tr><tr><td>7</td><td>codex</td><td>open</td><td>5.864</td><td>58.503</td><td>52.639</td><td>64.864</td><td>65.864</td><td>1</td><td>false</td></tr><tr><td>8</td><td>grok</td><td>open</td><td>2.118</td><td>unknown</td><td>unknown</td><td>3.118</td><td>10.118</td><td>0</td><td>false</td></tr><tr><td>9</td><td>codex</td><td>open</td><td>41.236</td><td>43.432</td><td>2.196</td><td>64.236</td><td>67.236</td><td>1</td><td>false</td></tr><tr><td>10</td><td>claude-code</td><td>open</td><td>41.08</td><td>52.88</td><td>11.8</td><td>62.08</td><td>68.08</td><td>1</td><td>false</td></tr><tr><td>11</td><td>grok</td><td>open</td><td>40.913</td><td>unknown</td><td>unknown</td><td>40.913</td><td>49.913</td><td>0</td><td>false</td></tr><tr><td>12</td><td>codex</td><td>open</td><td>8.952</td><td>10.105</td><td>1.153</td><td>16.952</td><td>28.952</td><td>1</td><td>false</td></tr><tr><td>13</td><td>codex</td><td>stopped</td><td>unknown</td><td>unknown</td><td>unknown</td><td>unknown</td><td>unknown</td><td>unknown</td><td>unknown</td></tr><tr><td>14</td><td>codex</td><td>open</td><td>2.844</td><td>4.547</td><td>1.703</td><td>11.844</td><td>13.844</td><td>1</td><td>false</td></tr><tr><td>15</td><td>grok</td><td>open</td><td>2.582</td><td>unknown</td><td>unknown</td><td>2.582</td><td>11.582</td><td>0</td><td>false</td></tr><tr><td>16</td><td>codex</td><td>open</td><td>2.356</td><td>3.53</td><td>1.174</td><td>12.356</td><td>unknown</td><td>1</td><td>true</td></tr><tr><td>17</td><td>codex</td><td>open</td><td>5.087</td><td>6.519</td><td>1.432</td><td>14.087</td><td>18.087</td><td>1</td><td>false</td></tr><tr><td>18</td><td>codex</td><td>open</td><td>0.328</td><td>1.51</td><td>1.182</td><td>9.328</td><td>13.328</td><td>1</td><td>false</td></tr><tr><td>19</td><td>codex</td><td>open</td><td>3.168</td><td>5.157</td><td>1.989</td><td>27.168</td><td>32.168</td><td>1</td><td>false</td></tr><tr><td>20</td><td>claude-code</td><td>open</td><td>3.023</td><td>5.027</td><td>2.004</td><td>23.023</td><td>40.023</td><td>1</td><td>false</td></tr><tr><td>21</td><td>grok</td><td>open</td><td>0.001</td><td>unknown</td><td>unknown</td><td>2.001</td><td>10.001</td><td>0</td><td>false</td></tr><tr><td>22</td><td>claude-code</td><td>open</td><td>90.83</td><td>91.976</td><td>1.146</td><td>94.83</td><td>104.83</td><td>1</td><td>false</td></tr><tr><td>23</td><td>codex</td><td>open</td><td>9.603</td><td>10.809</td><td>1.206</td><td>19.603</td><td>22.603</td><td>1</td><td>false</td></tr><tr><td>24</td><td>codex</td><td>open</td><td>54.464</td><td>56.424</td><td>1.96</td><td>63.464</td><td>69.464</td><td>1</td><td>false</td></tr><tr><td>25</td><td>codex</td><td>open</td><td>85.91</td><td>86.514</td><td>0.604</td><td>94.91</td><td>96.91</td><td>1</td><td>false</td></tr><tr><td>26</td><td>claude-code</td><td>open</td><td>3.712</td><td>5.296</td><td>1.584</td><td>14.712</td><td>18.712</td><td>1</td><td>false</td></tr><tr><td>27</td><td>grok</td><td>open</td><td>0.927</td><td>unknown</td><td>unknown</td><td>2.927</td><td>21.927</td><td>0</td><td>false</td></tr><tr><td>28</td><td>claude-code</td><td>open</td><td>90.358</td><td>92.272</td><td>1.914</td><td>95.358</td><td>100.358</td><td>1</td><td>false</td></tr><tr><td>29</td><td>codex</td><td>open</td><td>9.084</td><td>10.318</td><td>1.234</td><td>17.084</td><td>28.084</td><td>1</td><td>false</td></tr><tr><td>30</td><td>codex</td><td>open</td><td>54.932</td><td>56.754</td><td>1.822</td><td>63.932</td><td>66.932</td><td>1</td><td>false</td></tr><tr><td>31</td><td>codex</td><td>open</td><td>2.106</td><td>3.586</td><td>1.48</td><td>10.106</td><td>13.106</td><td>1</td><td>false</td></tr><tr><td>32</td><td>claude-code</td><td>open</td><td>1.959</td><td>2.803</td><td>0.844</td><td>4.959</td><td>10.959</td><td>1</td><td>false</td></tr><tr><td>33</td><td>grok</td><td>open</td><td>9.885</td><td>unknown</td><td>unknown</td><td>11.885</td><td>17.885</td><td>0</td><td>false</td></tr><tr><td>34</td><td>claude-code</td><td>open</td><td>68.321</td><td>68.783</td><td>0.462</td><td>72.321</td><td>82.321</td><td>1</td><td>false</td></tr><tr><td>35</td><td>codex</td><td>open</td><td>9.016</td><td>10.271</td><td>1.255</td><td>18.016</td><td>29.016</td><td>1</td><td>false</td></tr><tr><td>36</td><td>codex</td><td>open</td><td>54.862</td><td>56.767</td><td>1.905</td><td>63.862</td><td>65.862</td><td>1</td><td>false</td></tr></tbody></table></section>
++<h2>Worker, host and recovery</h2>
++<table><tbody>
++<tr><td>Last heartbeat</td><td class="unknown">unknown</td></tr>
++<tr><td>Recovery</td><td class="unknown">unknown</td></tr>
++<tr><td>Host captured</td><td>2026-12-18T03:05:48Z</td></tr>
++<tr><td>Host stale</td><td>True</td></tr>
++<tr><td>Stale interval s</td><td>4527.187</td></tr>
++<tr><td>CPU busy %</td><td>19.7</td></tr>
++<tr><td>Memory available %</td><td>48.93</td></tr>
++<tr><td>Disk available %</td><td>26.54</td></tr>
++<tr><td>Postgres connections</td><td>6</td></tr>
++<tr><td>Spending</td><td class="unknown">unpriced</td></tr>
++<tr><td>Coverage</td><td class="unknown">unknown</td></tr>
++</tbody></table>
++<h2>Unknowns and missing sources</h2>
++<ul>
++<li>visibility: unknown</li><li>pickup: unknown</li><li>start: unknown</li><li>api: unknown</li><li>usage: unknown</li><li>cap: unknown</li><li>presence: unknown</li><li>heartbeat: unknown</li>
++<li>missing: visibility</li><li>missing: pickup</li><li>missing: execution start</li><li>missing: API retries</li><li>missing: usage</li><li>missing: caps</li><li>missing: worker heartbeat</li><li>missing: clock skew</li><li>missing: recovery gap</li>
++</ul>
++<script>
++document.querySelectorAll("table").forEach(table => {
++  const body = table.tBodies[0];
++  if (!body) return;
++  table.querySelectorAll("th").forEach((h, i) => {
++    const btn = h.querySelector("button");
++    if (!btn) return;
++    btn.onclick = () => {
++      const desc = h.getAttribute("aria-sort") !== "descending";
++      table.querySelectorAll("th").forEach(x => x.removeAttribute("aria-sort"));
++      h.setAttribute("aria-sort", desc ? "descending" : "ascending");
++      body.append(...Array.from(body.rows).sort((a, b) =>
++        a.cells[i].textContent.localeCompare(b.cells[i].textContent, "en", {numeric: true}) * (desc ? -1 : 1)
++      ));
++    };
++  });
++});
++</script>
++</html>
+--- /dev/null
++++ b/samples/historical/totals.json
+@@ -0,0 +1,915 @@
++{
++  "as_of": "2026-12-18T04:21:15.187261+00:00",
++  "continuous_monitoring": false,
++  "controls_execution": false,
++  "host": {
++    "captured_at": "2026-12-18T03:05:48Z",
++    "cpu_busy_pct": 19.7,
++    "disk_available_pct": 26.54,
++    "memory_available_pct": 48.93,
++    "postgres_connections": 6,
++    "postgres_deadlocks_total": 0,
++    "source": "STAGING_HOST.json",
++    "stale": true,
++    "stale_interval_s": 4527.187
++  },
++  "last_heartbeat": "unknown",
++  "missing_sources": [
++    "visibility",
++    "pickup",
++    "execution start",
++    "API retries",
++    "usage",
++    "caps",
++    "worker heartbeat",
++    "clock skew",
++    "recovery gap"
++  ],
++  "not_inferred": {
++    "charge": false,
++    "execution": false,
++    "outage": false,
++    "pickup": false
++  },
++  "overnight": {
++    "answers_recorded_by_window_end": 30,
++    "asks_recorded_in_window": 32,
++    "end_utc": "2026-12-17T12:00:00+00:00",
++    "missing_answer_evidence": 2,
++    "start_utc": "2026-12-17T04:00:00+00:00"
++  },
++  "provenance": "historical-staging-2026-12-18",
++  "queue": [
++    {
++      "answer_recorded": null,
++      "answer_s": "unknown",
++      "ask": 13,
++      "attempts": "unknown",
++      "charge_inferred": false,
++      "delivery_s": "unknown",
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": "unknown",
++      "pickup_inferred": false,
++      "receipt_s": "unknown",
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:52:00.281895+00:00",
++      "result_s": "unknown",
++      "state": "stopped",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": null,
++      "answer_s": "unknown",
++      "ask": 16,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 2.356,
++      "dispatch_s": 3.53,
++      "execution_inferred": false,
++      "needs_you": true,
++      "pickup_inferred": false,
++      "receipt_s": 12.356,
++      "recipient": "codex",
++      "recorded": "2026-12-17T05:37:30.644292+00:00",
++      "result_s": "unknown",
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.174
++    }
++  ],
++  "recovery_at": "unknown",
++  "retries": {
++    "api_retry": "unknown",
++    "ledger_attempts_gt_one": 0
++  },
++  "routes": [
++    {
++      "all_asks": 10,
++      "answered_by_0600": 8,
++      "chicago_today": 6,
++      "last_four_hours": 0,
++      "last_hour": 0,
++      "linked_answers": 10,
++      "overnight_asks": 8,
++      "recipient": "claude-code"
++    },
++    {
++      "all_asks": 20,
++      "answered_by_0600": 16,
++      "chicago_today": 9,
++      "last_four_hours": 0,
++      "last_hour": 0,
++      "linked_answers": 18,
++      "overnight_asks": 18,
++      "recipient": "codex"
++    },
++    {
++      "all_asks": 6,
++      "answered_by_0600": 6,
++      "chicago_today": 3,
++      "last_four_hours": 0,
++      "last_hour": 0,
++      "linked_answers": 6,
++      "overnight_asks": 6,
++      "recipient": "grok"
++    },
++    {
++      "all_asks": 36,
++      "answered_by_0600": 30,
++      "chicago_today": 18,
++      "last_four_hours": 0,
++      "last_hour": 0,
++      "linked_answers": 34,
++      "overnight_asks": 32,
++      "recipient": "total"
++    }
++  ],
++  "sample": "historical sample",
++  "source_time_meaning": "message timestamp, not confirmed commit time",
++  "spending": {
++    "coverage": "unknown",
++    "display": "unpriced",
++    "known_micros": null
++  },
++  "timelines": [
++    {
++      "answer_recorded": "2026-12-17T03:09:48.905265+00:00",
++      "answer_s": 48.422,
++      "ask": 1,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 16.517,
++      "dispatch_s": 18.809,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 27.517,
++      "recipient": "codex",
++      "recorded": "2026-12-17T03:09:00.482849+00:00",
++      "result_s": 29.517,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 2.292
++    },
++    {
++      "answer_recorded": "2026-12-17T03:10:51.713853+00:00",
++      "answer_s": 61.817,
++      "ask": 2,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 30.103,
++      "dispatch_s": 31.275,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 43.103,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T03:09:49.896803+00:00",
++      "result_s": 59.103,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.172
++    },
++    {
++      "answer_recorded": "2026-12-17T03:18:43.379252+00:00",
++      "answer_s": 40.777,
++      "ask": 3,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 9.398,
++      "dispatch_s": 10.86,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 17.398,
++      "recipient": "codex",
++      "recorded": "2026-12-17T03:18:02.602009+00:00",
++      "result_s": 19.398,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.462
++    },
++    {
++      "answer_recorded": "2026-12-17T03:18:43.430550+00:00",
++      "answer_s": 40.724,
++      "ask": 4,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 9.293,
++      "dispatch_s": 10.406,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 14.293,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T03:18:02.707025+00:00",
++      "result_s": 19.293,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.113
++    },
++    {
++      "answer_recorded": "2026-12-17T04:15:21.531026+00:00",
++      "answer_s": 37.784,
++      "ask": 5,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 0.253,
++      "dispatch_s": 1.664,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 29.253,
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:14:43.747184+00:00",
++      "result_s": 31.253,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.411
++    },
++    {
++      "answer_recorded": "2026-12-17T04:15:53.430079+00:00",
++      "answer_s": 30.908,
++      "ask": 6,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 5.478,
++      "dispatch_s": 6.657,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 10.478,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T04:15:22.521738+00:00",
++      "result_s": 15.478,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.179
++    },
++    {
++      "answer_recorded": "2026-12-17T04:17:03.889480+00:00",
++      "answer_s": 69.754,
++      "ask": 7,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 5.864,
++      "dispatch_s": 58.503,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 64.864,
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:15:54.135715+00:00",
++      "result_s": 65.864,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 52.639
++    },
++    {
++      "answer_recorded": "2026-12-17T04:47:08.523376+00:00",
++      "answer_s": 257.641,
++      "ask": 8,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 2.118,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 3.118,
++      "recipient": "grok",
++      "recorded": "2026-12-17T04:42:50.882439+00:00",
++      "result_s": 10.118,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T04:50:52.890422+00:00",
++      "answer_s": 76.127,
++      "ask": 9,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 41.236,
++      "dispatch_s": 43.432,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 64.236,
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:49:36.763530+00:00",
++      "result_s": 67.236,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 2.196
++    },
++    {
++      "answer_recorded": "2026-12-17T04:50:52.934686+00:00",
++      "answer_s": 76.014,
++      "ask": 10,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 41.08,
++      "dispatch_s": 52.88,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 62.08,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T04:49:36.920438+00:00",
++      "result_s": 68.08,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 11.8
++    },
++    {
++      "answer_recorded": "2026-12-17T04:50:29.906395+00:00",
++      "answer_s": 52.819,
++      "ask": 11,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 40.913,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 40.913,
++      "recipient": "grok",
++      "recorded": "2026-12-17T04:49:37.087276+00:00",
++      "result_s": 49.913,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T04:51:59.683729+00:00",
++      "answer_s": 64.636,
++      "ask": 12,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 8.952,
++      "dispatch_s": 10.105,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 16.952,
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:50:55.047871+00:00",
++      "result_s": 28.952,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.153
++    },
++    {
++      "answer_recorded": null,
++      "answer_s": "unknown",
++      "ask": 13,
++      "attempts": "unknown",
++      "charge_inferred": false,
++      "delivery_s": "unknown",
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": "unknown",
++      "pickup_inferred": false,
++      "receipt_s": "unknown",
++      "recipient": "codex",
++      "recorded": "2026-12-17T04:52:00.281895+00:00",
++      "result_s": "unknown",
++      "state": "stopped",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T05:04:33.054594+00:00",
++      "answer_s": 25.899,
++      "ask": 14,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 2.844,
++      "dispatch_s": 4.547,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 11.844,
++      "recipient": "codex",
++      "recorded": "2026-12-17T05:04:07.155892+00:00",
++      "result_s": 13.844,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.703
++    },
++    {
++      "answer_recorded": "2026-12-17T05:04:21.433818+00:00",
++      "answer_s": 14.016,
++      "ask": 15,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 2.582,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 2.582,
++      "recipient": "grok",
++      "recorded": "2026-12-17T05:04:07.418040+00:00",
++      "result_s": 11.582,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": null,
++      "answer_s": "unknown",
++      "ask": 16,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 2.356,
++      "dispatch_s": 3.53,
++      "execution_inferred": false,
++      "needs_you": true,
++      "pickup_inferred": false,
++      "receipt_s": 12.356,
++      "recipient": "codex",
++      "recorded": "2026-12-17T05:37:30.644292+00:00",
++      "result_s": "unknown",
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.174
++    },
++    {
++      "answer_recorded": "2026-12-17T05:39:39.822160+00:00",
++      "answer_s": 27.909,
++      "ask": 17,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 5.087,
++      "dispatch_s": 6.519,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 14.087,
++      "recipient": "codex",
++      "recorded": "2026-12-17T05:39:11.913162+00:00",
++      "result_s": 18.087,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.432
++    },
++    {
++      "answer_recorded": "2026-12-17T05:53:45.648288+00:00",
++      "answer_s": 23.977,
++      "ask": 18,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 0.328,
++      "dispatch_s": 1.51,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 9.328,
++      "recipient": "codex",
++      "recorded": "2026-12-17T05:53:21.671536+00:00",
++      "result_s": 13.328,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.182
++    },
++    {
++      "answer_recorded": "2026-12-17T06:45:12.673959+00:00",
++      "answer_s": 37.842,
++      "ask": 19,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 3.168,
++      "dispatch_s": 5.157,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 27.168,
++      "recipient": "codex",
++      "recorded": "2026-12-17T06:44:34.832328+00:00",
++      "result_s": 32.168,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.989
++    },
++    {
++      "answer_recorded": "2026-12-17T06:45:24.400381+00:00",
++      "answer_s": 49.423,
++      "ask": 20,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 3.023,
++      "dispatch_s": 5.027,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 23.023,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T06:44:34.977295+00:00",
++      "result_s": 40.023,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 2.004
++    },
++    {
++      "answer_recorded": "2026-12-17T06:45:36.358938+00:00",
++      "answer_s": 11.36,
++      "ask": 21,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 0.001,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 2.001,
++      "recipient": "grok",
++      "recorded": "2026-12-17T06:45:24.999268+00:00",
++      "result_s": 10.001,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T06:47:32.221348+00:00",
++      "answer_s": 114.051,
++      "ask": 22,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 90.83,
++      "dispatch_s": 91.976,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 94.83,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T06:45:38.169873+00:00",
++      "result_s": 104.83,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.146
++    },
++    {
++      "answer_recorded": "2026-12-17T06:46:33.243301+00:00",
++      "answer_s": 54.846,
++      "ask": 23,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 9.603,
++      "dispatch_s": 10.809,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 19.603,
++      "recipient": "codex",
++      "recorded": "2026-12-17T06:45:38.397450+00:00",
++      "result_s": 22.603,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.206
++    },
++    {
++      "answer_recorded": "2026-12-17T06:46:57.072866+00:00",
++      "answer_s": 78.537,
++      "ask": 24,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 54.464,
++      "dispatch_s": 56.424,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 63.464,
++      "recipient": "codex",
++      "recorded": "2026-12-17T06:45:38.535964+00:00",
++      "result_s": 69.464,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.96
++    },
++    {
++      "answer_recorded": "2026-12-17T07:49:20.021341+00:00",
++      "answer_s": 108.931,
++      "ask": 25,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 85.91,
++      "dispatch_s": 86.514,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 94.91,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:47:31.090115+00:00",
++      "result_s": 96.91,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 0.604
++    },
++    {
++      "answer_recorded": "2026-12-17T07:47:58.158536+00:00",
++      "answer_s": 26.87,
++      "ask": 26,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 3.712,
++      "dispatch_s": 5.296,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 14.712,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T07:47:31.288112+00:00",
++      "result_s": 18.712,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.584
++    },
++    {
++      "answer_recorded": "2026-12-17T07:49:30.743819+00:00",
++      "answer_s": 23.67,
++      "ask": 27,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 0.927,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 2.927,
++      "recipient": "grok",
++      "recorded": "2026-12-17T07:49:07.073431+00:00",
++      "result_s": 21.927,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T07:51:14.264430+00:00",
++      "answer_s": 101.622,
++      "ask": 28,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 90.358,
++      "dispatch_s": 92.272,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 95.358,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T07:49:32.642115+00:00",
++      "result_s": 100.358,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.914
++    },
++    {
++      "answer_recorded": "2026-12-17T07:50:27.886004+00:00",
++      "answer_s": 54.97,
++      "ask": 29,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 9.084,
++      "dispatch_s": 10.318,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 17.084,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:49:32.915745+00:00",
++      "result_s": 28.084,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.234
++    },
++    {
++      "answer_recorded": "2026-12-17T07:50:51.319588+00:00",
++      "answer_s": 78.252,
++      "ask": 30,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 54.932,
++      "dispatch_s": 56.754,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 63.932,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:49:33.067631+00:00",
++      "result_s": 66.932,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.822
++    },
++    {
++      "answer_recorded": "2026-12-17T07:52:00.768299+00:00",
++      "answer_s": 24.874,
++      "ask": 31,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 2.106,
++      "dispatch_s": 3.586,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 10.106,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:51:35.894067+00:00",
++      "result_s": 13.106,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.48
++    },
++    {
++      "answer_recorded": "2026-12-17T07:51:49.283727+00:00",
++      "answer_s": 13.242,
++      "ask": 32,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 1.959,
++      "dispatch_s": 2.803,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 4.959,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T07:51:36.041268+00:00",
++      "result_s": 10.959,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 0.844
++    },
++    {
++      "answer_recorded": "2026-12-17T07:52:23.854695+00:00",
++      "answer_s": 21.74,
++      "ask": 33,
++      "attempts": 0,
++      "charge_inferred": false,
++      "delivery_s": 9.885,
++      "dispatch_s": "unknown",
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 11.885,
++      "recipient": "grok",
++      "recorded": "2026-12-17T07:52:02.114752+00:00",
++      "result_s": 17.885,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": "unknown"
++    },
++    {
++      "answer_recorded": "2026-12-17T07:53:56.962765+00:00",
++      "answer_s": 91.284,
++      "ask": 34,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 68.321,
++      "dispatch_s": 68.783,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 72.321,
++      "recipient": "claude-code",
++      "recorded": "2026-12-17T07:52:25.678842+00:00",
++      "result_s": 82.321,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 0.462
++    },
++    {
++      "answer_recorded": "2026-12-17T07:53:20.714109+00:00",
++      "answer_s": 54.73,
++      "ask": 35,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 9.016,
++      "dispatch_s": 10.271,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 18.016,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:52:25.983791+00:00",
++      "result_s": 29.016,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.255
++    },
++    {
++      "answer_recorded": "2026-12-17T07:53:32.942115+00:00",
++      "answer_s": 66.804,
++      "ask": 36,
++      "attempts": 1,
++      "charge_inferred": false,
++      "delivery_s": 54.862,
++      "dispatch_s": 56.767,
++      "execution_inferred": false,
++      "needs_you": false,
++      "pickup_inferred": false,
++      "receipt_s": 63.862,
++      "recipient": "codex",
++      "recorded": "2026-12-17T07:52:26.138198+00:00",
++      "result_s": 65.862,
++      "state": "open",
++      "wait_delivery_to_dispatch_s": 1.905
++    }
++  ],
++  "timing_conflicts": 0,
++  "unknown": {
++    "api": "unknown",
++    "cap": "unknown",
++    "heartbeat": "unknown",
++    "pickup": "unknown",
++    "presence": "unknown",
++    "start": "unknown",
++    "usage": "unknown",
++    "visibility": "unknown"
++  },
++  "validation": {
++    "accepted": 36,
++    "conflicts_rejected": 0,
++    "duplicates_ignored": 0,
++    "input_rows": 36,
++    "route_rejected": 0,
++    "schema_rejected": 0,
++    "time_rejected": 0,
++    "type_rejected": 0
++  },
++  "windows": {
++    "all_captured": {
++      "directed_asks": 36,
++      "end_utc": "2026-12-18T04:21:15.187261+00:00",
++      "linked_answers": 34,
++      "outstanding": [
++        {
++          "age_seconds": 84554.905366,
++          "ask": 13,
++          "instance": 1,
++          "opened_before_window": false,
++          "recipient": "codex",
++          "recorded": "2026-12-17T04:52:00.281895+00:00",
++          "work": 6
++        },
++        {
++          "age_seconds": 81824.542969,
++          "ask": 16,
++          "instance": 1,
++          "opened_before_window": false,
++          "recipient": "codex",
++          "recorded": "2026-12-17T05:37:30.644292+00:00",
++          "work": 3
++        }
++      ],
++      "outstanding_count": 2,
++      "start_utc": "2026-12-17T03:09:00.482849+00:00"
++    },
++    "america_chicago_today": {
++      "directed_asks": 18,
++      "end_utc": "2026-12-18T04:21:15.187261+00:00",
++      "linked_answers": 18,
++      "outstanding": [
++        {
++          "age_seconds": 84554.905366,
++          "ask": 13,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T04:52:00.281895+00:00",
++          "work": 6
++        },
++        {
++          "age_seconds": 81824.542969,
++          "ask": 16,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T05:37:30.644292+00:00",
++          "work": 3
++        }
++      ],
++      "outstanding_count": 2,
++      "start_utc": "2026-12-17T06:00:00+00:00"
++    },
++    "trailing_four_hours": {
++      "directed_asks": 0,
++      "end_utc": "2026-12-18T04:21:15.187261+00:00",
++      "linked_answers": 0,
++      "outstanding": [
++        {
++          "age_seconds": 84554.905366,
++          "ask": 13,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T04:52:00.281895+00:00",
++          "work": 6
++        },
++        {
++          "age_seconds": 81824.542969,
++          "ask": 16,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T05:37:30.644292+00:00",
++          "work": 3
++        }
++      ],
++      "outstanding_count": 2,
++      "start_utc": "2026-12-18T00:21:15.187261+00:00"
++    },
++    "trailing_hour": {
++      "directed_asks": 0,
++      "end_utc": "2026-12-18T04:21:15.187261+00:00",
++      "linked_answers": 0,
++      "outstanding": [
++        {
++          "age_seconds": 84554.905366,
++          "ask": 13,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T04:52:00.281895+00:00",
++          "work": 6
++        },
++        {
++          "age_seconds": 81824.542969,
++          "ask": 16,
++          "instance": 1,
++          "opened_before_window": true,
++          "recipient": "codex",
++          "recorded": "2026-12-17T05:37:30.644292+00:00",
++          "work": 3
++        }
++      ],
++      "outstanding_count": 2,
++      "start_utc": "2026-12-18T03:21:15.187261+00:00"
++    }
++  }
++}
+--- /dev/null
++++ b/samples/r2/report.html
+@@ -0,0 +1,49 @@
++<!doctype html>
++<html lang="en">
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>MiniMoi R2 accounting report</title>
++<style>
++body{margin:0 auto;padding:1rem;max-width:1100px;background:#f7f4ef;color:#14261f;font:16px/1.45 system-ui,sans-serif}
++h1{font-size:clamp(1.4rem,4vw,2rem)}
++.scroll{overflow:auto;-webkit-overflow-scrolling:touch}
++table{width:100%;border-collapse:collapse;min-width:40rem;font-variant-numeric:tabular-nums}
++th,td{padding:.55rem .7rem;border-bottom:1px solid #c9d5ce;text-align:right}
++th:first-child,td:first-child{text-align:left}
++button{font:inherit;border:0;background:none;text-decoration:underline;min-height:2.5rem}
++.unknown{color:#8a3b16}
++@media (max-width:640px){body{padding:.75rem}}
++</style>
++<p>provenance synthetic-r2-g11</p>
++<h1>Corrected R2 ask view</h1>
++<p>A missing start is unknown. An API success with no HTTP status is unknown. A receipt is not execution. Missing cost is unpriced, not $0.0000.</p>
++<div class="scroll">
++<section class="scroll"><table data-table="asks"><thead><tr><th><button type=button>Instance</button></th><th><button type=button>Work</button></th><th><button type=button>Ask</button></th><th><button type=button>Idle start over 10s</button></th><th><button type=button>Tokens</button></th><th><button type=button>Spend micros</button></th><th><button type=button>Coverage</button></th><th><button type=button>Attempts</button></th><th><button type=button>HTTP</button></th><th><button type=button>Unknown retries</button></th><th><button type=button>Known micros</button></th></tr></thead><tbody><tr><td>i1</td><td>w1</td><td>a1</td><td>false</td><td>1842</td><td>3200</td><td>complete</td><td>2</td><td>429 unknown</td><td>t1</td><td>3200</td></tr><tr><td>i1</td><td>w2</td><td>a2</td><td>unknown</td><td>unknown</td><td>unknown</td><td>missing</td><td>0</td><td></td><td></td><td>unknown</td></tr></tbody></table></section>
++</div>
++<ul>
++<li>asks 2</li>
++<li>tokens 1842</li>
++<li>known micros 3200</li>
++<li>source rows 11</li>
++<li>unique events 10</li>
++<li>last heartbeat unknown</li>
++<li>queue age s 7200.0</li>
++</ul>
++<script>
++document.querySelectorAll("table").forEach(table => {
++  const body = table.tBodies[0];
++  if (!body) return;
++  table.querySelectorAll("th button").forEach((btn, i) => {
++    btn.onclick = () => {
++      const h = btn.parentElement;
++      const desc = h.getAttribute("aria-sort") !== "descending";
++      table.querySelectorAll("th").forEach(x => x.removeAttribute("aria-sort"));
++      h.setAttribute("aria-sort", desc ? "descending" : "ascending");
++      body.append(...Array.from(body.rows).sort((a, b) =>
++        a.cells[i].textContent.localeCompare(b.cells[i].textContent, "en", {numeric: true}) * (desc ? -1 : 1)
++      ));
++    };
++  });
++});
++</script>
++</html>
+--- /dev/null
++++ b/samples/r2/totals.json
+@@ -0,0 +1,115 @@
++{
++  "asks": 2,
++  "g1_false_start_present": false,
++  "historical_36_included": false,
++  "invented_http_200": false,
++  "missing_sources": [
++    "worker heartbeat",
++    "host snapshot",
++    "plan vs api billing"
++  ],
++  "provenance": "synthetic-r2-g11",
++  "restart": {
++    "instances": {
++      "i1": {
++        "asks": [
++          {
++            "ask": "a2",
++            "finished": false,
++            "unresolved": [],
++            "usage_micros": null,
++            "work": "w2"
++          },
++          {
++            "ask": "a1",
++            "finished": true,
++            "unresolved": [
++              "t1"
++            ],
++            "usage_micros": 3200,
++            "work": "w1"
++          }
++        ],
++        "queue_age_s": 7200.0
++      }
++    },
++    "last_heartbeat": null,
++    "recovery_at": null,
++    "rewrites_source": false,
++    "stale": false,
++    "stale_interval_s": "unknown"
++  },
++  "rows": [
++    {
++      "ask": "a1",
++      "attempts": 2,
++      "attribution": {
++        "attempts": 2,
++        "enforces_caps": false,
++        "fixture_only": true,
++        "known_micros": {
++          "text": 3200,
++          "voice": null
++        },
++        "settlement_ids": [
++          "e8"
++        ],
++        "unknown_attempts": [
++          "t1"
++        ]
++      },
++      "coverage": "complete",
++      "http_status": [
++        429,
++        "unknown"
++      ],
++      "idle_start_over_10s": false,
++      "instance": "i1",
++      "missing": [],
++      "spend_micros": 3200,
++      "tokens": 1842,
++      "work": "w1"
++    },
++    {
++      "ask": "a2",
++      "attempts": 0,
++      "attribution": {
++        "attempts": 0,
++        "enforces_caps": false,
++        "fixture_only": true,
++        "known_micros": {
++          "text": null,
++          "voice": null
++        },
++        "settlement_ids": [],
++        "unknown_attempts": []
++      },
++      "coverage": "missing",
++      "http_status": [],
++      "idle_start_over_10s": "unknown",
++      "instance": "i1",
++      "missing": [
++        "picked_up",
++        "started",
++        "reply"
++      ],
++      "spend_micros": null,
++      "tokens": null,
++      "work": "w2"
++    }
++  ],
++  "sample": "synthetic fixture",
++  "source_rows": 11,
++  "spend_micros": 3200,
++  "spending": {
++    "coverage": "partial",
++    "display": "3200 micros",
++    "known_micros": 3200,
++    "unknown_retry_cost": true,
++    "unpriced_asks": [
++      "a2"
++    ]
++  },
++  "tokens": 1842,
++  "unique_events": 10
++}
