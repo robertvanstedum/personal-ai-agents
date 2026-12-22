@@ -190,6 +190,10 @@ class Broker:
             if not op or not data or self.stale or not self.writable:
                 raise ValueError("Save unavailable. Keep local draft and retry.")
             old = self.read(ctx, base) if base else None
+            suffix = (name or (old.path if old else "")).rsplit(".", 1)
+            if len(suffix) == 2 and suffix[1] in ("pptx", "docx", "xlsx", "pdf"):
+                from .artifacts import scan
+                scan(data, suffix[1])
             if old:
                 space = old.space
                 if old.commit or not old.path.endswith((".txt", ".md", ".pptx", ".xlsx", ".pdf", ".docx")) or old.file in self.pending:
