@@ -322,3 +322,47 @@ def test_stop_refusal_suppresses_payload_even_if_readback_unavailable(cos, monke
     result=cos._history_answer({'conversation_id':DEFAULT_CONVERSATION_ID,'turn_id':TURN_ID},payload,'html_text','Stop',[])
     assert result['failure_code']=='owner_stop'
     assert 'Late secret' not in payload['reply'] and 'files' not in payload
+
+
+def test_unavailable_history_after_stop_hides_late_answer_and_is_503(cos, monkeypatch):
+    def down(*a, **kw):
+        raise OSError('synthetic history down')
+    monkeypatch.setattr(cos._history, 'answer', down)
+    monkeypatch.setattr(cos._history, 'turn', down)
+    payload = {'reply': 'Late secret answer', 'files': [{'path': 'late.txt'}]}
+    result = cos._history_answer(
+        {'conversation_id': DEFAULT_CONVERSATION_ID, 'turn_id': TURN_ID}, payload, 'html_text', 'Stop', [])
+    assert result['refused'] == 'history_unavailable' and result['saved'] is False
+    assert 'Late secret' not in payload['reply'] and 'files' not in payload
+    body, code = cos._with_history(
+        {'conversation_id': DEFAULT_CONVERSATION_ID, 'turn_id': TURN_ID},
+        {'reply': 'Late secret answer', 'files': [{'path': 'late.txt'}]}, 'html_text', 'Stop', [])
+    assert code == 503 and body['history']['refused'] == 'history_unavailable'
+    assert 'CoS error' not in body['reply']
+
+
+def test_send_unavailable_history_after_stop_does_not_resend(cos, monkeypatch):
+    def down(*a, **kw):
+        raise OSError('synthetic history down')
+    monkeypatch.setattr(cos._history, 'answer', down)
+    monkeypatch.setattr(cos._history, 'turn', down)
+    client = cos.app.test_client()
+    first = _send(client)
+    assert first.status_code == 503
+    assert first.json['history']['refused'] == 'history_unavailable'
+    assert first.json['history']['saved'] is False
+    assert 'CoS error' not in first.json['reply']
+    assert 'Reply 1' not in first.json['reply']
+    assert len(cos._test_sent) == 1
+    again = _send(client)
+    assert again.status_code in (202, 409, 503)
+    assert len(cos._test_sent) == 1
+
+
+def test_stop_check_fails_closed_when_history_cannot_be_read(cos, monkeypatch):
+    monkeypatch.setattr(cos.send_now, 'enabled', lambda: True)
+    monkeypatch.setattr(cos._history, 'turn', lambda *a, **kw: (_ for _ in ()).throw(OSError('synthetic history down')))
+    r = _send(cos.app.test_client())
+    assert r.status_code == 503 and r.json['history'] == {'refused': 'history_unavailable'}
+    assert 'Stopped before the reply started' not in r.json['reply']
+    assert len(cos._test_sent) == 0

@@ -1998,23 +1998,28 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         serialized = send_now.enabled() and channel == "html_text"
         handle = None
         execution = ExitStack()
+        history_code = 200
         try:
             backend_id = (cos_history.backend_session(kept["conversation_id"]) if kept
                           else body.get("conversation_id") or "owner")
             if serialized:
                 execution.enter_context(owner_execution(send_now.execution, kept, backend_id))
-            if serialized and kept and _history.turn(kept["conversation_id"], kept["turn_id"]).get("failure_code") == "owner_stop":
-                return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
-                                                                                     failure_code="owner_stop")}, 200
+            if serialized and kept:
+                try:
+                    stopped = _history.turn(kept["conversation_id"], kept["turn_id"]).get("failure_code") == "owner_stop"
+                except OSError:
+                    _log_file("history_unavailable", "canonical history could not be read after Stop")
+                    return {"reply": "Not sent: CoS couldn't confirm Stop. Your draft is preserved.",
+                            "history": {"refused": "history_unavailable"}}, 503
+                if stopped:
+                    return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
+                                                                                         failure_code="owner_stop")}, 200
             if kept and not immediate and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
                 if payload is not None:
                     payload.update(turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
-                    payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
-                    if not payload["history"].get("reply_saved"):
-                        payload.pop("files", None)
-                    return payload, 200
+                    return _with_history(kept, payload, channel, owner_text, attachment_names)
             before = _cos_files.snapshot() if _cos_files is not None else None
             routed = model_route.for_turn(_history, kept["conversation_id"], owner_text,
                                           attached=bool(attachments),
@@ -2051,7 +2056,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                     # No file reached the outbox: a sentence claiming a saved or downloadable file is untrue (claim_truth).
                     payload["reply"], _ = enforce_file_claims(payload["reply"])
             if kept:
-                payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
+                payload, history_code = _with_history(kept, payload, channel, owner_text, attachment_names)
         except BaseException as exc:
             if kept:
                 if route_state and route_state.get("attempts"):
@@ -2083,7 +2088,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             # Keep this relative so the same response works both directly at
             # /ui/confer and through the portal's /app/cos/ui/confer proxy.
             payload["speech_url"] = f"speech/{result.turn_id}"
-        return payload, 200
+        return payload, history_code
     except ValueError as e:
         return {"reply": str(e)}, 400
     except ProviderUnavailableError as e:
@@ -2249,6 +2254,16 @@ def _history_fail(kept: dict, exc: BaseException) -> None:
         _log_file("history_fail_unrecorded", f"turn {kept['turn_id']} failed ({code}) but was not recorded")
 
 
+def _with_history(kept: dict, payload: dict, channel: str, owner_text: str, attachment_names: list) -> tuple[dict, int]:
+    """Attach the canonical history result. Unavailable history after Stop is 503, never a generic 500."""
+    payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
+    if not payload["history"].get("reply_saved"):
+        payload.pop("files", None)
+    if payload["history"].get("refused") == "history_unavailable":
+        return payload, 503
+    return payload, 200
+
+
 def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, attachment_names: list) -> dict:
     """Put the reply on its own turn, then write the recall log as the history's projection."""
     try:
@@ -2276,9 +2291,14 @@ def _history_answer(kept: dict, payload: dict, channel: str, owner_text: str, at
                 turn = _history.fail(kept["conversation_id"], kept["turn_id"], "history_answer_unavailable")
         except (cos_history.HistoryRefused, OSError):
             turn = None
-        if not (turn and turn.get("reply_text") == payload["reply"]):
+        if turn is None:
+            payload["reply"] = "Not confirmed: CoS couldn't read history after Stop. Your draft is preserved."
+            payload.pop("files", None)
             return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
-                    "status": turn["status"] if turn else "pending", "saved": True, "reply_saved": False}
+                    "status": "pending", "saved": False, "reply_saved": False, "refused": "history_unavailable"}
+        if not (turn.get("reply_text") == payload["reply"]):
+            return {"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"],
+                    "status": turn["status"], "saved": True, "reply_saved": False}
         # A confirmed saved answer still needs its recall projection below.
     try:
         from core.pending_actions.roots import cos_store

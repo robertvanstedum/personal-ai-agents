@@ -49,9 +49,12 @@
         button.textContent = result.stop_requested ? 'Stop requested' : 'Answer already saved';
         state.textContent = result.stop_requested ? 'Stop requested; already-started work may still finish.' : 'Saved';
         signature = ''; await reload();
-      } catch (_) {
+      } catch (err) {
         if (!current()) return;
-        button.disabled = false; state.textContent = 'Stop not confirmed. You can try Stop again.';
+        button.disabled = false;
+        state.textContent = /history_unavailable/i.test(String(err && err.message))
+          ? 'Stop not confirmed: history is unavailable. You can try Stop again.'
+          : 'Stop not confirmed. You can try Stop again.';
       }
     };
     return button;

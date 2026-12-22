@@ -664,8 +664,12 @@ async function deliver(text, files, requestId) {
       window.cosHistory.uncertain(data?.history);
       restore();
       const confirmedRefusal = resp.status === 403 && data?.error === 'csrf';
+      const historyGone = resp.status === 503 && data?.history?.refused === 'history_unavailable';
       window.MiniMoiNotices?.show('cos-chat:' + conversationId + ':' + requestId, confirmedRefusal
         ? 'Message was not sent: request verification failed. Your draft is preserved.'
+        : historyGone
+          ? (typeof data?.reply === 'string' && data.reply.trim() ? data.reply + ' ' : '')
+            + 'Stop is not confirmed. History is unavailable. Your draft is preserved; check the record before retrying.'
         : (resp.status === 400 && typeof data?.reply === 'string' && data.reply.trim())
           ? data.reply + ' Your draft is preserved.'
           : 'Delivery is unconfirmed. Your draft is preserved; check the record before retrying.');

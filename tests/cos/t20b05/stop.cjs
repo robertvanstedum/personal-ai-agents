@@ -8,10 +8,10 @@ function fixture(){
  c.window.cosHistory=c;c.runTurn({request_id:'1',conversation_id:'A'},h);return {c,h,polls,words}
 }
 const tick=()=>new Promise(r=>setImmediate(r));
-for(const mode of ['confirmed','refused','failed','stale'])test(mode,async()=>{
+for(const mode of ['confirmed','refused','failed','stale','unavailable'])test(mode,async()=>{
  const {c,h,polls,words}=fixture();await tick();polls.shift()();await tick();
- c.api=async()=>{if(mode==='failed')throw Error();if(mode==='stale')c.generation++;return {stop_requested:mode!=='refused'}};
+ c.api=async()=>{if(mode==='failed')throw Error();if(mode==='unavailable')throw Error('history_unavailable');if(mode==='stale')c.generation++;return {stop_requested:mode!=='refused'}};
  await h.b.onclick();polls.shift()();await tick();
- if(mode==='confirmed'){assert.match(words.textContent,/stop/i);assert.doesNotMatch(words.textContent,/Stale progress/);assert.equal(polls.length,1)}
- else assert.equal(words.textContent,'Stale progress')
+ if(mode==='confirmed'){assert.match(words.textContent,/stop/i);assert.doesNotMatch(words.textContent,/Stale progress/);assert.equal(polls.length,1);assert.match(c.state.textContent,/Stop requested/)}
+ else {assert.equal(words.textContent,'Stale progress');if(mode==='unavailable')assert.match(c.state.textContent,/history is unavailable/i);else if(mode==='failed')assert.match(c.state.textContent,/Stop not confirmed/)}
 });
