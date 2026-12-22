@@ -54,11 +54,11 @@ _SERVED_FIELD = re.compile(r"[A-Za-z0-9._:/-]{1,80}")
 # state, about nine calls, and the sixth was refused on its first live run (Dev, 27 Nov 2026).
 # cos_send_telegram (#789): one send per message is kept by its delivery record; the limit only caps retries after a refusal.
 LIMITS = {"cos_actions": 20, "cos_tasks": 12, "cos_board": 20, "cos_send_to_mc": 3, "cos_send_telegram": 3,
-          "cos_vault": 2, "cos_output": 5}
+          "cos_vault": 2, "cos_output": 5, "cos_shared_lookup": 5}
 NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 # What a spoken lookup's turn may do (Robert, 8 Nov: reads need no yes, writes still do): read only. Anything else on
 # such a turn is refused before admission, so nothing changes and no quota is spent.
-READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"})}
+READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"}), "cos_shared_lookup": frozenset({"lookup"})}
 READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                      "and tell him that a change needs him to ask for it, so he can confirm it.")
 _log = logging.getLogger("cos_tools")
@@ -279,6 +279,10 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("refused", "tool_unavailable", "Not sent: Telegram is not set up on this host.")
         if name == "cos_vault" and vault is None:
             return _answer("refused", "tool_unavailable", "The Vault is not connected here, so nothing was searched.")
+        if name == "cos_shared_lookup":
+            from core.shared_files.host_inject import enabled as planning_enabled
+            if not planning_enabled():
+                return _answer("refused", "tool_unavailable", "Planning lookup is not connected here, so nothing was read.")
         ids = sealed()
         try:
             user = session_user(ids["session_key"], ids["agent_id"], allowed)
@@ -287,7 +291,10 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                                        instance_id=ids["instance_id"], agent_id=ids["agent_id"],
                                        session_user=user, **kwargs)
             args = dict(body["arguments"])
-            op = args.pop("operation", None)
+            if name == "cos_shared_lookup":
+                op = args.get("operation", "lookup")
+            else:
+                op = args.pop("operation", None)
             if not isinstance(op, str):
                 return _answer("refused", "arguments_invalid", "Name the operation, so nothing was done.")
             if binding.read_only and op not in READ_OPERATIONS.get(name, ()):
@@ -301,11 +308,41 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             if draft_refused(name, op, turn_id=binding.turn_id, run_id=ids["run_id"]):
                 _log.info("cos tool %s refused: draft (%s)", name, op[:24])
                 return _answer("refused", "draft", draft_refusal)
-            bound_call = bindings.admit(binding, tool=name, tool_call_id=ids["tool_call_id"],
-                                        instance_id=ids["instance_id"], session_user=user, limit=LIMITS[name])
+            if name != "cos_shared_lookup":
+                bound_call = bindings.admit(binding, tool=name, tool_call_id=ids["tool_call_id"],
+                                            instance_id=ids["instance_id"], session_user=user, limit=LIMITS[name])
         except NotBound as exc:
             _log.info("cos tool %s refused: %s", name, exc.code)
             return _answer("refused", exc.code, "This call does not belong to a live CoS turn, so nothing was done.")
+        if name == "cos_shared_lookup":
+            from core.shared_files.host_inject import adapter as planning_adapter, journal as planning_journal, kwargs as planning_kwargs
+            from core.shared_files.host_lookup import cos_lookup
+            try:
+                hits = cos_lookup(
+                    planning_adapter(binding.principal),
+                    bindings,
+                    dict(run_id=ids["run_id"], tool_call_id=ids["tool_call_id"],
+                         instance_id=ids["instance_id"], agent_id=ids["agent_id"], session_user=user),
+                    lambda b: getattr(b, "origin", None) == "owner" and getattr(b, "scope", None) == "owner",
+                    LIMITS[name],
+                    {key: args[key] for key in ("planning", "view") if key in args},
+                    calls=planning_journal(),
+                    deliver=lambda _binding, result: result,
+                    **planning_kwargs(),
+                )
+            except PermissionError:
+                return _answer("refused", "lookup_denied", "Planning lookup was refused, so nothing was read.")
+            except LookupError:
+                return _answer("refused", "lookup_unavailable", "That Planning view is not available.")
+            except ValueError:
+                return _answer("refused", "arguments_invalid", "Name the planning id and view, so nothing was read.")
+            except Exception:
+                _log.exception("cos tool cos_shared_lookup: outcome unconfirmed")
+                return _answer("unknown", "tool_outcome_unconfirmed",
+                               "CoS could not confirm the Planning lookup. Do not repeat it; tell Robert.")
+            rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision, "checked": hit.checked}
+                    for hit in hits]
+            return _answer("done", "ok", "Planning lookup complete.", {"hits": rows})
         if name == "cos_output":
             if op != "stage" or binding.agent_entry != "cos-agent-a" or binding.scope != "owner":
                 return _answer("refused", "output_denied", "File refused.")

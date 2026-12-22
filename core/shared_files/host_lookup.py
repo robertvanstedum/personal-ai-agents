@@ -7,9 +7,16 @@ import sqlite3
 from uuid import UUID
 
 from core.shared_files.broker import Context
-from core.mc_tools import binding as mc
-from domains.cos.history import backend_session
 from core.shared_files.turn_lookup import PrivateTurn, bind_lookup
+
+try:
+    from core.mc_tools import binding as mc
+except ImportError:  # CoS scheduler image has no MC catalogue
+    mc = None
+try:
+    from domains.cos.history import backend_session
+except ImportError:  # portal image has no CoS history
+    backend_session = None
 
 
 class Calls:
@@ -61,6 +68,8 @@ def _lookup(adapter, actor, binding, chat, resolve, private_owner, admit, hold,
 
 def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
                calls, deliver, snapshots=None, clock=None, max_age=None):
+    if backend_session is None:
+        raise PermissionError
     headers = dict(sealed)
     def resolve():
         return store.resolve(**headers, wait_s=0)
@@ -91,6 +100,8 @@ def cos_lookup(adapter, store, sealed, private_owner, limit, arguments, *,
 
 def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
               calls, deliver, snapshots=None, clock=None, max_age=None):
+    if mc is None:
+        raise PermissionError
     headers = dict(sealed)
     if headers['agent_id'] != 'mc-chat':
         raise PermissionError

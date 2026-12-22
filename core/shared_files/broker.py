@@ -9,10 +9,6 @@ from secrets import token_hex
 from threading import RLock
 from time import time
 
-from pypdf import PdfReader
-
-
-
 def pdf(text):
     # Two constant synthetic pages. No additional image dependencies.
     if text not in ("Only phase one is authorized.", "Fixture export"):
@@ -69,6 +65,7 @@ class Version:
 
     def text(self):
         if self.path.endswith(".pdf"):
+            from pypdf import PdfReader
             return PdfReader(BytesIO(self.data)).pages[0].extract_text().strip()
         if self.path.endswith((".txt", ".md")):
             return self.data.decode()
