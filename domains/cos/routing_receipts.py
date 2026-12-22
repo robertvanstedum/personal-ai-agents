@@ -19,6 +19,7 @@ ALLOWED_RECEIPT_KEYS = frozenset({
     "deployment_id",
     "served_provider",
     "served_model",
+    "requested_model",
     "latency_ms",
     "input_tokens",
     "output_tokens",
@@ -74,6 +75,11 @@ def validate_receipt(payload: object) -> dict:
     if fallback_reason is not None and not isinstance(fallback_reason, str):
         raise ValueError("routing receipt fallback_reason must be text")
     normalized["fallback_reason"] = fallback_reason
+    if "requested_model" in payload:
+        requested = payload.get("requested_model")
+        if not isinstance(requested, str) or not requested.strip():
+            raise ValueError("routing receipt requested_model is required")
+        normalized["requested_model"] = requested.strip()
     return normalized
 
 
