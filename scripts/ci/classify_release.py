@@ -86,6 +86,7 @@ def _is_release_only(path: str) -> bool:
         or path in GUILD_LOCAL_TOOLS
         or path in MC_RUNNER_LOCAL_FILES
         or path.startswith("services/agent_installer/")
+        or path.startswith(PRIVATE_SERVER_PREFIXES)
         or path.startswith(OPS_ONLY_PREFIXES)
         or path in OPS_ONLY_FILES
         or path in MC_HOST_INSTALL_FILES
@@ -93,6 +94,13 @@ def _is_release_only(path: str) -> bool:
         or path.startswith(VAULT_EMBEDDER_IMAGE_PREFIXES)
         or path.startswith(MC_PERSONA_TOOL_PREFIXES)
     )
+
+
+# The private server (INIT-2026-0034, spec v0.1 step 1): a read-only MCP server an agent command line starts for
+# itself, the processes it serves, and the script that attaches it on a machine. No service image, compose file or
+# workflow starts or imports any of it (tests/private_server guards this). Without this line the three folders are
+# unknown paths, and a change to a process text would be a full nine-service release for files no service reads.
+PRIVATE_SERVER_PREFIXES = ("services/private_server/", "processes/", "scripts/private_server/")
 
 
 # Operator scripts no service image runs. scripts/credentials/ holds the
