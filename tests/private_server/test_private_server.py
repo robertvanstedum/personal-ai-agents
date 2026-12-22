@@ -713,7 +713,25 @@ def test_nothing_else_in_the_repository_uses_the_package():
             continue
         if 'private_server' in text:
             users.append(name)
-    assert users == []
+    # The release classifier names the folders so that a change to them deploys nothing. It runs in CI only and
+    # starts nothing; it is the one file allowed to mention the package.
+    assert users == ['scripts/ci/classify_release.py']
+
+
+def test_a_change_to_the_private_server_deploys_nothing():
+    from scripts.ci.classify_release import ALL_SERVICES, classify
+    own = ['services/private_server/__init__.py', 'services/private_server/__main__.py',
+           'services/private_server/library.py', 'services/private_server/protocol.py',
+           'services/private_server/record.py', 'processes/code-comments/SKILL.md',
+           'processes/development-method/SKILL.md', 'processes/document-header/SKILL.md',
+           'scripts/private_server/attach_local.sh', 'tests/private_server/run_stand_in.py',
+           'tests/private_server/test_private_server.py']
+    assert classify(own) == ('documents', ())
+    # A folder with a similar name does not inherit the rule, and the rule does not hide a real service change.
+    for near in ('services/private_server_extra/start.py', 'processes_extra/x/SKILL.md',
+                 'scripts/private_server_extra/run.sh'):
+        assert classify([near]) == ('full', ALL_SERVICES), near
+    assert classify(own + ['services/private_server_extra/start.py']) == ('full', ALL_SERVICES)
 
 
 def test_the_package_uses_only_the_standard_library_and_itself():
