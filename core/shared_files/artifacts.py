@@ -4,7 +4,6 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from xml.etree import ElementTree as ET
 from docx import Document
 from pypdf import PdfReader
-from reportlab.pdfgen.canvas import Canvas
 
 
 NS = {
@@ -317,6 +316,8 @@ def generate(extension, text):
     elif extension == "xlsx":
         data = _xlsx(text)
     elif extension == "pdf":
+        from reportlab.pdfgen.canvas import Canvas
+
         buffer = BytesIO()
         document = Canvas(buffer)
         document.drawString(36, 740, text)
