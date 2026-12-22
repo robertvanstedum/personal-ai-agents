@@ -364,3 +364,16 @@ test('output requires explicit injection and a sealed call', async () => {
   await tool.execute('call-2',sealed.params);
   assert.ok(fetchImpl.calls.some(c => c.url.endsWith('/tools/cos_output')));
 });
+
+test('planning lookup is offered on owner agent and sealed', async () => {
+  const {tools, h, context, fetchImpl} = rig();
+  const tool = tools.find(t => t.name === 'cos_shared_lookup');
+  assert.ok(tool);
+  const params = {operation:'lookup', planning:'INIT-2026-0035', view:'working'};
+  assert.equal((await tool.execute('call-1', params)).details.status, 'refused');
+  const sealed = h({toolName:'cos_shared_lookup',params}, {...context,runId:RUN,toolCallId:'call-2'});
+  await tool.execute('call-2', sealed.params);
+  assert.ok(fetchImpl.calls.some(c => c.url.endsWith('/tools/cos_shared_lookup')));
+  const meeting = rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}});
+  assert.equal(meeting.tools.some(t => t.name === 'cos_shared_lookup'), false);
+});

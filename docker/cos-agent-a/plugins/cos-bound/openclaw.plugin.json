@@ -43,7 +43,8 @@
       "cos_send_to_mc",
       "cos_send_telegram",
       "cos_vault",
-      "cos_output"
+      "cos_output",
+      "cos_shared_lookup"
     ]
   }
 }

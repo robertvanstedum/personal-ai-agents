@@ -20,7 +20,7 @@ export const NATIVE = new Set(['write', 'edit', 'exec', 'apply_patch', 'process'
 // Meeting entries (review S2/S3): the hook is the second gate behind the config deny list. cos-meeting may call only
 // the bound tools named here, bounded search and public issue reads; cos-closed (a room with anyone outside Robert's team) may call nothing.
 export const RESTRICTED = Object.freeze({'cos-meeting': new Set(['cos_actions', 'cos_tasks', 'cos_vault', 'cos_github_issues', 'web_search']), 'cos-closed': new Set()});
-export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault', 'cos_output']);
+export const BOUND = new Set(['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault', 'cos_output', 'cos_shared_lookup']);
 const STATE = Symbol.for('cos-bound/process-state/v1');
 globalThis[STATE] ??= Object.freeze({instance: randomBytes(16).toString('hex'), sealKey: randomBytes(32)});
 export const INSTANCE = globalThis[STATE].instance;
@@ -180,6 +180,14 @@ const OUTPUT_SPEC = {
   parameters: {type: 'object', additionalProperties: false, required: ['operation','name','text'],
     properties: {operation: {type: 'string', enum: ['stage']}, name: str, text: str}}
 };
+const LOOKUP_SPEC = {
+  name: 'cos_shared_lookup', label: 'Look up Planning Studio',
+  description: 'Read an authorized Planning Studio snapshot for this turn: working, branch, or published. Use planning as the INIT id and view as working, branch, or published. Read only. At most five lookups per message.',
+  parameters: {type: 'object', additionalProperties: false, required: ['operation','planning','view'],
+    properties: {operation: {type: 'string', enum: ['lookup']},
+      planning: {type: 'string', minLength: 1, maxLength: 80},
+      view: {type: 'string', enum: ['working', 'branch', 'published']}}}
+};
 export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, agents, acceptCredentialReadableBy = [], sealer = PROCESS_SEALER,
                              instance = INSTANCE, fetchImpl = fetch}) {
   const url = endpointUrl(endpoint);
@@ -224,7 +232,8 @@ export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, 
                   {message: result.message, status: result.status, code: result.code, data: result.data});
     };
     const offered = [ACTIONS_SPEC, TASKS_SPEC, BOARD_SPEC, SEND_TO_MC_SPEC, SEND_TELEGRAM_SPEC, VAULT_SPEC,
-      ...(outputEnabled === true && agentId === 'cos-agent-a' ? [OUTPUT_SPEC] : [])]
+      ...(outputEnabled === true && agentId === 'cos-agent-a' ? [OUTPUT_SPEC] : []),
+      ...(agentId === 'cos-agent-a' ? [LOOKUP_SPEC] : [])]
       .filter(spec => !Object.hasOwn(RESTRICTED, agentId) || RESTRICTED[agentId].has(spec.name));
     return offered.map(spec => ({...spec, execute: run(spec)}));
   };
@@ -348,5 +357,5 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   api.on('model_call_ended', servedHook({agents, url, token}));
   announcer({url, token}).start();          // before any turn's first call (review M3)
   api.registerTool(factory, {names: ['cos_actions', 'cos_tasks', 'cos_board', 'cos_send_to_mc', 'cos_send_telegram', 'cos_vault',
-    ...(config.outputEnabled === true ? [OUTPUT_SPEC.name] : [])]});
+    ...(config.outputEnabled === true ? [OUTPUT_SPEC.name] : []), LOOKUP_SPEC.name]});
 }};
