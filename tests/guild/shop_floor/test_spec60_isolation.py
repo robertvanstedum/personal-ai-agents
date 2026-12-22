@@ -54,6 +54,14 @@ def test_without_since_track_adopts_and_follows_all(monkeypatch):
     assert store.followed == [("legacy", 1), ("t16", 2)]
 
 
+def test_to_send_skips_unbriefed_when_isolated():
+    os.environ["MINIMOI_THREAD_DELEGATION"] = "1"
+    os.environ["MINIMOI_THREAD_DELEGATION_SINCE"] = "2026-12-22T21:15:00Z"
+    store = Store()
+    sent = d.to_send(store)
+    assert [a["work"] for a in sent] == ["t16"]
+
+
 def test_with_since_skips_legacy_and_does_not_track(monkeypatch):
     os.environ["MINIMOI_THREAD_DELEGATION"] = "1"
     os.environ["MINIMOI_THREAD_DELEGATION_SINCE"] = "2026-12-22T21:15:00Z"

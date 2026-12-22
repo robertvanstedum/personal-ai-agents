@@ -184,6 +184,7 @@ function show(view) {
   question(view);
   $('presence').textContent = [...view.presence, ...(view.programs || [])].map(p => `${p.name}: ${p.state}`).join(' · ');
   $('empty').hidden = Boolean(view.thread);
+  $('brief').hidden = root.dataset.delegation !== '1' || (view.thread && view.thread.state === 'concluded');
   $('add').hidden = !view.thread || view.thread.state === 'concluded';
   $('stop').hidden = !view.thread || view.thread.state !== 'open';
   $('resume').hidden = !view.thread || view.thread.state !== 'stopped';
@@ -220,8 +221,7 @@ function show(view) {
   $('reached').textContent = view.cursors.filter(c => c.participant !== 'mc' && c.participant !== 'owner' && c.through)
     .map(c => `${names[c.participant] || c.participant} has received up to #${c.through}`).join(' · ');
   report();
-  $('waiting').replaceChildren(...view.waiting.map(w => askLine(w, view)));
-  $('brief').hidden = root.dataset.delegation !== '1' || !view.thread || view.thread.state !== 'open';
+  $('waiting').replaceChildren(...(view.waiting || []).map(w => askLine(w, view)));
   proposals(view);
   outcome(view);
   attention(view);
@@ -399,11 +399,17 @@ function commandId() {
   return crypto.randomUUID();
 }
 
+const askBusy = {};
+const askIds = {};
+let briefing = false;
+let briefId = null;
+
 function askLine(w, view) {
   const li = el('li', '', `#${w.no} to ${w.name}: ${w.state}`);
-  if (root.dataset.delegation !== '1' || view.thread?.state !== 'open') return li;
+  if (root.dataset.delegation !== '1' || (view.thread && view.thread.state !== 'open')) return li;
   const ask = (view.asks || []).find(a => a.no === w.no);
-  if (!ask || ask.answer || ask.state === 'cancelled' || ask.state === 'superseded') return li;
+  if (ask && (ask.answer || ask.state === 'cancelled' || ask.state === 'superseded')) return li;
+  if (view.asks && !ask) return li;
   const row = el('p', 'controls');
   const correct = el('button', 'btn-quiet', 'Correct');
   correct.type = 'button';
@@ -412,18 +418,41 @@ function askLine(w, view) {
   row.append(correct, cancel);
   li.append(row);
   correct.addEventListener('click', async () => {
+    if (askBusy[w.no]) return;
     const text = window.prompt('Corrected wording for ask #' + w.no);
-    if (!text || !text.trim()) return;
-    const response = await fetch(root.dataset.correct, {method:'POST', headers:headers(),
-      body:JSON.stringify({id:commandId(), no:w.no, text:text.trim()})});
-    $('status').textContent = response.ok ? 'Correction saved.' : 'Correction unconfirmed. Refresh to check.';
+    if (text === null || !text.trim()) return;
+    askBusy[w.no] = true;
+    correct.disabled = cancel.disabled = true;
+    askIds[w.no] = askIds[w.no] || commandId();
+    try {
+      const response = await fetch(root.dataset.correct, {method:'POST', headers:headers(),
+        body:JSON.stringify({id:askIds[w.no], no:w.no, text:text.trim()})});
+      $('status').textContent = response.ok ? 'Correction saved.' : 'Correction unconfirmed. Refresh to check.';
+      if (response.ok) delete askIds[w.no];
+    } catch {
+      $('status').textContent = 'Correction unconfirmed. Refresh to check.';
+    }
+    askBusy[w.no] = false;
+    correct.disabled = cancel.disabled = false;
     look();
   });
   cancel.addEventListener('click', async () => {
-    const reason = window.prompt('Why cancel ask #' + w.no + '?') || '';
-    const response = await fetch(root.dataset.cancel, {method:'POST', headers:headers(),
-      body:JSON.stringify({id:commandId(), no:w.no, reason})});
-    $('status').textContent = response.ok ? 'Cancel recorded.' : 'Cancel unconfirmed. Refresh to check.';
+    if (askBusy[w.no]) return;
+    const reason = window.prompt('Why cancel ask #' + w.no + '?');
+    if (reason === null) return;
+    askBusy[w.no] = true;
+    correct.disabled = cancel.disabled = true;
+    askIds[w.no] = askIds[w.no] || commandId();
+    try {
+      const response = await fetch(root.dataset.cancel, {method:'POST', headers:headers(),
+        body:JSON.stringify({id:askIds[w.no], no:w.no, reason})});
+      $('status').textContent = response.ok ? 'Cancel recorded.' : 'Cancel unconfirmed. Refresh to check.';
+      if (response.ok) delete askIds[w.no];
+    } catch {
+      $('status').textContent = 'Cancel unconfirmed. Refresh to check.';
+    }
+    askBusy[w.no] = false;
+    correct.disabled = cancel.disabled = false;
     look();
   });
   return li;
@@ -431,22 +460,32 @@ function askLine(w, view) {
 
 $('brief').addEventListener('submit', async event => {
   event.preventDefault();
+  if (briefing) return;
   const text = $('brief-text').value.trim();
   const to = [...$('brief').querySelectorAll('input[name="to"]:checked')].map(i => i.value);
   if (!text || !to.length) {
     $('brief-status').textContent = 'Choose at least one agent and write the brief.';
     return;
   }
+  briefing = true;
+  const send = $('brief').querySelector('[type="submit"]');
+  if (send) send.disabled = true;
+  briefId = briefId || commandId();
   $('brief-status').textContent = 'Sending…';
   try {
     const response = await fetch(root.dataset.brief, {method:'POST', headers:headers(),
-      body:JSON.stringify({id:commandId(), text, to})});
+      body:JSON.stringify({id:briefId, text, to})});
     const result = await response.json();
     $('brief-status').textContent = response.ok ? 'Brief sent.' : (result.message || 'Brief unconfirmed. Refresh to check.');
-    if (response.ok) $('brief-text').value = '';
+    if (response.ok) {
+      $('brief-text').value = '';
+      briefId = null;
+    }
   } catch {
     $('brief-status').textContent = 'Brief unconfirmed. Refresh the thread before trying again.';
   }
+  briefing = false;
+  if (send) send.disabled = false;
   look();
 });
 

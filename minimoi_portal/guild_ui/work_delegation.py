@@ -49,7 +49,8 @@ def isolate_legacy():
 def to_send(store):
     """What dispatch may hand out: nothing superseded or cancelled, and nothing the owner is calling off."""
     from . import work_threads as wt
-    return [a for a in store.waiting(wt.LEAD) if not a["cancel"]]
+    return [a for a in store.waiting(wt.LEAD) if not a["cancel"]
+            and (not isolate_legacy() or a.get("brief"))]
 
 
 def follow(root, svc=None, store=None):
