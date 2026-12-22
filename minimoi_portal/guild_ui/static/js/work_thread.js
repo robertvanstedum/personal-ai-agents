@@ -184,7 +184,7 @@ function show(view) {
   question(view);
   $('presence').textContent = [...view.presence, ...(view.programs || [])].map(p => `${p.name}: ${p.state}`).join(' · ');
   $('empty').hidden = Boolean(view.thread);
-  $('brief').hidden = root.dataset.delegation !== '1' || (view.thread && view.thread.state === 'concluded');
+  $('brief').hidden = root.dataset.delegation !== '1' || (view.thread && view.thread.state !== 'open');
   $('add').hidden = !view.thread || view.thread.state === 'concluded';
   $('stop').hidden = !view.thread || view.thread.state !== 'open';
   $('resume').hidden = !view.thread || view.thread.state !== 'stopped';
@@ -403,6 +403,44 @@ const askBusy = {};
 const askIds = {};
 let briefing = false;
 let briefId = null;
+const briefDraftKey = 'wt-brief:' + root.dataset.api;
+
+function briefBoxes() {
+  return [...$('brief').querySelectorAll('input[name="to"]')];
+}
+
+function lockBrief(on) {
+  $('brief-text').disabled = on;
+  for (const box of briefBoxes()) box.disabled = on;
+  const send = $('brief').querySelector('[type="submit"]');
+  if (send) send.disabled = on;
+}
+
+function rememberBrief() {
+  try {
+    sessionStorage.setItem(briefDraftKey, JSON.stringify({
+      text: $('brief-text').value,
+      to: briefBoxes().filter(b => b.checked).map(b => b.value),
+    }));
+  } catch {}
+}
+
+function restoreBrief() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(briefDraftKey) || '');
+    if (!d || typeof d.text !== 'string') return;
+    if (!$('brief-text').value) $('brief-text').value = d.text;
+    if (Array.isArray(d.to)) for (const box of briefBoxes()) if (!box.checked) box.checked = d.to.includes(box.value);
+  } catch {}
+}
+
+function forgetBrief() {
+  sessionStorage.removeItem(briefDraftKey);
+}
+
+restoreBrief();
+$('brief-text').addEventListener('input', rememberBrief);
+for (const box of briefBoxes()) box.addEventListener('change', rememberBrief);
 
 function askLine(w, view) {
   const li = el('li', '', `#${w.no} to ${w.name}: ${w.state}`);
@@ -468,24 +506,30 @@ $('brief').addEventListener('submit', async event => {
     return;
   }
   briefing = true;
-  const send = $('brief').querySelector('[type="submit"]');
-  if (send) send.disabled = true;
+  lockBrief(true);
   briefId = briefId || commandId();
   $('brief-status').textContent = 'Sending…';
+  rememberBrief();
   try {
     const response = await fetch(root.dataset.brief, {method:'POST', headers:headers(),
       body:JSON.stringify({id:briefId, text, to})});
     const result = await response.json();
     $('brief-status').textContent = response.ok ? 'Brief sent.' : (result.message || 'Brief unconfirmed. Refresh to check.');
     if (response.ok) {
-      $('brief-text').value = '';
       briefId = null;
+      const sameText = $('brief-text').value.trim() === text;
+      const sameTo = briefBoxes().filter(b => b.checked).map(b => b.value).join() === to.join();
+      if (sameText && sameTo) {
+        $('brief-text').value = '';
+        for (const box of briefBoxes()) box.checked = false;
+        forgetBrief();
+      }
     }
   } catch {
     $('brief-status').textContent = 'Brief unconfirmed. Refresh the thread before trying again.';
   }
   briefing = false;
-  if (send) send.disabled = false;
+  lockBrief(false);
   look();
 });
 
