@@ -452,7 +452,8 @@ def test_a_yes_with_nothing_waiting_is_not_consumed_and_a_card_code_still_parses
     page = (ROOT / "minimoi_portal/guild_ui/static/js/conversation.js").read_text()
     assert "body.handled !== false" in page
     cos_page = (ROOT / "domains/cos/templates/cos_ui.html").read_text()
-    assert "body.handled !== false" in cos_page
+    # Since 18 Dec the CoS page is stricter: a reply with no true/false "handled" is an error, and only a true one counts.
+    assert "typeof body?.handled !== 'boolean'" in cos_page and "if (!body.handled ||" in cos_page
 
 
 def test_the_server_decides_that_the_action_is_last(stores):

@@ -269,7 +269,7 @@ taken, waiting_ = made[0]["request_id"], made[1]["request_id"]
 assert ledger.load(root, taken) and ledger.load(root, waiting_)
 assert Relay(root).ack([taken]) == [taken]
 stopped = call(work_threads_api.stop, "POST", {"id": "press-000001"}, cid=HALT)
-assert stopped == (200, {"ok": True, "state": "stopped", "running": ["Codex"], "held": ["Claude Code"]}), stopped
+assert stopped == (200, {"ok": True, "state": "stopped", "running": ["Codex"], "held": ["Claude Code"], "unknown": []}), stopped
 relay = Relay(root, held=work_threads.held_back)
 assert ledger.load(root, waiting_)["closed"] is None and waiting_ not in [r["request_id"] for r in relay.pull()]
 assert call(work_threads_api.stop, "POST", {"id": "press-000001"}, cid=HALT)[0] == 200

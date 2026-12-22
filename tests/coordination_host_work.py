@@ -21,7 +21,7 @@ root, fence = str(tmp / "ledger"), tmp / "fence"
 fence.touch()
 expires = datetime.now(timezone.utc) + timedelta(days=5)
 recipients = {}
-for name, login, label in (("codex", "worker", "First reviewer"), ("grok", "second", "Second reviewer")):
+for name, login, label in (("codex", "worker", "First reviewer"), ("claude-code", "second", "Second reviewer")):
     rid = str(uuid4())
     grant_route(admin, rid, "host", "personal", "approver", "chief", "planner", login, "checker", expires)
     recipients[name] = dict(route=rid, reviewer="user=" + login, label=label)
@@ -116,8 +116,8 @@ assert item["additions"] == [NOTE] and item["assignments"][0]["missing"] == 1
 print("PASS 2 clarification recorded once; the earlier answer is marked as given without it")
 
 # 3. The same work to a second reviewer, clarification included: the case that failed.
-refused(lambda: propose("t3", "What does the other one think?", "grok", "second opinion"), "Which work?")
-second = propose("t3", "What does the other one think?", "grok", "work " + ref)
+refused(lambda: propose("t3", "What does the other one think?", "claude-code", "second opinion"), "Which work?")
+second = propose("t3", "What does the other one think?", "claude-code", "work " + ref)
 assert BRIEF in second["text"] and NOTE in second["text"] and "What does the other one think" not in second["text"]
 rid2, sent_text = approve(second["card"])
 assert NOTE in sent_text
@@ -132,7 +132,7 @@ assert pending == [noted["code"]]
 refused(lambda: card(second["card"], "preview")) if send_cards.Store(root).get(CID, second["card"])["state"] == "preview_pending" else None
 rid3, sent_text = approve(noted["code"])
 assert sent_text.index(BRIEF) < sent_text.index(NOTE) < sent_text.index(LATER)
-item = answer(rid3, "grok", "No. A retry can repeat the effect.")
+item = answer(rid3, "claude-code", "No. A retry can repeat the effect.")
 assert [a["phase"] for a in item["assignments"]] == ["verified", "verified"]
 print("PASS 3 second reviewer receives the brief with both notes; the unpicked earlier send was cancelled")
 
@@ -159,16 +159,16 @@ item = shown["items"][-1]
 assert item["settled"] and item["outcome"] == "Accepted from First reviewer" and item["answer"] == CORRECTED
 assert [h["answer"] for h in item["history"] if h["what"] == "answered"] == ["Yes.", "No. A retry can repeat the effect.", CORRECTED]
 assert set(shown["requests"]) >= {rid1, rid2, rid3, rid4}
-refused(lambda: propose("t6", "One more", "grok", "work " + ref), "outcome")
+refused(lambda: propose("t6", "One more", "claude-code", "work " + ref), "outcome")
 refused(lambda: panel("work_note", piece, text="late"), "outcome")
 print("PASS 5 one current outcome with all three answers kept beneath it")
 
 # Accepting or withdrawing cancels a sent request that nobody picked up.
 both = propose("t6a", "Which step needs a check?", "codex", "new check")
 rid_unpicked, _ = approve(both["card"])
-other = propose("t6b", "And for you?", "grok", "work " + both["work"])
+other = propose("t6b", "And for you?", "claude-code", "work " + both["work"])
 rid_done, _ = approve(other["card"])
-answer(rid_done, "grok", "The second step.")
+answer(rid_done, "claude-code", "The second step.")
 panel("work_accept", work.project(svc, CID)["items"][-1]["assignments"][1]["id"])
 assert ledger.load(root, rid_unpicked)["closed"] == "cancelled"
 assert [a["phase"] for a in work.project(svc, CID)["items"][-1]["assignments"]] == ["withdrawn", "accepted"]
@@ -230,7 +230,7 @@ panel("work_note", work.project(svc, CID)["items"][-1]["id"], text="One more fac
 item = work.project(svc, CID)["items"][-1]
 assert item["assignments"][0]["phase"] == "claimed" and item["assignments"][0]["missing"] == 1
 assert ledger.load(root, rid_busy)["closed"] is None
-lost = propose("t9b", "Name the check.", "grok", "new check two")
+lost = propose("t9b", "Name the check.", "claude-code", "new check two")
 real_ask = svc.ask
 def down(*a, **k):
     raise OSError("synthetic")
@@ -243,7 +243,7 @@ stuck = work.project(svc, CID)["items"][-1]
 assert stuck["assignments"][0]["state"] == "approved, but not confirmed as sent"
 assert card(lost["card"], "preview")["state"] == "unknown" and not Relay(root).pull()[1:]
 panel("work_withdraw", stuck["id"])
-again = panel("work_send", stuck["id"], to="grok")
+again = panel("work_send", stuck["id"], to="claude-code")
 approve(again["code"])
 print("PASS picked-up work is not lapsed; an unconfirmed send is withdrawn and approved again")
 
@@ -253,12 +253,12 @@ approve(part["card"])
 real_offer = work._to_offer
 work._to_offer = lambda *a: (_ for _ in ()).throw(OSError("synthetic stop"))
 try:
-    propose("t10b", "And you?", "grok", "work " + part["work"])
+    propose("t10b", "And you?", "claude-code", "work " + part["work"])
 except OSError:
     pass
 work._to_offer = real_offer
 assert work.project(svc, CID)["items"][-1]["assignments"][1]["phase"] == "requested"
-assert propose("t10c", "And you?", "grok", "work " + part["work"])["kind"] == "card"
+assert propose("t10c", "And you?", "claude-code", "work " + part["work"])["kind"] == "card"
 assert work.project(svc, CID)["items"][-1]["assignments"][1]["phase"] == "offered"
 # Older open work stays listed with its reports.
 for n in range(5):
@@ -270,11 +270,11 @@ assert len(listed["items"]) > 5
 print("PASS a half-prepared assignment is finished; open work is never dropped from the panel")
 
 # Cancel, separate work, switched off.
-fresh = propose("t7", "Name the rollback step.", "grok", "new rollback question")
+fresh = propose("t7", "Name the rollback step.", "claude-code", "new rollback question")
 assert card(fresh["card"], "cancel")["state"] == "cancelled"
 assert work.project(svc, CID)["items"][-1]["assignments"][0]["phase"] == "withdrawn"
-refused(lambda: propose("t8", "Name the recovery step.", "grok", "recovery question"), "Which work?")
-fresh = propose("t8", "Name the recovery step.", "grok", "new recovery question")
+refused(lambda: propose("t8", "Name the recovery step.", "claude-code", "recovery question"), "Which work?")
+fresh = propose("t8", "Name the recovery step.", "claude-code", "new recovery question")
 os.environ["MINIMOI_HANDOFF_WORK"] = "0"
 refused(lambda: card(fresh["card"], "preview"))
 assert not work.enabled()
@@ -441,14 +441,14 @@ print("PASS faults: a stop holds work whose pickup the record lacks, from any of
 # Accepting one answer must not call another reviewer's picked-up send "withdrawn".
 rid, twelve = fresh("f12", "accept beside an unrecorded pickup")
 answer(rid, "codex", "The answer to keep")
-asked = propose("f12b", "And you?", "grok", "work " + latest()["ref"])
+asked = propose("f12b", "And you?", "claude-code", "work " + latest()["ref"])
 old_rid, _ = approve(asked["card"])
 other = [a["id"] for a in latest()["assignments"] if a["id"] != twelve][0]
 with transaction("user=approver") as cur:          # the note commits, the portal stops before cancelling the send
     cur.execute("SELECT coordination.apply_v1(%s,%s,(coordination.read_v1(%s)->>'revision')::bigint,'add',%s)",
                 (twelve, str(uuid4()), twelve, json.dumps(dict(text="Changed, then stopped"))))
 new_rid, _ = approve(panel("work_card", other)["code"])
-ledger.receipt(root, old_rid, "grok")
+ledger.receipt(root, old_rid, "claude-code")
 refused(lambda: panel("work_accept", twelve), "not recorded")
 assert [a["phase"] for a in latest()["assignments"]] == ["verified", "queued"] and not latest()["settled"]
 panel("work_withdraw", other)
