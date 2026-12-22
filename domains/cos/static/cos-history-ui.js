@@ -34,7 +34,7 @@
     if (!mine && !plain) window.MiniMoiMessageText?.render(words, text);
     item.append(who, words); return item;
   }
-  function stopButton(conversationId, turnId) {
+  function stopButton(conversationId, turnId, onStopped) {
     const button = document.createElement('button');
     button.type = 'button'; button.className = 'btn-mini'; button.textContent = 'Stop';
     const shownAt = generation;
@@ -45,6 +45,7 @@
       try {
         const result = await api('history/conversations/' + encodeURIComponent(conversationId) + '/turns/' + encodeURIComponent(turnId) + '/stop', {});
         if (!current()) { refreshList(true); return; }
+        if (result.stop_requested === true) onStopped?.();
         button.textContent = result.stop_requested ? 'Stop requested' : 'Answer already saved';
         state.textContent = result.stop_requested ? 'Stop requested; already-started work may still finish.' : 'Saved';
         signature = ''; await reload();
@@ -112,7 +113,8 @@
     finally { clearTimeout(deadline); }
   }
   let selecting = false;
-  async function select(id, doc, internal = false) {
+  async function select(id, doc, opts = {}) {
+    const internal = opts.internal === true, keepDevice = opts.keepDevice === true;
     if (!internal && !window.cosHistory.ready) throw new Error("Wait for the conversation to open.");
     if (selecting) throw new Error('Wait for the conversation to open.');
     if (input.disabled || window.cosTurnRunning || uploading) throw new Error('Wait for the current message or upload.');
@@ -122,7 +124,9 @@
     document.getElementById('btn-voice').disabled = true;
     try {
     if (cid && cid !== id) await releaseVoice();
-    persistDraft(); const typedFrom = input.value; await api('history/selection', {device, conversation_id:id});
+    persistDraft(); const typedFrom = input.value;
+    if (!keepDevice) await api('history/selection', {device, conversation_id:id});
+    storage('cos-window-selection', id);
     // Words typed while the chat opens are meant for the chat being opened, never the old chat's draft.
     const late = cid !== id && input.value !== typedFrom && input.value.startsWith(typedFrom) ? input.value.slice(typedFrom.length) : '';
     if (cid !== id) log.replaceChildren(); // Never show the old transcript under a new chat title.
@@ -195,7 +199,7 @@
     if(input.disabled||window.cosTurnRunning||uploading){state.textContent='Wait for the current message or upload.';return;}
     creatingConversation=true; window.cosHistory.ready=false;
     const controls=[...document.querySelectorAll('[data-new-conversation],[data-cos-private],[data-private-exit]')];controls.forEach(b=>b.disabled=true);
-    try{const typedFrom=input.value;const c=await api('history/conversations',isPrivate?{title:'New conversation',private:true}:{title:'New conversation'});const late=input.value!==typedFrom&&input.value.startsWith(typedFrom)?input.value.slice(typedFrom.length):'';input.value=typedFrom;await select(c.conversation_id,c,true);if(late.trim()&&!input.value){input.value=late.trimStart();persistDraft();}closeDrawer();refreshList();document.getElementById('history-sheet').close();if(!document.getElementById('tab-confer').classList.contains('active'))document.querySelector('.tab-btn[data-tab="confer"]').click();input.focus();}
+    try{const typedFrom=input.value;const c=await api('history/conversations',isPrivate?{title:'New conversation',private:true}:{title:'New conversation'});const late=input.value!==typedFrom&&input.value.startsWith(typedFrom)?input.value.slice(typedFrom.length):'';input.value=typedFrom;await select(c.conversation_id,c,{internal:true});if(late.trim()&&!input.value){input.value=late.trimStart();persistDraft();}closeDrawer();refreshList();document.getElementById('history-sheet').close();if(!document.getElementById('tab-confer').classList.contains('active'))document.querySelector('.tab-btn[data-tab="confer"]').click();input.focus();}
     catch(_){state.textContent=isPrivate?'Could not start a private conversation.':'Could not create a conversation.';}
     finally{creatingConversation=false;window.cosHistory.ready=true;controls.forEach(b=>b.disabled=false);}
   }
@@ -350,16 +354,37 @@
   document.addEventListener('cos:voice-ended', () => refreshList());
   refreshList();
   // A link to one conversation (/app/cos/?c=<id>: a phone notification's tap, #787) opens it: it becomes this device's
-  // selection first, then the page opens as always. The ?c= leaves the address bar, so a reload keeps the owner's later
-  // choice. An unknown or malformed id changes nothing.
+  // selection first, then this window's. The ?c= leaves the address bar. A reload of this window keeps that chat even
+  // when another window on the same device selected a different one. An unknown or malformed id changes nothing.
+  function authoritative(doc, id) {
+    return Boolean(doc && doc.conversation_id === id && typeof doc.private === 'boolean' && typeof doc.read_only === 'boolean');
+  }
+  async function conversationForWindow(windowId, selected) {
+    // GET selection and list rows carry private/read_only. GET turns does not; readable
+    // turns are not authority to enable voice. No product GET-by-id.
+    if (authoritative(selected && selected.conversation, windowId) && selected.conversation_id === windowId)
+      return selected.conversation;
+    await refreshList();
+    let found = conversations.find(c => c.conversation_id === windowId);
+    let guard = 0;
+    while (!found && listNext && guard++ < 32) {
+      const prev = listNext;
+      await loadList(true);
+      found = conversations.find(c => c.conversation_id === windowId);
+      if (listNext === prev) break;
+    }
+    if (authoritative(found, windowId)) return found;
+    throw new Error('missing_authority');
+  }
   async function openLinked(){
     let url; try { url = new URL(location.href); } catch (_) { return; }
     const wanted = url.searchParams.get('c'); if (wanted === null) return;
     url.searchParams.delete('c'); try { history.replaceState(history.state, '', url.pathname + url.search + url.hash); } catch (_) {}
     if (!/^cosc-[0-9a-f]{12,32}$|^cos-before-1-2$/.test(wanted)) return;
-    try { await api('history/selection', {device, conversation_id:wanted}); } catch (_) { state.textContent = 'That conversation could not be opened.'; }
+    try { await api('history/selection', {device, conversation_id:wanted}); storage('cos-window-selection', wanted); }
+    catch (_) { state.textContent = 'That conversation could not be opened.'; const err = new Error('linked_unavailable'); err.linked = true; throw err; }
   }
-  (async()=>{try{await openLinked();const d=await api('history/selection?device='+encodeURIComponent(device)); voiceConversation=d.voice_conversation_id; await select(d.conversation_id,d.conversation,true);window.cosHistory.ready=true;document.dispatchEvent(new CustomEvent('cos:history-ready'));}catch(_){state.textContent='History is unavailable. Nothing will be sent until it returns.';}})();
+  (async()=>{try{await openLinked();const d=await api('history/selection?device='+encodeURIComponent(device)); voiceConversation=d.voice_conversation_id; let id=d.conversation_id, doc=d.conversation, keepDevice=false; const windowId=storage('cos-window-selection'); if(windowId){ try { doc = await conversationForWindow(windowId, d); id = windowId; keepDevice = true; } catch(_) { state.textContent='That conversation could not be opened.'; return; } } if(!id){ state.textContent='History is unavailable. Nothing will be sent until it returns.'; return; } await select(id,doc,{internal:true, keepDevice});window.cosHistory.ready=true;document.dispatchEvent(new CustomEvent('cos:history-ready'));}catch(err){ if(err && err.linked) return; const windowId=storage('cos-window-selection'); if(windowId){ try { const doc=await conversationForWindow(windowId,{}); await select(windowId,doc,{internal:true, keepDevice:true}); window.cosHistory.ready=true; document.dispatchEvent(new CustomEvent('cos:history-ready')); return; } catch(_) { state.textContent='That conversation could not be opened.'; return; } } state.textContent='History is unavailable. Nothing will be sent until it returns.';}})();
   document.addEventListener('cos:turn-completed', event => {
     const id = event.detail?.id;
     if (id && conversations.some(c => c.conversation_id === id && (c.pending_count || c.queued_count))) refreshList(true);
