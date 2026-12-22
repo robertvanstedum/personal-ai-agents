@@ -79,6 +79,7 @@ class Broker:
         self.owner = owner
         self.versions, self.heads, self.grants, self.requests = {}, {}, {}, {}
         self.history, self.audit, self.blocked, self.pending = [], [], set(), set()
+        self.pair_inbox = {}
         self.checked, self.online, self.writable = time(), True, True
         self.lock = RLock()
         self.spaces = {"Planning": False, "Professional": True, "Excluded": True}
@@ -106,12 +107,13 @@ class Broker:
         with self.lock:
             self.grants[actor, space, purpose] = (ops, time()+seconds)
 
-    def add(self, space, path, data, author="Owner", kind="Working", file=None, **metadata):
+    def add(self, space, path, data, author="Owner", kind="Working", file=None, publish=True, **metadata):
         """Trusted fixture ingestion only."""
         v = Version(space, path, data, author, file or self.new_id(), self.new_id(),
                     datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, **metadata)
         self.versions[v.ref] = v
-        self.heads[v.file, bool(v.commit)] = v.ref
+        if publish:
+            self.heads[v.file, bool(v.commit)] = v.ref
         return v
 
     def allowed(self, ctx, space, op="read"):
@@ -225,12 +227,55 @@ class Broker:
                 path, kind, branch = "Outputs/"+name, "Output", True
                 if any(v.space == space and v.path.casefold() == path.casefold() for v in self.versions.values()):
                     raise ValueError("Choose another output name")
+            paired = bool(old) and not branch and self._paired_update(space, path)
             v = self.add(space, path, data, ctx.actor, kind, None if branch else old.file,
-                         parent=base, sources=tuple(sources), alias=old.alias if old else "")
+                         parent=base, sources=tuple(sources), alias=old.alias if old else "",
+                         publish=not paired)
+            if paired:
+                self._stage_pair(space, path, v)
             self.requests[key] = signature, v.ref
             self.history.append(((ctx.actor, ctx.chat, ctx.private), v.ref))
             self.audit.append((time(), ctx.actor, v.ref, "accepted"))
             return v
+
+    def _pair_key(self, space, path):
+        p = PurePosixPath(path)
+        if p.suffix.lower() not in (".docx", ".pdf"):
+            return None
+        return space, str(p.parent), p.stem.casefold()
+
+    def _sibling_path(self, path):
+        p = PurePosixPath(path)
+        other = ".pdf" if p.suffix.lower() == ".docx" else ".docx"
+        return str(p.with_suffix(other))
+
+    def _paired_update(self, space, path):
+        """True when this revision would otherwise expose a mixed Word/PDF current set."""
+        key = self._pair_key(space, path)
+        if key is None:
+            return False
+        sibling = self._sibling_path(path)
+        for ref in self.heads.values():
+            current = self.versions.get(ref)
+            if current and current.space == space and current.path == sibling and not current.commit:
+                return True
+        return key in self.pair_inbox
+
+    def _stage_pair(self, space, path, version):
+        key = self._pair_key(space, path)
+        suffix = PurePosixPath(path).suffix.lower()
+        pending = self.pair_inbox.setdefault(key, {})
+        earlier = pending.get(suffix)
+        if earlier is not None and earlier.ref != version.ref:
+            pending = {suffix: version}
+            self.pair_inbox[key] = pending
+        else:
+            pending[suffix] = version
+        other = ".pdf" if suffix == ".docx" else ".docx"
+        if other in pending:
+            for part in pending.values():
+                self.heads[part.file, False] = part.ref
+            self.pair_inbox.pop(key, None)
 
     def discussion(self, ctx, previous=""):
         """Deterministic evidence reader for the fixture grammar only."""

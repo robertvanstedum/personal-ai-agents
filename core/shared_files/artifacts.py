@@ -179,18 +179,101 @@ def _xml(value):
             .replace('"', "&quot;"))
 
 
+def _pdf_action_name(action):
+    if action is None:
+        return ""
+    if hasattr(action, "get_object"):
+        action = action.get_object()
+    if not isinstance(action, dict):
+        return ""
+    return str(action.get("/S") or "")
+
+
+def _reject_pdf_action(action):
+    if action is None:
+        return
+    pending = [action]
+    seen = set()
+    while pending:
+        item = pending.pop()
+        if hasattr(item, "get_object"):
+            try:
+                item = item.get_object()
+            except Exception as error:
+                raise ValueError("Malformed document") from error
+        marker = id(item)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        if isinstance(item, list):
+            pending.extend(item)
+            continue
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("/S") or "")
+        if kind in ("/JavaScript", "/Launch", "/SubmitForm", "/ImportData",
+                    "/RichMedia", "/Movie", "/Sound", "/GoToE"):
+            raise ValueError("Active content rejected")
+        if kind in ("/URI", "/GoToR"):
+            raise ValueError("External reference rejected")
+        nxt = item.get("/Next")
+        if nxt is not None:
+            pending.append(nxt)
+
+
+def _scan_pdf(data):
+    """Structural PDF gates. Namespace URLs in XMP are not external references."""
+    if not data.startswith(b"%PDF"):
+        raise ValueError("Malformed document")
+    upper = data.upper()
+    if b"/JAVASCRIPT" in upper or b"/EMBEDDEDFILE" in upper or b"/LAUNCH" in upper:
+        raise ValueError("Active content rejected")
+    if b"/JS" in data and b"/JavaScript" in data:
+        raise ValueError("Active content rejected")
+    try:
+        reader = PdfReader(BytesIO(data), strict=False)
+    except Exception as error:
+        raise ValueError("Malformed document") from error
+    if getattr(reader, "is_encrypted", False):
+        raise ValueError("Active content rejected")
+    try:
+        root = reader.root_object
+        _reject_pdf_action(root.get("/OpenAction"))
+        if "/AA" in root:
+            raise ValueError("Active content rejected")
+        names = root.get("/Names")
+        if names is not None:
+            names = names.get_object() if hasattr(names, "get_object") else names
+            if isinstance(names, dict) and ("/JavaScript" in names or "/EmbeddedFiles" in names):
+                raise ValueError("Active content rejected")
+        for page in reader.pages:
+            if "/AA" in page:
+                raise ValueError("Active content rejected")
+            annots = page.get("/Annots")
+            if not annots:
+                continue
+            annots = annots.get_object() if hasattr(annots, "get_object") else annots
+            for annot in annots:
+                annot = annot.get_object() if hasattr(annot, "get_object") else annot
+                if not isinstance(annot, dict):
+                    continue
+                if "/AA" in annot:
+                    raise ValueError("Active content rejected")
+                _reject_pdf_action(annot.get("/A"))
+                if str(annot.get("/Subtype") or "") == "/Link" and "/URI" in annot:
+                    raise ValueError("External reference rejected")
+    except ValueError:
+        raise
+    except Exception as error:
+        raise ValueError("Malformed document") from error
+
+
 def scan(data, extension):
     """Refuse macros, embeddings and external targets. Never execute them."""
     if not isinstance(data, (bytes, bytearray)) or not data:
         raise ValueError("Malformed document")
     if extension == "pdf":
-        upper = data.upper()
-        if b"/JAVASCRIPT" in upper or b"/EMBEDDEDFILE" in upper or b"/LAUNCH" in upper:
-            raise ValueError("Active content rejected")
-        if b"/JS" in data and b"/JavaScript" in data:
-            raise ValueError("Active content rejected")
-        if b"http://" in data.lower() or b"https://" in data.lower():
-            raise ValueError("External reference rejected")
+        _scan_pdf(data)
         return
     if extension not in ("pptx", "docx", "xlsx"):
         raise ValueError("Unsupported format")
