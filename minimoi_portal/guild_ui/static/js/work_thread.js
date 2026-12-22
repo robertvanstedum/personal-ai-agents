@@ -85,10 +85,92 @@ $('earlier').addEventListener('click', earlier);
 $('collapse').addEventListener('click', () => { draw(all.length - WINDOW); window.scrollTo(0, document.body.scrollHeight); });
 $('latest').addEventListener('click', () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }));
 
+// A note never resumes work. An answer belongs to one rendered question only.
+$('add').querySelector('label').textContent = 'Add a note for the next reader. This does not resume work.';
+const replyBox = el('section', 'card');
+replyBox.id = 'question';
+replyBox.hidden = true;
+$('waiting').after(replyBox);
+const replyStatus = el('p', 'small');
+replyStatus.setAttribute('role', 'status');
+replyBox.after(replyStatus);
+const savedDraft = el('section', 'card');
+savedDraft.hidden = true;
+replyStatus.after(savedDraft);
+let shownQuestion = null;
+let submitted = null;
+let answering = false;
+
+function question(view) {
+  if (answering) return;
+  const q = view.thread?.state === 'open' && view.reply;
+  if (submitted && view.cursors?.some(c => c.participant === submitted.who && c.through >= submitted.no)) {
+    replyStatus.textContent = submitted.name + ' received the thread through your answer #' + submitted.no + '.';
+    submitted = null;
+  }
+  if (shownQuestion && q?.token === shownQuestion.token) return;
+  const previous = replyBox.querySelector('textarea');
+  if (shownQuestion && previous?.value && !previous.disabled) {
+    const draft = el('p', 'wt-body', previous.value);
+    const discard = el('button', 'btn-quiet', 'Dismiss draft');
+    discard.type = 'button';
+    const block = el('div');
+    block.append(el('p', 'small', 'Unsent draft for ' + shownQuestion.name + ' · #' + shownQuestion.no), draft, discard);
+    discard.addEventListener('click', () => {
+      block.remove();
+      savedDraft.hidden = !savedDraft.childElementCount;
+    });
+    savedDraft.append(block);
+    savedDraft.hidden = false;
+  }
+  shownQuestion = q || null;
+  replyBox.replaceChildren();
+  replyBox.hidden = !q;
+  if (!q) return;
+  const form = el('form');
+  const label = el('label', 'wt-body', q.question);
+  label.htmlFor = 'answer';
+  const input = el('textarea');
+  input.id = 'answer';
+  input.rows = 2;
+  input.maxLength = 160;
+  input.required = true;
+  const button = el('button', 'btn', 'Reply to ' + q.name);
+  button.type = 'submit';
+  form.append(label, input, el('p', 'small', 'A short answer resumes this assignment. The agent receives the whole thread.'), button);
+  replyBox.append(el('h2', 'h2', q.name + ' asks about #' + q.no), form);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled || !input.value.trim() || shownQuestion?.token !== q.token) return;
+    answering = button.disabled = input.disabled = true;
+    replyStatus.textContent = 'Saving your answer…';
+    try {
+      const response = await fetch(api, {method:'POST', headers:headers(),
+        body:JSON.stringify({reply:q.token, answer:input.value.trim()})});
+      const result = await response.json();
+      if (response.ok && result.queued) {
+        submitted = {who:q.who, name:q.name, no:result.no};
+        replyStatus.textContent = result.paused ? 'Answer saved. Work is paused.' :
+          'Answer saved. Waiting for ' + q.name + ' to receive it.';
+        input.value = '';
+      } else {
+        replyStatus.textContent = result.message || 'Delivery unconfirmed. Refresh to check.';
+        if (response.status === 409) button.disabled = input.disabled = false;
+      }
+    } catch {
+      replyStatus.textContent = 'Delivery unconfirmed. Refresh the thread before trying again.';
+    }
+    answering = false;
+    if (input.value) input.disabled = false;
+    look();
+  });
+}
+
 function attention(view) {                  // what waits for the owner is said at the top of the page, whatever is scrolled
   const effects = (view.effects || []).filter(e => e.state === 'proposed' && !(e.kind === 'merge' && e.releases));
   const o = view.outcome || {};
   const parts = [];
+  if (view.reply) parts.push(['#question', 'Reply to ' + view.reply.name]);
   if (effects.length) parts.push(['#proposals', `${effects.length} proposed action${effects.length > 1 ? 's' : ''} to decide`]);
   if (o.proposed && view.thread.state !== 'concluded') parts.push(['#outcome', 'a conclusion to confirm']);
   const bar = $('attention');
@@ -99,6 +181,7 @@ function attention(view) {                  // what waits for the owner is said 
 }
 
 function show(view) {
+  question(view);
   $('presence').textContent = [...view.presence, ...(view.programs || [])].map(p => `${p.name}: ${p.state}`).join(' · ');
   $('empty').hidden = Boolean(view.thread);
   $('add').hidden = !view.thread || view.thread.state === 'concluded';
@@ -356,7 +439,12 @@ $('add').addEventListener('submit', async event => {
       method: 'POST', body: JSON.stringify(pending),
       headers: headers(),
     });
-    if (r.ok) { pending = null; $('text').value = ''; $('status').textContent = ''; look(); }
+    if (r.ok) {
+      pending = null;
+      if ($('text').value.trim() === text) $('text').value = '';
+      $('status').textContent = 'Note saved. No agent was asked to resume.';
+      look();
+    }
     else $('status').textContent = (await r.json().catch(() => ({}))).message || 'Not added.';
   } catch {
     $('status').textContent = 'I could not confirm it was added. Press again; it will not be added twice.';

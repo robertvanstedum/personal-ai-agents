@@ -38,6 +38,16 @@ if [[ -n "${MINIMOI_CHECKOUT:-}" ]]; then
     PGDATABASE=host_work PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_work.py"
     createdb host_threads
     PGDATABASE=host_threads PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_threads.py"
+    createdb host_delegation
+    PGDATABASE=host_delegation PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_delegation.py"
+    createdb host_delegation_reply
+    PGDATABASE=host_delegation_reply PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/coordination_host_delegation_reply.py"
+    # T16 through the portal, with the database stopped hard and started again in the middle.
+    createdb replay_portal
+    PGDATABASE=replay_portal PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/replay_960_portal.py"
+    pg_ctl -D "$trial/db" -m immediate -w stop
+    pg_ctl -D "$trial/db" -l "$trial/log" -o "-h '' -k $trial -p $PGPORT" -w start
+    PGDATABASE=replay_portal PYTHONPATH="$trial/lib:$MINIMOI_CHECKOUT" python "$MINIMOI_CHECKOUT/tests/replay_960_portal.py" recover
   else
     echo "SKIP host_work: install requirements.test.txt to test the application's handoff route"
   fi
@@ -54,6 +64,14 @@ createdb repair_test
 PGDATABASE=repair_test python tests/repair.py
 createdb threads_test
 PGDATABASE=threads_test python tests/threads.py
+createdb threads_delegation_test
+PGDATABASE=threads_delegation_test python tests/threads_delegation.py
+# T16: the #960 replay on the record, with the database stopped hard and started again in the middle.
+createdb replay_960_test
+PGDATABASE=replay_960_test python tests/replay_960.py
+pg_ctl -D "$trial/db" -m immediate -w stop
+pg_ctl -D "$trial/db" -l "$trial/log" -o "-h '' -k $trial -p $PGPORT" -w start
+PGDATABASE=replay_960_test python tests/replay_960.py recover
 createdb goal_test
 PGDATABASE=goal_test python tests/goal.py
 if [[ -n "${REVIEW_SOAK_SECONDS:-}" ]]; then

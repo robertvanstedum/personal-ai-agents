@@ -23,8 +23,108 @@ def _ready():
     return api, svc, conv, refusal
 
 
+def _question(api, svc, conv, view):
+    """Prepare a single, displayed owner question. No client-selected recipient."""
+    import os
+    from . import handoff_continuity as hc
+    from .payment_scrub import scrub
+    wt = work_threads
+    if (os.getenv('MINIMOI_ENV') != 'staging' or os.getenv('MINIMOI_THREAD_RECHECK') != '1'
+            or not hc.enabled() or conv.get('archived') or conv.get('record_mode') not in (None, 'on_record')
+            or not conv.get('principal') or conv['principal'] != api._principal() or conv.get('unfiled')
+            or not conv.get('notes_floor') or (view.get('thread') or {}).get('state') != 'open'):
+        return None
+    waiting = view.get('waiting', [])
+    if len(waiting) != 1:
+        return None
+    ask = waiting[0]
+    who, no = ask['to'], ask['no']
+    if who not in ('codex', 'claude-code') or wt.release.refusal(who):
+        return None
+    cid = conv['id']
+    store = wt.client()
+    work = wt.find(cid, store)
+    rid, doc = wt._current(svc.root, wt.request_id(work, no, who))
+    if not doc or doc['closed'] or not doc['needs_you']:
+        return None
+    q = doc['needs_you']
+    event = q['event_id']
+    req = hc.current_question(svc.root, cid, rid, event)
+    if req['to'] != who or wt.chat_held(req):
+        return None
+    thread, messages = wt._all(store, work)
+    if thread['state'] != 'open' or thread['head'] != view['thread']['head']:
+        return None
+    text = scrub(q['text'])
+    if text != q['text'] or svc.scrub(text) != text:
+        return None
+    question = f"About message {no}, I need something first:\n" + text
+    if (len(question) > wt.BODY_MAX or not any(
+            m['kind']=='note' and m['author']==who and m['no']>no and m['body']==question
+            for m in messages)):
+        return None
+    prefix = wt._continue_text(rid, event)
+    if any(m['author']==wt.LEAD and m.get('reply_no')==no and m['body'].startswith(prefix)
+           for m in messages):
+        return None
+    note_id = f'reqnu-{rid}-{event}'
+    notes = [(body, author) for key, body, author in svc._notes_for(doc) if key == note_id]
+    if len(notes) != 1:
+        return None
+    body, author = notes[0]
+    if body != f"**{wt.NAMES[who]} needs you:** {text}" or scrub(body) != body or svc.scrub(body) != body:
+        return None
+    floor = api._conv_floor(conv)
+    row = floor.get_note(note_id)
+
+    def matches(note):
+        return (note and note.get('text') == body and note.get('request_id') == note_id and note.get('record_mode') == 'on_record'
+                and note.get('author_kind') == 'agent' and note.get('who') == who.replace('-', '_'))
+
+    if row is not None and not matches(row):
+        return None
+
+    def read_question(*_):
+        # Called only by a guarded reply POST, after thread_reply validates the answer.
+        if row is not None:
+            return [row]
+        hc.require(hc.current_question(svc.root, cid, rid, event)['to'] == who and not wt.chat_held(req))
+        saved = floor.add_note(note_id, body, author)
+        hc.require(saved.outcome == 'kept' and matches(saved.value))
+        return [saved.value]
+
+    token = hc.digest([cid, str(work), no, who, rid, event, thread['head'], text])
+    return dict(token=token, who=who, name=wt.NAMES[who], question=text, no=no), who, read_question
+
+
+def _answer(api, svc, conv, body):
+    from .saved_handoff import lock, require
+    if set(body) != {'reply', 'answer'} or not isinstance(body['answer'], str):
+        return json_error('invalid', 'Use the reply form for a short answer.', 422)
+    cid = conv['id']
+    try:
+        with lock(svc.root):
+            # Work uses check_write's explicit on-record intent, not an MC chat turn.
+            fresh, refusal = api._conversation(cid)
+            require(not refusal and fresh and all(fresh.get(k) == conv.get(k)
+                    for k in ('id','principal','notes_floor','scope')))
+            ready = _question(api, svc, fresh, work_threads.view(svc, cid))
+            require(ready and ready[0]['token'] == body['reply'])
+            prompt, who, read_question = ready
+            text = 'reply to ' + prompt['name'] + ': ' + body['answer'].strip()
+            # The on-record question row also pins thread_reply to this event.
+            result = work_threads.thread_reply(svc, read_question, cid,
+                'work-answer-' + prompt['token'], text, [who], record=True)
+            return jsonify(ok=True, queued=True, no=result['owner_no'], paused=result['paused'])
+    except ValueError:
+        return json_error('question_unavailable', 'Check the current question and use a short answer without new instructions.', 409)
+    except Exception as exc:
+        logging.getLogger(__name__).warning('Work reply unconfirmed (%s)', type(exc).__name__)
+        return json_error('unavailable', 'Delivery unconfirmed. Refresh the thread before trying again.', 503)
+
+
 def read(cid):
-    _, svc, conv, refusal = _ready()
+    api, svc, conv, refusal = _ready()
     if refusal is not None:
         return refusal
     try:
@@ -32,7 +132,14 @@ def read(cid):
     except ValueError:
         return json_error("invalid", "Bad position.", 422)
     try:
-        return jsonify(work_threads.view(svc, conv["id"], after))
+        view = work_threads.view(svc, conv["id"], after)
+        try:
+            ready = _question(api, svc, conv, view)
+            if ready:
+                view['reply'] = ready[0]
+        except Exception as exc:
+            logging.getLogger(__name__).warning('Work question unavailable (%s)', type(exc).__name__)
+        return jsonify(view)
     except Exception as exc:
         logging.getLogger(__name__).warning("thread read failed (%s)", type(exc).__name__)
         return json_error("unavailable", "The thread could not be read just now.", 503)
@@ -42,10 +149,14 @@ def note(cid):
     refusal = check_write(_base_url())
     if refusal is not None:
         return refusal
-    _, svc, conv, refusal = _ready()
+    api, svc, conv, refusal = _ready()
     if refusal is not None:
         return refusal
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return json_error('invalid', 'Invalid note.', 422)
+    if 'reply' in body or 'answer' in body:
+        return _answer(api, svc, conv, body)
     text, note_id = body.get("text"), body.get("id")
     if not isinstance(text, str) or not text.strip() or len(text) > work_threads.BODY_MAX \
             or not isinstance(note_id, str) or not 8 <= len(note_id) <= 64:

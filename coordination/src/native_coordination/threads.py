@@ -37,6 +37,18 @@ CALLS = (
     "start_v1(text,uuid,text,bigint,bigint,uuid,text)",
     "finish_v1(text,uuid,text,bigint,uuid,text,text)",
     "effects_v1(text,uuid,text)",
+    "brief_v1(text,uuid,text,uuid,text,text[],integer)",
+    "pickup_v1(text,uuid,text,bigint,integer)",
+    "await_v1(text,uuid,text,uuid,bigint,text)",
+    "clarify_v1(text,uuid,text,uuid,bigint,text)",
+    "correct_v1(text,uuid,text,uuid,bigint,text)",
+    "cancel_v1(text,uuid,text,uuid,bigint,text)",
+    "cancelled_v1(text,uuid,text,bigint)",
+    "asks_v1(text,uuid,text)",
+    "overdue_v1(text,text)",
+    "follow_up_v1(text,uuid,text,uuid,bigint)",
+    "pending_v2(text,text)",
+    "track_v1(text,text,integer)",
 )
 
 
@@ -56,7 +68,8 @@ def install(dsn):
         new = not cur.fetchone()[0]
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
                                                   "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
-                                                  "threads_step9.sql"]:
+                                                  "threads_step9.sql", "threads_step10.sql",
+                                                  "threads_step11.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -279,3 +292,51 @@ class Threads:
     def pending(self, actor):
         found = self._call("SELECT work_threads.pending_v1(%s,%s)", (self.installation, actor))
         return json.loads(found) if isinstance(found, str) else found
+
+    # Step 10 (MiniMoi 1.3 B16, B17): what became of each ask. An answer is still posted with post().
+    def brief(self, work, actor, command, body, targets, pickup_within_s=120):
+        """The same words to several members as one command: every ask or none."""
+        return self._call("SELECT work_threads.brief_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
+
+    def pickup(self, work, actor, ask_no, lease_s=300):
+        """The recipient has the ask. Safe to repeat: after a lost reply, a reconnect, or as a sign of life."""
+        return self._call("SELECT work_threads.pickup_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, ask_no, lease_s))
+
+    def wait_for(self, work, actor, command, ask_no, question):
+        return self._call("SELECT work_threads.await_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), ask_no, question))
+
+    def clarify(self, work, actor, command, ask_no, words):
+        return self._call("SELECT work_threads.clarify_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), ask_no, words))
+
+    def correct(self, work, actor, command, ask_no, words):
+        return self._call("SELECT work_threads.correct_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), ask_no, words))
+
+    def cancel(self, work, actor, command, ask_no, reason=""):
+        return self._call("SELECT work_threads.cancel_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), ask_no, reason))
+
+    def cancelled(self, work, actor, ask_no):
+        return self._call("SELECT work_threads.cancelled_v1(%s,%s,%s,%s)", (self.installation, str(work), actor, ask_no))
+
+    def asks(self, work, actor):
+        return self._call("SELECT work_threads.asks_v1(%s,%s,%s)", (self.installation, str(work), actor))
+
+    def track(self, actor, pickup_within_s=120):
+        """Follow every unanswered ask on the lead's open work, including those posted with post(). Adds nothing twice."""
+        return self._call("SELECT work_threads.track_v1(%s,%s,%s)", (self.installation, actor, pickup_within_s))
+
+    def overdue(self, actor):
+        return self._call("SELECT work_threads.overdue_v1(%s,%s)", (self.installation, actor))
+
+    def follow_up(self, work, actor, command, ask_no):
+        return self._call("SELECT work_threads.follow_up_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), ask_no))
+
+    def waiting(self, actor):
+        """pending() without superseded and cancelled asks, with the attempt, a stop request and a clarification."""
+        return self._call("SELECT work_threads.pending_v2(%s,%s)", (self.installation, actor))

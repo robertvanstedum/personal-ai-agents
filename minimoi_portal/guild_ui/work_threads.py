@@ -624,10 +624,11 @@ def thread_reply(svc, reader, cid, turn, text, to, *, record):
     require(owner and str(owner["work"]) == str(work))
     # A durable lead-authored link. The dispatch loop still enforces listener
     # availability, Stop, cap, current question and the full input revision.
-    marker = store.post(work, LEAD, key("continue", rid, event), "note",
-                        _continue_text(rid, event) + f" See owner message {owner['no']}.", reply_no=ask["no"])
+    from . import work_delegation
+    marker = work_delegation.clarified(store, work, key("continue", rid, event), ask["no"],
+                                       _continue_text(rid, event) + f" See owner message {owner['no']}.")
     return dict(request_id=reply_id(rid, event, who), to=who, ok=True, thread=marker["ref"],
-                created=marker["created"], listening=svc.listening(who), paused=_state(store, work) != "open",
+                owner_no=owner["no"], created=marker["created"], listening=svc.listening(who), paused=_state(store, work) != "open",
                 thread_url=page_url(svc, cid))
 
 
@@ -649,7 +650,8 @@ def dispatch(root, svc=None):
     from .agent_ask import AskService
     svc = svc or AskService(root)
     store = client()
-    asks = store.pending(LEAD)
+    from . import work_delegation
+    asks = work_delegation.to_send(store) if work_delegation.on() else store.pending(LEAD)
     docs, busy = {}, set()
     for a in asks:
         to = a["target"]
@@ -955,8 +957,9 @@ def collect(root, scrub=None):
                     store.post(a["work"], a["target"], key("answer", rid), "answer", answer, reply_no=a["no"])
             elif doc["needs_you"]:
                 asked = doc["needs_you"]
-                store.post(a["work"], a["target"], key("needs", rid, asked["event_id"]), "note",
-                           _clip(f"About message {a['no']}, I need something first:\n" + scrub(asked["text"])))
+                from . import work_delegation
+                work_delegation.question(store, a, key("needs", rid, asked["event_id"]),
+                                         _clip(f"About message {a['no']}, I need something first:\n" + scrub(asked["text"])))
             else:
                 continue
             posted.append(rid)
@@ -971,6 +974,9 @@ def tick(root, *, send):
         return
     try:
         collect(root)
+        from . import work_delegation
+        if work_delegation.on():
+            work_delegation.follow(root)
         if send:
             dispatch(root)
     except Exception as exc:
@@ -1266,7 +1272,9 @@ def view(svc, conversation_id, after=0):
             waiting.append({"no": a["no"], "to": a["target"], "name": NAMES[a["target"]], "state": state})
     if got["work"]["state"] == "stopped":
         waiting = _held(svc, *_all(store, work), since=_outcome(store, work).get("reopened_no", 0))
+    from . import work_delegation
     return {"thread": got["work"], "members": got["members"], "messages": got["messages"], "next": got["next"],
+            **({"asks": work_delegation.states(store, work)} if work_delegation.on() else {}),
             "waiting": waiting, "presence": presence(svc, asks), "programs": programs(svc.root),
             "cursors": store.cursors(work, OWNER),
             "effects": _effects(store, work), "runner": runner_ready(svc.root), "outcome": _outcome(store, work),

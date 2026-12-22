@@ -1385,6 +1385,7 @@ def handoff_action(cid):
 
 
 from . import work_threads_api  # noqa: E402  (the thread page's calls; they import this module lazily)
+from . import work_delegation  # noqa: E402  (one cancel route; off unless MINIMOI_THREAD_DELEGATION=1)
 
 RULES = [
     ("/conversations/<cid>/agent-requests/card", "api_agent_card", handoff_action, ["POST"]),
@@ -1396,6 +1397,7 @@ RULES = [
     ("/conversations/<cid>/thread/seen", "api_work_thread_seen", work_threads_api.seen, ["POST"]),
     ("/conversations/<cid>/thread/stop", "api_work_thread_stop", work_threads_api.stop, ["POST"]),
     ("/conversations/<cid>/thread/resume", "api_work_thread_resume", work_threads_api.resume, ["POST"]),
+    ("/conversations/<cid>/thread/asks/cancel", "api_work_thread_ask_cancel", work_delegation.cancel_route, ["POST"]),
     ("/conversations/<cid>/thread/decide", "api_work_thread_decide", work_threads_api.decide, ["POST"]),
     ("/conversations/<cid>/thread/conclude", "api_work_thread_conclude", work_threads_api.conclude, ["POST"]),
     ("/conversations/<cid>/thread/reopen", "api_work_thread_reopen", work_threads_api.reopen, ["POST"]),
