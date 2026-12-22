@@ -86,7 +86,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
 
   function showActivity(snapshot) {
     const labels = window.MiniMoiChatSidebar?.activityByConversation?.(
-      snapshot?.running ? [snapshot.running] : [], snapshot?.queued || []);
+      snapshot?.running_chats ?? (snapshot?.running ? [snapshot.running] : []), snapshot?.queued || []);
     if (!labels) return;
     for (const row of document.querySelectorAll('[data-conv-list] [data-conv]')) {
       const meta = row.querySelector('.fh-meta');
@@ -205,6 +205,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       return { signedOut: true };
     }
     if (!r.ok || !Array.isArray(r.body?.queued)) return null;
+    if (Array.isArray(r.body.running_chats)) {
+      // Each tab follows its own reply. The sidebar still sees all chats.
+      r.body.running = r.body.running_chats.find(e => e.conversation_id === here()) ?? null;
+    }
     render(r.body);
     const saved = await readBack();
     if (generation !== authGeneration) return { signedOut: true };
@@ -229,15 +233,22 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         if (document.hidden && view && !view.queued.length) return;
         const v = await read();
         if (!v) { delay = nextDelay(delay); later(Math.max(delay, 30000)); return; }   // the view could not be read: look again later
-        if (v.signedOut || v.pause) { delay = 0; return; }
+        if (v.signedOut || v.pause) {
+          delay = 0;
+          if (v.running_chats?.length) later(2000);
+          return;
+        }
         if (!v.queued.length) {
-          if (v.running) later(2000);
+          if (v.running || v.running_chats?.length) later(2000);
           else if (needsReadback) { delay = nextDelay(delay); later(delay); }
           else delay = 0;
           return;
         }
         if (!may()) return;                                              // Private or record mode unknown: nothing is sent from this tab
-        if (v.running) { later(5000); return; }                          // an earlier message is being answered (here, in another tab or conversation)
+        if (Array.isArray(v.running_chats) ? v.ready_id !== v.queued[0].id : v.running) {
+          later(5000);
+          return;
+        }
         const out = await dispatch(v.queued[0], here());
         const error = out ? out.error : 'unreadable';
         if (!error) { delay = 0; continue; }                             // it went; send the next one

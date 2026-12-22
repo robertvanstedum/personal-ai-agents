@@ -56,7 +56,7 @@
 //             and stays in flight until MC has settled. Only a limit, or
 //             POST /v1/turns/stop {correlation_id} (the portal's Stop), aborts
 //             MC's call.
-//   in flight one request at a time; a second gets 429 relay_busy
+//   in flight exclusive by default. Optional pair of distinct portal chat streams.
 //   trace     X-MC-Correlation-Id (32 hex) is logged and echoed back, never
 //             forwarded; logs never carry a token or message text
 //   plan down OpenClaw's own error type says a plan cannot serve (PLAN_SIGNALS below). The relay only reports it: on the
@@ -96,8 +96,24 @@ const IMAGES_MAX = 4;
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const CORRELATION = /^[0-9a-f]{32}$/;
-let inFlight = false;
-let current = null;          // the streaming turn in flight: { correlation, abort(reason) }
+// Only the portal's canonical conversation IDs can share capacity. Legacy,
+// uncorrelated and non-streaming calls continue to take the whole relay.
+const allowPair = process.env.MC_RELAY_CHAT_PAIR === "1" &&
+  process.env.MINIMOI_ENV === "staging" && process.env.MINIMOI_ROLE === "standby" &&
+  process.env.MINIMOI_SPLIT_ADMISSION === "1";
+const activeChats = new Map();
+
+function claimChat(body, correlation) {
+  const paired = allowPair && correlation !== null && body.stream === true &&
+    body.model === "openclaw/mc-chat" && /^guild-mc:[0-9a-f]{32}$/.test(body.user);
+  if (activeChats.size >= 2 || activeChats.has(correlation)) return null;
+  for (const active of activeChats.values()) {
+    if (!paired || !active.paired || active.user === body.user) return null;
+  }
+  const claim = { paired, user: body.user, abort: null };
+  activeChats.set(correlation, claim);
+  return claim;
+}
 
 function log(fields) {
   console.log(JSON.stringify({ at: new Date().toISOString(), relay: "mc", ...fields }));
@@ -567,29 +583,31 @@ const server = http.createServer(async (req, res) => {
     log({ event: "refused", reason: "route", correlation });
     return reply(res, 409, "relay_route_refused", "that model route is not offered here; nothing was sent", echo);
   }
-  if (inFlight) {
+  const claim = claimChat(body, correlation);
+  if (!claim) {
     log({ event: "refused", reason: "busy", correlation });
-    return reply(res, 429, "relay_busy", "one Master Craftsman turn at a time", echo);
+    return reply(res, 429, "relay_busy", allowPair ? "Master Craftsman chat capacity is busy" : "one Master Craftsman turn at a time", echo);
   }
-  inFlight = true;
   const started = Date.now();
-  if (body.stream === true) return streamTurn(res, body, correlation, echo, started, routeHeader);
   try {
-    const clean = JSON.stringify({ model: body.model, user: body.user, messages: cleanMessages(body.messages) });
-    const r = await forward("/v1/chat/completions", { method: "POST", body: clean }, routeHeader);
-    const text = await r.text();
-    log({ event: "turn", correlation, status: r.status, ms: Date.now() - started });
-    const evidence = r.status === 200 ? await served(body, runIdOfReply(text)) : null;
-    res.writeHead(r.status, { "content-type": "application/json", "cache-control": "no-store", ...echo,
-      ...(evidence ? { "x-mc-served": JSON.stringify(evidence) } : {}), ...planHeaders(r.status, text, started) });
-    res.end(text);
-  } catch (error) {
-    const timeout = error?.name === "TimeoutError";
-    log({ event: "turn", correlation, status: timeout ? 504 : 502, ms: Date.now() - started });
-    reply(res, timeout ? 504 : 502, timeout ? "relay_timeout" : "relay_upstream_down",
-      timeout ? "Master Craftsman did not answer within the deadline" : "Master Craftsman's runtime is not answering", echo);
+    if (body.stream === true) return await streamTurn(res, body, correlation, echo, started, claim, routeHeader);
+    try {
+      const clean = JSON.stringify({ model: body.model, user: body.user, messages: cleanMessages(body.messages) });
+      const r = await forward("/v1/chat/completions", { method: "POST", body: clean }, routeHeader);
+      const text = await r.text();
+      log({ event: "turn", correlation, status: r.status, ms: Date.now() - started });
+      const evidence = r.status === 200 ? await served(body, runIdOfReply(text)) : null;
+      res.writeHead(r.status, { "content-type": "application/json", "cache-control": "no-store", ...echo,
+        ...(evidence ? { "x-mc-served": JSON.stringify(evidence) } : {}), ...planHeaders(r.status, text, started) });
+      res.end(text);
+    } catch (error) {
+      const timeout = error?.name === "TimeoutError";
+      log({ event: "turn", correlation, status: timeout ? 504 : 502, ms: Date.now() - started });
+      reply(res, timeout ? 504 : 502, timeout ? "relay_timeout" : "relay_upstream_down",
+        timeout ? "Master Craftsman did not answer within the deadline" : "Master Craftsman's runtime is not answering", echo);
+    }
   } finally {
-    inFlight = false;
+    activeChats.delete(correlation);
   }
 });
 
@@ -636,14 +654,14 @@ export function* sseEvents(line) {
   }
 }
 
-async function streamTurn(res, body, correlation, echo, started, routeHeader = {}) {
+async function streamTurn(res, body, correlation, echo, started, claim, routeHeader = {}) {
   const controller = new AbortController();
   let why = null;
   const abort = (reason) => { if (!why) why = reason; controller.abort(); };
   const deadline = setTimeout(() => abort("deadline"), DEADLINE_MS);
   let idle = null;
   const touch = () => { clearTimeout(idle); idle = setTimeout(() => abort("idle"), IDLE_MS); };
-  current = { correlation, abort };
+  claim.abort = abort;
   let callerGone = false;
   let streaming = false;
   res.on("close", () => { if (!res.writableFinished) callerGone = true; });
@@ -740,8 +758,6 @@ async function streamTurn(res, body, correlation, echo, started, routeHeader = {
     clearTimeout(deadline);
     clearTimeout(idle);
     if (!controller.signal.aborted && why) controller.abort();
-    current = null;
-    inFlight = false;              // only now: MC's call has settled
     log({ event: "stream", correlation, outcome, caller_gone: callerGone, ms: Date.now() - started });
     if (streaming && !callerGone && res.writable) res.end();
   }
@@ -757,8 +773,9 @@ async function stopTurn(req, res) {
   }
   let id = null;
   try { id = JSON.parse(Buffer.concat(chunks).toString("utf8")).correlation_id; } catch { /* checked below */ }
-  if (!CORRELATION.test(String(id || ""))) return reply(res, 400, "relay_bad_stop", "name the turn (correlation_id, 32 hex)");
-  if (!current || current.correlation !== id) {
+  if (typeof id !== "string" || !CORRELATION.test(id)) return reply(res, 400, "relay_bad_stop", "name the turn (correlation_id, 32 hex)");
+  const current = activeChats.get(id);
+  if (!current?.abort) {
     log({ event: "stop", correlation: id, found: false });
     return reply(res, 404, "relay_not_running", "no such turn is in flight");
   }

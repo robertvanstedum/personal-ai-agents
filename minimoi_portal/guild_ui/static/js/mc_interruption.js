@@ -14,7 +14,7 @@ export function interruptions(show) {
     },
     reconcile(view) {
       for (const p of pending.values()) {
-        const e = [view.running, ...(view.recent || [])].find(e => e
+        const e = [...(view.running_chats || [view.running]), ...(view.recent || [])].find(e => e
           && e.note_request_id === p.requestId && e.conversation_id === p.conversationId);
         if (!e) continue;
         if (e.outcome?.reply_note_id) p.replyId = e.outcome.reply_note_id;

@@ -794,9 +794,25 @@ def _mc_log():
     return logging.getLogger("guild_ui.mc")
 
 
+def _stream_slot(principal, conv, backend, turn):
+    # Only a host-issued typed claim for the canonical chat stream can share.
+    # An opaque turn identity prevents an old worker releasing a newer claim.
+    if (turn is not None and getattr(getattr(turn, "ledger", None), "pair", False) is True
+            and getattr(backend, "chat_model", None) == "openclaw/mc-chat"
+            and turn.entry["kind"] == "typed" and turn.entry["principal"] == principal
+            and turn.entry["conversation_id"] == conv["id"]):
+        return (principal, conv["id"], turn.claim.ledger_id, turn.claim.generation)
+    return principal
+
+
 def _mc_acquire(principal) -> bool:
     with _MC_LOCK:
-        if principal in _MC_INFLIGHT:
+        paired = isinstance(principal, tuple)
+        owner = principal[0] if paired else principal
+        held = [slot for slot in _MC_INFLIGHT if isinstance(slot, tuple) and slot[0] == owner]
+        if owner in _MC_INFLIGHT or (held and not paired) or len(held) >= 2:
+            return False
+        if paired and any(slot[1] == principal[1] for slot in held):
             return False
         _MC_INFLIGHT.add(principal)
         return True
@@ -2063,11 +2079,12 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         getattr(services.mc.stream_turn(request_for(files), cancel), "close", lambda: None)()      # the pre-dispatch checks only (the generator has not started)
     except StreamRefused as exc:
         return refused_turn(exc)
-    if not _mc_acquire(principal):
+    slot = _stream_slot(principal, conv, services.mc, ledger_turn)
+    if not _mc_acquire(slot):
         return "refused", {"error": "busy", "message": MC_WORDS["busy"], "mc_state": shown["state"]}, 409
     earlier = DISPATCHED.claim(request_id, principal, turn_id)
     if earlier is not None:
-        _mc_release(principal)
+        _mc_release(slot)
         return "refused", DISPATCHED.refusal(earlier, principal), 409
     # Accepted: only now are verified copies made for Master Craftsman. Any refusal from here undoes the claim and the copies.
     staged_copy = None
@@ -2076,19 +2093,19 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         staged_copy = files.staged if files is not None else None
         events = services.mc.stream_turn(request_for(files), cancel)
     except FilesRefused as exc:
-        _mc_release(principal)
+        _mc_release(slot)
         DISPATCHED.forget(request_id)
         return "refused", {"error": exc.code, "message": exc.message}, exc.status
     except StreamRefused as exc:
         from . import mc_files
         mc_files.discard(staged_copy)
-        _mc_release(principal)
+        _mc_release(slot)
         DISPATCHED.forget(request_id)
         return refused_turn(exc)
     except BaseException:
         from . import mc_files
         mc_files.discard(staged_copy)
-        _mc_release(principal)
+        _mc_release(slot)
         DISPATCHED.forget(request_id)
         raise
     events = notice_plan.events(events)
@@ -2119,7 +2136,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         mirror_warning=next(iter(mirror_warnings), None),
         guard=lambda text: see(guard_card_claims(environ, principal, text)),
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
-        release=lambda: _mc_release(principal), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
+        paired_stream=isinstance(slot, tuple), release=lambda: _mc_release(slot), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
         header=lambda: floor_state.mc_view(services, notes_ok=True),
         touch=lambda: _touch_in(conversations, conv, principal), annotate=annotate,
         usage_folder=portal_usage_folder(), cancel=cancel, files=_files_view(files),
@@ -2327,7 +2344,10 @@ def mc_turn_ledger_view():
         return value
     waiting = lambda e, i: {**entry(e), "request_id": e.get("turn_request_id"), "queued_at": e.get("queued_at"),
                             "position": i + 1}
-    return jsonify(running=entry(view["running"]), pause=view["pause"],
+    pair = {}
+    if "running_chats" in view:
+        pair = {"running_chats": [entry(e) for e in view["running_chats"]], "ready_id": view["ready_id"]}
+    return jsonify(running=entry(view["running"]), pause=view["pause"], **pair,
                    queued=[waiting(e, i) for i, e in enumerate(view.get("queued") or [])],
                    recent=[entry(e) for e in view["recent"]])
 

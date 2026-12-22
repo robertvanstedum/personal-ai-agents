@@ -191,8 +191,11 @@ def _clean_refs(topic_refs) -> list:
 
 class TurnLedger:
     def __init__(self, database_url: Callable[[], str | None], *, connect: Callable | None = None,
-                 lease_s: int = LEASE_S, worker: str | None = None, split: bool = False):
+                 lease_s: int = LEASE_S, worker: str | None = None, split: bool = False, pair: bool = False):
         self.split = split is True
+        self.pair = pair is True
+        if self.pair and not self.split:
+            raise ValueError("pair requires split admission")
         self._database_url = database_url
         self._connect = connect or _default_connect
         self.lease_s = int(lease_s)
@@ -211,7 +214,15 @@ class TurnLedger:
         try:
             with conn:
                 with conn.cursor() as cur:
-                    if self.split:
+                    if self.pair:
+                        cur.execute("LOCK TABLE guild.mc_turn_ledger IN ROW EXCLUSIVE MODE")
+                        cur.execute("SELECT to_regclass('guild.mc_pair_first') IS NOT NULL "
+                                    "AND to_regclass('guild.mc_pair_second') IS NOT NULL "
+                                    "AND to_regclass('guild.mc_one_chat_claim') IS NOT NULL")
+                        if not cur.fetchone()[0]:
+                            raise LedgerUnavailable("pair_schema_required")
+                        cur.execute("SET LOCAL minimoi.admission = 'chat_pair_v1'")
+                    elif self.split:
                         # Serialize schema changes with the transaction. A reverted
                         # schema cannot accept split queue or claim decisions.
                         cur.execute("LOCK TABLE guild.mc_turn_ledger IN ROW EXCLUSIVE MODE")
@@ -242,7 +253,7 @@ class TurnLedger:
         released = [_entry(r) for r in cur.fetchall()]
         for e in (e for e in released if pauses(e)):
             cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, 'unknown') "
-                        "ON CONFLICT (principal) DO NOTHING", (principal, e["id"]))
+                        "ON CONFLICT DO NOTHING", (principal, e["id"]))
         return released
 
     # ── admission ─────────────────────────────────────────────────────────────
@@ -293,7 +304,7 @@ class TurnLedger:
         waiting = [_entry(row) for row in cur.fetchall()]
         if self.split:
             # Preserve order within a chat. Only eligible heads can take priority.
-            held = {row["conversation_id"] for row in active if row["kind"] == "lead_review"}
+            held = {row["conversation_id"] for row in active if self.pair or row["kind"] == "lead_review"}
             by_chat = {}
             for row in sorted(waiting, key=lambda r: r["id"]):
                 by_chat.setdefault(row["conversation_id"], []).append(row)
@@ -313,13 +324,22 @@ class TurnLedger:
         with self._tx(principal) as cur:
             active, waiting = self._schedule(cur, principal)
             return not self._blocked(active, cid, review=True) and not any(
-                not self.split or row["conversation_id"] == cid for row in waiting)
+                self.pair or not self.split or row["conversation_id"] == cid for row in waiting)
 
     def _position(self, cur, principal, ledger_id):
         _, waiting = self._schedule(cur, principal)
         return next(i for i, row in enumerate(waiting, 1) if row["id"] == ledger_id)
 
-    def _blocked(self, active, cid, review=False):
+    def _blocked(self, active, cid, review=False, *, typed=True):
+        if self.pair:
+            if not active:
+                return None
+            if review or not typed or len(active) >= 2:
+                return active[0]
+            writer = active[0]
+            if writer["kind"] != "typed" or writer["conversation_id"] == cid:
+                return writer
+            return None
         if not self.split:
             return active[0] if active else None
         from core.lead_wake.admission import conflicts
@@ -369,17 +389,17 @@ class TurnLedger:
             if known is not None:
                 known.released = released
                 return known
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1",
                         (principal,))
             barrier = _barrier(cur.fetchone())
             if barrier is not None:
                 return Admission("paused", barrier=barrier, released=released)
             active, waiting = self._schedule(cur, principal)
             review = kind == "lead_review"
-            blocked = self._blocked(active, conversation_id, review)
+            blocked = self._blocked(active, conversation_id, review, typed=kind == "typed")
             if blocked:
                 return Admission("busy", entry=blocked, released=released)
-            if any(not self.split or row["conversation_id"] == conversation_id or
+            if any(not self.split or (review and self.pair) or row["conversation_id"] == conversation_id or
                    (not review and not self._blocked(active, row["conversation_id"])) for row in waiting):
                 return Admission("queue_pending", released=released)
             cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
@@ -414,7 +434,7 @@ class TurnLedger:
         with self._tx(principal) as cur:
             released = self._release_abandoned(cur, principal)
             self._expire_waiting(cur, principal)
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1",
                         (principal,))
             barrier = _barrier(cur.fetchone())          # the answer says whether the queue is held, replay or not
             known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, "typed", files, refs)
@@ -471,7 +491,7 @@ class TurnLedger:
         with self._tx(principal) as cur:
             released = self._release_abandoned(cur, principal)
             self._expire_waiting(cur, principal)
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1",
                         (principal,))
             barrier = _barrier(cur.fetchone())
             if barrier is not None:
@@ -585,7 +605,7 @@ class TurnLedger:
             entry = _entry(done)
             if state in ("failed", "unknown") and pauses(entry):
                 cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, %s) "
-                            "ON CONFLICT (principal) DO NOTHING", (principal, entry["id"], state))
+                            "ON CONFLICT DO NOTHING", (principal, entry["id"], state))
             return True
 
     # ── a lost stream, settled on proof ───────────────────────────────────────
@@ -631,13 +651,20 @@ class TurnLedger:
             self._expire_waiting(cur, principal)
             active, waiting = self._schedule(cur, principal)
             running = next((r for r in active if not self.split or r["kind"] != "lead_review"), None)
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1",
                         (principal,))
             barrier = _barrier(cur.fetchone())
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id DESC LIMIT %s",
                         (principal, max(1, min(int(recent), 50))))
             entries = [_entry(r) for r in cur.fetchall()]
-        return {"running": running, "pause": barrier,
+        pair_view = {}
+        if self.pair:
+            # Return the eligible head only as a hint. claim_queued rechecks
+            # capacity and priority under the owner lock after every poll.
+            head = waiting[0] if waiting else None
+            eligible = head and not barrier and not self._blocked(active, head["conversation_id"])
+            pair_view = {"running_chats": active, "ready_id": head["id"] if eligible else None}
+        return {"running": running, "pause": barrier, **pair_view,
                 **({"reviewing": next((r for r in active if r["kind"] == "lead_review"), None)} if self.split else {}),
                 "queued": waiting, "recent": entries, "released": released}
 
@@ -646,7 +673,7 @@ class TurnLedger:
         are), or None when nothing is paused. Read-only: nothing is released, expired or lifted here (#690)."""
         with self._tx(principal) as cur:
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND id = "
-                        "(SELECT ledger_id FROM guild.mc_turn_barrier WHERE principal = %s)", (principal, principal))
+                        "(SELECT ledger_id FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1)", (principal, principal))
             row = cur.fetchone()
         return _entry(row) if row else None
 

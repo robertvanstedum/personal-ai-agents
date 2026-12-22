@@ -194,6 +194,7 @@ class StreamContext:
     # The turn ledger's end (mc/ledger_gate.Turn.finish_stream): called exactly once, when the
     # backend work has ended (or never started), never when the browser merely goes away.
     on_end: Callable | None = None
+    paired_stream: bool = False
     mirror_warning: str | None = None
 
 
@@ -447,6 +448,9 @@ class StreamRun:
                 RUNS.remove(ctx.turn_id)
                 ctx.release()
                 self.done.set()
+                # A fast follow-up must not race a still-held ledger claim.
+                if ctx.paired_stream and self.outcome is not None:
+                    self._put(("end", self.outcome), essential=True)
 
     def _finish(self, started, final_at, parts, usage, failure, answered, reply_note):
         ctx = self.ctx
@@ -569,7 +573,8 @@ class StreamRun:
         _log.info("mc turn %s stream end status=%s class=%s caller_gone=%s", ctx.turn_id, status, cls,
                   self.consumer_gone.is_set())
         DISPATCHED.finish(ctx.request_id, {k: v for k, v in outcome.items() if k != "t"})
-        self._put(("end", outcome), essential=True)
+        if not ctx.paired_stream:
+            self._put(("end", outcome), essential=True)
 
 
 def answer_text(streamed: str, answer: str | None) -> str:

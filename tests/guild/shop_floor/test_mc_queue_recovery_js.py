@@ -95,3 +95,30 @@ const q=boot();await flush();
 q.queued({});await flush();
 console.log(JSON.stringify([q.view,calls.length,dispatches,timers.length]));
 """) == [None,2,0,0]
+
+
+def test_pair_reload_follows_own_chat_while_other_chat_is_paused(tmp_path):
+    assert run(tmp_path, """
+const other={id:1,conversation_id:'c2'}, here={id:2,conversation_id:'c1'};
+const pause={reason:'unknown',ledger_id:3};
+setViews([{...view(other),running_chats:[other,here],pause},
+          {...view(),running_chats:[],pause}]);
+const q=boot();await flush();
+const id=q.view.running.id;
+await timers.shift().fn();await flush();
+console.log(JSON.stringify([id,readbacks,q.view.running,dispatches,timers.length]));
+""") == [2, 2, None, 0, 0]
+
+
+def test_pair_pump_respects_eligible_head(tmp_path):
+    assert run(tmp_path, """
+const here={id:2,conversation_id:'c1'}, head={id:5,conversation_id:'c2',note_request_id:'n2'};
+const status={...view(here),running_chats:[here],queued:[head]};
+setViews([{...status,ready_id:null},{...status,ready_id:5},view()]);
+const sent=[];
+initQueue({page:{conversation:{id:'c1'}},thread,dispatch:async item=>{sent.push(item.id);return {}}});
+await flush();
+const first=sent.length;
+await timers.shift().fn();await flush();
+console.log(JSON.stringify([first,sent]));
+""") == [0,[5]]
