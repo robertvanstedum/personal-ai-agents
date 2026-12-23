@@ -55,6 +55,16 @@ def extra_networks(name, inspect):
     return extra
 
 
+def network_aliases(name, inspect):
+    """Names to give the container on its extra networks: {network: [aliases]}.
+
+    The Guildhall worker for Master Craftsman sits on the relay-facing network and calls the portal by its short
+    name. Without the alias there, the name does not resolve and its meetings fail (staging, 23 December 2026)."""
+    if name != PORTAL:
+        return {}
+    return {PORTAL_RELAY_NET: ["portal"]} if PORTAL_RELAY_NET in extra_networks(name, inspect) else {}
+
+
 def require_mc_internal(inspect):
     net = primary_network(inspect)
     if net != MC_INTERNAL:
@@ -69,4 +79,5 @@ def policy(name, inspect):
         "primary": primary_network(inspect),
         "aliases": aliases(name, inspect),
         "extra_networks": extra_networks(name, inspect),
+        "network_aliases": network_aliases(name, inspect),
     }

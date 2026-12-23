@@ -60,3 +60,11 @@ def test_mc_wrong_network_is_refused():
         assert "minimoi-mc-internal" in str(exc)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def test_portal_gets_its_short_name_on_the_relay_network_only():
+    inspect = _inspect({"minimoi-staging_default": {"Aliases": ["portal"]}}, mode="minimoi-staging_default")
+    got = policy("minimoi-portal", inspect)
+    assert got["network_aliases"] == {"minimoi-mc-portal": ["portal"]}       # where the Guildhall MC worker looks it up
+    assert policy("minimoi-mc-agent", _inspect({"minimoi-mc-internal": {"Aliases": []}},
+                                               mode="minimoi-mc-internal"))["network_aliases"] == {}
