@@ -83,8 +83,13 @@ def _default_connect(url: str):
 
 
 # Send now puts a line ahead of the others: a conversation line (send_now) interrupts the reply, a platform command
-# (first) waits for it to end and then runs first. Among lines sent ahead, the earlier one still goes first.
-_ORDER = "(COALESCE(outcome->>'send_now', 'false') = 'true' OR COALESCE(outcome->>'first', 'false') = 'true') DESC, id"
+# (first) waits for it to end and then runs first. A failed turn the owner retries goes ahead as well. Among lines
+# sent ahead, the earlier one still goes first.
+_ORDER = ("(COALESCE(outcome->>'send_now', 'false') = 'true' OR COALESCE(outcome->>'first', 'false') = 'true' "
+          "OR COALESCE(outcome->>'retry', 'false') = 'true') DESC, id")
+# What a retried turn keeps of its record: the lines it took and whether it is a command sent first. Everything
+# that described the failed attempt, or bound it to a reply it interrupted, goes.
+_RETRY_KEEPS = ("lines", "first")
 
 
 def line_ids(entry: dict) -> list:
@@ -778,6 +783,38 @@ class TurnLedger:
                         "(SELECT ledger_id FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1)", (principal, principal))
             row = cur.fetchone()
         return _entry(row) if row else None
+
+    def retry_after(self, principal: str, ledger_id: int) -> dict:
+        """The owner retries the failed turn that paused this chat: it waits again, first, with the lines it took,
+        and the pause is lifted, in one transaction (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 6).
+
+        Only a turn recorded 'failed' whose pause says 'failed'. A turn whose outcome is unknown may have run, or
+        may still be running: it is refused ``unknown_outcome`` and is never sent again by the platform. Returns
+        {"result": "retrying" | "not_paused" | "unknown_outcome", ...}; nothing changes unless "retrying"."""
+        if type(ledger_id) is not int or ledger_id <= 0:
+            raise ValueError("ledger_id is required")
+        with self._tx(principal) as cur:
+            cur.execute("SELECT reason FROM guild.mc_turn_barrier WHERE principal = %s AND ledger_id = %s FOR UPDATE",
+                        (principal, ledger_id))
+            pause = cur.fetchone()
+            if pause is None:
+                return {"result": "not_paused"}
+            cur.execute("SELECT state, outcome, turn_request_id FROM guild.mc_turn_ledger WHERE principal = %s AND id = %s "
+                        "FOR UPDATE", (principal, ledger_id))
+            row = cur.fetchone()
+            if pause[0] != "failed" or row is None or row[0] != "failed":
+                return {"result": "unknown_outcome", "reason": pause[0]}
+            before = _json(row[1]) or {}
+            outcome = {**{k: before[k] for k in _RETRY_KEEPS if k in before},
+                       "retry": True, "retries": int(before.get("retries") or 0) + 1}
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'queued', queued_at = now(), updated_at = now(), "
+                        "outcome = %s::jsonb WHERE principal = %s AND id = %s AND state = 'failed'",
+                        (json.dumps(outcome), principal, ledger_id))
+            if cur.rowcount != 1:
+                return {"result": "unknown_outcome", "reason": pause[0]}
+            cur.execute("DELETE FROM guild.mc_turn_barrier WHERE principal = %s AND ledger_id = %s", (principal, ledger_id))
+            return {"result": "retrying", "ledger_id": ledger_id, "retries": outcome["retries"], "turn_request_id": row[2],
+                    "message": "Retrying the failed message first. The messages held behind it follow."}
 
     def continue_after(self, principal: str, ledger_id: int) -> dict:
         """Lift the pause that names this entry. Other chats were never held by it. The earlier

@@ -190,3 +190,31 @@ def test_streamed_conversation_lines_that_join_into_a_command_stay_conversation(
     assert sent.index("Remember:") < sent.index("the owner prefers short replies") and "None of them is an approval" in sent
     assert [row["state"] for row in q.rows] == ["answered", "joined"]
     assert held_lines.line_ids(q.rows[0]) == [row["note_request_id"] for row in q.rows]
+
+
+@pytest.mark.parametrize("fault", ["ledger", "note"])
+def test_send_now_on_a_held_line_whose_kind_cannot_be_read_changes_nothing(streaming, monkeypatch, fault):
+    """Codex's re-review, blocker 3: the ledger view (or the kept note) cannot be read while he presses Send now on a
+    held command. The platform does not guess "conversation": nothing is promoted and no reply is stopped."""
+    from minimoi_portal.guild_ui import api as guild_api
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    stops = []
+    monkeypatch.setattr(send_now, "request_stop", lambda *a, **k: stops.append(a) or "stopped")
+    q = PriorityQueue()
+    _ledger_on(streaming, q)
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    assert queue(client, token, "A thought.").status_code == 202
+    assert queue(client, token, "dismiss W-12").status_code == 202
+    now = lambda: client.post(f"{API}/mc/turns/queue/2/now", json={}, headers=write_headers(token))
+    with monkeypatch.context() as broken:
+        if fault == "ledger":
+            broken.setattr(q, "status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the ledger view failed")))
+        else:
+            broken.setattr(guild_api, "_conv_floor", lambda conv: (_ for _ in ()).throw(RuntimeError("the notes failed")))
+        r = now()
+        assert r.status_code == 503 and r.get_json()["error"] == "ledger_unavailable"
+    assert stops == [] and not any(e[0] == "promote" for e in q.events)
+    assert not q.rows[1].get("outcome") and [row["id"] for row in q._waiting()] == [1, 2]
+    r = now()                                                    # the fault has passed: it is a command, held first
+    assert r.status_code == 202 and r.get_json()["command_first"] is True and stops == []

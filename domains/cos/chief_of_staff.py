@@ -2000,11 +2000,6 @@ def ui_tab(tab):
                            if _cos_native_review and tab == "confer" else None)
 
 
-# Refusals that say "not now" or "not this one" about a held line. Nothing failed: the line stays held as it is.
-_HELD_NOT_NOW = frozenset({"held_paused", "held_waiting", "not_next", "queue_item_missing", "already_sent", "chat_busy",
-                           "not_joinable", "request_mismatch", "history_unavailable"})
-
-
 def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
     """One Confer turn from the page, and what it means for the owner's held lines (v0.8 section 4, item 6).
 
@@ -2016,9 +2011,20 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
     if held and _history is not None:
         try:
             refused = (payload.get("history") or {}).get("refused") if isinstance(payload, dict) else None
-            if code == 200 and held["operation"]:
-                _history.queue_remove(held["owner"], held["ids"][0])
-            elif code >= 400 and refused not in _HELD_NOT_NOW:
+            if held.get("started"):
+                # The platform was let go on this command (command_begin). Settle it: carried out, refused before
+                # anything was done (a 400, or the operation's own "not saved"), or unknown (anything else: a
+                # timeout or a crash says nothing about whether it ran).
+                confirmed = code == 400 or (isinstance(payload, dict) and payload.get("failure_code") == "operation_failed")
+                pause = _history.command_end(held["owner"], held["cid"], held["ids"][0],
+                                             "done" if code == 200 else "failed" if confirmed else "unknown")
+                if pause is not None and isinstance(payload, dict):
+                    payload["pause"] = pause
+            elif held["operation"]:
+                pass                                   # refused before it was let go, or already carried out
+            elif code >= 400 and refused is None:
+                # The line was tried and could not be carried out, with no turn saved. A refusal by the store
+                # (``refused``) is different: nothing was tried, and the line stays held as it is.
                 pause = _history.pause_held(held["owner"], held["cid"], held["ids"], unknown=code >= 500 and not held["operation"])
                 if pause is not None and isinstance(payload, dict):
                     payload["pause"] = pause
@@ -2124,9 +2130,15 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                              "ids": [line["request_id"] for line in lines or []] or [rid]}
         if from_queue and operation:
             try:
-                _history.check_held(owner, str(body["conversation_id"]), rid)
+                if _history.command_begin(owner, str(body["conversation_id"]), rid) == "done":
+                    return {"reply": "That command was already carried out. Nothing was done again.",
+                            "history": {"refused": "already_sent"}}, 409
+                body["_held"]["started"] = True
             except cos_history.HistoryRefused as e:
                 return {"reply": f"Not sent: {e.code.replace('_', ' ')}.", "history": {"refused": e.code}}, 409
+            except OSError:
+                return {"reply": "Not sent: CoS couldn't record that the command was starting. It is still held.",
+                        "history": {"refused": "history_unavailable"}}, 503
         kept = None
         if _history is not None and not operation:
             check = send_now.admission(body, _stop_history_turn, prior) if immediate else None
@@ -2283,7 +2295,7 @@ def _ui_turn_inner(body: dict, binding: dict | None = None) -> tuple[dict, int]:
     except InvalidConferTurn as e:
         return {"reply": str(e)}, 400
     except ConferOperationFailed as e:
-        return {"reply": str(e)}, 500
+        return {"reply": str(e), "failure_code": "operation_failed"}, 500
     except Exception as e:
         _log_file("ui_send_error", str(e))
         return {"reply": f"CoS error: {e}"}, 500
@@ -2493,7 +2505,7 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
         return None, ({"reply": f"Not sent: {e.code.replace('_', ' ')}. Your draft is preserved.",
                        "history": {"refused": e.code}},
                       409 if e.code in ("turn_id_reused", "chat_busy", "held_paused", "held_waiting", "not_next",
-                                        "not_joinable") or (from_queue and not priority and e.code == "queue_item_missing")
+                                        "not_joinable", "withdrawn", "held_unknown") or (from_queue and not priority and e.code == "queue_item_missing")
                       else 400)
     except OSError:
         _log_file("history_unavailable", "canonical history could not save the turn")
@@ -2659,7 +2671,7 @@ def ui_queue():
         # a line mid-reply yet, so it is held and goes when the reply ends (core/running_reply.py).
         running_reply.offer(_backend, conversation=cid, request_id=str(body.get("request_id") or ""), text=text)
     except cos_history.HistoryRefused as e:
-        return jsonify({"error": e.code}), 409 if e.code in ("queue_full", "already_sent", "request_mismatch") else 400
+        return jsonify({"error": e.code}), 409 if e.code in ("queue_full", "already_sent", "request_mismatch", "withdrawn") else 400
     return jsonify({"outcome": outcome, "items": items})
 
 

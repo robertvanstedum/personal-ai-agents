@@ -28,7 +28,8 @@ export function pauseWords(pause, waiting) {
   const next = waiting
     ? ` ${waiting === 1 ? '1 waiting message is' : `${waiting} waiting messages are`} held; Continue sends ${waiting === 1 ? 'it' : 'them'}.`
     : ' Continue lets new messages go through again.';
-  return head + what + next;
+  // After a confirmed failure he may also send the failed message again. After an unknown outcome he may not.
+  return head + what + next + (pause.reason === 'failed' ? ' Retry sends the failed message again first.' : '');
 }
 
 export function notSentWords(entry) {

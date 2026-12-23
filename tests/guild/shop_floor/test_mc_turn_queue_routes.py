@@ -31,7 +31,7 @@ class FakeQueue:
 
     def _waiting(self):
         # The store's order (turn_ledger._ORDER): a line sent with Send now is ahead, then the order they were sent.
-        ahead = lambda r: bool({"send_now", "first"} & {k for k, v in (r.get("outcome") or {}).items() if v})
+        ahead = lambda r: bool({"send_now", "first", "retry"} & {k for k, v in (r.get("outcome") or {}).items() if v})
         return sorted((r for r in self.rows if r["state"] == "queued"), key=lambda r: not ahead(r))
 
     def _pos(self, row):
@@ -119,6 +119,27 @@ class FakeQueue:
             return {"result": "cancelled", "ledger_id": ledger_id, **({"released": released} if released else {})}
         return {"result": "not_queued", "ledger_id": ledger_id, "state": row["state"] if row else None}
 
+    def retry_after(self, principal, ledger_id):
+        """The store's rule (turn_ledger.retry_after): only a confirmed failure, back to waiting, first, pause lifted."""
+        self.events.append(("retry_after", ledger_id))
+        if not self.barrier or self.barrier.get("ledger_id") != ledger_id:
+            return {"result": "not_paused"}
+        row = next((r for r in self.rows if r["id"] == ledger_id and r["principal"] == principal), None)
+        if self.barrier["reason"] != "failed" or row is None or row["state"] != "failed":
+            return {"result": "unknown_outcome", "reason": self.barrier["reason"]}
+        before = row.get("outcome") or {}
+        row["outcome"] = {**{k: before[k] for k in ("lines", "first") if k in before}, "retry": True,
+                          "retries": int(before.get("retries") or 0) + 1}
+        row["state"], row["queued_at"], self.barrier = "queued", "2026-10-19T23:00:00+00:00", None
+        return {"result": "retrying", "ledger_id": ledger_id, "retries": row["outcome"]["retries"], "message": "Retrying.",
+                "turn_request_id": row["turn_request_id"]}
+
+    def continue_after(self, principal, ledger_id):
+        if not self.barrier or self.barrier.get("ledger_id") != ledger_id:
+            return {"result": "not_paused"}
+        reason, self.barrier = self.barrier["reason"], None
+        return {"result": "continued", "ledger_id": ledger_id, "reason": reason, "message": "Continuing."}
+
     def held(self, claim, interval_s=30):
         events = self.events
 
@@ -133,6 +154,8 @@ class FakeQueue:
     def finish(self, claim, state, outcome=None):
         clean = _clean_outcome(outcome)                   # the real allowlist
         self.rows[claim.ledger_id - 1]["state"] = state
+        if clean:
+            self.rows[claim.ledger_id - 1]["outcome"] = {**(self.rows[claim.ledger_id - 1].get("outcome") or {}), **clean}
         self.finished.append((state, clean))
         if state in ("failed", "unknown") and self.barrier is None:
             self.barrier = {"ledger_id": claim.ledger_id, "reason": state}

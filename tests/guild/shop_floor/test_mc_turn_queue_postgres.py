@@ -495,6 +495,34 @@ def test_two_clients_claiming_a_group_take_each_line_once(owner, joined_state):
     assert len(lines) == 1 + states(owner).count("joined")       # the turn lists exactly the lines it took
 
 
+def test_a_failed_turn_is_retried_first_with_its_lines_and_an_unknown_one_never(owner, joined_state):
+    """v0.8 section 4, item 6: retry of a confirmed failure, on the ledger."""
+    led = ledger()
+    a, b, c = enqueue(led, owner), enqueue(led, owner), enqueue(led, owner)
+    command = enqueue(led, owner, first=True)
+    led.finish(led.claim_queued(owner, command.entry["id"]).claim, "answered")
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert led.finish(got.claim, "failed", {"failure_class": "relay_refused"}) is True
+    assert states(owner) == ["failed", "joined", "queued", "answered"]
+    assert led.claim_queued(owner, c.entry["id"]).result == "paused"
+    assert led.retry_after(owner, c.entry["id"]) == {"result": "not_paused"}
+    out = led.retry_after(owner, a.entry["id"])
+    assert out["result"] == "retrying" and out["retries"] == 1 and out["turn_request_id"] == a.entry["turn_request_id"]
+    assert states(owner) == ["queued", "joined", "queued", "answered"]
+    assert led.status(owner)["pause"] is None
+    row = _sql("SELECT outcome, queued_at IS NOT NULL FROM guild.mc_turn_ledger WHERE id = %s", (a.entry["id"],))[0]
+    assert row[0] == {"lines": [a.entry["note_request_id"], b.entry["note_request_id"]], "retry": True, "retries": 1} and row[1]
+    assert led.claim_queued(owner, c.entry["id"]).result == "not_next"
+    again = led.claim_queued(owner, a.entry["id"], together=[c.entry["id"]])
+    assert again.result == "claimed" and again.entry["outcome"]["lines"] == row[0]["lines"]   # its lines, and no more
+    assert led.retry_after(owner, a.entry["id"]) == {"result": "not_paused"}
+    led.finish(again.claim, "unknown", {"reason": "exception"})
+    assert led.retry_after(owner, a.entry["id"]) == {"result": "unknown_outcome", "reason": "unknown"}
+    assert states(owner)[0] == "unknown" and led.status(owner)["pause"]["reason"] == "unknown"
+    assert led.continue_after(owner, a.entry["id"])["result"] == "continued"
+    assert led.claim_queued(owner, c.entry["id"]).result == "claimed"
+
+
 def test_without_the_migration_the_turn_is_claimed_with_its_own_line(owner):
     """The store refuses state 'joined' until 013 is applied: nothing is lost, each line is answered by itself."""
     led = ledger()

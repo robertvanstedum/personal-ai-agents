@@ -680,7 +680,7 @@ async function sendMessage() {
 const shownAs = (text, files) => [text, ...(files || []).map(f => '📎 ' + f.name)].filter(Boolean).join('\n');
 // ``held``: this line is a held line. The server then checks it against the queue (first in line, not paused) and it
 // stays held when the send does not go: the draft is not restored over it.
-const HELD_REREAD = ['queue_item_missing', 'already_sent', 'not_next', 'not_joinable', 'request_mismatch'];
+const HELD_REREAD = ['queue_item_missing', 'already_sent', 'not_next', 'not_joinable', 'request_mismatch', 'withdrawn', 'held_unknown'];
 const HELD_WAIT = ['held_paused', 'held_waiting', 'chat_busy'];
 async function deliver(text, files, requestId, rest = [], held = false) {
   const conversationId = window.cosHistory.conversationId;
@@ -892,7 +892,7 @@ function pauseRow(pause) {
   body.className = 'msg-text';
   const unknown = pause.reason !== 'failed';
   body.textContent = pause.held
-    ? (unknown ? 'The first held message may not have gone through. Nothing after it has been sent.'
+    ? (unknown ? 'The first held message may or may not have been carried out. Check before you send it again. Nothing after it has been sent.'
                : 'The first held message could not be carried out. Nothing after it has been sent.')
     : (unknown ? 'The last message may not have gone through. Your held messages have not been sent.'
                : 'The last message failed. Your held messages have not been sent.');

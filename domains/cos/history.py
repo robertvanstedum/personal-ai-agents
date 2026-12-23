@@ -247,8 +247,9 @@ class History:
         - nothing is taken while the conversation is paused after a failure (``held_paused``) or a turn in it has
           no outcome yet (``held_waiting``);
         - the turn is written first, then every line it took leaves the queue in one write.
-        ``priority`` (Send now on a held line) skips the order and pause checks: it is the owner's own act on that
-        one line, and it takes no other line with it.
+        ``priority`` (Send now on a held line) skips the order check only: it takes no other line with it, and it
+        does not pass a pause, which only the owner's own choice (``resume``) lifts.
+        A line the owner took back or dropped is refused ``withdrawn`` whoever sends it.
         Nothing is written when a check refuses. A line already recorded on a turn is that turn, replayed, alone
         or with others: it is never answered twice. A caller must not assume a line was taken unless the returned
         turn lists it."""
@@ -262,6 +263,12 @@ class History:
             if conversation["read_only"]:
                 raise HistoryRefused("read_only")
             asked = [l["request_id"] for l in lines or []]
+            if owner is not None and asked:
+                gone = self._queue_doc_locked(owner)
+                if any(r in gone["withdrawn"] for r in asked):
+                    raise HistoryRefused("withdrawn")          # he took it back: no page may send it after that
+                if any(r in gone["done"] for r in asked):
+                    raise HistoryRefused("already_sent")       # a command the platform already carried out
             existing = self._find_locked(tid)
             if existing is not None:
                 kept_lines = existing.get("lines") or []
@@ -288,8 +295,6 @@ class History:
                     "durable_ack_at": now, "answered_at": None, "picture_revision": None,
                     "commitment_receipts": [], "failure_code": None}
             turn.update({k: send[k] for k in ("channel", "context_ref") if k in send})
-            if before_admit:
-                before_admit(self, cid, turns, tid)
             taken = []
             if lines:
                 if turn_id_for(lines[0]["request_id"]) != tid:
@@ -305,6 +310,10 @@ class History:
                 if len(lines) > 1 or _LINE_ID.match(lines[0]["request_id"]):
                     turn["lines"] = [{"request_id": l["request_id"], "text": l["words"], "attachments": list(l.get("names") or []),
                                       "file_ids": list(l.get("file_ids") or [])} for l in lines]
+            if before_admit:
+                # Last, after every check that can refuse: Send now's admission stops the running reply, and a
+                # refused line (withdrawn, paused, no longer held) must never have stopped anything.
+                before_admit(self, cid, turns, tid)
             if not turns and conversation.get("title") in ("New conversation", "New chat") and send["text"].strip():
                 conversation["title"] = " ".join(send["text"].split())[:120]
                 fsio.write_doc(self._conversation_path(cid), conversation)
@@ -319,17 +328,58 @@ class History:
                     pass
             return kept, False
 
-    def check_held(self, owner: object, conversation_id: str, request_id: str) -> None:
-        """Whether this held line may go now, alone: it is the first of its chat's held lines, the chat is not
-        paused, and no turn in it is without an outcome. Refuses as ``begin`` does. For a line the platform acts on
-        itself, which has no turn; the caller removes it from the queue once it was carried out."""
+    # ---- a held line the platform carries out itself (a note, a reminder, /new) --------------------------------------
+    # It has no turn, so its execution is recorded with the line: marked started before the platform acts, and settled
+    # after. A line found started and not settled was interrupted: nobody knows whether it ran, so it is never run
+    # again by the platform. One that was carried out is remembered and never run again under the same id.
+
+    def command_begin(self, owner: object, conversation_id: str, request_id: str) -> str:
+        """"go": the caller may carry the command out now, once, and must then call ``command_end``.
+        "done": it was carried out before; carry out nothing.
+        Refuses as ``begin`` does, and ``held_unknown`` (pausing the chat) when an earlier attempt never settled."""
         with self._locked():
-            item = next((i for i in self._queue_doc_locked(owner)["items"] if i["request_id"] == request_id), None)
+            doc = self._queue_doc_locked(owner)
+            if request_id in doc["done"]:
+                return "done"
+            if request_id in doc["withdrawn"]:
+                raise HistoryRefused("withdrawn")
+            item = next((i for i in doc["items"] if i["request_id"] == request_id), None)
             if item is None or item["conversation_id"] != conversation_id:
                 raise HistoryRefused("queue_item_missing")
+            if item.get("started"):
+                doc["paused"].setdefault(conversation_id, {"reason": "unknown", "held": True, "lines": [request_id],
+                                                           "turn_id": None, "at": self._clock()})
+                self._write_queue_locked(owner, doc)
+                raise HistoryRefused("held_unknown")
             turns = _fold(fsio.read_stream(self._turns_path(conversation_id)))
             self._claim_held_locked(owner, conversation_id, [{"request_id": request_id, "text": item["text"],
                                     "file_ids": [f["file_id"] for f in item["attachments"]]}], turns, priority=False)
+            item["started"] = self._clock()
+            self._write_queue_locked(owner, doc)       # on disk before the platform acts; a failure here refuses
+            return "go"
+
+    def command_end(self, owner: object, conversation_id: str, request_id: str, outcome: str) -> dict | None:
+        """Settle a command ``command_begin`` let go. ``outcome``:
+        - "done": it was carried out. It leaves the queue and is remembered, in one write.
+        - "failed": the platform refused it before doing anything. It stays held, first, and may be retried.
+        - "unknown": nobody knows. It stays held and marked started, and is never run again by the platform.
+        Returns the pause set for "failed" and "unknown". If this write cannot be made the line stays marked
+        started, which is the safe reading: unknown."""
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            item = next((i for i in doc["items"] if i["request_id"] == request_id), None)
+            pause = None
+            if outcome == "done":
+                doc["items"] = [i for i in doc["items"] if i["request_id"] != request_id]
+                doc["done"].append(request_id)
+            elif item is not None:
+                if outcome == "failed":
+                    item.pop("started", None)
+                pause = doc["paused"][conversation_id] = {
+                    "reason": "failed" if outcome == "failed" else "unknown", "held": True,
+                    "lines": [request_id], "turn_id": None, "at": self._clock()}
+            self._write_queue_locked(owner, doc)
+            return dict(pause) if pause else None
 
     def _claim_held_locked(self, owner: object, cid: str, lines: list, turns: dict, *, priority: bool) -> list:
         """The request ids ``lines`` may take from the queue, or a refusal. Reads only; the caller writes."""
@@ -339,9 +389,11 @@ class History:
         by_id = {i["request_id"]: i for i in here}
         if ids[0] not in by_id:
             raise HistoryRefused("queue_item_missing")
+        if self._pause_locked(owner, doc, cid, turns) is not None:
+            raise HistoryRefused("held_paused")
+        if any(by_id[r].get("started") for r in ids if r in by_id):
+            raise HistoryRefused("held_unknown")
         if not priority:
-            if self._pause_locked(owner, doc, cid, turns) is not None:
-                raise HistoryRefused("held_paused")
             if any(t["status"] == "pending" for t in turns.values()):
                 raise HistoryRefused("held_waiting")
             if [i["request_id"] for i in here[:len(ids)]] != ids:
@@ -617,6 +669,10 @@ class History:
                 raise HistoryRefused("conversation_unavailable")
             doc = self._queue_doc_locked(owner)
             items = doc["items"]
+            if request_id in doc["withdrawn"]:
+                raise HistoryRefused("withdrawn")              # taken back: a stale page cannot hold it again
+            if request_id in doc["done"]:
+                raise HistoryRefused("already_sent")
             same = next((i for i in items if i["request_id"] == request_id), None)
             if same is not None:
                 if (same["conversation_id"], same["text"], same["attachments"]) != (conversation_id, text, files):
@@ -662,14 +718,16 @@ class History:
         items.insert(at, item)
 
     def queue_remove(self, owner: object, request_id: str) -> bool:
-        """Drop one waiting message: cancelled by Robert, or handed to the send path. True when it was waiting.
-        A pause that named only this line goes with it."""
+        """The owner takes one held line back. True when it was held. The id is remembered as withdrawn, so no page
+        can hold or send that line again; he sends it again as a new message. A pause that named only this line
+        goes with it."""
         with self._locked():
             doc = self._queue_doc_locked(owner)
             kept = [i for i in doc["items"] if i["request_id"] != request_id]
             if len(kept) == len(doc["items"]):
                 return False
             doc["items"] = kept
+            doc["withdrawn"].append(request_id)
             for cid, pause in list(doc["paused"].items()):
                 if pause.get("held") and request_id in pause.get("lines", []):
                     pause["lines"] = [r for r in pause["lines"] if r != request_id]
@@ -718,6 +776,7 @@ class History:
                     raise HistoryRefused("invalid_request")       # the failed lines are still first: retry or drop
                 if action == "drop":
                     doc["items"] = [i for i in doc["items"] if i["request_id"] not in pause["lines"]]
+                    doc["withdrawn"].extend(pause["lines"])
             elif action == "retry":
                 turn = _fold(fsio.read_stream(self._turns_path(conversation_id))).get(pause["turn_id"])
                 again = [{"request_id": str(uuid4()), "conversation_id": conversation_id,
@@ -886,10 +945,17 @@ def line_ids(turn: dict) -> list[str]:
         return [turn["turn_id"]]
 
 
+_REMEMBERED = 500
+
+
 def _queue_doc(doc) -> dict:
     doc = dict(doc or {})
     return {"items": list(doc.get("items") or []), "paused": dict(doc.get("paused") or {}),
-            "released": dict(doc.get("released") or {})}
+            "released": dict(doc.get("released") or {}),
+            # Request ids the owner took back or dropped, and ids of commands the platform carried out. Neither may
+            # ever be held or run again under the same id, whatever a stale page sends. The newest _REMEMBERED each.
+            "withdrawn": list(doc.get("withdrawn") or [])[-_REMEMBERED:],
+            "done": list(doc.get("done") or [])[-_REMEMBERED:]}
 
 
 def _pause_for(turn: dict, at: str) -> dict:

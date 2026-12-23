@@ -341,6 +341,61 @@ def test_a_page_cannot_make_a_group_the_queue_does_not_hold(turned, change):
     assert "Three" not in post["body"]["messages"][0]["content"]
 
 
+# ── Codex's re-review: retry after a confirmed failure; no guess when the kind is unknown ─────────────────────
+
+def _continue(client, token, ledger_id, **extra):
+    from floor_helpers import write_headers
+    from test_mc_turn_queue_routes import API
+    return client.post(f"{API}/mc/turns/continue", json={"ledger_id": ledger_id, **extra}, headers=write_headers(token))
+
+
+def test_a_failed_turn_is_retried_first_with_its_lines_and_answered_once(turned):
+    """v0.8 section 4, item 6 on Master Craftsman: the owner retries a confirmed failure. The same turn waits
+    again, first, with the lines it took; the lines behind it follow; nothing is answered twice."""
+    from test_mc_turns import Resp
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    runtime = turned.extra["runtime"]
+    good = runtime.answer
+    ids = _hold(client, token, "What about cost?", "And timing?", "dismiss W-12", "Who decides?")
+    runtime.answer = lambda body, headers: Resp(502, '{"error": {"message": "upstream"}}')
+    r = _dispatch(client, token, ids[0], stream=False, together=ids[1:])
+    assert r.get_json().get("status") != "answered"             # a failure, whatever HTTP status carries it
+    assert [row["state"] for row in q.rows] == ["failed", "joined", "queued", "queued"]
+    assert q.barrier == {"ledger_id": ids[0], "reason": "failed"}
+    assert _dispatch(client, token, ids[2]).get_json()["error"] == "paused"
+    runtime.answer = good
+    out = _continue(client, token, ids[0], retry=True)
+    assert out.status_code == 200 and out.get_json()["result"] == "retrying" and q.barrier is None
+    assert [row["state"] for row in q.rows] == ["queued", "joined", "queued", "queued"]
+    assert q.rows[0]["outcome"]["lines"] == [row["note_request_id"] for row in q.rows[:2]]
+    assert _dispatch(client, token, ids[2]).get_json()["error"] == "not_next"          # the retried turn is first
+    sent = len(_sent(turned))
+    again = _dispatch(client, token, ids[0], stream=False, together=ids[1:])
+    assert again.status_code == 200 and again.get_json()["status"] == "answered", again.get_json()
+    content = _sent(turned)[-1]["body"]["messages"][0]["content"]
+    assert len(_sent(turned)) == sent + 1 and "What about cost?" in content and "And timing?" in content
+    assert "dismiss W-12" not in content
+    assert [row["state"] for row in q.rows] == ["answered", "joined", "queued", "queued"]
+    assert _continue(client, token, ids[0], retry=True).status_code == 409            # nothing left to retry
+    assert _dispatch(client, token, ids[0]).status_code == 409 and len(_sent(turned)) == sent + 1
+
+
+def test_a_turn_whose_outcome_is_unknown_is_never_retried(turned):
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    [lid, later] = _hold(client, token, "What about cost?", "And timing?")
+    q.rows[0]["state"], q.barrier = "unknown", {"ledger_id": lid, "reason": "unknown"}
+    r = _continue(client, token, lid, retry=True)
+    assert r.status_code == 409 and r.get_json()["error"] == "unknown_outcome"
+    assert q.rows[0]["state"] == "unknown" and q.barrier is not None and _sent(turned) == []
+    assert _continue(client, token, lid, retry=False).status_code == 422               # retry is true or absent
+    assert _continue(client, token, lid).status_code == 200 and q.barrier is None      # Continue: send the rest
+    assert q.rows[0]["state"] == "unknown"                                             # the unknown turn stays as it is
+
+
 def test_the_new_modules_name_no_runtime():
     for module in (held_lines, line_kind):
         source = open(module.__file__, encoding="utf-8").read().lower()

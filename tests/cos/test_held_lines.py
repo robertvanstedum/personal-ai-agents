@@ -100,17 +100,31 @@ def test_a_line_answered_in_a_batch_is_never_answered_again(hist):
 
 # ---- the store decides which lines go, and in what order (v0.8 section 4, item 2; acceptance 15) --------------------
 
-def test_a_withdrawn_first_line_cannot_be_sent_by_a_stale_page(hist):
+def test_a_withdrawn_first_line_cannot_be_sent_by_a_stale_page(hist, tmp_path):
     cid = hist.ensure_default()["conversation_id"]
     _hold(hist, cid, (1, "first"), (2, "second"))
     hist.queue_remove(WHO, RID.format(1))                     # taken back on another device
     with pytest.raises(HistoryRefused) as e:
         _begin(hist, cid, (1, "first"), (2, "second"))
-    assert e.value.code == "queue_item_missing"
+    assert e.value.code == "withdrawn"
     with pytest.raises(HistoryRefused) as e:
         _begin(hist, cid, (1, "first"))
-    assert e.value.code == "queue_item_missing"
+    assert e.value.code == "withdrawn"
+    # Withdrawn stays withdrawn: no page can hold it again or send it as a fresh message under the same id.
+    with pytest.raises(HistoryRefused) as e:
+        hist.queue_add(WHO, conversation_id=cid, request_id=RID.format(1), text="first", plain=True)
+    assert e.value.code == "withdrawn"
+    with pytest.raises(HistoryRefused) as e:
+        hist.queue_add(WHO, conversation_id=cid, request_id=RID.format(1), text="first", first=True)
+    assert e.value.code == "withdrawn"
+    with pytest.raises(HistoryRefused) as e:
+        hist.begin(_send(cid, 1, "first"), lines=[_line(1, "first")], owner=WHO)
+    assert e.value.code == "withdrawn"
     assert hist.turns(cid)["items"] == [] and [i["text"] for i in hist.queue(WHO)] == ["second"]
+    with pytest.raises(HistoryRefused) as e:                                                  # and after a restart
+        History(tmp_path / "conversations", "dev", clock=Clock()).queue_add(
+            WHO, conversation_id=cid, request_id=RID.format(1), text="first", plain=True)
+    assert e.value.code == "withdrawn"
 
 
 @pytest.mark.parametrize("offer,code", [
@@ -223,7 +237,7 @@ def test_a_failed_turn_holds_the_lines_behind_it_for_every_page_and_after_a_rest
             store.begin(_send(cid, 2, "second"), lines=[_line(2, "second")], owner=WHO, from_queue=True)
         assert e.value.code == "held_paused"
         with pytest.raises(HistoryRefused) as e:
-            store.check_held(WHO, cid, RID.format(2))
+            store.command_begin(WHO, cid, RID.format(2))
         assert e.value.code == "held_paused"
         view = store.held(WHO, cid)
         assert view["pause"]["reason"] == reason and [i["text"] for i in view["items"]] == ["second", "third"]
@@ -313,7 +327,7 @@ def test_a_held_line_that_could_not_be_carried_out_pauses_until_he_retries_or_dr
     pause = hist.pause_held(WHO, cid, [RID.format(1)], unknown=False)
     assert pause["held"] and pause["lines"] == [RID.format(1)]
     with pytest.raises(HistoryRefused) as e:
-        hist.check_held(WHO, cid, RID.format(1))
+        hist.command_begin(WHO, cid, RID.format(1))
     assert e.value.code == "held_paused"
     with pytest.raises(HistoryRefused):
         hist.resume(WHO, cid, "send_rest")                    # the failed line is still first: retry it or drop it
@@ -610,6 +624,114 @@ def test_a_held_command_the_platform_fails_on_stays_held_and_pauses(cos, monkeyp
     assert cos._test_notes == ["buy milk"] and [i["text"] for i in _view(client, cid)["items"]] == ["after it"]
 
 
+# ---- a held command is carried out at most once (Codex's re-review, blocker 2) -------------------------------------
+
+def test_a_command_is_marked_started_before_it_runs_and_remembered_after(hist, tmp_path):
+    cid = hist.ensure_default()["conversation_id"]
+    _hold(hist, cid, (1, "/new"), (2, "after"))
+    assert hist.command_begin(WHO, cid, RID.format(1)) == "go"
+    assert hist.queue(WHO)[0]["started"]                               # on disk before the platform acts
+    # A second delivery while the first has not settled (another tab, a retry, a restart): nobody knows. Never again.
+    for store in (hist, History(tmp_path / "conversations", "dev", clock=Clock())):
+        with pytest.raises(HistoryRefused) as e:
+            store.command_begin(WHO, cid, RID.format(1))
+        assert e.value.code == "held_unknown"
+    pause = hist.held(WHO, cid)["pause"]
+    assert pause["reason"] == "unknown" and pause["held"] and pause["lines"] == [RID.format(1)]
+    with pytest.raises(HistoryRefused) as e:
+        hist.resume(WHO, cid, "retry")
+    assert e.value.code == "unknown_outcome"
+    assert hist.resume(WHO, cid, "drop")["result"] == "resumed" and [i["text"] for i in hist.queue(WHO)] == ["after"]
+
+
+def test_a_command_carried_out_is_never_carried_out_again_under_the_same_id(hist):
+    cid = hist.ensure_default()["conversation_id"]
+    _hold(hist, cid, (1, "/new"))
+    assert hist.command_begin(WHO, cid, RID.format(1)) == "go"
+    assert hist.command_end(WHO, cid, RID.format(1), "done") is None and hist.queue(WHO) == []
+    assert hist.command_begin(WHO, cid, RID.format(1)) == "done"       # a replay: carry out nothing
+    with pytest.raises(HistoryRefused) as e:                           # and it cannot be held again
+        hist.queue_add(WHO, conversation_id=cid, request_id=RID.format(1), text="/new")
+    assert e.value.code == "already_sent"
+
+
+def test_a_command_refused_before_anything_was_done_may_be_retried(hist):
+    cid = hist.ensure_default()["conversation_id"]
+    _hold(hist, cid, (1, "/note x"), (2, "after"))
+    hist.command_begin(WHO, cid, RID.format(1))
+    assert hist.command_end(WHO, cid, RID.format(1), "failed")["reason"] == "failed"
+    assert "started" not in hist.queue(WHO)[0]
+    assert hist.resume(WHO, cid, "retry")["result"] == "resumed"
+    assert hist.command_begin(WHO, cid, RID.format(1)) == "go"
+
+
+def _resets(cos, monkeypatch, result=True):
+    calls = []
+
+    def reset(conversation_id):
+        calls.append(conversation_id)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+    monkeypatch.setattr(cos._backend, "reset_conversation", reset, raising=False)
+    return calls
+
+
+def test_a_reset_that_succeeded_is_not_repeated_when_its_cleanup_failed(cos, monkeypatch):
+    """Codex's reproduction: /new succeeds, the command cannot be removed from the queue, the page delivers again."""
+    client = cos.app.test_client()
+    cid = cos._history.ensure_default()["conversation_id"]
+    calls = _resets(cos, monkeypatch)
+    _queue(client, cid, 1, "/new")
+    _queue(client, cid, 2, "after it")
+    with monkeypatch.context() as broken:
+        broken.setattr(cos._history, "command_end", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+        assert _drain(client, cid, (1, "/new")).status_code == 200
+    assert len(calls) == 1
+    for _ in range(2):                                                   # the next delivery, and another tab
+        r = _drain(client, cid, (1, "/new"))
+        assert r.status_code == 409 and r.get_json()["history"] == {"refused": "held_unknown"}
+    assert len(calls) == 1                                               # the reset ran once
+    view = _view(client, cid)
+    assert view["pause"]["reason"] == "unknown" and view["pause"]["held"] is True
+    assert _drain(client, cid, (2, "after it")).status_code == 409 and cos._test_sent == []
+    retry = client.post("/ui/queue/resume", json={"conversation_id": cid, "action": "retry"}, headers=OWNER)
+    assert retry.status_code == 409 and retry.get_json()["error"] == "unknown_outcome"
+    assert client.post("/ui/queue/resume", json={"conversation_id": cid, "action": "drop"}, headers=OWNER).status_code == 200
+    assert _drain(client, cid, (2, "after it")).get_json()["history"]["status"] == "answered" and len(calls) == 1
+
+
+def test_a_command_that_timed_out_is_unknown_and_is_not_offered_for_retry(cos, monkeypatch):
+    """Codex's reproduction: a timeout while saving a note says nothing about whether it was saved."""
+    client = cos.app.test_client()
+    cid = cos._history.ensure_default()["conversation_id"]
+    _queue(client, cid, 1, "/note buy milk")
+    _queue(client, cid, 2, "after it")
+    tried = []
+
+    def slow(text, op):
+        tried.append(text)
+        raise TimeoutError("the note store did not answer")
+    with monkeypatch.context() as broken:
+        broken.setattr(cos, "_save_explicit_note", slow)
+        r = _drain(client, cid, (1, "/note buy milk"))
+    assert r.status_code == 500 and r.get_json()["pause"]["reason"] == "unknown"
+    retry = client.post("/ui/queue/resume", json={"conversation_id": cid, "action": "retry"}, headers=OWNER)
+    assert retry.status_code == 409 and retry.get_json()["error"] == "unknown_outcome"
+    assert _drain(client, cid, (1, "/note buy milk")).get_json()["history"]["refused"] in ("held_paused", "held_unknown")
+    assert tried == ["buy milk"] and cos._test_notes == [] and cos._test_sent == []
+
+
+def test_a_command_already_carried_out_is_not_run_by_a_repeat(cos):
+    client = cos.app.test_client()
+    cid = cos._history.ensure_default()["conversation_id"]
+    _queue(client, cid, 1, "/note buy milk")
+    assert _drain(client, cid, (1, "/note buy milk")).status_code == 200
+    again = _drain(client, cid, (1, "/note buy milk"))
+    assert again.status_code == 409 and again.get_json()["history"] == {"refused": "already_sent"}
+    assert cos._test_notes == ["buy milk"]
+
+
 # ---- Send now follows the sort (v0.8 section 4, item 3; acceptance 13) ------------------------------------------------
 
 @pytest.fixture
@@ -699,6 +821,58 @@ def test_ordinary_send_keeps_a_command_in_its_place(dev):
 def test_the_one_sort_of_a_line_on_chief_of_staff(cos, text, kind):
     """A line that makes the partner act is conversation: the platform does not guess (v0.8 section 2, statement 3)."""
     assert cos._line_kind(text) == kind
+
+
+# ---- Codex's re-review: withdrawn stays withdrawn; a pause is not passed by Send now ---------------------------------
+
+@pytest.mark.parametrize("from_queue", [True, False])
+def test_a_withdrawn_command_is_not_held_again_by_a_stale_send_now(dev, from_queue):
+    """Blocker 1: a held note is taken back; another page, which still shows it, presses Send now on it."""
+    client = dev.app.test_client()
+    cid = dev._history.ensure_default()["conversation_id"]
+    running = _running(dev, cid)
+    _queue(client, cid, 1, "/note buy milk")
+    assert client.post("/ui/queue/cancel", json={"request_id": RID.format(1)}, headers=OWNER).get_json() == {"removed": True}
+    r = client.post("/ui/send", json={"text": "/note buy milk", "conversation_id": cid, "request_id": RID.format(1),
+                                      "send_now": True, "interrupt_turn": running["turn_id"],
+                                      **({"from_queue": True} if from_queue else {})}, headers=OWNER)
+    assert r.status_code == 409 and r.get_json()["history"]["refused"] in ("withdrawn", "queue_item_missing")
+    assert _view(client, cid)["items"] == [] and dev.fences == [] and dev._test_notes == []
+    again = client.post("/ui/queue", json={"conversation_id": cid, "request_id": RID.format(1), "text": "/note buy milk"},
+                        headers=OWNER)
+    assert again.status_code == 409 and _view(client, cid)["items"] == []
+    # Ordinary delivery from the stale page, after the reply ends: still nothing.
+    dev._history.answer(cid, running["turn_id"], "The specification.")
+    assert _drain(client, cid, (1, "/note buy milk")).status_code == 409 and dev._test_notes == []
+
+
+def test_a_withdrawn_conversation_line_is_not_sent_by_a_stale_send_now(dev):
+    client = dev.app.test_client()
+    cid = dev._history.ensure_default()["conversation_id"]
+    running = _running(dev, cid)
+    _queue(client, cid, 1, "a correction")
+    client.post("/ui/queue/cancel", json={"request_id": RID.format(1)}, headers=OWNER)
+    r = client.post("/ui/send", json={"text": "a correction", "conversation_id": cid, "request_id": RID.format(1),
+                                      "send_now": True, "interrupt_turn": running["turn_id"]}, headers=OWNER)
+    assert r.status_code == 409 and r.get_json()["history"] == {"refused": "withdrawn"}
+    assert dev.fences == [] and dev._history.turn(cid, running["turn_id"])["status"] == "pending"   # nothing was stopped
+    assert len(dev._history.turns(cid)["items"]) == 1 and dev._test_sent == []
+
+
+def test_send_now_on_a_held_line_does_not_pass_a_pause(dev):
+    """The failure rule holds for Send now too: only the owner's choice on the pause lets a held line go."""
+    client = dev.app.test_client()
+    cid = dev._history.ensure_default()["conversation_id"]
+    failed = _running(dev, cid)
+    _queue(client, cid, 1, "the next thought")
+    dev._history.fail(cid, failed["turn_id"], "backend_error")
+    assert _view(client, cid)["pause"]["reason"] == "unknown"
+    r = client.post("/ui/send", json={"text": "the next thought", "conversation_id": cid, "request_id": RID.format(1),
+                                      "send_now": True, "from_queue": True}, headers=OWNER)
+    assert r.status_code == 409 and r.get_json()["history"] == {"refused": "held_paused"}
+    assert dev._test_sent == [] and [i["text"] for i in _view(client, cid)["items"]] == ["the next thought"]
+    assert client.post("/ui/queue/resume", json={"conversation_id": cid, "action": "send_rest"}, headers=OWNER).status_code == 200
+    assert _drain(client, cid, (1, "the next thought")).get_json()["history"]["status"] == "answered"
 
 
 # ---- the optional ability (v0.8 section 4, item 4; acceptance 16) -----------------------------------------------------

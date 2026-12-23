@@ -45,6 +45,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   const bar = $('[data-mc-queue-bar]');
   const text = $('[data-mc-queue-text]');
   const cont = $('[data-mc-queue-continue]');
+  // Retry is offered only after a confirmed failure. After an unknown outcome the platform never sends the message
+  // again itself (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 6).
+  const retry = $('[data-mc-queue-retry]');
   let pumping = false;
   let timer = null;
   let delay = 0;
@@ -133,6 +136,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       text.textContent = line;
       cont.hidden = !v.pause;
       cont.dataset.ledgerId = v.pause ? String(v.pause.ledger_id) : '';
+      if (retry) { retry.hidden = !(v.pause && v.pause.reason === 'failed'); retry.dataset.ledgerId = cont.dataset.ledgerId; }
     }
   }
 
@@ -204,6 +208,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         text.textContent = '';
         cont.hidden = true;
         cont.dataset.ledgerId = '';
+        if (retry) { retry.hidden = true; retry.dataset.ledgerId = ''; }
       }
       return { signedOut: true };
     }
@@ -294,6 +299,16 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     const r = await apiPost('/mc/turns/continue', { ledger_id: ledgerId });
     cont.disabled = false;
     announce(r.ok ? 'Continuing. The earlier message’s outcome is unchanged.' : (r.body && r.body.message) || 'Continue did not go through.');
+    pump();
+  });
+  if (retry) retry.addEventListener('click', async () => {
+    const ledgerId = Number(retry.dataset.ledgerId);
+    if (!Number.isInteger(ledgerId) || ledgerId <= 0) return;
+    retry.disabled = true;
+    const r = await apiPost('/mc/turns/continue', { ledger_id: ledgerId, retry: true });
+    retry.disabled = false;
+    announce(r.ok ? 'Retrying the failed message first.' : (r.body && r.body.message) || 'Retry did not go through.');
+    await read();
     pump();
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pump(); });

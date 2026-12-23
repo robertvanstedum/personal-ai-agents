@@ -2271,9 +2271,13 @@ def mc_turn_queue_now(ledger_id):
     services, principal = cfg()["services"], _principal()
     try:
         first = _held_is_command(services, principal, ledger_id)
+        if first is None:
+            return json_error("not_queued", "That message is no longer waiting.", 409)
         promoted = services.turn_ledger.promote(principal, ledger_id, interrupt=not first)
     except LedgerUnavailable:
-        return json_error("ledger_unavailable", "Priority could not be confirmed. Check the queue.", 503)
+        # Its kind could not be established, so nothing was promoted and no reply was stopped: the line stays held.
+        return json_error("ledger_unavailable", "Send now could not be applied just now. The message is still "
+                          "held, and nothing was interrupted. Try again.", 503)
     if not promoted:
         return json_error("not_queued", "That message is no longer waiting.", 409)
     entry, position = promoted
@@ -2298,23 +2302,29 @@ def _is_platform_command(note) -> bool:
 
 
 def _held_is_command(services, principal, ledger_id) -> bool:
-    """Whether this held line is a platform command, read from its own kept note. False when it cannot be read as
-    the owner's waiting line: promote then finds it gone, or treats it as conversation as before this work."""
-    from . import feature_environ
-    from .mc import ledger_gate
-    entry = next((e for e in ledger_gate.waiting(services, feature_environ(), principal=principal)
-                  if e["id"] == ledger_id), None)
+    """Whether this held line is a platform command, read from its own kept note: True, False, or None when the
+    line is no longer waiting. When the answer cannot be established (the ledger or the note cannot be read, the
+    note is not his) it raises LedgerUnavailable: the caller then changes nothing and the line stays held. It
+    never guesses "conversation", which would interrupt a reply for a command."""
+    from .mc.turn_ledger import LedgerUnavailable
+    try:
+        waiting = services.turn_ledger.status(principal).get("queued") or []
+    except LedgerUnavailable:
+        raise
+    except Exception:
+        raise LedgerUnavailable("the held lines could not be read") from None
+    entry = next((e for e in waiting if e["id"] == ledger_id), None)
     if entry is None:
-        return False
+        return None
     conv, refusal = _conversation(entry["conversation_id"])
     if refusal is not None:
-        return False
+        raise LedgerUnavailable("the held line's conversation could not be read")
     try:
         note = _conv_floor(conv).get_note(entry["note_request_id"])
-    except FloorStoreUnavailable:
+    except Exception:
         raise LedgerUnavailable("the held line could not be read") from None
     if note is None or note.get("author_kind") != "owner" or note.get("who") != principal:
-        return False
+        raise LedgerUnavailable("the held line could not be read as the owner's")
     return _is_platform_command(note)
 
 
@@ -2524,9 +2534,25 @@ def mc_turn_continue():
         return json_error("ledger_off", "The turn ledger is not switched on here.", 404)
     body = request.get_json(silent=True)
     ledger_id = body.get("ledger_id") if isinstance(body, dict) else None
-    if type(ledger_id) is not int or ledger_id <= 0 or set(body) - {"ledger_id"}:
+    if (type(ledger_id) is not int or ledger_id <= 0 or set(body) - {"ledger_id", "retry"}
+            or body.get("retry", True) is not True):
         return json_error("invalid", "Continue needs the paused entry's ledger_id. Nothing changed.", 422)
     try:
+        if body.get("retry") is True:
+            # He retries the failed turn instead of leaving it failed (v0.8 section 4, item 6). Only a confirmed
+            # failure: an unknown outcome is never sent again by the platform.
+            out = cfg()["services"].turn_ledger.retry_after(_principal(), ledger_id)
+            if out["result"] == "unknown_outcome":
+                return json_error("unknown_outcome", "That message may have run, or may still be running, so it "
+                                  "cannot be retried here. Continue sends the rest; send it again yourself if "
+                                  "you find it did not run. Nothing changed.", 409)
+            if out["result"] != "retrying":
+                return json_error("not_paused", "There is no pause for that entry. Nothing changed.", 409)
+            # The request was dispatched once and failed. This is the owner's own word to send it again, and the
+            # ledger now holds it as waiting: the short-lived "never dispatch twice" memory must not refuse it.
+            from .mc.streaming import DISPATCHED
+            DISPATCHED.forget(out.pop("turn_request_id", None))
+            return jsonify(out)
         out = cfg()["services"].turn_ledger.continue_after(_principal(), ledger_id)
     except LedgerUnavailable:
         return json_error("ledger_unavailable", "The turn ledger cannot be written right now. Nothing changed.", 503)
