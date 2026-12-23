@@ -8,7 +8,7 @@ import { $, el, announce } from './dom.js';
 import { apiGet, apiPost } from './api.js';
 import { live, onChange } from './state.js';
 
-import { chipWords, notSentWords, barWords, nextDelay } from './mc_queue_words.js';
+import { chipWords, firstWords, notSentWords, barWords, nextDelay } from './mc_queue_words.js';
 
 const MAY_PASS = ['unavailable', 'mc_unavailable', 'mc_turns_off', 'stream_off', 'stream_unsupported', 'ledger_unavailable', 'network'];
 const OTHER_SENDER = ['busy', 'not_next', 'not_queued'];
@@ -45,6 +45,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   const bar = $('[data-mc-queue-bar]');
   const text = $('[data-mc-queue-text]');
   const cont = $('[data-mc-queue-continue]');
+  // Retry is offered only after a confirmed failure. After an unknown outcome the platform never sends the message
+  // again itself (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 6).
+  const retry = $('[data-mc-queue-retry]');
   let pumping = false;
   let timer = null;
   let delay = 0;
@@ -114,8 +117,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       const chip = chipFor(row);
       chip.dataset.ledgerId = String(e.id);
       const now = chip.querySelector('[data-queued-now]');
-      if (now) now.hidden = Boolean(e.outcome?.send_now);
-      chip.querySelector('[data-queued-text]').textContent = (e.outcome?.send_now ? 'Priority · ' : '') + chipWords(e.position, Boolean(v.running));
+      if (now) now.hidden = Boolean(e.outcome?.send_now || e.outcome?.first);
+      // A platform command sent with Send now runs first when the reply ends; the reply is not stopped for it.
+      chip.querySelector('[data-queued-text]').textContent = e.outcome?.first ? firstWords(Boolean(v.running))
+        : (e.outcome?.send_now ? 'Priority · ' : '') + chipWords(e.position, Boolean(v.running));
     }
     for (const chip of thread.querySelectorAll('[data-queued-chip]')) if (!live.has(chip.closest('li'))) chip.remove();
     for (const e of v.recent || []) {
@@ -131,6 +136,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       text.textContent = line;
       cont.hidden = !v.pause;
       cont.dataset.ledgerId = v.pause ? String(v.pause.ledger_id) : '';
+      if (retry) { retry.hidden = !(v.pause && v.pause.reason === 'failed'); retry.dataset.ledgerId = cont.dataset.ledgerId; }
     }
   }
 
@@ -202,6 +208,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         text.textContent = '';
         cont.hidden = true;
         cont.dataset.ledgerId = '';
+        if (retry) { retry.hidden = true; retry.dataset.ledgerId = ''; }
       }
       return { signedOut: true };
     }
@@ -219,6 +226,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     return r.body;
   }
 
+  // Held lines answered together (specs/in-flight-notes.md, section 5): with the head, the page offers the held lines
+  // that follow it in the same conversation. The server decides which of them the turn takes: only conversation, in
+  // order, and none while the switch for this lead is off. A line it does not take stays held and is sent next.
   // Send the head while nothing runs and nothing is paused; after each turn, look again. One loop per tab, and it never
   // spins: every path ends in a bounded wait or a stop. A stop lasts until something changes (record mode, the tab
   // shown again, a new message, Continue or Cancel).
@@ -250,7 +260,15 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
           later(5000);
           return;
         }
-        const out = await dispatch(v.queued[0], here());
+        const rest = [];
+        for (const e of v.queued.slice(1, 5)) {
+          if (e.conversation_id !== v.queued[0].conversation_id || e.outcome?.send_now || e.outcome?.first) break;
+          rest.push(e.id);
+        }
+        const going = dispatch(v.queued[0], here(), rest);
+        // Soon after it goes, read what the server took: a line now part of this turn loses its "Held" chip.
+        if (rest.length) window.setTimeout(() => { void read(); }, 1500);
+        const out = await going;
         const error = out ? out.error : 'unreadable';
         if (!error) { delay = 0; continue; }                             // it went; send the next one
         if (MAY_PASS.includes(error)) { delay = nextDelay(delay); later(delay); await read(); return; }
@@ -281,6 +299,16 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     const r = await apiPost('/mc/turns/continue', { ledger_id: ledgerId });
     cont.disabled = false;
     announce(r.ok ? 'Continuing. The earlier message’s outcome is unchanged.' : (r.body && r.body.message) || 'Continue did not go through.');
+    pump();
+  });
+  if (retry) retry.addEventListener('click', async () => {
+    const ledgerId = Number(retry.dataset.ledgerId);
+    if (!Number.isInteger(ledgerId) || ledgerId <= 0) return;
+    retry.disabled = true;
+    const r = await apiPost('/mc/turns/continue', { ledger_id: ledgerId, retry: true });
+    retry.disabled = false;
+    announce(r.ok ? 'Retrying the failed message first.' : (r.body && r.body.message) || 'Retry did not go through.');
+    await read();
     pump();
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pump(); });

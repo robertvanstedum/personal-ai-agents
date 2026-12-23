@@ -16,6 +16,7 @@ def test_completion_while_drafting(width,hold):
       <script src="/founders-ui/chat-sidebar.js"></script><script src="/static/cos-history-ui.js"></script></body>''')
     html=html.replace('</body>',"""<script>
       const sendInput=document.getElementById('send-input');
+      const chatLog=document.getElementById('chat-log');
       const calls=[];
       function appendThinking(){const el=document.createElement('div');el.innerHTML='<span class="msg-thinking-text"></span>';return el}
       async function runTurn(req){calls.push(req);return {resp:{ok:true},data:{history:{saved:true}}}}
@@ -166,14 +167,14 @@ def test_completion_while_drafting(width,hold):
                         select('a')
                         expect(box).to_have_value('Second note')
                     else:
-                        expect(page.locator('.cos-queue-text')).to_have_text(['First note'])
+                        expect(page.locator('.msg-held .msg-text')).to_have_text(['First note'])
                         expect(box).to_have_value('Second note' if hold=='add_attach' else 'Changed while saving')
                     assert page.evaluate('writes.length')==1
                     browser.close()
                     return
                 with page.expect_request('**/ui/queue'):
                     pending.pop().fulfill(json={'items':saved[:1]})
-                expect(page.locator('.cos-queue-text')).to_have_text(['First note','Second note'])
+                expect(page.locator('.msg-held .msg-text')).to_have_text(['First note','Second note'])
                 assert [r['conversation_id'] for r in saved]==['a','a']
                 assert len({r['request_id'] for r in saved})==2
             elif hold=='priority':

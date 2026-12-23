@@ -346,3 +346,191 @@ def test_send_now_binds_typed_claim_and_preserves_waiting_order(owner):
     assert led.promote(owner, b.entry["id"])[1] == 1
     assert led.claim_queued(owner, b.entry["id"]).result == "claimed"
     assert led.promote(owner, b.entry["id"]) is None
+
+
+# ── held lines answered together (specs/in-flight-notes.md, section 5) ────────
+
+@pytest.fixture
+def joined_state():
+    """Migration 013 for these tests, removed again afterwards so the other tests see the schema they expect."""
+    _sql((SQL / "013_joined_lines.sql").read_text())
+    yield
+    _sql("DELETE FROM guild.mc_turn_ledger WHERE state = 'joined' AND principal LIKE 'test-ledger-%%'")
+    _sql((SQL / "013_joined_lines_down.sql").read_text())
+
+
+def test_a_turn_takes_the_held_lines_that_follow_it_and_lists_them(owner, joined_state):
+    led = ledger()
+    a, b, c, d = (enqueue(led, owner) for _ in range(4))
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"], c.entry["id"]])
+    assert got.result == "claimed" and states(owner) == ["claimed", "joined", "joined", "queued"]
+    assert got.entry["outcome"]["lines"] == [e.entry["note_request_id"] for e in (a, b, c)]
+    joined = _sql("SELECT outcome->>'joined_to' FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'joined'", (owner,))
+    assert {row[0] for row in joined} == {str(a.entry["id"])}
+    assert [e["id"] for e in led.status(owner)["queued"]] == [d.entry["id"]]
+    assert led.finish(got.claim, "answered", {"status": "answered"}) is True
+    assert states(owner) == ["answered", "joined", "joined", "queued"]
+    assert led.claim_queued(owner, b.entry["id"]).result == "gone"            # a line a turn took is never sent again
+    after = _sql("SELECT outcome FROM guild.mc_turn_ledger WHERE id = %s", (a.entry["id"],))[0][0]
+    assert after["lines"] == got.entry["outcome"]["lines"] and after["status"] == "answered"
+
+
+def test_only_the_next_lines_of_the_same_chat_without_files_are_taken(owner, joined_state):
+    led = ledger()
+    a, b = enqueue(led, owner), enqueue(led, owner)
+    other = enqueue(led, owner, conv="c-2")
+    c = enqueue(led, owner)
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"], c.entry["id"]])
+    assert states(owner) == ["claimed", "joined", "queued", "queued"]          # c follows another chat's line: not next
+    assert len(got.entry["outcome"]["lines"]) == 2 and other.entry["id"]
+    led.finish(got.claim, "answered", {"status": "answered"})
+    _sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (owner,))
+    a = enqueue(led, owner)
+    filed = enqueue(led, owner, attachment_ids=["d-0123456789abcdef"])
+    got = led.claim_queued(owner, a.entry["id"], together=[filed.entry["id"]])
+    assert states(owner) == ["claimed", "queued"] and "lines" not in (got.entry.get("outcome") or {})
+
+
+def test_a_requeued_turn_keeps_its_lines_and_takes_no_more(owner, joined_state):
+    led = ledger()
+    a, b, c = (enqueue(led, owner) for _ in range(3))
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert led.requeue(got.claim) is True and states(owner) == ["queued", "joined", "queued"]
+    again = led.claim_queued(owner, a.entry["id"], together=[c.entry["id"]])
+    assert again.result == "claimed" and len(again.entry["outcome"]["lines"]) == 2
+    assert states(owner) == ["claimed", "joined", "queued"]
+
+
+def test_a_failed_joined_turn_pauses_and_the_rest_stay_held(owner, joined_state):
+    led = ledger()
+    a, b, c = (enqueue(led, owner) for _ in range(3))
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert led.finish(got.claim, "failed", {"status": "failed"}) is True
+    assert states(owner) == ["failed", "joined", "queued"]
+    assert led.claim_queued(owner, c.entry["id"]).result == "paused"
+
+
+# ── SPEC_CONFER_INFLIGHT_NOTES v0.8: a command sent first; every line accounted for ───────────────────────────
+
+def test_a_command_sent_first_is_ahead_and_binds_no_running_reply(owner, joined_state):
+    led = ledger()
+    running = admit(led, owner)
+    a, b = enqueue(led, owner), enqueue(led, owner)
+    first = enqueue(led, owner, first=True)
+    assert first.position == 1 and first.entry["outcome"] == {"first": True}       # no previous_id: nothing to stop
+    entry, position = led.promote(owner, b.entry["id"], interrupt=False)           # Send now on a held command
+    # Among commands sent first, the order he first sent the lines decides: b was sent before the other.
+    assert entry["outcome"] == {"first": True} and position == 1
+    again, position = led.promote(owner, b.entry["id"], interrupt=False)           # a second click changes nothing
+    assert again["outcome"] == {"first": True} and position == 1
+    assert [e["id"] for e in led.status(owner)["queued"]] == [b.entry["id"], first.entry["id"], a.entry["id"]]
+    assert led.claim_queued(owner, b.entry["id"]).result == "busy"                 # the reply is still running
+    led.finish(running.claim, "answered")
+    assert led.claim_queued(owner, a.entry["id"]).result == "not_next"
+    got = led.claim_queued(owner, b.entry["id"], together=[first.entry["id"], a.entry["id"]])
+    assert got.result == "claimed" and "lines" not in (got.entry["outcome"] or {})  # a command takes no line with it
+    led.finish(got.claim, "answered")
+    got = led.claim_queued(owner, first.entry["id"], together=[a.entry["id"]])
+    assert got.result == "claimed" and "lines" not in (got.entry["outcome"] or {})
+    led.finish(got.claim, "answered")
+    assert led.claim_queued(owner, a.entry["id"]).result == "claimed"
+
+
+def test_conversation_ahead_of_a_command_never_takes_it(owner, joined_state):
+    led = ledger()
+    a, b = enqueue(led, owner), enqueue(led, owner)
+    led.promote(owner, b.entry["id"], interrupt=False)
+    assert led.claim_queued(owner, a.entry["id"]).result == "not_next"
+    got = led.claim_queued(owner, b.entry["id"])
+    led.finish(got.claim, "answered")
+    c = enqueue(led, owner)
+    led.promote(owner, c.entry["id"], interrupt=False)          # c is first; a may not take it as a follower
+    got = led.claim_queued(owner, c.entry["id"], together=[a.entry["id"]])
+    assert "lines" not in (got.entry["outcome"] or {}) and states(owner)[0] == "queued"
+
+
+def test_cancelling_the_head_of_a_turn_put_back_holds_its_lines_again(owner, joined_state):
+    led = ledger()
+    a, b, c = enqueue(led, owner), enqueue(led, owner), enqueue(led, owner)
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"], c.entry["id"]])
+    assert led.requeue(got.claim) is True and states(owner) == ["queued", "joined", "joined"]
+    out = led.cancel(owner, a.entry["id"])
+    assert out == {"result": "cancelled", "ledger_id": a.entry["id"], "released": [b.entry["id"], c.entry["id"]]}
+    assert states(owner) == ["cancelled", "queued", "queued"]
+    rows = _sql("SELECT outcome FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id", (owner,))
+    assert "lines" not in (rows[0][0] or {}) and rows[1][0] is None and rows[2][0] is None
+    got = led.claim_queued(owner, b.entry["id"], together=[c.entry["id"]])          # answered once, without the first
+    assert got.entry["outcome"]["lines"] == [b.entry["note_request_id"], c.entry["note_request_id"]]
+    assert states(owner) == ["cancelled", "claimed", "joined"]
+
+
+def test_an_expired_head_takes_its_joined_lines_with_it(owner, joined_state):
+    led = ledger()
+    a, b, later = enqueue(led, owner), enqueue(led, owner), enqueue(led, owner)
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert led.requeue(got.claim) is True
+    _sql("UPDATE guild.mc_turn_ledger SET queued_at = now() - make_interval(secs => %s) WHERE id = %s",
+         (QUEUE_TTL_S + 5, a.entry["id"]))
+    led.status(owner)
+    assert states(owner)[:2] == ["expired", "expired"] and states(owner)[2] in ("cancelled", "queued")
+    rows = _sql("SELECT outcome FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id", (owner,))
+    assert rows[1][0] == {"reason": "queue_expired"}             # under its own id, tied to no turn that never ran
+
+
+def test_two_clients_claiming_a_group_take_each_line_once(owner, joined_state):
+    led = ledger()
+    a, b, c = enqueue(led, owner), enqueue(led, owner), enqueue(led, owner)
+    results, gate = [], threading.Barrier(2)
+
+    def claim(head, together):
+        gate.wait(5)
+        results.append(ledger().claim_queued(owner, head, together=together).result)
+    threads = [threading.Thread(target=claim, args=(a.entry["id"], [b.entry["id"], c.entry["id"]])),
+               threading.Thread(target=claim, args=(a.entry["id"], [b.entry["id"]]))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert sorted(results)[0] == "claimed" and results.count("claimed") == 1
+    assert states(owner)[0] == "claimed" and states(owner).count("joined") in (1, 2)
+    lines = _sql("SELECT outcome->'lines' FROM guild.mc_turn_ledger WHERE id = %s", (a.entry["id"],))[0][0]
+    assert len(lines) == 1 + states(owner).count("joined")       # the turn lists exactly the lines it took
+
+
+def test_a_failed_turn_is_retried_first_with_its_lines_and_an_unknown_one_never(owner, joined_state):
+    """v0.8 section 4, item 6: retry of a confirmed failure, on the ledger."""
+    led = ledger()
+    a, b, c = enqueue(led, owner), enqueue(led, owner), enqueue(led, owner)
+    command = enqueue(led, owner, first=True)
+    led.finish(led.claim_queued(owner, command.entry["id"]).claim, "answered")
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert led.finish(got.claim, "failed", {"failure_class": "relay_refused"}) is True
+    assert states(owner) == ["failed", "joined", "queued", "answered"]
+    assert led.claim_queued(owner, c.entry["id"]).result == "paused"
+    assert led.retry_after(owner, c.entry["id"]) == {"result": "not_paused"}
+    out = led.retry_after(owner, a.entry["id"])
+    assert out["result"] == "retrying" and out["retries"] == 1 and out["turn_request_id"] == a.entry["turn_request_id"]
+    assert states(owner) == ["queued", "joined", "queued", "answered"]
+    assert led.status(owner)["pause"] is None
+    row = _sql("SELECT outcome, queued_at IS NOT NULL FROM guild.mc_turn_ledger WHERE id = %s", (a.entry["id"],))[0]
+    assert row[0] == {"lines": [a.entry["note_request_id"], b.entry["note_request_id"]], "retry": True, "retries": 1} and row[1]
+    assert led.claim_queued(owner, c.entry["id"]).result == "not_next"
+    again = led.claim_queued(owner, a.entry["id"], together=[c.entry["id"]])
+    assert again.result == "claimed" and again.entry["outcome"]["lines"] == row[0]["lines"]   # its lines, and no more
+    assert led.retry_after(owner, a.entry["id"]) == {"result": "not_paused"}
+    led.finish(again.claim, "unknown", {"reason": "exception"})
+    assert led.retry_after(owner, a.entry["id"]) == {"result": "unknown_outcome", "reason": "unknown"}
+    assert states(owner)[0] == "unknown" and led.status(owner)["pause"]["reason"] == "unknown"
+    assert led.continue_after(owner, a.entry["id"])["result"] == "continued"
+    assert led.claim_queued(owner, c.entry["id"]).result == "claimed"
+
+
+def test_without_the_migration_the_turn_is_claimed_with_its_own_line(owner):
+    """The store refuses state 'joined' until 013 is applied: nothing is lost, each line is answered by itself."""
+    led = ledger()
+    a, b = enqueue(led, owner), enqueue(led, owner)
+    got = led.claim_queued(owner, a.entry["id"], together=[b.entry["id"]])
+    assert got.result == "claimed" and states(owner) == ["claimed", "queued"]
+    assert "lines" not in (got.entry.get("outcome") or {})
+    assert led.finish(got.claim, "answered", {"status": "answered"}) is True
+    assert led.claim_queued(owner, b.entry["id"]).result == "claimed"

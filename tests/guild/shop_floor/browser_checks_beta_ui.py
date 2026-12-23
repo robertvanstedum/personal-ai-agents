@@ -37,7 +37,7 @@ def test_one_compact_queue_count_and_cancel_remains_available(browser, server, q
     expect(page.locator('[data-queued-chip]')).to_have_count(1)
     expect(page.locator('[data-mc-queue-text]')).to_have_text('1 message waiting')
     expect(page.get_by_text('1 message waiting', exact=True)).to_have_count(1)
-    expect(page.locator('[data-queued-chip]')).to_contain_text('Not sent · next to send')
+    expect(page.locator('[data-queued-chip]')).to_contain_text('Held · next to send')
     expect(page.locator('[data-queued-cancel]')).to_be_visible()
     page.locator('[data-queued-cancel]').click()
     expect(page.locator('[data-queued-chip]')).to_have_count(0)
