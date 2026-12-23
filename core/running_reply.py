@@ -1,43 +1,102 @@
 """One optional ability of a partner adapter: add a line to a reply that is already being written.
 
-Serves the in-flight notes build spec (specs/in-flight-notes.md, section 6), which
-implements SPEC_CONFER_INFLIGHT_NOTES v0.6 section 3 item 4 and Spec 770 rule 12 as amended on 23 December 2026.
+Serves the in-flight notes build spec (specs/in-flight-notes.md, section 8), which implements
+SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 4 and Spec 770 rule 12 as amended on 23 December 2026.
 
 The ability is stated in MiniMoi's own terms and names no runtime. An adapter that can do it defines
 
-    add_line_to_running_reply(*, conversation: str, request_id: str, text: str) -> bool
+    add_line_to_running_reply(*, conversation: str, turn_id: str, request_id: str, text: str) -> str
+    running_reply_outcome(*, conversation: str, turn_id: str, request_id: str) -> str
 
-and returns True only when its runtime has accepted the line into the reply now being written for that conversation.
-No adapter defines it yet. Both leads call ``offer`` when the owner sends a line during a reply, so switching the
-ability on later for one runtime or model needs no change to the page or to the rules: where it is absent, refused or
-fails, the line is held and sent when the reply ends, which is what happens everywhere today.
+Both return ACCEPTED, DECLINED or UNKNOWN for that line and that running turn:
+
+- ACCEPTED: the runtime took the line into the reply it is writing for that turn.
+- DECLINED: it definitely did not. The line stays held and is sent when the reply ends.
+- UNKNOWN: it cannot say. Anything else an adapter returns, and any error it raises, is UNKNOWN: a lost
+  acknowledgement is not a refusal.
+
+A line with an unknown outcome is never sent again by the platform until the outcome is settled (``settle``). So is
+a line the runtime accepted whose record could not be written here. Only DECLINED permits another attempt.
+
+No adapter defines the ability, and neither lead passes the steps ``offer`` needs, so it is dormant: every line is
+held and sent when the reply ends. Switching it on is step E of v0.8 and needs the owner's word.
 """
 from __future__ import annotations
 
 ABILITY = "add_line_to_running_reply"
-TAKEN, HELD = "taken", "held"
+OUTCOME = "running_reply_outcome"
+ACCEPTED, DECLINED, UNKNOWN = "accepted", "declined", "unknown"
+TAKEN, HELD, RECONCILE = "taken", "held", "reconcile"
 
 
-def offer(adapter, *, conversation: str, request_id: str, text: str, record=None) -> str:
-    """Offer the owner's line to the running reply. Returns TAKEN or HELD, and never raises.
+def _answer(call, **named) -> str:
+    try:
+        said = call(**named)
+    except Exception:
+        return UNKNOWN
+    return said if said in (ACCEPTED, DECLINED) else UNKNOWN
 
-    Guarantees: HELD unless the adapter defines the ability, a ``record`` step was given, the adapter returned
-    exactly True, and ``record()`` then completed. ``record`` is the lead's own step that puts the line on the
-    running turn's record and takes it out of the waiting lines; without one a taken line would be answered a second
-    time when the reply ends, so the adapter is not even asked. Neither lead passes one yet.
 
-    Refuses nothing, and grants nothing: a line is never an approval, whichever way it reaches the partner.
+def offer(adapter, *, conversation: str, request_id: str, text: str, turn_id: str | None = None,
+          record=None, block=None, release=None) -> str:
+    """Offer the owner's line to the running reply. Returns TAKEN, HELD or RECONCILE, and never raises.
 
-    A caller must not assume a HELD line was not seen by the runtime. If the adapter accepted it and ``record``
-    failed, the line stays waiting and is sent again at the end: it may be read twice, it is never lost.
+    The lead passes three steps of its own:
+    ``block()`` stops the held line from being sent automatically; ``record()`` lists the line on the running turn
+    and takes it out of the held lines; ``release()`` lifts the block again.
+
+    Guarantees:
+    - The adapter is asked only when it defines the ability and ``turn_id`` and all three steps were given.
+      Otherwise HELD, with nothing sent anywhere. Neither lead passes them yet.
+    - ``block()`` runs before the adapter is asked. If it fails, the adapter is not asked and the answer is HELD:
+      a line is never handed over unless its automatic delivery was stopped first.
+    - TAKEN only when the adapter answered ACCEPTED and ``record()`` then completed.
+    - HELD after DECLINED once ``release()`` completed: confirmed not delivered, held for ordinary delivery.
+    - RECONCILE in every other case: UNKNOWN, ACCEPTED with a failed ``record()``, DECLINED with a failed
+      ``release()``. The line stays blocked. It may have been read, so the platform does not send it again until
+      ``settle`` says what happened.
+
+    Grants nothing: a line is never an approval, whichever way it reaches the partner. The caller sorts the line
+    first and offers only conversation.
     """
     add = getattr(adapter, ABILITY, None)
-    if not callable(add) or record is None:
+    if not callable(add) or not turn_id or record is None or block is None or release is None:
         return HELD
     try:
-        if add(conversation=conversation, request_id=request_id, text=text) is not True:
-            return HELD
-        record()
+        block()
     except Exception:
         return HELD
-    return TAKEN
+    said = _answer(add, conversation=conversation, turn_id=turn_id, request_id=request_id, text=text)
+    try:
+        if said == ACCEPTED:
+            record()
+            return TAKEN
+        if said == DECLINED:
+            release()
+            return HELD
+    except Exception:
+        return RECONCILE
+    return RECONCILE
+
+
+def settle(adapter, *, conversation: str, turn_id: str, request_id: str, record, release) -> str:
+    """Settle a line left at RECONCILE by asking the adapter what happened to it. Returns TAKEN, HELD or RECONCILE.
+
+    ACCEPTED: ``record()`` lists the line on the turn that took it; TAKEN once that completed, else still
+    RECONCILE. DECLINED: ``release()`` lifts the block and the line is held for ordinary delivery; HELD once that
+    completed. UNKNOWN, an adapter without the question, or a failed step: RECONCILE, and nothing changes. Never
+    raises, and never sends the line anywhere."""
+    ask = getattr(adapter, OUTCOME, None)
+    if not callable(ask):
+        return RECONCILE
+    said = _answer(ask, conversation=conversation, turn_id=turn_id, request_id=request_id)
+    try:
+        if said == ACCEPTED:
+            record()
+            return TAKEN
+        if said == DECLINED:
+            release()
+            return HELD
+    except Exception:
+        return RECONCILE
+    return RECONCILE

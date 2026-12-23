@@ -30,7 +30,9 @@ class FakeQueue:
         self.rows, self.barrier, self.events, self.finished = [], barrier, [], []
 
     def _waiting(self):
-        return [r for r in self.rows if r["state"] == "queued"]
+        # The store's order (turn_ledger._ORDER): a line sent with Send now is ahead, then the order they were sent.
+        ahead = lambda r: bool({"send_now", "first"} & {k for k, v in (r.get("outcome") or {}).items() if v})
+        return sorted((r for r in self.rows if r["state"] == "queued"), key=lambda r: not ahead(r))
 
     def _pos(self, row):
         return [r["id"] for r in self._waiting()].index(row["id"]) + 1
@@ -47,10 +49,26 @@ class FakeQueue:
         self.events.append(("enqueue", kw))
         if len(self._waiting()) >= QUEUE_MAX:
             return Admission("queue_full", barrier=self.barrier)
+        first = kw.pop("first", False)
         row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
                "claim_generation": 0, **kw}
+        if first:
+            row["outcome"] = {"first": True}        # a platform command sent with Send now: ahead, interrupts nothing
+        elif kw.get("send_now"):
+            row["outcome"] = {"send_now": True}
         self.rows.append(row)
         return Admission("queued", entry=row, position=self._pos(row), barrier=self.barrier)
+
+    def promote(self, principal, ledger_id, *, interrupt=True):
+        self.events.append(("promote", ledger_id, interrupt))
+        row = next((r for r in self.rows if r["id"] == ledger_id and r["principal"] == principal
+                    and r["state"] == "queued"), None)
+        if row is None:
+            return None
+        flags = row.setdefault("outcome", {}) if isinstance(row.get("outcome"), dict) else row.__setitem__("outcome", {}) or row["outcome"]
+        if not (flags.get("send_now") or flags.get("first")):
+            flags["send_now" if interrupt else "first"] = True
+        return dict(row), self._pos(row)
 
     def claim_queued(self, principal, ledger_id, together=()):
         self.events.append(("claim_queued", ledger_id) + ((tuple(together),) if together else ()))
@@ -69,13 +87,15 @@ class FakeQueue:
         take = []                                   # the store's join rule (turn_ledger._join), in memory
         for nxt, wanted in zip(after, together):
             if (nxt["id"] != wanted or nxt["conversation_id"] != row["conversation_id"]
-                    or nxt.get("attachment_ids") or nxt.get("topic_refs")):
+                    or nxt.get("attachment_ids") or nxt.get("topic_refs")
+                    or (nxt.get("outcome") or {}).get("first") or (nxt.get("outcome") or {}).get("send_now")):
                 break
             take.append(nxt)
-        if take and not (row.get("outcome") or {}).get("lines"):
+        mine = row.get("outcome") or {}
+        if take and not (mine.get("lines") or mine.get("first") or mine.get("send_now")):
             for nxt in take:
                 nxt["state"], nxt["outcome"] = "joined", {"joined_to": row["id"]}
-            row["outcome"] = {"lines": [row["note_request_id"]] + [n["note_request_id"] for n in take]}
+            row["outcome"] = {**mine, "lines": [row["note_request_id"]] + [n["note_request_id"] for n in take]}
         return Admission("claimed", entry=dict(row), claim=Claim(row["id"], "tok", row["claim_generation"]))
 
     def requeue(self, claim):
@@ -90,7 +110,13 @@ class FakeQueue:
         row = next((r for r in self.rows if r["id"] == ledger_id and r["principal"] == principal), None)
         if row is not None and row["state"] == "queued":
             row["state"] = "cancelled"
-            return {"result": "cancelled", "ledger_id": ledger_id}
+            (row.get("outcome") or {}).pop("lines", None)
+            released = []                           # the lines it had taken are held again, each by itself
+            for other in self.rows:
+                if other["state"] == "joined" and (other.get("outcome") or {}).get("joined_to") == ledger_id:
+                    other["state"], other["outcome"] = "queued", None
+                    released.append(other["id"])
+            return {"result": "cancelled", "ledger_id": ledger_id, **({"released": released} if released else {})}
         return {"result": "not_queued", "ledger_id": ledger_id, "state": row["state"] if row else None}
 
     def held(self, claim, interval_s=30):
@@ -120,7 +146,7 @@ class FakeQueue:
                            "topic_refs": r.get("topic_refs", []), "queued_at": r.get("queued_at"),
                            "created_at": "x", "updated_at": "y", "outcome": r.get("outcome") or {}}
         return {"running": next((shape(r) for r in mine if r["state"] == "claimed"), None), "pause": self.barrier,
-                "queued": [shape(r) for r in mine if r["state"] == "queued"],
+                "queued": [shape(r) for r in self._waiting() if r["principal"] == principal],
                 "recent": [shape(r) for r in reversed(mine)][:recent], "released": []}
 
 

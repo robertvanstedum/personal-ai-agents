@@ -618,11 +618,17 @@ if (priorityButton) {
     if (!item) { sendInput.value = ''; attached = []; renderTray(); h.persistDraft(); }
     const thinking = appendThinking();
     thinking.querySelector('.msg-thinking-text').textContent = 'Sending now…';
-    let confirmed = false;
+    let confirmed = false, commandFirst = false;
     try {
       renderQueue();
       const {resp, data} = await runTurn({text, channel:'html_text', conversation_id:cid, device:h.device,
           request_id:id, send_now:true, from_queue:!!item, interrupt_turn:target, attachments:files.map(f=>f.file_id)}, thinking);
+      // A line the platform acts on itself is not an interruption: it is held first and runs when the reply ends.
+      if (resp.ok && data?.command_first === true) {
+        commandFirst = true; retry = null;
+        window.MiniMoiNotices?.show('cos-priority', data.reply || 'This command will run first when the reply ends.');
+        return;
+      }
       confirmed = !!(resp.ok && data?.history?.saved);
       if (!confirmed) throw new Error(data?.reply || 'Send now unconfirmed. Check the thread before retrying.');
       retry = null;
@@ -640,8 +646,8 @@ if (priorityButton) {
       window.cosPriorityBusy = priorityButton.disabled = false;
       window.cosTurnRunning = !!window.cosActiveTyped;
       await loadQueue();
-      document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail:{id:cid}}));
-      if (confirmed) drainQueue();
+      if (!commandFirst) document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail:{id:cid}}));
+      if (confirmed || commandFirst) drainQueue();
     }
   };
   priorityButton.onclick = () => window.cosPrioritySend();
@@ -672,7 +678,11 @@ async function sendMessage() {
 // in history.lines; a line it did not take stays held and is sent after. 'retry' means a held line was no longer
 // waiting as this page knew it: nothing was sent, read the line again.
 const shownAs = (text, files) => [text, ...(files || []).map(f => '📎 ' + f.name)].filter(Boolean).join('\n');
-async function deliver(text, files, requestId, rest = []) {
+// ``held``: this line is a held line. The server then checks it against the queue (first in line, not paused) and it
+// stays held when the send does not go: the draft is not restored over it.
+const HELD_REREAD = ['queue_item_missing', 'already_sent', 'not_next', 'not_joinable', 'request_mismatch'];
+const HELD_WAIT = ['held_paused', 'held_waiting', 'chat_busy'];
+async function deliver(text, files, requestId, rest = [], held = false) {
   const conversationId = window.cosHistory.conversationId;
   window.cosActiveTyped = {cid: conversationId, id: 't-' + requestId.replaceAll('-', '')};
   syncPriorityButton();
@@ -682,6 +692,7 @@ async function deliver(text, files, requestId, rest = []) {
   window.cosVoiceTyped?.([text, ...rest.map(q => q.text)].filter(Boolean).join('\n\n'));
   const thinking = appendThinking();
   const restore = () => {
+    if (held) return;
     if (!sendInput.value.trim()) sendInput.value = text;
     if (!attached.length) { attached = files; renderTray(); }
     window.cosHistory.persistDraft();
@@ -694,16 +705,18 @@ async function deliver(text, files, requestId, rest = []) {
       device: window.cosHistory.device,
       request_id: requestId,
       attachments: files.map(f => f.file_id),
+      ...(held ? {from_queue: true} : {}),
       ...(rest.length ? {together: rest.map(q => ({request_id: q.request_id, text: q.text,
                                                     attachments: (q.attachments || []).map(f => f.file_id)}))} : {}),
     }, thinking);
     thinking.remove();
     if (!resp.ok || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.reply !== 'string' || !data.reply.trim()) {
       for (const node of extra) node?.remove();
-      if (rest.length && ['queue_item_missing', 'already_sent'].includes(data?.history?.refused)) {
+      if (held && HELD_REREAD.includes(data?.history?.refused)) {
         window.cosHistory.uncertain(data.history);
         return 'retry';
       }
+      if (held && HELD_WAIT.includes(data?.history?.refused)) return false;    // nothing failed: the line waits
       window.cosHistory.uncertain(data?.history);
       restore();
       const confirmedRefusal = resp.status === 403 && data?.error === 'csrf';
@@ -720,13 +733,16 @@ async function deliver(text, files, requestId, rest = []) {
     }
     const took = new Set(Array.isArray(data.history?.lines) ? data.history.lines : []);
     rest.forEach((q, i) => { if (!took.has(q.request_id)) extra[i]?.remove(); });   // not taken: still held, shown as held
+    // A turn can be saved and still have failed: HTTP 200 with the failure as its reply. That is a failure, and the
+    // lines behind it stay held (the server pauses them; this stops the loop here as well).
+    const failedTurn = data.history?.status === 'failed' && data.history?.failure_code !== 'owner_stop';
     window.cosHistory.confirm(data.history, data.operation);
     window.MiniMoiNotices?.clear('cos-chat:' + conversationId + ':' + requestId);
     if (window.cosHistory.conversationId === conversationId) appendMsg('cos', data.reply, data.files);
     window.cosVoiceTyped?.(data.reply, 'The chat answered him in writing during the call');
     if (Array.isArray(data.files) && data.files.length) loadCosFiles();
     document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail: {id: conversationId}}));
-    return true;
+    return failedTurn ? false : true;
   } catch(err) {
     thinking.remove();
     for (const node of extra) node?.remove();
@@ -812,7 +828,11 @@ function renderRecovery() {
 const sending = new Set();        // request ids this page is delivering now: no longer held, not yet in the history
 const heldNodes = [];
 let heldShown = '';
-function heldWords() {
+let queuePause = null;            // the server's pause on this chat's held lines, or null
+function heldWords(q) {
+  if (queuePause) return 'Held · waiting for you';
+  if (q?.first) return window.cosTurnRunning || window.cosHistory?.pendingTurn
+    ? 'Held · this command runs first when the reply ends' : 'Held · this command runs next';
   if (window.cosPriorityBusy) return priorityInFlight?.cid === window.cosHistory?.conversationId
     ? 'Held · a priority reply is in progress' : 'Held · a priority reply is running in another chat';
   return window.cosTurnRunning || window.cosHistory?.pendingTurn
@@ -829,11 +849,11 @@ function heldRow(q) {
   const foot = document.createElement('div');
   foot.className = 'msg-held-foot';
   const state = document.createElement('span');
-  state.className = 'msg-held-state'; state.textContent = heldWords();
+  state.className = 'msg-held-state'; state.textContent = heldWords(q);
   foot.append(state);
   // No Send now while a priority request is in flight: the handler would refuse it, and a button that does nothing
   // is what failed on 20 December. It returns with the next paint.
-  if (window.cosPrioritySend && !window.cosPriorityBusy) {
+  if (window.cosPrioritySend && !window.cosPriorityBusy && !q.first) {
     const now = document.createElement('button');
     now.type = 'button'; now.className = 'btn-mini'; now.textContent = 'Send now';
     now.title = 'Stop the current typed reply and answer this message next';
@@ -861,8 +881,53 @@ function heldRow(q) {
 }
 // Held lines stay last in the thread: whatever is said before they are answered goes above them.
 window.cosKeepHeldLast = () => { for (const node of heldNodes) chatLog.appendChild(node); };
+// After a failure the held lines wait for him. The server keeps the pause, so a reload or another device shows the
+// same row; nothing is sent past it until he chooses here.
+function pauseRow(pause) {
+  const row = document.createElement('div');
+  row.className = 'msg cos-held-pause';
+  row.setAttribute('data-held-pause', pause.reason);
+  row.setAttribute('role', 'status');
+  const body = document.createElement('div');
+  body.className = 'msg-text';
+  const unknown = pause.reason !== 'failed';
+  body.textContent = pause.held
+    ? (unknown ? 'The first held message may not have gone through. Nothing after it has been sent.'
+               : 'The first held message could not be carried out. Nothing after it has been sent.')
+    : (unknown ? 'The last message may not have gone through. Your held messages have not been sent.'
+               : 'The last message failed. Your held messages have not been sent.');
+  const foot = document.createElement('div');
+  foot.className = 'msg-held-foot';
+  const buttons = [];
+  const act = (label, action, title) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn-mini'; b.textContent = label; b.title = title;
+    b.setAttribute('data-held-resume', action);
+    buttons.push(b);
+    b.onclick = async () => {
+      for (const other of buttons) other.disabled = true;
+      try {
+        const r = await fetch('/ui/queue/resume', queueInit({ conversation_id: window.cosHistory.conversationId, action }));
+        if (!r.ok) throw new Error('refused');
+        window.MiniMoiNotices?.clear('cos-queue');
+        await loadQueue();
+        drainQueue();
+      } catch (_) {
+        for (const other of buttons) other.disabled = false;
+        window.MiniMoiNotices?.show('cos-queue', 'That could not be done. Your messages are still held.');
+      }
+    };
+    foot.append(b);
+  };
+  if (!unknown) act('Retry', 'retry', 'Send the failed message again, first');
+  if (pause.held) act('Drop it', 'drop', 'Drop the message that failed and send the rest');
+  else act('Send the rest', 'send_rest', 'Leave the failed message as it is and send the held messages');
+  row.append(body, foot);
+  return row;
+}
 function paintHeld(waiting) {
   for (const node of heldNodes.splice(0)) node.remove();
+  if (queuePause && waiting.length) heldNodes.push(pauseRow(queuePause));
   for (const q of waiting) heldNodes.push(heldRow(q));
   window.cosKeepHeldLast();
   const shown = waiting.map(q => q.request_id).join(' ');
@@ -912,6 +977,7 @@ async function loadQueue() {
     }
     queueUnavailable = false;
     queued = d.items;
+    queuePause = d.pause || null;
     renderQueue();
     return queued;
   } catch (_) {
@@ -997,6 +1063,7 @@ async function drainQueue() {
       if (window.cosTurnRunning || window.cosHistory?.pendingTurn || !window.cosHistory?.ready) break;
       const items = await loadQueue();
       const next = items[0];
+      if (queuePause) break;                       // paused after a failure: only he resumes it
       if (!next || window.cosTurnRunning || !window.cosHistory.ready || window.cosHistory.pendingTurn
           || next.conversation_id !== window.cosHistory.conversationId) break;
       // Plain lines that follow a plain line go with it, in order. The server ruled each line plain or not when it
@@ -1009,7 +1076,7 @@ async function drainQueue() {
       for (const q of batch) sending.add(q.request_id);
       renderQueue();
       let sent;
-      try { sent = await deliver(next.text, next.attachments || [], id, rest); }
+      try { sent = await deliver(next.text, next.attachments || [], id, rest, true); }
       finally { for (const q of batch) sending.delete(q.request_id); }
       if (sent === 'retry' && ++rereads <= 2) continue;
       if (sent !== true) {
@@ -1030,6 +1097,7 @@ const resumeQueue = () => { if (window.cosHistory?.ready) loadQueue().then(drain
 document.addEventListener('cos:conversation', () => {
   queueRevision++;
   queueUnavailable = false;
+  queuePause = null;
   queued = [];
   renderQueue();
 });

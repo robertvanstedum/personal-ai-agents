@@ -70,3 +70,9 @@ def test_retry_delays_back_off_and_cap():
 
 def test_confirmed_stop_never_claims_the_message_was_not_sent():
     assert run("return W.notSentWords({state:'cancelled', outcome:{status:'stopped', reason:'owner_stop_acknowledged'}});") == 'Stopped · cancellation confirmed; no answer saved'
+
+
+def test_a_command_sent_first_says_when_it_runs():
+    """SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 3: priority is shown, and no interruption is claimed."""
+    assert run("return [W.firstWords(true), W.firstWords(false)];") == [
+        "Held · this command runs first when the reply ends", "Held · this command runs next"]

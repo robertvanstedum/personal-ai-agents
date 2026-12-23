@@ -47,7 +47,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from core import durable_files as fsio
 from domains.cos import push_raise
@@ -67,6 +67,7 @@ MAX_QUEUED_CHARS = 20_000
 
 _CONVERSATION_ID = re.compile(r"^cosc-[0-9a-f]{12,32}$|^cos-before-1-2$")
 _TURN_ID = re.compile(r"^t-[0-9a-f]{12,32}$")
+_LINE_ID = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
 _DEVICE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _MONTHLY_LOG = re.compile(r"^[0-9]{4}-[0-9]{2}\.jsonl$")
 _TERMINAL = ("answered", "recovered")
@@ -231,14 +232,26 @@ class History:
 
     # ---- turns -------------------------------------------------------------------------------------------------
 
-    def begin(self, send: dict, *, before_admit=None, lines: list | None = None, owner: object = None) -> tuple[dict, bool]:
+    def begin(self, send: dict, *, before_admit=None, lines: list | None = None, owner: object = None,
+              from_queue: bool = False, priority: bool = False) -> tuple[dict, bool]:
         """Save Robert's turn durably before anything else happens. Returns (turn, replayed).
 
-        ``lines`` makes this one turn answer several held lines (the first is the turn's own request, the rest wait
-        in ``owner``'s queue). Guarantees: every later line is checked against the queue under this lock, the turn
-        keeps all of them, and they leave the queue with it. Refuses ``queue_item_missing`` when a later line is no
-        longer waiting as given and ``already_sent`` when it was answered before; nothing is written then. A caller
-        must not assume a line was taken unless the returned turn lists it."""
+        ``lines`` are the lines this turn takes, in order; the first is the turn's own request. The turn keeps each
+        with its permanent request id, words and file ids.
+
+        ``from_queue`` says the lines are held lines of ``owner`` (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4).
+        Guarantees, all checked under this lock against the queue as it stands now:
+        - the lines are the consecutive front of this conversation's held lines, in order, with the same words and
+          files (``queue_item_missing`` when the first is no longer held, ``not_next`` when the order differs);
+        - several lines are taken only when each was ruled conversation when it was held (``not_joinable``);
+        - nothing is taken while the conversation is paused after a failure (``held_paused``) or a turn in it has
+          no outcome yet (``held_waiting``);
+        - the turn is written first, then every line it took leaves the queue in one write.
+        ``priority`` (Send now on a held line) skips the order and pause checks: it is the owner's own act on that
+        one line, and it takes no other line with it.
+        Nothing is written when a check refuses. A line already recorded on a turn is that turn, replayed, alone
+        or with others: it is never answered twice. A caller must not assume a line was taken unless the returned
+        turn lists it."""
         if contracts.errors("conversation", "send", send):
             raise HistoryRefused("payload_invalid")
         cid, tid = send["conversation_id"], send["turn_id"]
@@ -248,24 +261,27 @@ class History:
                 raise HistoryRefused("conversation_not_found")
             if conversation["read_only"]:
                 raise HistoryRefused("read_only")
+            asked = [l["request_id"] for l in lines or []]
             existing = self._find_locked(tid)
             if existing is not None:
-                if existing["conversation_id"] != cid or existing["user_text"] != send["text"] or existing.get("context_ref") != send.get("context_ref"):
+                kept_lines = existing.get("lines") or []
+                same_words = (existing["user_text"] == send["text"]
+                              or bool(kept_lines and lines and kept_lines[0]["text"] == lines[0]["words"]))
+                if existing["conversation_id"] != cid or not same_words or existing.get("context_ref") != send.get("context_ref"):
                     raise HistoryRefused("turn_id_reused")
-                if lines and [l["request_id"] for l in existing.get("lines") or []] != [l["request_id"] for l in lines]:
+                if len(asked) > 1 and [l["request_id"] for l in kept_lines] != asked:
                     raise HistoryRefused("turn_id_reused")
+                self._forget_held_locked(owner, existing)
                 return existing, True
             turns = _fold(fsio.read_stream(self._turns_path(cid)))
             # A line already answered inside another turn is that turn, replayed: the queue cleanup below may not
             # have reached disk before a crash, and the line must not get a second answer.
             holder = _line_holder(turns, tid)
             if holder is not None:
-                if holder[1]["text"] != send["text"]:
+                if holder[1]["text"] != (lines[0]["words"] if lines else send["text"]):
                     raise HistoryRefused("turn_id_reused")
+                self._forget_held_locked(owner, holder[0])
                 return holder[0], True
-            if not turns and conversation.get("title") in ("New conversation", "New chat") and send["text"].strip():
-                conversation["title"] = " ".join(send["text"].split())[:120]
-                fsio.write_doc(self._conversation_path(cid), conversation)
             now = self._clock()
             turn = {"schema": "minimoi.cos.turn/1", "conversation_id": cid, "turn_id": tid, "seq": len(turns) + 1,
                     "status": "pending", "user_text": send["text"], "reply_text": None, "created_at": now,
@@ -278,29 +294,67 @@ class History:
             if lines:
                 if turn_id_for(lines[0]["request_id"]) != tid:
                     raise HistoryRefused("request_mismatch")
-                waiting = {i["request_id"]: i for i in (fsio.read_doc(self._queue_path(owner)) or {}).get("items", [])}
                 for line in lines[1:]:
                     line_turn = turn_id_for(line["request_id"])
                     if line_turn in turns or _line_holder(turns, line_turn) is not None:
                         raise HistoryRefused("already_sent")
-                    item = waiting.get(line["request_id"])
-                    if (item is None or item["conversation_id"] != cid or item["text"] != line["text"]
-                            or [f["file_id"] for f in item["attachments"]] != list(line.get("file_ids") or [])):
-                        raise HistoryRefused("queue_item_missing")
-                    taken.append(line["request_id"])
-                turn["lines"] = [{"request_id": l["request_id"], "text": l["words"], "attachments": list(l.get("names") or [])}
-                                 for l in lines]
+                if from_queue:
+                    taken = self._claim_held_locked(owner, cid, lines, turns, priority=priority)
+                # A single line whose id is not in the canonical form the record takes keeps no list: its id is still
+                # the turn's own (line_ids). Several lines always keep theirs, or the turn is refused as invalid.
+                if len(lines) > 1 or _LINE_ID.match(lines[0]["request_id"]):
+                    turn["lines"] = [{"request_id": l["request_id"], "text": l["words"], "attachments": list(l.get("names") or []),
+                                      "file_ids": list(l.get("file_ids") or [])} for l in lines]
+            if not turns and conversation.get("title") in ("New conversation", "New chat") and send["text"].strip():
+                conversation["title"] = " ".join(send["text"].split())[:120]
+                fsio.write_doc(self._conversation_path(cid), conversation)
             kept = self._append_turn_locked(turn)
             if taken:
-                # After the turn is on disk, never before: a crash between the two leaves a line in both places, and
-                # the holder check above settles that; the other order could lose his words.
+                # After the turn is on disk, never before, and in one write for every line: a crash between the two
+                # leaves the lines in both places, and the replay checks above and held() settle that; the other
+                # order could lose his words.
                 try:
-                    path = self._queue_path(owner)
-                    items = (fsio.read_doc(path) or {}).get("items", [])
-                    fsio.write_doc(path, {"items": [i for i in items if i["request_id"] not in taken]})
+                    self._drop_held_locked(owner, taken)
                 except OSError:
                     pass
             return kept, False
+
+    def check_held(self, owner: object, conversation_id: str, request_id: str) -> None:
+        """Whether this held line may go now, alone: it is the first of its chat's held lines, the chat is not
+        paused, and no turn in it is without an outcome. Refuses as ``begin`` does. For a line the platform acts on
+        itself, which has no turn; the caller removes it from the queue once it was carried out."""
+        with self._locked():
+            item = next((i for i in self._queue_doc_locked(owner)["items"] if i["request_id"] == request_id), None)
+            if item is None or item["conversation_id"] != conversation_id:
+                raise HistoryRefused("queue_item_missing")
+            turns = _fold(fsio.read_stream(self._turns_path(conversation_id)))
+            self._claim_held_locked(owner, conversation_id, [{"request_id": request_id, "text": item["text"],
+                                    "file_ids": [f["file_id"] for f in item["attachments"]]}], turns, priority=False)
+
+    def _claim_held_locked(self, owner: object, cid: str, lines: list, turns: dict, *, priority: bool) -> list:
+        """The request ids ``lines`` may take from the queue, or a refusal. Reads only; the caller writes."""
+        doc = self._queue_doc_locked(owner)
+        here = [i for i in doc["items"] if i["conversation_id"] == cid]
+        ids = [l["request_id"] for l in lines]
+        by_id = {i["request_id"]: i for i in here}
+        if ids[0] not in by_id:
+            raise HistoryRefused("queue_item_missing")
+        if not priority:
+            if self._pause_locked(owner, doc, cid, turns) is not None:
+                raise HistoryRefused("held_paused")
+            if any(t["status"] == "pending" for t in turns.values()):
+                raise HistoryRefused("held_waiting")
+            if [i["request_id"] for i in here[:len(ids)]] != ids:
+                raise HistoryRefused("queue_item_missing" if any(r not in by_id for r in ids) else "not_next")
+        elif len(ids) != 1:
+            raise HistoryRefused("not_joinable")
+        for line in lines:
+            item = by_id[line["request_id"]]
+            if item["text"] != line["text"] or [f["file_id"] for f in item["attachments"]] != list(line.get("file_ids") or []):
+                raise HistoryRefused("request_mismatch")
+            if len(ids) > 1 and item.get("plain") is not True:
+                raise HistoryRefused("not_joinable")
+        return ids
 
     def answer(self, conversation_id: str, turn_id: str, reply: str, *, picture_revision: str | None = None,
                commitment_receipts: list[str] | tuple = ()) -> dict:
@@ -353,7 +407,9 @@ class History:
             update = dict(current, status="failed", failure_code=code)
             if isinstance(reply_text, str) and reply_text.strip():
                 update["reply_text"] = _bounded_reply(reply_text.strip())
-            return self._append_turn_locked(update)
+            kept = self._append_turn_locked(update)
+            self._pause_behind_locked(kept)
+            return kept
 
     def turn(self, conversation_id: str, turn_id: str) -> dict | None:
         if not _CONVERSATION_ID.match(conversation_id or ""):
@@ -457,7 +513,8 @@ class History:
             for path in sorted((self.root / "turns").glob("*.jsonl")):
                 for turn in _fold(fsio.read_stream(path)).values():
                     if turn["status"] == "pending":
-                        self._append_turn_locked(dict(turn, status="failed", failure_code="interrupted"))
+                        self._pause_behind_locked(
+                            self._append_turn_locked(dict(turn, status="failed", failure_code="interrupted")))
                         counts["interrupted"] += 1
             self._interruption_pass_done = True
         self._last_recovery = counts
@@ -508,16 +565,41 @@ class History:
     # ever starts a turn: closing the page leaves the messages waiting, never sends them without him.
 
     def queue(self, owner: object, conversation_id: str | None = None) -> list[dict]:
+        """The held lines as stored, without the lock (begin's own checks call this under it). ``held`` is the view
+        for a page: settled against the turns and with the pause."""
         items = (fsio.read_doc(self._queue_path(owner)) or {}).get("items", [])
         return [i for i in items if conversation_id is None or i["conversation_id"] == conversation_id]
 
+    def held(self, owner: object, conversation_id: str) -> dict:
+        """{"items": this chat's held lines in order, "pause": the pause that holds them or None}.
+
+        Guarantees: a line already recorded on a turn is not listed (a crash between saving a turn and clearing the
+        queue leaves it in both places; the turn wins and the queue is repaired here), and a failure the store has
+        seen holds the lines behind it until the owner resolves it (``resume``), whichever page or device asks."""
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            if not _CONVERSATION_ID.match(conversation_id or ""):
+                return {"items": [], "pause": None}
+            if conversation_id not in doc["paused"] and not any(i["conversation_id"] == conversation_id for i in doc["items"]):
+                return {"items": [], "pause": None}
+            turns = _fold(fsio.read_stream(self._turns_path(conversation_id)))
+            done = [i["request_id"] for i in doc["items"] if i["conversation_id"] == conversation_id
+                    and (turn_id_for(i["request_id"]) in turns or _line_holder(turns, turn_id_for(i["request_id"])) is not None)]
+            if done:
+                doc["items"] = [i for i in doc["items"] if i["request_id"] not in done]
+                self._write_queue_locked(owner, doc)
+            pause = self._pause_locked(owner, doc, conversation_id, turns)
+            return {"items": [i for i in doc["items"] if i["conversation_id"] == conversation_id], "pause": pause}
+
     def queue_add(self, owner: object, *, conversation_id: str, request_id: str, text: str,
-                  attachments: list | None = None, plain: bool = False) -> tuple[str, list[dict]]:
+                  attachments: list | None = None, plain: bool = False, first: bool = False) -> tuple[str, list[dict]]:
         """("queued" | "replayed", this chat's waiting messages). Refuses with HistoryRefused, writing nothing.
 
-        ``plain`` is the caller's ruling that this line is ordinary conversation, with no command of the platform's
-        in it. Only plain lines may be answered together with others (``begin(lines=...)``); the page reads the flag
-        to show which lines will go together. It grants nothing: the send path rules again when the line is sent."""
+        ``plain`` is the caller's ruling, made now, that this line is ordinary conversation with no command of the
+        platform's in it. It is final: only lines held as plain are ever answered together with others, and their
+        joined words are never read for commands again. ``first`` holds the line ahead of this chat's other held
+        lines (a command sent with Send now); it stays behind lines already held first, and one more than
+        QUEUE_MAX may wait so that a full queue never refuses it."""
         text = str(text or "").strip()
         files = [{"file_id": str(a.get("file_id")), "name": str(a.get("name") or "file")[:200]}
                  for a in (attachments or []) if isinstance(a, dict) and a.get("file_id")][:10]
@@ -533,34 +615,184 @@ class History:
             conv = self.conversation(conversation_id)
             if conv is None or conv.get("read_only"):
                 raise HistoryRefused("conversation_unavailable")
-            path = self._queue_path(owner)
-            items = (fsio.read_doc(path) or {}).get("items", [])
+            doc = self._queue_doc_locked(owner)
+            items = doc["items"]
             same = next((i for i in items if i["request_id"] == request_id), None)
             if same is not None:
                 if (same["conversation_id"], same["text"], same["attachments"]) != (conversation_id, text, files):
                     raise HistoryRefused("request_mismatch")
+                if first and not same.get("first"):
+                    self._move_first(items, same)
+                    self._write_queue_locked(owner, doc)
                 return "replayed", [i for i in items if i["conversation_id"] == conversation_id]
             turns = _fold(fsio.read_stream(self._turns_path(conversation_id)))
             sent = turn_id_for(request_id)
             if sent in turns or _line_holder(turns, sent) is not None:
                 raise HistoryRefused("already_sent")
-            if len(items) >= QUEUE_MAX:
+            if len(items) >= QUEUE_MAX + int(first is True):
                 raise HistoryRefused("queue_full")
-            items.append({"request_id": request_id, "conversation_id": conversation_id, "text": text,
-                          "attachments": files, "queued_at": _now(), "plain": plain is True})
-            fsio.write_doc(path, {"items": items})
+            item = {"request_id": request_id, "conversation_id": conversation_id, "text": text,
+                    "attachments": files, "queued_at": _now(), "plain": plain is True}
+            items.append(item)
+            if first:
+                self._move_first(items, item)
+            self._write_queue_locked(owner, doc)
+            self._pause_locked(owner, doc, conversation_id, turns)
             return "queued", [i for i in items if i["conversation_id"] == conversation_id]
 
-    def queue_remove(self, owner: object, request_id: str) -> bool:
-        """Drop one waiting message: cancelled by Robert, or handed to the send path. True when it was waiting."""
+    def queue_first(self, owner: object, request_id: str) -> list[dict] | None:
+        """Hold this line ahead of its chat's other held lines. None when it is no longer held."""
         with self._locked():
-            path = self._queue_path(owner)
-            items = (fsio.read_doc(path) or {}).get("items", [])
-            kept = [i for i in items if i["request_id"] != request_id]
-            if len(kept) == len(items):
+            doc = self._queue_doc_locked(owner)
+            item = next((i for i in doc["items"] if i["request_id"] == request_id), None)
+            if item is None:
+                return None
+            if not item.get("first"):
+                self._move_first(doc["items"], item)
+                self._write_queue_locked(owner, doc)
+            return [i for i in doc["items"] if i["conversation_id"] == item["conversation_id"]]
+
+    @staticmethod
+    def _move_first(items: list, item: dict) -> None:
+        """Ahead of its chat's lines, behind those already first: the earlier command still runs first."""
+        items.remove(item)
+        item["first"] = True
+        at = next((n for n, other in enumerate(items)
+                   if other["conversation_id"] == item["conversation_id"] and not other.get("first")), len(items))
+        items.insert(at, item)
+
+    def queue_remove(self, owner: object, request_id: str) -> bool:
+        """Drop one waiting message: cancelled by Robert, or handed to the send path. True when it was waiting.
+        A pause that named only this line goes with it."""
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            kept = [i for i in doc["items"] if i["request_id"] != request_id]
+            if len(kept) == len(doc["items"]):
                 return False
-            fsio.write_doc(path, {"items": kept})
+            doc["items"] = kept
+            for cid, pause in list(doc["paused"].items()):
+                if pause.get("held") and request_id in pause.get("lines", []):
+                    pause["lines"] = [r for r in pause["lines"] if r != request_id]
+                    if not pause["lines"]:
+                        del doc["paused"][cid]
+            self._write_queue_locked(owner, doc)
             return True
+
+    # ---- the pause after a failure (v0.8 section 4, item 6) -----------------------------------------------------------
+    # A failed turn holds the lines behind it until the owner resolves it. The pause is kept in the owner's queue file,
+    # so a reload, a restart or another device sees the same thing, and the send path refuses held lines while it stands.
+
+    def pause_held(self, owner: object, conversation_id: str, request_ids: list, *, unknown: bool) -> dict | None:
+        """Pause this chat on held lines that could not be carried out and are still held (a command the platform
+        failed on, a send refused before any turn was saved). None when none of them is held any more."""
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            still = [i["request_id"] for i in doc["items"]
+                     if i["conversation_id"] == conversation_id and i["request_id"] in request_ids]
+            if not still:
+                return None
+            doc["paused"][conversation_id] = {"reason": "unknown" if unknown else "failed", "held": True,
+                                              "lines": still, "turn_id": None, "at": self._clock()}
+            self._write_queue_locked(owner, doc)
+            return dict(doc["paused"][conversation_id])
+
+    def resume(self, owner: object, conversation_id: str, action: str) -> dict:
+        """The owner resolves a pause. ``action``:
+        - "retry": the failed lines go again, first. Refused ``unknown_outcome`` unless the failure is confirmed:
+          a line whose delivery is unknown is never sent again by the platform.
+        - "drop": the failed lines are dropped and the rest go. For a failed turn already recorded, the record
+          stays as it is.
+        - "send_rest": the pause is lifted and the rest go; the failed turn stays recorded as failed.
+        Returns {"result": "resumed" | "not_paused", ...}. Refuses with HistoryRefused, changing nothing."""
+        if action not in ("retry", "drop", "send_rest"):
+            raise HistoryRefused("invalid_request")
+        with self._locked():
+            doc = self._queue_doc_locked(owner)
+            pause = doc["paused"].get(conversation_id)
+            if pause is None:
+                return {"result": "not_paused"}
+            if action == "retry" and pause["reason"] != "failed":
+                raise HistoryRefused("unknown_outcome")
+            if pause.get("held"):
+                if action == "send_rest":
+                    raise HistoryRefused("invalid_request")       # the failed lines are still first: retry or drop
+                if action == "drop":
+                    doc["items"] = [i for i in doc["items"] if i["request_id"] not in pause["lines"]]
+            elif action == "retry":
+                turn = _fold(fsio.read_stream(self._turns_path(conversation_id))).get(pause["turn_id"])
+                again = [{"request_id": str(uuid4()), "conversation_id": conversation_id,
+                          "text": "" if line["attachments"] and line["text"] == _files_words(line["attachments"]) else line["text"],
+                          "attachments": [{"file_id": f, "name": n} for f, n in zip(line.get("file_ids") or [], line["attachments"])],
+                          "queued_at": _now(), "plain": len(turn["lines"]) > 1, "first": True, "retry_of": line["request_id"]}
+                         for line in (turn or {}).get("lines") or []]
+                if not again or any(len(l.get("file_ids") or []) != len(l["attachments"]) for l in turn["lines"]):
+                    raise HistoryRefused("retry_unavailable")
+                at = next((n for n, i in enumerate(doc["items"]) if i["conversation_id"] == conversation_id), len(doc["items"]))
+                doc["items"][at:at] = again
+            if pause.get("turn_id"):
+                doc["released"][conversation_id] = pause["turn_id"]
+            del doc["paused"][conversation_id]
+            self._write_queue_locked(owner, doc)
+            return {"result": "resumed", "action": action,
+                    "items": [i for i in doc["items"] if i["conversation_id"] == conversation_id]}
+
+    def _pause_locked(self, owner: object, doc: dict, cid: str, turns: dict) -> dict | None:
+        """This chat's pause, setting it when its latest turn failed with lines still held and the owner has not
+        resolved that failure. Owner Stop is his own act and pauses nothing."""
+        pause = doc["paused"].get(cid)
+        if pause is not None:
+            return dict(pause)
+        last = max(turns.values(), key=lambda t: t["seq"], default=None)
+        if (last is None or last["status"] != "failed" or last.get("failure_code") == "owner_stop"
+                or doc["released"].get(cid) == last["turn_id"]
+                or not any(i["conversation_id"] == cid for i in doc["items"])):
+            return None
+        doc["paused"][cid] = _pause_for(last, self._clock())
+        self._write_queue_locked(owner, doc)
+        return dict(doc["paused"][cid])
+
+    def _pause_behind_locked(self, turn: dict) -> None:
+        """A turn has just failed: pause every owner's held lines in its chat. Never raises: the failure is
+        recorded already, and ``held`` and ``begin`` set the same pause when they next look."""
+        if turn.get("failure_code") == "owner_stop":
+            return
+        try:
+            for path in sorted((self.root / "queue").glob("*.json")):
+                doc = _queue_doc(fsio.read_doc(path))
+                cid = turn["conversation_id"]
+                if cid in doc["paused"] or not any(i["conversation_id"] == cid for i in doc["items"]):
+                    continue
+                doc["paused"][cid] = _pause_for(turn, self._clock())
+                fsio.write_doc(path, doc)
+        except Exception:
+            pass
+
+    def _queue_doc_locked(self, owner: object) -> dict:
+        return _queue_doc(fsio.read_doc(self._queue_path(owner)))
+
+    def _write_queue_locked(self, owner: object, doc: dict) -> None:
+        fsio.write_doc(self._queue_path(owner), doc)
+
+    def _drop_held_locked(self, owner: object, request_ids: list) -> None:
+        doc = self._queue_doc_locked(owner)
+        kept = [i for i in doc["items"] if i["request_id"] not in request_ids]
+        if len(kept) != len(doc["items"]):
+            doc["items"] = kept
+            self._write_queue_locked(owner, doc)
+
+    def _forget_held_locked(self, owner: object, turn: dict) -> None:
+        """A replayed turn: its lines may still be in the queue after a crash. They are recorded; drop them."""
+        if owner is None:
+            return
+        try:
+            ids = [l["request_id"] for l in turn.get("lines") or []]
+            doc = self._queue_doc_locked(owner)
+            kept = [i for i in doc["items"] if i["request_id"] not in ids and turn_id_for(i["request_id"]) != turn["turn_id"]]
+            if len(kept) != len(doc["items"]):
+                doc["items"] = kept
+                self._write_queue_locked(owner, doc)
+        except (OSError, HistoryRefused):
+            pass
 
     def _queue_path(self, owner: object) -> Path:
         return self.root / "queue" / f"{_owner_key(owner)}.json"
@@ -637,6 +869,36 @@ class History:
 
     def _selection_path(self, owner: object, device: str | None) -> Path:
         return self.root / "selection" / f"{_owner_key(owner)}.{_device(device)}.json"
+
+
+# Failures after which nothing reached the partner's runtime: the owner may send the same lines again. After any other
+# failure the runtime may have acted, so the outcome is unknown and the platform never sends those lines again itself.
+CONFIRMED_NOT_DELIVERED = frozenset({"provider_unavailable", "refused", "spend_refused", "operation_failed"})
+
+
+def line_ids(turn: dict) -> list[str]:
+    """The permanent ids of the lines this turn took, in order. One for an ordinary turn."""
+    if turn.get("lines"):
+        return [line["request_id"] for line in turn["lines"]]
+    try:
+        return [str(UUID(turn["turn_id"][2:]))]
+    except ValueError:
+        return [turn["turn_id"]]
+
+
+def _queue_doc(doc) -> dict:
+    doc = dict(doc or {})
+    return {"items": list(doc.get("items") or []), "paused": dict(doc.get("paused") or {}),
+            "released": dict(doc.get("released") or {})}
+
+
+def _pause_for(turn: dict, at: str) -> dict:
+    return {"reason": "failed" if turn.get("failure_code") in CONFIRMED_NOT_DELIVERED else "unknown", "held": False,
+            "lines": line_ids(turn), "turn_id": turn["turn_id"], "failure_code": turn.get("failure_code"), "at": at}
+
+
+def _files_words(names: list) -> str:
+    return " ".join(f"[attached: {name}]" for name in names) or "[attachment]"
 
 
 def _line_holder(turns: dict[str, dict], turn_id: str) -> tuple[dict, dict] | None:

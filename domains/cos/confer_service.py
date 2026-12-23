@@ -146,6 +146,10 @@ class ConferTurnRequest:
     # F2 step 3: what the caller verified about who started this turn (domains/cos/binding.py TurnBinder). Never
     # taken from a request body. None: the turn gets no tool binding, so bound tool calls are refused.
     binding: dict | None = None
+    # True when the text is held lines the platform already ruled conversation and joined (v0.8 section 4, item 2).
+    # The ruling is final: the joined words are not read for /new, a note, a reminder or a request for MC to carry.
+    # "Save a note" followed by "buy milk" must not write a note.
+    conversation: bool = False
 
 
 @dataclass(frozen=True)
@@ -381,7 +385,7 @@ class ConferTurnService:
 
         conversation_id = request.conversation_id.strip() or "owner"
         crossing = request.on_dispatch or (lambda _operation: None)
-        if text.casefold() == "/new":
+        if not request.conversation and text.casefold() == "/new":
             if self._reset_conversation is None:
                 raise ConferOperationFailed("COS session reset is unavailable.")
             crossing("reset")
@@ -405,7 +409,7 @@ class ConferTurnService:
                 },
             )
 
-        note_text = parse_explicit_note(text)
+        note_text = None if request.conversation else parse_explicit_note(text)
         if note_text is not None:
             if self._save_note is None:
                 raise ConferOperationFailed("COS note saving is unavailable.")
@@ -434,7 +438,7 @@ class ConferTurnService:
                 },
             )
 
-        reminder = parse_explicit_reminder(text)
+        reminder = None if request.conversation else parse_explicit_reminder(text)
         if reminder is not None:
             if self._save_reminder is None:
                 raise ConferOperationFailed("COS reminders are unavailable.")
@@ -494,7 +498,7 @@ class ConferTurnService:
             origin = request.binding.get("origin") if isinstance(request.binding, dict) else None
             handoff = None
             task = False
-            if (self._mc_send is not None and origin == "owner" and request.channel == "html_text"
+            if (self._mc_send is not None and origin == "owner" and request.channel == "html_text" and not request.conversation
                     and request.turn_id and not request.binding.get("read_only") and not request.binding.get("draft")):
                 ref = request.binding.get("history") or {}
                 from domains.cos.mc_send import explicit_agent_task

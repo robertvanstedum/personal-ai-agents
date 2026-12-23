@@ -1179,8 +1179,23 @@ def mc_turn():
 
 
 def _delivery_requested(note):
+    from flask import has_app_context
     from . import feature_environ, mc_deliveries
+    if has_app_context() and g.get("mc_held_lines"):
+        return False        # joined conversation lines: their sort is final, the joined words are not read again
     return feature_environ().get(mc_deliveries.FLAG) == "1" and mc_deliveries.requested(note.get("text"))
+
+
+def _command_alone(found, turn, result):
+    """A platform command the owner sent with Send now is carried out by the platform alone. When the platform had
+    nothing to act on, it says so itself: the line is never handed to the model as words (v0.8 section 4, item 3).
+    Returns ``result`` unchanged for every other turn."""
+    if result is not None or not held_lines.first(turn):
+        return result
+    services, principal, conv, floor, note, note_id, request_id, attachment_ids = found
+    said = {"reply": "That command found nothing to act on, so nothing was done. It was not sent to Master Craftsman.",
+            "operation": {"type": "command_first", "state": "nothing_done"}}
+    return PlatformOutcome(floor, "command-first-" + str(note_id), said, "Guild").respond()
 
 
 def _answer_turn(found, turn, host_channel=None):
@@ -1190,7 +1205,9 @@ def _answer_turn(found, turn, host_channel=None):
     phase = "before"
     try:
         phase = "platform"
-        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _platform_command(found)
+        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _command_alone(found, turn, _platform_command(found))
+        if isinstance(result, PlatformOutcome) and held_lines.first(turn):
+            result = result.respond()             # the platform's own words: no model turn for a command sent first
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -1979,7 +1996,9 @@ def _stream_turn(found, turn):
     phase = "before"
     try:
         phase = "platform"
-        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _platform_command(found)                 # spoken job commands are answered here, streaming or not
+        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _command_alone(found, turn, _platform_command(found))                 # spoken job commands are answered here, streaming or not
+        if isinstance(result, PlatformOutcome) and held_lines.first(turn):
+            result = result.respond()             # the platform's own words: no model turn for a command sent first
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -2216,13 +2235,18 @@ def _queue_turn(found):
     priority = request.get_json(silent=True).get("send_now") is True
     if priority and not send_now.enabled():
         return json_error("send_now_off", "Send now is not enabled. Nothing was queued.", 409)
+    # The line is sorted before the button is applied (v0.8 section 4, item 3): a platform command sent with Send
+    # now is held first and the reply is not stopped; only conversation interrupts.
+    first = priority and _is_platform_command(note)
     try:
         body = ledger_gate.enqueue(services, feature_environ(), principal=principal, conversation_id=conv["id"],
-                                   note_request_id=note_id, request_id=request_id,
+                                   note_request_id=note_id, request_id=request_id, first=first,
                                    attachment_ids=attachment_ids, topic_refs=_topic_refs_now(), send_now=priority)
     except ledger_gate.Refusal as refused:
         return jsonify(refused.body), refused.status
-    if priority:
+    if first:
+        body.update(command_first=True, message=COMMAND_FIRST_WORDS)
+    elif priority:
         entry = body.pop("_priority")
         body["message"] = send_now.request_stop(entry, body["position"])
     else:
@@ -2244,15 +2268,54 @@ def mc_turn_queue_now(ledger_id):
         return refusal
     if not send_now.enabled() or not ledger_gate.enabled(feature_environ()):
         return json_error("send_now_off", "Send now is not enabled.", 409)
+    services, principal = cfg()["services"], _principal()
     try:
-        promoted = cfg()["services"].turn_ledger.promote(_principal(), ledger_id)
+        first = _held_is_command(services, principal, ledger_id)
+        promoted = services.turn_ledger.promote(principal, ledger_id, interrupt=not first)
     except LedgerUnavailable:
         return json_error("ledger_unavailable", "Priority could not be confirmed. Check the queue.", 503)
     if not promoted:
         return json_error("not_queued", "That message is no longer waiting.", 409)
     entry, position = promoted
+    if first or (entry.get("outcome") or {}).get("first"):
+        return jsonify(status="queued", ledger_id=ledger_id, position=position, command_first=True,
+                       message=COMMAND_FIRST_WORDS), 202
     return jsonify(status="queued", ledger_id=ledger_id, position=position,
                    message=send_now.request_stop(entry, position)), 202
+
+
+COMMAND_FIRST_WORDS = "This command will run first when the reply ends."
+
+
+def _is_platform_command(note) -> bool:
+    """The sort of one line of the owner's for Send now. Unsure counts as a command: it is then carried out by the
+    platform after the reply, which loses nothing; the other mistake would hand a command to the model."""
+    from .mc import line_kind
+    try:
+        return line_kind.command(_owner_words((note or {}).get("text") or ""))
+    except Exception:
+        return True
+
+
+def _held_is_command(services, principal, ledger_id) -> bool:
+    """Whether this held line is a platform command, read from its own kept note. False when it cannot be read as
+    the owner's waiting line: promote then finds it gone, or treats it as conversation as before this work."""
+    from . import feature_environ
+    from .mc import ledger_gate
+    entry = next((e for e in ledger_gate.waiting(services, feature_environ(), principal=principal)
+                  if e["id"] == ledger_id), None)
+    if entry is None:
+        return False
+    conv, refusal = _conversation(entry["conversation_id"])
+    if refusal is not None:
+        return False
+    try:
+        note = _conv_floor(conv).get_note(entry["note_request_id"])
+    except FloorStoreUnavailable:
+        raise LedgerUnavailable("the held line could not be read") from None
+    if note is None or note.get("author_kind") != "owner" or note.get("who") != principal:
+        return False
+    return _is_platform_command(note)
 
 
 def _queued_found(services, principal, entry):
@@ -2315,7 +2378,7 @@ def _held_followers(services, principal, ledger_id, offered):
     try:
         queued = {e["id"]: e for e in ledger_gate.waiting(services, environ, principal=principal)}
         head = queued.get(ledger_id)
-        if head is None or head.get("attachment_ids") or head.get("topic_refs"):
+        if head is None or head.get("attachment_ids") or head.get("topic_refs") or (head.get("outcome") or {}).get("first"):
             return []
         conv, refusal = _conversation(head["conversation_id"])
         if refusal is not None:
@@ -2327,7 +2390,7 @@ def _held_followers(services, principal, ledger_id, offered):
             if note is None or note.get("author_kind") != "owner" or note.get("who") != principal:
                 return None
             text = _owner_words(note.get("text") or "")
-            return text if line_kind.kind(text) == line_kind.CONVERSATION else None
+            return text if line_kind.kind(text) == line_kind.CONVERSATION and not line_kind.alone(text) else None
         first = words(head)
         if first is None:
             return []
@@ -2335,7 +2398,7 @@ def _held_followers(services, principal, ledger_id, offered):
         for lid in offered:
             entry = queued.get(lid)
             if (entry is None or entry["conversation_id"] != head["conversation_id"]
-                    or entry.get("attachment_ids") or entry.get("topic_refs")):
+                    or entry.get("attachment_ids") or entry.get("topic_refs") or (entry.get("outcome") or {}).get("first")):
                 break
             text = words(entry)
             if text is None or size + 2 + len(text) > held_lines.MAX_TEXT:

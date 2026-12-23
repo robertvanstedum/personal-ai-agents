@@ -13,6 +13,10 @@ export function chipWords(position, running) {
     : `Held · ${place(position)} · answered after the current reply`;
 }
 
+// A platform command sent with Send now (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 3): it is held first, the
+// reply is not stopped, and the platform carries it out when the reply ends.
+export const firstWords = (running) => (running ? 'Held · this command runs first when the reply ends' : 'Held · this command runs next');
+
 // When it paused, what is uncertain, and what Continue does (Dev, 11 Nov 2026: the earlier wording did not say).
 const timeOf = (iso) => { const d = new Date(iso || ''); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 export function pauseWords(pause, waiting) {

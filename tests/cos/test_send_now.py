@@ -92,9 +92,12 @@ def test_voice_and_pending_approval_untouched(dev):
     assert post(dev,command(dev,"yes",send_now=True)).status_code==200
     assert dev._history.turn(dev.cid,voice["turn_id"])["status"]=="pending"
     assert dev._test_sent[-1][1]["binding"]["read_only"] and not dev.fences
+    # SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 3: a command sent with Send now is no longer refused. It is held
+    # first, the reply is not stopped, and the platform carries it out when the reply ends (tests/cos/test_held_lines.py).
     for text in ["/new", "/file write bad.md\nhello", "/note save this"]:
-        assert post(dev,command(dev,text,send_now=True)).status_code==400
-    assert not dev.fences
+        held = post(dev,command(dev,text,send_now=True))
+        assert held.status_code==200 and held.get_json()["command_first"] is True
+    assert not dev.fences and dev._history.turn(dev.cid,voice["turn_id"])["status"]=="pending"
 
 
 def test_stop_during_generation_records_owner_stop_without_late_answer(dev, monkeypatch):

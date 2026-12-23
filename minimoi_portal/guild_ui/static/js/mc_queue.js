@@ -8,7 +8,7 @@ import { $, el, announce } from './dom.js';
 import { apiGet, apiPost } from './api.js';
 import { live, onChange } from './state.js';
 
-import { chipWords, notSentWords, barWords, nextDelay } from './mc_queue_words.js';
+import { chipWords, firstWords, notSentWords, barWords, nextDelay } from './mc_queue_words.js';
 
 const MAY_PASS = ['unavailable', 'mc_unavailable', 'mc_turns_off', 'stream_off', 'stream_unsupported', 'ledger_unavailable', 'network'];
 const OTHER_SENDER = ['busy', 'not_next', 'not_queued'];
@@ -114,8 +114,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
       const chip = chipFor(row);
       chip.dataset.ledgerId = String(e.id);
       const now = chip.querySelector('[data-queued-now]');
-      if (now) now.hidden = Boolean(e.outcome?.send_now);
-      chip.querySelector('[data-queued-text]').textContent = (e.outcome?.send_now ? 'Priority · ' : '') + chipWords(e.position, Boolean(v.running));
+      if (now) now.hidden = Boolean(e.outcome?.send_now || e.outcome?.first);
+      // A platform command sent with Send now runs first when the reply ends; the reply is not stopped for it.
+      chip.querySelector('[data-queued-text]').textContent = e.outcome?.first ? firstWords(Boolean(v.running))
+        : (e.outcome?.send_now ? 'Priority · ' : '') + chipWords(e.position, Boolean(v.running));
     }
     for (const chip of thread.querySelectorAll('[data-queued-chip]')) if (!live.has(chip.closest('li'))) chip.remove();
     for (const e of v.recent || []) {
@@ -255,7 +257,7 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
         }
         const rest = [];
         for (const e of v.queued.slice(1, 5)) {
-          if (e.conversation_id !== v.queued[0].conversation_id || e.outcome?.send_now) break;
+          if (e.conversation_id !== v.queued[0].conversation_id || e.outcome?.send_now || e.outcome?.first) break;
           rest.push(e.id);
         }
         const going = dispatch(v.queued[0], here(), rest);

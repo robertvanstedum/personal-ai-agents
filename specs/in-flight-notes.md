@@ -1,198 +1,204 @@
 ```
 Initiative:   INIT-2026-0026 · MiniMoi 1.3 · tracker #966, a separate enhancement outside the 1.3 release path
-Serves:       SPEC_CONFER_INFLIGHT_NOTES_v0.7_2026-12-23.md, version 0.7, written on the owner's direction of 23 December 2026 from Claude Chat's design note v0.2
-Purpose:      Says in English what was built so that a line the owner sends while a partner is writing shows at once as his message and is answered when the reply ends, by one rule on both leads, on any model, with no new tie to the agent runtime.
-Departs:      None. The first build narrowed v0.6 for Master Craftsman (one reply per held line). Steps A and B of v0.7 removed that narrowing. Section 13 lists three places where the two leads still differ in how they reach the same rule; none departs from v0.7.
+Serves:       SPEC_CONFER_INFLIGHT_NOTES_v0.8_2026-12-23.md, version 0.8, written by Codex after its review of 23 December 2026
+Purpose:      Says in English what is built so that a line the owner sends while a partner is writing shows at once as his message and is answered when the reply ends, by one rule on both leads, on any model, with no new tie to the agent runtime.
+Departs:      None from v0.8 in what the owner gets. Section 12 lists where the two leads reach the same rule by different means, and section 13 lists what v0.8 asks that is not built: retry and drop of a failed turn on Master Craftsman.
 Supersedes:   None
-Status:       draft, not yet reviewed · Claude Code · 23 December 2026
+Status:       draft · the corrections of v0.8 are built and not yet re-reviewed · Claude Code · 23 December 2026
 ```
 
 # In-flight notes · build spec
 
-This is the build spec for tracker #966. It was written during the build and describes the code on branch `claude/inflight-notes-966`, cut from the 1.3 staging branch `grok/mm13-staging` at `f58ecc2d4`. It changes when the code changes, in the same commit.
+This is the build spec for tracker #966. It describes the code on branch `claude/inflight-notes-966`, cut from the 1.3 staging branch `grok/mm13-staging` at `f58ecc2d4`. Codex reviewed the branch at `c69f5be68` and asked for six corrections (`reviews/CODEX_966_CONFER_REVIEW_2026-12-23.md`, then spec v0.8). This text describes the branch with those corrections. The architecture in v0.8 sections 3 and 5 is the target; this document says what exists today.
 
-## 1. Intent
+## 1. Today
 
-**Why.** A line the owner typed while Chief of Staff or Master Craftsman was writing sat in a box above the composer, or under a chip that said "Not sent". It read as if it had been ignored. Each line got its own turn later.
+How a line travels on each lead today, with this branch. Both switches are off by default.
 
-**Goal.** His line shows in the thread at once as his message. The reply in progress is not stopped. The moment it ends, his held lines are answered with no further action from him, by one rule on both leads. Send now stays the one way to say "stop that and take this". The runtime stays swappable.
+```mermaid
+flowchart TD
+    O[Owner sends a line] --> S{Platform sorts the line<br/>before the button}
+    S -->|answer to a pending action| A[Approval path, at once]
+    S -->|platform command| C{Button}
+    S -->|conversation| V{Button}
 
-**How we know it worked.** The twelve acceptance items of v0.7 section 7, mapped to tests in section 10.
+    C -->|Send| H[Held, in order]
+    C -->|Send now| F[Held first<br/>reply keeps running]
+    V -->|Send, reply running| H
+    V -->|Send now| I[Reply interrupted<br/>line answered next]
 
-## 2. The rule, on both leads
+    H --> E[Reply ends]
+    F --> E
+    E --> Q{Store reads its own queue<br/>under one lock}
+    Q -->|command at the front| P[Platform carries it out alone<br/>model not called]
+    Q -->|conversation lines in a row<br/>switch on| J[One turn, lists every line id]
+    Q -->|switch off| ONE[One turn per line]
+    J --> M[Partner answers once]
+    ONE --> M
+    P --> N{Failed or unknown?}
+    M --> N
+    N -->|yes| Z[Pause kept in the store<br/>owner chooses]
+    N -->|no| Q
 
-The platform sorts each held line into one of three kinds, without a model.
+    subgraph CoS[Chief of Staff store]
+      Q1[Files: queue per owner,<br/>turns per conversation]
+    end
+    subgraph MC[Master Craftsman store]
+      Q2[Postgres turn ledger,<br/>kept notes]
+    end
+    Q -.-> Q1
+    Q -.-> Q2
+```
 
-| The line is | What happens |
-| --- | --- |
-| An approval | It goes to the approval path. It is never joined with conversation. |
-| A platform command | It goes alone, in its place in the order, and the platform acts on it as when sent by itself. |
-| Conversation | Held lines are sent together and answered in one turn. |
+## 2. Impact
 
-A line that makes the partner act ("delete the old branch") is conversation. The platform does not guess. Sent together with "wait, keep it", the partner reads both before it acts.
+| Module | Add, change, reuse or retire | What changes | Shared callers | How checked |
+| --- | --- | --- | --- | --- |
+| `domains/cos/history.py` | Change | The store claims a group from its own queue, head included, under the history lock. Every typed turn lists its lines. A pause is kept with the queue. Owner actions: retry, drop, send the rest. A command can be held first. | `chief_of_staff.py` only. Voice turns and `/chat` use `begin` without lines and are unchanged. | `tests/cos/test_held_lines.py`, `test_history*.py`, `test_send_now.py` |
+| `domains/cos/chief_of_staff.py` | Change | The line is sorted before Send now is applied. The sort travels to the turn service. A held command is checked against the queue and removed only after it succeeded. A failure pauses. New route `/ui/queue/resume`. | The page; the signed-writes gate | `tests/cos/test_held_lines.py`, `test_cos_signed_writes_gate.py`, `test_send_now.py` |
+| `domains/cos/confer_service.py` | Change | A turn marked conversation skips note, reminder, `/new` and carry parsing. | `chief_of_staff.py` | `test_held_lines.py` (the "Save a note" case) |
+| `domains/cos/held_lines.py` | Change | Followers are chosen from queue items, and the page's offer can only shorten the group. | `chief_of_staff.py` | `test_held_lines.py` |
+| `domains/cos/templates/cos_ui.html`, `static/calm-confer.css` | Change | Held sends say they come from the queue. A saved failure returned as HTTP 200 stops the loop. The pause is shown with its choices. Send now on a command shows the priority notice. | None | `tests/cos/cos_queue.test.cjs`, `tests/cos/browser_queue_recovery.py` |
+| `contracts/cos/v1/conversation.schema.json` | Change | `lines` may hold one line; each line may carry `file_ids`. | Contract tests | `tests/cos_contracts` |
+| `core/running_reply.py` | Change | The Boolean is replaced by accepted, declined and unknown, with block, record, release and settle steps. | Both leads call `offer` with no steps, so the answer is always "held". | `test_held_lines.py` with a fake adapter |
+| `minimoi_portal/guild_ui/mc/turn_ledger.py`, `ledger_gate.py` | Change | A command can be held first without binding the running reply. Cancelling or expiring the head of a turn that was put back releases or expires its lines. Lines marked first are never joined. | `api.py`; Send now; the queue view | `test_mc_turn_queue_postgres.py` on Postgres 16, `test_mc_turn_queue_routes.py` |
+| `minimoi_portal/guild_ui/mc/line_kind.py` | Change | `command(text)` is the sort for Send now. `alone(text)` marks a file request. Named send-card answers are recognised. | `api.py` | `test_mc_held_lines.py` |
+| `minimoi_portal/guild_ui/mc/held_lines.py` | Change | `line_ids` and `first`. | `api.py` | `test_mc_held_lines.py` |
+| `minimoi_portal/guild_ui/api.py` | Change | Send now sorts first, on the composer and on a held line. A command sent first is answered by the platform alone, streaming or not. A joined turn is never read as a file request. | The page; voice turns take the same functions with no first mark and are unchanged | `test_mc_send_now.py`, `test_mc_held_lines.py`, `test_mc_cost_probe.py` |
+| `static/js/mc_queue.js`, `mc_queue_words.js` | Change | The chip for a command sent first, with no Send now on it. | None | `test_mc_queue_words_js.py` |
+| Approval path, pending-action stores, voice, Spec 770 | Reuse | Not changed. | | Existing tests |
+| `specs/in-flight-notes.md` | Change | This text. | | |
 
-The batch is always a run of conversation lines from the front of the held lines. Order is never changed and no line is skipped over. A line of another kind ends the batch and is sent alone next. At most five lines and 20,000 characters go in one turn.
+Nothing is retired. The corrections added no module.
 
-**The record.** A turn lists the lines it took. The reply and any actions belong to that turn, not to one line.
+## 3. The rule
 
-**Failure.** A turn that fails stops the held lines behind it, and the owner is told. Conversation lines sent as one turn succeed or fail as one. Nothing is resent automatically after an unknown outcome.
+The platform sorts each line before it looks at the button (v0.8 section 4, item 1).
 
-## 3. What the owner sees
+| The line is | Send | Send now |
+| --- | --- | --- |
+| An answer to an item in the pending-action store | Approval path, at once | The same |
+| Anything else the platform itself acts on (a command) | Held in order, carried out alone when its turn comes | Held first. The reply keeps running. The owner reads "This command will run first when the reply ends." The platform carries it out alone. The model never receives it. |
+| Conversation | Held in order. Lines in a row are answered together where the switch is on. | The reply is interrupted and this line is answered next, alone. |
+
+The sort is final. Joined words are never read again to decide anything: not as a command, a note, a reminder, a file request or an approval. A phrase that reads like an approval and matches nothing pending grants nothing.
+
+## 4. What the owner sees
 
 | Moment | Both leads |
 | --- | --- |
-| He sends a line while a reply is being written | The line appears in the thread as his message, marked "Held · … answers this when the current reply ends". |
-| He sends two more | Each appears under the first, in order. Up to five are held. |
-| The reply ends | The reply appears above the held lines. They lose their mark and one reply answers them together, in order. |
-| One of the held lines is a command | The lines before it go together. The command goes alone, in its place. What follows it goes after. |
-| He wants one held line answered first | "Send now" on that line. Only that line jumps ahead. The others stay held, in order. |
-| He changes his mind | Chief of Staff: "Take back" returns the line to the box. Master Craftsman: "Cancel" on the chip. |
-| He reloads, or opens another device | The held lines are there, in order. Once answered, each shows as its own message, followed by the one reply. |
-| The switch for that lead is off | Each held line gets its own reply, in order. Nothing else changes. |
+| He sends a line while a reply is being written | It appears in the thread as his message, marked as held. |
+| The reply ends | The held lines are answered in order with no further action from him. |
+| He uses Send now on a command | The line moves to the front, marked "this command runs first when the reply ends". The reply is not stopped. |
+| He uses Send now on conversation | The reply stops and the line is answered next. |
+| A held line or its turn fails | Nothing behind it is sent. The pause is shown and stays after a reload, a restart and on another device. |
+| He reloads | Each line shows as its own message, then the reply. |
 
-## 4. Chief of Staff: how it is built
+Pause choices on Chief of Staff: **Retry** (only when the failure is confirmed), **Send the rest**, and for a held line that could not be carried out, **Drop it**. On Master Craftsman: **Continue** (send the rest) and **Cancel** on a held line, as before this work.
 
-**Where the lines wait.** The existing waiting list kept with the conversation history (`History.queue`, at most five per owner, through `/ui/queue`). Each line keeps its own request id from the moment he sends it.
+## 5. Chief of Staff: how it is built
 
-**Where they show.** The page paints each held line into the thread as his message (`heldRow` in `domains/cos/templates/cos_ui.html`) and keeps held lines last.
+**The queue is the authority.** `History.begin(from_queue=True)` claims under the history lock. It refuses unless the head is in the queue, nothing is paused, no turn is pending, the lines are the consecutive front of the queue for that conversation, and each line's words and files match what was held. The page's offer can only shorten the group. Refusals: `queue_item_missing`, `held_paused`, `held_waiting`, `not_next`, `request_mismatch`, `not_joinable`. The page reads the queue again.
 
-**Sorting.** `_plain_line` in `domains/cos/chief_of_staff.py` says whether a line is conversation. Not conversation: a line starting with `/`, a note or a reminder, a document command, a request for Master Craftsman to carry, and a short line that reads as an answer to a pending action (`held_lines.ANSWER`). The server rules each line when it is held and stores the answer with it (`plain`), and rules again when the lines are sent. A new platform command must be added to `_plain_line`.
+**The record.** Every typed turn given lines stores `lines`: request id, words, file names and file ids per line, in order. `history.line_ids(turn)` returns the ids for any turn. A single line whose request id is not a standard id keeps no list; its id is the turn's own.
 
-**Approvals.** The page offers a typed approval to the approval path at once, before the line can be held. One typed with nothing waiting is then held like any line, and goes alone.
+**Crash windows.** The turn is appended first, then one write removes all its lines from the queue. If the process stops between the two, the next read (`History.held`) removes any queued line that a turn already lists. A replay of the head alone, of a follower alone, or of the group returns the recorded turn with no second model call.
 
-**Sending.** When the reply ends, the page sends the first held line through the ordinary send path and offers the conversation lines after it (`together` in the body of `/ui/send`). The server decides which it takes and saves one turn for all of them:
+**Classification through dispatch.** `_line_kind` sorts the line once. For a joined turn `_ui_turn` sets `operation` false and passes `conversation=True` to `ConferTurnService`, which then skips note, reminder, `/new` and carry parsing. "Save a note" followed by "buy milk" is one conversation turn with two ids and no note.
 
-- `History.begin(lines=...)` checks each later line against the waiting list under the history lock: same conversation, same words, same files. It writes one turn whose `lines` hold every line with its request id. The lines then leave the waiting list.
-- If a line is no longer waiting as the page knew it, the whole send is refused and nothing is written. The page reads the list again.
-- A line answered inside a batch is never answered again. A stale page that sends such a line alone gets the batch's turn back as a replay, with no second model call.
+**Commands.** A held command is checked against the queue (`check_held`), carried out by the platform, and removed from the queue only after it succeeded. If it fails it stays first and the queue is paused.
 
-**What the partner reads.** The lines, in order, as one message, and a note beside it as context (`held_lines.context`): these are separate messages sent while the previous reply was being written, answer them in order, none is an approval.
+**Failure pause.** `History.fail` and crash recovery pause the lines behind a failed turn. A failure saved and returned as HTTP 200 counts. The pause lives in the queue file, so it holds across reloads, restarts and tabs, and it is per conversation. Reason `failed` means confirmed not delivered (`provider_unavailable`, `refused`, `spend_refused`, `operation_failed`); anything else is `unknown`. An owner stop pauses nothing.
 
-**The record.** One turn, one reply. The turn contract (`contracts/cos/v1/conversation.schema.json`) has the optional field `lines`. On reload the page shows each line as its own message, then the reply.
+**Owner recovery.** `POST /ui/queue/resume` with `retry`, `drop` or `send_rest`. Retry is refused while the outcome is unknown. Retrying a recorded turn holds its lines again under new ids that name the line they retry (`retry_of`); the failed turn stays in the record.
 
-**Failure.** A refused or failed send stops the page's loop. The lines stay held and the error is shown.
+**Send now.** `_command_first` holds the command first (`queue_first`, or `queue_add(first=True)` from the composer) and answers at once. Nothing is interrupted and no turn is made.
 
-## 5. Master Craftsman: how it is built
+## 6. Master Craftsman: how it is built
 
-**Step A: commands recognised without being run.** `minimoi_portal/guild_ui/mc/line_kind.py` has one recogniser for each of his eleven platform commands, built on the parser that command itself uses. `line_kind.kind(text)` answers "command" or "conversation" and reads no store.
+**The queue is the authority.** `TurnLedger.claim_queued` takes followers only if they are the very next waiting entries, in the offered order, same conversation, typed, without files, topic items, Send now or the first mark. Lines are kept notes and cannot change after they are held. A withdrawn head is refused; a skipped command or changed order leaves the head alone.
 
-- A recogniser is wider than its command. It asks whether the line has the command's shape, and ignores whether the feature is on or anything is waiting. A line wrongly called a command goes alone and is handled as today. The error this prevents is a command hidden inside a joined message.
-- A short yes or no, and a line starting with `/`, count as commands. So does a line whose recogniser fails.
-- The commands are listed once (`PLATFORM_COMMANDS` in `api.py`). A test fails if a command has no recogniser. If the platform ever acts on a line its recogniser called conversation, it logs the command's name.
+**The record.** `held_lines.line_ids(entry)` returns the kept-note ids of a turn's lines, one for a single line. A joined line is in state `joined` and names its turn.
 
-**Where the lines wait.** The turn ledger in Postgres, as before: each held line is an entry in state `queued` and a kept note in the conversation.
+**Every line accounted for.** A joined turn that is put back keeps its lines. If its head is then cancelled, the lines are held again, each by itself, and the cancelled entry lists none. If the head expires, its lines expire with it under their own ids.
 
-**Sending (step B).** When the reply ends, the page sends the first held line and offers the ids of the held lines after it in the same conversation (`together` in the body of the dispatch call). The server takes the conversation lines among them, in order, stopping at the first that is not (`_held_followers` in `api.py`). The ledger then claims the turn and gives it those lines in one transaction (`TurnLedger.claim_queued(together=...)`):
+**Classification through dispatch.** A joined turn is never tried as a platform command and never read as a file request. A line that asks for a file is never joined (`line_kind.alone`).
 
-- Only lines that are still the very next waiting entries, in the same conversation, typed, with no files or topic items and no Send now, are taken.
-- Each line taken ends in the new state `joined` and names the turn that took it. The turn's entry lists the notes of all its lines.
-- A line in state `joined` can never be claimed or sent again.
+**Send now.** `_queue_turn` and `mc_turn_queue_now` sort with `line_kind.command`. A command gets the `first` mark and is ordered ahead; the running reply is not stopped. When its turn comes the platform carries it out and answers in its own words. If the platform finds nothing to act on, it says so itself (`_command_alone`). In neither case is the model called. This covers named answers to a proposal, a decision, a send card and a notice.
 
-**What the partner reads.** The lines' words in order as one message, and the same kind of note as context (`mc/held_lines.guidance`). The joined message is never tried as a platform command.
+**Failure pause.** Unchanged: a failed or unknown turn sets the ledger's pause for the conversation, and dispatch is refused until the owner continues.
 
-**The record.** One ledger entry for the turn, listing its lines. Each line stays a kept note of its own, so a reload shows each line and then the one reply.
+**Database.** Migration `013_joined_lines.sql` adds the state `joined`. It is applied nowhere. Without it each line is answered by itself and nothing is lost.
 
-**Failure.** A joined turn that cannot be sent right now goes back to the head of the queue and keeps its lines. One that fails or whose outcome is unknown pauses the conversation, as a single line does today, and the lines behind it stay held until the owner continues. If one of its lines can no longer be read, the whole turn fails and nothing is sent.
-
-**Lines with files or topic items** are always sent alone on Master Craftsman.
-
-**Database.** Migration `minimoi_portal/guild_ui/sql/013_joined_lines.sql` adds the state `joined`. Until it is applied the ledger refuses the state, the join is rolled back inside the same transaction, and the turn is claimed with its own line: each held line is then answered by itself and nothing is lost. So the switch for Master Craftsman has an effect only where 013 is applied.
-
-## 6. The switch
-
-One per lead, read where that lead runs. Off unless the value is exactly `1`.
+## 7. The switch
 
 | Lead | Setting | Off means |
 | --- | --- | --- |
 | Chief of Staff | `MINIMOI_COS_HELD_LINES_TOGETHER` | Each held line is its own turn, in order |
 | Master Craftsman | `MINIMOI_MC_HELD_LINES_TOGETHER` | The same |
 
-The switch governs the one thing that runs unattended and is new: answering held lines together. Showing a held line in the thread and its wording are not behind it. The page may offer lines together while the switch is off; the server takes none.
+Off unless exactly `1`. Both are off. The switch governs joining only. The sort before Send now, the queue checks, the record of lines and the failure pause are not behind it.
 
-Both are off by default, so merging this branch changes how lines are shown and nothing about how they are answered until a switch is set. Setting them on staging is part of acceptance and is the owner's call.
+## 8. The optional ability: add a line to a running reply
 
-## 7. The optional ability: add a line to a running reply
+`core/running_reply.py` names no runtime. `offer` asks an adapter only when the adapter has the ability, the turn is known, and the caller supplies all three steps: block, record, release. The adapter answers accepted, declined or unknown; an exception or anything else is unknown. Unknown returns `RECONCILE` and nothing is resent. `settle` resolves an unknown outcome before any retry. Both leads call `offer` with no steps, so no adapter is asked and every line is held. No live adapter was activated.
 
-`core/running_reply.py` states the ability in MiniMoi's own terms and names no runtime. An adapter that can do it defines `add_line_to_running_reply(conversation, request_id, text)` and returns true only when its runtime accepted the line into the reply it is writing.
+## 9. Spec 770
 
-- No adapter defines it. Both leads call `running_reply.offer` when he sends a line during a reply. Today the answer is always "held".
-- A line counts as taken only when the adapter accepted it and the lead recorded it on the running turn. Neither lead has that recording step yet, so an adapter is not even asked.
-- Switching it on is step E of v0.7, with the conditions of v0.7 section 4, item 4. It does not start without the owner's word.
+These corrections made no change to Spec 770 and need none. Rules 12 and 13 as amended on 23 December still describe the behaviour.
 
-## 8. Send now, checked against this design
+## 10. Checks
 
-Codex listed the fixes in `HANDOFF_CODEX_TO_CLAUDE_CODE_SEND_NOW_FIXES_2026-12-23.md`.
+Run on the Mac on 23 December. No provider call, no deployment, no shared database.
 
-| Fix | Found on the branch point | Done here |
-| --- | --- | --- |
-| 1. Typed interruption and priority on both leads (15 December) | Present | Unchanged. Send now never takes other lines with it, on either lead. |
-| 2. Master Craftsman's repeated interruption notices folded into one disclosure (18 December) | Present | Unchanged |
-| 3. Chief of Staff offered Send now in idle chats (20 December) | Missing | Carried forward: the button is hidden unless a typed reply is running or a line is held in the chat showing. |
-| 4. Chief of Staff's silent second click (20 December) | Missing | Carried forward: while a priority request is in flight no Send now is offered, and each held line says a priority reply is in progress. |
-| 5. Layout of Send now beside Options (22 December) | Present | Unchanged |
-
-## 9. Spec 770 amendments
-
-Applied to `docs/specs/spec_770_approval_and_send_now_2026-12-03.md` as the owner agreed on 23 December, and nothing else in that file: rule 12 changed, two sentences added to rule 13, the status line says Send now is built. The second new sentence of rule 13 has no code behind it until step E.
-
-## 10. Acceptance
-
-| v0.7 item | Covered by | Still to do |
-| --- | --- | --- |
-| 1. A line during a long reply shows at once and is answered after | `tests/cos/cos_queue.test.cjs`, `tests/cos/test_held_lines.py`, `tests/guild/shop_floor/test_mc_held_lines.py` | Both leads on staging |
-| 2. Three lines answered in order, nothing lost or doubled | The same, and `test_mc_turn_queue_postgres.py` on a real Postgres | Both leads on staging |
-| 3. Send now still stops the reply and takes the new line | `tests/cos/test_send_now.py`, `tests/guild/shop_floor/test_mc_send_now.py` | Both leads on staging |
-| 4. A reload shows every line and reply in order | `test_held_lines.py` for the record | The page after a reload, in a browser |
-| 5. A typed approval mid-reply works; an ordinary line approves nothing | `test_held_lines.py`, `test_mc_held_lines.py` | On staging. See section 13, item 1. |
-| 6. A line in chat A leaves chat B alone | `test_held_lines.py`, `test_mc_turn_queue_postgres.py` | On staging |
-| 7. The same behavior on at least two models | Nothing here depends on the model | On staging |
-| 8. The bindings list exists and this work added nothing to it | Tests on both leads check that the new modules name no runtime | Done: the list is in the initiative folder |
-| 9. A command among held lines goes alone in its place | `test_held_lines.py`, `test_mc_held_lines.py` | On staging |
-| 10. When a held line fails, the lines after it stay held | `test_mc_held_lines.py`, `test_mc_turn_queue_postgres.py`, `cos_queue.test.cjs` | On staging |
-| 11. Both leads behave the same | The same cases are tested on each lead | On staging, side by side |
-| 12. With the switch off, one reply per held line | `test_held_lines.py`, `test_mc_held_lines.py` | On staging |
-
-No live provider call was made and nothing was deployed. The ledger's Postgres tests were run against a throwaway local Postgres 16 with migrations 001 to 007, 009 and 012 applied. `tests/cos/browser_queue_recovery.py` drives Chief of Staff's composer and held lines in a real browser against stubbed routes: 38 of 42 cases pass, and the four that fail do so the same way on the branch point. Master Craftsman's page change (offering the following lines) has no browser test here.
-
-## 11. What changed, by file
-
-| File | Change |
+| Check | Result |
 | --- | --- |
-| `domains/cos/history.py` | A turn may answer several held lines; a line answered in a batch is never answered again; a held line carries `plain`. |
-| `domains/cos/held_lines.py` (new) | Which held lines may join one turn, the switch, the answer-shaped words, the note the partner reads. |
-| `domains/cos/chief_of_staff.py`, `confer_service.py` | The send path builds the batch behind the switch; `_plain_line`; the note travels as context. |
-| `contracts/cos/v1/conversation.schema.json` | Optional `lines` on a turn. |
-| `domains/cos/templates/cos_ui.html`, `static/cos-history-ui.js`, `static/calm-confer.css` | Held lines in the thread; lines sent together; Send now fixes 3 and 4; a batched turn shown line by line. |
-| `core/running_reply.py` (new) | The optional ability and the one function both leads call. |
-| `minimoi_portal/guild_ui/mc/line_kind.py` (new) | Step A: a recogniser per platform command. |
-| `minimoi_portal/guild_ui/mc/held_lines.py` (new) | The switch, the lines of a turn, the note the partner reads. |
-| `minimoi_portal/guild_ui/mc/turn_ledger.py`, `ledger_gate.py`, `sql/013_joined_lines.sql` and its down file | A claimed turn takes the held lines that follow it; state `joined`. |
-| `minimoi_portal/guild_ui/api.py`, `mc/backend.py` | The command list; the dispatch call takes `together`; the joined message; the offer to the running reply. |
-| `minimoi_portal/guild_ui/static/js/mc_queue.js`, `conversation.js`, `mc_queue_words.js` | The page offers the following lines; the chip says "Held". |
-| `docs/specs/spec_770_approval_and_send_now_2026-12-03.md` | The three amendments. |
-| Tests | New: `tests/cos/test_held_lines.py`, `tests/guild/shop_floor/test_mc_held_lines.py`. Updated: `tests/cos/cos_queue.test.cjs`, `tests/cos/browser_queue_recovery.py`, `tests/guild/shop_floor/test_mc_queue_words_js.py`, `test_mc_turn_queue_routes.py`, `test_mc_turn_queue_postgres.py`, `browser_checks_beta_ui.py`. |
+| `tests/cos` and `tests/cos_contracts` | 2,631 passed, 8 failed. The 8 (seven in `test_agent_a_deploy_snapshot.py`, one in `test_voice_lookup_read_only.py`) failed the same way before this work. |
+| `tests/guild/shop_floor` (`-k "not browser"`) | 4,499 passed, 10 failed, 2 files not loadable. Five of the failures came from this work and are fixed (`test_mc_cost_probe.py`, `test_mc_turn_capture.py`, now passing). The other five and the two files failed the same way before: a missing module `native_coordination`, two route lists, one Rooms wording test, `test_mc_queue_recovery_js.py`. The whole folder was not run again after that fix; the files it touches were (392 passed). |
+| Ledger on a throwaway Postgres 16, migrations 001 to 007, 009, 012, 013 | 63 passed, 1 failed: `test_two_workers_claiming_the_head_send_it_once`. The branch point's ledger code gives the same answer (run 8 times). |
+| Page tests in node: `cos_queue`, `cos_stop`, `cos_history_navigation`, `cos_private_control` | Pass |
+| Browser: `tests/cos/browser_queue_recovery.py` | 38 of 42; the four that fail are the plain completion cases, as on the branch point |
 
-## 12. Bindings to the agent runtime
+## 11. Acceptance, v0.8 section 7
 
-The complete list is `documents/release-1.3/OPENCLAW_BINDINGS_2026-12-23.md` in the initiative folder of the planning repository. This work added no binding. Nothing new above the adapters names the runtime, and tests hold that for every new module.
+"Local" means proven by tests with stubbed models. Every item is pending on staging: nothing is deployed.
 
-## 13. Where the leads still differ
+| # | Item | Local | Evidence |
+| --- | --- | --- | --- |
+| 1 | A line during a reply shows at once and is answered after | Pass | `test_held_lines.py`, `test_mc_held_lines.py`, page tests |
+| 2 | Three lines, in order, nothing lost or doubled | Pass | Both held-line files; Postgres join tests |
+| 3 | Send now on conversation interrupts | Pass | `test_send_now.py`, `test_mc_send_now.py` |
+| 4 | Reload shows every line and reply | Pass on Chief of Staff (page test). Not browser-tested on Master Craftsman. | |
+| 5 | Typed approval works; an ordinary line approves nothing | Pass | Both held-line files |
+| 6 | Chat A leaves chat B alone | Pass | Pause isolation and queue tests |
+| 7 | Two different models | Pending | Needs staging |
+| 8 | Bindings list exists; nothing added | Pass | Tests that the modules name no runtime |
+| 9 | A command among held lines goes alone | Pass | Both held-line files |
+| 10 | A failed line holds the rest and the owner is told | Pass | Both; a failed middle command on each lead |
+| 11 | Both leads the same in 1 to 10 | Pass locally, with the differences in section 12 | |
+| 12 | Switch off: one reply per line | Pass | Both |
+| 13 | Send now on a command, including named answers | Pass | Chief of Staff: three commands, composer and held line. Master Craftsman: seven commands while a reply streams, zero model calls. |
+| 14 | Two lines that join into a command | Pass | "Save a note" and "buy milk" on Chief of Staff; four pairs on Master Craftsman, and one on the streaming path |
+| 15 | Withdrawn head, skipped command, interrupted saving | Pass | Store tests on both; crash windows on Chief of Staff; requeue then cancel or expire on Postgres |
+| 16 | Saved failure as HTTP 200, unknown delivery, retry, drop, send the rest, three adapter outcomes | Pass on Chief of Staff. Master Craftsman: pause and Continue pass; retry and drop of a failed turn do not exist there (section 13). | |
 
-One rule, reached by each lead's existing means. For Codex and Claude Chat to see; none changes what the owner gets from the rule.
+## 12. Where the leads still differ
 
-1. **Named answers on Master Craftsman.** A typed approval of a pending action goes to the approval path at once on both leads: each page sends it there before the line can be held. Master Craftsman also has four older kinds of named answer that are platform commands typed in chat (to a proposal, a decision, a send card, a notice). Typed during a reply they are held in order and carried out when the reply ends, alone and in their place. Sent with Send now they are handed to the model and not carried out. Both were so before this work. Whether they should be carried out at once is asked of Claude Chat (`HANDOFF_CLAUDE_CODE_TO_CLAUDE_CHAT_MC_NAMED_ANSWERS_DURING_A_REPLY_2026-12-23.md`).
-2. **The store.** Chief of Staff: files, with the `lines` field on the turn. Master Craftsman: the ledger, with the lines listed on the turn's entry and each line a kept note. Step C of v0.7 replaces both with one service.
-3. **Files.** Chief of Staff joins a line that has files. Master Craftsman sends such a line alone.
+1. **The store.** Files on Chief of Staff, the Postgres ledger on Master Craftsman. The shared service of v0.8 is separate work.
+2. **Files.** Chief of Staff joins a line that has files. Master Craftsman sends it alone.
+3. **Two commands sent first.** Chief of Staff orders them by when he pressed Send now. Master Craftsman orders them by when he first sent the lines.
+4. **A request for Master Craftsman to carry, typed to Chief of Staff,** sorts as a command although the model takes part in carrying it.
+5. **Recovery after a failure.** Chief of Staff has retry, drop and send the rest. Master Craftsman has Continue and Cancel (section 13, item 1).
 
-## 14. Open
+## 13. Open
 
-1. **Codex:** confirm the record of lines as the shared record before production; review the design note, v0.7 and the diff.
-2. **Migration 013** must be applied wherever Master Craftsman's switch is set. `scripts/operations/mc_prod_db_migrate.sh` does not list it, nor 010 to 012; it was not changed here.
-3. **Staging acceptance.** Section 10, last column. Not started: the branch is not deployed.
-4. **Tests that fail and are not from this work.** `test_mc_queue_recovery_js.py::test_reload_running_with_empty_queue_reads_final_answer_and_stops` and four cases of `browser_queue_recovery.py` fail the same way on the branch point (checked). `test_mc_turn_queue_postgres.py::test_two_workers_claiming_the_head_send_it_once` expects an answer the claim's order of checks no longer gives; that order was not changed here. In `tests/cos`, seven tests of `test_agent_a_deploy_snapshot.py` and one of `test_voice_lookup_read_only.py` fail; they concern the deploy script and the shared lookup tool and were not re-run on the branch point. In `tests/guild/shop_floor` (4,482 passed on 23 December), four more fail and two files cannot be loaded: a module named `native_coordination` is missing, and two route lists and one Rooms wording test expect something another change altered. None is in a file this branch changes, and none was touched.
-5. **Steps C, D and E** of v0.7 are not started. The builders owe a recommendation on the store for step C.
-6. **Merge.** Only after MiniMoi 1.3 is in production and acceptance has passed.
+1. **Master Craftsman has no retry or drop for a failed turn.** The owner can continue (send the rest) or cancel held lines. v0.8 section 4, item 6 asks for retry of a confirmed failure and for dropping the failed group. This needs a decision: build it on the ledger now, or leave it for the shared service.
+2. **Migration 013** is in no migration script (`scripts/operations/mc_prod_db_migrate.sh` also lacks 010 to 012). It must be applied on staging before Master Craftsman's switch has any effect.
+3. **Old open tabs during a deploy** send held lines without the `from_queue` mark. The store's replay and settle rules still prevent a second answer, but such a tab does not get the new refusals.
+4. **Browser coverage on Master Craftsman** for the new chip and Send now on a command: wording is tested in node, the page flow is not.
+5. **Staging acceptance** for all sixteen items.
+6. **Not started, by design:** the shared service, runtime replacement, portable memory, live steering, moving approval-bearing named answers to the pending-action store.
 
-## 15. Process
+## 14. Process
 
-Built under the adopted `development-method` and `document-header` processes. Code comments follow `code-comments`, which is a candidate rule, not an adopted one.
+Built under the adopted `development-method` and `document-header` processes. Code comments follow `code-comments`, which is a candidate rule. Review: Codex, 23 December, at `c69f5be68`: six corrections required, all addressed here; re-review requested and not yet given.

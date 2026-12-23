@@ -2,6 +2,8 @@
 // While CoS writes, a sent line is kept on the server and shows in the thread at once as his message. When CoS is free
 // the page sends the held lines in order through the ordinary send path: plain lines together as one turn, any other
 // line alone. A failed send stops the line rather than skipping ahead. No Send now is offered that would do nothing.
+// SPEC_CONFER_INFLIGHT_NOTES v0.8: a held line that fails stays held and the server's pause is shown until he chooses;
+// a saved failure returned as HTTP 200 is a failure; Send now on a command holds it first and interrupts nothing.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -23,7 +25,8 @@ const heldState = (n) => n.children[2].children[0].textContent;
 const heldButtons = (n) => n.children[2].children.slice(1).map(b => b.textContent);
 
 function harness({ failSend = false } = {}) {
-  const server = { queue: [], sends: [], payloads: [], take: null, refuse: null };
+  const server = { queue: [], sends: [], payloads: [], take: null, refuse: null, pause: null, savedFailure: false,
+                   commandFirst: false, resumed: [], notices: [], events: [] };
   const queueBox = el();
   const chatLog = el();
   const priorityButton = el();
@@ -42,17 +45,30 @@ function harness({ failSend = false } = {}) {
       if (server.refuse) { const refused = server.refuse; server.refuse = null; server.queue = server.queue.filter(q => q.request_id !== refused.gone);
         return { resp: { ok: false, status: 400 }, data: { reply: 'Not sent', history: { refused: refused.code } } }; }
       // The server takes a prefix of the lines offered (all of them unless the test says fewer), with the turn.
+      if (payload.send_now && server.commandFirst) {       // a command: held first, nothing interrupted
+        const mine = server.queue.find(q => q.request_id === payload.request_id)
+          || { request_id: payload.request_id, conversation_id: payload.conversation_id, text: payload.text, attachments: [], plain: false };
+        mine.first = true;
+        server.queue = [mine, ...server.queue.filter(q => q !== mine)];
+        return { resp: { ok: true, status: 200 }, data: { reply: 'This command will run first when the reply ends.', command_first: true, items: server.queue } };
+      }
+      if (failSend) return { resp: { ok: false, status: 502 }, data: {} };          // the line stays held on the server
       const offered = (payload.together || []).map(q => q.request_id);
-      const taken = failSend ? [] : offered.slice(0, server.take ?? offered.length);
+      const taken = offered.slice(0, server.take ?? offered.length);
       const gone = new Set([payload.request_id, ...taken]);
-      server.queue = server.queue.filter(q => !gone.has(q.request_id));               // ui_send drops them from the line
-      return failSend ? { resp: { ok: false, status: 502 }, data: {} }
-        : { resp: { ok: true, status: 200 }, data: { reply: 'ok: ' + payload.text,
+      server.queue = server.queue.filter(q => !gone.has(q.request_id));               // the turn took them from the line
+      if (server.savedFailure) {                             // saved, failed, HTTP 200: the server pauses what is behind
+        server.pause = { reason: 'unknown', held: false, lines: [payload.request_id], turn_id: 't-1' };
+        return { resp: { ok: true, status: 200 }, data: { reply: 'The runtime could not finish.',
+          history: { saved: true, status: 'failed', failure_code: 'backend_error', lines: [payload.request_id] } } };
+      }
+      return { resp: { ok: true, status: 200 }, data: { reply: 'ok: ' + payload.text,
             history: { saved: true, ...(taken.length ? { lines: [payload.request_id, ...taken] } : {}) } } };
     },
     fetch: async (url, init = {}) => {
       const body = init.body ? JSON.parse(init.body) : null;
-      if (url.startsWith('/ui/queue?')) return { ok: true, json: async () => ({ items: server.queue }) };
+      if (url.startsWith('/ui/queue?')) return { ok: true, json: async () => ({ items: server.queue, pause: server.pause }) };
+      if (url === '/ui/queue/resume') { server.resumed.push(body.action); server.pause = null; return { ok: true, json: async () => ({ result: 'resumed', items: server.queue }) }; }
       if (url === '/ui/queue') {
         if (server.queue.length >= 5) return { ok: false, json: async () => ({ error: 'queue_full' }) };
         server.queue.push({ ...body, plain: !body.text.startsWith('/') });   // the server rules each line plain or not
@@ -62,7 +78,8 @@ function harness({ failSend = false } = {}) {
       throw new Error('unexpected ' + url);
     },
   };
-  ctx.window = { MiniMoiNotices: { show() {}, clear() {} }, cosVoiceTyped() {},
+  ctx.document.dispatchEvent = (e) => { server.events.push(e); };
+  ctx.window = { MiniMoiNotices: { show(key, words) { server.notices.push([key, words]); }, clear() {} }, cosVoiceTyped() {},
     cosHistory: { ready: true, conversationId: 'cosc-aaaaaaaaaaaa', pendingTurn: false, device: 'd',
       requestId: () => '11111111-1111-4111-8111-111111111111', adopt: (id) => id,
       persistDraft() {}, confirm() {}, uncertain() {} } };
@@ -260,20 +277,65 @@ const item = (id, text) => ({ request_id: `${id}-0000-4000-8000-000000000000`, c
   await r.ctx.api.drainQueue();
   assert.equal(r.server.sends.length, 0);
 
-  // A failed send stops the line: the next message is not sent past it, and its words come back to the box.
+  // A failed send stops the line: the next message is not sent past it. The line is still held on the server, so
+  // its words are not also put back in the box (v0.8: a second copy there could be sent twice).
   const f = harness({ failSend: true });
   f.server.queue.push(item('33333333', 'one'), item('44444444', 'two'));
   await f.ctx.api.drainQueue();
   assert.deepEqual(f.server.sends, ['one']);
-  assert.equal(f.ctx.sendInput.value, 'one');
+  assert.equal(f.ctx.sendInput.value, '');
+  assert.deepEqual(held(f.chatLog).map(heldText), ['one', 'two']);
+  assert.equal(f.server.payloads[0].from_queue, true);          // the server checks a held line against its queue
   // The same when the lines were to go together: nothing is shown as sent that was not.
   const fb = harness({ failSend: true });
   fb.server.queue.push({...item('33333333', 'one'), plain: true}, {...item('44444444', 'two'), plain: true});
   await fb.ctx.api.drainQueue();
   assert.equal(fb.server.payloads.length, 1);
-  assert.deepEqual(fb.server.queue.map(q => q.text), ['two']);
-  assert.deepEqual(held(fb.chatLog).map(heldText), ['two']);
+  assert.deepEqual(held(fb.chatLog).map(heldText), ['one', 'two']);
   assert.equal(fb.chatLog.children.filter(n => n.textContent === 'two').length, 0);
+
+  // v0.8 section 4, item 6. A turn that was saved and failed comes back as HTTP 200 with the failure as its reply.
+  // That is a failure: the next held line is not sent, the server's pause is shown, and only he resumes it.
+  const pauseRows = (chatLog) => chatLog.children.filter(n => n.className.includes('cos-held-pause'));
+  const sf = harness();
+  sf.server.savedFailure = true;
+  sf.server.queue.push(item('33333333', 'one'), item('44444444', 'two'), item('55555555', 'three'));
+  await sf.ctx.api.drainQueue();
+  assert.deepEqual(sf.server.sends, ['one']);
+  assert.deepEqual(held(sf.chatLog).map(heldText), ['two', 'three']);
+  assert.deepEqual(held(sf.chatLog).map(heldState), ['Held · waiting for you', 'Held · waiting for you']);
+  const [paused] = pauseRows(sf.chatLog);
+  assert.match(paused.children[0].textContent, /may not have gone through/);
+  assert.deepEqual(paused.children[1].children.map(b => b.textContent), ['Send the rest']);   // unknown outcome: no Retry
+  await sf.ctx.api.drainQueue();                              // another pass, a repaint, a timer: still nothing
+  assert.deepEqual(sf.server.sends, ['one']);
+  sf.server.savedFailure = false;
+  await paused.children[1].children[0].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sf.server.resumed, ['send_rest']);
+  assert.deepEqual(sf.server.sends, ['one', 'two', 'three']);
+  assert.equal(pauseRows(sf.chatLog).length, 0);
+
+  // A reload, or another device: the pause comes from the server with the held lines, and nothing is sent.
+  const rl = harness();
+  rl.server.pause = { reason: 'failed', held: false, lines: ['x'], turn_id: 't-1' };
+  rl.server.queue.push(item('33333333', 'two'));
+  await rl.ctx.api.loadQueue();
+  await rl.ctx.api.drainQueue();
+  assert.equal(rl.server.sends.length, 0);
+  assert.deepEqual(pauseRows(rl.chatLog)[0].children[1].children.map(b => b.textContent), ['Retry', 'Send the rest']);
+  // A held line that itself could not be carried out is still first: retry it or drop it.
+  rl.server.pause = { reason: 'failed', held: true, lines: ['33333333-0000-4000-8000-000000000000'], turn_id: null };
+  await rl.ctx.api.loadQueue();
+  assert.deepEqual(pauseRows(rl.chatLog)[0].children[1].children.map(b => b.textContent), ['Retry', 'Drop it']);
+
+  // The server says a held line is not the next one (another device changed the order): read again, send nothing blind.
+  const stale = harness();
+  stale.server.queue.push(item('33333333', 'one'), item('44444444', 'two'));
+  stale.server.refuse = { code: 'not_next' };
+  await stale.ctx.api.drainQueue();
+  assert.deepEqual(stale.server.sends, ['one', 'one', 'two']);  // refused, read again, then in order
+  assert.equal(stale.ctx.sendInput.value, '');
 
   // Five waiting is the limit; the sixth stays in the box.
   const full = harness();
@@ -347,6 +409,28 @@ const item = (id, text) => ({ request_id: `${id}-0000-4000-8000-000000000000`, c
   assert.deepEqual(middle.server.payloads.map(p => [p.send_now === true, p.text, ...(p.together || []).map(q => q.text)]),
     [[true, 'y'], [false, 'x', 'z']]);
   assert.deepEqual(middle.server.queue, []);
+
+  // v0.8 section 4, item 3. Send now on a line the platform acts on itself: held first, nothing interrupted, and
+  // the page says so. From the box, and on a held line.
+  const cmd = harness();
+  cmd.server.commandFirst = true;
+  cmd.ctx.window.cosTurnRunning = true;
+  cmd.ctx.window.cosActiveTyped = {cid:'cosc-aaaaaaaaaaaa', id:'t-'+'1'.repeat(32)};
+  cmd.server.queue.push(item('22222222','a thought'), item('33333333','/note buy milk'));
+  await cmd.ctx.api.loadQueue();
+  cmd.ctx.sendInput.value = '/new';
+  await cmd.ctx.window.cosPrioritySend();
+  assert.equal(cmd.server.payloads[0].send_now, true);
+  assert.equal(cmd.ctx.sendInput.value, '');                    // held on the server, not left in the box
+  assert.deepEqual(cmd.server.notices.at(-1), ['cos-priority', 'This command will run first when the reply ends.']);
+  assert.equal(cmd.server.events.length, 0);                    // no turn completed: the reply was not interrupted
+  assert.deepEqual(held(cmd.chatLog).map(heldText), ['/new', 'a thought', '/note buy milk']);
+  assert.equal(heldState(held(cmd.chatLog)[0]), 'Held · this command runs first when the reply ends');
+  assert.deepEqual(heldButtons(held(cmd.chatLog)[0]), ['Take back']);          // already first: no Send now on it
+  await cmd.ctx.window.cosPrioritySend(cmd.server.queue[2]);    // Send now on the held note
+  assert.deepEqual(held(cmd.chatLog).map(heldText), ['/note buy milk', '/new', 'a thought']);
+  assert.equal(cmd.server.payloads[1].from_queue, true);
+  assert.deepEqual(cmd.server.sends, ['/new', '/note buy milk']);              // two requests to hold; no turn was run
 
   const priority = harness();
   priority.ctx.window.cosTurnRunning = true;

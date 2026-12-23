@@ -1,6 +1,6 @@
 """Sorts a line the owner sent to Master Craftsman into a platform command or conversation, without running anything.
 
-Serves specs/in-flight-notes.md, section 5 (step A of SPEC_CONFER_INFLIGHT_NOTES v0.7): held conversation lines are
+Serves specs/in-flight-notes.md, section 5 (step A of SPEC_CONFER_INFLIGHT_NOTES v0.8): held conversation lines are
 answered together, and a platform command goes alone. For that the platform must know a command when it sees one
 before it acts on it. Each of Master Craftsman's platform commands has one recogniser here, built on the parser that
 command itself uses, so the two cannot drift apart silently.
@@ -61,6 +61,7 @@ def _send_card(text):
     from ..handoff_continuity import NAVIGATION
     t = text.strip()
     return bool(api._BARE_CARD_REPLY.match(t) or NAVIGATION.fullmatch(text) or card_context.candidate(text)
+                or send_cards.parse_reply(text)       # yes S-n, no S-n, edit S-n: words
                 or send_cards._IT.match(t) or send_cards._PER.match(t) or send_cards.propose(text, ()))
 
 
@@ -106,6 +107,28 @@ def claimed_by(text) -> str | None:
         except Exception:
             return name                                # unsure is a command: it goes alone, as today
     return None
+
+
+def command(text) -> bool:
+    """True when the platform itself would act on this line: it has the shape of one of the platform commands, or
+    starts with "/". This is the sort applied before the button the owner chose (SPEC_CONFER_INFLIGHT_NOTES v0.8
+    section 4, items 2 and 3): with Send now such a line is held first and carried out by the platform when the
+    reply ends, and is never handed to the model. A bare yes or no that names nothing is not a command here: it
+    answers nothing by itself, grants nothing, and with Send now it is conversation."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    return text.strip().startswith("/") or claimed_by(text) is not None
+
+
+def alone(text) -> bool:
+    """True for a conversation line the platform still treats in a way of its own when it is sent by itself: a
+    request to deliver a file, which is answered as a checked delivery. Such a line is never joined with others,
+    so the joined words are never read to decide that."""
+    try:
+        from .. import mc_deliveries
+        return bool(mc_deliveries.requested(text))
+    except Exception:
+        return True
 
 
 def kind(text) -> str:

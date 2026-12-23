@@ -1,6 +1,6 @@
 """Master Craftsman's held lines answered together: the switch, the lines of a turn, and the note he reads.
 
-Serves specs/in-flight-notes.md, section 5 (SPEC_CONFER_INFLIGHT_NOTES v0.7 section 4, items 2, 5 and 7). The twin of
+Serves specs/in-flight-notes.md, section 5 (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, items 2, 3, 5 and 7). The twin of
 domains/cos/held_lines.py. It names no runtime and decides nothing about order: the turn ledger does that
 (turn_ledger.claim_queued). Which lines are conversation is line_kind's ruling.
 """
@@ -21,6 +21,19 @@ def lines(turn_or_entry) -> list:
     entry = getattr(turn_or_entry, "entry", turn_or_entry) or {}
     found = (entry.get("outcome") or {}).get("lines")
     return [n for n in found if isinstance(n, str)] if isinstance(found, list) and len(found) > 1 else []
+
+
+def line_ids(turn_or_entry) -> list:
+    """The permanent ids (kept notes) of the lines this turn took, in order: one for an ordinary turn. This is the
+    record of lines both leads keep (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 5)."""
+    entry = getattr(turn_or_entry, "entry", turn_or_entry) or {}
+    return lines(entry) or ([entry["note_request_id"]] if entry.get("note_request_id") else [])
+
+
+def first(turn_or_entry) -> bool:
+    """True for a platform command the owner sent with Send now: it runs first, through the platform alone."""
+    entry = getattr(turn_or_entry, "entry", turn_or_entry) or {}
+    return (entry.get("outcome") or {}).get("first") is True
 
 
 def joined(texts) -> str:

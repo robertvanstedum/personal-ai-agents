@@ -203,3 +203,4 @@
   .founders-cos[data-cos-tab=confer]:not(.both-open):has(#voice-live:not([hidden])) .input-row,
   .founders-cos[data-cos-tab=confer]:not(.both-open):has(#voice-live:not([hidden])) #voice-live{flex:none}
 }
+.founders-cos .cos-held-pause{border-left:3px solid #b7791f;padding-left:10px}

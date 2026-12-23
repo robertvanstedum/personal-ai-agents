@@ -105,7 +105,8 @@ def test_a_turn_is_kept_answered_and_projected_to_the_recall_log(cos):
     r = _send(cos.app.test_client())
     assert r.status_code == 200, r.json
     assert r.json["history"] == {"conversation_id": DEFAULT_CONVERSATION_ID, "turn_id": TURN_ID,
-                                 "status": "answered", "saved": True, "reply_saved": True}
+                                 "status": "answered", "saved": True, "reply_saved": True,
+                                 "lines": [REQUEST_ID]}      # every typed turn lists the lines it took (v0.8 4.5)
     # The routing receipt and the history name the same turn; the first conversation keeps the "owner" session.
     assert r.json["turn_id"] == REQUEST_ID and r.json["conversation_id"] == "owner"
     _, context = cos._test_sent[-1]

@@ -1,7 +1,7 @@
 """Master Craftsman's held lines: what the owner sends while a reply is running.
 
 Serves the in-flight notes build spec (specs/in-flight-notes.md, sections 4 to 6),
-which implements SPEC_CONFER_INFLIGHT_NOTES v0.6 for Master Craftsman. Each test names the guarantee it holds. The real
+which implements SPEC_CONFER_INFLIGHT_NOTES v0.8 for Master Craftsman. Each test names the guarantee it holds. The real
 portal routes and guards with the in-memory queue of test_mc_turn_queue_routes.py; no network, model call or database.
 """
 from __future__ import annotations
@@ -210,6 +210,135 @@ def test_a_malformed_offer_is_refused_and_claims_nothing(turned, together):
     [lid] = _hold(client, token, "What about cost?")
     r = _dispatch(client, token, lid, stream=False, together=together)
     assert r.status_code == 422 and q.rows[0]["state"] == "queued" and _sent(turned) == []
+
+
+# ── v0.8: the sort is final through dispatch; the record; failure; taking a line back ────────────────────────
+
+@pytest.mark.parametrize("lines", [
+    ("Remember:", "the owner prefers short replies"),               # joined: the shape of a lesson command
+    ("Put this on the Board:", "fix the relay"),                    # a Board command
+    ("Tell Codex", "to review the branch"),                         # a send card
+    ("Add this to your register:", "the relay reads the database"), # a register entry
+])
+def test_two_conversation_lines_that_join_into_a_command_stay_conversation(turned, monkeypatch, lines):
+    """Acceptance 5 and 12 (Codex's correction 1): each line was conversation by itself. Joined they have the shape
+    of a command. The platform never reads the joined words: no command runs, nothing is written or approved, and
+    one conversation turn carries both ids. The streaming path: tests/guild/shop_floor/test_mc_send_now.py."""
+    assert [line_kind.kind(t) for t in lines] == [line_kind.CONVERSATION] * 2
+    assert line_kind.kind(held_lines.joined(lines)) == line_kind.COMMAND
+    tried = []
+    monkeypatch.setattr(guild_api, "_platform_command", lambda found: tried.append(found[4]["text"]) or None)
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, *lines)
+    r = _dispatch(client, token, ids[0], stream=False, together=ids[1:])
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert tried == []
+    [post] = _sent(turned)
+    content = post["body"]["messages"][0]["content"]
+    assert content.index(lines[0]) < content.index(lines[1]) and "None of them is an approval" in content
+    assert [row["state"] for row in q.rows] == ["answered", "joined"]
+    assert held_lines.line_ids(q.rows[0]) == [row["note_request_id"] for row in q.rows]
+
+
+def test_a_single_line_turn_names_its_one_line(turned):
+    """v0.8 section 4, item 5: every turn can say which lines it took, a single line included."""
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    [lid] = _hold(client, token, "What about cost?")
+    assert _dispatch(client, token, lid).status_code == 200
+    assert held_lines.line_ids(q.rows[0]) == [q.rows[0]["note_request_id"]] and held_lines.lines(q.rows[0]) == []
+
+
+def test_a_request_for_a_file_is_never_joined(turned):
+    """A line answered as a checked delivery when sent by itself goes by itself, so joined words never decide that."""
+    assert line_kind.alone("Give me that as a downloadable file") and not line_kind.alone("What about cost?")
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, "What about cost?", "Give me that as a downloadable file", "And timing?")
+    _dispatch(client, token, ids[0], stream=False, together=ids[1:])
+    assert [row["state"] for row in q.rows] == ["answered", "queued", "queued"]
+
+
+def test_a_command_that_fails_in_the_middle_holds_everything_behind_it(turned, monkeypatch):
+    """Acceptance 10: the lines before it were answered, the command failed, and no later line goes out until he
+    chooses. The pause is the ledger's, so a reload, a restart or another device meets the same refusal."""
+    real = guild_api._platform_command
+
+    def broken(found):
+        if found[4]["text"].startswith("dismiss"):
+            raise RuntimeError("the store is down")
+        return real(found)
+    monkeypatch.setattr(guild_api, "_platform_command", broken)
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, "What about cost?", "dismiss W-12", "And timing?", "Who decides?")
+    assert _dispatch(client, token, ids[0], stream=False, together=ids[1:]).status_code == 200
+    assert _dispatch(client, token, ids[1], stream=False, together=ids[2:]).status_code == 500
+    assert q.rows[1]["state"] in ("failed", "unknown") and q.barrier["ledger_id"] == ids[1]
+    for _ in range(2):                                           # a page that carries on, a second tab
+        r = _dispatch(client, token, ids[2], stream=False, together=ids[3:])
+        assert r.status_code == 409 and r.get_json()["error"] == "paused"
+    assert [row["state"] for row in q.rows[2:]] == ["queued", "queued"] and len(_sent(turned)) == 1
+
+
+def test_ordinary_send_keeps_a_command_in_its_place(turned):
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, "What about cost?", "dismiss W-12")
+    assert q.rows[1].get("outcome") is None
+    assert _dispatch(client, token, ids[1]).get_json()["error"] == "not_next" and _sent(turned) == []
+
+
+def test_taking_back_the_first_line_of_a_turn_that_was_put_back_releases_the_others(turned):
+    """Codex's correction 4: a joined turn put back, then its first line cancelled. Every line is accounted for:
+    the cancelled one lists no lines, the others are held again under their own ids and answered once."""
+    from minimoi_portal.guild_ui.mc.turn_ledger import Claim
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, "Delete the old branch", "Wait, keep it", "And tell me what is on it")
+    assert q.claim_queued(q.rows[0]["principal"], ids[0], together=ids[1:]).result == "claimed"
+    assert [row["state"] for row in q.rows] == ["claimed", "joined", "joined"]
+    assert q.requeue(Claim(ids[0], "tok", 1))
+    from floor_helpers import write_headers
+    from test_mc_turn_queue_routes import API
+    out = client.post(f"{API}/mc/turns/queue/{ids[0]}/cancel", json={}, headers=write_headers(token))
+    assert out.status_code == 200 and out.get_json()["released"] == ids[1:]
+    assert [row["state"] for row in q.rows] == ["cancelled", "queued", "queued"]
+    assert "lines" not in (q.rows[0].get("outcome") or {}) and not any(row.get("outcome") for row in q.rows[1:])
+    assert _dispatch(client, token, ids[1], stream=False, together=ids[2:]).status_code == 200
+    [post] = _sent(turned)
+    content = post["body"]["messages"][0]["content"]
+    assert "Delete the old branch" not in content and "Wait, keep it" in content and "And tell me what is on it" in content
+    assert [row["state"] for row in q.rows] == ["cancelled", "answered", "joined"]
+
+
+@pytest.mark.parametrize("change", ["withdraw_head", "skip_command", "reorder"])
+def test_a_page_cannot_make_a_group_the_queue_does_not_hold(turned, change):
+    """Codex's correction 3: the group is read from the queue. A withdrawn first line, a command skipped over, or a
+    changed order never yields a turn the queue does not hold in that order."""
+    from floor_helpers import write_headers
+    from test_mc_turn_queue_routes import API
+    q = FakeQueue()
+    _together_on(turned, q)
+    client, token = owner(turned)
+    ids = _hold(client, token, "One", "dismiss W-12" if change == "skip_command" else "Two", "Three")
+    if change == "withdraw_head":
+        assert client.post(f"{API}/mc/turns/queue/{ids[0]}/cancel", json={}, headers=write_headers(token)).status_code == 200
+        r = _dispatch(client, token, ids[0], stream=False, together=ids[1:])
+        assert r.status_code == 409 and _sent(turned) == [] and [row["state"] for row in q.rows[1:]] == ["queued", "queued"]
+        return
+    offered = [ids[2]] if change == "skip_command" else [ids[2], ids[1]]
+    assert _dispatch(client, token, ids[0], stream=False, together=offered).status_code == 200
+    assert [row["state"] for row in q.rows] == ["answered", "queued", "queued"]      # the head went alone
+    [post] = _sent(turned)
+    assert "Three" not in post["body"]["messages"][0]["content"]
 
 
 def test_the_new_modules_name_no_runtime():
