@@ -5,9 +5,9 @@ Staging MINIMOI_DROPBOX stays off. This only writes the 0600 oauth store.
 
   1. Redirect URI already in Dropbox App Console:
      http://127.0.0.1:18791/oauth/dropbox
-  2. Store App key in Keychain (not chat, not a loose file):
-     python3 scripts/store_dropbox_app_key.py
-  3. PYTHONPATH=<repo> python3 scripts/dropbox_oauth_authorize.py
+  2. Store App key with the existing Keychain utility:
+     python3 scripts/store_key.py dropbox app_key
+  3. PYTHONPATH=<repo> /Users/vanstedum/Projects/personal-ai-agents/venv/bin/python3 scripts/dropbox_oauth_authorize.py
   4. Open the printed URL, click Allow.
 
 Do not paste keys or tokens into chat. SSM is not written from this script.
