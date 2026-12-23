@@ -82,10 +82,10 @@ def test_planning_both_leads_deterministic_match(case, lead):
     lookup, _ = _planning_bind(adapter, contexts[lead])
     peer, _ = _planning_bind(restart(), contexts[other])
     working, = lookup(planning='harbor-01', view='working')
-    assert working == PlanningHit('working', 'harbor-working-5', '7', 2500.0)
+    assert working == PlanningHit('working', 'harbor-working-5', '7', 2500.0, 'Harbor initiative pier ledger')
     assert peer(planning='PIER LEDGER', view='working') == (working,)
     branch, = lookup(planning='harbor-01', view='branch')
-    assert branch == PlanningHit('branch', 'harbor-branch-2', '4', 2000.0)
+    assert branch == PlanningHit('branch', 'harbor-branch-2', '4', 2000.0, 'Harbor initiative pier ledger')
     assert lookup(planning='harbor-01', view='published') == ()
     hits = lookup(planning='Harbor initiative', view='branch')
     assert tuple(hit.revision for hit in hits) == ('4',) + ('1',) * 34

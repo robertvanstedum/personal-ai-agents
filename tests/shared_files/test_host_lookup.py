@@ -118,7 +118,7 @@ def test_planning_both_leads_host(case, store, monkeypatch):
     host = _plan_host()
     hit, = cos_lookup(adapter, store, headers, lambda _: True, 1,
                       dict(planning='harbor-01', view='working'), **host)
-    assert hit == PlanningHit('working', 'harbor-working-5', '7', 2500.0)
+    assert hit == PlanningHit('working', 'harbor-working-5', '7', 2500.0, 'Harbor initiative pier ledger')
     with pytest.raises(PermissionError):
         cos_lookup(adapter, store, headers, lambda _: True, 1,
                    dict(planning='harbor-01', view='working'), **host)

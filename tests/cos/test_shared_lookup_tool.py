@@ -64,6 +64,7 @@ def test_harbor_working_hit(tmp_path, monkeypatch):
     hit, = out["data"]["hits"]
     assert hit["source"] == "working"
     assert hit["revision"] == "7"
+    assert hit["topic"] == "Harbor initiative pier ledger"
     replay = client.post(
         "/internal/cos/v1/tools/cos_shared_lookup",
         json={"arguments": {"planning": "harbor-01", "view": "working"}},

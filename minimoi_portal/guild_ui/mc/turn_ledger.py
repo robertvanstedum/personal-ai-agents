@@ -547,7 +547,10 @@ class TurnLedger:
                             "lease_until = now() + make_interval(secs => %s), updated_at = now() "
                             "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
                             (token, self.worker, self.lease_s, ledger_id))
-                entry = _entry(cur.fetchone())
+                row = cur.fetchone()
+                if row is None:
+                    return Admission("gone", released=released)
+                entry = _entry(row)
                 return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
                                  released=released)
         except Exception as exc:

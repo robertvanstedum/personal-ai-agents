@@ -21,6 +21,7 @@ class PlanningHit:
     version: str
     revision: str
     checked: float
+    topic: str
 
 
 def _blank(value):
@@ -48,7 +49,7 @@ def _fresh(snapshot, clock, max_age):
 
 def _hits(snapshot, rows):
     return tuple(
-        PlanningHit(snapshot.source, snapshot.version, row.revision, snapshot.checked)
+        PlanningHit(snapshot.source, snapshot.version, row.revision, snapshot.checked, row.topic)
         for row in rows
     )
 

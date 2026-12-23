@@ -1,7 +1,7 @@
 """Waiting MC turns on a real Postgres (issue #346 P2; mc/turn_ledger.py enqueue/claim_queued/requeue/cancel).
 
 Same rules as test_mc_turn_ledger_postgres.py: skipped unless GUILD_FLOOR_TEST_DATABASE_URL names a
-disposable test database with migrations 001–006 applied; applies 007 itself; every row belongs to a
+disposable test database with migrations 001–006 applied; applies 007, 009 and 012 itself; every row belongs to a
 ``test-ledger-<random>`` principal and is removed at the end. A skip here is not acceptance.
 """
 from __future__ import annotations
@@ -38,7 +38,8 @@ def migrated():
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute((SQL / "007_mc_turn_ledger.sql").read_text())
+            for name in ("007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql", "012_pause_per_chat.sql"):
+                cur.execute((SQL / name).read_text())
     finally:
         conn.close()
     yield
@@ -206,7 +207,8 @@ def test_two_workers_claiming_the_head_send_it_once(owner):
         t.start()
     for t in threads:
         t.join()
-    assert sorted(results) == ["busy", "claimed"]          # the loser sees the winner's claim
+    assert "claimed" in results and results.count("claimed") == 1
+    assert set(results) <= {"busy", "claimed", "gone"}     # loser: gone (same head taken) or busy (index)
     assert states(owner) == ["claimed"]
 
 

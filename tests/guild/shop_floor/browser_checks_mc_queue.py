@@ -246,24 +246,49 @@ def test_cancel_a_waiting_message(browser, server, queued):
     ctx.close()
 
 
-def test_a_pause_holds_waiting_messages_until_continue(browser, server, queued):
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_pause_holds_waiting_messages_until_continue(browser, server, queued, width):
     runtime = queued["runtime"]
     runtime.script = _script("Answered after Continue.", *FINISH)
     queued["ledger"].barrier = {"principal": "robert", "ledger_id": 99, "reason": "unknown", "created_at": "x"}
-    ctx, page = _context(browser, server, 390, 900)
+    ctx, page = _context(browser, server, width, 900)
     go(page, f"{server['url']}{BUILD}")
     bar = page.locator("[data-mc-queue-bar]")
     expect(bar).to_contain_text("It may have run, or may still be running.")
+    expect(page.locator("[data-mc-queue-retry]")).to_have_count(0)
     _say(page, "Held behind the pause")
     expect(bar).to_contain_text("1 waiting message is held; Continue sends it.")
     time.sleep(1.0)
     assert _chat_posts(runtime) == []
     cont = page.locator("[data-mc-queue-continue]")
-    assert cont.bounding_box()["height"] >= 44
+    if width < 641:
+        assert cont.bounding_box()["height"] >= 44
     cont.click()
     assert _wait(lambda: len(_chat_posts(runtime)) == 1)
     expect(bar).to_be_hidden()
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_confirmed_failure_offers_continue_and_hides_retry(browser, server, queued, width):
+    """1.3: a failed turn pauses that chat; Continue resumes it. Retry is a later held-lines product."""
+    runtime = queued["runtime"]
+    runtime.script = _script("Answered after Continue.", *FINISH)
+    queued["ledger"].barrier = {"principal": "robert", "ledger_id": 99, "reason": "failed", "created_at": "x"}
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        bar = page.locator("[data-mc-queue-bar]")
+        expect(bar).to_contain_text("didn't get an answer")
+        expect(page.locator("[data-mc-queue-continue]")).to_be_visible()
+        expect(page.locator("[data-mc-queue-retry]")).to_have_count(0)
+        _say(page, "Held behind the pause")
+        expect(bar).to_contain_text("1 waiting message is held; Continue sends it.")
+        if width < 641:
+            assert page.locator("[data-mc-queue-continue]").bounding_box()["height"] >= 44
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        ctx.close()
 
 
 def test_reload_restores_waiting_messages_and_sends_them_afterwards(browser, server, queued):
@@ -472,12 +497,13 @@ def test_lost_stream_receipt_recovers_saved_answer_without_failure_or_redispatch
     ctx.close()
 
 
-def test_send_now_posts_priority_while_a_typed_reply_runs(browser, server, queued, monkeypatch):
+@pytest.mark.parametrize("width", [1440, 390])
+def test_send_now_posts_priority_while_a_typed_reply_runs(browser, server, queued, monkeypatch, width):
     from minimoi_portal.guild_ui.mc import send_now
     monkeypatch.setattr(send_now, "enabled", lambda: True)
     runtime = queued["runtime"]
     _held(runtime)
-    ctx, page = _context(browser, server, 390, 900)
+    ctx, page = _context(browser, server, width, 900)
     try:
         go(page, f"{server['url']}{BUILD}")
         _say(page, "Start a comparison")

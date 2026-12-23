@@ -103,7 +103,7 @@ def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
     if mc is None:
         raise PermissionError
     headers = dict(sealed)
-    if headers['agent_id'] != 'mc-chat':
+    if headers['agent_id'] not in ('mc-chat', 'mc-agent'):
         raise PermissionError
 
     with transaction() as conn:

@@ -340,7 +340,8 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 _log.exception("cos tool cos_shared_lookup: outcome unconfirmed")
                 return _answer("unknown", "tool_outcome_unconfirmed",
                                "CoS could not confirm the Planning lookup. Do not repeat it; tell Robert.")
-            rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision, "checked": hit.checked}
+            rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision,
+                     "checked": hit.checked, "topic": hit.topic}
                     for hit in hits]
             return _answer("done", "ok", "Planning lookup complete.", {"hits": rows})
         if name == "cos_output":

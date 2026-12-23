@@ -81,7 +81,7 @@ def test_host_reader_feeds_both_leads(case, tmp_path):
         adapter, mc_turn, lambda: mc_turn, snapshots=snaps, clock=lambda: 2500.0, max_age=2000,
     )
     working, = lookup(planning='harbor-01', view='working')
-    assert working == PlanningHit('working', 'harbor-working-5', '7', 2500.0)
+    assert working == PlanningHit('working', 'harbor-working-5', '7', 2500.0, 'Harbor initiative pier ledger')
     cos_turn = PrivateTurn(contexts['CoS'])
     peer = bind_lookup(
         restart(), cos_turn, lambda: cos_turn, snapshots=snaps, clock=lambda: 2500.0, max_age=2000,

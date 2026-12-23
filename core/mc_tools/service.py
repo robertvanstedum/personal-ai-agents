@@ -855,7 +855,8 @@ class ToolService:
             return result("unknown", "tool_outcome_unconfirmed",
                           "Read could not be confirmed. No mutation was requested. You may retry this read; do not infer its result.",
                           {})
-        rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision, "checked": hit.checked}
+        rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision,
+                 "checked": hit.checked, "topic": hit.topic}
                 for hit in hits]
         return result("done", "ok", "Planning lookup complete.", {"hits": rows})
 

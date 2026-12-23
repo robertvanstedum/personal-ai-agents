@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+import os
 import pytest
 from test_cos_binding import store, clock, USER, INST, RUN, NotBound
 from turn_outputs import Outputs
@@ -72,6 +73,21 @@ def test_interleaved_writers(store,outputs):
     with pytest.raises(PermissionError):
         read(reopened,store,a)
     assert read(reopened,store,b,'chat-2')[1]==b'voice'
+
+
+def test_signed_owner_must_match_configured_output_owner(store, outputs, monkeypatch):
+    monkeypatch.setenv("COS_OWNER_PRINCIPAL", "robert")
+    permitted = lambda dest: dest.owner == os.getenv("COS_OWNER_PRINCIPAL")
+    with pytest.raises(PermissionError):
+        begin(outputs, store, headers(store, 3), permitted=permitted, history=StubHistory("pending"))
+    monkeypatch.setenv("COS_OWNER_PRINCIPAL", "fixture")
+    batch = begin(outputs, store, headers(store, 4), permitted=permitted, history=StubHistory("pending"))
+    batch.write("check.txt", b"ok")
+    receipt = batch.publish()[0]
+    store.end(turn(4))
+    assert read(outputs, store, receipt, chat="chat-4") == ("check.txt", b"ok")
+    with pytest.raises(PermissionError):
+        read(outputs, store, receipt, chat="chat-3")
 
 
 @pytest.mark.parametrize('change',[dict(read_only=True),dict(audience='other'),

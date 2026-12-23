@@ -44,7 +44,7 @@ def test_reload_running_with_empty_queue_reads_final_answer_and_stops(tmp_path):
 setViews([view({conversation_id:'c1'}),view()]);boot();await flush();
 const delays=timers.map(t=>t.ms);await timers.shift().fn();await flush();
 console.log(JSON.stringify({calls,readbacks,dispatches,delays,left:timers.length}));
-""") == {'calls':['/mc/turns/ledger']*2,'readbacks':2,'dispatches':0,'delays':[2000],'left':0}
+""") == {'calls':['/mc/turns/ledger?conversation_id=c1']*2,'readbacks':2,'dispatches':0,'delays':[2000],'left':0}
 
 @pytest.mark.parametrize('state', ['live.off=true', 'live.known=false'])
 def test_private_and_unknown_do_not_start_recovery_reads(tmp_path,state):

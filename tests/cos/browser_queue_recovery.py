@@ -26,7 +26,7 @@ def test_completion_while_drafting(width,hold):
       const writes=[];
       window.fetch=(url,init)=>{if(url==='/ui/queue')writes.push(JSON.parse(init.body));return originalFetch(url,init)};
     """+priority+"</script></body>")
-    docs={'a':dict(conversation_id='a',title='Alpha',pending_count=1),'b':dict(conversation_id='b',title='Bravo')}
+    docs={'a':dict(conversation_id='a',title='Alpha',pending_count=1,private=False,read_only=False),'b':dict(conversation_id='b',title='Bravo',private=False,read_only=False)}  # a reload reopens a chat only from a record that states private and read_only
     selected='b'
     pending=[]
     lists=[]
