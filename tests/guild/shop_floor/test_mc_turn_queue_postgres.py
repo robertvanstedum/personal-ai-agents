@@ -352,11 +352,11 @@ def test_send_now_binds_typed_claim_and_preserves_waiting_order(owner):
 
 @pytest.fixture
 def joined_state():
-    """Migration 013 for these tests, removed again afterwards so the other tests see the schema they expect."""
-    _sql((SQL / "013_joined_lines.sql").read_text())
+    """Migration 015 for these tests, removed again afterwards so the other tests see the schema they expect."""
+    _sql((SQL / "015_joined_lines.sql").read_text())
     yield
     _sql("DELETE FROM guild.mc_turn_ledger WHERE state = 'joined' AND principal LIKE 'test-ledger-%%'")
-    _sql((SQL / "013_joined_lines_down.sql").read_text())
+    _sql((SQL / "015_joined_lines_down.sql").read_text())
 
 
 def test_a_turn_takes_the_held_lines_that_follow_it_and_lists_them(owner, joined_state):

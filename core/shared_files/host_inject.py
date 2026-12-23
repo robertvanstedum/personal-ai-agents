@@ -24,6 +24,7 @@ FLAG = "MINIMOI_PLANNING_LOOKUP"
 ROOT_ENV = "MINIMOI_PLANNING_SNAPSHOTS"
 AGE_ENV = "MINIMOI_PLANNING_MAX_AGE"
 JOURNAL_ENV = "MINIMOI_PLANNING_JOURNAL"
+STATE_ENV = "MINIMOI_PLANNING_ADAPTER_STATE"
 
 _adapters = {}
 _calls = None
@@ -96,8 +97,14 @@ def adapter(owner, environ=None):
         return cached
     env = os.environ if environ is None else environ
     root = _root(env)
-    work = root / ".adapter" / owner
-    work.mkdir(parents=True, exist_ok=True)
+    # The snapshots are sealed and may be mounted read-only. The adapter keeps its own small local state (two SQLite
+    # files), so a host can name a separate writable private folder for it. Unset: beside the snapshots, as before.
+    state = env.get(STATE_ENV)
+    work = (Path(state) if state else root / ".adapter") / owner
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise PermissionError from None
     folder = Folder("fixture", "App", "dir", "MiniMoi/planning-studio", "Planning")
     src = SimulatedAppFolder(folder)
     broker = Broker(seed=False, owner=owner)

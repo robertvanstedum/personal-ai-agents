@@ -134,7 +134,7 @@ Pause choices, on both leads: **Retry** is offered only when the failure is conf
 
 **When the kind of a held line cannot be read.** Send now on a held line reads the line's kind from the ledger and its kept note. If either cannot be read, nothing is promoted, no reply is stopped, and the owner is told to try again. The platform never falls back to "conversation".
 
-**Database.** Migration `013_joined_lines.sql` adds the state `joined`. It is applied nowhere. Without it each line is answered by itself and nothing is lost.
+**Database.** Migration `015_joined_lines.sql` adds the state `joined` (renumbered from 013 on 23 December: the staging line already uses 013 and 014 for the chat pair). It is applied nowhere. Without it each line is answered by itself and nothing is lost.
 
 ## 7. The switch
 
@@ -201,7 +201,7 @@ Run on the Mac on 23 December. No provider call, no deployment, no shared databa
 ## 13. Open
 
 1. **A command sent directly, with nothing held,** is not covered by the at-most-once record: that record belongs to held lines. Its own operation ids still make a note or reminder save once.
-2. **Migration 013** is in no migration script (`scripts/operations/mc_prod_db_migrate.sh` also lacks 010 to 012). It must be applied on staging before Master Craftsman's switch has any effect.
+2. **Migration 015** is in no migration script (`scripts/operations/mc_prod_db_migrate.sh` also lacks 010 to 012). It must be applied on staging before Master Craftsman's switch has any effect.
 3. **Old open tabs during a deploy** send held lines without the `from_queue` mark. The store's replay and settle rules still prevent a second answer, but such a tab does not get the new refusals.
 4. **Browser coverage on Master Craftsman** now covers the Retry button and the chip of a command sent first. Not covered in a browser: what the page shows once that command is carried out, and a reload while lines are joined.
 5. **Staging acceptance** for all sixteen items.

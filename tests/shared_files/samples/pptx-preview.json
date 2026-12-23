@@ -1,0 +1,41 @@
+{
+  "v1": {
+    "file": "232f525dbf78c2a0f68af8df",
+    "revision": "2ebb6bd34b853b357252e5f6",
+    "parent": "",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 5525,
+    "format": "pptx",
+    "digest": "625ff557fbeb59302179e2b82b0b1d1bd1a9dcaa4ce567ce757f8dd4472a2a16",
+    "kind": "Output",
+    "ref": "232f525dbf78c2a0f68af8df.2ebb6bd34b853b357252e5f6"
+  },
+  "v2": {
+    "file": "232f525dbf78c2a0f68af8df",
+    "revision": "aa2570ab9e002d2f0583463e",
+    "parent": "232f525dbf78c2a0f68af8df.2ebb6bd34b853b357252e5f6",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 5541,
+    "format": "pptx",
+    "digest": "7082f793b00cb29051cf7cf9a2afded6de4fd2619b7c6dd11725f7eed33b063e",
+    "kind": "Output",
+    "ref": "232f525dbf78c2a0f68af8df.aa2570ab9e002d2f0583463e"
+  },
+  "preview_v1": {
+    "reader": "zip-xml",
+    "slides": 3,
+    "titles": [
+      "MiniMoi briefing",
+      "MiniMoi briefing \u00b7 scope",
+      "MiniMoi briefing \u00b7 close"
+    ]
+  }
+}

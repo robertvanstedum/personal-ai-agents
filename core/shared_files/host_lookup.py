@@ -109,14 +109,30 @@ def mc_lookup(adapter, transaction, sealed, private_owner, limit, arguments, *,
     with transaction() as conn:
         bound = mc.resolve(conn, **headers, wait_s=0)
 
+    held = []
+
+    def live(conn):
+        fresh = mc.resolve(conn, **headers, wait_s=0)
+        # resolve verifies current lease expiry. A renewal alone preserves authority.
+        if replace(fresh, lease_until=bound.lease_until) != bound:
+            raise PermissionError
+
     @contextmanager
     def hold():
+        if held:
+            # The final check reads again while the turn's row lock is held. That second read asks whether the turn
+            # is still live. A new connection would wait on this call's own lock until it times out, so the question
+            # is answered on the transaction that holds the lock: same binding, lease, Stop and policy checks.
+            live(held[-1])
+            yield held[-1]
+            return
         with transaction() as conn:
-            fresh = mc.resolve(conn, **headers, wait_s=0)
-            # resolve verifies current lease expiry. A renewal alone preserves authority.
-            if replace(fresh, lease_until=bound.lease_until) != bound:
-                raise PermissionError
-            yield conn
+            live(conn)
+            held.append(conn)
+            try:
+                yield conn
+            finally:
+                held.pop()
 
     def resolve():
         with hold():

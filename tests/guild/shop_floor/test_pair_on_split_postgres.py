@@ -102,3 +102,61 @@ def test_two_typed_claims_and_fail_closed_writer(monkeypatch):
     with pytest.raises(LedgerUnavailable):
         TurnLedger(lambda: URL).status(owner)
     conn.close()
+
+
+def test_held_lines_are_answered_together_on_the_split_and_pair_schema(monkeypatch):
+    """Staging runs split admission and the chat pair (011 to 014). Migration 015 adds the state 'joined' on top:
+    a turn takes the held lines that follow it in its own chat, and the other chat's turn still runs beside it."""
+    import psycopg2
+    conn = psycopg2.connect(URL, connect_timeout=4)
+    conn.autocommit = True
+
+    def sql(statement, args=None):
+        with conn.cursor() as cur:
+            cur.execute(statement, args)
+            return cur.fetchall() if cur.description else None
+
+    if not sql("SELECT 1 FROM pg_indexes WHERE schemaname = 'guild' AND indexname = 'mc_pair_first'"):
+        sql("CREATE SCHEMA IF NOT EXISTS guild")
+        for name in ("007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql", "011_split_admission.sql",
+                     "012_pause_per_chat.sql", "013_chat_pair_on_split.sql", "014_pair_drop_class_claim.sql"):
+            sql((SQL / name).read_text())
+    sql((SQL / "015_joined_lines.sql").read_text())
+    sql((SQL / "015_joined_lines.sql").read_text())                            # repeatable
+    for key, value in dict(MINIMOI_SPLIT_ADMISSION="1", MC_RELAY_CHAT_PAIR="1", MINIMOI_ROLE="standby",
+                           MINIMOI_ENV="staging", MC_HELPER_RETURN="1", MINIMOI_MC_TOOLS_ENV="dev",
+                           PARTNERSHIP_ENVIRONMENT="dev").items():
+        monkeypatch.setenv(key, value)
+    ledger = _turn_ledger(lambda: URL, None)
+    assert ledger.pair and ledger.split
+    owner = "held-on-pair"
+    sql("SET minimoi.admission = 'chat_pair_v1'")
+    sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (owner,))
+
+    def turn(cid, key):
+        return dict(principal=owner, conversation_id=cid, note_request_id=key, turn_request_id="turn-" + key)
+
+    def states():
+        return [r[0] for r in sql("SELECT state FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id", (owner,))]
+
+    try:
+        running = ledger.admit(**turn("chat-a", "held-a1"))
+        assert running.result == "claimed"
+        held = [ledger.enqueue(**turn("chat-a", key)) for key in ("held-a2", "held-a3", "held-a4")]
+        assert [h.result for h in held] == ["queued"] * 3
+        beside = ledger.admit(**turn("chat-z", "held-z1"))                          # the pair's second place
+        assert beside.result == "claimed"
+        assert ledger.finish(running.claim, "answered")
+        got = ledger.claim_queued(owner, held[0].entry["id"], together=[held[1].entry["id"], held[2].entry["id"]])
+        assert got.result == "claimed"
+        assert states() == ["answered", "claimed", "joined", "joined", "claimed"]
+        assert got.entry["outcome"]["lines"] == ["held-a2", "held-a3", "held-a4"]
+        slots = sql("SELECT state, pair_slot FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id", (owner,))
+        assert [s for st, s in slots if st == "joined"] == [None, None]         # a joined line holds no place
+        assert sorted(s for st, s in slots if st == "claimed") == [1, 2]
+        assert ledger.claim_queued(owner, held[1].entry["id"]).result == "gone"  # never sent a second time
+        assert ledger.finish(got.claim, "answered") and ledger.finish(beside.claim, "answered")
+        assert ledger.admit(**turn("chat-a", "held-a5")).result == "claimed"         # the joined lines block nothing
+    finally:
+        sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (owner,))
+        conn.close()
