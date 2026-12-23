@@ -121,8 +121,6 @@ def test_office_versions_conflict_pending_reauthorize(tmp_path):
             })
     (tmp_path / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     assert all(row["match"] for row in report)
-    HERE.joinpath("samples").mkdir(exist_ok=True)
-    HERE.joinpath("samples", "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 @pytest.mark.parametrize("fault", [
