@@ -86,7 +86,9 @@
     signature = sig; before = d.next_before_seq; document.dispatchEvent(new CustomEvent('cos:turns-changed', {detail: {id: cid}}));
     const frag = document.createDocumentFragment();
     for (const turn of d.items) {
-      frag.append(row('You', turn.user_text, turn.turn_id, turn.created_at));
+      // A turn that answers several held lines shows each as the message he sent (in-flight notes build spec, section 3).
+      if (Array.isArray(turn.lines) && turn.lines.length > 1) for (const line of turn.lines) frag.append(row('You', line.text, turn.turn_id, turn.created_at));
+      else frag.append(row('You', turn.user_text, turn.turn_id, turn.created_at));
       const view = replyState(turn);
       if (view.kind === 'answer') frag.append(row('CoS', view.text, turn.turn_id, turn.answered_at || turn.created_at));
       else {

@@ -169,11 +169,10 @@
 .founders-cos .msg-thinking .btn-mini:hover{border-color:#9aa79b}
 .founders-cos .cos-queue{width:min(760px,calc(100% - 48px));margin:0 auto 8px;display:flex;flex-direction:column;gap:6px}   /* the composer's width (founders.css) */
 .founders-cos .cos-queue[hidden]{display:none}
-.founders-cos .cos-queue-head{font-size:12px;letter-spacing:.02em;color:#6b756c;padding:0 4px}
-.founders-cos .cos-queue-item{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border:1px solid #dde3da;border-radius:12px;background:#f4f6f2;color:#4a544b}
-.founders-cos .cos-queue-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
-.founders-cos .cos-queue-remove{flex:none;width:28px;height:28px;min-height:28px;padding:0;border:0;border-radius:50%;background:transparent;color:#6b756c;font-size:18px;line-height:1;cursor:pointer}
-.founders-cos .cos-queue-remove:hover{background:#e6ebe3;color:#2f382f}
+/* A held line: his message, in the thread, waiting for the running reply to end (in-flight notes build spec, section 3). */
+.founders-cos .msg-held .msg-text{opacity:.78}
+.founders-cos .msg-held-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:#6b756c}
+.founders-cos .msg-held-state{letter-spacing:.02em}
 @media (max-width:639px){.founders-cos .cos-queue{width:calc(100% - 20px)}}
 
 /* Private (#510), as the Guildhall's 🔒: the lock is a quiet row in •••; while the chat showing is private, a small dark chip

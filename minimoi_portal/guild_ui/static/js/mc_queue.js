@@ -219,6 +219,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     return r.body;
   }
 
+  // Departs from SPEC_CONFER_INFLIGHT_NOTES v0.6 section 3 item 2 (specs/in-flight-notes.md, section 5; not yet ruled
+  // by the owner): held lines are sent one at a time, each with its own reply, not together. Each line must pass
+  // the platform's own commands by itself, and those cannot yet be recognised without running them.
   // Send the head while nothing runs and nothing is paused; after each turn, look again. One loop per tab, and it never
   // spins: every path ends in a bounded wait or a stop. A stop lasts until something changes (record mode, the tab
   // shown again, a new message, Continue or Cancel).

@@ -2203,6 +2203,12 @@ def _queue_turn(found):
     if priority:
         entry = body.pop("_priority")
         body["message"] = send_now.request_stop(entry, body["position"])
+    else:
+        # Spec 770 rule 12 as amended (in-flight notes build spec, section 6): the line is kept, then offered to the
+        # reply being written. No backend takes a line mid-reply yet, so it is held and sent when the reply ends.
+        from core import running_reply
+        running_reply.offer(services.mc, conversation=conv["id"], request_id=request_id,
+                            text=_owner_words(note.get("text") or ""))
     return jsonify(body), 202
 
 

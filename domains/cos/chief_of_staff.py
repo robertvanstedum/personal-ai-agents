@@ -40,6 +40,7 @@ from flask import (
     stream_with_context,
 )
 
+from core import running_reply
 from core.identity import resolve_user_id
 from core.realtime_voice.capabilities import (
     ProviderUnavailableError,
@@ -47,7 +48,7 @@ from core.realtime_voice.capabilities import (
 )
 from core.realtime_voice.confer import create_confer_voice_blueprint
 from core.realtime_voice.providers import openai_speech
-from domains.cos import model_route, send_now
+from domains.cos import held_lines, model_route, send_now
 from domains.cos.backends import openclaw_backend as openclaw_backend_module
 from domains.cos.confer_service import (
     ConferOperationFailed,
@@ -2036,11 +2037,29 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 text = _cos_files.compose_turn(text, attachments)
             except cos_files.FileRefused as e:
                 raise InvalidConferTurn(str(e)) from None
+        # Lines he sent while the last reply was running go to her together (in-flight notes build spec, section 3).
+        # Send now never takes others with it: it is the one line that jumps ahead.
+        together = []
+        if (_history is not None and not immediate and channel == "html_text" and body.get("together")
+                and (binding or {}).get("origin") == "owner" and body.get("_owner") is not None
+                and body.get("request_id") and body.get("conversation_id") and _plain_line(owner_text)
+                and (owner_text or attachment_names)):
+            lead_words = held_lines.words(owner_text, attachment_names)
+            names_of = _cos_files.names if _cos_files is not None else (lambda ids: _no_files())
+            compose = _cos_files.compose_turn if _cos_files is not None else (lambda words, ids: _no_files())
+            together = held_lines.followers(body, lead_words, _plain_line, names_of, compose)
+        lines = None
+        if together:
+            lines = [{"request_id": str(body["request_id"]), "text": owner_text, "words": lead_words,
+                      "file_ids": list(attachments), "names": attachment_names}] + together
+            text = "\n\n".join([text] + [line["composed"] for line in together])
+            owner_text = "\n\n".join(line["words"] for line in lines)
+            attachment_names = [name for line in lines for name in line["names"]]
         kept = None
         if _history is not None and not _is_confer_operation(text):
             check = send_now.admission(body, _stop_history_turn, prior) if immediate else None
-            kept, early = _history_begin(body, owner_text, attachment_names, channel, before_admit=check)
-            if (send_now.enabled() and body.get("_owner") is not None and body.get("request_id")
+            kept, early = _history_begin(body, owner_text, attachment_names, channel, before_admit=check, lines=lines)
+            if ((send_now.enabled() or body.get("together")) and body.get("_owner") is not None and body.get("request_id")
                     and (binding or {}).get("origin") == "owner"
                     and (kept or (early and early[0].get("history", {}).get("saved")))):
                 _history.queue_remove(body.get("_owner"), str(body["request_id"]))
@@ -2070,7 +2089,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                 if stopped:
                     return {"reply": "Stopped before the reply started.", "history": dict(kept, saved=True, status="failed",
                                                                                          failure_code="owner_stop")}, 200
-            if kept and not immediate and os.getenv("MINIMOI_COS_FLOW") == "1":
+            if kept and not immediate and not lines and os.getenv("MINIMOI_COS_FLOW") == "1":
                 from domains.cos import work_files
                 payload = work_files.handle(_history, _cos_files, kept, channel, binding, body)
                 if payload is not None:
@@ -2089,6 +2108,8 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             route_token = openclaw_backend_module.turn_route.set(route_state)
             if immediate:
                 binding = dict(binding, read_only=True, stopped_context=send_now.continuation(prior))
+            if lines and binding is not None:
+                binding = dict(binding, held_context=held_lines.context(len(lines)))
             if serialized and kept:
                 handle = send_now.begin(kept, str(body.get("_owner")))
             result = _process_confer_turn(
@@ -2327,9 +2348,30 @@ def _receipt_turn_id(turn_id: str) -> str:
         return turn_id
 
 
-def _history_begin(body: dict, owner_text: str, attachment_names: list, channel: str, *, before_admit=None):
+def _no_files():
+    raise cos_files.FileRefused("Attachments are not available here yet.")
+
+
+def _plain_line(text: str) -> bool:
+    """True when the platform would hand this line to CoS as ordinary conversation. Guarantees nothing about what
+    CoS does with it. Used to decide which held lines may be answered together: a line the platform itself acts on
+    (/new, a note, a reminder, a document command, a request for MC to carry) must be sent alone, so that the same
+    code acts on it as when he sends it by itself. A new platform command must be added here, or it would reach
+    CoS as conversation whenever it was typed as a later line during a running reply."""
+    text = (text or "").strip()
+    if not text:
+        return True                       # a line of files only
+    if text.startswith("/") or _is_confer_operation(text):
+        return False
+    from domains.cos import mc_send, work_files
+    return work_files._command(text) is None and not mc_send.explicit_agent_task(text)
+
+
+def _history_begin(body: dict, owner_text: str, attachment_names: list, channel: str, *, before_admit=None,
+                   lines: list | None = None):
     """Save Robert's turn in the canonical history before CoS sees it. Returns (kept turn, None) or (None, response).
-    A repeated send returns the turn as it stands and never calls the model twice."""
+    A repeated send returns the turn as it stands and never calls the model twice. ``lines`` is a batch of held
+    lines for History.begin; the turn is refused whole when one of them is no longer waiting as given."""
     owner = body.get("_owner")
     requested = body.get("conversation_id")
     try:
@@ -2359,7 +2401,9 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
                         raise cos_history.HistoryRefused("chat_busy")
 
             before_admit = guard
-        turn, replayed = _history.begin(send, before_admit=before_admit) if before_admit else _history.begin(send)
+        extra = {"lines": lines, "owner": owner} if lines else {}
+        turn, replayed = (_history.begin(send, before_admit=before_admit, **extra) if before_admit
+                          else _history.begin(send, **extra))
     except cos_history.HistoryRefused as e:
         return None, ({"reply": f"Not sent: {e.code.replace('_', ' ')}. Your draft is preserved.",
                        "history": {"refused": e.code}}, 409 if e.code in ("turn_id_reused", "chat_busy") else 400)
@@ -2370,7 +2414,7 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
     if not replayed:
         return turn, None
     state = {"conversation_id": turn["conversation_id"], "turn_id": turn["turn_id"], "status": turn["status"],
-             "saved": True, "replayed": True}
+             "saved": True, "replayed": True, **_answered_lines(turn)}
     if turn["status"] in ("answered", "recovered"):
         return None, ({"reply": turn["reply_text"], "turn_id": _receipt_turn_id(turn["turn_id"]),
                        "conversation_id": turn["conversation_id"], "history": state}, 200)
@@ -2399,9 +2443,15 @@ def _stopped_answer(kept: dict, payload: dict) -> dict:
             "status": "failed", "failure_code": "owner_stop", "saved": True, "reply_saved": False}
 
 
+def _answered_lines(turn: dict) -> dict:
+    """{"lines": [request ids]} for a turn that answers several held lines, so the page knows which ones went."""
+    return {"lines": [line["request_id"] for line in turn["lines"]]} if turn.get("lines") else {}
+
+
 def _with_history(kept: dict, payload: dict, channel: str, owner_text: str, attachment_names: list) -> tuple[dict, int]:
     """Attach the canonical history result. Unavailable history after Stop is 503, never a generic 500."""
-    payload["history"] = _history_answer(kept, payload, channel, owner_text, attachment_names)
+    payload["history"] = dict(_history_answer(kept, payload, channel, owner_text, attachment_names),
+                              **_answered_lines(kept))
     if not payload["history"].get("reply_saved"):
         payload.pop("files", None)
     if payload["history"].get("refused") == "history_unavailable":
@@ -2464,7 +2514,10 @@ def ui_send():
         body["_user_id"] = resolve_user_id(request)
     if (_history is not None and body.get("request_id") and (_request_binding() or {}).get("origin") == "owner"
             and body.get("send_now") is not True
-            and (not send_now.enabled() or _is_confer_operation(str(body.get("text") or "").strip()))):
+            # A send that offers held lines keeps its own line waiting until the turn is saved: if a later line is
+            # refused, nothing was sent and the page reads the queue again, so the first line must still be there.
+            and (_is_confer_operation(str(body.get("text") or "").strip())
+                 or (not send_now.enabled() and not body.get("together")))):
         _history.queue_remove(body["_owner"], str(body["request_id"]))     # a waiting message is now being sent
     cid = str(body.get("conversation_id") or "")
     if cid and (_request_binding() or {}).get("origin") == "owner":
@@ -2502,9 +2555,14 @@ def ui_queue():
                 pending.mark_owner_line(cid)
         except Exception:
             pass
+        text = str(body.get("text") or "")
         outcome, items = _history.queue_add(owner, conversation_id=cid,
-                                            request_id=str(body.get("request_id") or ""), text=body.get("text") or "",
-                                            attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else [])
+                                            request_id=str(body.get("request_id") or ""), text=text,
+                                            attachments=body.get("attachments") if isinstance(body.get("attachments"), list) else [],
+                                            plain=_plain_line(text))
+        # Spec 770 rule 12 as amended: the line is kept at once and offered to the running reply. No backend takes
+        # a line mid-reply yet, so it is held and goes when the reply ends (core/running_reply.py).
+        running_reply.offer(_backend, conversation=cid, request_id=str(body.get("request_id") or ""), text=text)
     except cos_history.HistoryRefused as e:
         return jsonify({"error": e.code}), 409 if e.code in ("queue_full", "already_sent", "request_mismatch") else 400
     return jsonify({"outcome": outcome, "items": items})

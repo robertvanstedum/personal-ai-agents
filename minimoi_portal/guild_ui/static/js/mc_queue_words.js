@@ -1,11 +1,16 @@
-// What the waiting-messages line and chips say (issue #346 P3). Pure: no page, no network; tested in node.
+// What the waiting-messages line and chips say (issue #346 P3; held-line wording: in-flight notes build spec,
+// specs/in-flight-notes.md, section 3). Pure: no page, no network; tested in node.
 // Each phrase claims only what the server's ledger view says. Waiting means not sent yet.
 const ORD = ['next', '2nd', '3rd', '4th', '5th'];
 export const place = (position) => (position === 1 ? 'next to send' : `${ORD[position - 1] || `${position}th`} in line`);
 
-// While MC is answering, the chip says what it waits for (Dev, 11 Nov 2026: a note typed during a long turn looked stuck).
+// A line sent while MC writes is his message, held, and answered when the reply ends with no action from him
+// (in-flight notes build spec, section 3: "Not sent" read as if it had been ignored). The chip says what it waits for.
+// "Not sent" stays for a line that will never go (notSentWords below): cancelled or expired.
 export function chipWords(position, running) {
-  return `Not sent · ${place(position)}${running ? " · waits for MC's current answer" : ''}`;
+  if (!running) return `Held · ${place(position)}`;
+  return position === 1 ? 'Held · MC answers this when the current reply ends'
+    : `Held · ${place(position)} · answered after the current reply`;
 }
 
 // When it paused, what is uncertain, and what Continue does (Dev, 11 Nov 2026: the earlier wording did not say).

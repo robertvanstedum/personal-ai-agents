@@ -113,7 +113,13 @@ class MasterCraftsmanBackend(abc.ABC):
     runtime-neutral events of ``stream.py``. One dispatch per turn: nothing
     here ever retries. ``stop(correlation_id)`` asks the runtime to abort that
     turn; ``settle(result)`` records a finished turn for the header, as
-    ``turn()`` does."""
+    ``turn()`` does.
+
+    Optional, and defined by no backend yet (core/running_reply.py; in-flight
+    notes build spec, section 6): ``add_line_to_running_reply(*, conversation,
+    request_id, text) -> bool`` returns True only when the runtime accepted the
+    owner's line into the reply it is writing for that conversation. A backend
+    without it is asked nothing, and the line is held until the reply ends."""
 
     kind: str = "off"
     supports_streaming: bool = False

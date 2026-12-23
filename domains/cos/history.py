@@ -27,6 +27,9 @@ The rules:
 - **The "Before 1.2" conversation** (cos-before-1-2) is the read-only import of the monthly logs written before the
   history existed.
 - **Private** conversations are kept, receive no proactive notes, and are never shelf-ingested.
+- **Held lines** (specs/in-flight-notes.md, section 3): lines the owner sent while a reply was running wait in his
+  queue, each under its own request id. When the reply ends, the plain ones may be answered by one turn. That turn
+  keeps every line in ``lines`` and each leaves the queue in the same locked step, so a line is never answered twice.
 
 The ``robert_source`` verifier (section 4.2) lives here too: a span is Robert's own only when it is a verbatim part of
 one of his turns in this history. Turn refs are ``{"type": "cos.turn", "id": "<conversation_id>:<turn_id>"}``.
@@ -228,8 +231,14 @@ class History:
 
     # ---- turns -------------------------------------------------------------------------------------------------
 
-    def begin(self, send: dict, *, before_admit=None) -> tuple[dict, bool]:
-        """Save Robert's turn durably before anything else happens. Returns (turn, replayed)."""
+    def begin(self, send: dict, *, before_admit=None, lines: list | None = None, owner: object = None) -> tuple[dict, bool]:
+        """Save Robert's turn durably before anything else happens. Returns (turn, replayed).
+
+        ``lines`` makes this one turn answer several held lines (the first is the turn's own request, the rest wait
+        in ``owner``'s queue). Guarantees: every later line is checked against the queue under this lock, the turn
+        keeps all of them, and they leave the queue with it. Refuses ``queue_item_missing`` when a later line is no
+        longer waiting as given and ``already_sent`` when it was answered before; nothing is written then. A caller
+        must not assume a line was taken unless the returned turn lists it."""
         if contracts.errors("conversation", "send", send):
             raise HistoryRefused("payload_invalid")
         cid, tid = send["conversation_id"], send["turn_id"]
@@ -243,8 +252,17 @@ class History:
             if existing is not None:
                 if existing["conversation_id"] != cid or existing["user_text"] != send["text"] or existing.get("context_ref") != send.get("context_ref"):
                     raise HistoryRefused("turn_id_reused")
+                if lines and [l["request_id"] for l in existing.get("lines") or []] != [l["request_id"] for l in lines]:
+                    raise HistoryRefused("turn_id_reused")
                 return existing, True
             turns = _fold(fsio.read_stream(self._turns_path(cid)))
+            # A line already answered inside another turn is that turn, replayed: the queue cleanup below may not
+            # have reached disk before a crash, and the line must not get a second answer.
+            holder = _line_holder(turns, tid)
+            if holder is not None:
+                if holder[1]["text"] != send["text"]:
+                    raise HistoryRefused("turn_id_reused")
+                return holder[0], True
             if not turns and conversation.get("title") in ("New conversation", "New chat") and send["text"].strip():
                 conversation["title"] = " ".join(send["text"].split())[:120]
                 fsio.write_doc(self._conversation_path(cid), conversation)
@@ -256,7 +274,33 @@ class History:
             turn.update({k: send[k] for k in ("channel", "context_ref") if k in send})
             if before_admit:
                 before_admit(self, cid, turns, tid)
-            return self._append_turn_locked(turn), False
+            taken = []
+            if lines:
+                if turn_id_for(lines[0]["request_id"]) != tid:
+                    raise HistoryRefused("request_mismatch")
+                waiting = {i["request_id"]: i for i in (fsio.read_doc(self._queue_path(owner)) or {}).get("items", [])}
+                for line in lines[1:]:
+                    line_turn = turn_id_for(line["request_id"])
+                    if line_turn in turns or _line_holder(turns, line_turn) is not None:
+                        raise HistoryRefused("already_sent")
+                    item = waiting.get(line["request_id"])
+                    if (item is None or item["conversation_id"] != cid or item["text"] != line["text"]
+                            or [f["file_id"] for f in item["attachments"]] != list(line.get("file_ids") or [])):
+                        raise HistoryRefused("queue_item_missing")
+                    taken.append(line["request_id"])
+                turn["lines"] = [{"request_id": l["request_id"], "text": l["words"], "attachments": list(l.get("names") or [])}
+                                 for l in lines]
+            kept = self._append_turn_locked(turn)
+            if taken:
+                # After the turn is on disk, never before: a crash between the two leaves a line in both places, and
+                # the holder check above settles that; the other order could lose his words.
+                try:
+                    path = self._queue_path(owner)
+                    items = (fsio.read_doc(path) or {}).get("items", [])
+                    fsio.write_doc(path, {"items": [i for i in items if i["request_id"] not in taken]})
+                except OSError:
+                    pass
+            return kept, False
 
     def answer(self, conversation_id: str, turn_id: str, reply: str, *, picture_revision: str | None = None,
                commitment_receipts: list[str] | tuple = ()) -> dict:
@@ -468,8 +512,12 @@ class History:
         return [i for i in items if conversation_id is None or i["conversation_id"] == conversation_id]
 
     def queue_add(self, owner: object, *, conversation_id: str, request_id: str, text: str,
-                  attachments: list | None = None) -> tuple[str, list[dict]]:
-        """("queued" | "replayed", this chat's waiting messages). Refuses with HistoryRefused, writing nothing."""
+                  attachments: list | None = None, plain: bool = False) -> tuple[str, list[dict]]:
+        """("queued" | "replayed", this chat's waiting messages). Refuses with HistoryRefused, writing nothing.
+
+        ``plain`` is the caller's ruling that this line is ordinary conversation, with no command of the platform's
+        in it. Only plain lines may be answered together with others (``begin(lines=...)``); the page reads the flag
+        to show which lines will go together. It grants nothing: the send path rules again when the line is sent."""
         text = str(text or "").strip()
         files = [{"file_id": str(a.get("file_id")), "name": str(a.get("name") or "file")[:200]}
                  for a in (attachments or []) if isinstance(a, dict) and a.get("file_id")][:10]
@@ -492,12 +540,14 @@ class History:
                 if (same["conversation_id"], same["text"], same["attachments"]) != (conversation_id, text, files):
                     raise HistoryRefused("request_mismatch")
                 return "replayed", [i for i in items if i["conversation_id"] == conversation_id]
-            if self._turn_exists(conversation_id, turn_id_for(request_id)):
+            turns = _fold(fsio.read_stream(self._turns_path(conversation_id)))
+            sent = turn_id_for(request_id)
+            if sent in turns or _line_holder(turns, sent) is not None:
                 raise HistoryRefused("already_sent")
             if len(items) >= QUEUE_MAX:
                 raise HistoryRefused("queue_full")
             items.append({"request_id": request_id, "conversation_id": conversation_id, "text": text,
-                          "attachments": files, "queued_at": _now()})
+                          "attachments": files, "queued_at": _now(), "plain": plain is True})
             fsio.write_doc(path, {"items": items})
             return "queued", [i for i in items if i["conversation_id"] == conversation_id]
 
@@ -511,9 +561,6 @@ class History:
                 return False
             fsio.write_doc(path, {"items": kept})
             return True
-
-    def _turn_exists(self, conversation_id: str, turn_id: str) -> bool:
-        return turn_id in _fold(fsio.read_stream(self._turns_path(conversation_id)))
 
     def _queue_path(self, owner: object) -> Path:
         return self.root / "queue" / f"{_owner_key(owner)}.json"
@@ -590,6 +637,15 @@ class History:
 
     def _selection_path(self, owner: object, device: str | None) -> Path:
         return self.root / "selection" / f"{_owner_key(owner)}.{_device(device)}.json"
+
+
+def _line_holder(turns: dict[str, dict], turn_id: str) -> tuple[dict, dict] | None:
+    """(turn, line) when a held line whose own turn id would be ``turn_id`` was answered inside another turn."""
+    for turn in turns.values():
+        for line in (turn.get("lines") or [])[1:]:
+            if turn_id_for(line["request_id"]) == turn_id:
+                return turn, line
+    return None
 
 
 def _owner_key(owner: object) -> str:
