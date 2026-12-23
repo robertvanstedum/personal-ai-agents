@@ -677,7 +677,7 @@ def test_spec_keeps_the_review_notes():
     assert "not saved until he approves" in text
     assert "title and an outline" in text
     assert "4,000 characters" in text
-    assert "Slice 3 is not built." in text
+    assert "Slice 3, Send now, is built (corrected 23 December 2026" in text
     assert "MINIMOI_MC_VOICE_PATH=direct" in text
     assert "not recognised" in text
     assert "does not cover native write, edit, or exec" in text
