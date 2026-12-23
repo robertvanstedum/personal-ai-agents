@@ -443,7 +443,7 @@ class TurnLedger:
                 return known
             cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
             if int(cur.fetchone()[0]) >= QUEUE_MAX + int(send_now is True):
-                return Admission("queue_full", released=released)
+                return Admission("queue_full", released=released, barrier=barrier)
             cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
                         "kind, attachment_ids, topic_refs, state, queued_at) "
                         "VALUES (%s, %s, %s, %s, 'typed', %s::jsonb, %s::jsonb, 'queued', now()) RETURNING " + _COLS,

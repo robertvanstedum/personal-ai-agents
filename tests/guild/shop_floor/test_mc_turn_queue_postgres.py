@@ -94,8 +94,21 @@ def test_at_most_five_wait_and_a_full_queue_records_nothing(owner):
     led = ledger()
     for _ in range(QUEUE_MAX):
         assert enqueue(led, owner).result == "queued"
-    assert enqueue(led, owner).result == "queue_full"
+    full = enqueue(led, owner)
+    assert full.result == "queue_full" and full.barrier is None
     assert states(owner) == ["queued"] * QUEUE_MAX
+
+
+def test_a_full_queue_while_paused_carries_the_barrier(owner):
+    led = ledger()
+    first = admit(led, owner)
+    led.finish(first.claim, "failed", {"failure_class": "upstream"})
+    for _ in range(QUEUE_MAX):
+        assert enqueue(led, owner).result == "queued"
+    full = enqueue(led, owner)
+    assert full.result == "queue_full" and full.barrier["reason"] == "failed"
+    assert full.barrier["ledger_id"] == first.entry["id"]
+    assert states(owner) == ["failed"] + ["queued"] * QUEUE_MAX
 
 
 def test_an_immediate_turn_cannot_jump_the_queue_and_records_nothing(owner):

@@ -1192,6 +1192,7 @@ async function queueTurn(note, files, ctx, target, priority) {
   if (!['already_done', 'already_dispatched', 'already_queued'].includes(answer.error)) giveBack(t);     // refused: nothing was recorded, so files and items come back
   thread.append(failureLine(answer.message || 'This message could not be put in line. It is kept; nothing was sent.'));
   announce(answer.message || 'Not queued.');
+  if (answer.error === 'queue_full' || answer.paused) queue.pump();
   follow();
 }
 

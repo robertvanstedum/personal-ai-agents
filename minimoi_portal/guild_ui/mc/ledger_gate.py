@@ -42,6 +42,8 @@ LEDGER_DOWN_WORDS = "Turns cannot be recorded right now, so nothing was sent. Yo
 BUSY_WORDS = "Master Craftsman is still answering your previous note. Nothing new was sent."
 QUEUE_PENDING_WORDS = "You have messages waiting to be sent; this one goes after them. Nothing was sent."
 QUEUE_FULL_WORDS = "Five messages are already waiting. Your note is kept; nothing more was queued."
+QUEUE_FULL_PAUSED_WORDS = ("Five messages are already waiting, and sending is paused after an earlier message. "
+                           "Cancel waiting messages, then Continue. Your note is kept; nothing more was queued.")
 QUEUE_OFF_WORDS = "Waiting messages are not switched on here. Your note is kept; nothing was queued."
 NOT_NEXT_WORDS = "An earlier waiting message goes first. Nothing was sent."
 GONE_WORDS = "That message is no longer waiting (sent, cancelled or expired). Nothing was sent."
@@ -312,7 +314,11 @@ def enqueue(services, environ, *, principal, conversation_id, note_request_id, r
     except ValueError as exc:
         raise _invalid(exc) from None
     if admission.result == "queue_full":
-        raise Refusal("queue_full", QUEUE_FULL_WORDS, 409)
+        barrier = admission.barrier or None
+        extra = ({"paused": True,
+                  "pause": {"ledger_id": barrier.get("ledger_id"), "reason": barrier.get("reason")}}
+                 if barrier else {})
+        raise Refusal("queue_full", QUEUE_FULL_PAUSED_WORDS if barrier else QUEUE_FULL_WORDS, 409, **extra)
     entry = admission.entry or {}
     if admission.result == "queued":
         barrier = admission.barrier or None

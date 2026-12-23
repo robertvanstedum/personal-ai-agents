@@ -54,7 +54,7 @@ class BrowserLedger:
             if same:
                 return Admission("queued", entry=same, position=self._pos(same), barrier=self.barrier)
             if len(self._waiting(kw["principal"])) >= QUEUE_MAX:
-                return Admission("queue_full")
+                return Admission("queue_full", barrier=self.barrier)
             row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
                    "claim_generation": 0, "outcome": {}, "kind": "typed", **kw}
             if kw.get("send_now"):

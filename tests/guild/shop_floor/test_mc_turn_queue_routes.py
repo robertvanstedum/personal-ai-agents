@@ -46,7 +46,7 @@ class FakeQueue:
     def enqueue(self, **kw):
         self.events.append(("enqueue", kw))
         if len(self._waiting()) >= QUEUE_MAX:
-            return Admission("queue_full")
+            return Admission("queue_full", barrier=self.barrier)
         row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
                "claim_generation": 0, **kw}
         self.rows.append(row)
@@ -195,6 +195,21 @@ def test_a_full_queue_records_nothing_more(turned):
         assert _queue(client, token, _keep(client, token, f"later {n}")["request_id"]).status_code == 202
     r = _queue(client, token, _keep(client, token, "one too many")["request_id"])
     assert r.status_code == 409 and r.get_json()["error"] == "queue_full"
+    assert "pause" not in r.get_json()
+    assert len(q.rows) == QUEUE_MAX and _sent(turned) == []
+
+
+def test_a_full_queue_while_paused_names_the_pause(turned):
+    q = FakeQueue(barrier={"ledger_id": 7, "reason": "failed"})
+    _ledger_on(turned, q)
+    client, token = owner(turned)
+    for n in range(QUEUE_MAX):
+        assert _queue(client, token, _keep(client, token, f"later {n}")["request_id"]).status_code == 202
+    r = _queue(client, token, _keep(client, token, "one too many")["request_id"])
+    body = r.get_json()
+    assert r.status_code == 409 and body["error"] == "queue_full"
+    assert body["paused"] is True and body["pause"] == {"ledger_id": 7, "reason": "failed"}
+    assert "Continue" in body["message"] and "Cancel" in body["message"]
     assert len(q.rows) == QUEUE_MAX and _sent(turned) == []
 
 
