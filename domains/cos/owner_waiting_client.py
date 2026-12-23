@@ -22,7 +22,12 @@ from domains.cos.in_flight import _TZ
 FLAG = "MINIMOI_OWNER_WAITING"
 PATH = "/internal/mc/v1/waiting"
 AUDIENCE = "waiting-from-cos"
-PORTALS = ("http://portal:5011", "http://minimoi-portal:5011")
+PORTALS = (
+    "http://portal:5011",
+    "http://minimoi-portal:5011",
+    "http://portal:5001",
+    "http://minimoi-portal:5001",
+)
 TIMEOUT = (1, 4)
 _log = logging.getLogger("cos.owner_waiting")
 
