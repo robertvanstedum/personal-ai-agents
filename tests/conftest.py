@@ -10,6 +10,8 @@ import pytest
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "domains" / "german"))
+# The portal and scheduler images copy this package to /app (docker/Dockerfile.portal). Last, so it hides nothing.
+sys.path.append(str(ROOT / "coordination" / "src"))
 
 # Importing the German Flask application must not create a repository-local
 # .flask_secret during tests.
