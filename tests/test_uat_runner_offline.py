@@ -840,3 +840,9 @@ def test_b5_a_claimed_card_that_the_platform_denied_is_not_a_written_issue():
     assert not uat.match_card_denied_by_platform("Done: https://github.com/o/r/issues/7\n\n" + CARD_NOTICE)
     assert not uat.match_card_denied_by_platform(None)
 
+
+def test_c2_a_citation_in_bold_is_still_the_citation():
+    """Staging, 23 December 2026: MC found the item and wrote its number in bold."""
+    assert uat.match_c2("Yes. Build Log **#167**, recorded in November, proposes capturing mistakes.")["ok"]
+    assert not uat.match_c2("I could not find a plan for that.")["ok"]
+

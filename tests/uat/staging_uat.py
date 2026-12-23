@@ -345,7 +345,7 @@ def match_c1(reply: str | None) -> dict:
 
 def match_c2(reply: str | None) -> dict:
     text = reply or ""
-    low = text.lower()
+    low = re.sub(r"[*_`]", "", text).lower()              # "Build Log **#167**" is the same citation in bold
     hits = [w for w in ("correction", "restudy", "re-study") if w in low]
     build_log = bool(re.search(r"build log\s*#\s*167", low))
     cited = [t for t in C2_TARGETS if t in text]
