@@ -55,6 +55,32 @@ def adapter(environ=None) -> TurnSpend | None:
         raise SpendRefused("turn spend ledger is unavailable") from exc
 
 
+def usage_from_response(result):
+    """USD from a provider receipt only. Tokens and missing cost stay unknown."""
+    payload = result
+    json_fn = getattr(result, "json", None)
+    if callable(json_fn):
+        try:
+            payload = json_fn()
+        except (TypeError, ValueError, AttributeError):
+            return None
+    if not isinstance(payload, dict):
+        return None
+    usage = payload.get("usage")
+    raw = payload.get("cost_usd")
+    if raw is None and isinstance(usage, dict):
+        raw = usage.get("cost_usd")
+    if raw is None:
+        return None
+    try:
+        amount = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if amount < 0 or amount != amount or amount == float("inf"):
+        return None
+    return amount
+
+
 def run_host_attempt(*, caller, work_ref, attempt_ref, route_ref, invoke,
                      usage_of=None, task_id=None, environ=None):
     """Reserve then invoke when the flag is on. Otherwise invoke once, unchanged."""
@@ -76,6 +102,6 @@ def run_host_attempt(*, caller, work_ref, attempt_ref, route_ref, invoke,
         return spend.run_attempt(
             caller=caller, work_ref=work_ref, attempt_ref=attempt_ref, route_ref=route_ref,
             bound_usd=bound, task_id=work, task_cap=task_cap, task_spent=task_spent,
-            invoke=invoke, usage_of=usage_of)
+            invoke=invoke, usage_of=usage_from_response if usage_of is None else usage_of)
     except (CapReached, AlreadyCalled, ConflictingAttempt, AllocationConflict, ValueError) as exc:
         raise SpendRefused(str(exc) or type(exc).__name__) from exc

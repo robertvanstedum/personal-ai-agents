@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import pytest
-from services.helper_seats.turn_spend_host import SpendRefused, enabled, run_host_attempt
+from services.helper_seats.turn_spend_host import SpendRefused, enabled, run_host_attempt, usage_from_response
 
 
 def env(tmp_path, **extra):
@@ -65,3 +65,21 @@ def test_cap_blocks_a_second_caller(tmp_path):
             task_id="other",
             environ=env(tmp_path, MINIMOI_TURN_SPEND_DAILY_CAP="0.5", MINIMOI_TURN_SPEND_BOUND_USD="0.4"))
     assert calls == []
+
+
+def test_usage_from_response_takes_cost_usd_only():
+    assert usage_from_response({"cost_usd": 0.12}) == 0.12
+    assert usage_from_response({"usage": {"cost_usd": 0.05, "prompt_tokens": 9}}) == 0.05
+    assert usage_from_response({"usage": {"prompt_tokens": 9, "completion_tokens": 3}}) is None
+    assert usage_from_response({"ok": True}) is None
+    assert usage_from_response({"cost_usd": -1}) is None
+
+
+def test_flag_on_settles_when_the_receipt_has_cost_usd(tmp_path):
+    reservation, result = run_host_attempt(
+        caller="CoS", work_ref="w", attempt_ref="a0", route_ref="api",
+        invoke=lambda: {"cost_usd": 0.11, "ok": True},
+        environ=env(tmp_path))
+    assert result["ok"] is True
+    row = __import__("json").loads(reservation.path.read_text())
+    assert row["actual_usd"] == 0.11

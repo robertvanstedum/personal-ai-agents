@@ -61,3 +61,16 @@ def test_flag_on_posts_after_reserve(monkeypatch, tmp_path):
     assert payload["choices"][0]["message"]["content"] == "ok"
     assert post.calls == 1
     assert list((tmp_path / "spend").rglob("*.json"))
+
+
+def test_flag_on_settles_explicit_cost_usd(monkeypatch, tmp_path):
+    monkeypatch.setenv("MINIMOI_TURN_SPEND", "1")
+    monkeypatch.setenv("MINIMOI_TURN_SPEND_ROOT", str(tmp_path / "spend"))
+    monkeypatch.setenv("MINIMOI_TURN_SPEND_DAILY_CAP", "1")
+    monkeypatch.setenv("MINIMOI_TURN_SPEND_BOUND_USD", "0.4")
+    monkeypatch.setenv("MINIMOI_TURN_SPEND_TASK_CAP", "1")
+    post = Stub({"choices": [{"message": {"content": "ok"}}], "cost_usd": 0.07})
+    _backend(post)._post_turn(
+        messages=[{"role": "user", "content": "hello"}], conversation_id="c1")
+    row = __import__("json").loads(next((tmp_path / "spend").rglob("*.json")).read_text())
+    assert row["actual_usd"] == 0.07
