@@ -4,8 +4,8 @@ SET LOCAL lock_timeout = '5s';
 LOCK TABLE guild.mc_turn_ledger IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
-    IF EXISTS (SELECT FROM guild.mc_turn_ledger WHERE state IN ('claimed', 'unknown')) THEN
-        RAISE EXCEPTION 'resolve live and uncertain claims before changing admission';
+    IF EXISTS (SELECT FROM guild.mc_turn_ledger WHERE state = 'claimed') THEN
+        RAISE EXCEPTION 'resolve live claims before changing admission';
     END IF;
 END $$;
 

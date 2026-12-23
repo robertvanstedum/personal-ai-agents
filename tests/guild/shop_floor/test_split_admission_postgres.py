@@ -58,6 +58,8 @@ def test_review_and_interactive_admission(tmp_path, monkeypatch):
         origin = legacy.admit(**turn("a", "origin"))
         refused(up)
         assert legacy.finish(origin.claim, "answered")
+        sql("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, kind, state) "
+            "VALUES ('hist','c-hist','n-unknown','t-unknown','typed','unknown')")
         sql(up)
         with pytest.raises(LedgerUnavailable):
             legacy.admit(**turn("b", "stale"))
