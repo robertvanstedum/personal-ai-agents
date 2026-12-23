@@ -223,6 +223,9 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/watch/watch.py": ("core.jobs",),
     "scripts/watch/install_mac.py": ("core.jobs",),
     "scripts/morning/gather.py": ("core.jobs",),
+    # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
+    # portal only, which any core/jobs change rebuilds.
+    "core/mc_tools/readings.py": ("core.jobs.health",),
     "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
     "domains/guild/board_text.py": ("utils.payment_scrub",),

@@ -54,6 +54,8 @@ if [ "$host" = ec2 ]; then
   export MINIMOI_JOBS_HEALTH_PULL="$vault"
 else
   export MINIMOI_JOBS_HEALTH_PUSH="$vault"
+  # Staging's delivery record (scripts/staging/record_delivery.py) goes to production inside the same report (issue 952).
+  export MINIMOI_JOBS_DELIVERY=/opt/minimoi-staging/release-status/staging-delivery.json
 fi
 # The outer dead-man's switch (WS3 C0.4): each run pings the check URL Robert stores at <prefix><job id>
 # (jobs-watchdog-<host>, jobs-daily-health[-dev]). Nothing stored: no ping. Deleting the parameter stops it.

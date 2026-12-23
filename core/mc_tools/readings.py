@@ -34,6 +34,10 @@ SCHEMA = "minimoi-reading/1"
 ROOT = Path(__file__).resolve().parents[2]
 CLASSIFIER = "scripts/ci/classify_release.py"
 DELIVERY_RECORD = Path("/minimoi/docs/delivery/PRODUCTION.json")
+# Issue 952: staging's delivery record, where each portal can already read it. On staging it is the file the promotion
+# wrote; on production it is inside the health report staging's watchdog sends every hour.
+STAGING_RECORD = Path("/app/runtime/release/staging-delivery.json")
+STAGING_REPORT = Path("/app/runtime/mc-observations/health/health-dev.json")
 BUDGET_S = 18.0                    # the runtime stops waiting for a tool at 25 s
 CALL_S = 8.0
 MAX_BYTES = 10_000_000             # a comparison carries every patch
@@ -226,11 +230,13 @@ class Readings:
     ``requests()``: open agent requests. Each is optional; what is missing is said."""
 
     def __init__(self, reader=None, *, facts=None, waiting=None, requests=None, root: Path = ROOT,
-                 delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic, queue=None):
+                 delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic, queue=None,
+                 staging_record: Path = STAGING_RECORD, staging_report: Path = STAGING_REPORT):
         self.reader, self.facts = reader, dict(facts or {})
         self.waiting, self.requests = waiting, requests
         self.queue = queue                      # the Build Log page's own reader (LiveBuildQueue), or None
         self.root, self.delivery_record, self.clock = Path(root), Path(delivery_record), clock
+        self.staging_record, self.staging_report = Path(staging_record), Path(staging_report)
 
     # ── shared ──
     def _main_sha(self, gh):
@@ -624,14 +630,37 @@ class Readings:
                              "handoff receipts. The dashboard shows a recorded example. The native five-seat service "
                              "is separate. This record does not prove laptop pickup, production rollout or current health. "
                              "The following public commit comparisons cover the base build only.")
-            r.unseen("staging's other services and Master Craftsman's runtime image: only this portal reports itself")
+            recorded = self._staging_delivery(r, role, staging, lines)
+            if recorded:
+                portal = next((c for c in recorded["containers"] if c["name"] == "minimoi-portal"), {})
+                if commit and portal.get("commit") and portal["commit"] != commit:
+                    r.unseen("who put the portal answering now on staging: it was built from another commit than the "
+                             "delivery record lists, so a later swap was not recorded")
+                r.unseen("whether staging's other containers changed after that record was written")
+            else:
+                r.unseen("staging's other services and Master Craftsman's runtime image: only this portal reports itself")
         elif role == "production":
             if commit:
                 production["this_process"] = {"commit": commit, "commit_source": self.facts.get("commit_source")}
                 r.source(f"this process: {self.facts.get('commit_source')}", "read")
                 lines.append(f"The production portal answering now: {_short(commit)} "
                              f"(from {self.facts.get('commit_source')}).")
-            r.unseen("staging: it cannot be read from production")
+            recorded = self._staging_delivery(r, role, staging, lines)
+            if recorded:
+                staging["commit"], staging["commit_source"] = recorded["commit"], "staging's delivery record"
+                gap = deployed and recorded["status"] == "deployed" and r.read(
+                    "GitHub: staging's recorded commit against production",
+                    lambda: self._compare(gh, deployed["sha"], recorded["commit"]),
+                    miss="how staging's recorded commit differs from production")
+                if gap:
+                    staging.update(ahead_of_production=gap["ahead_by"], behind_production=gap["behind_by"])
+                    lines.append(f"Against production's last deploy, that commit has {gap['ahead_by']} commits "
+                                 f"production lacks and lacks {gap['behind_by']} it has.")
+                    listings.append(("staging's recorded commit has that production lacks", staging,
+                                     "commits_production_lacks", deployed["sha"], recorded["commit"], gap["ahead_by"]))
+                r.unseen("staging at this moment: a swap that nobody recorded, or one since the report above, is not here")
+            else:
+                r.unseen("staging: it cannot be read from production, and no delivery record from it has arrived")
         else:
             r.unseen("whether this host is production or staging, so what it runs is not reported")
         for what, facts, key, base, head, ahead in listings:      # last, so a slow one costs no other fact its time
@@ -640,6 +669,36 @@ class Readings:
                 facts[key] = newest
                 lines += _commit_lines(what, newest, ahead)
         return r.done(lines, this_host=role, production=production, staging=staging)
+
+    def _staging_delivery(self, r, role, staging, lines):
+        """Staging's own delivery record, put into ``staging`` and ``lines``, or None when there is none. It keeps what the
+        promoter stated apart from what the running images recorded, so the first is never told as the second."""
+        from core.jobs import health
+        carried = None
+        if role == "production":
+            report = health.read_report(self.staging_report.parent, "dev") or {}
+            found, carried = health.staging_delivery(report.get("delivery")), report.get("checked_at")
+        else:
+            found = health.read_delivery(self.staging_record)
+        source = "staging delivery record" + (" (in staging's hourly report)" if role == "production" else "")
+        r.source(source, "read" if found else "absent")
+        if not found:
+            return None
+        staging["delivery_record"] = dict(found, **({"carried_at": carried} if carried else {}))
+        done = "promoted" if found["status"] == "deployed" else "rolled back"
+        lines.append(f"Staging's delivery record, written {found['recorded_at']}"
+                     + (f" and carried here {carried}" if carried else "")
+                     + f": release “{_said(found['release'], 60)}”, commit {_short(found['commit'])} on branch "
+                     f"“{_said(found['branches'][0], 80)}”, {done} by “{_said(found['by'], 32)}”.")
+        if found["confirmed"]:
+            lines.append("The promoted containers' own images bear that out." if found["status"] == "deployed" else
+                         "The containers' own images bear that out: none records that commit now.")
+        else:
+            lines.append("That commit is the promoter's statement: the promoted containers' images do not all bear it out.")
+        lines += [f"- {_said(c['name'], 60)}{' (promoted)' if c['promoted'] else ''}: "
+                  + (f"image records {_short(c['commit'])}" if c["commit"] else "image records no commit")
+                  + (f", started {c['started_at']}" if c["started_at"] else "") for c in found["containers"]]
+        return found
 
     def _failed_at(self, gh, run_id):
         out = []

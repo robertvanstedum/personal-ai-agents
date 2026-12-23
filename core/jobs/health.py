@@ -17,7 +17,8 @@ Severity:
     watch         yellow late or warn for up to 24 h; a clock skew; a host whose watchdog report is stale or missing
     fine          not due yet, a first run in progress
 
-Never any content: a report holds job ids, names from the registry, fixed codes and times only.
+Never any content: a report holds job ids, names from the registry, fixed codes and times only. Staging's also carries
+its delivery record (``staging_delivery``): release, branch, commits and container ids.
 
 Across hosts (FF-19 follow-up): every host's watchdog pushes its report to ``<dest>/health/<host>/health-<host>.json`` in
 the Vault bucket (``push``), and production pulls the other hosts' reports into MC's folder hourly (``pull``). Each report
@@ -399,6 +400,47 @@ def overview(folder, hosts, now: datetime) -> dict:
     reporting = {h: r for h, r in reports.items() if r is not None}
     return {"items": daily_items(reporting, now), "reporting": reporting,
             "missing": sorted(set(hosts) - set(reporting)), "not_tracked": len(untracked(reporting))}
+
+
+DELIVERY_FORMAT = "minimoi.staging-delivery/1"       # written by scripts/staging/record_delivery.py
+DELIVERY_MAX = 32 * 1024
+_DELIVERY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,119}")
+_DELIVERY_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def staging_delivery(doc) -> dict | None:
+    """Staging's delivery record, checked and cut to its known fields, or None when it is not one. Used on both ends
+    of the trip to production, so nothing but these names, ids and times can travel in a health report."""
+    if not isinstance(doc, dict) or doc.get("format") != DELIVERY_FORMAT:
+        return None
+    name = lambda v: v if isinstance(v, str) and _DELIVERY_NAME.fullmatch(v) else None         # noqa: E731
+    sha = lambda v: v if isinstance(v, str) and _DELIVERY_SHA.fullmatch(v) else None           # noqa: E731
+    moment = lambda v: status.iso(status.parse_time(v))                                        # noqa: E731
+    branches, rows = doc.get("branches"), doc.get("containers")
+    out = {"format": DELIVERY_FORMAT, "recorded_at": moment(doc.get("recorded_at")), "status": doc.get("status"),
+           "release": name(doc.get("release")), "commit": sha(doc.get("commit")), "by": name(doc.get("by")),
+           "branches": [name(b) for b in branches][:1] if isinstance(branches, list) else [],
+           "confirmed": doc.get("confirmed") is True}
+    if out["status"] not in ("deployed", "rolled_back") or not isinstance(rows, list) or not out["branches"] \
+            or None in (out["recorded_at"], out["release"], out["commit"], out["by"], out["branches"][0]):
+        return None
+    out["containers"] = [{"name": name(c.get("name")), "container": name(c.get("container")),
+                          "image": c["image"] if re.fullmatch(r"sha256:[0-9a-f]{64}", str(c.get("image"))) else None,
+                          "commit": sha(c.get("commit")), "promoted": c.get("promoted") is True,
+                          "started_at": moment(c.get("started_at"))}
+                         for c in rows[:30] if isinstance(c, dict) and name(c.get("name"))]
+    return out
+
+
+def read_delivery(path) -> dict | None:
+    """The record file at ``path``, checked, or None. A missing one is ordinary: nothing was recorded yet."""
+    import json
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(DELIVERY_MAX + 1)
+        return staging_delivery(json.loads(raw)) if len(raw) <= DELIVERY_MAX else None
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def remote_key(host: str) -> str:
