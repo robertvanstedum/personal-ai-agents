@@ -213,7 +213,6 @@
       "skipBootstrap": true,
       "compaction": {
         "enabled": true,
-        "mode": "safeguard",
         "keepRecentTokens": 20000,
         "memoryFlush": {
           "enabled": false
