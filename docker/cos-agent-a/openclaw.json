@@ -102,7 +102,8 @@
           ],
           "acceptCredentialReadableBy": [
             "cos-agent-a"
-          ]
+          ],
+          "outputEnabled": true
         }
       },
       "cos-github": {
@@ -200,7 +201,8 @@
             "cos_send_telegram",
             "cos_vault",
             "cos_github_issues",
-            "cos_shared_lookup"
+            "cos_shared_lookup",
+            "cos_output"
           ],
           "deny": [
             "gateway"

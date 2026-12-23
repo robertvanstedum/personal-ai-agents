@@ -15,3 +15,15 @@ def test_013_does_not_drain_unknown_or_barriers():
     assert "DELETE FROM guild.mc_turn_barrier" not in text
     trial = (SQL / "chat_pair_trial.sql").read_text()
     assert "Do not stack on 011" in trial
+
+
+def test_014_drops_class_claim_and_fail_closes_missing_marker():
+    text = (SQL / "014_pair_drop_class_claim.sql").read_text()
+    assert "DROP INDEX IF EXISTS guild.mc_one_class_claim" in text
+    assert "IS DISTINCT FROM 'split_v1'" in text
+    assert "IS DISTINCT FROM 'chat_pair_v1'" in text
+    assert "NOT IN" not in text
+    assert "DELETE FROM guild.mc_turn_ledger" not in text
+    assert "DELETE FROM guild.mc_turn_barrier" not in text
+    assert "state = 'claimed'" in text
+    assert "mc_pair_first" in text and "mc_one_chat_claim" in text
