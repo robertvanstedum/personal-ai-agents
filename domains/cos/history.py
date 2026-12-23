@@ -291,10 +291,13 @@ class History:
             current = self._turn_locked(conversation_id, turn_id)
             if current["status"] in _TERMINAL:
                 return current
-            fence()
+            marked = fence()
             if current.get("failure_code") == "owner_stop":
                 return current
-            return self._append_turn_locked(dict(current, status="failed", failure_code="owner_stop"))
+            update = dict(current, status="failed", failure_code="owner_stop")
+            if isinstance(marked, str) and marked:
+                update["reply_text"] = _bounded_reply(marked)
+            return self._append_turn_locked(update)
 
     def fail(self, conversation_id: str, turn_id: str, code: str) -> dict:
         with self._locked():

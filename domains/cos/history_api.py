@@ -36,7 +36,12 @@ def create_blueprint(history: History, *, resolve_owner: Callable, stop_turn=Non
         if stop_turn is None:
             return jsonify({"error": "stop_unavailable"}), 503
         try:
-            turn = history.stop(conversation_id, turn_id, lambda: stop_turn(turn_id))
+            def fence():
+                stop_turn(turn_id)
+                from domains.cos import send_now
+                partial = send_now.partial_for(conversation_id, turn_id)
+                return send_now.stop_marker(partial) if partial else None
+            turn = history.stop(conversation_id, turn_id, fence)
         except HistoryRefused as exc:
             return refused(exc)
         except (OSError, RuntimeError):

@@ -2,7 +2,7 @@ const fs=require('node:fs'),vm=require('node:vm'),test=require('node:test'),asse
 const root=require('node:path').join(__dirname,'../../..');
 const hist=fs.readFileSync(root+'/domains/cos/static/cos-history-ui.js','utf8'), html=fs.readFileSync(root+'/domains/cos/templates/cos_ui.html','utf8');
 function fixture(){
- const polls=[],words={},h={append(b){this.b=b},querySelector(){return words}},c={document:{createElement:()=>({isConnected:true,remove(){this.isConnected=false}})},cid:'A',generation:1,window:{},state:{},api:async()=>({stop_requested:true}),reload:async()=>{},refreshList(){},signature:'',sleep:()=>new Promise(done=>polls.push(done)),cosWriteHeaders:()=>({}),fetch:async url=>({status:202,json:async()=>url==='/ui/send'?{turn:'one'}:{state:'running',progress:'Stale progress'}})};
+ const polls=[],words={},h={append(b){this.b=b},querySelector(){return words}},c={document:{createElement:()=>({isConnected:true,remove(){this.isConnected=false},dataset:{}})},cid:'A',generation:1,window:{},state:{},stoppedTurns:new Set(),api:async()=>({stop_requested:true}),reload:async()=>{},refreshList(){},signature:'',sleep:()=>new Promise(done=>polls.push(done)),cosWriteHeaders:()=>({}),fetch:async url=>({status:202,json:async()=>url==='/ui/send'?{turn:'one'}:{state:'running',progress:'Stale progress'}})};
  vm.createContext(c);
  vm.runInContext(hist.slice(hist.indexOf('  function stopButton('),hist.indexOf('  async function reload('))+html.slice(html.indexOf('async function runTurn('),html.indexOf('const PENDING_WORDS')),c);
  c.window.cosHistory=c;c.runTurn({request_id:'1',conversation_id:'A'},h);return {c,h,polls,words}

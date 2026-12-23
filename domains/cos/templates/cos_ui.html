@@ -430,7 +430,9 @@ async function runTurn(payload, thinking) {
   let stopped = false;
   const stop = window.cosHistory?.stopButton(payload.conversation_id, 't-' + payload.request_id.replaceAll('-', ''), () => {
     stopped = true;
-    thinking.querySelector('.msg-thinking-text').textContent = 'Stop confirmed. Background work may still finish and incur cost.';
+    if (thinking.dataset) thinking.dataset.stopConfirmed = '1';
+    const words = thinking.querySelector('.msg-thinking-text');
+    if (words) words.textContent = 'Stop confirmed. Background work may still finish and incur cost.';
   });
   if (stop) thinking.append(stop);              // a small Stop inside the working line, not a bar of its own
   const started = Date.now();
@@ -442,8 +444,9 @@ async function runTurn(payload, thinking) {
     catch (err) { continue; }            // a dropped poll is retried; the turn keeps running on the server
     const d = await r.json().catch(() => ({}));
     if (d.state === 'running') {
-      if (stopped) continue;
-      thinking.querySelector('.msg-thinking-text').textContent = d.progress || ('Working… ' + (d.seconds || 0) + ' s');
+      if (stopped || thinking.dataset?.stopConfirmed) continue;
+      const words = thinking.querySelector('.msg-thinking-text');
+      if (words && thinking.isConnected !== false) words.textContent = d.progress || ('Working… ' + (d.seconds || 0) + ' s');
       continue;
     }
     return { resp: r, data: d };

@@ -9,7 +9,8 @@
   hero.remove();   // it comes back after the first read, and only if the chat is empty
   const base = location.pathname.replace(/\/ui(?:\/[^/]*)?\/?$/, '') + '/ui/';
   const reviewLink = document.querySelector('[data-native-review-thread]');
-  let voiceConversation = null, cid = null, conversation = null, before = null, next = null, busy = false, viewingEarlier = false, generation = 0, signature = '';
+  let voiceConversation = null, cid = null, conversation = null, before = null, next = null, busy = false, viewingEarlier = false, generation = 0, signature = '', reloadToken = 0;
+  const stoppedTurns = new Set();
   const storage = (key, value) => { try { if (value !== undefined) sessionStorage.setItem(key, value); return sessionStorage.getItem(key); } catch (_) { return null; } };
   let device; try { device = localStorage.getItem('minimoi-device'); if (!device) { device = crypto.randomUUID(); localStorage.setItem('minimoi-device', device); } } catch (_) { device = 'browser'; }
   const draftKey = () => 'cos-draft:' + cid;
@@ -45,8 +46,9 @@
       try {
         const result = await api('history/conversations/' + encodeURIComponent(conversationId) + '/turns/' + encodeURIComponent(turnId) + '/stop', {});
         if (!current()) { refreshList(true); return; }
-        if (result.stop_requested === true) onStopped?.();
+        if (result.stop_requested === true) { stoppedTurns.add(turnId); onStopped?.(); }
         button.textContent = result.stop_requested ? 'Stop requested' : 'Answer already saved';
+        button.dataset.stopState = result.stop_requested ? 'requested' : 'saved';
         state.textContent = result.stop_requested ? 'Stop requested; already-started work may still finish.' : 'Saved';
         signature = ''; await reload();
       } catch (err) {
@@ -59,21 +61,37 @@
     };
     return button;
   }
+  function replyState(turn) {
+    const stopped = turn.failure_code === 'owner_stop' || stoppedTurns.has(turn.turn_id);
+    if (turn.reply_text && !stopped) return {kind: 'answer', text: turn.reply_text};
+    if (stopped) return {kind: 'stop', text: turn.reply_text || 'Stop requested. No late answer will be saved. Already-started work may still finish and incur cost.'};
+    if (turn.status === 'pending') return {kind: 'pending', text: 'Working on it'};
+    return {kind: 'interrupted', text: 'This reply was interrupted. Your message is saved.'};
+  }
+  function stopRequestedChip() {
+    const label = document.createElement('button');
+    label.type = 'button'; label.className = 'btn-mini'; label.disabled = true;
+    label.textContent = 'Stop requested'; label.dataset.stopState = 'requested';
+    return label;
+  }
   async function reload(earlier = false) {
-    if (!cid || busy || input.disabled || window.cosTurnRunning || (viewingEarlier && !earlier)) return;
-    const selected = cid, epoch = generation;
+    const holdRun = window.cosTurnRunning && !stoppedTurns.size;
+    if (!cid || busy || input.disabled || holdRun || (viewingEarlier && !earlier)) return;
+    const selected = cid, epoch = generation, token = ++reloadToken;
     const d = await api('history/conversations/' + encodeURIComponent(cid) + '/turns?limit=50' + (earlier && before ? '&before_seq=' + before : ''));
-    if (selected !== cid || epoch !== generation || input.disabled || window.cosTurnRunning) return;
+    if (token !== reloadToken || selected !== cid || epoch !== generation || input.disabled) return;
+    if (window.cosTurnRunning && !stoppedTurns.size) return;
     const sig = JSON.stringify(d); if (!earlier && sig === signature) return;
     signature = sig; before = d.next_before_seq; document.dispatchEvent(new CustomEvent('cos:turns-changed', {detail: {id: cid}}));
     const frag = document.createDocumentFragment();
     for (const turn of d.items) {
       frag.append(row('You', turn.user_text, turn.turn_id, turn.created_at));
-      if (turn.reply_text) frag.append(row('CoS', turn.reply_text, turn.turn_id, turn.answered_at || turn.created_at));
+      const view = replyState(turn);
+      if (view.kind === 'answer') frag.append(row('CoS', view.text, turn.turn_id, turn.answered_at || turn.created_at));
       else {
-        const stopped = turn.failure_code === 'owner_stop';
-        const reply = row('CoS', stopped ? 'Stop requested. No late answer will be saved. Already-started work may still finish and incur cost.' : turn.status === 'pending' ? 'Working on it' : 'This reply was interrupted. Your message is saved.', turn.turn_id, turn.created_at);
-        if (turn.status === 'pending' && turn.channel !== 'voice') reply.append(stopButton(cid, turn.turn_id));
+        const reply = row('CoS', view.text, turn.turn_id, turn.created_at);
+        if (view.kind === 'stop') reply.append(stopRequestedChip());
+        else if (view.kind === 'pending' && turn.channel !== 'voice') reply.append(stopButton(cid, turn.turn_id));
         frag.append(reply);
       }
       const p = pending();
@@ -95,12 +113,16 @@
       // The greeting stays at the top of a chat that started empty in this view, so it scrolls away instead of vanishing
       // on the next refresh; a chat opened with turns already in it never shows it.
       const keepHero = hero.isConnected && hero.dataset.conversation === (cid || '');
-      const live = [...log.querySelectorAll('[data-live-spoken]')];
+      const live = [...log.querySelectorAll('[data-live-spoken], .msg-thinking')];
       log.replaceChildren(frag);
       if (keepHero) log.prepend(hero);
       else if (!d.items.length && !(d.notes || []).length) { greet(); hero.dataset.conversation = cid || ''; log.append(hero); }
       const have = new Set([...log.querySelectorAll('.msg-text')].map((n) => (n.textContent || '').trim()));
       for (const node of live) {
+        if (node.classList?.contains('msg-thinking')) {
+          if (node.dataset?.stopConfirmed || node.querySelector('[data-stop-state="requested"]')) log.append(node);
+          continue;
+        }
         const t = (node.querySelector('.msg-text')?.textContent || '').trim();
         if (t && !have.has(t)) { log.append(node); have.add(t); }
       }
@@ -185,7 +207,7 @@
       } catch (_) { return false; }
     },
     requestId(text, files) { const previous=pending(), key=JSON.stringify([text, files.map(f=>f.file_id)]); if(previous && previous.key!==key){state.textContent='Checking the previous message before sending another.';return null;} const id=previous?.id || crypto.randomUUID(); storage(pendingKey(),JSON.stringify({id,key,text,files})); state.textContent='Checking…'; return id; },
-    confirm(h, operation) { const receipt = operation && ((['note_save','reminder_set'].includes(operation.type) && ['saved','deduplicated'].includes(operation.status) && operation.operation_id) || (operation.type==='session_reset' && operation.status==='reset')); if (h?.saved || receipt) {clearPending();state.textContent='Saved';} else state.textContent='Save not confirmed'; refreshList(); },
+    confirm(h, operation) { const receipt = operation && ((['note_save','reminder_set'].includes(operation.type) && ['saved','deduplicated'].includes(operation.status) && operation.operation_id) || (operation.type==='session_reset' && operation.status==='reset')); if (h?.failure_code === 'owner_stop') {clearPending();state.textContent='Stop requested; already-started work may still finish.';} else if (h?.saved || receipt) {clearPending();state.textContent='Saved';} else state.textContent='Save not confirmed'; refreshList(); },
     adopt(id, text, files) { const previous=pending(); if(previous && previous.id!==id){state.textContent='Checking the previous message before sending another.';return null;} storage(pendingKey(),JSON.stringify({id,key:JSON.stringify([text, files.map(f=>f.file_id)]),text,files})); state.textContent='Checking…'; return id; },
     uncertain(h) { if(h?.refused){clearPending();state.textContent='Not saved';}else state.textContent='Checking…'; }
   };

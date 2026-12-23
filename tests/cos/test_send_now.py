@@ -97,6 +97,52 @@ def test_voice_and_pending_approval_untouched(dev):
     assert not dev.fences
 
 
+def test_stop_during_generation_records_owner_stop_without_late_answer(dev, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(dev, "_bindings", SimpleNamespace(revoke=lambda *a: True))
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def chat(prompt, context, tools):
+        calls.append(prompt)
+        send_now.fragment("Unfinished generation fragment")
+        started.set()
+        assert release.wait(6)
+        return "late saved reply that must not become the answer"
+
+    monkeypatch.setattr(dev._backend, "call_backend", chat)
+    body = command(dev, "Write the long answer", background=True)
+    tid = history.turn_id_for(body["request_id"])
+    pending = post(dev, body)
+    assert pending.status_code == 202 and started.wait(3)
+    assert send_now.partial_for(dev.cid, tid) == "Unfinished generation fragment"
+    path = f"/ui/history/conversations/{dev.cid}/turns/{tid}/stop"
+    data = b"{}"
+    stopped = dev.app.test_client().post(path, headers={**OWNER, **signed("owner:1", path, data)}, data=data)
+    assert stopped.status_code == 200 and stopped.json["stop_requested"] is True
+    assert stopped.json["turn"]["failure_code"] == "owner_stop"
+    assert "Unfinished generation fragment" in (stopped.json["turn"].get("reply_text") or "")
+    release.set()
+    handle = pending.json["turn"]
+    for _ in range(160):
+        answer = dev.app.test_client().get("/ui/turn/" + handle).json
+        if answer.get("state") == "done":
+            break
+        time.sleep(.01)
+    assert answer.get("state") == "done"
+    assert answer.get("history", {}).get("failure_code") == "owner_stop"
+    assert answer.get("history", {}).get("reply_saved") is False
+    assert "late saved reply" not in str(answer.get("reply") or "")
+    recorded = dev._history.turn(dev.cid, tid)
+    assert recorded["failure_code"] == "owner_stop" and recorded["status"] == "failed"
+    assert recorded["user_text"] == "Write the long answer"
+    assert "late saved reply" not in (recorded.get("reply_text") or "")
+    assert "Unfinished generation fragment" in (recorded.get("reply_text") or "")
+    again = post(dev, dict(body, background=False))
+    assert again.status_code == 409
+    assert len(calls) == 1
+
+
 def test_completed_turn_wins_and_feature_is_dev_only(dev,monkeypatch):
     first=post(dev,command(dev,"hello")).json
     ask=command(dev,"Correction",interrupt_turn=first["history"]["turn_id"], send_now=True)

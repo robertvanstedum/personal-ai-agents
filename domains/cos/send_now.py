@@ -43,6 +43,20 @@ def fragment(text):
                 item[1] = (item[1] + text)[-12000:]
 
 
+def partial_for(conversation_id, turn_id):
+    """Latest streamed text for an in-flight begin(), or None if this turn is not generating."""
+    with _guard:
+        item = _active.get((conversation_id, turn_id))
+        return None if item is None else item[1]
+
+
+def stop_marker(partial):
+    marker = "Stopped · unfinished reply. Actions already started may still finish."
+    if partial:
+        marker += "\nPartial (latest available text)\n" + partial
+    return marker
+
+
 def validate(body, binding, channel, history, operation):
     if (not enabled() or not history or history.environment != "dev" or channel != "html_text"
             or not isinstance(binding, dict) or binding.get("origin") != "owner"
@@ -87,10 +101,8 @@ def admission(body, stop, prior):
             raise HistoryRefused("stop_unconfirmed") from exc
         with _guard:
             partial = item[1]
-        marker = "Stopped · unfinished reply. Actions already started may still finish."
-        if partial:
-            marker += "\nPartial (latest available text)\n" + partial
-        stopped = history._append_turn_locked(dict(active[0], status="failed", failure_code="owner_stop", reply_text=marker))
+        stopped = history._append_turn_locked(dict(active[0], status="failed", failure_code="owner_stop",
+                                                   reply_text=stop_marker(partial)))
         prior.update(stopped)
     return check
 
