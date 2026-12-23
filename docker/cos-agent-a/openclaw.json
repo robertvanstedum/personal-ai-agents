@@ -199,7 +199,8 @@
             "cos_send_to_mc",
             "cos_send_telegram",
             "cos_vault",
-            "cos_github_issues"
+            "cos_github_issues",
+            "cos_shared_lookup"
           ],
           "deny": [
             "gateway"
