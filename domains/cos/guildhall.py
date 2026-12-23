@@ -157,7 +157,9 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             # The claim changes when Records re-issues a claim for the same turn; the turn's identity does not.
             encoded=json.dumps({k:v for k,v in value.items() if k!='claim_id'},sort_keys=True,separators=(',',':'))
             digest=hashlib.sha256(encoded.encode()).hexdigest()
-        except (ValueError,KeyError,TypeError,AttributeError):return jsonify(error='Invalid authenticated meeting turn'),400
+        except (ValueError,KeyError,TypeError,AttributeError):
+            _log.warning('guildhall cos turn refused: invalid body')
+            return jsonify(error='Invalid authenticated meeting turn'),400
         facts=None
         if verifier is not None:
             with db() as c:
@@ -165,7 +167,10 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             if old is None:
                 # Records decides before anything is recorded here: a refused turn leaves no uncertain row.
                 facts=verifier.admit(value)
-                if facts is None:return jsonify(error='Records did not admit this meeting turn'),409
+                if facts is None:
+                    # No row is written for a refused turn, so this line is the only trace of it.
+                    _log.warning('guildhall cos turn %s refused: Records did not admit it',value['id'])
+                    return jsonify(error='Records did not admit this meeting turn'),409
                 if facts['trigger_text']!=value['trigger']['text']:
                     return jsonify(error='Turn text does not match the Records snapshot'),409
         with db() as c:

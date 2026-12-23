@@ -61,6 +61,21 @@ def test_admit_returns_verified_facts_from_records(rig):
     assert facts['binding']['origin'] == 'meeting' and facts['binding']['audience'] == turn['room']
 
 
+
+def test_the_owner_is_matched_by_the_member_id_and_bound_by_the_installations_principal(rig):
+    """Staging, 23 December 2026: the installation's principal became the portal's signed id ("2") while Records still
+    names the owner by the member id. Every meeting turn was then refused. The two are now told apart."""
+    turn = running_turn(rig)
+    signed = RecordsMeetingVerifier(BACKEND, rig.verifier._token, principal='2', session=rig.verifier.session)
+    assert signed.admit(payload(turn, 'anything')) is None                      # one value for both: refused
+    split = RecordsMeetingVerifier(BACKEND, rig.verifier._token, principal='2', member='robert',
+                                   session=rig.verifier.session)
+    facts = split.admit(payload(turn, 'anything'))
+    assert facts is not None and facts['owner_private'] is True
+    assert facts['binding']['principal'] == '2'                                 # tools check the installation's principal
+    assert split.still_admitted(turn['id'], turn['claim_id'], facts['room_generation']) is True
+
+
 def test_wrong_claim_room_or_missing_claim_is_not_admitted(rig):
     turn = running_turn(rig)
     assert rig.verifier.admit({**payload(turn, 'x'), 'claim_id': 'stale'}) is None

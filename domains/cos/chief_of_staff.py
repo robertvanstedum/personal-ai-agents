@@ -1151,8 +1151,10 @@ def _meeting_verifier():
         return None
     from domains.cos.meeting_verifier import RecordsMeetingVerifier
     from pathlib import Path as _Path
+    # The owner's member id in Records is not the installation's principal where that is the portal's signed id.
     return RecordsMeetingVerifier(url, lambda: _Path(token_file).read_text().strip(),
-                                  principal=os.environ.get("COS_OWNER_PRINCIPAL", "robert"))
+                                  principal=os.environ.get("COS_OWNER_PRINCIPAL", "robert"),
+                                  member=os.environ.get("COS_MEETING_OWNER_MEMBER", "").strip() or None)
 
 
 def _meeting_open():

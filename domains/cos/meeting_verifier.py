@@ -29,10 +29,16 @@ ADMIT_DEADLINE_S = 5.0
 
 
 class RecordsMeetingVerifier:
-    def __init__(self, base_url: str, token, *, principal: str = "robert", session=None, clock=time.monotonic):
+    def __init__(self, base_url: str, token, *, principal: str = "robert", member: str | None = None, session=None,
+                 clock=time.monotonic):
+        """``principal``: the owner as this installation names them (it goes into the turn's binding, as for a chat).
+        ``member``: the owner's member id in Records, which is what a meeting's messages and member list carry.
+        They were one value until the installation's principal became the portal's signed id; a meeting was then
+        refused because Records still says the member id. Unset, the member id is the principal, as before."""
         self.base = base_url.rstrip("/")
         self._token = token
         self.principal = principal
+        self.member = member or principal
         self.session = session or requests.Session()
         if hasattr(self.session, "trust_env"):
             self.session.trust_env = False
@@ -85,11 +91,11 @@ class RecordsMeetingVerifier:
         people = snap.get("room_members") or []
         if (snap.get("id") != turn_id or snap.get("room") != room or snap.get("claim_id") != claim_id
                 or snap.get("addressee") != "cos" or snap.get("state") != "running" or snap.get("discussion_reply")
-                or trigger.get("actor") != self.principal or trigger.get("kind") != "message"
+                or trigger.get("actor") != self.member or trigger.get("kind") != "message"
                 or trigger.get("origin") is not None or not isinstance(trigger.get("text"), str)
                 or not trigger["text"].strip() or not isinstance(snap.get("generation"), str) or not snap["generation"]):
             return None
-        return {"members": people, "owner_private": owner_private(people, self.principal),
+        return {"members": people, "owner_private": owner_private(people, self.member),
                 # Review S5: the quoted meeting context comes from the snapshot too, never the worker's body.
                 "context": {"room": room, "brief": snap.get("brief"), "transcript": snap.get("transcript"),
                             "coverage": snap.get("coverage")},
@@ -133,7 +139,7 @@ class RecordsMeetingVerifier:
             return False
         turn = body.get("turn") if body is not None else None
         return (isinstance(turn, dict) and body.get("generation") == generation
-                and owner_private(turn.get("room_members"), self.principal))
+                and owner_private(turn.get("room_members"), self.member))
 
     def watch(self, turn_id: str, claim_id: str, generation: str, on_lost, *, interval_s: float = 1.0):
         """Start the once-a-second re-admission. Returns a ``stop()`` callable for the turn's ``finally``."""
