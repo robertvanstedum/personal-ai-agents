@@ -161,13 +161,11 @@ def test_openai_voice_asks_for_one_named_model(monkeypatch):
     assert asked.get("model") == provider._DEFAULT_MODEL == minted["model"]
 
 
-@pytest.mark.xfail(reason="openai_realtime returns its own constant; the session.model in the provider's answer is never read", **GAP)
 def test_openai_voice_reports_the_model_the_provider_opened_the_session_on(monkeypatch):
     minted, _, _ = openai_mint(monkeypatch, {"model": "gpt-realtime-2.1-mini"})
     assert minted["model"] == "gpt-realtime-2.1-mini"
 
 
-@pytest.mark.xfail(reason="with no model in the provider's answer the requested constant is still reported as the model", **GAP)
 @pytest.mark.parametrize("session", [None, {}, {"model": ""}])
 def test_openai_voice_says_unknown_when_the_provider_names_no_model(monkeypatch, session):
     minted, _, _ = openai_mint(monkeypatch, session)
@@ -185,11 +183,10 @@ def xai_mint(monkeypatch, extra):
 
 def test_xai_voice_asks_for_an_alias_not_a_version(monkeypatch):
     minted, provider = xai_mint(monkeypatch, {})
-    assert minted["model"] == provider._DEFAULT_MODEL
     assert provider._DEFAULT_MODEL.endswith("-latest")      # an alias: which version answers is the provider's choice
+    assert minted["model"] == "unknown"
 
 
-@pytest.mark.xfail(reason="xai_voice returns the alias it asked for; nothing reads a model from the provider", **GAP)
 def test_xai_voice_reports_the_version_the_provider_names(monkeypatch):
     minted, _ = xai_mint(monkeypatch, {"model": "grok-voice-2026-11"})
     assert minted["model"] == "grok-voice-2026-11"
@@ -200,7 +197,6 @@ def test_the_managed_voice_session_refuses_a_model_it_did_not_ask_for():
     assert "MODEL" in source and "session.updated" in source     # the one voice path that checks; tests/test_controlled_realtime_sideband.py exercises it
 
 
-@pytest.mark.xfail(reason="voice_control_session, _usage and _call have no model column: the checked model is not kept", **GAP)
 def test_the_managed_voice_session_keeps_the_model_it_checked():
     source = (ROOT / "core/realtime_voice/controlled_session.py").read_text()
     tables = [line for line in source.splitlines() if "CREATE TABLE IF NOT EXISTS voice_control_" in line]
@@ -240,7 +236,6 @@ def backend_model():
     return grok_backend._MODEL
 
 
-@pytest.mark.xfail(reason="grok_backend records its constant; the answer's model is ignored", **GAP)
 def test_the_direct_grok_backend_records_the_model_in_the_answer(monkeypatch, tmp_path):
     usage = SimpleNamespace(prompt_tokens=5, completion_tokens=1, prompt_tokens_details=None)
     row, _ = grok_record(monkeypatch, tmp_path, SimpleNamespace(model="grok-4.3-1105", usage=usage))

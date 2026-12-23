@@ -243,12 +243,15 @@ def mint_ephemeral_credential(
     client_secret = data.get("value")
     if not client_secret:
         raise OpenAIRealtimeError("OpenAI response missing client secret value")
+    session = data.get("session") if isinstance(data, dict) else None
+    named = session.get("model") if isinstance(session, dict) else None
+    served = named.strip() if isinstance(named, str) and named.strip() and "\n" not in named else "unknown"
 
     return {
         "provider": "openai",
         "client_secret": client_secret,
         "expires_at": data.get("expires_at"),
-        "model": _DEFAULT_MODEL,
+        "model": served,
     }
 
 
