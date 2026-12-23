@@ -67,6 +67,8 @@ CORE_TESTS = (
     "tests/test_deploy_command_size.py",
     # A compose edit must not bind a folder from inside one an agent container can write.
     "tests/test_compose_mc_repo_binds.py",
+    # Two test files with one name stop the nightly run before it runs anything.
+    "tests/ci/test_test_module_names.py",
 )
 
 # The test harness: every test depends on these, so a change runs everything.

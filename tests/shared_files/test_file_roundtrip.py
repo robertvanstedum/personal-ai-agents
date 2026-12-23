@@ -1,7 +1,7 @@
 from base64 import b64decode
 from cryptography.fernet import Fernet
 from core.shared_files.archive import archive,recover
-from test_archive import Vault
+from test_file_archive import Vault
 from test_resolver import case
 
 

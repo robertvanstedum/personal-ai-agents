@@ -10,7 +10,7 @@ import pytest
 import requests
 from flask import Flask
 
-from test_worker import env  # noqa: F401
+from test_rooms_worker import env  # noqa: F401
 from test_cos_meeting_verifier import rig  # noqa: F401
 from worker_helpers import FakeRelay, Session
 from core.recent_talk import MeetingTalk

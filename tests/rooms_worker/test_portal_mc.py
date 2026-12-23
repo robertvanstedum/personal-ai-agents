@@ -1,6 +1,6 @@
 from types import SimpleNamespace as NS
 from services.rooms_worker.portal_mc import PortalMC, PATH
-from test_worker import env
+from test_rooms_worker import env
 from uuid import uuid4
 import pytest
 

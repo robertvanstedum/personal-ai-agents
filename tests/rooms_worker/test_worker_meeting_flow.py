@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from test_worker import env, _load, BACKEND
+from test_rooms_worker import env, _load, BACKEND
 from rooms_helpers import RECORDS_DIR
 from worker_helpers import FakeRelay, Session
 from services.rooms_worker.clients import Records

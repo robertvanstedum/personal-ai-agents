@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from domains.records import room_approval as RA
-from test_worker import env  # noqa: F401  (fixture)
+from test_rooms_worker import env  # noqa: F401  (fixture)
 
 CARD = {"code": "P-AB12", "source_ref": "c-0123456789ab", "payload_digest": "sha256:" + "a" * 64,
         "summary": "Open an issue in the build repository: Guildhall approvals need a receipt."}

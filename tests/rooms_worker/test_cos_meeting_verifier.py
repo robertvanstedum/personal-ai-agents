@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from flask import Flask
 
-from test_worker import env, _load, BACKEND  # noqa: F401
+from test_rooms_worker import env, _load, BACKEND  # noqa: F401
 from worker_helpers import FakeRelay, Session
 from services.rooms_worker.clients import Records
 from services.rooms_worker.journal import TurnJournal
