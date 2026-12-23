@@ -55,21 +55,53 @@ def adapter(environ=None) -> TurnSpend | None:
         raise SpendRefused("turn spend ledger is unavailable") from exc
 
 
-def usage_from_response(result):
-    """USD from a provider receipt only. Tokens and missing cost stay unknown."""
-    payload = result
-    json_fn = getattr(result, "json", None)
-    if callable(json_fn):
+def _stream_response(result) -> bool:
+    """True when the object is an unread SSE/stream body. Do not call .json() on it."""
+    headers = getattr(result, "headers", None)
+    if headers is not None:
         try:
-            payload = json_fn()
-        except (TypeError, ValueError, AttributeError):
-            return None
+            ctype = str(headers.get("Content-Type") or headers.get("content-type") or "")
+        except (TypeError, AttributeError):
+            ctype = ""
+        if "event-stream" in ctype.lower():
+            return True
+    request = getattr(result, "request", None)
+    if request is not None and getattr(request, "stream", False):
+        return True
+    return False
+
+
+def usage_from_response(result):
+    """USD from a trusted provider receipt only.
+
+    Tokens, missing cost, bools, conflicting fields, and unread streams stay
+    unknown. Never consume an SSE body here — the caller still needs first
+    progress, Stop, and run-id bind before any tool fires.
+    """
+    if result is None or _stream_response(result):
+        return None
+    payload = result
+    if not isinstance(result, dict):
+        json_fn = getattr(result, "json", None)
+        if callable(json_fn):
+            try:
+                payload = json_fn()
+            except (TypeError, ValueError, AttributeError):
+                return None
     if not isinstance(payload, dict):
         return None
-    usage = payload.get("usage")
-    raw = payload.get("cost_usd")
-    if raw is None and isinstance(usage, dict):
-        raw = usage.get("cost_usd")
+    usage = payload.get("usage") if "usage" in payload else None
+    top = payload.get("cost_usd") if "cost_usd" in payload else None
+    nested = usage.get("cost_usd") if isinstance(usage, dict) and "cost_usd" in usage else None
+    if isinstance(top, bool) or isinstance(nested, bool):
+        return None
+    if top is not None and nested is not None:
+        try:
+            if float(top) != float(nested):
+                return None
+        except (TypeError, ValueError):
+            return None
+    raw = top if top is not None else nested
     if raw is None:
         return None
     try:

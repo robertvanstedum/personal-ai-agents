@@ -73,6 +73,22 @@ def test_usage_from_response_takes_cost_usd_only():
     assert usage_from_response({"usage": {"prompt_tokens": 9, "completion_tokens": 3}}) is None
     assert usage_from_response({"ok": True}) is None
     assert usage_from_response({"cost_usd": -1}) is None
+    assert usage_from_response({"cost_usd": False}) is None
+    assert usage_from_response({"cost_usd": 0, "usage": {"cost_usd": 0.2}}) is None
+    assert usage_from_response({"cost_usd": 0.02, "usage": {"cost_usd": 0.02}}) == 0.02
+
+
+def test_usage_from_response_does_not_consume_a_stream():
+    import io
+    import requests
+    body = b'data: {"delta":"first"}\n\ndata: [DONE]\n\n'
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = "text/event-stream"
+    response.raw = io.BytesIO(body)
+    assert usage_from_response(response) is None
+    assert response.raw.tell() == 0
+    assert response.raw.read() == body
 
 
 def test_flag_on_settles_when_the_receipt_has_cost_usd(tmp_path):
