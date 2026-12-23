@@ -452,6 +452,7 @@ class TasksAdapter:
                     return refused("task_not_found")
                 data = {k: t[k] for k in ("task_id", "state", "lead", "holder", "outcome", "done_when", "parent_ref",
                                           "fence_generation", "waiting")}
+                data["reason"] = t.get("reason")        # why it failed, waits or was sent back; "failed" alone explains nothing
                 data["artifact_sets"] = [{"digest": s["digest"], "submitted_by": s["submitted_by"],
                                           "artifacts": len(s["artifacts"])} for s in t["artifact_sets"]]
                 data["reviews"] = [{**{k: r[k] for k in ("reviewer", "verdict", "reviewed_set_digest",
