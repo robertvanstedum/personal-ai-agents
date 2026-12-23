@@ -11,7 +11,9 @@ from pathlib import Path
 
 from .broker import Broker, Context
 from .dropbox_live import DropboxLive
+from .dropbox_oauth import STORE_ENV, access_token
 from .register import load
+from .secret_store import SecretRefused
 
 FLAG = "MINIMOI_DROPBOX"
 TOKEN_ENV = "MINIMOI_DROPBOX_TOKEN_FILE"
@@ -23,7 +25,12 @@ def enabled(environ=None):
     return env.get(FLAG) == "1"
 
 
-def _token(environ):
+def _token(environ, *, post=None, now=None):
+    if environ.get(STORE_ENV):
+        try:
+            return access_token(environ, post=post, now=now)
+        except SecretRefused as exc:
+            raise PermissionError from exc
     raw = environ.get(TOKEN_ENV)
     if not raw:
         raise PermissionError
@@ -64,7 +71,7 @@ def enroll(environ=None, *, transport=None):
     if env.get(FLAG) != "1":
         raise PermissionError
     reg = registry(env)
-    live = transport or DropboxLive(_token(env))
+    live = transport or DropboxLive(_token(env, post=None))
     access = {space: live.enroll(folder) for space, folder in reg["approved"].items()}
     for space, folder in reg["approved"].items():
         got = access[space]

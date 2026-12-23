@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Owner Dropbox consent. PKCE + localhost callback. Does not print tokens.
+
+Staging MINIMOI_DROPBOX stays off. This only writes the 0600 oauth store.
+
+  1. In Dropbox App Console for MiniMoi Working Files, add Redirect URI:
+     http://127.0.0.1:18791/oauth/dropbox
+  2. Put the App key (not the secret, not an access token) in a 0600 file:
+     chmod 600 /path/to/dropbox-app-key
+     export MINIMOI_DROPBOX_APP_KEY_FILE=/path/to/dropbox-app-key
+     export MINIMOI_DROPBOX_OAUTH_STORE=/path/to/dropbox-oauth.json
+  3. PYTHONPATH=<repo> python3 scripts/dropbox_oauth_authorize.py
+  4. Open the printed URL, click Allow.
+
+Do not paste keys or tokens into chat.
+"""
+from __future__ import annotations
+
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from core.shared_files.dropbox_oauth import STORE_ENV, begin, finish
+from core.shared_files.secret_store import FileSecretStore, SecretRefused
+
+
+class _Catch(BaseHTTPRequestHandler):
+    result = None
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path.rstrip("/") != "/oauth/dropbox":
+            self.send_response(404)
+            self.end_headers()
+            return
+        q = parse_qs(parsed.query)
+        _Catch.result = {k: (v[0] if v else "") for k, v in q.items()}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"MiniMoi saved Dropbox consent. You can close this tab.")
+
+    def log_message(self, format, *args):
+        return
+
+
+def _wait(redirect_uri: str, timeout=300):
+    parsed = urlparse(redirect_uri)
+    host, port = parsed.hostname, parsed.port
+    if parsed.scheme != "http" or host not in ("127.0.0.1", "localhost") or not port:
+        raise SecretRefused("localhost redirect required")
+    server = HTTPServer((host, port), _Catch)
+    server.timeout = 1
+    waited = 0
+    try:
+        while _Catch.result is None and waited < timeout:
+            server.handle_request()
+            waited += 1
+    finally:
+        server.server_close()
+    if _Catch.result is None:
+        raise SecretRefused("oauth callback timed out")
+    return _Catch.result
+
+
+def main():
+    try:
+        session = begin()
+    except SecretRefused as exc:
+        print("need App key file and oauth store path:", exc, file=sys.stderr)
+        return 2
+    print("Redirect URI (add in Dropbox App Console if missing):")
+    print(session["redirect_uri"])
+    print("Open this URL and click Allow:")
+    print(session["url"])
+    try:
+        got = _wait(session["redirect_uri"])
+        if got.get("error"):
+            print("Dropbox refused consent.", file=sys.stderr)
+            return 3
+        record = finish(session, code=got.get("code") or "", state=got.get("state") or "")
+        import os
+        dest = os.environ.get(STORE_ENV)
+        if not dest:
+            print("set MINIMOI_DROPBOX_OAUTH_STORE to an absolute 0600 path", file=sys.stderr)
+            return 2
+        FileSecretStore(dest).write(record)
+    except SecretRefused as exc:
+        print("consent was not saved:", type(exc).__name__, file=sys.stderr)
+        return 3
+    print("Consent saved. Staging Dropbox flag is still off.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
