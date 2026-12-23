@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.host_bash import BASH, REASON
 from test_staging_environment import (  # noqa: F401  (shell is a fixture)
     FAKE_DOCKER, PROD, SCRIPTS, STAGING, _compose_config, _git, _load, _staging_world, _up, _write_exe, shell)
 
@@ -278,7 +279,9 @@ def _run_block(block, *, services, layer, active, image="portal:tag", prelude=""
              + '"; fi; }',
              'expected_image() { echo "portal:tag"; }', 'wait_for_container_health() { calls+=("health $*"); }',
              prelude, block, 'printf "%s\\n" "${calls[@]}"', 'echo "RECREATED=${WITNESS_RECREATED:-unset}"']
-    return subprocess.run(["bash", "-c", "\n".join(lines)], capture_output=True, text=True, timeout=5)
+    if BASH is None:
+        pytest.skip(REASON)
+    return subprocess.run([BASH, "-c", "\n".join(lines)], capture_output=True, text=True, timeout=5)
 
 
 def test_the_scoped_deploy_refreshes_an_active_witness_and_never_starts_an_inactive_one(tmp_path):
