@@ -40,12 +40,16 @@ test('saved note arrives before ledger finalization after lost ack',()=>{
 // Exercise the production stream controller, not just the recovery reducer.
 const conversation = await readFile(new URL('../minimoi_portal/guild_ui/static/js/conversation.js', import.meta.url), 'utf8');
 const {runInNewContext} = await import('node:vm');
+// The real binder: it decides whether a stream's events still belong to the chat on screen.
+const binder = await readFile(new URL('../minimoi_portal/guild_ui/static/js/reconnect_candidate.js', import.meta.url), 'utf8');
+const {createBinder} = await import('data:text/javascript;base64,'+Buffer.from(binder).toString('base64'));
 async function disconnected(events, throwsBeforeAck=false) {
  const states=[], lost=[], failures=[];
  const control={addEventListener(){}};
  const li={dataset:{},querySelector:()=>control,remove(){},stopTicking(){}};
  const data=events.map(e=>JSON.stringify(e)+'\n').join('');let read=false;
- const context={latestStreamRequest:null, AbortController,TextDecoder,Date,STREAM_LINE_CAP:100000,
+ const context={latestStreamRequest:null, streamBind:createBinder(), page:{chat_scope:'s1',conversation:{id:'c1'}},
+  AbortController,TextDecoder,Date,STREAM_LINE_CAP:100000,
   window:{addEventListener(){},removeEventListener(){}},streamLine:()=>li,
   apiStream:async()=>{if(throwsBeforeAck)throw Error('network');return {headers:{get:()=> 'application/x-ndjson'},body:{getReader:()=>({read:async()=>read?{done:true}:(read=true,{value:Buffer.from(data),done:false})})}}},
   turnBody:()=>({}),endLine(){},thread:{append(){}},platformLine(){},announce(){},follow(){},
@@ -56,7 +60,7 @@ async function disconnected(events, throwsBeforeAck=false) {
  const start=conversation.indexOf('async function streamMasterCraftsman(');
  const end=conversation.indexOf('function appendOffRecord(',start);
  runInNewContext(conversation.slice(start,end)+';globalThis.run=streamMasterCraftsman',context);
- await context.run({note:{request_id:'n1'},conversationId:'c1'});
+ await context.run({note:{request_id:'n1'},conversationId:'c1',chatScope:'s1'});
  return {lost,failures,latest:context.latestStreamRequest};
 }
 test('real stream loss after ack does not report execution failure',async()=>{
