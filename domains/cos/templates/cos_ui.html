@@ -105,6 +105,8 @@
         <div class="input-row">
           <input id="attach-input" type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.png,.jpg,.jpeg,.gif,.webp">
           <button id="btn-attach" type="button" title="Add a file or picture" aria-label="Attach a file">＋</button>
+          {# Send now sits with ⋯ on the left, as MC's tools row. Other composer buttons in this row are 34px circles. #}
+          {% if send_now_enabled %}<button id="btn-send-now" class="btn-mini" type="button" title="Stop the current typed reply and answer this next. Work already started may finish.">Send now</button>{% endif %}
           {# Occasional settings under one small menu beside ＋, as MC's (Robert, 7 Nov). The mic beside Send is the one way to start voice. #}
           <details class="cos-options" data-cos-options>
             <summary aria-label="Conversation options" title="Options"><span aria-hidden="true">•••</span></summary>
@@ -118,7 +120,6 @@
           </details>
           <textarea id="send-input" rows="1" placeholder="Message CoS…" autocomplete="off" autofocus></textarea>
           <button id="btn-voice" title="Start voice conversation" aria-label="Start voice conversation">🎤</button>
-          {% if send_now_enabled %}<button id="btn-send-now" class="btn-mini" type="button" title="Stop the current typed reply and answer this next. Work already started may finish.">Send now</button>{% endif %}
           <button id="btn-send">Send</button>
         </div>
         {# Her direct voice (Spec 165 v0.3 §6.6): filled only when the capabilities read offers it; empty and hidden otherwise. #}
