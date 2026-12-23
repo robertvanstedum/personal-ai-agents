@@ -4027,3 +4027,7 @@ RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view
 # Read-only retained voice export; ownership and scope checked around the read.
 from .mc_voice_export_api import download as voice_transcript_download
 RULES.append(("/conversations/<cid>/voice-transcript", "api_voice_transcript", voice_transcript_download, ["GET"]))
+
+# The Files panel (issue 951): the owner's list and download of what Master Craftsman saved in one conversation.
+from .mc_files_panel import RULES as _FILES_PANEL_RULES
+RULES.extend(_FILES_PANEL_RULES)

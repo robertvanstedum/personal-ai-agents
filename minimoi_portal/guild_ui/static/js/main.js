@@ -23,6 +23,7 @@ import { initWorkshopTopics } from './workshop_topic.js';
 import './nav.js';
 import { initSelection } from './selection.js';
 import { initAttachments } from './attachments.js';
+import { initFilesPanel } from './files_panel.js';
 import { initPrototypeLab } from './prototype_lab.js';
 
 const page = JSON.parse(document.getElementById('guild-page').textContent);
@@ -35,7 +36,7 @@ initConversations(page);
 initMcVoice(page);
 initDictation(page);
 initSelection(page);
-if (page.page === 'floor') { initAttachments(page); }
+if (page.page === 'floor') { initAttachments(page); initFilesPanel(page); }
 initPrototypeLab(page);
 initWorkshop(page);
 initWorkshopTopics(page);

@@ -90,6 +90,27 @@ class DeliveryStore:
             if self.clock()>=meta['expires_at']:raise DeliveryExpired()
             return meta,self._verified(meta)
 
+    def listing(self,principal,cid):
+        """This owner's unexpired packages in this conversation, newest first, each checked as a download would be.
+        A store never written to is empty; one that cannot be read, or holds a record that cannot, raises
+        DeliveryUnavailable (whose record it is would be a guess). Looking never creates the folder."""
+        try:self.root.lstat()
+        except FileNotFoundError:return []
+        except OSError:raise DeliveryUnavailable('store_unavailable') from None
+        found=[]
+        with self._locked():
+            for path in self.root.iterdir():
+                if path.suffix!='.json' or not _ID.fullmatch(path.stem):continue
+                try:
+                    meta=self._meta(path.stem)
+                    if meta.get('principal')!=principal or meta.get('conversation_id')!=cid:continue
+                    if self.clock()>=meta['expires_at']:continue
+                    self._verified(meta)
+                    found.append((meta['created_at'],meta['id'],meta))
+                except (DeliveryMissing,KeyError,TypeError):
+                    raise DeliveryUnavailable('invalid_metadata') from None
+        return [meta for _,_,meta in sorted(found,key=lambda row:row[:2],reverse=True)]
+
     def existing(self,principal,cid,note_id):
         ident='a-'+hashlib.sha256(self._binding(principal,cid,note_id)).hexdigest()[:40]
         try:return self.get(principal,cid,ident)

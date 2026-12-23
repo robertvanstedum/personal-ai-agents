@@ -58,17 +58,22 @@ function setHistory(open, focus = null) {
 }
 
 // ── Review 06: the slim header, the files that come and go, the greeting, ⋯ ──────────────────────────────────────────
-// "Files in this conversation" (the rail's heading and list, the header's Files n) shows only when there are files.
-function syncFiles() {
+// The header's Files n and the panel it opens show only when there are files: the owner's own ("Files in this
+// conversation") and those Master Craftsman saved (files_panel.js). When that second list could not be read the count
+// is "?", never 0.
+export function syncFiles() {
   const lists = [$('[data-conv-files]'), $('[data-conv-pending]')].filter(Boolean);
   const n = lists.reduce((sum, list) => sum + (list.hidden ? 0 : list.querySelectorAll(':scope > li').length), 0);
   const sec = $('[data-conv-files-sec]');
   if (sec) sec.hidden = n === 0;
   const context = $('[data-floor-context]');
-  if (context) context.dataset.hasFiles = String(n > 0);
-  for (const b of $$('[data-rail-toggle]')) b.dataset.count = String(n);
-  for (const b of $$('[data-mobile-files]')) b.hidden = n === 0;
-  if (n === 0 && $('.calm-craft-workspace') && document.body.dataset.rail === 'open') {
+  const total = n + $$('[data-saved-files] > li').length;
+  const unknown = $('[data-saved-files-sec]')?.dataset.state === 'unknown';
+  const none = total === 0 && !unknown;
+  if (context) context.dataset.hasFiles = String(!none);
+  for (const b of $$('[data-rail-toggle]')) b.dataset.count = unknown ? '?' : String(total);
+  for (const b of $$('[data-mobile-files]')) b.hidden = none;
+  if (none && $('.calm-craft-workspace') && document.body.dataset.rail === 'open') {
     const restore = $('#main')?.contains(document.activeElement);
     setRail(false, false);
     if (restore) $('[data-craft-picture-toggle]')?.focus();
@@ -224,6 +229,7 @@ export function answerArrived() {
   serverBlockers = serverBlockers.filter((b) => b.kind !== 'mc_down');
   failed = null;
   renderBlockers();
+  document.dispatchEvent(new CustomEvent('guild:answer-arrived'));     // files_panel.js looks for a file saved in it
 }
 
 // The history row's count follows the thread: every kept note on screen
@@ -298,6 +304,7 @@ export function initFloorLayout(p) {
       setRail(open, true, open && overlayRail() ? 'into' : null);
     });
   }
+  for (const b of $$('[data-rail-close]')) b.addEventListener('click', () => setRail(false, false, 'back'));
   const scrim = $('[data-floor-scrim]');
   if (scrim) {
     scrim.addEventListener('click', () => {         // a tap outside closes what is open over the chat
