@@ -299,14 +299,17 @@ class History:
                 update["reply_text"] = _bounded_reply(marked)
             return self._append_turn_locked(update)
 
-    def fail(self, conversation_id: str, turn_id: str, code: str) -> dict:
+    def fail(self, conversation_id: str, turn_id: str, code: str, reply_text: str | None = None) -> dict:
         with self._locked():
             current = self._turn_locked(conversation_id, turn_id)
             if current["status"] == "failed":
                 return current
             if current["status"] != "pending":
                 raise HistoryRefused("transition_not_allowed")
-            return self._append_turn_locked(dict(current, status="failed", failure_code=code))
+            update = dict(current, status="failed", failure_code=code)
+            if isinstance(reply_text, str) and reply_text.strip():
+                update["reply_text"] = _bounded_reply(reply_text.strip())
+            return self._append_turn_locked(update)
 
     def turn(self, conversation_id: str, turn_id: str) -> dict | None:
         if not _CONVERSATION_ID.match(conversation_id or ""):

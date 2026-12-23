@@ -66,7 +66,8 @@
     if (turn.reply_text && !stopped) return {kind: 'answer', text: turn.reply_text};
     if (stopped) return {kind: 'stop', text: turn.reply_text || 'Stop requested. No late answer will be saved. Already-started work may still finish and incur cost.'};
     if (turn.status === 'pending') return {kind: 'pending', text: 'Working on it'};
-    return {kind: 'interrupted', text: 'This reply was interrupted. Your message is saved.'};
+    if (turn.failure_code === 'interrupted') return {kind: 'interrupted', text: 'This reply was interrupted. Your message is saved.'};
+    return {kind: 'failed', text: 'CoS could not complete this reply. Your message is saved.'};
   }
   function stopRequestedChip() {
     const label = document.createElement('button');

@@ -2155,7 +2155,10 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                         stopped = {}
                         stopped["history"] = _stopped_answer(kept, stopped)
                         return stopped, 200
-                _history_fail(kept, exc)
+                recorded = _history_fail(kept, exc)
+                if isinstance(exc, openclaw_backend_module.AgentRuntimeError) and recorded:
+                    return {"reply": recorded.get("reply_text") or str(exc).strip() or "CoS could not complete this reply.",
+                            "history": dict(recorded, saved=True)}, 200
             raise
         finally:
             try:
@@ -2376,14 +2379,17 @@ def _history_begin(body: dict, owner_text: str, attachment_names: list, channel:
     return None, ({"reply": "This message failed earlier. Send it again as a new message.", "history": state}, 409)
 
 
-def _history_fail(kept: dict, exc: BaseException) -> None:
+def _history_fail(kept: dict, exc: BaseException) -> dict | None:
     code = {"ProviderUnavailableError": "provider_unavailable", "InvalidConferTurn": "refused",
-            "ConferOperationFailed": "operation_failed", "TimeoutError": "backend_timeout"}.get(
+            "ConferOperationFailed": "operation_failed", "TimeoutError": "backend_timeout",
+            "SpendRefused": "spend_refused", "AgentRuntimeError": "backend_error"}.get(
         type(exc).__name__, "backend_error")
+    reply = str(exc).strip() if type(exc).__name__ in ("AgentRuntimeError", "SpendRefused") else ""
     try:
-        _history.fail(kept["conversation_id"], kept["turn_id"], code)
+        return _history.fail(kept["conversation_id"], kept["turn_id"], code, reply_text=reply or None)
     except (cos_history.HistoryRefused, OSError):
         _log_file("history_fail_unrecorded", f"turn {kept['turn_id']} failed ({code}) but was not recorded")
+        return None
 
 
 def _stopped_answer(kept: dict, payload: dict) -> dict:
