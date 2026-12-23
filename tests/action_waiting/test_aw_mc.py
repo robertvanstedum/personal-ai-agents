@@ -307,9 +307,8 @@ def test_with_context_survives_a_broken_block(context, svc, monkeypatch):
 
 def test_platform_command_order_has_dismiss_after_decisions():
     from minimoi_portal.guild_ui import api
-    import inspect
-    source = inspect.getsource(api._platform_command)
-    assert source.index("_owner_decision_command") < source.index("_owner_waiting_command")
+    order = api.PLATFORM_COMMANDS                     # _platform_command tries them in this order
+    assert order.index("_owner_decision_command") < order.index("_owner_waiting_command")
 
 
 def test_routes_waiting_api_guard_and_link_redirect(load_portal, svc, monkeypatch):
