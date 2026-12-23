@@ -1286,7 +1286,7 @@
       "missed_after_s": 180000,
       "stuck_after_s": 7200,
       "status_file": "staging-backup.json",
-      "healthy": "tonight's backup of staging reached s3://minimoi-backups/staging/ with every piece kept",
+      "healthy": "tonight's backup of staging reached s3://minimoi-backups/staging/ with required pieces kept (lab Postgres optional)",
       "owner": "robert",
       "runbook": "scripts/staging/backup_staging.py",
       "defined_in": [

@@ -5,7 +5,10 @@ What it keeps, each piece streamed straight to S3 (the host has little free disk
 
 * ``files/opt-minimoi-staging.tar.gz``: all of /opt/minimoi-staging (settings, operator records, Dev's own keys);
 * ``volumes/<name>.tar.gz``: every Docker volume, read-only, through a container with no network;
-* ``databases/<container>.pg_dumpall.sql.gz``: a dump of each running Postgres container;
+* ``databases/<container>.pg_dumpall.sql.gz``: a dump of each *required* Postgres container
+  (``postgres-ai-agents``). Guild-lab and other disposable databases (``ms1-postgres``,
+  ``*lab*``, ``*skeleton*``, ``native43*``) are skipped so a lab dump cannot fail the night
+  (#967). Pass ``--include-lab-databases`` to dump them too;
 * ``meta/running-containers.txt``: which container runs which image;
 * ``images/<image>.tar.gz``: the images the running containers use, only with ``--with-images`` (before a risky change:
   a restore then needs no rebuild; daily they would cost several GB a day);
@@ -90,7 +93,19 @@ def changed_files_ok(cmd: list[str]) -> list[str]:
     return ["sh", "-c", '"$@"; rc=$?; [ "$rc" -le 1 ]', "tar-tolerant", *cmd]
 
 
-def pieces(with_images: bool, root: str = ROOT) -> list[tuple[str, list[str], bool]]:
+# Lab / disposable Postgres must not fail the nightly files backup (#967).
+LAB_POSTGRES_MARKERS = ("lab", "skeleton", "native43", "ms1-")
+
+
+def required_postgres(name: str) -> bool:
+    """True for the host's own Postgres. Guild-lab and fixture databases return False."""
+    n = name.lower()
+    if "postgres" not in n:
+        return False
+    return not any(marker in n for marker in LAB_POSTGRES_MARKERS)
+
+
+def pieces(with_images: bool, root: str = ROOT, include_lab_databases: bool = False) -> list[tuple[str, list[str], bool]]:
     """(name, producer command, gzip it here) for every piece of tonight's backup, read from the running host."""
     out = [("files/opt-minimoi-staging.tar.gz",
             changed_files_ok(["tar", "--warning=no-file-changed", "-C", str(Path(root).parent), "-czf", "-", Path(root).name]), False)]
@@ -101,7 +116,7 @@ def pieces(with_images: bool, root: str = ROOT) -> list[tuple[str, list[str], bo
             out.append((f"volumes/{volume}.tar.gz", ["docker", "run", "--rm", "--network", "none", "-v", f"{volume}:/v:ro",
                                                      "--entrypoint", "tar", tool, "-czf", "-", "-C", "/v", "."], False))
     for name, _ in (r.split(" ", 1) for r in running):
-        if "postgres" in name:
+        if "postgres" in name and (include_lab_databases or required_postgres(name)):
             out.append((f"databases/{name}.pg_dumpall.sql.gz", ["docker", "exec", name, "pg_dumpall", "-U", "postgres"], True))
     out.append(("meta/running-containers.txt", ["docker", "ps", "--format", "{{.Names}} {{.Image}}"], False))
     if with_images:
@@ -112,12 +127,15 @@ def pieces(with_images: bool, root: str = ROOT) -> list[tuple[str, list[str], bo
 
 
 def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: str = BUCKET_PREFIX,
-        uploader=upload_command, plan=pieces) -> int:
+        uploader=upload_command, plan=None, include_lab_databases: bool = False) -> int:
     started = utc()
     dest = f"{prefix}/{started.strftime('%Y-%m-%dT%H%MZ')}-{label}"
     running = status.start_run(jobs_root, JOB, secrets.token_hex(12), started)
     manifest, failed = [], []
     print(f"staging backup to {dest}", flush=True)
+    if plan is None:
+        def plan(with_images, include_lab_databases=include_lab_databases):
+            return pieces(with_images, include_lab_databases=include_lab_databases)
     try:
         todo = plan(with_images)
     except Exception as exc:                           # the host could not even be read: say so, keep nothing half-done
@@ -153,10 +171,13 @@ def run(*, label: str, with_images: bool, jobs_root: str = JOBS_ROOT, prefix: st
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--with-images", action="store_true", help="also save the running images (before a risky change)")
+    p.add_argument("--include-lab-databases", action="store_true",
+                   help="also dump guild-lab and fixture Postgres (ms1-postgres, native43, skeleton)")
     p.add_argument("--label", default="daily", help="the folder's suffix, e.g. pre-catchup")
     p.add_argument("--jobs-root", default=os.environ.get("MINIMOI_JOBS_ROOT", JOBS_ROOT))
     a = p.parse_args(argv)
-    return run(label=a.label, with_images=a.with_images, jobs_root=a.jobs_root)
+    return run(label=a.label, with_images=a.with_images, jobs_root=a.jobs_root,
+               include_lab_databases=a.include_lab_databases)
 
 
 if __name__ == "__main__":
