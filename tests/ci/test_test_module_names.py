@@ -5,6 +5,7 @@ run at collection, and a sibling import can silently get the wrong file. Each di
 which is why nothing else notices (.github/workflows/nightly-tests.yml)."""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -22,3 +23,9 @@ def test_no_two_test_files_outside_packages_share_a_name():
                 continue
             named[path.name].append(str(path.relative_to(REPO)))
     assert {name: paths for name, paths in named.items() if len(paths) > 1} == {}
+
+
+def test_no_test_imports_from_a_bare_conftest():
+    """With several folders on one command line, "conftest" is whichever folder pytest loaded last."""
+    assert [str(path.relative_to(REPO)) for path in (REPO / "tests").rglob("*.py")
+            if re.search(r"^\s*(from conftest import|import conftest)", path.read_text(), re.M)] == []

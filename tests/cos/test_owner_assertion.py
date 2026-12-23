@@ -7,7 +7,7 @@ from flask import Flask, jsonify
 
 from core import portal_assertion as PA
 from domains.cos import owner_assertion as OA
-from conftest import OWNER_SIGNING_KEY
+from owner_signing import OWNER_SIGNING_KEY
 
 
 def app():
