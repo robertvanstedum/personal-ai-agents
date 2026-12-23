@@ -41,7 +41,8 @@ export function foldSendNow(thread, requestId, partial, warning) {
   return true;
 }
 
-export function initQueue({ page, thread, dispatch, follow, readBack = async () => true, onView = () => {} }) {
+export function initQueue({ page, thread, dispatch, follow, readBack = async () => true, onView = () => {},
+                            onRetry = () => {} }) {
   const bar = $('[data-mc-queue-bar]');
   const text = $('[data-mc-queue-text]');
   const cont = $('[data-mc-queue-continue]');
@@ -309,6 +310,10 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     retry.disabled = false;
     announce(r.ok ? 'Retrying the failed message first.' : (r.body && r.body.message) || 'Retry did not go through.');
     await read();
+    if (r.ok) {                                                        // the same entry waits again: this window may send it once more
+      const again = ((view && view.queued) || []).find(e => e.id === ledgerId);
+      if (again) onRetry(again.note_request_id);
+    }
     pump();
   });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pump(); });

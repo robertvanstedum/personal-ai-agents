@@ -25,6 +25,12 @@ export function createBinder() {
       dispatched.delete(requestId);
       if (bound?.requestId === requestId) bound = null;
     },
+    // The owner pressed Retry after a confirmed failure and the server queued the same entry again.
+    // That one request may be sent once more; an unknown outcome is never released this way.
+    retryAccepted(requestId) {
+      dispatched.delete(requestId);
+      if (bound?.requestId === requestId) bound = null;
+    },
     current() { return bound; },
     clear(requestId) {
       if (bound && bound.requestId === requestId) bound = null;

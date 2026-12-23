@@ -1640,7 +1640,10 @@ export function initConversation(p) {
         follow();
       },
     });
-    queue = initQueue({ page, thread, dispatch: dispatchQueued, follow, onView: view => {
+    queue = initQueue({ page, thread, dispatch: dispatchQueued, follow, onRetry: id => {
+      streamBind.retryAccepted(id);
+      if (latestStreamRequest === id) latestStreamRequest = null;
+    }, onView: view => {
       // Reload has no stream object. Bind recovery only to the ledger's current run,
       // not an arbitrary older agent note encountered during history readback.
       if (!latestStreamRequest && view.running?.conversation_id === conversationId
