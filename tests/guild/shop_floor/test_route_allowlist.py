@@ -118,6 +118,9 @@ EXPECTED = {
     # Authenticated retained-voice export; not a write or model reconstruction.
     "/guild-next/api/v1/conversations/<cid>/voice-transcript",
     "/guild-next/api/v1/conversations/<cid>/deliveries/<delivery_id>",
+    # The Files panel (issue 951): owner-only reads of what Master Craftsman saved in this conversation.
+    "/guild-next/api/v1/conversations/<cid>/files",
+    "/guild-next/api/v1/conversations/<cid>/files/<file_id>",
     "/guild-next/api/v1/workshop",
     "/guild-next/api/v1/conversations/<cid>/rename",
     "/guild-next/api/v1/conversations/<cid>/route",

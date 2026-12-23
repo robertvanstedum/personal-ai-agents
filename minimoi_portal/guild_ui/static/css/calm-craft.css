@@ -63,3 +63,17 @@ body.gu[data-page=floor][data-rail=open] .mc-panel[data-mode=inpage]{isolation:a
  body.gu[data-page=floor] .mc-panel[data-mode=inpage]{height:100%;min-height:0;overflow:hidden}
  body.gu[data-page=floor] .mc-thread{max-height:none}
 }
+
+/* The panel is opened and closed from its own buttons and its contents are always unfolded: the old phone fold line has no job. */
+body.gu[data-page=floor]:not([data-mc-embed]) .floor-context-sum{display:none}
+/* The Files panel's own header and Master Craftsman's saved files (issue 951), after Chief of Staff's Files sheet. */
+body.gu[data-page=floor] .fc-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 16px 0}
+body.gu[data-page=floor] .fc-head h2{margin:0;font:600 20px var(--r6-serif);color:var(--r6-green)}
+body.gu[data-page=floor] .fc-close{flex:none;padding:8px 12px;border:1px solid var(--r6-line);border-radius:7px;background:none;color:var(--r6-ink);font:14px var(--r6-sans);cursor:pointer}
+body.gu[data-page=floor] .fc-note[hidden]{display:none}
+body.gu[data-page=floor] .fc-saved{display:flex;flex-direction:column;padding:4px 0}
+body.gu[data-page=floor] .fc-saved a{display:flex;align-items:center;font-size:14px;overflow-wrap:anywhere}
+body.gu[data-page=floor] .fc-saved span{color:var(--r6-mute)}
+@media(max-width:639px){
+ body.gu[data-page=floor] .fc-close,body.gu[data-page=floor] .fc-saved a,body.gu[data-page=floor] .mc-floorbar .fb-btn.fb-rail{min-height:44px}
+}
