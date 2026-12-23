@@ -417,26 +417,34 @@ await check('a tap opens the conversation: focus it, else navigate a window of o
 async function linked(href, apiFails = false) {
   const src = fs.readFileSync(new URL('../../domains/cos/static/cos-history-ui.js', import.meta.url), 'utf8');
   const fn = src.slice(src.indexOf('async function openLinked(){'), src.indexOf('  (async()=>{try{await openLinked();'));
-  const posted = [], replaced = [];
-  const ctx = { URL, device: 'dev-1', state: { textContent: '' }, location: { href },
+  const posted = [], replaced = [], kept = [];
+  const ctx = { URL, device: 'dev-1', storage: (k, v) => { kept.push([k, v]); }, state: { textContent: '' }, location: { href },
     history: { state: null, replaceState: (_s, _t, u) => replaced.push(u) },
     api: async (path, body) => { posted.push({ path, body }); if (apiFails) throw new Error('conversation_not_found'); return {}; } };
   vm.runInNewContext(fn + '\nthis.openLinked = openLinked;', ctx);
-  await ctx.openLinked();
-  return JSON.parse(JSON.stringify({ posted, replaced, state: ctx.state.textContent }));   // out of the vm's realm
+  let failed = null;
+  try { await ctx.openLinked(); } catch (e) { failed = { message: e.message, linked: e.linked }; }
+  return JSON.parse(JSON.stringify({ posted, replaced, state: ctx.state.textContent, failed, kept }));   // out of the vm's realm
 }
 
 await check('Chief of Staff: ?c= selects that conversation for this device, then leaves the address bar', async () => {
   let r = await linked('https://dev.minimoi.ai/app/cos/?c=cosc-0123456789ab');
   assert.deepEqual(r.posted, [{ path: 'history/selection', body: { device: 'dev-1', conversation_id: 'cosc-0123456789ab' } }]);
   assert.deepEqual(r.replaced, ['/app/cos/']);
+  assert.equal(r.failed, null);
+  assert.deepEqual(r.kept, [['cos-window-selection', 'cosc-0123456789ab']]);        // and this window stays on it
   r = await linked('https://dev.minimoi.ai/app/cos/?c=../../etc&x=1');
   assert.deepEqual(r.posted, []);
   assert.deepEqual(r.replaced, ['/app/cos/?x=1']);
   r = await linked('https://dev.minimoi.ai/app/cos/');
   assert.deepEqual(r.posted, []); assert.deepEqual(r.replaced, []);
   r = await linked('https://dev.minimoi.ai/app/cos/?c=cosc-0123456789ab', true);
-  assert.equal(r.state, 'That conversation could not be opened.');               // then the page opens as always
+  assert.equal(r.state, 'That conversation could not be opened.');
+  // The page stops there: marked "linked", the caller opens no other chat in place of the one he asked for.
+  assert.deepEqual(r.failed, { message: 'linked_unavailable', linked: true });
+  assert.deepEqual(r.kept, []);
+  const page = fs.readFileSync(new URL('../../domains/cos/static/cos-history-ui.js', import.meta.url), 'utf8');
+  assert.match(page, /await openLinked\(\);[^\n]*catch\(err\)\{ if\(err && err\.linked\) return;/);
 });
 
 console.log(`${checks} phone push front end checks passed (module, service worker, Chief of Staff link); no network.`);
