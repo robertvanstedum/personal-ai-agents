@@ -3,16 +3,14 @@
 
 Staging MINIMOI_DROPBOX stays off. This only writes the 0600 oauth store.
 
-  1. In Dropbox App Console for MiniMoi Working Files, add Redirect URI:
+  1. Redirect URI already in Dropbox App Console:
      http://127.0.0.1:18791/oauth/dropbox
-  2. Put the App key (not the secret, not an access token) in a 0600 file:
-     chmod 600 /path/to/dropbox-app-key
-     export MINIMOI_DROPBOX_APP_KEY_FILE=/path/to/dropbox-app-key
-     export MINIMOI_DROPBOX_OAUTH_STORE=/path/to/dropbox-oauth.json
+  2. Store App key in Keychain (not chat, not a loose file):
+     python3 scripts/store_dropbox_app_key.py
   3. PYTHONPATH=<repo> python3 scripts/dropbox_oauth_authorize.py
   4. Open the printed URL, click Allow.
 
-Do not paste keys or tokens into chat.
+Do not paste keys or tokens into chat. SSM is not written from this script.
 """
 from __future__ import annotations
 
@@ -84,10 +82,7 @@ def main():
             return 3
         record = finish(session, code=got.get("code") or "", state=got.get("state") or "")
         import os
-        dest = os.environ.get(STORE_ENV)
-        if not dest:
-            print("set MINIMOI_DROPBOX_OAUTH_STORE to an absolute 0600 path", file=sys.stderr)
-            return 2
+        dest = os.environ.get(STORE_ENV) or "/Users/vanstedum/minimoi-runtime/secrets/dropbox-oauth.json"
         FileSecretStore(dest).write(record)
     except SecretRefused as exc:
         print("consent was not saved:", type(exc).__name__, file=sys.stderr)

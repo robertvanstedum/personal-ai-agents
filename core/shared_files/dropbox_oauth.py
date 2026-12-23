@@ -31,6 +31,8 @@ APP_KEY_ENV = "MINIMOI_DROPBOX_APP_KEY"
 APP_KEY_FILE_ENV = "MINIMOI_DROPBOX_APP_KEY_FILE"
 STORE_ENV = "MINIMOI_DROPBOX_OAUTH_STORE"
 REDIRECT_ENV = "MINIMOI_DROPBOX_REDIRECT"
+KEYRING_SERVICE = "dropbox"
+KEYRING_APP_KEY = "app_key"
 
 
 def _b64(raw: bytes) -> str:
@@ -44,20 +46,36 @@ def pkce() -> tuple[str, str]:
 
 
 def app_key(environ=None) -> str:
+    """Env, 0600 file, then the MiniMoi secret chain (Keychain on Mac).
+
+    Named ``MINIMOI_ROLE`` uses ``get_secret(..., environment_scoped=True)`` so
+    standby never reads production SSM. Unset role uses Keychain only.
+    """
     env = os.environ if environ is None else environ
     raw = (env.get(APP_KEY_ENV) or "").strip()
     if raw and "\n" not in raw:
         return raw
     path = env.get(APP_KEY_FILE_ENV)
-    if not path:
+    if path:
+        p = Path(path)
+        if p.is_file() and not (p.stat().st_mode & 0o077):
+            key = p.read_text().strip()
+            if key and "\n" not in key:
+                return key
         raise SecretRefused("dropbox app key was not supplied")
-    p = Path(path)
-    if not p.is_file() or p.stat().st_mode & 0o077:
-        raise SecretRefused("dropbox app key was not supplied")
-    key = p.read_text().strip()
-    if not key or "\n" in key:
-        raise SecretRefused("dropbox app key was not supplied")
-    return key
+    try:
+        from core.get_secret import get_secret, _from_keyring
+        role = env.get("MINIMOI_ROLE")
+        if role in ("standby", "production"):
+            key = get_secret(APP_KEY_ENV, KEYRING_SERVICE, KEYRING_APP_KEY,
+                             environment_scoped=True)
+        else:
+            key = _from_keyring(KEYRING_SERVICE, KEYRING_APP_KEY)
+        if isinstance(key, str) and key.strip() and "\n" not in key.strip():
+            return key.strip()
+    except Exception as exc:
+        raise SecretRefused("dropbox app key was not supplied") from exc
+    raise SecretRefused("dropbox app key was not supplied")
 
 
 def authorize_url(*, client_id: str, redirect_uri: str, state: str, challenge: str,

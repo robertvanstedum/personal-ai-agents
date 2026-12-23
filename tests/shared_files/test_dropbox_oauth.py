@@ -118,6 +118,14 @@ def test_enroll_uses_oauth_store_when_flag_on(tmp_path, monkeypatch):
     assert receipt["workspaces"] == ["Planning", "Professional"]
 
 
+def test_app_key_uses_keychain_when_role_unset(monkeypatch):
+    monkeypatch.delenv(APP_KEY_ENV, raising=False)
+    monkeypatch.delenv(APP_KEY_FILE_ENV, raising=False)
+    monkeypatch.delenv("MINIMOI_ROLE", raising=False)
+    monkeypatch.setattr("core.get_secret._from_keyring", lambda service, account: "fromchain" if (service, account) == ("dropbox", "app_key") else None)
+    assert app_key({}) == "fromchain"
+
+
 def test_begin_builds_a_localhost_session(monkeypatch):
     monkeypatch.setenv(APP_KEY_ENV, "appkey")
     session = begin()
