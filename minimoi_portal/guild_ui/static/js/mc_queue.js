@@ -186,7 +186,8 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
   let authGeneration = 0;
   async function read() {
     const generation = authGeneration;
-    const r = await apiGet('/mc/turns/ledger');
+    const chat = here();
+    const r = await apiGet(chat ? `/mc/turns/ledger?conversation_id=${encodeURIComponent(chat)}` : '/mc/turns/ledger');
     if (generation !== authGeneration) return { signedOut: true };
     if (r.status === 401) {
       // Invalidate overlapping reads without reporting an empty ledger to recovery.

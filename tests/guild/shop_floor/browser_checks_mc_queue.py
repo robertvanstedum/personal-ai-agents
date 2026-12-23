@@ -117,7 +117,7 @@ class BrowserLedger:
                                 "created_at": "2026-10-19T22:00:00+00:00"}
             return True
 
-    def status(self, principal, recent=10):
+    def status(self, principal, recent=10, conversation_id=None):
         with self.lock:
             mine = [dict(r) for r in self.rows if r["principal"] == principal]
             pause = dict(self.barrier) if self.barrier else None

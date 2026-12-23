@@ -2330,7 +2330,8 @@ def mc_turn_ledger_view():
         return json_error("ledger_off", "The turn ledger is not switched on here.", 404)
     services = cfg()["services"]
     try:
-        view = services.turn_ledger.status(_principal())
+        conversation_id = (request.args.get("conversation_id") or "").strip() or None
+        view = services.turn_ledger.status(_principal(), conversation_id=conversation_id)
     except LedgerUnavailable:
         return json_error("ledger_unavailable", "The turn ledger cannot be read right now.", 503)
     keep = ("id", "conversation_id", "note_request_id", "state", "created_at", "updated_at", "outcome")

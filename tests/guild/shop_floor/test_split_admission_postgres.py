@@ -61,6 +61,8 @@ def test_review_and_interactive_admission(tmp_path, monkeypatch):
         sql("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, kind, state) "
             "VALUES ('hist','c-hist','n-unknown','t-unknown','typed','unknown')")
         sql(up)
+        sql((SQL / "012_pause_per_chat.sql").read_text())
+        sql((SQL / "012_pause_per_chat.sql").read_text())  # repeatable
         with pytest.raises(LedgerUnavailable):
             legacy.admit(**turn("b", "stale"))
         # A durable wait takes no claim. Finish B before waking A.
@@ -121,6 +123,14 @@ def test_review_and_interactive_admission(tmp_path, monkeypatch):
             finally:
                 sql("ROLLBACK")
         assert a.finish(winner.claim, "answered")
+        paused = a.admit(**turn("held-chat", "held-fail"))
+        assert a.finish(paused.claim, "failed", {"failure_class": "runtime_error"})
+        assert a.admit(**turn("held-chat", "held-again")).result == "paused"
+        fresh = b.admit(**turn("fresh-chat", "fresh-ok"))
+        assert fresh.result == "claimed"
+        assert b.status(owner, conversation_id="fresh-chat")["pause"] is None
+        assert b.status(owner, conversation_id="held-chat")["pause"]["ledger_id"] == paused.entry["id"]
+        assert b.finish(fresh.claim, "answered")
         # Exercise the actual return host. The lane finishes not_sent. Only the
         # floor note can prove that A received a review after both B replies.
         from core.lead_wake.hosts import MCHost

@@ -49,6 +49,7 @@ def _sql(query, args=()):
 def migrated():
     _exec_file("007_mc_turn_ledger.sql")
     _exec_file("007_mc_turn_ledger.sql")      # repeatable
+    _exec_file("012_pause_per_chat.sql")
     yield
 
 
@@ -246,11 +247,17 @@ def test_paused_entry_names_the_conversation_holding_the_pause(owner):
     assert led.paused_entry(owner) is None
     a = admit(led, owner, conv="c-meeting-turn", note="room-abc-owner")
     led.finish(a.claim, "unknown", {"failure_class": "timeout_uncertain"})
-    assert admit(led, owner, conv="c-later").result == "paused"
+    later = admit(led, owner, conv="c-later")
+    assert later.result == "claimed"
+    led.finish(later.claim, "answered", {})
     entry = led.paused_entry(owner)
     assert (entry["id"], entry["conversation_id"], entry["note_request_id"]) == (a.entry["id"], "c-meeting-turn", "room-abc-owner")
     assert led.paused_entry(owner + "-other") is None
-    assert admit(led, owner, conv="c-later").result == "paused"          # looking lifts nothing
+    here = led.status(owner, conversation_id="c-meeting-turn")
+    other = led.status(owner, conversation_id="c-later")
+    assert here["pause"]["ledger_id"] == a.entry["id"]
+    assert other["pause"] is None and other["queued"] == []
+    assert admit(led, owner, conv="c-meeting-turn").result == "paused"
     led.continue_after(owner, a.entry["id"])
     assert led.paused_entry(owner) is None
 

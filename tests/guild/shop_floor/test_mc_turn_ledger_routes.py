@@ -56,7 +56,7 @@ class FakeLedger:
         self.finished.append((state, clean))
         return True
 
-    def status(self, principal, recent=10):
+    def status(self, principal, recent=10, conversation_id=None):
         return {"running": None, "pause": {"principal": principal, "ledger_id": 41, "reason": "unknown",
                                            "created_at": "2026-10-19T21:00:00+00:00"},
                 "recent": [{"id": 41, "conversation_id": "c-1", "note_request_id": "n", "turn_request_id": "t",

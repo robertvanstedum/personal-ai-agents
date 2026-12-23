@@ -101,7 +101,7 @@ class FakeQueue:
             self.barrier = {"ledger_id": claim.ledger_id, "reason": state}
         return True
 
-    def status(self, principal, recent=10):
+    def status(self, principal, recent=10, conversation_id=None):
         mine = [r for r in self.rows if r["principal"] == principal]
         shape = lambda r: {"id": r["id"], "conversation_id": r["conversation_id"],
                            "note_request_id": r["note_request_id"], "turn_request_id": r["turn_request_id"],

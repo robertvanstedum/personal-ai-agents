@@ -270,9 +270,9 @@ def _mc_queue_on(c) -> bool:
 
 
 def _paused_conversation(c) -> str | None:
-    """The conversation holding the turn MC is paused on (#690), or None: no ledger here, nothing paused, or the
-    ledger cannot be read. One pause holds MC everywhere (Craft, voice and meetings), and its Continue is used in
-    that conversation. A link must never fail on this, so every error is None."""
+    """The conversation holding an MC pause (#690), or None: no ledger here, nothing paused, or the
+    ledger cannot be read. Pause is per chat; this names where Continue belongs. A link must never
+    fail on this, so every error is None."""
     if not _mc_queue_on(c):
         return None
     principal = (c["current_user"]() or {}).get("username") or "owner"

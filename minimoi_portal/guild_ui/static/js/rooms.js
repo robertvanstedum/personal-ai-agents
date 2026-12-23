@@ -907,7 +907,7 @@ function failureText(who, reason, principal) {
     case 'agent_budget_limit': return `${who} hit its cost cap for this session, so it did not answer. Nothing is running. The limit is in Operate → Usage & limits; Retry after it is raised or the session restarts.`;
     case 'agent_usage_hold': return `${who} is holding new work because of its usage limits (see Operate → Usage & limits), so it did not answer. Retry once that clears.`;
     case 'agent_turn_failed': return `${who}'s own turn failed before it could answer. Nothing was received. Retry, or check its status in Operate.`;
-    case 'mc_paused': return `${who} is paused after an earlier failed or uncertain action. Review the saved result in Craft and use Continue there before retrying this message. The pause holds MC everywhere (Craft, voice and meetings), not only this meeting. The earlier action is not replayed.`;
+    case 'mc_paused': return `${who} is paused after an earlier failed or uncertain action in this conversation. Review the saved result in Craft and use Continue there before retrying this message. Other chats stay sendable. The earlier action is not replayed.`;
     case 'mc_busy': return `${who} did not take this message: it is still answering an earlier one of yours (in Craft, voice or another meeting). Nothing was sent. Retry when that answer is in.`;
     case 'mc_queue_pending': return `${who} did not take this message: you have messages waiting to be sent in Craft, and they go first. Nothing was sent. Retry once they have gone.`;
     case 'admission_refused': return `${who} did not take this message: the meeting or this turn changed just before it was sent, so Records did not admit it. Nothing was sent. Retry if you still want it.`;
