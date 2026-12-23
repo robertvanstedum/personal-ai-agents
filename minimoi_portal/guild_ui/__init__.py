@@ -23,6 +23,7 @@ import functools
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, has_request_context, request, send_from_directory
@@ -224,6 +225,10 @@ def _make_blueprint(name: str, routes) -> Blueprint:
     for route in routes:
         for rule, endpoint, view in page_rules.get(route, []):
             bp.add_url_rule(rule, endpoint, view, strict_slashes=False)
+    if "references" in routes and name == "guild_ui_next" and os.getenv("MINIMOI_ENV") == "staging":
+        from . import machine_signals
+        bp.add_url_rule("/api/v1/experiment/machine-signals", "machine_control",
+                        machine_signals.control, methods=["GET", "POST"])
     if "api" in routes:
         for rule, endpoint, view, methods in api.RULES:
             bp.add_url_rule(f"/api/v1{rule}", endpoint, view, methods=methods)

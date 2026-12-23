@@ -21,9 +21,11 @@ import { initJobs } from './jobs.js';
 import { initAgentRequests } from './agent_requests.js';
 import { initQueue, foldSendNow } from './mc_queue.js';
 import { interruptions } from './mc_interruption.js';
+import { createBinder } from './reconnect_candidate.js';
 
 let page, panel, thread, pill;
 let latestStreamRequest = null;
+const streamBind = createBinder();
 const interruptedRows = new Map();
 const interrupted = interruptions((id, state, text) => {
   let row = interruptedRows.get(id);
@@ -759,13 +761,17 @@ async function dispatchElsewhere(path) {
   return { answered: false, error: body.error || (r.status === 0 ? 'network' : null) };
 }
 
-async function turnMasterCraftsman(t, holder, via) {
+async function turnMasterCraftsman(t, holder, via, acceptResponse) {
   const waiting = holder || waitingLine();
   let r;
   try {
     r = await apiPost(via ? via.path : '/mc/turns', via ? via.body : turnBody(t));
   } finally {
     if (waiting.stopTicking) waiting.stopTicking();
+  }
+  if (acceptResponse && !acceptResponse(r?.ok, r?.body)) {
+    waiting.remove();
+    return { answered: false, error: 'superseded' };
   }
   if (r && r.body && r.body.job_command) { waiting.remove(); jobsUi.accepted(r.body); return { answered: true, error: null }; }     // a spoken job command: the server answered it
   if (r && r.body && r.body.files && t.note.id) showFiles(t.note.id, r.body.files);
@@ -836,9 +842,18 @@ function endLine(li, state) {
 }
 
 async function streamMasterCraftsman(t, via) {
+  if (!streamBind.bind(t.note.request_id, t.conversationId)) return { answered: false, error: 'duplicate' };
   latestStreamRequest = t.note.request_id;
   const note = t.note;
+  const onScreen = () => page.chat_scope === t.chatScope && (t.conversationId == null
+    ? !page.conversation && streamBind.current()?.requestId === note.request_id
+    : streamBind.applies(note.request_id, page.conversation?.id));
   const li = streamLine();
+  const discard = () => {
+    li.stopTicking();
+    li.remove();
+    return { answered: false, error: 'superseded' };
+  };
   const controller = new AbortController();
   const onHide = () => controller.abort();          // harmless: the server finishes and keeps the answer
   window.addEventListener('pagehide', onHide);
@@ -848,6 +863,7 @@ async function streamMasterCraftsman(t, via) {
     res = await apiStream(via ? via.path : '/mc/turns/stream', via ? via.body : turnBody(t), controller.signal);
   } catch (e) {
     window.removeEventListener('pagehide', onHide);
+    if (!onScreen()) return discard();
     endLine(li, 'unknown');
     const text = 'Unknown · it may have run; nothing was retried. Your note is kept.';
     li.remove();
@@ -866,6 +882,17 @@ async function streamMasterCraftsman(t, via) {
     window.removeEventListener('pagehide', onHide);
     let data = {};
     try { data = await res.json(); } catch (e) { data = {}; }
+    const acceptResponse = (ok, body) => {
+      const visible = onScreen();
+      // Release only confirmed pre-dispatch refusals. A lost answer stays bound.
+      if (t.queued && ok === false && ['busy', 'not_next', 'paused', 'mc_turns_off',
+          'unavailable', 'mc_unavailable', 'ledger_unavailable', 'route_unavailable'].includes(body?.error)) {
+        streamBind.refusedBeforeDispatch(note.request_id);
+        if (latestStreamRequest === note.request_id) latestStreamRequest = null;
+      }
+      return visible;
+    };
+    if (!acceptResponse(res.ok, data)) return discard();
     if (data.job_command) { li.stopTicking(); li.remove(); jobsUi.accepted(data); return { answered: true, error: null }; }
     // Only an explicit, server-declared pre-dispatch refusal falls back to the
     // non-streaming path; nothing was sent, so this is not a second dispatch.
@@ -873,7 +900,7 @@ async function streamMasterCraftsman(t, via) {
     if (res.status === 404 || res.status === 405 || ['stream_off', 'stream_unsupported'].includes(data.error)) {
       li.stopTicking();
       li.remove();
-      return turnMasterCraftsman(t, null, via ? { path: via.path, body: { stream: false } } : undefined);
+      return turnMasterCraftsman(t, null, via ? { path: via.path, body: { stream: false } } : undefined, acceptResponse);
     }
     li.stopTicking();
     return showAnswer(li, { ok: res.ok, status: res.status, body: data }, t);
@@ -905,15 +932,20 @@ async function streamMasterCraftsman(t, via) {
     }
   });
   const handle = (ev) => {
+    // An early Stop belongs to this request even after its chat leaves the screen.
+    if (ev.t === 'ack' && typeof ev.turn_id === 'string' && ev.turn_id && !acked) {
+      if (li.stopPending) {
+        li.stopPending = false;
+        void apiStop(`/mc/turns/${encodeURIComponent(ev.turn_id)}/stop`);
+      }
+    }
+    if (!onScreen()) return;
     if (ev.mirror_warning) addPlatform('Guild platform', ev.mirror_warning);
     if (ev.t === 'ack' && typeof ev.turn_id === 'string') {
       acked = true;
       li.turnId = ev.turn_id;
       // Receipt of this turn is confirmed; its intended scope comes from MC, not the transport.
-      if (li.stopPending) {
-        li.stopPending = false;
-        void apiStop(`/mc/turns/${encodeURIComponent(li.turnId)}/stop`);
-      } else setSlot(li, 'state', 'Received · starting');
+      if (li.dataset.stopping !== 'true') setSlot(li, 'state', 'Received · starting');
       if (Array.isArray(ev.files)) showFiles(note.id, ev.files);
       stop.hidden = false;
       follow();
@@ -1017,6 +1049,7 @@ async function streamMasterCraftsman(t, via) {
   } finally {
     window.removeEventListener('pagehide', onHide);
   }
+  if (!onScreen()) return discard();
   if (!ended) {
     endLine(li, acked ? '(interrupted)' : 'unknown');
     li.remove(); // the canonical saved answer is recovered; do not leave a duplicate partial bubble

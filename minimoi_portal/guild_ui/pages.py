@@ -787,7 +787,14 @@ def experiment():
     """The Prototype Lab gallery: one card per catalog entry. Nothing here checks
     whether a demo is running; a hosted link is only a link."""
     from . import lab_catalog as lab
-    return render_template("guild_floor/prototype_lab.html", prototypes=lab.all_prototypes(),
+    from . import machine_signals
+    prototypes = lab.all_prototypes()
+    if machine_signals.enabled():
+        prototypes.insert(0, dict(slug="machine-signals", title="Machine Signals",
+                                  subtitle="Run a fault and trace each alert", kind="demo",
+                                  description="Kafka, machine faults and notifications", icon="M",
+                                  cover=None, hosted_url=url_for(".prototype_detail", slug="machine-signals")))
+    return render_template("guild_floor/prototype_lab.html", prototypes=prototypes,
                            **_context("experiment", "Prototype Lab", "Prototype Lab", page_open=True))
 
 
@@ -796,6 +803,10 @@ def prototype_detail(slug):
     """One prototype: look inside (real screenshots and documents) and Run it
     (its own run book). Reads only the catalog; starts nothing."""
     from . import lab_catalog as lab
+    from . import machine_signals
+    if slug == "machine-signals" and machine_signals.enabled():
+        return render_template("guild_floor/machine_signals.html", lab_token=csrf_token(),
+                               **_context("experiment", "Prototype Lab", "Machine Signals", page_open=True))
     entry = lab.get(slug)
     if entry is None:
         ctx = _context("experiment", "Prototype Lab", "Prototype not found", page_open=True)

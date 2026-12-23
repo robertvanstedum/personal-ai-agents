@@ -71,6 +71,11 @@ pypdf==6.8.0
 beautifulsoup4==4.15.0
 soupsieve==2.10
 
+# T14b Work documents: authorized DOCX/PDF inspect (core/shared_files/artifacts.py).
+# Pins match the live staging scheduler (python-docx 1.2.0, lxml 6.2.1).
+python-docx==1.2.0
+lxml==6.2.1
+
 # The CoS store's command writer validates every command against the frozen contracts (contracts/cos/v1; spec v0.3
 # section 4.5). Exact pins; wheels confirmed for python 3.12 manylinux x86_64 (rpds-py is the only binary one).
 # typing_extensions, which referencing needs on 3.12, is already pinned above.
