@@ -1,6 +1,6 @@
 {
   "schema": "mc-policy/1",
-  "revision": "mc-prod-20261211-build-log-readings",
+  "revision": "mc-prod-20261223-task-read",
   "rules": [
     {
       "capability": "host.health",
@@ -1117,6 +1117,24 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 3
+    },
+    {
+      "capability": "partnership.task.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "task_list_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 10
     }
   ]
 }
