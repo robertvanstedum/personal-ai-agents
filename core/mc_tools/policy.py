@@ -74,6 +74,10 @@ HANDLERS = {
     "build_log_search_v1": Handler("minimoi_build_log_search", "guild.build_log.search", frozenset({1}), None, "none"),
     "build_log_add_to_v1": Handler("minimoi_build_log_add_to", "guild.build_log.add_to", frozenset({2}), "build_log_readback_v1", "none"),
     "build_log_add_v1": Handler("minimoi_build_log_add", "guild.build_log.add", frozenset({2}), "build_log_readback_v1", "none"),
+    # GitHub issue 950: one Build Log item to cancelled, superseded or deferred. It takes an item out of the working views,
+    # so it is tier 3 only: the owner's yes naming the proposal's code, for the exact item, status and note he was shown.
+    "build_log_status_v1": Handler("minimoi_build_log_set_status", "guild.build_log.set_status", frozenset({3}),
+                                   "build_log_readback_v1", "none"),
     "career_trial_v1": Handler("minimoi_career_trial", "host.career.synthetic", frozenset({2}), "host_artifact_readback_v1", "none"),
     "working_write_v1": Handler("minimoi_working_write", "host.artifacts.create", frozenset({2}), "host_artifact_readback_v1", "none"),
     "conversation_export_v1": Handler("minimoi_conversation_export", "host.conversation.export", frozenset({2}), "host_artifact_readback_v1", "none"),

@@ -80,6 +80,8 @@ def snapshot(service, policy_tools, offered_tools):
         "minimoi_build_log_search": [(getattr(service, "build_log", None) is not None, "build_log_unavailable")],
         "minimoi_build_log_add_to": [(getattr(service, "build_log", None) is not None, "build_log_unavailable"),
                                      (service.read_owner_note is not None, "owner_note_reader_unavailable")],
+        # GitHub issue 950: offered only where the live Build Log is wired; the card needs the proposal gates added below.
+        "minimoi_build_log_set_status": [(getattr(service, "build_log", None) is not None, "build_log_unavailable")],
         "minimoi_agent_request_withdraw": [(callable(getattr(getattr(service, "agent_ask", None), "withdraw", None)), "agent_requests_unavailable")],
         "minimoi_agent_request": [(callable(getattr(getattr(service, "agent_ask", None), "typed", None)), "agent_requests_unavailable"),
                                   (service.read_owner_note is not None, "owner_note_reader_unavailable")],
@@ -95,7 +97,7 @@ def snapshot(service, policy_tools, offered_tools):
     gates["minimoi_clarify_action"] = [(getattr(service, "board", None) is not None, "board_adapter_unavailable"),
                                        (service.read_owner_note is not None, "owner_note_reader_unavailable")]
     proposals = ("guest_request_reject", "issue_comment", "issue_create", "issue_update", "data_repair_ticket", "lesson_propose",
-                 "delegate_research", "access_invite", "delegate_build")
+                 "delegate_research", "access_invite", "delegate_build", "build_log_set_status")
     for name in proposals:
         gates["minimoi_" + name].extend([(service.show is not None, "proposal_display_unavailable"),
                                       (service.read_shown is not None, "proposal_readback_unavailable")])

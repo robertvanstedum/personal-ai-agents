@@ -326,6 +326,11 @@ def result(status, code, message, data=None) -> dict:
 
 
 CARD_MAX = 4000                   # guild.floor_messages keeps no longer platform note
+# The card's words for a kind that only a yes naming its code approves (proposals.NAMED_ONLY_KINDS): what that yes
+# does, and why a plain yes is not offered.
+NAMED_ONLY_CARD = {"delegate_build": ("start it", "A build always needs its code: a plain “yes” starts nothing."),
+                   "build_log_status": ("make this change", "A Build Log status change always needs its code: a plain "
+                                        "“yes” changes nothing.")}
 # On every card whose text MC wrote as fact. The platform checks who may post and where, never whether the text is true: on
 # 8 December an approved issue gave a cause nobody had looked up, and both partners later repeated it as the record.
 NOT_CHECKED = "Not checked against a record: the text below is Master Craftsman's own account."
@@ -978,6 +983,40 @@ class ToolService:
             return self._pending_tool_proposal(conn, b, "issue_update", payload,
                                                effects.request("issue.propose_update", payload), words)
 
+    def _build_log_set_status(self, args, caller, observation):
+        """GitHub issue 950: propose one Build Log item's status as cancelled, superseded or deferred. It changes nothing:
+        the platform shows Robert the item's number, title, current status, the new status and the note, and only his yes
+        naming the proposal's code makes the change (core/mc_tools/proposals.py). It refuses an item that is missing,
+        that changed since MC read it, or that already has that status."""
+        if self.build_log is None:
+            return refused("tool_unavailable")
+        from domains.guild.queue_store import content_digest
+        from . import build_log_status
+        number = args["item_id"]
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+            try:
+                found = build_log_status.find(self.build_log, number)
+            except Exception:
+                _log.exception("mc tools: build log unreadable for a status proposal")
+                return result("refused", "build_log_unreadable", "The Build Log can't be read just now, so nothing was "
+                              "proposed. Tell Robert.")
+            if found is None:
+                return result("refused", "item_not_found", f"There is no Build Log item #{number}, so nothing was proposed.")
+            if content_digest(found) != args["revision"]:
+                return result("refused", "item_changed_since_read", f"Build Log #{number} changed after you read it, so "
+                              "nothing was proposed. Read the current item with minimoi_build_log_item, then propose again.")
+            if found.get("status") == args["status"]:
+                return result("refused", "already_that_status", f"Build Log #{number} is already {args['status']}, so "
+                              "nothing was proposed. Tell Robert.")
+            # The title and the status he is shown are the stored ones, never MC's; the apply step checks both again.
+            payload = {"item_id": number, "status": args["status"], "note": args["note"], "revision": args["revision"],
+                       "title": found.get("spec_title"), "from_status": found.get("status"),
+                       "environment": self.environment, "agent": caller.agent_id}
+            return self._pending_tool_proposal(conn, b, "build_log_status", payload,
+                                               effects.request("guild.build_log.propose_status", payload),
+                                               build_log_status.card_words(payload), named_only=True)
+
     def _data_repair_ticket(self, args, caller, observation):
         """Propose a public data-repair ticket naming guest requests by ref only (no names or emails)."""
         if not self.tickets:
@@ -1066,8 +1105,9 @@ class ToolService:
         pending offer is reported, never silently replaced. The offer is committed 'prepared', posted under its
         deterministic note key, read back, and only then 'published' (spec §9.1, A04).
 
-        ``named_only``: this kind is approved only by a yes that names its code (a build, #693), so the card never
-        offers a plain yes; core/mc_tools/proposals.py enforces the same rule from the proposal's kind.
+        ``named_only``: this kind is approved only by a yes that names its code (a build, #693; a Build Log status
+        change, GitHub issue 950), so the card never offers a plain yes; core/mc_tools/proposals.py enforces the same
+        rule from the proposal's kind. The kind must have its words in NAMED_ONLY_CARD.
 
         ``cant_start``: the runner is away. The card (whose ``words`` open with it) offers to queue or not now, and the
         model is told to say it first."""
@@ -1104,9 +1144,9 @@ class ToolService:
         until = offers.expiry_words(expires_at, self.display_tz)
 
         def card_for(code):
-            reason = ("A build always needs its code: a plain “yes” starts nothing." if named_only else
+            reason = (NAMED_ONLY_CARD[kind][1] if named_only else
                       _code_reason(code, isolated=self.isolated_runtime, tainted=tainted, untrusted_turn=untrusted_turn))
-            how = (f"Reply “yes {code}” to start it" if named_only else f"Reply “yes {code}” to approve" if untrusted
+            how = (f"Reply “yes {code}” to {NAMED_ONLY_CARD[kind][0]}" if named_only else f"Reply “yes {code}” to approve" if untrusted
                    else f"Reply “yes” as your next message (or “yes {code}”)")
             no = "or “no”"
             if cant_start:

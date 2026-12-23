@@ -790,6 +790,16 @@ def build_log_store(environ):
     return QueueStore(path)
 
 
+def build_log_status_setter(environ, cfg):
+    """``set_status(proposal) -> (state, detail)`` over the live Build Log for an approved status change (GitHub issue
+    950), or None where there is no live Build Log: the proposal handler then refuses the kind and changes nothing."""
+    store = build_log_store(environ)
+    if store is None:
+        return None
+    from core.mc_tools.build_log_status import applier
+    return applier(store, principal=cfg["principal"])
+
+
 def agent_asker(asks, earlier_notes=None, handoffs=None):
     """An AgentAsker over the front door, or None while MINIMOI_GUILD_AGENT_REQUESTS is off."""
     return None if asks is None else AgentAsker(asks, earlier_notes, handoffs)
@@ -1213,6 +1223,7 @@ def proposals(environ, *, start_research, delivery, lessons=None, read_shown=Non
                          start_build=start_build if cfg["delegation"] and cfg["build_jobs"] else None,
                          file_issue=issue_filer(cfg), comment_issue=issue_commenter(cfg),
                          update_issue=issue_updater(cfg),
+                         set_build_log_status=build_log_status_setter(environ, cfg),
                          guest_rejects=cfg["guest_rejects"], lessons=lessons, read_shown=read_shown,
                          policy=policy_source(cfg))
 
