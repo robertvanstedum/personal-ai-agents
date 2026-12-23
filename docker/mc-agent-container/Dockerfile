@@ -1,7 +1,7 @@
 # Master Craftsman's own container (spec_mc_agent_container v0.2, phase 1). Build context: the repository root.
-# Same pinned OpenClaw 2026.9.6 index digest as docker/Dockerfile.mc-agent. The same image runs the egress proxy
+# Same pinned OpenClaw 2026.12.16 index digest as docker/Dockerfile.mc-agent. The same image runs the egress proxy
 # (entrypoint override), so there is no second base to trust.
-FROM ghcr.io/openclaw/openclaw:2026.9.6@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15
+FROM ghcr.io/openclaw/openclaw:2026.12.16@sha256:66683153cbaeca24ef0ffcacffd189b4a106747830ef6ee3bf5a7d7a53588dfa
 
 # Claude Code, pinned and never self-updating: OpenClaw's claude-cli runtime runs it on Robert's plan. Its sign-in
 # state lives only on the dedicated volume mounted at CLAUDE_CONFIG_DIR, never in the image.
