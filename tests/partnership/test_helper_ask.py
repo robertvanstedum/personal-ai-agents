@@ -152,3 +152,21 @@ def test_review_reasons_are_retained_and_retries_reuse_the_evidence(rig, path):
     retried = rig.svc.get("task", tid, "tok-mc")
     assert retried["reviews"] == task["reviews"]
     assert retried["acceptances"] == task["acceptances"]
+
+
+def test_a_failed_helper_task_is_readable_with_its_reason_through_both_reads(rig, monkeypatch):
+    """Issue 953: MC could not say why a failed task failed. A failed task has left open work, so both tools take its id."""
+    rig.state["work"] = False
+    tid = ask(rig)["data"]["task_id"]
+    task = rig.svc.get("task", tid, "tok-mc")
+    source = rig.svc.get("request", task["request_ref"], "tok-mc")["source_event_id"]
+    rig.adapter.client.submit(rig.adapter._cmd("task.transition", "task", tid, {
+        "to": "failed", "reason": "the helper stopped (failed: RegistryError)", "waiting": None,
+        "evidence_refs": [{"store": "task_service", "id": source, "edition": None, "digest": None}],
+        "fence_generation": task["fence_generation"]}, "cmd-fail-953", expected=task["revision"]))
+    if not hasattr(rig.adapter.client, "find_work"):         # the rig's client is in-process; the real one asks over HTTP
+        monkeypatch.setattr(type(rig.adapter.client), "find_work", lambda *_: {"work": [], "total": 0}, raising=False)
+    for name in ("minimoi_helper_result", "minimoi_task_list"):
+        got = rig.adapter.call(rig.host, name, catalogue.validate(name, {"task_id": tid}), caller())
+        assert got["status"] == "done" and got["data"]["state"] == "failed", got
+        assert got["data"]["reason"] == "the helper stopped (failed: RegistryError)"

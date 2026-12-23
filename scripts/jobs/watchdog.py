@@ -25,6 +25,8 @@ its last run failed, it has been ``running`` longer than ``stuck_after_s``, or i
 * ``MINIMOI_JOBS_HEALTH_PUSH=<dest>`` (the Vault bucket, ``s3://minimoi-backups/vault``) also sends the report to
   ``<dest>/health/<host>/`` so production MC sees this host (``core.jobs.health.push``). A failed push makes the run
   ``warn`` (result ``health-push: failed``); the report itself is still written here.
+* ``MINIMOI_JOBS_DELIVERY=<file>`` (staging only) adds staging's delivery record to the report, so production MC can say
+  what is on staging without an agent's word for it (issue 952).
 * Its own status file lists each judged job's code while they fit the contract's 20 result parts. A host with more
   (production judges 27) keeps the problems by name and counts the rest (``fit_results``); the full list is in the report.
 * ``MINIMOI_JOBS_ALERT=off`` judges and reports without sending anything. Dev runs that way. Production sends red items
@@ -215,13 +217,18 @@ def fit_results(codes: dict[str, str], room: int = status.RESULTS_MAX) -> dict[s
     return {**dict(problems[:keep]), **counts}
 
 
-def write_health(reg, host, roots, now, jobs_root, health_dir, own_id, alerts=True, push_dest=None) -> str | None:
+def write_health(reg, host, roots, now, jobs_root, health_dir, own_id, alerts=True, push_dest=None,
+                 delivery=None) -> str | None:
     """``health-<host>.json`` in the jobs root (0600) and, for MC, in ``health_dir`` (0644). The watchdog judges itself
-    nowhere else, so its own line is left out; the daily check sees a stale report instead."""
+    nowhere else, so its own line is left out; the daily check sees a stale report instead. ``delivery``: the path of
+    staging's delivery record, which travels to production in this report (issue 952)."""
     name = health.report_name(host)
     previous = health.read_report(jobs_root, host)
     report = health.host_report(reg, host, roots, now, previous, exclude=(own_id,))
     report["alerts"] = "on" if alerts else "off"
+    recorded = health.read_delivery(delivery) if delivery else None
+    if recorded:
+        report["delivery"] = recorded
     local = status.write_json_atomic(jobs_root, name, report)
     if health_dir:
         health.publish(health_dir, name, report)
@@ -230,7 +237,7 @@ def write_health(reg, host, roots, now, jobs_root, health_dir, own_id, alerts=Tr
 
 def run(*, jobs_root, host="mac", registry_path=None, sender=alert.send,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc), out=sys.stdout, err=sys.stderr,
-        roots=None, alerts=True, health_dir=None, push_dest=None) -> int:
+        roots=None, alerts=True, health_dir=None, push_dest=None, delivery=None) -> int:
     started = now()
     own_id = watchdog_id(host)
     roots = roots or {"jobs": str(jobs_root)}
@@ -278,7 +285,8 @@ def run(*, jobs_root, host="mac", registry_path=None, sender=alert.send,
             results = fit_results(codes, status.RESULTS_MAX - 1)          # one part kept for health-push
             delivered = delivered and ok
             outcome = "ok" if delivered else "warn"
-            pushed = write_health(reg, host, roots, started, jobs_root, health_dir, own_id, alerts, push_dest)
+            pushed = write_health(reg, host, roots, started, jobs_root, health_dir, own_id, alerts, push_dest,
+                                  delivery)
             if pushed is not None:
                 results["health-push"] = pushed
                 if pushed != "ok":
@@ -321,7 +329,8 @@ def main() -> int:
                registry_path=os.environ.get("MINIMOI_JOBS_REGISTRY") or None, roots=roots_from_env(root),
                alerts=(os.environ.get("MINIMOI_JOBS_ALERT") or "on") != "off",
                health_dir=os.environ.get("MINIMOI_JOBS_HEALTH_DIR") or None,
-               push_dest=os.environ.get("MINIMOI_JOBS_HEALTH_PUSH") or None)
+               push_dest=os.environ.get("MINIMOI_JOBS_HEALTH_PUSH") or None,
+               delivery=os.environ.get("MINIMOI_JOBS_DELIVERY") or None)
     deadman.report(watchdog_id(host), code)          # outer dead-man's switch (WS3 C0.4); never changes the code
     return code
 
