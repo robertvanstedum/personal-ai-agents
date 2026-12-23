@@ -22,7 +22,16 @@ from urllib.parse import urlparse, parse_qs
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.shared_files.dropbox_oauth import STORE_ENV, begin, finish
+try:
+    from core.shared_files.dropbox_oauth import STORE_ENV, begin, finish
+except ModuleNotFoundError:
+    sys.stderr.write(
+        "use the project venv:\n"
+        "  PYTHONPATH=/Users/vanstedum/.worktrees/grok-mm13-staging "
+        "/Users/vanstedum/Projects/personal-ai-agents/venv/bin/python3 "
+        "scripts/dropbox_oauth_authorize.py\n"
+    )
+    raise SystemExit(2)
 from core.shared_files.secret_store import FileSecretStore, SecretRefused
 
 

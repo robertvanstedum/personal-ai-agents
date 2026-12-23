@@ -12,7 +12,15 @@ Usage:
 import getpass
 import sys
 
-import keyring
+try:
+    import keyring
+except ModuleNotFoundError:
+    sys.stderr.write(
+        "use the project venv:\n"
+        "  /Users/vanstedum/Projects/personal-ai-agents/venv/bin/python3 "
+        "scripts/store_dropbox_app_key.py\n"
+    )
+    raise SystemExit(2)
 
 SERVICE = "dropbox"
 ACCOUNT = "app_key"
