@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.host_bash import BASH, REASON
+
 ROOT = Path(__file__).resolve().parents[1]
 SCOPED = ROOT / "scripts/operations/deploy_scoped_release.sh"
 MANUAL = ROOT / "scripts/deploy.sh"
@@ -108,7 +110,9 @@ def host(tmp_path):
             log.write_text("")
             base = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", "STUB_LOG": str(log),
                     "STUB_REGISTRY": REGISTRY, "STUB_TAG": TAG, "HOME": str(tmp_path), "MINIMOI_RELEASE_COMMIT": COMMIT}
-            result = subprocess.run(["bash", str(script), *args], env={**base, **env}, capture_output=True, text=True,
+            if BASH is None:
+                pytest.skip(REASON)
+            result = subprocess.run([BASH, str(script), *args], env={**base, **env}, capture_output=True, text=True,
                                     timeout=60)
             return result, log.read_text().splitlines()
 
