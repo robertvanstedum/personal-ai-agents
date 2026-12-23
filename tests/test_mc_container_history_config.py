@@ -18,6 +18,9 @@ def test_compaction_is_on_so_a_long_chat_never_locks_mc_out():
     d = CONFIG["agents"]["defaults"]
     assert d["compaction"] == {"enabled": True, "keepRecentTokens": 20000, "memoryFlush": {"enabled": False}}
     assert "mode" not in d["compaction"]
+    assert CONFIG.get("skills", {}).get("workshop") is None
+    for name in ("mc-agent", "mc-chat"):
+        assert "heartbeat" not in CONFIG["agents"]["entries"][name]
     # Pruning only soft-trims OLD tool results (over 4,000 chars: first and last 1,500 kept) after 30 min idle, in the
     # in-memory context sent to the model; conversation text, images and the transcript on disk are never touched, and
     # the hard-clear step that replaces whole results is off.

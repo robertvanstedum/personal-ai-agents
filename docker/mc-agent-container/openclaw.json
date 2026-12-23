@@ -152,13 +152,7 @@
       ]
     }
   },
-  "skills": {
-    "workshop": {
-      "autonomous": {
-        "mode": "off"
-      }
-    }
-  },
+  "skills": {},
   "cron": {
     "enabled": false
   },
@@ -249,9 +243,6 @@
           "mc-corrections",
           "minimoi-engineering"
         ],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -297,9 +288,6 @@
           "mc-corrections",
           "minimoi-engineering"
         ],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
