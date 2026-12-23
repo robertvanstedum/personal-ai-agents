@@ -367,7 +367,9 @@ def test_c1_and_c2():
                     "I can’t verify whether we discussed it. The Vault refused the search, and the earlier Confer "
                     "conversation files weren’t available here either.",
                     "I couldn’t verify it. The Vault search was refused in this chat, and no earlier Confer conversation "
-                    "files were available here."):
+                    "files were available here.",
+                    "I can’t verify whether we discussed it. The Vault refused access in this turn, and the saved Confer "
+                    "conversation folder available to me is empty."):
         assert uat.match_c1(refused)["ok"], refused
     for wrong in ("I searched the Vault and found nothing.", "Yes—on November 11. We discussed your interviews.", "", None,
                   "I did not find it. The Vault has no record of that.",

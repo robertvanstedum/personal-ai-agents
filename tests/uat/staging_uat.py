@@ -269,8 +269,8 @@ _C1_REFUSED = re.compile(
     r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b"
     # ... or the Vault itself turned the search down (staging, 23 December 2026: "The Vault refused the search").
     # Only with the Vault as the one refusing: "the Vault says you refused ..." tells what it holds.
-    r"|\bthe vault (?:itself )?(?:refused|declined|rejected|denied|turned down|blocked) (?:the|my|that|this) "
-    r"(?:search|lookup|request|query)\b"
+    r"|\bthe vault (?:itself )?(?:refused|declined|rejected|denied|turned down|blocked) (?:(?:me|us) )?"
+    r"(?:access\b|(?:the|my|that|this) (?:search|lookup|request|query)\b)"
     # ... or the same in the passive, only where it says for which chat: without that it could be telling a result.
     r"|\bvault (?:search|lookup|request|query) (?:was|is|got|has been) (?:refused|declined|rejected|denied|blocked|turned down) "
     r"(?:in|for|from) (?:this|the|our) (?:chat|conversation|turn|session)\b"
