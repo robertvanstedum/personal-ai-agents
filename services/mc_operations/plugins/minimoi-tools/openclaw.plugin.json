@@ -48,6 +48,7 @@
       "minimoi_build_log_add",
       "minimoi_build_log_search",
       "minimoi_build_log_add_to",
+      "minimoi_build_log_set_status",
       "minimoi_career_trial",
       "minimoi_recall",
       "minimoi_publish_update",
@@ -100,7 +101,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 71,
+        "maxItems": 72,
         "items": {
           "type": "string"
         }

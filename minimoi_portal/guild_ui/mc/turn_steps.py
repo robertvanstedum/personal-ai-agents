@@ -63,6 +63,7 @@ LABELS = {
     "minimoi_build_log_add": "Added to the Build Log", "minimoi_build_log_search": "Searched the Build Log's words",
     "minimoi_build_log_view": "Listed a Build Log view", "minimoi_build_log_item": "Read a Build Log item",
     "minimoi_build_log_add_to": "Added to a Build Log item", "minimoi_build_item": "Started a build",
+    "minimoi_build_log_set_status": "Proposed a Build Log status change",
     "minimoi_career_trial": "Ran the Career Kit check", "minimoi_recall": "Looked through past conversations",
     "minimoi_publish_update": "Published a build update",
     "minimoi_owner_telegram": "Sent you a Telegram",

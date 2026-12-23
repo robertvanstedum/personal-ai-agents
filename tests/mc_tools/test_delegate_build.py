@@ -593,8 +593,10 @@ def test_the_result_tool_is_off_without_delegation_or_a_job_reader_and_says_so_w
         availability.snapshot(s, catalogue.TOOLS, catalogue.TOOLS)["minimoi_delegate_result"]["reasons"]
 
 
-def test_named_only_kinds_are_exactly_the_build():
-    assert proposals_mod.NAMED_ONLY_KINDS == frozenset({"delegate_build"})
+def test_named_only_kinds_are_exactly_the_build_and_the_build_log_status_change():
+    # GitHub issue 950 added the Build Log status change; its own tests are in test_build_log_set_status.py.
+    assert proposals_mod.NAMED_ONLY_KINDS == frozenset({"delegate_build", "build_log_status"})
+    assert set(proposals_mod.NAMED_ONLY_WORDS) == proposals_mod.NAMED_ONLY_KINDS
     assert delegated_job_words(job_record(scope="research", detail=None, design=None), 6000)[1].get("tests") is None
 
 

@@ -96,6 +96,13 @@
       "status": "implemented"
     },
     {
+      "id": "guild.build_log.set_status",
+      "kind": "action",
+      "label": "Cancel, supersede or defer a Build Log item (with Robert's yes)",
+      "mc_tool": "minimoi_build_log_set_status",
+      "status": "implemented"
+    },
+    {
       "id": "web.page.read",
       "kind": "read",
       "label": "Read a public web page",
