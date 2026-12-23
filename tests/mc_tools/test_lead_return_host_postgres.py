@@ -14,7 +14,8 @@ NOTE='note-return-owner-1'
 
 @unittest.skipUnless(DSN,'requires disposable MC_BINDING_TEST_DSN')
 class ReturnPublication(Base,unittest.TestCase):
-    migrations=BOARD_MIGRATIONS+MIGRATIONS+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',)
+    migrations=BOARD_MIGRATIONS+MIGRATIONS+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',
+                                            'minimoi_portal/guild_ui/sql/012_pause_per_chat.sql')
 
     def setUp(self):
         super().setUp()
