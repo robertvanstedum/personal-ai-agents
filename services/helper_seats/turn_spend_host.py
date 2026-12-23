@@ -56,14 +56,20 @@ def adapter(environ=None) -> TurnSpend | None:
 
 
 def _stream_response(result) -> bool:
-    """True when the object is an unread SSE/stream body. Do not call .json() on it."""
+    """True when the object is a reply whose body the caller has not read yet. Do not call .json() on it.
+
+    A reply opened for streaming is told by its own state, not by its content type: Master Craftsman's relay
+    streams ``application/x-ndjson``, and reading that here held every line back until the reply ended, so the
+    run id bound too late and each tool call was refused (staging, 22 to 23 December 2026)."""
+    if getattr(result, "_content_consumed", None) is False and getattr(result, "raw", None) is not None:
+        return True                              # requests: opened with stream=True and not read
     headers = getattr(result, "headers", None)
     if headers is not None:
         try:
             ctype = str(headers.get("Content-Type") or headers.get("content-type") or "")
         except (TypeError, AttributeError):
             ctype = ""
-        if "event-stream" in ctype.lower():
+        if "event-stream" in ctype.lower() or "ndjson" in ctype.lower():
             return True
     request = getattr(result, "request", None)
     if request is not None and getattr(request, "stream", False):

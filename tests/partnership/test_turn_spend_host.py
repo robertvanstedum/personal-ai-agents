@@ -91,6 +91,31 @@ def test_usage_from_response_does_not_consume_a_stream():
     assert response.raw.read() == body
 
 
+def test_usage_from_response_does_not_consume_the_relay_stream_of_master_craftsman():
+    """The relay streams NDJSON, and its first line is the run id that tools bind to."""
+    import io
+    import requests
+    body = b'{"t":"run","id":"chatcmpl_1"}\n{"t":"delta","text":"first"}\n'
+    for ctype in ("application/x-ndjson; charset=utf-8", "application/json", ""):
+        response = requests.Response()
+        response.status_code = 200
+        if ctype:
+            response.headers["Content-Type"] = ctype
+        response.raw = io.BytesIO(body)
+        assert usage_from_response(response) is None, ctype
+        assert response.raw.tell() == 0, ctype
+        assert next(response.iter_lines()) == b'{"t":"run","id":"chatcmpl_1"}', ctype
+
+
+def test_usage_from_response_reads_a_reply_that_was_already_read():
+    import requests
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = "application/json"
+    response._content, response._content_consumed = b'{"cost_usd": 0.02}', True
+    assert usage_from_response(response) == 0.02
+
+
 def test_flag_on_settles_when_the_receipt_has_cost_usd(tmp_path):
     reservation, result = run_host_attempt(
         caller="CoS", work_ref="w", attempt_ref="a0", route_ref="api",
