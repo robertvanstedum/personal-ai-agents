@@ -674,6 +674,27 @@ class StagingPolicyScript(unittest.TestCase):
         self.assertEqual(len(list(Path(self.tmp.name).glob("*.before-*"))), 2)
         self.assertEqual(self.add("mc-staging-again")["added"], [])
 
+    def test_a_changing_rule_needs_the_owners_approval_flag_and_stays_exact(self):
+        """Issue 950: the Build Log status rule changes something, so it is added only on the owner's named approval,
+        and only as a rule that asks for his exact approval of each use."""
+        rule = ["build_log_status_v1"]
+        with self.assertRaises(SystemExit):
+            self.script.add(self.policy, self.authority, self.example, rule, "mc-staging-new", "fixture words")
+        before = self.policy.read_text()
+        with self.assertRaises(SystemExit):                                   # any other changing rule: never
+            self.script.add(self.policy, self.authority, self.example, ["issue_create_v1"], "mc-staging-new",
+                            "fixture words", owner_approved_change=True)
+        self.assertEqual(self.policy.read_text(), before)
+        doc = json.loads(before)
+        doc["rules"] = [r for r in doc["rules"] if r["handler"] != "build_log_status_v1"]
+        self.policy.write_text(json.dumps(doc))
+        self.authority.write_text(json.dumps({**json.loads(self.authority.read_text()), "digest": P.digest_of(doc)}))
+        got = self.script.add(self.policy, self.authority, self.example, rule, "mc-staging-new", "fixture words",
+                              owner_approved_change=True)
+        self.assertEqual(got["added"], rule)
+        compiled = P.compile_policy(self.policy.read_bytes(), self.authority.read_bytes())
+        self.assertEqual(compiled.rule_for("minimoi_build_log_set_status").tier, 3)
+
     def test_it_changes_nothing_when_the_pair_is_not_matched_or_not_staging(self):
         for broken in ({"digest": "0" * 64}, None):
             if broken:
