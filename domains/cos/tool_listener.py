@@ -345,10 +345,14 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
             return _answer("done", "ok", "Planning lookup complete.", {"hits": rows})
         if name == "cos_output":
             if op != "stage" or binding.agent_entry != "cos-agent-a" or binding.scope != "owner":
+                _log.info("cos tool cos_output refused: op=%s entry=%s scope=%s",
+                          op, binding.agent_entry, binding.scope)
                 return _answer("refused", "output_denied", "File refused.")
             try:
                 output_sink.write(binding, dict(ids, session_user=user), args)
-            except (PermissionError, ValueError, NotBound):
+            except (PermissionError, ValueError, NotBound) as exc:
+                _log.info("cos tool cos_output refused: %s owner_request_id=%s",
+                          type(exc).__name__, bool(binding.owner_request_id))
                 return _answer("refused", "output_denied", "File refused.")
             except Exception:
                 return _answer("unknown", "output_unknown", "File status unknown. Do not repeat.")

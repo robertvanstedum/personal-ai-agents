@@ -1049,6 +1049,16 @@ def _request_binding() -> dict | None:
     if not isinstance(subject, str):
         return None
     request_id = request.headers.get("X-Request-Id") or None
+    if not request_id:
+        # Confer /ui/send puts the owner's UUID on the JSON body; the page does
+        # not send X-Request-Id. Files fail closed without this id.
+        body = request.get_json(silent=True) or {}
+        raw = body.get("request_id")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                request_id = str(uuid.UUID(raw.strip()))
+            except ValueError:
+                request_id = None
     if subject.startswith("owner:") and len(subject) > 6:
         return {"origin": "owner", "principal": subject[6:], "owner_request_id": request_id}
     if subject in ("service:mc", "service:telegram"):
