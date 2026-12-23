@@ -31,6 +31,12 @@ FORBIDDEN_FILES = {
 }
 
 
+# The Machine Signals lab page: a staging-only simulator that labels itself so. The test below keeps it off elsewhere.
+STAGING_LAB = {
+    "machine_signals.py", "templates/guild_floor/machine_signals.html", "static/js/machine_signals.js",
+}
+
+
 def _package_files():
     return [p for p in PACKAGE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
 
@@ -53,10 +59,25 @@ def test_no_package_file_mentions_sample_or_prototype_scenario_text():
     for path in _package_files():
         if path.suffix in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
             continue                                       # real screenshots (static/prototypes/); images are not text
+        if str(path.relative_to(PACKAGE)) in STAGING_LAB:
+            continue
         text = path.read_text(encoding="utf-8")
         for match in FORBIDDEN_TEXT.finditer(text):
             offenders.append(f"{path.relative_to(REPO)}: {match.group(0)!r}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_the_simulator_page_exists_only_on_staging(load_portal, monkeypatch):
+    page, api = "/guild-next/guild/experiment/machine-signals", "/guild-next/api/v1/experiment/machine-signals"
+    for environment in (None, "production", "dev"):
+        if environment is None:
+            monkeypatch.delenv("MINIMOI_ENV", raising=False)
+        else:
+            monkeypatch.setenv("MINIMOI_ENV", environment)
+        client = load_portal().owner()
+        assert client.get(page).status_code == 404, environment
+        assert client.get(api).status_code == 404, environment
+        assert "Machine Signals" not in client.get("/guild-next/guild/experiment").get_data(as_text=True), environment
 
 
 def test_no_sample_class_or_function_is_importable():
