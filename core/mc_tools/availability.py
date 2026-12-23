@@ -4,6 +4,14 @@ from . import catalogue
 DESCRIBING_TOOLS = frozenset({"minimoi_describe_house", "minimoi_describe_domain", "minimoi_record_gap"})
 
 
+def _planning_on():
+    try:
+        from core.shared_files.host_inject import enabled
+    except ImportError:
+        return False
+    return enabled()
+
+
 def offered_list(value):
     """Host plugin metadata, outside model arguments. None means old/unverified plugin."""
     if value is None:
@@ -47,6 +55,7 @@ def snapshot(service, policy_tools, offered_tools):
                                     "build_log_unavailable")],
         "minimoi_open_card": [(_cards_readable(), "cards_unavailable")],
         "minimoi_vault_search": [(getattr(service, "vault_search", None) is not None, "vault_search_unavailable")],
+        "minimoi_shared_lookup": [(_planning_on(), "planning_lookup_unavailable")],
         "minimoi_issue_comment": [(service.comments, "issue_comments_unavailable")],
         "minimoi_data_repair_ticket": [(service.tickets, "issue_filer_unavailable")],
         "minimoi_issue_create": [(service.tickets, "issue_filer_unavailable")],

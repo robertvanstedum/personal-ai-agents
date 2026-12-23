@@ -117,6 +117,13 @@
       "status": "implemented"
     },
     {
+      "id": "planning.harbor.lookup",
+      "kind": "read",
+      "label": "Look up sealed Planning",
+      "mc_tool": "minimoi_shared_lookup",
+      "status": "implemented"
+    },
+    {
       "id": "issue.comment",
       "kind": "action",
       "label": "Comment on an issue (with Robert's yes)",

@@ -820,6 +820,45 @@ class ToolService:
         state, message, data = self.vault_search.search(args)
         return result("done" if state == "ok" else "refused", "vault_read" if state == "ok" else state, message, data)
 
+    def _shared_lookup(self, args, caller, observation):
+        """T12: sealed Harbor Planning snapshots via host_inject. Read-only, synthetic, no live git."""
+        from core.shared_files.host_inject import adapter as planning_adapter
+        from core.shared_files.host_inject import enabled as planning_enabled
+        from core.shared_files.host_inject import journal as planning_journal
+        from core.shared_files.host_inject import kwargs as planning_kwargs
+        from core.shared_files.host_lookup import mc_lookup
+        if not planning_enabled():
+            return refused("tool_unavailable")
+        with self._tx() as conn:
+            self._bind(conn, caller)
+        sealed = dict(
+            session_key=caller.session_key, agent_id=caller.agent_id,
+            allowed_agents=self.allowed_agents, principal=self.principal, environment=self.environment,
+            run_id=caller.run_id, tool_call_id=caller.tool_call_id, instance_id=caller.instance_id,
+        )
+        try:
+            hits = mc_lookup(
+                planning_adapter(self.principal), self._tx, sealed,
+                lambda b: b.principal == self.principal and b.environment == self.environment,
+                caller.rule.max_operations_per_turn,
+                {key: args[key] for key in ("planning", "view") if key in args},
+                calls=planning_journal(), deliver=lambda _binding, result: result, **planning_kwargs(),
+            )
+        except PermissionError:
+            return result("refused", "lookup_denied", "Planning lookup was refused, so nothing was read.", {})
+        except LookupError:
+            return result("refused", "lookup_unavailable", "That Planning view is not available.", {})
+        except ValueError:
+            return result("refused", "arguments_invalid", "Name the planning id and view, so nothing was read.", {})
+        except Exception:
+            _log.exception("mc tool minimoi_shared_lookup: outcome unconfirmed")
+            return result("unknown", "tool_outcome_unconfirmed",
+                          "Read could not be confirmed. No mutation was requested. You may retry this read; do not infer its result.",
+                          {})
+        rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision, "checked": hit.checked}
+                for hit in hits]
+        return result("done", "ok", "Planning lookup complete.", {"hits": rows})
+
     def _open_card(self, args, caller, observation):
         """#553: one of MC's cards (its pinned persona's skills, the handbook's engineering skill), read-only, by name only.
         The one way MC opens a card on every model route, including the Claude plan route where its Read is off."""

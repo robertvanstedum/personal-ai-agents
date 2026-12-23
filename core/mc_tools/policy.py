@@ -103,6 +103,8 @@ HANDLERS = {
     "open_card_v1": Handler("minimoi_open_card", "mc.skill.read", frozenset({1}), None, "none"),
     # #594: keyword search of MC's own Vault index (the owner's access rules apply at index time); read-only, internal only.
     "vault_search_v1": Handler("minimoi_vault_search", "vault.mc.search", frozenset({1}), None, "none"),
+    # T12: sealed Harbor Planning snapshots, host-injected; read-only, no live git or Dropbox.
+    "shared_lookup_v1": Handler("minimoi_shared_lookup", "planning.harbor.lookup", frozenset({1}), None, "none"),
     "guest_reject_v1": Handler("minimoi_guest_request_reject", "guest.reject_request", frozenset({3}),
                                "guest_readback_v1", "none"),
     "issue_comment_v1": Handler("minimoi_issue_comment", "issue.comment", frozenset({3}), "github_receipt_v1",

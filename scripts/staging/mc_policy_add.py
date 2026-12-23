@@ -21,7 +21,7 @@ from pathlib import Path
 
 
 ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_view_v1", "build_log_item_v1",
-           "morning_refresh_v1")
+           "morning_refresh_v1", "shared_lookup_v1")
 REF_MAX = 300
 
 

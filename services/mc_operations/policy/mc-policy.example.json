@@ -1065,6 +1065,24 @@
       "max_operations_per_turn": 6
     },
     {
+      "capability": "planning.harbor.lookup",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "shared_lookup_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
       "capability": "planning.initiative.read",
       "version": 1,
       "actors": [

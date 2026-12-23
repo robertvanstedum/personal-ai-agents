@@ -34,6 +34,7 @@ LABELS = {
     "memory_search": "Searched memory", "memory_get": "Read from memory", "image": "Looked at an image",
     "message": "Sent a message", "cron": "Checked the schedule",
     "minimoi_vault_search": "Searched the Vault",
+    "minimoi_shared_lookup": "Looked up sealed Planning",
     "minimoi_github_issues": "Looked up GitHub issues", "minimoi_github_get": "Read GitHub",
     "minimoi_change_impact": "Checked what a merge deploys", "minimoi_live_status": "Checked what is live",
     "minimoi_morning_refresh": "Asked for a new morning record",

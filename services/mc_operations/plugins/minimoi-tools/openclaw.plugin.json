@@ -14,6 +14,7 @@
       "minimoi_web_fetch",
       "minimoi_open_card",
       "minimoi_vault_search",
+      "minimoi_shared_lookup",
       "minimoi_issue_comment",
       "minimoi_issue_create",
       "minimoi_issue_update",
@@ -99,7 +100,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 70,
+        "maxItems": 71,
         "items": {
           "type": "string"
         }

@@ -220,6 +220,7 @@ def create_app(service, *, token_sha256: str, handoff=None, handoff_token_sha256
             answer = {"status": "unknown", "code": "tool_outcome_unconfirmed",
                       "message": ("Read could not be confirmed. No mutation was requested. You may retry this read; do not infer its result."
                                   if name in ("minimoi_github_issues", "minimoi_github_get", "minimoi_open_card", "minimoi_vault_search",
+                                           "minimoi_shared_lookup",
                                            "minimoi_change_impact", "minimoi_live_status", "minimoi_work_status",
                                            "minimoi_build_log_view", "minimoi_build_log_item") or name in HOST_TOOLS else
                                   "MiniMoi could not confirm what happened. Do not repeat it; tell Robert."), "data": {}}

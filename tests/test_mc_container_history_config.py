@@ -70,7 +70,8 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     # 67: +morning_refresh: asks the host to run its read-only morning gather again.
     # 66: +build_log_view, +build_log_item (#913): read-only, tier 1.
     assert {"minimoi_build_log_view", "minimoi_build_log_item"} <= set(minimoi)
-    assert len(minimoi) == 67
+    assert "minimoi_shared_lookup" in minimoi
+    assert len(minimoi) == 68
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.36").rglob("*.md")]

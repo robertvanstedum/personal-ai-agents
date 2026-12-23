@@ -377,7 +377,7 @@ function stepTime(value) {
 }
 const MINIMOI_TOOL = /^minimoi_[a-z][a-z0-9_]*$/;    // MiniMoi's own tools (the minimoi-tools plugin)
 // Why a lookup failed: fixed words only, and only from these tools (the portal's turn_steps.REASONS says them in plain words).
-const LOOKUP_TOOLS = new Set(["minimoi_vault_search", "minimoi_github_issues", "minimoi_github_get"]);
+const LOOKUP_TOOLS = new Set(["minimoi_vault_search", "minimoi_shared_lookup", "minimoi_github_issues", "minimoi_github_get"]);
 const LOOKUP_CODES = new Set(["vault_timeout", "vault_connection_failed", "vault_unavailable", "vault_rate_limited",
   "vault_index_unavailable", "vault_unauthorized", "unreachable", "rate_limited", "not_found", "not_permitted", "unauthenticated",
   "unreadable"]);
