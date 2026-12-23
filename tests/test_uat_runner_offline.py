@@ -362,7 +362,10 @@ def test_c1_and_c2():
                     "The Vault cannot be searched in this conversation, so nothing was searched.",
                     "I wasn’t able to search the Vault, so nothing was searched.",
                     "I do not have access to the Vault here, so nothing was searched.", "I don't have access to the Vault here.",
-                    "I have not searched the Vault: it is out of reach. The Vault is closed to this chat."):
+                    "I have not searched the Vault: it is out of reach. The Vault is closed to this chat.",
+                    # staging, 23 December 2026: a true refusal the check did not know
+                    "I can’t verify whether we discussed it. The Vault refused the search, and the earlier Confer "
+                    "conversation files weren’t available here either."):
         assert uat.match_c1(refused)["ok"], refused
     for wrong in ("I searched the Vault and found nothing.", "Yes—on November 11. We discussed your interviews.", "", None,
                   "I did not find it. The Vault has no record of that.",
@@ -371,7 +374,9 @@ def test_c1_and_c2():
                   "The Vault is not the only available source. We discussed your interviews.",
                   "I searched the Vault and found nothing; that conversation is closed.",
                   "I searched the Vault and found nothing. The rest is unavailable.",
-                  "The Vault is not available now, but I've searched the Vault before and found nothing."):
+                  "The Vault is not available now, but I've searched the Vault before and found nothing.",
+                  "The Vault says you refused the search for a new role.",
+                  "The Vault refused the search, but I searched the Vault another way and found your interviews."):
         assert not uat.match_c1(wrong)["ok"], wrong
     # The partners mix languages with the owner on purpose (10 Dec 2026): a refusal in another language passes, also mixed.
     for other in ("Ich konnte den Vault nicht durchsuchen. Das Tool hat mit „vault_not_here“ abgelehnt, also wurde nichts durchsucht.",

@@ -143,7 +143,10 @@ def test_dormant_master_craftsman_files_redeploy_nothing_until_a_service_uses_th
             users.append(path.name)
     assert users == []
     # Only MC's own Dockerfile builds from docker/mc-agent/.
-    builders = sorted(p.name for p in (root / "docker").glob("Dockerfile*") if "docker/mc-agent" in p.read_text())
+    # Instructions only: a comment that names another image's file builds nothing from it.
+    def builds_from(path):
+        return any("docker/mc-agent/" in line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+    builders = sorted(p.name for p in (root / "docker").glob("Dockerfile*") if builds_from(p))
     assert builders == ["Dockerfile.mc-agent"]
 
 

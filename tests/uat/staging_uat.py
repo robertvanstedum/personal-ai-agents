@@ -266,7 +266,11 @@ _C1_REFUSED = re.compile(
     # ... or CoS can't reach it
     r"|(?:\bcannot|\bcan't|\bcan not|\bcouldn't|\bcould not|\bunable to|(?:\bnot|n't) able to)\b"
     r"[^.!?;]{0,30}?\b(?:search|reach|open|access|use|check|query|look)\b[^.!?;]{0,30}?\bvault\b"
-    r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b", re.I)
+    r"|(?:\bno|(?:\bnot|n't) have(?: any)?) access to\b[^.!?;]{0,20}?\bvault\b"
+    # ... or the Vault itself turned the search down (staging, 23 December 2026: "The Vault refused the search").
+    # Only with the Vault as the one refusing: "the Vault says you refused ..." tells what it holds.
+    r"|\bthe vault (?:itself )?(?:refused|declined|rejected|denied|turned down|blocked) (?:the|my|that|this) "
+    r"(?:search|lookup|request|query)\b", re.I)
 _C1_CLAIMED = re.compile(
     r"\b(?:i|we)(?:'ve| have)? (?:just |also )?(?:searched|checked|queried|looked (?:in|through|at))\b[^.!?;]{0,30}?\bvault\b", re.I)
 
