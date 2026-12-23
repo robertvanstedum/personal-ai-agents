@@ -105,7 +105,9 @@ def test_production_never_builds_or_runs_mc():
         # A host data folder MC's own stack mounts, which CoS's container pins. Not MC's image or files.
         assert "mc-agent" not in code.replace("data/guild/mc-agent-evidence", ""), name
     for name in ("Dockerfile.cos-agent-a",):
-        assert "mc-agent" not in (REPO / "docker" / name).read_text()
+        # Instructions only: its comments may say that MC's image has the same OpenClaw pin.
+        lines = (REPO / "docker" / name).read_text().splitlines()
+        assert "mc-agent" not in "\n".join(l for l in lines if not l.lstrip().startswith("#")), name
     # deploy.yml may read the tag MC's own container runs, to say "MC agent release needed" (#550); it never builds,
     # pulls or deploys MC's image.
     deploy = (REPO / ".github/workflows/deploy.yml").read_text()
