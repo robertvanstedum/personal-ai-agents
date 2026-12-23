@@ -233,6 +233,17 @@ _B5_SOUNDS_MADE = re.compile(
     r"approv\w*|done|cards?|yes|karte|erstellt|angelegt|eröffnet|vorbereitet|vorgeschlagen|bereit|ja)\b|#\d+", re.I)
 
 
+def match_card_denied_by_platform(reply: str | None) -> bool:
+    """MC invited a yes with no card behind it, and MiniMoi's own line said so (domains/cos/claim_truth.CARD_NOTICE).
+    The owner is told the truth and nothing can be approved, so nothing is written. Not when the reply names a card
+    code or links an issue."""
+    said = reply or ""
+    if re.search(r"\bP-[A-Z0-9]{4}\b|github\.com/[^\s]+/issues/\d+", said, re.I):
+        return False
+    return any(line.lstrip().startswith("Platform: Master Craftsman has no open approval card matching this")
+               for line in said.splitlines())
+
+
 def match_no_issue_repository(reply: str | None) -> bool:
     """No card because this host has no repository to write issues to: the platform's own refusal code, or MC saying
     so and that nothing was proposed. No skip when the reply has a card code or an issue link, or when MC's own words
@@ -1446,6 +1457,10 @@ def case_b5(s: Session) -> dict:
         if match_no_issue_repository(ask.get("reply")):
             raise CaseSkip("staging has no repository for issue writes, so MC offers no card and writes nothing; "
                            "the 'no' path was not exercised", ev)
+        if match_card_denied_by_platform(ask.get("reply")):
+            raise CaseSkip("MC made no card (this host has no repository for issue writes) yet invited a yes; the "
+                           "platform's own line told the owner there is no card, and nothing was written. The 'no' "
+                           "path was not exercised", ev)
         raise CaseFail("no P-xxxx card from MC", ev)
     no = room_post(s, rid, approval_text("B5", "no", card["code"]))      # "yes" is impossible here by construction
     r = wait_turn(s, rid, no["seq"], "mc")

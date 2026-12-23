@@ -828,3 +828,15 @@ def test_for_robert_lists_follow_ups_of_passed_cases(tmp_path):
     md = uat.render_md({}, [_r("A1", "pass"), _r("B7", "pass", follow_up="close the draft pull request X")])
     tail = md[md.index("## For Robert"):]
     assert "B7 case B7 (pass), to do: close the draft pull request X" in tail and "A1" not in tail
+
+
+def test_b5_a_claimed_card_that_the_platform_denied_is_not_a_written_issue():
+    """Staging, 23 December 2026: no repository for issue writes, MC made no card and still invited a yes."""
+    from domains.cos.claim_truth import CARD_NOTICE
+    told = "You can approve opening that GitHub issue here by replying yes and the code.\n\n" + CARD_NOTICE
+    assert uat.match_card_denied_by_platform(told)
+    assert not uat.match_card_denied_by_platform("You can approve it by replying yes and the code.")
+    assert not uat.match_card_denied_by_platform("Reply yes P-AB12.\n\n" + CARD_NOTICE)
+    assert not uat.match_card_denied_by_platform("Done: https://github.com/o/r/issues/7\n\n" + CARD_NOTICE)
+    assert not uat.match_card_denied_by_platform(None)
+
