@@ -116,19 +116,42 @@ def adapter(owner, environ=None):
 
 
 def write_harbor(root, *, checked=None):
-    """Write the sealed Harbor snapshots. Host overlay only."""
+    """Write the sealed Harbor snapshots. Host overlay only.
+
+    Existing source files keep their INIT rows. Harbor ids from demo() are
+    merged in so a later refresh does not drop harbor-01.
+    """
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     now = time.time() if checked is None else checked
     for source, snap in demo().items():
-        payload = {
-            "source": snap.source,
-            "version": snap.version,
-            "checked": now,
-            "rows": [
-                {"id": row.id, "topic": row.topic, "revision": row.revision}
-                for row in snap.rows
-            ],
-        }
-        (root / (source + ".json")).write_text(json.dumps(payload, indent=2) + "\n")
+        path = root / (source + ".json")
+        harbor = [
+            {"id": row.id, "topic": row.topic, "revision": row.revision}
+            for row in snap.rows
+        ]
+        if path.is_file():
+            existing = json.loads(path.read_text())
+            if type(existing) is not dict or existing.get("source") != source:
+                raise ValueError
+            by_id = {}
+            for row in existing.get("rows") or []:
+                if type(row) is dict and row.get("id"):
+                    by_id[row["id"]] = row
+            for row in harbor:
+                by_id[row["id"]] = row
+            payload = {
+                "source": source,
+                "version": existing.get("version") or snap.version,
+                "checked": existing["checked"] if "checked" in existing else now,
+                "rows": [by_id[key] for key in by_id],
+            }
+        else:
+            payload = {
+                "source": snap.source,
+                "version": snap.version,
+                "checked": now,
+                "rows": harbor,
+            }
+        path.write_text(json.dumps(payload, indent=2) + "\n")
     return root

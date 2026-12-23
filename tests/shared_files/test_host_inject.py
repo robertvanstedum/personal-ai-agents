@@ -67,3 +67,23 @@ def test_harbor_reader_and_lookup(case, store, tmp_path, monkeypatch):
         dict(planning="harbor-01", view="published"), **inject,
     )
     assert published == ()
+
+
+def test_write_harbor_merges_into_existing_init_rows(tmp_path):
+    root = tmp_path / "sealed"
+    root.mkdir()
+    working = {
+        "source": "working",
+        "version": "init-working-1",
+        "checked": 1000.0,
+        "rows": [{"id": "INIT-2026-0001", "topic": "Central Personal Repository", "revision": "8d3cca72bf9e"}],
+    }
+    (root / "working.json").write_text(__import__("json").dumps(working))
+    write_harbor(root, checked=2500.0)
+    data = __import__("json").loads((root / "working.json").read_text())
+    ids = {row["id"]: row for row in data["rows"]}
+    assert data["version"] == "init-working-1"
+    assert data["checked"] == 1000.0
+    assert ids["INIT-2026-0001"]["revision"] == "8d3cca72bf9e"
+    assert ids["harbor-01"]["revision"] == "7"
+    assert ids["harbor-01"]["topic"] == "Harbor initiative pier ledger"

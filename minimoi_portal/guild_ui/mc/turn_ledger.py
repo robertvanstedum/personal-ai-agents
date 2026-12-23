@@ -55,6 +55,19 @@ class LedgerUnavailable(Exception):
     """The ledger could not be read or written; nothing was dispatched."""
 
 
+_CLAIM_INDEXES = frozenset({
+    "mc_one_class_claim", "mc_one_chat_claim", "mc_pair_first", "mc_pair_second",
+})
+
+
+def _claim_index_conflict(exc):
+    """A unique index refused a second live claim. That is busy, not an outage."""
+    if getattr(exc, "pgcode", None) != "23505" and type(exc).__name__ != "UniqueViolation":
+        return False
+    name = getattr(getattr(exc, "diag", None), "constraint_name", None)
+    return name in _CLAIM_INDEXES
+
+
 @dataclass(frozen=True)
 class Claim:
     ledger_id: int
@@ -240,6 +253,8 @@ class TurnLedger:
         except (ValueError, TypeError):
             raise
         except Exception as exc:
+            if _claim_index_conflict(exc):
+                raise
             raise LedgerUnavailable("unavailable") from exc
         finally:
             conn.close()
@@ -385,41 +400,46 @@ class TurnLedger:
         if _service_source is not None and kind != "lead_review":
             raise ValueError("service source requires service-origin kind")
         token = secrets.token_hex(16)
-        with self._tx(principal) as cur:
-            released = self._release_abandoned(cur, principal)
-            self._expire_waiting(cur, principal)
-            if _service_source is not None:
-                cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE principal=%s AND conversation_id=%s AND note_request_id=%s AND kind IN ('typed','voice')",
-                            (principal,conversation_id,_service_source))
-                origin = cur.fetchone()
-                # Continue lifts an owner pause; it does not prove that an
-                # unknown backend has stopped. Service work needs settlement.
-                if origin is None or origin[0] not in ("answered", "failed", "not_sent", "cancelled", "expired"):
-                    return Admission("busy", released=released)
-            known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, kind, files, refs)
-            if known is not None:
-                known.released = released
-                return known
-            barrier = self._chat_barrier(cur, principal, conversation_id)
-            if barrier is not None:
-                return Admission("paused", barrier=barrier, released=released)
-            active, waiting = self._schedule(cur, principal)
-            review = kind == "lead_review"
-            blocked = self._blocked(active, conversation_id, review, typed=kind == "typed")
-            if blocked:
-                return Admission("busy", entry=blocked, released=released)
-            mine = [row for row in waiting if row["conversation_id"] == conversation_id]
-            if mine or (not self.split and waiting):
-                return Admission("queue_pending", released=released)
-            cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
-                        "kind, attachment_ids, topic_refs, state, claim_token, claim_generation, claimed_by, lease_until) "
-                        "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, 'claimed', %s, 1, %s, "
-                        "now() + make_interval(secs => %s)) RETURNING " + _COLS,
-                        (principal, conversation_id, note_request_id, turn_request_id, kind, json.dumps(files),
-                         json.dumps(refs), token, self.worker, self.lease_s))
-            entry = _entry(cur.fetchone())
-            return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
-                             released=released)
+        try:
+            with self._tx(principal) as cur:
+                released = self._release_abandoned(cur, principal)
+                self._expire_waiting(cur, principal)
+                if _service_source is not None:
+                    cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE principal=%s AND conversation_id=%s AND note_request_id=%s AND kind IN ('typed','voice')",
+                                (principal,conversation_id,_service_source))
+                    origin = cur.fetchone()
+                    # Continue lifts an owner pause; it does not prove that an
+                    # unknown backend has stopped. Service work needs settlement.
+                    if origin is None or origin[0] not in ("answered", "failed", "not_sent", "cancelled", "expired"):
+                        return Admission("busy", released=released)
+                known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, kind, files, refs)
+                if known is not None:
+                    known.released = released
+                    return known
+                barrier = self._chat_barrier(cur, principal, conversation_id)
+                if barrier is not None:
+                    return Admission("paused", barrier=barrier, released=released)
+                active, waiting = self._schedule(cur, principal)
+                review = kind == "lead_review"
+                blocked = self._blocked(active, conversation_id, review, typed=kind == "typed")
+                if blocked:
+                    return Admission("busy", entry=blocked, released=released)
+                mine = [row for row in waiting if row["conversation_id"] == conversation_id]
+                if mine or (not self.split and waiting):
+                    return Admission("queue_pending", released=released)
+                cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
+                            "kind, attachment_ids, topic_refs, state, claim_token, claim_generation, claimed_by, lease_until) "
+                            "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, 'claimed', %s, 1, %s, "
+                            "now() + make_interval(secs => %s)) RETURNING " + _COLS,
+                            (principal, conversation_id, note_request_id, turn_request_id, kind, json.dumps(files),
+                             json.dumps(refs), token, self.worker, self.lease_s))
+                entry = _entry(cur.fetchone())
+                return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
+                                 released=released)
+        except Exception as exc:
+            if _claim_index_conflict(exc):
+                return Admission("busy")
+            raise
 
     def admit_service_review(self, *, principal, conversation_id, source_note_request_id, operation_id):
         """Host-only continuation on the same owner-wide lane, behind queued owner turns.
@@ -499,36 +519,41 @@ class TurnLedger:
         if type(ledger_id) is not int or ledger_id <= 0:
             raise ValueError("ledger_id is required")
         token = secrets.token_hex(16)
-        with self._tx(principal) as cur:
-            released = self._release_abandoned(cur, principal)
-            self._expire_waiting(cur, principal)
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
-            row = cur.fetchone()
-            if row is None or _entry(row)["state"] != "queued":
-                return Admission("gone", entry=_entry(row) if row else None, released=released)
-            entry = _entry(row)
-            barrier = self._chat_barrier(cur, principal, entry["conversation_id"])
-            if barrier is not None:
-                return Admission("paused", barrier=barrier, released=released)
-            active, waiting = self._schedule(cur, principal)
-            if active and not self.split:
-                return Admission("busy", entry=active[0], released=released)
-            blocked = self._blocked(active, entry["conversation_id"])
-            if blocked:
-                return Admission("busy", entry=blocked, released=released)
-            if self.split:
-                waiting = [w for w in waiting if w["conversation_id"] == entry["conversation_id"]]
-            if not waiting or waiting[0]["id"] != ledger_id:
-                return Admission("not_next", entry=_entry(row), position=self._position(cur, principal, ledger_id),
+        try:
+            with self._tx(principal) as cur:
+                released = self._release_abandoned(cur, principal)
+                self._expire_waiting(cur, principal)
+                cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
+                row = cur.fetchone()
+                if row is None or _entry(row)["state"] != "queued":
+                    return Admission("gone", entry=_entry(row) if row else None, released=released)
+                entry = _entry(row)
+                barrier = self._chat_barrier(cur, principal, entry["conversation_id"])
+                if barrier is not None:
+                    return Admission("paused", barrier=barrier, released=released)
+                active, waiting = self._schedule(cur, principal)
+                if active and not self.split:
+                    return Admission("busy", entry=active[0], released=released)
+                blocked = self._blocked(active, entry["conversation_id"])
+                if blocked:
+                    return Admission("busy", entry=blocked, released=released)
+                if self.split:
+                    waiting = [w for w in waiting if w["conversation_id"] == entry["conversation_id"]]
+                if not waiting or waiting[0]["id"] != ledger_id:
+                    return Admission("not_next", entry=_entry(row), position=self._position(cur, principal, ledger_id),
+                                     released=released)
+                cur.execute("UPDATE guild.mc_turn_ledger SET state = 'claimed', claim_token = %s, "
+                            "claim_generation = claim_generation + 1, claimed_by = %s, "
+                            "lease_until = now() + make_interval(secs => %s), updated_at = now() "
+                            "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
+                            (token, self.worker, self.lease_s, ledger_id))
+                entry = _entry(cur.fetchone())
+                return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
                                  released=released)
-            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'claimed', claim_token = %s, "
-                        "claim_generation = claim_generation + 1, claimed_by = %s, "
-                        "lease_until = now() + make_interval(secs => %s), updated_at = now() "
-                        "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
-                        (token, self.worker, self.lease_s, ledger_id))
-            entry = _entry(cur.fetchone())
-            return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
-                             released=released)
+        except Exception as exc:
+            if _claim_index_conflict(exc):
+                return Admission("busy")
+            raise
 
     def requeue(self, claim: Claim) -> bool:
         """A turn claimed FROM the queue was refused before anything was sent (MC unavailable, a

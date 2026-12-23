@@ -39,8 +39,7 @@ def test_two_typed_claims_and_fail_closed_writer(monkeypatch):
 
     first = ledger.admit(**turn("chat-a", "a1"))
     assert first.result == "claimed"
-    with pytest.raises(LedgerUnavailable):
-        ledger.admit(**turn("chat-z", "z1"))
+    assert ledger.admit(**turn("chat-z", "z1")).result == "busy"
     sql("BEGIN")
     try:
         sql("SET LOCAL minimoi.admission='chat_pair_v1'")
