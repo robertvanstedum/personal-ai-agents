@@ -124,7 +124,7 @@ def test_cross_process_slots_overlap_only_across_conversations(tmp_path):
     review = None
     try:
         review = Held(tmp_path, mode="split", conversation="B", review=True)
-        assert _split(tmp_path, "C", review=False) is False
+        assert _split(tmp_path, "C", review=False) is True
         assert _split(tmp_path, "C", review=True) is False
         assert _split(tmp_path, "A", review=True) is False
         assert _split(tmp_path, "B", review=False) is False
@@ -143,7 +143,9 @@ def test_default_review_is_the_interactive_slot(tmp_path):
     try:
         lane = Lane(tmp_path, environment="dev", lead="cos", split=True)
         with lane.hold(blocking=False, conversation_id="B") as held:
-            assert held is False
+            assert held is True
+        with lane.hold(blocking=False, conversation_id="A") as same:
+            assert same is False
         assert _split(tmp_path, "B", review=True) is True
     finally:
         holder.stop()
@@ -275,7 +277,8 @@ def test_another_environment_does_not_share_the_lock(tmp_path):
     holder = Held(tmp_path, mode="split", conversation="A", review=False)
     try:
         assert _split(tmp_path, "A", review=False, environment="staging") is True
-        assert _split(tmp_path, "B", review=False) is False
+        assert _split(tmp_path, "B", review=False) is True
+        assert _split(tmp_path, "A", review=False) is False
         assert _old(tmp_path, environment="staging") is True
         assert _old(tmp_path) is False
     finally:

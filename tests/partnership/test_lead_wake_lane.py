@@ -75,14 +75,14 @@ def test_partial_open_failure_releases_earlier_locks(tmp_path, monkeypatch):
     calls = []
     real = lane.os.open
 
-    def fail_third(path, *args):
+    def fail_second(path, *args):
         calls.append(path)
-        if len(calls) == 3:
+        if len(calls) == 2:
             raise OSError("unavailable")
         return real(path, *args)
 
     with monkeypatch.context() as patch:
-        patch.setattr(lane.os, "open", fail_third)
+        patch.setattr(lane.os, "open", fail_second)
         with pytest.raises(OSError, match="unavailable"):
             with trial.hold(blocking=False, conversation_id="A"):
                 pytest.fail("must fail closed")

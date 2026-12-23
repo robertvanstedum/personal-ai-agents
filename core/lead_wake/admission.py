@@ -26,6 +26,18 @@ def resources(conversation_id, *, review):
     return ("conversation:" + conversation_id, "review" if review else "interactive")
 
 
+def confer_locks(conversation_id, *, review):
+    """CoS split flock. Same chat stays exclusive. Review stays one class.
+
+    Interactive Confer on different conversations may overlap (T10g). MC ledger
+    still uses ``resources`` / SQL class claims; this does not widen MC.
+    """
+    conversation, work = resources(conversation_id, review=review)
+    if review:
+        return (conversation, work)
+    return (conversation,)
+
+
 def conflicts(active, conversation_id, *, review):
     requested = resources(conversation_id, review=review)
     for entry in active:

@@ -5,7 +5,7 @@ ordering, not action authority or canonical history writes. Review consumers use
 nonblocking hold and must also give pending owner turns priority.
 """
 from contextlib import ExitStack, contextmanager
-from core.lead_wake.admission import configured_split, resources
+from core.lead_wake.admission import configured_split, confer_locks
 from contextvars import ContextVar
 from threading import get_ident
 from functools import wraps
@@ -39,7 +39,7 @@ class Lane:
                     fcntl.flock(fd, mode | (0 if blocking else fcntl.LOCK_NB))
 
                 if self.split and conversation_id is not None:
-                    keys = resources(conversation_id, review=review)
+                    keys = confer_locks(conversation_id, review=review)
                     take(self.path, fcntl.LOCK_SH)
                     for key in keys:
                         digest = hashlib.sha256((self.path.name + ":" + key).encode()).hexdigest()
@@ -84,17 +84,16 @@ def owner_execution(process_lock, kept, backend_id):
     with lane.hold(blocking=True, conversation_id=cid) as held:
         if not held:
             raise RuntimeError("owner execution unavailable")
-        with process_lock:
-            # A copied context cannot reuse this capability after release or
-            # from another thread. Only the synchronous inference call inherits it.
-            identity = (lane.path, backend_id, get_ident())
-            live = True
-            token = _owner_slot.set(lambda: identity if live else None)
-            try:
-                yield
-            finally:
-                live = False
-                _owner_slot.reset(token)
+        # Split already excludes the same chat. A second Confer chat must not
+        # wait on the process-wide Send-now lock (T10g).
+        identity = (lane.path, backend_id, get_ident())
+        live = True
+        token = _owner_slot.set(lambda: identity if live else None)
+        try:
+            yield
+        finally:
+            live = False
+            _owner_slot.reset(token)
 
 
 def serialize_cos(function):
