@@ -23,6 +23,19 @@ STAMP = "20260928T120000Z"
 OLD_IMAGE = f"{REGISTRY}/cos-scheduler:agent-a-oldsha"
 NEW_IMAGE = f"{REGISTRY}/cos-scheduler:agent-a-{TAG}"
 
+
+
+def _host_bash():
+    """A bash like the host's. The deploy script needs associative arrays (bash 4); macOS's own /bin/bash is 3.2."""
+    for found in (shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
+        if found and os.path.exists(found) and subprocess.run([found, "-c", "((BASH_VERSINFO[0] >= 4))"]).returncode == 0:
+            return found
+    return None
+
+
+BASH = _host_bash()
+pytestmark = pytest.mark.skipif(BASH is None, reason="needs bash 4 or later, as on the production host")
+
 DOCKER_STUB = r'''#!/bin/bash
 echo "docker $*" >> "$STUB_LOG"
 # The real Records admission pins the local production Docker socket.
@@ -193,7 +206,7 @@ def harness(tmp_path):
             "STUB_TAG": TAG,
         }
         result = subprocess.run(
-            ["bash", str(script), TAG, *services],
+            [BASH, str(script), TAG, *services],
             env=env, capture_output=True, text=True, check=False,
         )
         log = (tmp_path / "calls.log").read_text() if (tmp_path / "calls.log").exists() else ""
