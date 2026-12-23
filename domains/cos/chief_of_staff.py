@@ -2041,6 +2041,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         # Send now never takes others with it: it is the one line that jumps ahead.
         together = []
         if (_history is not None and not immediate and channel == "html_text" and body.get("together")
+                and held_lines.enabled()
                 and (binding or {}).get("origin") == "owner" and body.get("_owner") is not None
                 and body.get("request_id") and body.get("conversation_id") and _plain_line(owner_text)
                 and (owner_text or attachment_names)):
@@ -2361,7 +2362,7 @@ def _plain_line(text: str) -> bool:
     text = (text or "").strip()
     if not text:
         return True                       # a line of files only
-    if text.startswith("/") or _is_confer_operation(text):
+    if text.startswith("/") or _is_confer_operation(text) or held_lines.ANSWER.match(text):
         return False
     from domains.cos import mc_send, work_files
     return work_files._command(text) is None and not mc_send.explicit_agent_task(text)

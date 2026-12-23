@@ -37,7 +37,10 @@ LEASE_S = 120                     # a claim without a heartbeat for this long is
 QUEUE_MAX = 5                     # waiting turns per owner (issue #346 P2)
 QUEUE_TTL_S = 24 * 3600           # a waiting turn not sent within this is expired (never sent)
 HEARTBEAT_S = 30
-TERMINAL = ("answered", "failed", "unknown", "not_sent", "cancelled", "expired")
+# 'joined': a held line answered together with the lines before it. Its entry names the turn that took it
+# (outcome.joined_to) and that turn lists its lines (outcome.lines); specs/in-flight-notes.md, section 5.
+TERMINAL = ("answered", "failed", "unknown", "not_sent", "cancelled", "expired", "joined")
+JOIN_MAX = 4                      # lines a turn may take after its own: five in all, as the queue holds
 FINISH_STATES = ("answered", "failed", "unknown", "not_sent", "cancelled")
 # A wake turn (mc_wake.py) is started by the platform, with no tools and voice only: nothing it does can still be
 # working on anything when it ends badly, so its unknown or failed end never pauses the owner's own turns. Its note id
@@ -494,10 +497,20 @@ class TurnLedger:
             entry = self._prioritize(cur, principal, _entry(row))
             return entry, self._position(cur, principal, ledger_id)
 
-    def claim_queued(self, principal: str, ledger_id: int) -> Admission:
-        """Claim the owner's next waiting turn, only if it is this one and nothing is running or paused."""
+    def claim_queued(self, principal: str, ledger_id: int, together=()) -> Admission:
+        """Claim the owner's next waiting turn, only if it is this one and nothing is running or paused.
+
+        ``together``: ledger ids of held lines to answer in the same turn. Only those that are the very next waiting
+        entries, in that order, in the same conversation, typed, with no files or topic items and no Send now, are
+        taken; the first that is not ends the list. Each one taken ends in state 'joined' and the claimed entry's
+        outcome lists the notes of all its lines. The caller decides which lines are conversation; this method
+        guarantees order and that no line is taken twice. If the store refuses the new state, the turn is claimed
+        with its own line only."""
         if type(ledger_id) is not int or ledger_id <= 0:
             raise ValueError("ledger_id is required")
+        together = list(together or ())[:JOIN_MAX]
+        if any(type(i) is not int or i <= 0 for i in together):
+            raise ValueError("together takes ledger ids")
         token = secrets.token_hex(16)
         with self._tx(principal) as cur:
             released = self._release_abandoned(cur, principal)
@@ -527,8 +540,40 @@ class TurnLedger:
                         "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
                         (token, self.worker, self.lease_s, ledger_id))
             entry = _entry(cur.fetchone())
+            if together and not (entry.get("outcome") or {}).get("lines"):
+                entry = self._join(cur, principal, entry, waiting[1:], together)
             return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
                              released=released)
+
+    @staticmethod
+    def _join(cur, principal, head, after, together):
+        """Give the claimed turn the held lines that follow it. Returns the turn's entry, with its lines if any
+        were taken. All or nothing inside a savepoint: a store that refuses leaves the turn with its own line."""
+        take = []
+        for row, wanted in zip(after, together):
+            if (row["id"] != wanted or row["conversation_id"] != head["conversation_id"] or row["kind"] != "typed"
+                    or row["attachment_ids"] or row["topic_refs"] or (row.get("outcome") or {}).get("send_now")):
+                break
+            take.append(row)
+        if not take or head["kind"] != "typed" or (head.get("outcome") or {}).get("send_now"):
+            return head
+        notes = [head["note_request_id"]] + [row["note_request_id"] for row in take]
+        cur.execute("SAVEPOINT held_lines")
+        try:
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'joined', updated_at = now(), "
+                        "outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                        "WHERE principal = %s AND state = 'queued' AND id = ANY(%s) RETURNING id",
+                        (json.dumps({"joined_to": head["id"]}), principal, [row["id"] for row in take]))
+            if len(cur.fetchall()) != len(take):
+                raise LookupError("a held line changed")
+            cur.execute("UPDATE guild.mc_turn_ledger SET outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                        "WHERE id = %s AND state = 'claimed' RETURNING " + _COLS, (json.dumps({"lines": notes}), head["id"]))
+            joined = _entry(cur.fetchone())
+            cur.execute("RELEASE SAVEPOINT held_lines")
+            return joined
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT held_lines")
+            return head
 
     def requeue(self, claim: Claim) -> bool:
         """A turn claimed FROM the queue was refused before anything was sent (MC unavailable, a

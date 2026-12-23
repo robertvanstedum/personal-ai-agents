@@ -21,7 +21,7 @@ from .markdown_render import with_html
 from .mc.turn_capture import capturer
 from .mc.turn_log import turn_log_of
 from .payment_scrub import scrub
-from .mc import send_now
+from .mc import held_lines, send_now
 from .security import OFF_RECORD_TEXT, check_private, check_stop, check_upload, check_write, csrf_token, json_error
 from .stores import (ATTACHMENT_ONLY, GUILD_PLATFORM, NOTE_MAX, POSTIT_MAX, Author, FloorStoreNotConfigured,
                      FloorStoreUnavailable)
@@ -1052,15 +1052,37 @@ def _platform_command(found):
     """The owner's deterministic commands, in their existing order; None for an ordinary message. With MC's tools on,
     the guest-rejection phrases are not parsed at all and lessons are adopted only through MC's offer (A15)."""
     tools = _tools_own_actions(found[1])
-    for command in (_owner_register_command, _owner_library_command, _owner_board_command, _owner_action_command,
-                    *(() if tools else (_owner_guest_command,)), _owner_lesson_command, _owner_send_card_command,
-                    _owner_tool_proposal_command,
-                    _owner_decision_command, _owner_waiting_command):
-        result = command(found)
+    for name in PLATFORM_COMMANDS:
+        if tools and name == "_owner_guest_command":
+            continue
+        result = globals()[name](found)
         if result is not None:
-            return result
+            return _recognised(name, found, result)
     from .jobs_api import job_command
-    return job_command(found)                         # "run this as a job" / "stop": the server decides, no model is asked
+    return _recognised("job_command", found, job_command(found))   # "run this as a job" / "stop": the server decides, no model is asked
+
+
+# The owner's platform commands, in the order they are tried. Each has a recogniser of the same name in
+# mc/line_kind.py, which says whether a line has the command's shape without running it (specs/in-flight-notes.md,
+# section 5). A command added here without a recogniser fails a test: it could otherwise be joined with conversation
+# and reach the model instead of the platform.
+PLATFORM_COMMANDS = ("_owner_register_command", "_owner_library_command", "_owner_board_command",
+                     "_owner_action_command", "_owner_guest_command", "_owner_lesson_command",
+                     "_owner_send_card_command", "_owner_tool_proposal_command", "_owner_decision_command",
+                     "_owner_waiting_command")
+
+
+def _recognised(name, found, result):
+    """Pass a command's result through; log when the platform acted on a line its recogniser calls conversation.
+    That is a recogniser to widen: held with other lines, this one would have been joined. Names only, no words."""
+    if result is not None:
+        try:
+            from .mc import line_kind
+            if line_kind.kind((found[4] or {}).get("text")) != line_kind.COMMAND:
+                _mc_log().warning("platform command %s acted on a line its recogniser calls conversation", name)
+        except Exception:
+            pass
+    return result
 
 
 def _json_body(result):
@@ -1168,7 +1190,7 @@ def _answer_turn(found, turn, host_channel=None):
     phase = "before"
     try:
         phase = "platform"
-        result = None if send_now.flags(turn).get("send_now") else _platform_command(found)
+        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _platform_command(found)
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -1957,7 +1979,7 @@ def _stream_turn(found, turn):
     phase = "before"
     try:
         phase = "platform"
-        result = None if send_now.flags(turn).get("send_now") else _platform_command(found)                 # spoken job commands are answered here, streaming or not
+        result = None if (send_now.flags(turn).get("send_now") or held_lines.lines(turn)) else _platform_command(found)                 # spoken job commands are answered here, streaming or not
         if isinstance(result, PlatformOutcome):
             # The platform acted (an escape is unknown), unless its outcome is that nothing was done.
             phase = "model" if result.verdict() == "NOTHING WAS DONE" else "platform"
@@ -2064,7 +2086,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         notice_plan.reset()
         return TurnRequest(conversation_id=session_conversation_id(conv, principal), route=route,
                            text=carried + _with_context(_with_agent(_with_files(sent_text, built), agent_state), sent_text, conv, principal, notice_plan=notice_plan,
-                                                  outside=outside) + send_now.guidance(ledger_turn, floor, principal),
+                                                  outside=outside) + send_now.guidance(ledger_turn, floor, principal) + held_lines.guidance(ledger_turn),
                            note_request_id=note_id, correlation_id=turn_id,
                            context={"about": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
                            prepare_depth=getattr(tools_binding, "prepare_depth", None), route_notice=route_notice)
@@ -2261,7 +2283,69 @@ def _queued_found(services, principal, entry):
     if refusal is not None:
         return refusal, None
     g.mc_kept_owner_scope = (principal, conv["id"], note_id)
+    from .mc import held_lines
+    taken = held_lines.lines(entry)
+    if taken:
+        # A turn that took several held lines (specs/in-flight-notes.md, section 5): the message is their words in
+        # order. Each line stays its own kept note; this copy is never stored. A line that no longer checks out
+        # fails the turn as a whole, which pauses: nothing is sent with a line missing.
+        words = []
+        for line_id in taken:
+            try:
+                line = note if line_id == note_id else floor.get_note(line_id)
+            except FloorStoreUnavailable:
+                return json_error("unavailable", MC_WORDS["notes_down"], 503, reason="unavailable"), None
+            if line is None or line.get("author_kind") != "owner" or line.get("who") != principal:
+                return json_error("not_found", MC_WORDS["no_note"], 404), None
+            words.append(_owner_words(line.get("text") or ""))
+        note = {**note, "text": held_lines.joined(words)}
+        g.mc_held_lines = len(taken)
     return None, (services, principal, conv, floor, note, note_id, entry["turn_request_id"], attachment_ids)
+
+
+def _held_followers(services, principal, ledger_id, offered):
+    """Which of the held lines the page offered may be answered with the head: ledger ids, in order. Only while the
+    switch is on, and only conversation lines of the same chat with no files or topic items, stopping at the first
+    that is not (the rule: specs/in-flight-notes.md, section 4). Empty on any doubt: the head then goes by itself."""
+    from . import feature_environ
+    from .mc import held_lines, ledger_gate, line_kind
+    environ = feature_environ()
+    if not offered or not held_lines.enabled(environ):
+        return []
+    try:
+        queued = {e["id"]: e for e in ledger_gate.waiting(services, environ, principal=principal)}
+        head = queued.get(ledger_id)
+        if head is None or head.get("attachment_ids") or head.get("topic_refs"):
+            return []
+        conv, refusal = _conversation(head["conversation_id"])
+        if refusal is not None:
+            return []
+        floor = _conv_floor(conv)
+
+        def words(entry):
+            note = floor.get_note(entry["note_request_id"])
+            if note is None or note.get("author_kind") != "owner" or note.get("who") != principal:
+                return None
+            text = _owner_words(note.get("text") or "")
+            return text if line_kind.kind(text) == line_kind.CONVERSATION else None
+        first = words(head)
+        if first is None:
+            return []
+        take, size = [], len(first)
+        for lid in offered:
+            entry = queued.get(lid)
+            if (entry is None or entry["conversation_id"] != head["conversation_id"]
+                    or entry.get("attachment_ids") or entry.get("topic_refs")):
+                break
+            text = words(entry)
+            if text is None or size + 2 + len(text) > held_lines.MAX_TEXT:
+                break
+            take.append(lid)
+            size += 2 + len(text)
+        return take
+    except Exception:
+        _mc_log().exception("held lines could not be read; the head is sent by itself")
+        return []
 
 
 @owner_api
@@ -2284,11 +2368,15 @@ def mc_turn_queue_dispatch(ledger_id):
         state = floor_state.mc_view(services, notes_ok=True)["state"]
         return json_error("mc_turns_off", MC_WORDS["off"], 409, mc_state=state)
     body = request.get_json(silent=True)
-    if not isinstance(body, dict) or set(body) - {"stream"} or type(body.get("stream", False)) is not bool:
-        return json_error("invalid", "Dispatch takes only {stream: true|false}. Nothing was sent.", 422)
+    offered = body.get("together", []) if isinstance(body, dict) else None
+    if (not isinstance(body, dict) or set(body) - {"stream", "together"} or type(body.get("stream", False)) is not bool
+            or not isinstance(offered, list) or len(offered) > 4 or any(type(i) is not int or i <= 0 for i in offered)):
+        return json_error("invalid", "Dispatch takes {stream: true|false} and up to four held lines to answer "
+                                     "with it. Nothing was sent.", 422)
     principal = _principal()
     try:
-        turn = ledger_gate.claim_queued(services, feature_environ(), principal=principal, ledger_id=ledger_id)
+        turn = ledger_gate.claim_queued(services, feature_environ(), principal=principal, ledger_id=ledger_id,
+                                        together=_held_followers(services, principal, ledger_id, offered))
     except ledger_gate.Refusal as refused:
         return jsonify(refused.body), refused.status
     try:
@@ -3014,7 +3102,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
                                      current_voice=host_channel is MANAGED_VOICE_CHANNEL,
                                      direct_voice=host_channel is VOICE_MARKER, notice_plan=notice_plan,
                                      outside=outside)
-        context_text += send_now.guidance(ledger_turn, floor, principal)
+        context_text += send_now.guidance(ledger_turn, floor, principal) + held_lines.guidance(ledger_turn)
         if board_plan is not None:
             context_text += "\n\n" + board_plan.contract()
         if delivery:

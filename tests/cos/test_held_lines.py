@@ -145,6 +145,7 @@ def test_a_line_with_a_file_that_cannot_be_read_ends_the_batch():
 
 @pytest.fixture
 def cos(monkeypatch, tmp_path):
+    monkeypatch.setenv(held_lines.SWITCH, "1")
     yield _load(monkeypatch, tmp_path, history_on=True)
     sys.modules.pop("domains.cos.chief_of_staff", None)
 
@@ -212,6 +213,34 @@ def test_a_note_among_held_lines_is_saved_as_a_note_and_not_talked_about(cos):
     assert len(cos._test_sent) == 1 and "/new" not in cos._test_sent[0][0]
     left = client.get(f"/ui/queue?conversation_id={cid}", headers=OWNER).get_json()["items"]
     assert [i["text"] for i in left] == ["/new", "Last thought."]
+
+
+def test_with_the_switch_off_each_held_line_is_answered_by_itself(cos, monkeypatch):
+    """Acceptance 12: the page may still offer the lines together; the server takes one, and the rest stay held."""
+    monkeypatch.delenv(held_lines.SWITCH)
+    client = cos.app.test_client()
+    cid = cos._history.ensure_default()["conversation_id"]
+    _queue(client, cid, 1, "What about cost?")
+    _queue(client, cid, 2, "And timing?")
+    body = _drain(client, cid, (1, "What about cost?"), (2, "And timing?")).get_json()
+    assert "lines" not in body["history"] and len(cos._test_sent) == 1
+    assert "And timing?" not in cos._test_sent[0][0]
+    assert [i["text"] for i in cos._history.queue("1", cid)] == ["And timing?"]
+    assert "lines" not in cos._history.turns(cid)["items"][0]
+    body = _drain(client, cid, (2, "And timing?")).get_json()
+    assert len(cos._test_sent) == 2 and cos._history.queue("1", cid) == []
+    assert len(cos._history.turns(cid)["items"]) == 2
+
+
+@pytest.mark.parametrize("text", ["yes", "approved", "send it", "no", "drop it", "approve both", "yes, A-12ab"])
+def test_a_line_that_reads_as_an_answer_is_never_joined(cos, text):
+    """v0.7 section 4, item 2: an approval is never held with conversation. Typed with nothing waiting, it goes alone."""
+    client = cos.app.test_client()
+    cid = cos._history.ensure_default()["conversation_id"]
+    items = [_queue(client, cid, n, t) for n, t in ((1, "First thought."), (2, text), (3, "Last thought."))][-1]
+    assert [i["plain"] for i in items] == [True, False, True]
+    body = _drain(client, cid, (1, "First thought."), (2, text), (3, "Last thought.")).get_json()
+    assert "lines" not in body["history"] and len(cos._test_sent) == 1
 
 
 def test_a_held_line_approves_nothing_and_is_offered_to_the_running_reply(cos, monkeypatch):

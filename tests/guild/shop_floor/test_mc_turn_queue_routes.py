@@ -52,8 +52,8 @@ class FakeQueue:
         self.rows.append(row)
         return Admission("queued", entry=row, position=self._pos(row), barrier=self.barrier)
 
-    def claim_queued(self, principal, ledger_id):
-        self.events.append(("claim_queued", ledger_id))
+    def claim_queued(self, principal, ledger_id, together=()):
+        self.events.append(("claim_queued", ledger_id) + ((tuple(together),) if together else ()))
         if self.barrier:
             return Admission("paused", barrier=self.barrier)
         if any(r["state"] == "claimed" for r in self.rows):
@@ -63,8 +63,19 @@ class FakeQueue:
             return Admission("gone", entry=row)
         if self._waiting()[0]["id"] != ledger_id:
             return Admission("not_next", entry=row, position=self._pos(row))
+        after = self._waiting()[1:]
         row["state"] = "claimed"
         row["claim_generation"] += 1
+        take = []                                   # the store's join rule (turn_ledger._join), in memory
+        for nxt, wanted in zip(after, together):
+            if (nxt["id"] != wanted or nxt["conversation_id"] != row["conversation_id"]
+                    or nxt.get("attachment_ids") or nxt.get("topic_refs")):
+                break
+            take.append(nxt)
+        if take and not (row.get("outcome") or {}).get("lines"):
+            for nxt in take:
+                nxt["state"], nxt["outcome"] = "joined", {"joined_to": row["id"]}
+            row["outcome"] = {"lines": [row["note_request_id"]] + [n["note_request_id"] for n in take]}
         return Admission("claimed", entry=dict(row), claim=Claim(row["id"], "tok", row["claim_generation"]))
 
     def requeue(self, claim):
@@ -107,7 +118,7 @@ class FakeQueue:
                            "note_request_id": r["note_request_id"], "turn_request_id": r["turn_request_id"],
                            "kind": "typed", "state": r["state"], "attachment_ids": r.get("attachment_ids", []),
                            "topic_refs": r.get("topic_refs", []), "queued_at": r.get("queued_at"),
-                           "created_at": "x", "updated_at": "y", "outcome": {}}
+                           "created_at": "x", "updated_at": "y", "outcome": r.get("outcome") or {}}
         return {"running": next((shape(r) for r in mine if r["state"] == "claimed"), None), "pause": self.barrier,
                 "queued": [shape(r) for r in mine if r["state"] == "queued"],
                 "recent": [shape(r) for r in reversed(mine)][:recent], "released": []}

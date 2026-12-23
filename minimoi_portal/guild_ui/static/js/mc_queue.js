@@ -219,9 +219,9 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
     return r.body;
   }
 
-  // Departs from SPEC_CONFER_INFLIGHT_NOTES v0.6 section 3 item 2 (specs/in-flight-notes.md, section 5; not yet ruled
-  // by the owner): held lines are sent one at a time, each with its own reply, not together. Each line must pass
-  // the platform's own commands by itself, and those cannot yet be recognised without running them.
+  // Held lines answered together (specs/in-flight-notes.md, section 5): with the head, the page offers the held lines
+  // that follow it in the same conversation. The server decides which of them the turn takes: only conversation, in
+  // order, and none while the switch for this lead is off. A line it does not take stays held and is sent next.
   // Send the head while nothing runs and nothing is paused; after each turn, look again. One loop per tab, and it never
   // spins: every path ends in a bounded wait or a stop. A stop lasts until something changes (record mode, the tab
   // shown again, a new message, Continue or Cancel).
@@ -253,7 +253,15 @@ export function initQueue({ page, thread, dispatch, follow, readBack = async () 
           later(5000);
           return;
         }
-        const out = await dispatch(v.queued[0], here());
+        const rest = [];
+        for (const e of v.queued.slice(1, 5)) {
+          if (e.conversation_id !== v.queued[0].conversation_id || e.outcome?.send_now) break;
+          rest.push(e.id);
+        }
+        const going = dispatch(v.queued[0], here(), rest);
+        // Soon after it goes, read what the server took: a line now part of this turn loses its "Held" chip.
+        if (rest.length) window.setTimeout(() => { void read(); }, 1500);
+        const out = await going;
         const error = out ? out.error : 'unreadable';
         if (!error) { delay = 0; continue; }                             // it went; send the next one
         if (MAY_PASS.includes(error)) { delay = nextDelay(delay); later(delay); await read(); return; }

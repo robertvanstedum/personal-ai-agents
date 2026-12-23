@@ -731,7 +731,8 @@ function askMasterCraftsman(note, files, opts, ctx, target) {
 // A waiting message's turn (mc_queue.js): only the server's ids are needed; the server sends exactly what was queued.
 // This tab's own snapshot, when it has one, is used for showing the files it reported; it is never sent again.
 const queuedHere = new Map();      // request id -> this tab's snapshot of a message it queued
-function dispatchQueued(entry, here) {
+function dispatchQueued(entry, here, rest = []) {
+  const together = rest.length ? { together: rest } : {};   // held lines offered with this one (mc_queue.js pump)
   const own = queuedHere.get(entry.request_id);
   const t = Object.freeze({ note: own ? own.note : { id: null, request_id: entry.note_request_id }, requestId: entry.request_id,
     files: own ? own.files : Object.freeze([]), ctx: own ? own.ctx : Object.freeze([]), conversationId: entry.conversation_id,
@@ -741,15 +742,15 @@ function dispatchQueued(entry, here) {
   const chip = row && row.querySelector('[data-queued-chip]');
   if (chip) chip.remove();                     // it is going out now; the answer (or what happened) appears below
   const path = `/mc/turns/queue/${entry.id}/dispatch`;
-  if (entry.conversation_id !== here) return dispatchElsewhere(path);
-  const done = withPlatformNotes(t, () => document.body.dataset.mcStream === 'true' ? streamMasterCraftsman(t, { path, body: { stream: true } })
-    : turnMasterCraftsman(t, null, { path, body: { stream: false } }));
+  if (entry.conversation_id !== here) return dispatchElsewhere(path, together);
+  const done = withPlatformNotes(t, () => document.body.dataset.mcStream === 'true' ? streamMasterCraftsman(t, { path, body: { stream: true, ...together } })
+    : turnMasterCraftsman(t, null, { path, body: { stream: false, ...together } }));
   return done.finally(() => queuedHere.delete(entry.request_id));
 }
 
 // The head belongs to another conversation: send it (the queue is one line for the whole owner) and say only where its answer is kept.
-async function dispatchElsewhere(path) {
-  const r = await apiPost(path, { stream: false });
+async function dispatchElsewhere(path, together = {}) {
+  const r = await apiPost(path, { stream: false, ...together });
   const body = r.body || {};
   if (r.ok && body.status === 'answered') {
     addPlatform('Guild platform', 'A waiting message from another conversation was sent and answered; its answer is kept in that conversation.');

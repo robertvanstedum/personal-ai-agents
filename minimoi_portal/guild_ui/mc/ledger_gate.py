@@ -333,13 +333,26 @@ def enqueue(services, environ, *, principal, conversation_id, note_request_id, r
                   ledger_id=entry.get("id"), state=entry.get("state"), outcome=entry.get("outcome") or {})
 
 
-def claim_queued(services, environ, *, principal, ledger_id):
-    """Claim the owner's next waiting turn for dispatch: a Turn, or Refusal (nothing sent)."""
+def waiting(services, environ, *, principal) -> list:
+    """The owner's waiting entries in order, for deciding which held lines may be answered together. Empty when the
+    ledger is off or cannot be read: joining is then skipped and the head is sent by itself. Never a refusal."""
+    ledger = _ledger(services, environ)
+    if ledger is None:
+        return []
+    try:
+        return list(ledger.status(principal).get("queued") or [])
+    except Exception:
+        return []
+
+
+def claim_queued(services, environ, *, principal, ledger_id, together=()):
+    """Claim the owner's next waiting turn for dispatch: a Turn, or Refusal (nothing sent). ``together``: the held
+    lines after it to answer in the same turn (turn_ledger.claim_queued takes only those still next in order)."""
     ledger = _ledger(services, environ)
     if ledger is None:
         raise Refusal("queue_off", QUEUE_OFF_WORDS, 409)
     try:
-        admission = ledger.claim_queued(principal, ledger_id)
+        admission = ledger.claim_queued(principal, ledger_id, **({"together": list(together)} if together else {}))
     except LedgerUnavailable:
         raise Refusal("ledger_unavailable", LEDGER_DOWN_WORDS, 503) from None
     except ValueError:
