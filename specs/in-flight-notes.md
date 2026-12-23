@@ -58,7 +58,7 @@ The batch is always a run of conversation lines from the front of the held lines
 
 **Sorting.** `_plain_line` in `domains/cos/chief_of_staff.py` says whether a line is conversation. Not conversation: a line starting with `/`, a note or a reminder, a document command, a request for Master Craftsman to carry, and a short line that reads as an answer to a pending action (`held_lines.ANSWER`). The server rules each line when it is held and stores the answer with it (`plain`), and rules again when the lines are sent. A new platform command must be added to `_plain_line`.
 
-**Approvals.** While an action waits, the page sends a typed approval to the approval path at once and never holds it. An approval-shaped line typed with nothing waiting is held, and goes alone.
+**Approvals.** The page offers a typed approval to the approval path at once, before the line can be held. One typed with nothing waiting is then held like any line, and goes alone.
 
 **Sending.** When the reply ends, the page sends the first held line through the ordinary send path and offers the conversation lines after it (`together` in the body of `/ui/send`). The server decides which it takes and saves one turn for all of them:
 
@@ -180,7 +180,7 @@ The complete list is `documents/release-1.3/OPENCLAW_BINDINGS_2026-12-23.md` in 
 
 One rule, reached by each lead's existing means. For Codex and Claude Chat to see; none changes what the owner gets from the rule.
 
-1. **A typed approval during a reply.** Chief of Staff's page sends it to the approval path at once. On Master Craftsman his answers to what waits (proposals, send cards, decisions) are platform commands typed in chat, and a line typed during a reply is held in order like any other. So his approval typed mid-reply is carried out when the reply ends, alone and in its place, not at once. This was so before this work. Whether it should go at once is a question for the design.
+1. **Named answers on Master Craftsman.** A typed approval of a pending action goes to the approval path at once on both leads: each page sends it there before the line can be held. Master Craftsman also has four older kinds of named answer that are platform commands typed in chat (to a proposal, a decision, a send card, a notice). Typed during a reply they are held in order and carried out when the reply ends, alone and in their place. Sent with Send now they are handed to the model and not carried out. Both were so before this work. Whether they should be carried out at once is asked of Claude Chat (`HANDOFF_CLAUDE_CODE_TO_CLAUDE_CHAT_MC_NAMED_ANSWERS_DURING_A_REPLY_2026-12-23.md`).
 2. **The store.** Chief of Staff: files, with the `lines` field on the turn. Master Craftsman: the ledger, with the lines listed on the turn's entry and each line a kept note. Step C of v0.7 replaces both with one service.
 3. **Files.** Chief of Staff joins a line that has files. Master Craftsman sends such a line alone.
 
