@@ -163,7 +163,8 @@ Run on the Mac on 23 December. No provider call, no deployment, no shared databa
 | `tests/guild/shop_floor` (`-k "not browser"`) | 4,509 passed, 5 failed, 2 files not loadable. The five and the two files failed the same way before this work: a missing module `native_coordination`, two route lists, one Rooms wording test, `test_mc_queue_recovery_js.py`. |
 | Ledger on a throwaway Postgres 16, migrations 001 to 007, 009, 012, 013 | 64 passed, 1 failed: `test_two_workers_claiming_the_head_send_it_once`. The branch point's ledger code gives the same answer (run 8 times). |
 | Page tests in node: `cos_queue`, `cos_stop`, `cos_history_navigation`, `cos_private_control` | Pass |
-| Browser: `tests/cos/browser_queue_recovery.py` | 38 of 42 before the re-review fixes; the four that fail are the plain completion cases, as on the branch point. Not run again after the re-review fixes, which changed two refusal names and one sentence on the page. |
+| Browser: `tests/cos/browser_queue_recovery.py` | 42 of 42. The four plain completion cases failed on the branch point because the test's chat records lacked `private` and `read_only`, which the page has required on reload since 21 December (`b34d15520`). The test was corrected; the page was right. |
+| Browser: `tests/guild/shop_floor/browser_checks_mc_queue.py` | 22 of 22. Two cases expected the chip wording this build replaced and were corrected. Four new cases, at desktop and phone width: Retry after a confirmed failure, and a command sent with Send now held first while the reply goes on. Retry is shown hidden after an unknown outcome. |
 
 ## 11. Acceptance, v0.8 section 7
 
@@ -202,7 +203,7 @@ Run on the Mac on 23 December. No provider call, no deployment, no shared databa
 1. **A command sent directly, with nothing held,** is not covered by the at-most-once record: that record belongs to held lines. Its own operation ids still make a note or reminder save once.
 2. **Migration 013** is in no migration script (`scripts/operations/mc_prod_db_migrate.sh` also lacks 010 to 012). It must be applied on staging before Master Craftsman's switch has any effect.
 3. **Old open tabs during a deploy** send held lines without the `from_queue` mark. The store's replay and settle rules still prevent a second answer, but such a tab does not get the new refusals.
-4. **Browser coverage on Master Craftsman** for the new chip and Send now on a command: wording is tested in node, the page flow is not.
+4. **Browser coverage on Master Craftsman** now covers the Retry button and the chip of a command sent first. Not covered in a browser: what the page shows once that command is carried out, and a reload while lines are joined.
 5. **Staging acceptance** for all sixteen items.
 6. **Not started, by design:** the shared service, runtime replacement, portable memory, live steering, moving approval-bearing named answers to the pending-action store.
 
