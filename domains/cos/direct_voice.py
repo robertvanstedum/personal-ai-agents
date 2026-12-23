@@ -477,7 +477,9 @@ class ChiefOfStaff(DirectVoiceAdapter):
         request_id = operation_id(HOST, sid, item)
         files = self._files()
         try:
-            before = files.snapshot() if files is not None and getattr(files,"turn_delivery",None) is None else None
+            isolated = files is not None and (getattr(files, "turn_delivery", None) is not None
+                                              or getattr(files, "isolate_turns", False))
+            before = files.snapshot() if files is not None and not isolated else None
         except OSError:
             log.exception("cos direct voice: outbox not read")
             before = None
@@ -540,8 +542,10 @@ class ChiefOfStaff(DirectVoiceAdapter):
                     "receipt_kind": "operation" if operation.get("operation_id") else "turn",
                     "spoken": speakable(result.reply)}
         reply = result.reply or ""
-        delivered = list(result.output_receipts) if getattr(files,"turn_delivery",None) is not None else []
-        if files is not None and before is not None:
+        isolated = files is not None and (getattr(files, "turn_delivery", None) is not None
+                                          or getattr(files, "isolate_turns", False))
+        delivered = list(result.output_receipts) if isolated else []
+        if not isolated and files is not None and before is not None:
             try:
                 delivered = files.delivered_since(before)
             except OSError:

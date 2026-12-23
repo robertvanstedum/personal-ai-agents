@@ -44,6 +44,7 @@ class FileRefused(ValueError):
 class CosFiles:
     def __init__(self, inbox: Path, outbox: Path, agent_inbox: str, agent_outbox: str):
         self.turn_delivery = None
+        self.isolate_turns = False
         self.inbox, self.outbox = inbox, outbox
         self.agent_inbox, self.agent_outbox = agent_inbox.rstrip("/"), agent_outbox.rstrip("/")
 

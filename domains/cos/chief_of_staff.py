@@ -91,6 +91,8 @@ _cos_direct_voice = None        # CoS's direct-voice metadata once installed (do
 # The canonical CoS history (CoS 1.2 spec v0.3 section 4.19): on only with COS_CONVERSATIONS_DIR and
 # COS_STORE_ENVIRONMENT, the store's own switch. When on, the recall log above becomes its projection.
 _history = cos_history.from_environ(os.environ)
+if _cos_files is not None:
+    _cos_files.isolate_turns = _history is not None
 
 
 def _workspace_note() -> str | None:
@@ -1076,6 +1078,15 @@ _OUTPUT_ROOT = Path('/var/lib/minimoi/turn-output-store')
 _turn_output_sink = None
 
 
+def _isolate_destination(binding, kept, owner=None):
+    """Flag-off Destination for native outbox copies. COS_TURN_OUTPUTS stays unset."""
+    if kept is None or _cos_files is None or getattr(_cos_files, "turn_delivery", None) is not None:
+        return None
+    from domains.cos import turn_files
+    principal = (binding or {}).get("principal") or owner
+    return turn_files.destination(principal, kept.get("conversation_id"), kept.get("turn_id"))
+
+
 def _output_owner(backend_type):
     flag = os.getenv("COS_TURN_OUTPUTS", "0")
     if flag in ("", "0"):
@@ -2043,6 +2054,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
         handle = None
         execution = ExitStack()
         history_code = 200
+        staged = None
         try:
             backend_id = (cos_history.backend_session(kept["conversation_id"]) if kept
                           else body.get("conversation_id") or "owner")
@@ -2065,6 +2077,7 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                     payload.update(turn_id=_receipt_turn_id(kept["turn_id"]), conversation_id=kept["conversation_id"])
                     return _with_history(kept, payload, channel, owner_text, attachment_names)
             delivery = getattr(_cos_files, "turn_delivery", None)
+            staged = None
             before = _cos_files.snapshot() if _cos_files is not None and delivery is None else None
             routed = model_route.for_turn(_history, kept["conversation_id"], owner_text,
                                           attached=bool(attachments),
@@ -2093,7 +2106,11 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
             if routed is not None:
                 model_route.record(_history, kept["conversation_id"], route_state.get("deepened") or route_state.get("switched") or routed,
                                    _turn_evidence(_receipt_turn_id(kept["turn_id"])))
-            if before is not None:
+            dest = _isolate_destination(binding, kept, body.get("_owner"))
+            if before is not None and dest is not None:
+                from domains.cos import turn_files
+                staged = turn_files.stage(_cos_files, dest, before)
+            elif before is not None:
                 delivered = _cos_files.delivered_since(before)
                 if delivered:
                     payload["files"] = delivered
@@ -2112,7 +2129,19 @@ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
                         payload["files"] = links
                     else:
                         payload["reply"], _ = enforce_file_claims(payload["reply"])
+                elif staged is not None:
+                    from domains.cos import turn_files
+                    payload.pop("files", None)
+                    links = turn_files.release(staged, payload["history"])
+                    staged = None
+                    if links:
+                        payload["files"] = links
+                    else:
+                        payload["reply"], _ = enforce_file_claims(payload["reply"])
         except BaseException as exc:
+            if staged is not None:
+                from domains.cos import turn_files
+                turn_files.abandon(staged)
             if kept:
                 if route_state and route_state.get("attempts"):
                     model_route.record(_history, kept["conversation_id"],
@@ -2179,6 +2208,7 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
         if early is not None:
             raise InvalidConferTurn(early[0]["reply"])
     model_token = route_token = routed = route_state = None
+    staged = None
     try:
         # Her voice runs this on its own thread, with no request: the signed binding names the owner.
         routed = model_route.for_turn(_history, kept["conversation_id"], text,
@@ -2187,6 +2217,8 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
         route_state = {"route": routed, "route_notice": model_route.notice_for_turn(
                 _history, kept["conversation_id"], kept["turn_id"], routed)} if routed is not None else None
         route_token = openclaw_backend_module.turn_route.set(route_state)
+        delivery = getattr(_cos_files, "turn_delivery", None) if _cos_files is not None else None
+        before = _cos_files.snapshot() if _cos_files is not None and delivery is None else None
         result = _process_confer_turn(
             text, channel="html_voice",
             conversation_id=cos_history.backend_session(kept["conversation_id"] if kept else conversation),
@@ -2195,6 +2227,10 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
             binding=dict(binding, history={"conversation_id": kept["conversation_id"], "turn_id": kept["turn_id"]})
             if kept else binding,
         )
+        dest = _isolate_destination(binding, kept)
+        if before is not None and dest is not None:
+            from domains.cos import turn_files
+            staged = turn_files.stage(_cos_files, dest, before)
         if routed is not None:
             model_route.record(_history, kept["conversation_id"], route_state.get("deepened") or route_state.get("switched") or routed,
                                _turn_evidence(_receipt_turn_id(kept["turn_id"])))
@@ -2207,7 +2243,18 @@ def _voice_owner_turn(text: str, *, conversation: str, request_id: str, on_dispa
                 result = replace(result, reply=saved_payload["reply"],
                                  output_receipts=tuple(delivery.saved(result, kept, binding, status)),
                                  output_stopped=status.get("failure_code") == "owner_stop")
+            elif staged is not None:
+                from dataclasses import replace
+                from domains.cos import turn_files
+                links = turn_files.release(staged, status)
+                staged = None
+                result = replace(result, reply=saved_payload["reply"],
+                                 output_receipts=tuple(links),
+                                 output_stopped=status.get("failure_code") == "owner_stop")
     except BaseException as exc:
+        if staged is not None:
+            from domains.cos import turn_files
+            turn_files.abandon(staged)
         if kept:
             if route_state and route_state.get("attempts"):
                 model_route.record(_history, kept["conversation_id"],
@@ -2508,20 +2555,20 @@ def ui_files():
     if _cos_files is None:
         return jsonify({"files": [], "available": False})
     delivery = getattr(_cos_files, "turn_delivery", None)
-    if delivery is not None:
-        rows = delivery.listing(request)
-        if os.getenv("MINIMOI_COS_FLOW") == "1":
-            from domains.cos.work_files import listing
-            rows = listing(_history, request) + rows
-        response = jsonify(files=rows, available=True)
-        response.headers["Cache-Control"] = "no-store, private"
-        return response
+    rows = []
     if os.getenv("MINIMOI_COS_FLOW") == "1":
         from domains.cos.work_files import listing
-        response = jsonify(files=listing(_history, request) + list(_cos_files.listing()), available=True)
-        response.headers["Cache-Control"] = "no-store, private"
-        return response
-    return jsonify({"files": _cos_files.listing(), "available": True})
+        rows = listing(_history, request)
+    if delivery is not None:
+        rows = rows + delivery.listing(request)
+    elif _history is not None:
+        from domains.cos import turn_files
+        rows = rows + turn_files.listing(_cos_files, _history, request, bindings=_bindings)
+    else:
+        rows = rows + list(_cos_files.listing())
+    response = jsonify(files=rows, available=True)
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
 
 
 @app.route("/ui/files/<path:rel>")
@@ -2536,6 +2583,11 @@ def ui_file_download(rel):
         if not rel.startswith("turn/"):
             return jsonify({"error":"not found"}), 404
         return delivery.serve(request, rel[5:])
+    if rel.startswith("turn/") and _history is not None:
+        from domains.cos import turn_files
+        return turn_files.serve(_cos_files, request, rel[5:], _history, bindings=_bindings)
+    if _history is not None:
+        return jsonify({"error": "not found"}), 404
     try:
         path = _cos_files.resolve_download(rel)
     except cos_files.FileRefused:
