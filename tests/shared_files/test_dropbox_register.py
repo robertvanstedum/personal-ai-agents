@@ -14,7 +14,7 @@ from core.shared_files.register import load
 def _registry():
     return {
         "owner": "fixture",
-        "app": "MiniMoi",
+        "app": "MiniMoi Working Files",
         "account": "dbid:aa",
         "workspaces": [
             {
@@ -83,7 +83,7 @@ class FakeHTTP:
             return json.dumps({".tag": "folder", "id": ident, "sharing_info": sharing}).encode(), "{}"
         if url.endswith("sharing/list_shared_links"):
             links = [{"url": "https://example.invalid"}] if self.shared else []
-            return json.dumps({"links": links}).encode(), "{}"
+            return json.dumps({"links": links, "has_more": False}).encode(), "{}"
         if url.endswith("files/list_folder"):
             return json.dumps({"entries": [{"id": "id:a", "rev": "r1", ".tag": "file"}],
                                "cursor": "c1", "has_more": False}).encode(), "{}"
@@ -98,6 +98,36 @@ def test_enroll_verifies_both_folders(tmp_path):
     assert receipt["workspaces"] == ["Planning", "Professional"]
     assert receipt["folder_ids"]["Planning"] == "id:plan"
     assert Context("Grok", owner="fixture").actor == "Grok"
+
+
+def test_enroll_refuses_incomplete_sharing_evidence(tmp_path):
+    from core.shared_files.dropbox_adapter import Folder, Gap
+    folder = Folder("dbid:synthetic", "MiniMoi Working Files", "id:demo",
+                    "MiniMoi/planning-studio", "Planning")
+
+    def post(url, token, payload, **kw):
+        if url.endswith("users/get_current_account"):
+            data = {"account_id": "dbid:synthetic"}
+        elif url.endswith("files/get_metadata"):
+            data = {".tag": "folder", "id": "id:demo"}
+        elif url.endswith("sharing/list_shared_links"):
+            data = post.links
+        else:
+            raise AssertionError("unexpected request")
+        return json.dumps(data).encode(), {}
+
+    for links in ({}, {"links": [], "has_more": True}):
+        post.links = links
+        with pytest.raises((PermissionError, Gap)):
+            DropboxLive("fixture", post=post).enroll(folder)
+
+
+def test_load_rejects_the_short_app_name(tmp_path):
+    bad = _registry()
+    bad["app"] = "MiniMoi"
+    (tmp_path / "short.json").write_text(json.dumps(bad))
+    with pytest.raises(PermissionError):
+        load(tmp_path / "short.json")
 
 
 def test_enroll_refuses_shared_links_and_wrong_account(tmp_path):

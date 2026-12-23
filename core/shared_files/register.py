@@ -14,6 +14,8 @@ from .dropbox_adapter import Folder
 PLANNING_ROOT = "MiniMoi/planning-studio"
 PROFESSIONAL_ROOT = "MiniMoi/minimoi-private/professional"
 ALLOWED_ROOTS = {PLANNING_ROOT: "Planning", PROFESSIONAL_ROOT: "Professional"}
+# Physical Dropbox App Folder. Logical MiniMoi roots live inside it.
+ALLOWED_APP = "MiniMoi Working Files"
 ALLOWED_ACTORS = frozenset({"MC", "CoS"})
 ALLOWED_OPS = frozenset({"read", "create", "revise"})
 BUILDERS = frozenset({
@@ -23,10 +25,10 @@ BUILDERS = frozenset({
 
 
 def api_path(folder: Folder) -> str:
-    prefix = folder.app + "/"
-    if not folder.root.startswith(prefix):
+    """App-relative path. Physical app folder is not the logical MiniMoi prefix."""
+    if folder.app != ALLOWED_APP or folder.root not in ALLOWED_ROOTS:
         raise PermissionError
-    return "/" + folder.root[len(prefix):]
+    return "/" + folder.root
 
 
 def load(path) -> dict:
@@ -38,7 +40,7 @@ def load(path) -> dict:
     app = data.get("app")
     account = data.get("account")
     spaces = data.get("workspaces")
-    if (not isinstance(owner, str) or not owner or app != "MiniMoi"
+    if (not isinstance(owner, str) or not owner or app != ALLOWED_APP
             or not isinstance(account, str) or not account.startswith("dbid:")
             or not isinstance(spaces, list) or len(spaces) != 2):
         raise PermissionError

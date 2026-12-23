@@ -10,10 +10,19 @@ import json
 import urllib.error
 import urllib.request
 from .dropbox_adapter import Access, Coverage, CursorExpired, Folder, Gap, Page, Revision
-from .register import ALLOWED_ROOTS, api_path
+from .register import ALLOWED_APP, ALLOWED_ROOTS, api_path
 
 API = "https://api.dropboxapi.com/2/"
 CONTENT = "https://content.dropboxapi.com/2/"
+
+
+def _complete_private_links(data):
+    """Empty sharing list is proof only when the page is complete."""
+    if not isinstance(data, dict) or not isinstance(data.get("links"), list):
+        return False
+    if data.get("has_more") is True or data.get("cursor"):
+        return False
+    return data["links"] == []
 
 
 class DropboxLive:
@@ -44,11 +53,11 @@ class DropboxLive:
                 or meta.get("sharing_info")):
             raise PermissionError
         links = self._rpc("sharing/list_shared_links", {"path": api_path(folder), "direct_only": True})
-        if links.get("links"):
+        if not _complete_private_links(links):
             raise PermissionError
         return self.access(folder, None)
 
-    def discover(self, account: str, app: str = "MiniMoi"):
+    def discover(self, account: str, app: str = ALLOWED_APP):
         """List the two v0.6 folder ids. Does not grant agents or copy files."""
         info = self._rpc("users/get_current_account", {})
         if info.get("account_id") != account:
@@ -63,7 +72,7 @@ class DropboxLive:
             if meta.get("sharing_info"):
                 raise PermissionError
             links = self._rpc("sharing/list_shared_links", {"path": api_path(folder), "direct_only": True})
-            if links.get("links"):
+            if not _complete_private_links(links):
                 raise PermissionError
             found[workspace] = {"root": root, "folder_id": ident}
         return {"account": account, "app": app, "workspaces": found}
@@ -79,11 +88,12 @@ class DropboxLive:
         if meta.get("sharing_info"):
             raise PermissionError
         links = self._rpc("sharing/list_shared_links", {**path, "direct_only": True})
-        if links.get("links"):
+        if not _complete_private_links(links):
             raise PermissionError
         if file_id and meta.get("id") != (file_id if file_id.startswith("id:") else "id:" + file_id):
             raise PermissionError
-        return Access(folder, "Apps/" + folder.app, True, True, True, True)
+        physical = "Apps/" + folder.app
+        return Access(folder, physical, True, True, True, True)
 
     def list_folder(self, folder, cursor):
         if cursor:
