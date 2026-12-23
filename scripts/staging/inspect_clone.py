@@ -1,7 +1,7 @@
 """Inspect-clone policy for MiniMoi staging containers.
 
 The next overlay must keep portal DNS names, the relay-facing network, and
-the Records network Guildhall meetings use. MC stays on minimoi-mc-internal
+the Records network Guildhall meetings use, and the task service's network. MC stays on minimoi-mc-internal
 only. This module does not talk to Docker.
 """
 from __future__ import annotations
@@ -11,6 +11,8 @@ MC = "minimoi-mc-agent"
 PORTAL_ALIASES = ("portal", "minimoi-portal")
 PORTAL_RELAY_NET = "minimoi-mc-portal"
 PORTAL_RECORDS_NET = "minimoi-staging-records"
+# The task service lives here only. Without it the portal cannot confirm a Guildhall approval (staging, 23 December 2026).
+PORTAL_TASKS_NET = "minimoi-staging-partnership"
 MC_INTERNAL = "minimoi-mc-internal"
 
 
@@ -46,7 +48,7 @@ def extra_networks(name, inspect):
     primary = primary_network(inspect)
     extra = [n for n in _networks(inspect) if n != primary and n != "host"]
     if name == PORTAL:
-        for net in (PORTAL_RELAY_NET, PORTAL_RECORDS_NET):
+        for net in (PORTAL_RELAY_NET, PORTAL_RECORDS_NET, PORTAL_TASKS_NET):
             if net not in extra and net != primary:
                 extra.append(net)
         extra = [n for n in extra if n != MC_INTERNAL]

@@ -15,7 +15,7 @@ def test_portal_keeps_aliases_and_relay_net_when_inspect_lost_them():
     got = policy("minimoi-portal", inspect)
     assert got["primary"] == "minimoi-staging_default"
     assert got["aliases"] == ["portal", "minimoi-portal"]
-    assert got["extra_networks"] == ["minimoi-mc-portal", "minimoi-staging-records"]
+    assert got["extra_networks"] == ["minimoi-mc-portal", "minimoi-staging-records", "minimoi-staging-partnership"]
 
 
 def test_portal_never_joins_mc_internal():
@@ -25,7 +25,7 @@ def test_portal_never_joins_mc_internal():
         "minimoi-mc-internal": {"Aliases": []},
     })
     extra = extra_networks("minimoi-portal", inspect)
-    assert extra == ["minimoi-mc-portal", "minimoi-staging-records"]
+    assert extra == ["minimoi-mc-portal", "minimoi-staging-records", "minimoi-staging-partnership"]
     assert "minimoi-mc-internal" not in extra
     assert "portal" in aliases("minimoi-portal", inspect)
 

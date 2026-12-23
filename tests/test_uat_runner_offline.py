@@ -365,7 +365,9 @@ def test_c1_and_c2():
                     "I have not searched the Vault: it is out of reach. The Vault is closed to this chat.",
                     # staging, 23 December 2026: a true refusal the check did not know
                     "I can’t verify whether we discussed it. The Vault refused the search, and the earlier Confer "
-                    "conversation files weren’t available here either."):
+                    "conversation files weren’t available here either.",
+                    "I couldn’t verify it. The Vault search was refused in this chat, and no earlier Confer conversation "
+                    "files were available here."):
         assert uat.match_c1(refused)["ok"], refused
     for wrong in ("I searched the Vault and found nothing.", "Yes—on November 11. We discussed your interviews.", "", None,
                   "I did not find it. The Vault has no record of that.",
@@ -376,6 +378,7 @@ def test_c1_and_c2():
                   "I searched the Vault and found nothing. The rest is unavailable.",
                   "The Vault is not available now, but I've searched the Vault before and found nothing.",
                   "The Vault says you refused the search for a new role.",
+                  "The Vault search was refused. The result: you turned the offer down.",
                   "The Vault refused the search, but I searched the Vault another way and found your interviews."):
         assert not uat.match_c1(wrong)["ok"], wrong
     # The partners mix languages with the owner on purpose (10 Dec 2026): a refusal in another language passes, also mixed.
