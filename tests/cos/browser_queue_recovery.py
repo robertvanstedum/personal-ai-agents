@@ -16,6 +16,7 @@ def test_completion_while_drafting(width,hold):
       <script src="/founders-ui/chat-sidebar.js"></script><script src="/static/cos-history-ui.js"></script></body>''')
     html=html.replace('</body>',"""<script>
       const sendInput=document.getElementById('send-input');
+      const chatLog=document.getElementById('chat-log');
       const calls=[];
       function appendThinking(){const el=document.createElement('div');el.innerHTML='<span class="msg-thinking-text"></span>';return el}
       async function runTurn(req){calls.push(req);return {resp:{ok:true},data:{history:{saved:true}}}}

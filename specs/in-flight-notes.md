@@ -119,7 +119,7 @@ The second new sentence of rule 13 has no code behind it yet. It applies when an
 | 7. The same behavior on at least two models | Nothing here depends on the model | On staging |
 | 8. The bindings list exists and this work added nothing to it | `test_held_lines.py` checks that no adapter defines the ability and that the new modules name no runtime | The list is in the initiative folder (section 11) |
 
-No live provider call was made and nothing was deployed. `tests/cos/browser_queue_recovery.py` was updated for the new display and was not run here.
+No live provider call was made and nothing was deployed. `tests/cos/browser_queue_recovery.py` drives the composer and the held lines in a real browser against stubbed routes. It was updated for the new display and run: 38 of 42 cases pass. The four that fail (the two cases with no held line, at both widths) fail the same way on the branch point, at the reload step.
 
 ## 10. What changed, by file
 
@@ -149,7 +149,7 @@ This work added no binding. Nothing new above the adapters names the runtime. Th
 2. **Not behind a switch.** Held lines in the thread and lines answered together are on wherever this code runs, including production once merged. Send now keeps its own staging-only switch.
 3. **Staging acceptance.** Section 9, last column. Not started: this branch has not been deployed.
 4. **Review.** Codex reviews the diff. Two things to hold it to, from the 23 December handoff: no new tie to the runtime above the adapters, and the acceptance items that touch the record, approvals and chat separation.
-5. **Tests that fail and are not from this work.** `tests/guild/shop_floor/test_mc_queue_recovery_js.py::test_reload_running_with_empty_queue_reads_final_answer_and_stops` fails on the branch point without this change (checked): it expects the ledger to be read without a conversation id. In the full `tests/cos` run of 23 December (2,378 passed), eight more fail: seven in `test_agent_a_deploy_snapshot.py` and one in `test_voice_lookup_read_only.py`. They concern the deploy script and the shared lookup tool, which this branch does not change; they were not re-run on the branch point. None was touched here.
+5. **Tests that fail and are not from this work.** `tests/guild/shop_floor/test_mc_queue_recovery_js.py::test_reload_running_with_empty_queue_reads_final_answer_and_stops` fails on the branch point without this change (checked): it expects the ledger to be read without a conversation id. In the full `tests/cos` run of 23 December (2,378 passed), eight more fail: seven in `test_agent_a_deploy_snapshot.py` and one in `test_voice_lookup_read_only.py`. They concern the deploy script and the shared lookup tool, which this branch does not change; they were not re-run on the branch point. Four cases of `tests/cos/browser_queue_recovery.py` fail on the branch point too (checked; section 9). None was touched here.
 6. **Merge.** Only after MiniMoi 1.3 is in production and acceptance has passed.
 
 ## 13. Process
