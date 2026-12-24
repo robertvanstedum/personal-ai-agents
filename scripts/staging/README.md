@@ -1235,8 +1235,8 @@ MINIMOI_ROLE=standby GERMAN_STATE_DIR=/tmp/german-dev-state PORT=18567 \
 
 `promote_candidate.sh` is the whole hand promotion of the portal and Chief of Staff's scheduler, run as root on the
 staging host (for example through the SSM helper): it waits for the automatic test's lock, builds both images from one
-named commit, swaps one container at a time with `clone_container.py` (old container kept as `NAME-prev`, rollback on a
-failed health check), checks the names the portal must resolve, and writes both records: the deploy record the automatic
+named commit, swaps one container at a time with `clone_container.py` (hardening and limits copied, or set again with
+options such as `--cap-drop ALL`; old container kept as `NAME-prev`; rollback on a failed health check), checks the names the portal must resolve, and writes both records: the deploy record the automatic
 test takes its cases from (`operators/<release>/applied.json`) and the delivery record Master Craftsman reads
 (`record_delivery.py`). Switches go in `PORTAL_SET` and `SCHEDULER_SET`; secrets never do. A promotion done any other
 way leaves no record, and the automatic test then runs an older release's cases.
