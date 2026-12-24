@@ -1,5 +1,5 @@
 """The swap step of a hand promotion builds its command from the old container without calling Docker."""
-from scripts.staging.clone_container import env_lines, run_command
+from scripts.staging.clone_container import env_lines, health_flags, run_command
 
 
 def _portal():
@@ -28,3 +28,15 @@ def test_the_new_container_keeps_ports_mounts_and_gets_the_required_networks():
 def test_a_named_setting_replaces_the_old_containers_value():
     lines = env_lines(_portal(), {"MINIMOI_BUILD_COMMIT": "new", "B": "2"})
     assert lines == ["A=1", "MINIMOI_BUILD_COMMIT=new", "B=2"]
+
+
+def test_a_health_check_set_outside_the_image_is_carried_over():
+    check = {"Test": ["CMD", "python", "-c", "import x"], "Interval": 30_000_000_000, "Timeout": 5_000_000_000, "Retries": 3}
+    assert health_flags(check) == ["--health-cmd", "python -c 'import x'", "--health-interval", "30000ms",
+                                   "--health-timeout", "5000ms", "--health-retries", "3"]
+    assert health_flags({"Test": ["CMD-SHELL", "curl -f localhost"]}) == ["--health-cmd", "curl -f localhost"]
+    assert health_flags({}) == [] and health_flags({"Test": ["NONE"]}) == []
+    portal = _portal()
+    portal["Config"]["Healthcheck"] = {"Test": ["CMD-SHELL", "true"]}
+    cmd, _ = run_command("minimoi-portal", portal, "sha256:new", "/tmp/e.env")
+    assert cmd[cmd.index("--health-cmd") + 1] == "true"

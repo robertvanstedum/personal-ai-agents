@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Replace one staging container with the same container on a new image (a hand promotion's swap step).
 
-    python3 -I -B clone_container.py NAME IMAGE HEALTH_URL [--set KEY=VALUE ...]
+    python3 -I -B clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...]
+
+HEALTH is a URL on the host that must answer 200, or ``healthcheck`` (wait for the container's own health check, for a
+service with no port on the host), or ``running`` (a worker with neither: it must stay up).
 
 The new container gets the old one's settings, mounts, ports, restart policy and compose labels, and the networks
 ``inspect_clone.policy`` says it must have (which may be more than the old one had). ``--set`` changes or adds a
@@ -50,6 +53,7 @@ def run_command(name: str, inspect: dict, image: str, env_file: str) -> tuple[li
             cmd += ["-v", f"{m.get('Name') or m.get('Source')}:{dest}:{mode}"]
         elif m["Type"] == "tmpfs":
             cmd += ["--tmpfs", dest]
+    cmd += health_flags(cfg.get("Healthcheck") or {})
     if cfg.get("User"):
         cmd += ["--user", cfg["User"]]
     if cfg.get("WorkingDir"):
@@ -70,6 +74,21 @@ def run_command(name: str, inspect: dict, image: str, env_file: str) -> tuple[li
     return cmd, connects
 
 
+def health_flags(check: dict) -> list[str]:
+    """The old container's health check, which a compose file may have set and the image does not carry."""
+    test = check.get("Test") or []
+    if len(test) < 2 or test[0] not in ("CMD", "CMD-SHELL"):
+        return []
+    import shlex
+    flags = ["--health-cmd", test[1] if test[0] == "CMD-SHELL" else shlex.join(test[1:])]
+    for key, flag in (("Interval", "--health-interval"), ("Timeout", "--health-timeout"), ("StartPeriod", "--health-start-period")):
+        if check.get(key):
+            flags += [flag, f"{check[key] // 1_000_000}ms"]
+    if check.get("Retries"):
+        flags += ["--health-retries", str(check["Retries"])]
+    return flags
+
+
 def env_lines(inspect: dict, updates: dict) -> list[str]:
     """The old container's settings with ``updates`` applied. A setting the image itself defines must be named in
     ``updates`` to change: the old container's value otherwise wins over the new image's (the build commit did)."""
@@ -77,7 +96,16 @@ def env_lines(inspect: dict, updates: dict) -> list[str]:
     return kept + [f"{k}={v}" for k, v in updates.items()]
 
 
-def healthy(url: str, tries: int = 40) -> bool:
+def healthy(url: str, tries: int = 40, name: str = "") -> bool:
+    if url == "running":
+        return True                                  # the stability check after this is the whole test
+    if url == "healthcheck":
+        for _ in range(tries * 2):
+            state = json.loads(subprocess.check_output(["docker", "inspect", name]))[0]["State"]
+            if (state.get("Health") or {}).get("Status") == "healthy":
+                return True
+            time.sleep(2)
+        return False
     for _ in range(tries):
         try:
             with urllib.request.urlopen(url, timeout=3) as r:
@@ -105,7 +133,7 @@ def clone(name: str, image: str, health_url: str, updates: dict) -> str:
         new_id = subprocess.check_output(cmd, text=True).strip()
         for c in connects:
             subprocess.check_call(c)
-        if not healthy(health_url):
+        if not healthy(health_url, name=name):
             raise RuntimeError(name + " did not answer its health check")
         time.sleep(10)
         state = json.loads(subprocess.check_output(["docker", "inspect", name]))[0]["State"]
@@ -132,7 +160,7 @@ def main(argv=None) -> int:
     updates, rest = {}, args[3:]
     while rest:
         if rest[0] != "--set" or len(rest) < 2 or "=" not in rest[1]:
-            print("usage: clone_container.py NAME IMAGE HEALTH_URL [--set KEY=VALUE ...]")
+            print("usage: clone_container.py NAME IMAGE HEALTH [--set KEY=VALUE ...]")
             return 2
         key, _, value = rest[1].partition("=")
         updates[key] = value
