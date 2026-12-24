@@ -408,6 +408,30 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
         self.assertIn("The owner answered your question about message", follow["action"])
         self.assertIn("which Master Craftsman asked, in his own words", follow["action"])
 
+    def test_a_refused_pass_on_leads_to_his_own_ask_on_that_thread(self):
+        """Staging case T2: he used the tool for the owner's words, was refused, and gave the ask back to the owner."""
+        from minimoi_portal.guild_ui.mc_tools_wiring import AgentAsker
+        self.service.agent_ask = AgentAsker(self.svc)
+        self.owner_notes = _AnyNote(f"MC, on work thread {self.ref.lower()}, ask Codex one follow-up in your own words: is it safe?")
+        got = self.call("minimoi_agent_ask", {"to": ["codex"], "title": "Safe?"})
+        self.refused(got, "owner_intent_mismatch")                  # nothing went by itself
+        self.assertIn(f"minimoi_thread_ask: call that in this same turn, with thread {self.ref},", got["message"])
+        self.assertEqual(self.ask()["status"], "done")              # the refused call uses up nothing he needs for it
+        (asked,) = [m for m in self.messages() if m["kind"] == "ask"]
+        self.assertEqual((asked["origin"], asked["body"]), ("lead_own_words", WORDS))
+
+    def test_which_threads_a_refusal_may_name(self):
+        asker, codex = self.service.thread_ask, ["codex"]
+        self.assertEqual(asker.askable(self.CID, "Is it safe?", codex), [self.ref])                # the chat's own thread
+        self.assertEqual(asker.askable("c-000000000000", "Is it safe?", codex), [])
+        self.assertEqual(asker.askable("c-000000000000", f"On {self.ref}: safe?", codex), [self.ref])
+        self.assertEqual(asker.askable(self.CID, "On T-00000000: safe?", codex), [])               # he named another
+        with mock.patch.dict(os.environ, {"MINIMOI_ENV": "staging"}):
+            self.assertEqual(asker.askable(self.CID, "Is it safe?", ["codex", "grok"]), [])
+        self.db.member(self.work, "mc", uuid.uuid4(), "join", "codex")
+        self.db.member(self.work, "owner", uuid.uuid4(), "set_lead", "codex")
+        self.assertEqual(asker.askable(self.CID, "Is it safe?", codex), [])                        # not his to lead
+
     def test_switched_off_it_says_so(self):
         os.environ.pop("MINIMOI_WORK_THREADS")
         self.assertEqual(self.ask()["code"], "work_threads_off")

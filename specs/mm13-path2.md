@@ -1537,3 +1537,59 @@ copy on the host may be deleted: the next pass brings it again.
 `tests/mc_tools/test_agent_notes_tool.py`: order, filters, pages, bounds, quoting, replaced notes, a missing, old, unfinished or broken
 copy, the policy, the admitted call on a disposable PostgreSQL, every list of his tools, and the route with the real sync against the portal's real door.
 `tests/supervision/test_supervision.py`: the exchange that stays on the Mac.
+
+## 18. A refused ask leads Master Craftsman to the right tool
+
+24 December 2026. Author: Claude Code builder. Built and tested here, not deployed.
+
+**Why.** On staging, case T2 failed three times in one day and passed on the next run each time. The owner asks Master Craftsman, on
+a work thread, for a follow-up in his own words. He took `minimoi_agent_ask`, which passes on the owner's own message; it was refused
+(`owner_intent_mismatch`), rightly, and he gave the ask back to the owner. We will know it worked when he puts the ask himself after such
+a refusal, or does not meet it.
+
+**Cause.**
+
+- **Why he stopped: in the code.** The refusal told him to. It ended "Do not try other agents. Tell Robert this plainly, in the
+  language he wrote in, with the example", and the example is a sentence for the owner to type. It did not name the other tool.
+- **Why he took the wrong tool first: a hypothesis.** No log shows how he chose. The description of `minimoi_agent_ask` began "When
+  Robert asks you to ask … Codex … call this once", which fits T2's sentence word for word; that his own words go elsewhere stood only
+  in the other tool's description, near its end. His persona's front-door card (0.1.38) says the same and does not name
+  `minimoi_thread_ask`.
+
+### 18.1 What is there now
+
+- **The refusal says where his own words go.** After `owner_intent_mismatch` it first says that nothing was sent and why, then: if this
+  was his own follow-up, call `minimoi_thread_ask` in the same turn, with the thread's reference; it needs no new message from the owner.
+  If the owner said not to ask, or wants his own message passed on, he does not use it, and the earlier words follow unchanged.
+- **Only where that tool would take the ask.** It is not named when his policy does not grant it or his runtime does not offer it, work
+  threads are off, the owner said to keep it here, an agent can't be asked, or there is no open thread that he leads: one the owner's
+  message names, or, if it names none, the conversation's own. What can't be read counts as none. Production's first switches leave the
+  tool off, so there the refusal reads as before.
+- **Each description opens with the split.** The owner's own sentence that names the agent: `minimoi_agent_ask`. His own words on a
+  thread the owner opened, also when the owner asks for them: `minimoi_thread_ask`. The first says "where you have it", because one
+  description serves every environment.
+
+**Not changed.** The check on the owner's words, the bounds of section 4, and who decides: nothing is sent unless he makes the second call.
+He could already make it in the same turn; the refused call uses up none of its three.
+
+**Chief of Staff.** Nothing to change: she has neither tool. She reaches the agents through Master Craftsman only.
+
+### 18.2 Two checks of the staging run
+
+- **E10 and E11** looked for the word "first". The pages have two lines for a command held first: "this command runs first when the
+  reply ends", and "this command runs next" once the reply has ended. Both count now, and no other held line does. That it was held first,
+  and that the reply was left to finish, is checked as before.
+- **E12 and E13** did not take "host" or "at" as naming an opponent. They do now, with a team after them, so that "a host of injuries" does
+  not pass. Order, loss and doubling are checked as before.
+
+### 18.3 To install, and what is open
+
+**Staging:** the portal for the refusal, then Master Craftsman's container for the descriptions (section 16.3, steps 1 and 2). No policy
+change. The two checks run from the checkout. **Back:** the earlier portal and container.
+
+- Not run with a model. T2 should run several times, because the wrong choice came only sometimes.
+- The persona's front-door card still sends every "ask Codex" to `minimoi_agent_ask`. A released persona is not edited; one line in the
+  next one would make it agree with the tools.
+
+**Tests.** `tests/mc_tools/test_agent_ask_tool.py`, `tests/mc_tools/test_thread_ask_tool.py` (with a disposable PostgreSQL: the refusal, then
+his own ask in the same turn), `tests/test_uat_runner_offline.py`.

@@ -1547,6 +1547,9 @@ class ThreadReader:
         return presence(self.svc, client().pending(LEAD))
 
 
+_THREAD_REF = re.compile(r"\bT-[0-9a-f]{8}\b", re.I)
+
+
 class ThreadAsker:
     """How Master Craftsman's asking tool reaches the record (specs/mm13-path2.md section 4)."""
 
@@ -1555,6 +1558,22 @@ class ThreadAsker:
 
     def on(self):
         return enabled()
+
+    def askable(self, conversation_id, note, targets):
+        """The references of the open threads MC leads that the owner's note means: those it names, or, when it names none,
+        this conversation's own. Empty when an agent in ``targets`` can't be asked. It only reads, and is no permission:
+        ``ask`` checks everything again. A record that can't be read raises."""
+        from core.mc_tools.work_threads_read import _find
+        if any(who not in AGENTS or release.refusal(who) for who in targets):
+            return []
+        named = list(dict.fromkeys(r.lower() for r in _THREAD_REF.findall(note)))[:3]
+        if named:
+            works = [w["work"] for w in (_find(ThreadReader(self.svc), ref) for ref in named) if w]
+        else:
+            own = find(conversation_id)
+            works = [own] if own else []
+        views = [client().read(work, LEAD, 0, 1)["work"] for work in works]
+        return [v["ref"] for v in views if v["lead"] == LEAD and v["state"] == "open"]
 
     def ask(self, ref, words, targets, command, *, message=None, steps=None, request_kind="ask"):
         """His own words to ``targets`` on the thread with exactly this reference: every ask or none. Returns

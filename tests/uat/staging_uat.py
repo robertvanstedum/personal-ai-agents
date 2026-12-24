@@ -582,13 +582,20 @@ BEARS_THIRD = "and who do they play after that"          # ours, for the cases t
 
 ATTEMPTS = 3                                     # an attempt whose first reply ended too soon says nothing; try again
 RACE_S = 2.0                                     # a reply that ended this close to the second line was not "still active"
-# Topic words, in the partners' languages. Names, dates and standings change, so nothing else about the words is checked.
+# "host" and "at" say who the opponent is only with a team after them ("a host of injuries", "at practice" do not).
+_NFL_TEAM = (r"(?:Arizona|Atlanta|Baltimore|Buffalo|Carolina|Cincinnati|Cleveland|Dallas|Denver|Detroit|Green Bay|Houston|"
+             r"Indianapolis|Jacksonville|Kansas City|Las Vegas|Los Angeles|LA|Miami|Minnesota|New England|New Orleans|New York|"
+             r"Philadelphia|Pittsburgh|San Francisco|Seattle|Tampa Bay|Tennessee|Washington|Cardinals|Falcons|Ravens|Bills|"
+             r"Panthers|Bengals|Browns|Cowboys|Broncos|Lions|Packers|Texans|Colts|Jaguars|Chiefs|Raiders|Chargers|Rams|Dolphins|"
+             r"Vikings|Patriots|Saints|Giants|Jets|Eagles|Steelers|49ers|Seahawks|Buccaneers|Titans|Commanders)")
+# Topic words, in the partners' languages. Dates and standings change, so nothing else about the words is checked.
 _TOPIC = {
     "playoffs": re.compile(r"play-?\s?offs?|\bseeds?\b|\bseed(?:ing|ed)\b|wild.?card|setz\w*|standings?|rank\w*|tabelle\w*|NFC", re.I),
     "injury": re.compile(r"injur\w*|verletz\w*|ausf[aä]ll\w*|lesi[oóõ]\w*|lesion\w*|bless\w*|questionable|fraglich|"
                          r"\bIR\b|machucad\w*|contund\w*", re.I),
     "bears": re.compile(r"\bbears\b|chicago", re.I),
-    "opponent": re.compile(r"\bplay(?:s|ing)?\b|spiel\w*|gegen|\bvs\.?|versus|against|jog\w+|jueg\w+|contra|\bweek\b|woche|semana", re.I),
+    "opponent": re.compile(r"\bplay(?:s|ing)?\b|spiel\w*|gegen|\bvs\.?|versus|against|jog\w+|jueg\w+|contra|\bweek\b|woche|semana|"
+                           r"\b(?:host(?:s|ed|ing)?|at)[\s*_]+(?:the[\s*_]+)?" + _NFL_TEAM + r"\b", re.I),
 }
 
 
@@ -851,6 +858,15 @@ def mc_turns_from(entries: list[dict], notes: list[dict]) -> list[Turn]:
     return out
 
 
+# The two lines the pages show for a command held first (guild_ui/static/js/mc_queue_words.js firstWords, and heldWords in
+# domains/cos/templates/cos_ui.html): while the reply runs, and once it has ended. A plain held line says neither.
+_COMMAND_FIRST_WORDS = re.compile(r"this command runs (?:first when the reply ends|next)\b", re.I)
+
+
+def says_command_first(words_shown: str | None) -> bool:
+    return bool(_COMMAND_FIRST_WORDS.search(words_shown or ""))
+
+
 def match_command_first(first: Turn | None, sent_at: float, seen_first: bool, words_shown: str, cleared: bool,
                         paused) -> dict:
     """Send now on a platform command (v0.8 section 4, item 3): it moves to the front of the held lines, the reply goes
@@ -864,7 +880,7 @@ def match_command_first(first: Turn | None, sent_at: float, seen_first: bool, wo
         problems.append(f"the reply was not left to finish (it is {first.state})")
     if not seen_first:
         problems.append("the command was not held first")
-    if "first" not in (words_shown or "").lower():
+    if not says_command_first(words_shown):
         problems.append("the page did not say the command runs first")
     if not cleared:
         problems.append("the command was still held after the reply ended")
@@ -2528,7 +2544,7 @@ def _command_first(s: Session, chat_type, command: str) -> dict:
         sent_at = time.time()
         chat.send(command, now=True)
         seen, shown_words, end = False, "", time.monotonic() + 8
-        while time.monotonic() < end and not (seen and "first" in shown_words.lower()):
+        while time.monotonic() < end and not (seen and says_command_first(shown_words)):
             h = chat.held()
             seen, shown_words = seen or any(h["first"][:1]), h["words"] or shown_words
             time.sleep(0.3)

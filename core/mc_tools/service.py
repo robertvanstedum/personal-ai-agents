@@ -1635,10 +1635,12 @@ class ToolService:
                     "Which ","What ","Should ","Do you ","The open ","That recipient ")) else "Which recipient and saved revision should be used?"
                 return result("refused","handoff_clarify",reason+" Nothing sent.")
         # What is sent: his current note, or, when it only answers MC's "which agent?", the instruction it answers.
-        text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, text, to)
+        note = text
+        text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, note, to)
         if mismatch:
             code, words = mismatch
-            return result("refused", code, f"{words} Do not try other agents. Tell Robert this plainly, in the language "
+            own = self._own_words_way(caller, b, note, to) if code == "owner_intent_mismatch" else ""
+            return result("refused", code, f"{own}{words} Do not try other agents. Tell Robert this plainly, in the language "
                           "he wrote in, with the example.", {"to": to})
         kept_here = self._kept_here(text, "nothing was sent to anyone")
         if kept_here:
@@ -1701,6 +1703,27 @@ class ToolService:
                       "Their pickup and reports come back into this conversation on their own.", data)
 
     # ── tier 2: MC asks in his own words (specs/mm13-path2.md section 4) ─────────────────────────────────────────
+    def _own_words_way(self, caller, b, note, to):
+        """What a refused agent_ask adds when the ask was MC's own follow-up (specs/mm13-path2.md section 18), or "". Without
+        it the refusal only told MC to put the ask back on the owner, and he stopped there. Words only: it sends nothing and
+        the refusal stands. Never named where the other tool would refuse too: not granted, not offered or switched off, he
+        said to keep it here, an agent it can't ask, or no open thread that MC leads. What can't be read counts as none."""
+        try:
+            if (self._availability(caller)["minimoi_thread_ask"]["state"] == "disabled"
+                    or self._kept_here(note, "nothing was sent to anyone")):
+                return ""
+            refs = self.thread_ask.askable(b.conversation_id, note, to)
+        except Exception:
+            _log.warning("mc tools: work thread not read for a refused ask")
+            return ""
+        if not refs:
+            return ""
+        return ("Nothing was sent: this tool passes on only the owner's own message, and only when that message clearly asks "
+                "these agents. If this was your own follow-up, or he asked you to ask in your own words, it goes through "
+                f"minimoi_thread_ask: call that in this same turn, with thread {' or '.join(refs)}, the same agents and your "
+                "words. It needs no new message from him, so do not hand it back to him. If he said not to ask, or wants his "
+                "own message passed on, do not use it; then this holds: ")
+
     def _thread_ask(self, args, caller, observation):
         """MC's own words to agents on one work thread the owner opened and MC leads. No message from the owner is needed
         for the ask itself, and it carries no authority of his: the record marks it as MC's own, not these arguments.
