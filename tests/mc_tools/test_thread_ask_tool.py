@@ -20,7 +20,7 @@ import test_work_threads_tool as W  # noqa: E402
 from test_tool_path_postgres import CONV  # noqa: E402
 
 from core.agent_requests import ledger  # noqa: E402
-from core.mc_tools import policy as P, read_only, refusals  # noqa: E402
+from core.mc_tools import catalogue, policy as P, read_only, refusals  # noqa: E402
 
 ROOT, TOOL, HANDLER = W.ROOT, "minimoi_thread_ask", "thread_ask_v1"
 WORDS = "Is the retry safe when the answer is lost?\nOne short reason, please."
@@ -43,6 +43,13 @@ class Offered(unittest.TestCase):
         (rule,) = [r for r in docs["example"] if r["handler"] == HANDLER]
         self.assertEqual((rule["tier"], rule["approval"], rule["max_operations_per_turn"]), (2, "standing", 3))
         self.assertEqual([r for r in docs["prod"] if r["handler"] == HANDLER], [])
+
+    def test_the_words_it_tells_him_to_give_the_owner_open_a_thread(self):
+        """MC told the owner to type a sentence the portal refuses (staging, 24 December 2026)."""
+        from minimoi_portal.guild_ui.agent_ask import owner_ask_proposal
+        said = catalogue.TOOLS[TOOL]["description"]
+        words = said.split("such as: ", 1)[1].split(". ", 1)[0] + "."
+        self.assertTrue(owner_ask_proposal(words, {"to": ["codex"]}, ())[0], words)
 
     def test_both_catalogues_the_plugin_the_runtime_and_the_domain_name_it(self):
         plugin = ROOT / "services/mc_operations/plugins/minimoi-tools"
