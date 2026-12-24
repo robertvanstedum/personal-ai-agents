@@ -90,3 +90,108 @@ Not checked on the Mac: anything in the partners' own containers, live model cal
 2. Issue 950 on staging: rebuild Master Craftsman's container and add the rule to the staging policy.
 3. The remaining fold-ins: 951, 947, 805, 952, 953.
 4. Neither browser suite runs in an automated workflow (issue 968).
+
+## 6. Added after the first merge (23 and 24 December 2026)
+
+This section is the English build record for what joined the candidate after sections 1 to 5 were written. Each item
+says what the code now does, where it lives, and how it was checked. Section 5's open list is superseded by section 9.
+
+### 6.1 The spend reservation step is off in 1.3
+
+- **Rule.** The host step that reserved money before each partner turn is switched off for Master Craftsman, Chief of
+  Staff and voice (`MINIMOI_TURN_SPEND=0` on the portal and the scheduler). The gateway's own hard limits per key stay.
+  The owner decided this on 23 December; a redesign (asynchronous accounting per call) is tracked in issue 969 and is
+  not part of 1.3.
+- **Why.** The step sat in the line of use. It read Master Craftsman's streamed reply before passing it on, so his tools
+  were bound to the run only at the end of the turn and were refused. It also counted unsettled reservations at their
+  upper bound, which stopped him at a cap that real spend never reached (staging, 23 December: 27 reservations of one
+  dollar, real spend 0.39 dollars).
+- **Code.** `services/helper_seats/turn_spend_host.py` no longer reads an unread streamed reply. This matters only if the
+  step is switched on again.
+- **Checked.** Staging: tools bind 0.9 to 4.7 seconds into a turn, no `tool_run_not_bound` refusal, no spend record
+  written since the switch-off.
+
+### 6.2 Files panel in a Master Craftsman chat (issue 951)
+
+- **Rule.** A chat has a Files button with a count. It lists the working documents Master Craftsman saved in that chat
+  and the download packages made for it, newest first. Only the owner can list or download, only through the chat the
+  file belongs to, and each file's hash is checked again on download.
+- **Code.** `minimoi_portal/guild_ui/mc_files_panel.py` (two owner-only GET routes), `mc_delivery_store.py` (`listing`),
+  `static/js/files_panel.js`.
+- **Host condition.** The deliveries folder must belong to the user the portal runs as; the store refuses a folder it
+  does not own, and the whole list then answers 503. Staging's folder was wrong since a restore of 30 October and was
+  repaired on 24 December. Production's folder is not checked yet (section 9).
+
+### 6.3 A reply that ends in a file link is kept
+
+- **Fault.** The partners' runtime (OpenClaw 2026.12.16) tells the model to attach files with a link line, then removes
+  that line from the final text and ends its own stream with "Assistant output cannot be represented as an append-only
+  response stream". The relay threw the whole reply away, so the owner read "No answer was saved" although the file
+  was saved and verified.
+- **Rule, three layers.**
+  1. The relay keeps the answer for this exact error, and only when the runtime's record of that run ended normally and
+     the stream had already delivered the text. Every other stream failure fails as before.
+  2. The save receipt tells the partner to name the file only: no path, no `file://` link, no `MEDIA:` line. A link to a
+     saved file's host path is shown as "name (under Files in this chat)".
+  3. If a reply still breaks after a verified save, the failure message says the file was saved and where to find it.
+- **Both partners.** The same handling is in Chief of Staff's backend.
+- **Log.** The relay now records why a stream broke (kind, error name, type, code, a message cut to 300 characters with
+  credentials masked, never reply text). A rescued turn logs `recovered: true`.
+- **Code.** `docker/mc-agent/relay_v2.mjs`, `core/mc_tools/host_artifacts.py`, `minimoi_portal/guild_ui/mc/streaming.py`,
+  `mc_files_panel.py`, `domains/cos/backends/openclaw_backend.py`.
+
+### 6.4 Send now stops the reply in its own chat
+
+See `specs/in-flight-notes.md`, section 16. In short: the stop goes to the one reply the line was bound to when it was
+sent, whatever waits in the owner's other chats; a line sent ahead goes to the front of its own chat; other chats keep
+their lines and their order; Send now does not reserve the place that frees.
+
+### 6.5 A repeated gap record answers with the first record
+
+- **Fault.** The card's text carries the time to the second, so the same request repeated a second later looked like a
+  different request and was refused, although the first record existed. Withdrawing a gap had the same fault across
+  midnight.
+- **Rule.** A repeat under the same operation id is the same request: the answer is the first save's reference and
+  revision. `core/mc_tools/service.py`, `_register_effect`.
+
+### 6.6 Health reports and the staging delivery record (issues 952 and 953)
+
+- `scripts/staging/record_delivery.py` writes what runs on staging (release, commit, branch, containers) and confirms
+  it against the running images. Master Craftsman's live-status tool reads it.
+- The daily job-health check names the reason when the helper is not started. On staging it is not confirmed end to end:
+  the Apprentice's health-check charter is not approved there and the staging portal receives no health reports.
+
+### 6.7 Promoting a candidate to staging by hand
+
+- `scripts/staging/promote_candidate.sh` builds the portal and scheduler images from an isolated checkout, swaps them
+  one at a time under the test lock, checks them, and writes both records. `scripts/staging/clone_container.py` is the
+  swap step: it keeps settings, mounts, networks with every name the old container had, and a health check set outside
+  the image; it serves services without a port on the host; it rolls back on a failed check.
+- **Limit.** The swap step does not carry an entrypoint set outside the image. The relay has one, so the relay is
+  swapped with its compose overlay instead.
+
+## 7. Meetings: a message to one partner leaves the other's request alive
+
+Owner decision, 24 December 2026 (note `n-20261224T030302Z-ae02bb`). In a Guildhall meeting a newer message cancels a
+partner's unstarted direct request only when it is addressed to that same partner. Before, any message cancelled every
+unstarted turn in the room, so "MC, …" followed at once by "CoS, …" silenced Master Craftsman. Accepted cost: a
+correction sent to the other partner no longer stops the first partner's waiting work; the owner addresses that
+partner or pauses the meeting. Open-question and peer follow-up turns are still dropped by any newer message. Rule 4
+of the Guildhall meeting flow spec needs the same note once the owner allows that edit. The code change is being built
+and is not in the candidate yet.
+
+## 8. Tests
+
+- Every test file loads (25,277 tests). Stale and environment-bound tests were corrected, no product code among them.
+- Staging cases E1 to E16 cover the 1.3 specifics, including the owner's replay of 23 December on both partners with
+  Send now and ordinary Send. Results and verdicts: `specs/mm13-certification-1223.md`.
+- Database tests skip, and do not error, when no test database is set.
+
+## 9. Open on 24 December
+
+- Production's deliveries folder ownership (6.2): read-only check before release.
+- Master Craftsman sometimes invents a document id when saving a new working document in a meeting; being fixed.
+- Master Craftsman's build card failed one run in four; not changed.
+- Not exercised on staging: issue writing, the end-to-end build, the call voices.
+- The partners' own containers and the gateway are not built from the candidate commit.
+- Chief of Staff calls a delivered file "pending".
