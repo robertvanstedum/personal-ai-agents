@@ -10,6 +10,7 @@ Fill the same JSON template for either role:
 - record_refs: existing spec, Work, Board, Room or artifact references.
 - acceptance: the bounded checks/results requested.
 - owner_decisions: attributed owner direction with its source; not a new approval issued by this tool.
+- thread (optional, not in the template): the work thread's reference, `T-` and eight hex characters, when the handoff comes from a work thread. Copy it from the request or notice; never make one up.
 - proposals, open_questions, next_actions: keep suggestions and uncertainties distinct from settled direction.
 
 Do not put passwords, tokens, keys or whole unrelated conversations in the template. File intake is explicit, never a background crawl. Screenshots and binary documents are copied byte-for-byte and hashed; source originals remain untouched. There is no automatic upload to the Vault.

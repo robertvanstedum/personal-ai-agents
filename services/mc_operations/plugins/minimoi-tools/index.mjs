@@ -27,7 +27,7 @@ const AGENT_TOOLS = ['minimoi_agent_contact', 'minimoi_agent_status', 'minimoi_a
 const HOST_TOOLS = ['minimoi_host_read', 'minimoi_host_list'];
 const GITHUB_READS = ['minimoi_github_issues', 'minimoi_github_get'];
 const READINGS = ['minimoi_change_impact', 'minimoi_live_status', 'minimoi_work_status', 'minimoi_build_log_view',
-  'minimoi_build_log_item'];
+  'minimoi_build_log_item', 'minimoi_work_threads'];
 const READING_UNKNOWN = 'The reading could not be confirmed. Nothing was changed. You may retry; do not answer as if you had read it.';
 const VAULT_UNKNOWN = 'The Vault search could not be confirmed. Nothing was changed. You may retry this search; do not infer its result.';
 const HARBOR_UNKNOWN = 'Planning lookup could not be confirmed. Nothing was changed. You may retry this read; do not infer its result.';

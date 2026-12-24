@@ -31,6 +31,11 @@ def _cards_readable() -> bool:
         return False
 
 
+def _threads_on(service) -> bool:
+    threads = getattr(getattr(service, "readings", None), "threads", None)
+    return threads is not None and threads.on()
+
+
 def snapshot(service, policy_tools, offered_tools):
     """Intersect the admitted policy, configured handler dependencies and plugin factory list.
 
@@ -53,6 +58,7 @@ def snapshot(service, policy_tools, offered_tools):
                                     "build_log_unavailable")],
         "minimoi_build_log_item": [(getattr(getattr(service, "readings", None), "queue", None) is not None,
                                     "build_log_unavailable")],
+        "minimoi_work_threads": [(_threads_on(service), "work_threads_off")],
         "minimoi_open_card": [(_cards_readable(), "cards_unavailable")],
         "minimoi_vault_search": [(getattr(service, "vault_search", None) is not None, "vault_search_unavailable")],
         "minimoi_shared_lookup": [(_planning_on(), "planning_lookup_unavailable")],

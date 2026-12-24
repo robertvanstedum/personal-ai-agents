@@ -18,6 +18,11 @@ class Handoffs(unittest.TestCase):
  def test_common_template_and_namespace(self):
   other=self.store.create('cos',self.req,self.id)
   self.assertEqual(other['request'],self.r['request']);self.assertEqual(self.store.get('mc',self.id)['role'],'mc');self.assertEqual(self.store.get('cos',self.id)['role'],'cos')
+ def test_optional_thread_reference_is_validated_kept_and_never_required(self):
+  self.assertNotIn('thread',self.r['request'])
+  r=self.store.create('mc',dict(self.req,thread='T-0a1b2c3d'));self.assertEqual(self.store.get('mc',r['id'])['request']['thread'],'T-0a1b2c3d')
+  for bad in ('T-0A1B2C3D','T-0a1b2c3d\n','',None,7):
+   with self.subTest(bad=bad),self.assertRaises(h.Refused):self.store.create('mc',dict(self.req,thread=bad))
  def test_role_and_uuid_cannot_escape(self):
   for role,rid in [('..',self.id),('mc','../escape'),('mc','invalid')]:
    with self.subTest(role=role,rid=rid),self.assertRaises((ValueError,FileNotFoundError)):self.store.get(role,rid)

@@ -22,7 +22,7 @@ from pathlib import Path
 
 
 ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_view_v1", "build_log_item_v1",
-           "morning_refresh_v1", "shared_lookup_v1")
+           "morning_refresh_v1", "shared_lookup_v1", "work_threads_read_v1")
 # Rules that change something. Each is added only with --owner-approved-change, only if the example row asks for the
 # owner's exact approval of every single use (tier 3), and only because the owner approved that rule for staging by name.
 # build_log_status_v1: issue 950, approved for staging on 23 December 2026.
