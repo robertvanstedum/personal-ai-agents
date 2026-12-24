@@ -1237,6 +1237,48 @@ def presence(svc, asks=()):
     return out
 
 
+class ThreadReader:
+    """The record as Master Craftsman's reading tool sees it (specs/mm13-path2.md section 1): every call is a read, made
+    as ``mc``, so the database leaves out threads he is not on. It never acknowledges, posts or dispatches."""
+    names = {**NAMES, "owner": "the owner"}
+    agents = AGENTS
+
+    def __init__(self, svc):
+        self.svc = svc
+
+    @property
+    def ask_words(self):
+        from . import work_delegation
+        return work_delegation.WORDS
+
+    def on(self):
+        return enabled()
+
+    def page(self, *, text=None, state=None, agent=None, limit=PAGE_SIZE, offset=0, questions=()):
+        return client().works_page(LEAD, q=text or "", state=state or "", agent=agent or "", limit=limit, offset=offset,
+                                   questions=questions)
+
+    def questions(self):
+        """The threads where an agent's question waits for the owner, and whether some could not be checked. The ids only
+        mark threads: a page still holds none that MC is not on."""
+        return _owner_questions(self.svc.root)
+
+    def read(self, work, after, limit):
+        return client().read(work, LEAD, after, limit)
+
+    def asks(self, work):
+        return client().asks(work, LEAD)
+
+    def outcome(self, work):
+        return client().outcome(work, LEAD)
+
+    def effects(self, work):
+        return client().effects(work, LEAD)
+
+    def presence(self):
+        return presence(self.svc, client().pending(LEAD))
+
+
 def read_to(svc, conversation_id, through):
     """The owner's page says how far it has shown him."""
     store = client()

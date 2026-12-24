@@ -75,7 +75,8 @@
       "minimoi_live_status",
       "minimoi_work_status",
       "minimoi_build_log_view",
-      "minimoi_build_log_item"
+      "minimoi_build_log_item",
+      "minimoi_work_threads"
     ]
   },
   "configSchema": {
@@ -101,7 +102,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 72,
+        "maxItems": 73,
         "items": {
           "type": "string"
         }

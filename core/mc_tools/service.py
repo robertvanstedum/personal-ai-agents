@@ -105,6 +105,8 @@ REFUSED_WORDS = {
     "tool_argument_invalid": "One of those tool arguments is not allowed. Nothing was done.",
     "host_observation_invalid": "The host measurement could not be checked, so I am not reporting it.",
     "tool_unavailable": "That tool is not switched on here. Nothing was done.",
+    "work_threads_off": "Work threads are off here. Nothing was read, and what is on any thread is unknown: say so, and do "
+                        "not answer as if there were none.",
     # Recall's own reasons (#881): the switch, and where it is set, so an off switch is never mistaken for a fault.
     "recall_off": "Recall is switched off on this host: the portal setting MINIMOI_MC_RECALL is not 1 (on production and "
                   "staging docker-compose.prod.yml sets it from MINIMOI_MC_TOOLS). Nothing was read; tell Robert, "
@@ -766,6 +768,18 @@ class ToolService:
         if getattr(self.readings, "queue", None) is None:
             return refused("tool_unavailable")
         return self._reading(caller, lambda: self.readings.build_log_item(args["number"]))
+
+    def _work_threads(self, args, caller, observation):
+        """specs/mm13-path2.md section 1. Only threads MC is on; a refusal says what to send, and no thread is guessed."""
+        from . import work_threads_read
+        threads = getattr(self.readings, "threads", None)
+        if threads is None or not threads.on():
+            return refused("work_threads_off")
+        try:
+            asked = work_threads_read.check(args)
+            return self._reading(caller, lambda: self.readings.work_threads(**asked))
+        except work_threads_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
 
     def _reading(self, caller, read):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and

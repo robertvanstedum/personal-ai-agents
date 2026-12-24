@@ -231,10 +231,11 @@ class Readings:
 
     def __init__(self, reader=None, *, facts=None, waiting=None, requests=None, root: Path = ROOT,
                  delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic, queue=None,
-                 staging_record: Path = STAGING_RECORD, staging_report: Path = STAGING_REPORT):
+                 staging_record: Path = STAGING_RECORD, staging_report: Path = STAGING_REPORT, threads=None):
         self.reader, self.facts = reader, dict(facts or {})
         self.waiting, self.requests = waiting, requests
         self.queue = queue                      # the Build Log page's own reader (LiveBuildQueue), or None
+        self.threads = threads                  # the work threads as mc reads them (work_threads.ThreadReader), or None
         self.root, self.delivery_record, self.clock = Path(root), Path(delivery_record), clock
         self.staging_record, self.staging_report = Path(staging_record), Path(staging_report)
 
@@ -748,6 +749,13 @@ class Readings:
     def build_log_item(self, number):
         from . import build_log_read
         return build_log_read.item(self.queue, number, role=self.facts.get("role"))
+
+    # ── the work threads (specs/mm13-path2.md section 1): core/mc_tools/work_threads_read.py ──
+    def work_threads(self, thread=None, **asked):
+        from . import work_threads_read
+        if thread is None:
+            return work_threads_read.listing(self.threads, **asked)
+        return work_threads_read.thread(self.threads, thread, **asked)
 
     # ── 3. what is in flight and what is waiting ──
     def work_status(self):
