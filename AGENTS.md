@@ -61,8 +61,10 @@ The roles are durable even as which agent fills them changes:
   - the delivery record is written, and the way back is kept and written down;
   - its test work is cleared away: test threads concluded, the test lock free,
     containers and images that are no longer the way back removed, disk with headroom;
-  - Master Craftsman has a note: `scripts/mc_notes.py add --by <you> --topic "staging"
-    --text "<what runs now, what was checked, what was kept, what is left>"`.
+  - Master Craftsman has a note: `scripts/mc_notes.py add --by <you> --said-by <you>
+    --topic "staging" --text "<what runs now, what was checked, what was kept, what is left>"`.
+    Without `--said-by` the note is recorded as the owner's words. Say the same in your
+    report on the work thread: he cannot read these notes in his chat yet.
   Running the workshop well is Master Craftsman's job (issue 974). He will ask for
   this follow-through; "deployed" is not done. Production is changed only with a
   ticket and change control, on the owner's word.
