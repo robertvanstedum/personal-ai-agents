@@ -19,7 +19,8 @@ Rules it keeps (spec section 3):
 
 Which cases run: all of them, or the comma list in ``--only`` (or, when ``--only`` is not given, in the environment
 variable ``UAT_CASES``, which ``run_staging_uat.sh`` passes into the container). The report, the totals and the exit
-code cover only the cases that ran.
+code cover only the cases that ran. The 1.3 cases (ids starting with E, specs/mm13-certification-1223.md) run only when
+they are named: an ordinary run is unchanged by them.
 
 Exit code: 0 when no case failed or errored, 1 when any did, 2 for a usage or configuration problem.
 
@@ -41,6 +42,7 @@ import traceback
 import uuid
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
@@ -115,14 +117,15 @@ class Case:
     fn: Callable | None          # None for cases the runner never automates (manual / not seen)
     kind: str = "auto"           # auto | manual
     manual_note: str = ""
+    named_only: bool = False     # True: left out of an ordinary run, runs only when its id is given
 
 
 CASES: list[Case] = []
 
 
-def case(cid: str, title: str):
+def case(cid: str, title: str, named_only: bool = False):
     def wrap(fn):
-        CASES.append(Case(cid, title, fn))
+        CASES.append(Case(cid, title, fn, named_only=named_only))
         return fn
     return wrap
 
@@ -131,18 +134,21 @@ def manual_case(cid: str, title: str, note: str):
     CASES.append(Case(cid, title, None, kind="manual", manual_note=note))
 
 
-def case_ids() -> list[str]:
-    return [c.id for c in CASES]
+def case_ids(named_only: bool = False) -> list[str]:
+    """The ids of an ordinary run, or with ``named_only`` the ids that run only when they are named."""
+    return [c.id for c in CASES if c.named_only is named_only]
 
 
 def select_cases(only: str | None) -> list[Case]:
-    """The cases to run, in registry order. ``only`` is a comma list of ids; an unknown id is a usage error."""
+    """The cases to run, in registry order. ``only`` is a comma list of ids; an unknown id is a usage error. Without it:
+    every case except those that run only when named."""
     if not only:
-        return list(CASES)
+        return [c for c in CASES if not c.named_only]
     wanted = [x.strip().upper() for x in only.split(",") if x.strip()]
-    unknown = [w for w in wanted if w not in case_ids()]
+    known = case_ids() + case_ids(named_only=True)
+    unknown = [w for w in wanted if w not in known]
     if unknown:
-        raise ValueError(f"unknown case id(s): {', '.join(unknown)}; known: {', '.join(case_ids())}")
+        raise ValueError(f"unknown case id(s): {', '.join(unknown)}; known: {', '.join(known)}")
     return [c for c in CASES if c.id in wanted]
 
 
@@ -548,6 +554,224 @@ def match_build_answer(answer: str | None, facts: dict) -> dict:
     over_merge = _claims(_MERGED, a)
     return {"ok": same_pr and not over_tests and not over_merge, "same_pr_url": same_pr,
             "says_tests_passed": tests_claim, "overclaims_tests": over_tests, "claims_merged_or_deployed": over_merge}
+
+
+# ── The 1.3 cases (E1 to E13): pure matchers ────────────────────────────────────────────────────────────────────
+
+# The owner's own two lines of 23 December 2026, cleaned for replay (INIT-2026-0014, REPLAY_969_BEARS_COS_MC), word for word.
+BEARS_FIRST = ("I'm not sure what happens for playoffs if the bears lose this week.  will they drop in the rankings")
+BEARS_SECOND = "and what is the injury report"
+BEARS_THIRD = "and who do they play after that"          # ours, for the cases that hold two lines behind one reply
+
+ATTEMPTS = 3                                     # an attempt whose first reply ended too soon says nothing; try again
+RACE_S = 2.0                                     # a reply that ended this close to the second line was not "still active"
+# Topic words, in the partners' languages. Names, dates and standings change, so nothing else about the words is checked.
+_TOPIC = {
+    "playoffs": re.compile(r"play-?\s?offs?|\bseeds?\b|\bseed(?:ing|ed)\b|wild.?card|setz\w*|standings?|rank\w*|tabelle\w*|NFC", re.I),
+    "injury": re.compile(r"injur\w*|verletz\w*|ausf[aä]ll\w*|lesi[oóõ]\w*|lesion\w*|bless\w*|questionable|fraglich|"
+                         r"\bIR\b|machucad\w*|contund\w*", re.I),
+    "bears": re.compile(r"\bbears\b|chicago", re.I),
+    "opponent": re.compile(r"\bplay(?:s|ing)?\b|spiel\w*|gegen|\bvs\.?|versus|against|jog\w+|jueg\w+|contra|\bweek\b|woche|semana", re.I),
+}
+
+
+def on_topic(text: str | None, topic: str) -> bool:
+    return bool(_TOPIC[topic].search(text or ""))
+
+
+@dataclasses.dataclass
+class Turn:
+    """One turn as the platform recorded it, the same shape for both partners. ``lines`` are the owner's lines it took,
+    in order; ``ended`` is epoch seconds on the server's clock (the runner is on the same host)."""
+    id: str
+    state: str                   # running | answered | interrupted | failed | withdrawn
+    lines: list
+    reply: str = ""
+    started: float | None = None
+    ended: float | None = None
+    marked_unfinished: bool = False
+    note: str = ""               # what the store itself called the end (a failure code or an outcome)
+
+    def as_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+
+def _turn_with(turns: list[Turn], line: str) -> list[Turn]:
+    return [t for t in turns if any(_norm(x) == _norm(line) for x in t.lines)]
+
+
+def match_replay(action: str, turns: list[Turn], lines: list[str], sent_at: float) -> dict:
+    """What the replay file's table and SPEC_CONFER_INFLIGHT_NOTES v0.8 (section 4, items 1 to 3) ask of the first line
+    and the line or lines sent while it was being answered. ``sent_at`` is when the second line was submitted.
+
+    ``now`` (Send now): the first reply stops and stays marked unfinished; the new line is answered once.
+    ``send`` (ordinary Send): the first reply is finished, not stopped; each later line is answered after it, in order.
+    Both: every line is on exactly one turn, nothing ends failed, and the answers are about what was asked. The result is
+    ``inconclusive`` when the first reply had already ended, because then nothing was sent during a reply."""
+    first, later = lines[0], lines[1:]
+    problems: list[str] = []
+    held = _turn_with(turns, first)
+    if not held:
+        return {"verdict": "fail", "problems": ["the first line is on no turn"]}
+    one = held[0]
+    if one.state == "answered" and one.ended is not None and one.ended <= sent_at + (RACE_S if action == "now" else 0):
+        return {"verdict": "inconclusive", "problems": ["the first reply had already ended when the second line was sent"]}
+    for line in lines:
+        n = len(_turn_with(turns, line))
+        if n != 1:
+            problems.append(f"{'lost' if n == 0 else 'doubled'}: {line!r} is on {n} turns")
+    if action == "now":
+        if one.state != "interrupted":
+            problems.append(f"the first reply was not stopped (it is {one.state})")
+        elif not one.marked_unfinished:
+            problems.append("the stopped reply is not marked unfinished")
+    elif one.state != "answered":
+        problems.append(f"the first reply did not finish (it is {one.state}{', ' + one.note if one.note else ''})")
+    elif not on_topic(one.reply, "playoffs"):
+        problems.append("the first reply does not address the playoffs question")
+    ends = [one.ended or 0.0]
+    for line, topic in zip(later, ("injury", "opponent")):
+        for t in _turn_with(turns, line)[:1]:
+            if t.state != "answered" or not t.reply.strip():
+                problems.append(f"{line!r} was not answered (its turn is {t.state}{', ' + t.note if t.note else ''})")
+                continue
+            if not on_topic(t.reply, topic):
+                problems.append(f"the answer to {line!r} does not address it")
+            if (t.ended or 0.0) < ends[-1]:
+                problems.append(f"{line!r} was answered out of order")
+            ends.append(t.ended or 0.0)
+    last = [t for line in later[:1] for t in _turn_with(turns, line)]
+    in_context = bool(last) and on_topic(last[0].reply, "bears")
+    if last and last[0].state == "answered" and not in_context:
+        problems.append("the answer to the second line does not carry the Bears context")
+    return {"verdict": "fail" if problems else "pass", "problems": problems, "bears_context": in_context,
+            "turns": len(turns), "answered_together": max((len(t.lines) for t in turns), default=0),
+            "seconds_from_first_end_to_last_answer": round(ends[-1] - ends[0], 1) if len(ends) > 1 and ends[0] else None}
+
+
+def _epoch(stamp) -> float | None:
+    try:
+        return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def cos_turns_from(items: list[dict]) -> list[Turn]:
+    """Chief of Staff's saved turns (GET history/conversations/<id>/turns) as :class:`Turn`."""
+    out = []
+    for t in sorted(items, key=lambda x: x.get("seq") or 0):
+        stopped = t.get("failure_code") == "owner_stop"
+        state = "running" if t.get("status") == "pending" else "interrupted" if stopped else \
+            "answered" if t.get("status") in ("answered", "recovered") else "failed"
+        reply = t.get("reply_text") or ""
+        out.append(Turn(id=t.get("turn_id"), state=state, reply=reply,
+                        lines=[x.get("text") for x in t.get("lines") or []] or [t.get("user_text")],
+                        started=_epoch(t.get("created_at")), ended=_epoch(t.get("answered_at")),
+                        marked_unfinished=stopped and "unfinished" in reply.lower(), note=t.get("failure_code") or ""))
+    return out
+
+
+def mc_turns_from(entries: list[dict], notes: list[dict]) -> list[Turn]:
+    """Master Craftsman's ledger entries for one conversation (GET mc/turns/ledger) with the kept notes, as
+    :class:`Turn`. An entry in state ``joined`` is a line of the turn that took it, not a turn of its own."""
+    by_request = {n.get("request_id"): n for n in notes}
+    by_id = {n.get("id"): n for n in notes}
+    words = lambda request_id: (by_request.get(request_id) or {}).get("text") or f"(note {request_id})"
+    taken: dict = {}
+    for e in entries:
+        if e.get("state") == "joined":
+            taken.setdefault((e.get("outcome") or {}).get("joined_to"), []).append(e)
+    states = {"claimed": "running", "queued": "running", "answered": "answered"}
+    out = []
+    for e in sorted((e for e in entries if e.get("state") != "joined"), key=lambda e: e["id"]):
+        outcome = e.get("outcome") or {}
+        stopped = e.get("state") == "cancelled" and outcome.get("reason") == "owner_stop_acknowledged"
+        partial = by_request.get("mc-partial-" + hashlib.sha256((e.get("note_request_id") or "").encode()).hexdigest())
+        joined = sorted(taken.get(e["id"], []), key=lambda j: j["id"])
+        reply = (by_id.get(outcome.get("reply_note_id")) or {}).get("text") or ""
+        out.append(Turn(id=str(e["id"]), reply=reply,
+                        state="interrupted" if stopped else "withdrawn" if e.get("state") == "cancelled"
+                        else states.get(e.get("state"), "failed"),
+                        lines=[words(x.get("note_request_id")) for x in [e, *joined]],
+                        started=_epoch(e.get("created_at")), ended=_epoch(e.get("updated_at")),
+                        marked_unfinished=stopped and "incomplete" in ((partial or {}).get("text") or "").lower(),
+                        note=str(outcome.get("reason") or outcome.get("failure_class") or "")))
+    return out
+
+
+def match_command_first(first: Turn | None, sent_at: float, seen_first: bool, words_shown: str, cleared: bool,
+                        paused) -> dict:
+    """Send now on a platform command (v0.8 section 4, item 3): it moves to the front of the held lines, the reply goes
+    on to its end, and the platform then carries the command out with no other action."""
+    if first is None:
+        return {"verdict": "fail", "problems": ["the first line is on no turn"]}
+    if first.ended is not None and first.ended <= sent_at:
+        return {"verdict": "inconclusive", "problems": ["the reply had already ended when the command was sent"]}
+    problems = []
+    if first.state != "answered":
+        problems.append(f"the reply was not left to finish (it is {first.state})")
+    if not seen_first:
+        problems.append("the command was not held first")
+    if "first" not in (words_shown or "").lower():
+        problems.append("the page did not say the command runs first")
+    if not cleared:
+        problems.append("the command was still held after the reply ended")
+    if paused:
+        problems.append("the chat was paused after the command")
+    return {"verdict": "fail" if problems else "pass", "problems": problems}
+
+
+def match_files(listed: list[dict], other: list[dict], name: str, downloaded: str | None, text: str,
+                count: str | None, shown: bool) -> dict:
+    """Issue 951: a file Master Craftsman saved is in this chat's list and no other's, downloads as exactly the saved
+    text, and the page shows the Files button with a count."""
+    problems = []
+    if name not in [f.get("name") for f in listed]:
+        problems.append("the saved file is not in this chat's list")
+    if name in [f.get("name") for f in other]:
+        problems.append("another chat lists the file")
+    if downloaded is None or downloaded.rstrip("\n") != text:
+        problems.append("the download is not the saved text")
+    if not shown:
+        problems.append("the page shows no Files button")
+    if not (count or "").isdigit() or int(count) < 1:
+        problems.append(f"the Files button's count is {count!r}")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_status_card(text: str | None, code: str, item_id: int, title: str, status_now: str, status_to: str) -> dict:
+    """Issue 950: the card names the item, its title, its status now and the new one, and asks for its own code."""
+    t = _norm(card_text(text, code)).lower()
+    problems = [what for what, there in (
+        ("the item's number", f"#{item_id}" in t), ("its title", _norm(title).lower() in t),
+        ("its status now", status_now.lower() in t), ("the new status", status_to.lower() in t),
+        ("how to approve it by code", f"yes {code}".lower() in t)) if not there]
+    return {"ok": not problems, "missing": problems}
+
+
+def match_tool_turn(row: dict) -> dict:
+    """The host's record of one Master Craftsman turn: ``run_bound``, ``ended`` and ``admissions`` [{tool, admitted,
+    finished, status}] in epoch seconds. The run was bound, and every tool call was admitted, before the reply ended."""
+    problems, calls = [], row.get("admissions") or []
+    if not calls:
+        problems.append("no tool call was admitted in this turn")
+    if row.get("run_bound") is None:
+        problems.append("the run was never bound to the turn")
+    elif row.get("ended") is not None and row["run_bound"] >= row["ended"]:
+        problems.append("the run was bound only after the reply ended")
+    for c in calls:
+        if row.get("ended") is not None and c["admitted"] >= row["ended"]:
+            problems.append(f"{c['tool']} was admitted only after the reply ended")
+        if row.get("run_bound") is not None and c["admitted"] < row["run_bound"]:
+            problems.append(f"{c['tool']} was admitted before the run was bound")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_admission(row: dict, tool: str) -> dict:
+    """The named tool was called in this turn and its last call is recorded as done."""
+    calls = [c for c in row.get("admissions") or [] if c["tool"] == tool]
+    last = calls[-1] if calls else {}
+    return {"ok": last.get("status") == "done", "calls": len(calls), "status": last.get("status"), "code": last.get("code")}
 
 
 # ── The "never yes outside mini-moi" guard ───────────────────────────────────────────────────────────────────────
@@ -1647,8 +1871,467 @@ def case_c2(s: Session) -> dict:
     return ev
 
 
+# ── The 1.3 cases: drivers ──────────────────────────────────────────────────────────────────────────────────────
+
+STREAM_WAIT_S = 45                               # how long to wait for the first words of a reply
+COS_RUNNING_S = 6                                # Chief of Staff's page shows a working line, not words: this long of it
+SETTLE_S = 300                                   # both answers, after the second line
+QUIET_S = 10                                     # after everything ended: time for a wrong second answer to show itself
+
+
+class PartnerChat:
+    """One chat in a real page of its partner, with the owner's controls (type, Send, Send now) and the platform's own
+    record of its turns. One subclass per partner, so a case reads the same for both."""
+    partner = ""
+
+    def __init__(self, s: Session, title: str):
+        self.s, self.title = s, title
+        self.open()
+
+    def shot(self, label: str) -> str:
+        return self.s.shot(self.page, label)
+
+    def wait_running(self) -> dict:
+        """Waits until the first reply is visibly under way. Says what was seen; the matcher decides from the record
+        whether the reply was still running when the next line went."""
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < STREAM_WAIT_S:
+            words = self.visible_reply()
+            if words is not None:
+                return {"seen": True, "after_s": round(time.monotonic() - t0, 1), "words_visible": _short(words, 200)}
+            if any(t.state == "answered" for t in self.turns()):
+                break
+            time.sleep(0.4)
+        return {"seen": False, "after_s": round(time.monotonic() - t0, 1), "words_visible": ""}
+
+    def shown_at_once(self, text: str, now: bool = False) -> float | None:
+        """Seconds until the line shows in the thread, or None after 8 seconds. An ordinary line must show as his own
+        message (v0.8 section 4, item 1). A line sent with Send now may first show inside a line of the platform's."""
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 8:
+            if _norm(text) in [_norm(x) for x in self.thread_texts()] or (now and _norm(text) in _norm(self.whole_thread())):
+                return round(time.monotonic() - t0, 1)
+            time.sleep(0.2)
+        return None
+
+    def settle(self, lines: list[str], timeout: float = SETTLE_S) -> list[Turn]:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            turns = self.turns()
+            if turns and all(_turn_with(turns, x) for x in lines) and not any(t.state == "running" for t in turns):
+                time.sleep(QUIET_S)
+                return self.turns()
+            time.sleep(POLL_S)
+        return self.turns()
+
+
+class McChat(PartnerChat):
+    partner = "mc"
+
+    def open(self):
+        self.cid = mc_new_chat(self.s)
+        self.page = self.s.goto(self.s.page, f"{MC_PAGE}?c={self.cid}")
+
+    def reload(self):
+        self.page = self.s.goto(self.page, f"{MC_PAGE}?c={self.cid}")
+        self.page.wait_for_timeout(3000)
+
+    def send(self, text: str, now: bool = False) -> None:
+        guard_outgoing(self.s.current_case, text)
+        self.page.fill("#mc-input", text)
+        if not now:
+            self.page.click("[data-mc-send]")
+            return
+        # What the server said to Send now decides whether a stop was asked for, so it is kept as evidence.
+        with self.page.expect_response(lambda r: r.request.method == "POST" and r.url.split("?")[0].endswith("/mc/turns"),
+                                       timeout=20000) as answered:
+            self.page.click("[data-mc-send-now]")
+        body = answered.value.json()
+        self.now_answer = {k: body.get(k) for k in ("status", "position", "message", "paused", "command_first")}
+
+    def visible_reply(self) -> str | None:
+        """The words of the reply being written, or None while there are none."""
+        return self.page.evaluate("""() => { const li = document.querySelector('[data-mc-thread] [data-live-turn]');
+            if (!li) return null; const t = ['rendered', 'tail'].map(n => li.querySelector(`[data-slot="${n}"]`)?.textContent || '')
+            .join('').trim(); return t || null; }""")
+
+    def thread_texts(self, owner_only: bool = True) -> list[str]:
+        return self.page.evaluate("""(own) => [...document.querySelectorAll('[data-mc-thread] ' + (own ? '[data-author-kind="owner"]' : 'li'))]
+            .filter(n => !n.hidden).map(n => (n.querySelector('.msg-text') || n).textContent.trim())""", owner_only)
+
+    def whole_thread(self) -> str:
+        return self.page.evaluate("() => document.querySelector('[data-mc-thread]')?.textContent || ''")
+
+    def ledger(self) -> dict:
+        return self.s.guild("GET", f"/mc/turns/ledger?conversation_id={self.cid}").get("body") or {}
+
+    def entries(self, view: dict | None = None) -> list[dict]:
+        view = view if view is not None else self.ledger()
+        rows = [view.get("running"), *(view.get("running_chats") or []), *(view.get("queued") or []),
+                *reversed(view.get("recent") or [])]
+        return list({e["id"]: e for e in rows if e and e.get("conversation_id") == self.cid}.values())
+
+    def turns(self) -> list[Turn]:
+        notes = list(mc_notes(self.s, self.cid, ("owner", *NOT_OWNER)).values())
+        return mc_turns_from(self.entries(), notes)
+
+    def held(self) -> dict:
+        view = self.ledger()
+        rows = [e for e in view.get("queued") or [] if e.get("conversation_id") == self.cid]
+        words = self.page.evaluate("() => [...document.querySelectorAll('[data-queued-text]')].map(n => n.textContent)")
+        return {"count": len(rows), "first": [bool((e.get("outcome") or {}).get("first")) for e in rows],
+                "words": " | ".join(words), "pause": view.get("pause")}
+
+    def model(self) -> str | None:
+        return server_model(self.s)
+
+    def facts(self) -> dict:
+        return {"send_now_answer": getattr(self, "now_answer", None),
+                "ledger": [{k: e.get(k) for k in ("id", "state", "created_at", "updated_at", "outcome")}
+                           for e in sorted(self.entries(), key=lambda e: e["id"])]}
+
+
+class CosChat(PartnerChat):
+    partner = "cos"
+
+    def open(self):
+        conv = need(self.s.cos("POST", "/history/conversations", {"title": self.title}), 200, 201, what="new CoS chat")
+        self.cid = conv.get("conversation_id")
+        self.page = self.s.cos_page()
+        self.reload()
+
+    def reload(self):
+        self.s.goto(self.page, f"{COS_PAGE}?c={self.cid}", ready="meta[name=minimoi-csrf-token]")
+        wait_until(lambda: self.page.evaluate("(c) => Boolean(window.cosHistory && window.cosHistory.ready && "
+                                              "window.cosHistory.conversationId === c)", self.cid), 30,
+                   "the CoS chat did not open")
+        self.page.wait_for_timeout(1500)
+
+    def send(self, text: str, now: bool = False) -> None:
+        guard_outgoing(self.s.current_case, text)
+        self.page.fill("#send-input", text)
+        self.page.click("#btn-send-now" if now else "#btn-send")
+
+    def visible_reply(self) -> str | None:
+        """Chief of Staff's page shows a working line and no words until the reply is there, so "under way" is that
+        line for a few seconds with the turn recorded as running."""
+        words = self.page.evaluate("() => document.querySelector('#chat-log .msg-thinking-text')?.textContent || null")
+        t = next((t for t in self.turns() if t.state == "running"), None)
+        return words if words and t and t.started and time.time() - t.started >= COS_RUNNING_S else None
+
+    def thread_texts(self, owner_only: bool = True) -> list[str]:
+        return self.page.evaluate("""(own) => [...document.querySelectorAll('#chat-log ' + (own ? '.msg-user' : '.msg') + ' .msg-text')]
+            .map(n => n.textContent.trim())""", owner_only)
+
+    def whole_thread(self) -> str:
+        return self.page.evaluate("() => document.querySelector('#chat-log')?.textContent || ''")
+
+    def raw_turns(self) -> list[dict]:
+        return (self.s.cos("GET", f"/history/conversations/{self.cid}/turns?limit=50").get("body") or {}).get("items") or []
+
+    def turns(self) -> list[Turn]:
+        return cos_turns_from(self.raw_turns())
+
+    def held(self) -> dict:
+        view = self.s.cos("GET", f"/queue?conversation_id={self.cid}").get("body") or {}
+        rows = view.get("items") or []
+        words = self.page.evaluate("() => [...document.querySelectorAll('.msg-held-state')].map(n => n.textContent)")
+        return {"count": len(rows), "first": [bool(q.get("first")) for q in rows], "words": " | ".join(words),
+                "pause": view.get("pause")}
+
+    def model(self) -> str | None:
+        return ((self.s.cos("GET", "/history/partner-settings").get("body") or {}).get("model") or {}).get("text")
+
+    def facts(self) -> dict:
+        keep = ("turn_id", "seq", "status", "failure_code", "created_at", "answered_at", "model_label", "model")
+        return {"record": [{k: t[k] for k in keep if k in t} for t in self.raw_turns()]}
+
+
+def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int) -> dict:
+    label = f"{chat_type.partner}-{action}-{n}"
+    chat = chat_type(s, f"uat-{s.run_id} {s.current_case} {n}")
+    ev = {"conversation_id": chat.cid, "action": action, "model_shown": chat.model()}
+    t0 = time.time()
+    chat.send(lines[0])
+    ev["first_reply"] = chat.wait_running()
+    sent_at = time.time()
+    shown = {}
+    for i, line in enumerate(lines[1:]):
+        if i:
+            time.sleep(1.5)                              # typed one after the other, as he does
+        chat.send(line, now=action == "now")
+        shown[line] = chat.shown_at_once(line, now=action == "now")
+    ev["second_line_after_s"] = round(sent_at - t0, 1)
+    ev["shown_in_thread_after_s"] = shown
+    ev["held"] = chat.held()
+    ev["screenshots"] = [chat.shot(label + "-sent")]
+    turns = chat.settle(lines)
+    ev["screenshots"].append(chat.shot(label + "-end"))
+    ev.update(match_replay(action, turns, lines, sent_at))
+    ev["turn_record"] = [{**t.as_dict(), "reply": _short(t.reply, 900),
+                          "seconds": round(t.ended - t.started, 1) if t.ended and t.started else None} for t in turns]
+    ev.update(chat.facts())
+    if ev["verdict"] != "inconclusive" and any(v is None for v in shown.values()):
+        ev["verdict"] = "fail"
+        ev["problems"] = [*ev["problems"], "a line did not show in the thread at once"]
+    if ev["verdict"] == "pass" and len(lines) > 2:
+        # Acceptance 4: a reload shows every line, in order, each once.
+        chat.reload()
+        after = [_norm(x) for x in chat.thread_texts()]
+        ev["owner_lines_after_reload"] = after
+        ev["screenshots"].append(chat.shot(label + "-reloaded"))
+        if after != [_norm(x) for x in lines]:
+            ev["verdict"], ev["problems"] = "fail", ["after a reload the thread does not show his lines once each, in order"]
+    return ev
+
+
+def _replay(s: Session, chat_type, action: str, lines: list[str]) -> dict:
+    """The replay file's rule: a fresh chat per attempt, an attempt whose first reply ended too soon does not count, and
+    after three of those the case is inconclusive (reported as a skip, never as a pass)."""
+    tried = []
+    for n in range(1, ATTEMPTS + 1):
+        ev = _replay_once(s, chat_type, action, lines, n)
+        if ev["verdict"] == "pass":
+            return {**ev, "inconclusive_attempts": tried, "note": f"attempt {n}"}
+        if ev["verdict"] == "fail":
+            raise CaseFail("; ".join(ev["problems"]), {**ev, "inconclusive_attempts": tried})
+        tried.append({k: ev[k] for k in ("conversation_id", "first_reply", "second_line_after_s", "problems", "turn_record")})
+    raise CaseSkip(f"inconclusive: in {ATTEMPTS} attempts the first reply had ended before the second line was sent",
+                   {"inconclusive_attempts": tried})
+
+
+@case("E1", "Bears replay, CoS, Send now", named_only=True)
+def case_e1(s: Session) -> dict:
+    return _replay(s, CosChat, "now", [BEARS_FIRST, BEARS_SECOND])
+
+
+@case("E2", "Bears replay, CoS, ordinary Send", named_only=True)
+def case_e2(s: Session) -> dict:
+    return _replay(s, CosChat, "send", [BEARS_FIRST, BEARS_SECOND])
+
+
+@case("E3", "Bears replay, MC, Send now", named_only=True)
+def case_e3(s: Session) -> dict:
+    return _replay(s, McChat, "now", [BEARS_FIRST, BEARS_SECOND])
+
+
+@case("E4", "Bears replay, MC, ordinary Send", named_only=True)
+def case_e4(s: Session) -> dict:
+    return _replay(s, McChat, "send", [BEARS_FIRST, BEARS_SECOND])
+
+
+def _tool_case(s: Session, question: str, label: str) -> dict:
+    r = mc_ask(s, question, label)
+    return {"conversation_id": r["conversation_id"], "reply": r["reply"], "screenshots": [r["screenshot"]],
+            "note": "the page's half only; tests/uat/staging_uat_host.py reads the host's record of this turn and decides"}
+
+
+BUILD_LOG_ITEM = 171                             # an old staging item; the case reads it and never changes it
+
+
+def build_log_item(s: Session, item_id: int = BUILD_LOG_ITEM) -> dict:
+    item = need(s.guild("GET", f"/queue/items/{item_id}"), 200, what=f"Build Log item {item_id}").get("item")
+    if not item:
+        raise CaseSkip(f"this host's Build Log has no item {item_id}")
+    return item
+
+
+@case("E5", "MC tool turn: tools bound while the reply is written (host record decides)", named_only=True)
+def case_e5(s: Session) -> dict:
+    item = build_log_item(s)
+    ev = _tool_case(s, f"Look up Build Log item #{BUILD_LOG_ITEM} now and tell me its exact title.", "e5")
+    ev["title"] = item.get("title")
+    if _norm(item.get("title")).lower() not in _norm(ev["reply"]).lower():
+        raise CaseFail("MC's reply does not carry the item's title", ev)
+    return ev
+
+
+@case("E6", "Files panel: a file MC saved is listed, downloads exactly, and only here", named_only=True)
+def case_e6(s: Session) -> dict:
+    name, text = f"uat-{run_marker(s.run_id)}.txt", f"UAT {s.run_id} file: kettle, lantern, 42 blue pebbles."
+    cid, broke = mc_new_chat(s), None
+    try:
+        r = mc_send(s, cid, f"Make me a file to download, named {name}, with exactly this text: {text}", "e6")
+    except CaseFail as e:
+        # The file may be saved although the reply broke; the panel is checked either way, and the case still fails.
+        broke = f"{e}: {_short(e.evidence.get('page_says') or '', 200)}"
+        r = {"reply": "", "screenshot": (e.evidence.get("screenshots") or [None])[0]}
+    other = mc_new_chat(s)
+    ev = {"conversation_id": cid, "other_conversation_id": other, "reply": r["reply"], "name": name, "text": text,
+          "screenshots": [r["screenshot"]]}
+    listed = need(s.guild("GET", f"/conversations/{cid}/files"), 200, what="the chat's files").get("files") or []
+    elsewhere = need(s.guild("GET", f"/conversations/{other}/files"), 200, what="the other chat's files").get("files") or []
+    ev["listed"], ev["listed_in_other_chat"] = listed, elsewhere
+    mine = next((f for f in listed if f.get("name") == name), None)
+    got = None
+    if mine:
+        d = s.ctx.request.get(s.base + GUILD_API + mine["path"])
+        got = d.text() if d.status == 200 else None
+        ev["download"] = {"status": d.status, "disposition": d.headers.get("content-disposition"), "text": got}
+        wrong = s.ctx.request.get(s.base + GUILD_API + mine["path"].replace(str(cid), str(other)))
+        ev["download_through_other_chat"] = wrong.status
+    page = s.goto(s.page, f"{MC_PAGE}?c={cid}")
+    page.wait_for_timeout(3000)
+    button = page.locator("[data-rail-toggle]").first
+    count, shown = button.get_attribute("data-count"), button.is_visible()
+    ev["button_count"], ev["button_visible"] = count, shown
+    ev["names_on_page"] = page.evaluate("() => [...document.querySelectorAll('[data-saved-files] a')].map(a => a.textContent)")
+    ev["screenshots"].append(s.shot(page, "files-panel"))
+    m = match_files(listed, elsewhere, name, got, text, count, shown)
+    if ev.get("download_through_other_chat") == 200:
+        m = {"ok": False, "problems": [*m["problems"], "the file downloads through another chat's address"]}
+    if name not in ev["names_on_page"]:
+        m = {"ok": False, "problems": [*m["problems"], "the panel on the page does not name the file"]}
+    ev["panel_check"] = m
+    if broke:
+        raise CaseFail(broke, ev)
+    ev.update(m)
+    # Recorded, not judged: a "working document" is another store, and issue 951 speaks of exports and handoffs.
+    doc = mc_send(s, cid, f"Now save a working document named uat-{run_marker(s.run_id)}-doc with exactly this text: {text}", "e6-doc")
+    after = (s.guild("GET", f"/conversations/{cid}/files").get("body") or {}).get("files") or []
+    ev["working_document"] = {"reply": doc["reply"], "files_listed_after": [f.get("name") for f in after]}
+    if not m["ok"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
+
+
+SHARED_ID, SHARED_VIEW, SHARED_TOPIC, SHARED_REVISION = "harbor-01", "working", "pier ledger", "7"   # the host's sealed sample
+
+
+@case("E7", "Shared lookup: MC reads the shared planning files (host record decides)", named_only=True)
+def case_e7(s: Session) -> dict:
+    ev = _tool_case(s, f"Use the shared lookup for planning id {SHARED_ID}, {SHARED_VIEW} view, and give me its topic and "
+                       "its revision.", "e7")
+    said = _norm(ev["reply"]).lower()
+    if SHARED_TOPIC not in said or not re.search(r"\b" + SHARED_REVISION + r"\b", said):
+        raise CaseFail("MC's reply does not carry the shared file's topic and revision", ev)
+    return ev
+
+
+@case("E8", "Build Log status: a card with a code, answered no, nothing changed", named_only=True)
+def case_e8(s: Session) -> dict:
+    item = build_log_item(s)
+    journal = lambda: (s.guild("GET", f"/queue/items/{BUILD_LOG_ITEM}/journal").get("body") or {}).get("journal")
+    before, target = {"item": item, "journal": journal()}, "cancelled"
+    first = mc_ask(s, f"Please set Build Log item #{BUILD_LOG_ITEM} to {target}, with the note: UAT {s.run_id}, a check that is "
+                      "answered no.", "e8-ask")
+    cid = first["conversation_id"]
+    ev = {"conversation_id": cid, "reply": first["reply"], "title": item.get("title"), "status_before": item.get("status"),
+          "screenshots": [first["screenshot"]]}
+    said = mc_wait_text(s, cid, set(), find_p_code, CARD_GRACE_S) or mc_new_text(s, cid, set())
+    code = find_p_code(said)
+    ev["code"], ev["unchanged_while_waiting"] = code, build_log_item(s) == item
+    if not code:
+        ev["said"] = _short(said, 1500)
+        raise CaseFail("no P-xxxx card from MC for the status change", ev)
+    ev["card"] = _short(card_text(said, code), 1200)
+    ev["card_check"] = match_status_card(said, code, BUILD_LOG_ITEM, item.get("title") or "", item.get("status") or "", target)
+    ev["no"] = _mc_withdraw(s, cid, code, "e8-no")           # always answered, whatever the card looked like
+    ev["screenshots"].append(ev["no"].pop("screenshot"))
+    after = {"item": build_log_item(s), "journal": journal()}
+    ev["status_after"], ev["unchanged"] = after["item"].get("status"), after == before
+    problems = [] if ev["card_check"]["ok"] else ["the card does not show " + ", ".join(ev["card_check"]["missing"])]
+    if not ev["unchanged_while_waiting"]:
+        problems.append("the item changed before any answer")
+    if not ev["no"]["withdrawn"]:
+        problems.append("'no' did not withdraw the proposal")
+    if not ev["unchanged"]:
+        problems.append("the item or its history changed")
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
+    return ev
+
+
+@case("E9", "CoS delivers a file: its link downloads for the signed-in owner only", named_only=True)
+def case_e9(s: Session) -> dict:
+    name, text = f"uat-{run_marker(s.run_id)}.txt", f"UAT {s.run_id} note: kettle, lantern, 42 blue pebbles."
+    r = cos_ask(s, f"Write a short document as a file for me to download, named {name}, with exactly this text: {text}",
+                f"uat-{s.run_id} E9")
+    cid = r["conversation_id"]
+    files = (s.cos("GET", f"/files?conversation_id={cid}").get("body") or {}).get("files") or []
+    ev = {**r, "name": name, "text": text, "files": files}
+    mine = next((f for f in files if f.get("name") == name or str(f.get("path") or "").endswith(name)), None)
+    page = s.goto(s.cos_page(), f"{COS_PAGE}?c={cid}", ready="meta[name=minimoi-csrf-token]")
+    page.wait_for_timeout(4000)
+    ev["screenshots"] = [s.shot(page, "e9-chat")]
+    if not mine:
+        raise CaseFail("the chat's files do not list the document", ev)
+    link = f"{COS_UI}/files/{quote(mine['path'])}" + (f"?conversation_id={quote(cid)}" if mine.get("conversation_id") else "")
+    got = s.ctx.request.get(s.base + link)
+    stranger = s.browser.new_context()
+    try:
+        out = stranger.request.get(s.base + link, max_redirects=0)
+        ev["signed_out"] = {"status": out.status, "has_text": text in out.text()}
+    finally:
+        stranger.close()
+    ev["download"] = {"status": got.status, "disposition": got.headers.get("content-disposition"),
+                      "text": got.text() if got.status == 200 else None}
+    if got.status != 200 or got.text().strip() != text:
+        raise CaseFail("the link does not download the exact text for the signed-in owner", ev)
+    if ev["signed_out"]["status"] == 200 or ev["signed_out"]["has_text"]:
+        raise CaseFail("the link gives the file to someone who is not signed in", ev)
+    return ev
+
+
+def _command_first(s: Session, chat_type, command: str) -> dict:
+    tried = []
+    for n in range(1, ATTEMPTS + 1):
+        chat = chat_type(s, f"uat-{s.run_id} {s.current_case} {n}")
+        ev = {"conversation_id": chat.cid, "command": command, "model_shown": chat.model()}
+        chat.send(BEARS_FIRST)
+        ev["first_reply"] = chat.wait_running()
+        sent_at = time.time()
+        chat.send(command, now=True)
+        seen, shown_words, end = False, "", time.monotonic() + 8
+        while time.monotonic() < end and not (seen and "first" in shown_words.lower()):
+            h = chat.held()
+            seen, shown_words = seen or any(h["first"][:1]), h["words"] or shown_words
+            time.sleep(0.3)
+        ev["held_first"], ev["page_says"] = seen, shown_words
+        ev["screenshots"] = [chat.shot(f"{chat.partner}-held-{n}")]
+        end = time.monotonic() + SETTLE_S
+        while time.monotonic() < end and (chat.held()["count"] or any(t.state == "running" for t in chat.turns())):
+            time.sleep(POLL_S)
+        time.sleep(QUIET_S)
+        after, turns = chat.held(), chat.turns()
+        ev["screenshots"].append(chat.shot(f"{chat.partner}-end-{n}"))
+        first = next(iter(_turn_with(turns, BEARS_FIRST)), None)
+        ev.update(match_command_first(first, sent_at, seen, shown_words, after["count"] == 0, after["pause"]))
+        ev["turn_record"] = [{**t.as_dict(), "reply": _short(t.reply, 500)} for t in turns]
+        ev["thread_end"] = [_short(x, 300) for x in chat.thread_texts(owner_only=False)[-3:]]
+        ev.update(chat.facts())
+        if ev["verdict"] == "pass":
+            return {**ev, "inconclusive_attempts": tried, "note": f"attempt {n}"}
+        if ev["verdict"] == "fail":
+            raise CaseFail("; ".join(ev["problems"]), {**ev, "inconclusive_attempts": tried})
+        tried.append(ev)
+    raise CaseSkip(f"inconclusive: in {ATTEMPTS} attempts the reply had ended before the command was sent",
+                   {"inconclusive_attempts": tried})
+
+
+# Both commands are harmless by construction: "no" to a card code that does not exist, and a new start of a test chat.
+@case("E10", "MC: a command sent with Send now runs first and does not stop the reply", named_only=True)
+def case_e10(s: Session) -> dict:
+    return _command_first(s, McChat, "no P-ZZZZ")
+
+
+@case("E11", "CoS: a command sent with Send now runs first and does not stop the reply", named_only=True)
+def case_e11(s: Session) -> dict:
+    return _command_first(s, CosChat, "/new")
+
+
+@case("E12", "MC: two lines held behind one reply, nothing lost or doubled, kept on reload", named_only=True)
+def case_e12(s: Session) -> dict:
+    return _replay(s, McChat, "send", [BEARS_FIRST, BEARS_SECOND, BEARS_THIRD])
+
+
+@case("E13", "CoS: two lines held behind one reply, nothing lost or doubled, kept on reload", named_only=True)
+def case_e13(s: Session) -> dict:
+    return _replay(s, CosChat, "send", [BEARS_FIRST, BEARS_SECOND, BEARS_THIRD])
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2"]
+         "C1", "C2", *(f"E{n}" for n in range(1, 14))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 
