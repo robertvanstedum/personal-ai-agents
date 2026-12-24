@@ -951,3 +951,68 @@ Rebuild the portal: it serves Master Craftsman's GitHub tool. Chief of Staff's s
 change here. The swap script and the test cases are read from the promoted commit.
 
 **Tests.** `tests/staging/test_clone_container.py`, `tests/mc_tools/test_github_reader.py`, `tests/test_uat_runner_offline.py`.
+
+## 11. Proof on staging
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** Sections 1 to 9 were proved by tests in the repository. This section says what was seen to work on staging, with the
+real Master Craftsman, the real agents and the owner's own page, and what was not.
+
+**What is there.** Five cases in `tests/uat/staging_uat.py`, T1 to T5. They run only when they are named
+(`UAT_CASES=T1,T2,T3,T4,T5 scripts/uat/run_staging_uat.sh`), ask the same things every run, and judge by the record or by a fixed
+last line, never by the language of a reply. One work thread serves a run. The owner's session opens it, its title carries the run
+id, and it is concluded when the run ends. The questions are sums over a list that the thread itself carries.
+`tests/uat/staging_uat_host.py` is the second half, run on the host: which tool Master Craftsman used, the hourly count, and the
+line written in place of a phone message. A case counts as proved when both halves pass.
+
+### 11.1 Results
+
+| Case | What it proves | 110940Z | 111652Z | 114212Z |
+|---|---|---|---|---|
+| T1 | MC reads the record (`minimoi_work_threads`) and gives the thread's reference, its state and the agent's answer | fail, runner | pass | pass |
+| T2 | He asks an agent in his own words; the ask is marked `lead_own_words` and counts toward the twenty messages an hour; the answer arrives and he reports it | fail, runner | **fail, Codex** | pass, Claude Code |
+| T3 | From a meeting he asks nobody and nothing is recorded. In his private chat he opens no thread and says what the owner can type | **fail** | pass | pass |
+| T4 | A named next step is queued by rule after `OUTCOME: done`, with no message from the owner. After `OUTCOME: blocked` nothing is queued, the thread says that it waits for MC, and he knows it | fail, runner | **fail, Codex** | pass, Claude Code |
+| T5 | He raises an S2. It is on the owner's page and in MC's reading, one line in the fixed form goes to the test file, and the owner closes it | fail, runner | pass | pass |
+
+Run ids are `20261224T` and the time in the column. Threads: `T-9be1d81f`, `T-7beea096`, `T-e0b9afe4`. A run before them,
+`20261224T110201Z` (`T-f6de74aa`), tested nothing: Codex asked for a file that his standing session can't open, so all five were skips.
+
+- "fail, runner" was a fault of the cases, since corrected. They said "don't pass on this message", which the platform rightly
+  takes as "keep this here", and they looked for tool names that staging's page does not show (11.3).
+- In the last run the platform also raised one by rule, without being asked: E-3, S3, `run_finished`, after the chain of T4.
+- In T3 MC did try, with `minimoi_agent_ask`, and was refused (`owner_intent_mismatch`): the server holds the line, not his judgement.
+
+The standing cases passed before and after the two switches went on: the full run `20261224T104038Z` (13 pass, 3 skips and 2 left to the
+owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass).
+
+### 11.2 Not tested
+
+| What | Why |
+|---|---|
+| MC's own asks and named steps to **Codex** | They don't reach him (11.3, first row) |
+| A chain across two different agents | The same. In T4 Claude Code did both steps, so the rule is proved and an independent check is not |
+| One session per thread (section 6), the cut and the handoff (section 7) | The connection programs on the owner's Mac are older than these sections. Updating them waits for his approval of a new Codex program |
+| Work requests (section 8) | The same. `MINIMOI_THREAD_WORK` is off and no work request was sent |
+| A career thread, end to end | Nothing lets the owner mark a thread as career yet. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
+| A meeting with an agent in it | No connector for staging's Records (10.4) |
+| Escalations that wait: `plan_waiting`, no answer, recovery | They need 15 to 30 minutes or an outage. Repository tests only |
+| A real phone message | No recipient is set on staging, by decision. Lines go to the test file |
+
+### 11.3 Found
+
+| Found | Evidence | State |
+|---|---|---|
+| The connection program of Codex's standing session hands over only requests with origin `owner_message_via_mc`. MC's own asks (`mc_own_words`) and named steps (`mc_next_step`) are held as `outside_relay`. Nobody is told: MC reads "its connection is up, so it should collect this shortly", and the thread follows up three times | Run 111652Z, asks 5, 8 and 10 never picked up while Codex was idle; the check in that program's `core/agent_requests/connection.py` | Open. Comes with the update of the Mac programs. After it, name Codex in `OWN_ASK_AGENT` and run T2 and T4 again |
+| A request held that way stays queued after its thread is concluded | `T-7beea096`, ask 5 | Open. A later update could deliver it; here it is one sum |
+| MC told the owner to type "Start a new work thread with Codex about …", which the portal refuses | Run 110940Z, T3; the portal's own check of that sentence | Fixed on the branch, in the tool's description, with a test. Not deployed: the portal and MC's container both carry that file |
+| The steps under MC's replies read "Ran a command", not "Read the work threads" and the like | Every T run | Open. The record on the host names the tool |
+
+### 11.4 On for staging
+
+On the portal, besides the switches that were on before: `MINIMOI_THREAD_NEXT_STEPS` and `MINIMOI_ESCALATIONS`. Off:
+`MINIMOI_THREAD_WORK`. `MINIMOI_OWNER_TELEGRAM_TO` is not set. Like the other switches they live in the container's own settings,
+which `scripts/staging/clone_container.py` carries over at a swap. Production is unchanged.
+
+**Tests.** `tests/test_uat_runner_offline.py`, `tests/mc_tools/test_thread_ask_tool.py`.
