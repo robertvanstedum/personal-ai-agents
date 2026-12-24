@@ -1904,11 +1904,12 @@ class PartnerChat:
             time.sleep(0.4)
         return {"seen": False, "after_s": round(time.monotonic() - t0, 1), "words_visible": ""}
 
-    def shown_at_once(self, text: str) -> float | None:
-        """Seconds until the line shows in the thread as his message, or None after 8 seconds."""
+    def shown_at_once(self, text: str, now: bool = False) -> float | None:
+        """Seconds until the line shows in the thread, or None after 8 seconds. An ordinary line must show as his own
+        message (v0.8 section 4, item 1). A line sent with Send now may first show inside a line of the platform's."""
         t0 = time.monotonic()
         while time.monotonic() - t0 < 8:
-            if _norm(text) in [_norm(x) for x in self.thread_texts()]:
+            if _norm(text) in [_norm(x) for x in self.thread_texts()] or (now and _norm(text) in _norm(self.whole_thread())):
                 return round(time.monotonic() - t0, 1)
             time.sleep(0.2)
         return None
@@ -1938,7 +1939,17 @@ class McChat(PartnerChat):
     def send(self, text: str, now: bool = False) -> None:
         guard_outgoing(self.s.current_case, text)
         self.page.fill("#mc-input", text)
-        self.page.click("[data-mc-send-now]" if now else "[data-mc-send]")
+        if not now:
+            self.page.click("[data-mc-send]")
+            return
+        # What the server said to Send now decides whether a stop was asked for, so it is kept as evidence.
+        with self.page.expect_response(lambda r: r.request.method == "POST" and r.url.split("?")[0].endswith("/mc/turns"),
+                                       timeout=20000) as answered:
+            self.page.click("[data-mc-send-now]")
+        body = answered.value.json()
+        self.now_answer = {k: body.get(k) for k in ("status", "position", "message", "paused", "command_first")}
+        self.now_answer["lines_waiting_in_other_chats"] = sum(
+            e.get("conversation_id") != self.cid for e in self.ledger().get("queued") or [])
 
     def visible_reply(self) -> str | None:
         """The words of the reply being written, or None while there are none."""
@@ -1949,6 +1960,9 @@ class McChat(PartnerChat):
     def thread_texts(self, owner_only: bool = True) -> list[str]:
         return self.page.evaluate("""(own) => [...document.querySelectorAll('[data-mc-thread] ' + (own ? '[data-author-kind="owner"]' : 'li'))]
             .filter(n => !n.hidden).map(n => (n.querySelector('.msg-text') || n).textContent.trim())""", owner_only)
+
+    def whole_thread(self) -> str:
+        return self.page.evaluate("() => document.querySelector('[data-mc-thread]')?.textContent || ''")
 
     def ledger(self) -> dict:
         return self.s.guild("GET", f"/mc/turns/ledger?conversation_id={self.cid}").get("body") or {}
@@ -1974,7 +1988,8 @@ class McChat(PartnerChat):
         return server_model(self.s)
 
     def facts(self) -> dict:
-        return {"ledger": [{k: e.get(k) for k in ("id", "state", "created_at", "updated_at", "outcome")}
+        return {"send_now_answer": getattr(self, "now_answer", None),
+                "ledger": [{k: e.get(k) for k in ("id", "state", "created_at", "updated_at", "outcome")}
                            for e in sorted(self.entries(), key=lambda e: e["id"])]}
 
 
@@ -2010,6 +2025,9 @@ class CosChat(PartnerChat):
         return self.page.evaluate("""(own) => [...document.querySelectorAll('#chat-log ' + (own ? '.msg-user' : '.msg') + ' .msg-text')]
             .map(n => n.textContent.trim())""", owner_only)
 
+    def whole_thread(self) -> str:
+        return self.page.evaluate("() => document.querySelector('#chat-log')?.textContent || ''")
+
     def raw_turns(self) -> list[dict]:
         return (self.s.cos("GET", f"/history/conversations/{self.cid}/turns?limit=50").get("body") or {}).get("items") or []
 
@@ -2044,7 +2062,7 @@ def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int) -
         if i:
             time.sleep(1.5)                              # typed one after the other, as he does
         chat.send(line, now=action == "now")
-        shown[line] = chat.shown_at_once(line)
+        shown[line] = chat.shown_at_once(line, now=action == "now")
     ev["second_line_after_s"] = round(sent_at - t0, 1)
     ev["shown_in_thread_after_s"] = shown
     ev["held"] = chat.held()
