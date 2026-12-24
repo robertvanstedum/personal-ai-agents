@@ -34,12 +34,12 @@ function line(i) {
   }
   const meta = el('div', 'meta');
   meta.append(`#${m.no} `, el('span', 'who', names[m.author] || m.author));
-  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
+  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `${m.origin === 'lead_own_words' ? 'asked, in his own words,' : 'asks'} ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
   let said = null;
   for (let j = i - 1; j >= 0 && j >= i - 10 && said === null; j--) if (all[j].kind === 'request' || all[j].kind === 'note') said = all[j].body;
-  if (m.kind === 'ask' && m.body === said) li.append(meta);
+  if (m.kind === 'ask' && !m.origin && m.body === said) li.append(meta);
   else li.append(meta, el('p', 'wt-body', m.body));
   return li;
 }

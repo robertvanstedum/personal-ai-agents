@@ -265,8 +265,7 @@ class Offered(unittest.TestCase):
         self.assertIn(TOOL, (ROOT / "domains/guild/manifest.json").read_text())
 
 
-@unittest.skipUnless(DSN, "requires disposable MC_BINDING_TEST_DSN")
-class OnTheRecord(Base, unittest.TestCase):
+class RecordBase(Base):
     """The admitted call, the portal's reader, the real thread functions and a real request ledger."""
 
     def setUp(self):
@@ -313,6 +312,9 @@ class OnTheRecord(Base, unittest.TestCase):
         files = {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         return rows, files
 
+
+@unittest.skipUnless(DSN, "requires disposable MC_BINDING_TEST_DSN")
+class OnTheRecord(RecordBase, unittest.TestCase):
     def test_he_lists_and_reads_a_disagreement_and_changes_nothing(self):
         from core.agent_requests import ledger
         made = self.open("c-0123456789ab")

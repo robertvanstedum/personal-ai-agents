@@ -1030,6 +1030,9 @@ def attach(app, blueprint_name, services):
                                         asks=app.extensions[blueprint_name].get("agent_asks"))
     except Exception as exc:                               # a bad setup turns off only these three tools
         _log.warning("mc tools: readings off (%s)", type(exc).__name__)
+    if app.extensions[blueprint_name].get("agent_asks") is not None:
+        from .work_threads import ThreadAsker
+        service.thread_ask = ThreadAsker(app.extensions[blueprint_name]["agent_asks"])
     from . import morning_brief
     service.morning_root = lambda: morning_brief.refresh_root(cfg["principal"], environ)
     agent_worker_sha = (environ.get('MINIMOI_MC_AGENT_WORKER_TOKEN_SHA256') or '').strip().lower()

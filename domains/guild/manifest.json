@@ -103,6 +103,13 @@
       "status": "implemented"
     },
     {
+      "id": "work.threads.ask",
+      "kind": "action",
+      "label": "Ask agents on a work thread in Master Craftsman's own words",
+      "mc_tool": "minimoi_thread_ask",
+      "status": "implemented"
+    },
+    {
       "id": "guild.build_log.set_status",
       "kind": "action",
       "label": "Cancel, supersede or defer a Build Log item (with Robert's yes)",

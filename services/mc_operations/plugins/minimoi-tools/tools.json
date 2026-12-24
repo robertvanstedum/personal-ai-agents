@@ -1307,6 +1307,47 @@
       }
     },
     {
+      "name": "minimoi_thread_ask",
+      "capability": "agent.ask.own_words",
+      "label": "Ask agents on a work thread in your own words",
+      "description": "Ask Claude Code, Codex or both, in your own words, on a work thread the owner opened and you lead. Use it for what you need to know to move that work on: a check, a question, a second view. You do not need a message from the owner for it. Give the thread's reference (T- and eight characters, from minimoi_work_threads or this conversation; never make one up), the agents and your words. The ask is recorded and shown as yours, not the owner's, and it gives the agents no permission: never write that the owner wants or approved something in it, and never ask for a merge to main, a deploy, spending or publishing. You cannot open a thread with it. When the owner asks you to pass his own message on, use minimoi_agent_ask instead. Not in a meeting, and not when he says to keep it here. The result says the ask is on the thread, not that anyone has read it.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "thread",
+          "to",
+          "text"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "claude-code",
+                "codex",
+                "grok"
+              ]
+            }
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 6000
+          }
+        }
+      }
+    },
+    {
       "name": "minimoi_agent_request",
       "capability": "agent.request.typed",
       "label": "Ask a builder to review or analyse",

@@ -32,6 +32,11 @@ CONNECTED = _parties.connected()         # who has an automated session connecti
 NOT_WAKEABLE = _parties.not_wakeable()
 EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel")
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
+# Who a request speaks for, set by the program that writes it and covered by the request's hash. RELAYED: the ones the
+# portal writes as Master Craftsman and the Mac collects. mc_own_words: he wrote it himself; the owner did not
+# (specs/mm13-path2.md section 4).
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words")
+ORIGINS = ("agent", "owner_handoff_from_room", *RELAYED_ORIGINS)
 ACTION_MAX = 4000
 ENVELOPE_PURPOSES = ("review", "analysis")      # never "build": a ledger message cannot stand in for task admission (MC front door spec §4.2)
 ENVELOPE_MAX = 40 * 1024
@@ -316,7 +321,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
         raise Refused("invalid", "Bad conversation id.")
     if topic_id is not None and not _TID.fullmatch(topic_id):
         raise Refused("invalid", "Bad topic id.")
-    if origin not in ("agent", "owner_message_via_mc", "owner_handoff_from_room"):
+    if origin not in ORIGINS:
         raise Refused("invalid", "Unknown origin.")
     ptr = None
     if pointer is not None:

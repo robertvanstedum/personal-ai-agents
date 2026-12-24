@@ -54,6 +54,7 @@
           ],
           "tools": [
             "minimoi_agent_ask",
+            "minimoi_thread_ask",
             "minimoi_agent_request",
             "minimoi_agent_request_withdraw",
             "minimoi_build_log_add",
@@ -302,6 +303,7 @@
             "view_image",
             "session_status",
             "minimoi_agent_ask",
+            "minimoi_thread_ask",
             "minimoi_agent_request",
             "minimoi_agent_request_withdraw",
             "minimoi_build_log_add",

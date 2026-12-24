@@ -49,6 +49,7 @@ CALLS = (
     "follow_up_v1(text,uuid,text,uuid,bigint)",
     "pending_v2(text,text)",
     "track_v1(text,text,integer)",
+    "lead_ask_v1(text,uuid,text,uuid,text,text[],integer)",
 )
 
 
@@ -69,7 +70,7 @@ def install(dsn):
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
                                                   "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
                                                   "threads_step9.sql", "threads_step10.sql",
-                                                  "threads_step11.sql"]:
+                                                  "threads_step11.sql", "threads_step12.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -297,6 +298,12 @@ class Threads:
     def brief(self, work, actor, command, body, targets, pickup_within_s=120):
         """The same words to several members as one command: every ask or none."""
         return self._call("SELECT work_threads.brief_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
+
+    def lead_ask(self, work, actor, command, body, targets, pickup_within_s=120):
+        """The lead's own words to one or several members, every ask or none. The record marks each ask as his own
+        (``origin`` lead_own_words). Refused: a work he does not lead, one no person opened, and one that is not open."""
+        return self._call("SELECT work_threads.lead_ask_v1(%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
 
     def pickup(self, work, actor, ask_no, lease_s=300):

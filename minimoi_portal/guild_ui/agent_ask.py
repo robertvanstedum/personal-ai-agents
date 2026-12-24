@@ -907,7 +907,7 @@ class AskService:
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
             if trail is not None and r.get("conversation_id") == conv["id"]:
                 trail.append(project(doc, requests[-1]["listening"]))
-                if doc["needs_you"] and r.get("origin") == "owner_message_via_mc" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                if doc["needs_you"] and r.get("origin") in ar.RELAYED_ORIGINS and os.getenv("MINIMOI_HANDOFF_13") == "1":
                     from .handoff_continuity import reply_id
                     event = doc["needs_you"]
                     child = reply_id(r["request_id"], event["event_id"], r["to"])

@@ -405,6 +405,7 @@ class ToolService:
         # agent_ask(conversation_id, note_text, note_request_id, to) -> (made, words), with agent_ask.check(note_text,
         # to) -> None | (code, words): the front door (portal wiring, AgentAsker), or None while asking the agents is off.
         self.agent_ask = agent_ask
+        self.thread_ask = None                        # work_threads.ThreadAsker, set by the portal wiring; None: off
         self.build_log = build_log                    # domains.guild.queue_store.QueueStore (the Build Log), or None
         # activity_update: core.activity.writer.ActivityWriter for guild-build's update part (CoS 1.2 spec section 4.4),
         # or None while MC's build update is off.
@@ -1674,6 +1675,74 @@ class ToolService:
                         else ("done", "asked_partly") if True in ok else ("refused", "agent_ask_not_recorded"))
         return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery. "
                       "Their pickup and reports come back into this conversation on their own.", data)
+
+    # ── tier 2: MC asks in his own words (specs/mm13-path2.md section 4) ─────────────────────────────────────────
+    def _thread_ask(self, args, caller, observation):
+        """MC's own words to agents on one work thread the owner opened and MC leads. No message from the owner is needed
+        for the ask itself, and it carries no authority of his: the record marks it as MC's own, not these arguments.
+        Refused: inside a meeting, when the owner said to keep it here, an unknown or foreign thread, one that is not
+        open, and an agent that can't be asked. One turn's repeat of the same ask is the same ask."""
+        from . import work_threads_read
+        if self.thread_ask is None or not self.thread_ask.on():
+            return result("refused", "work_threads_off", "Work threads are off here, so nothing was sent. Say so.")
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        try:
+            ref = work_threads_read.check({"thread": args["thread"]})["thread"]
+        except work_threads_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        # A meeting turn may have been started by an agent's words. The meeting's own admission refuses every write; this
+        # holds even where that admission is missing.
+        if b.note_request_id.startswith("room-"):
+            return result("refused", "thread_ask_in_meeting", "You are in a meeting: agents are not asked from here. Nothing "
+                          "was sent. Say it in the meeting, or ask after it.")
+        note, refusal = self._owner_words(b)             # unreadable: he may have said to keep it here, so nothing goes
+        refusal = refusal or self._kept_here(note, "nothing was sent to anyone")
+        if refusal:
+            return refusal
+        targets = [a for a in ASK_AGENTS if a in args["to"]]
+        canonical = {"thread": ref, "to": targets, "text": hashlib.sha256(args["text"].encode("utf-8")).hexdigest()}
+        op = self._operation_id(b, "agent.ask.own_words", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("agent.ask.own_words", canonical),
+                                                       operation_id=op, worker=self.worker)
+        try:
+            made = self.thread_ask.ask(ref, args["text"], targets, op)      # op is its command: never a second ask
+        except Exception:
+            _log.exception("mc tools: thread ask outcome unknown")
+            made = None
+        outcome = {"thread": ref, "asks": (made or {}).get("asks", [])}
+        with self._tx() as conn:
+            if made is None:
+                if effect is not None:
+                    effect.unknown(conn)
+                elif lease is not None:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+            elif effect is not None:
+                effect.finish(conn, "thread_ask", outcome, verified=made["ok"])
+            elif lease is not None:
+                evidence = effects.record_evidence(conn, b.context(), op, "thread_ask", outcome)
+                effects.RECEIPTS.finish(conn, lease, "verified" if made["ok"] else "failed", evidence_refs=(evidence,))
+        if made is None:
+            return result("unknown", "thread_ask_unconfirmed", "MiniMoi could not confirm whether the ask reached the thread. "
+                          f"Read {ref} with minimoi_work_threads before anything else; do not ask again first.", outcome)
+        if not made["ok"]:
+            return result("refused", made["code"], made["error"], outcome)
+        lines = [f"Message {a['message']} to {a['name']}: " + ("its connection is up, so it should collect this shortly."
+                 if a["listening"] else "its connection has not been seen just now; the ask waits until it is.") for a in made["asks"]]
+        if made["paused"]:
+            lines.append("The thread reached its message limit and is now paused: nothing goes out until the owner resumes it.")
+        return result("done", "asked", f"On work thread {ref}, marked as your own words and not the owner's.\n" + "\n".join(lines) +
+                      "\nThis says it is on the thread, not that anyone read it. The answers come back on the thread and into the "
+                      "conversation it belongs to.", {**outcome, "paused": made["paused"]})
 
     # ── tier 2: owner preferences (spec §10.1–10.2, M1.3) ────────────────────────────────────────────────────
     def _operation_id(self, b, capability, canonical) -> str:

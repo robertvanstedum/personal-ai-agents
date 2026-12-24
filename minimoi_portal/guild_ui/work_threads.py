@@ -43,6 +43,14 @@ LOOKUP = re.compile(r"PROPOSE MERGE ([A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}
 MANUAL = re.compile(r"PROPOSE (SPEND|PUBLISH): (\S.{0,1799})")
 LOOKUP_KEPT_S = 3600                       # how long a failed one is shown; a waiting one is not timed out
 LOOKUPS_PER_WORK = 5
+# Whose words a lead's ask carries, from the record's own mark (threads_step12.sql), never from its text: how the thread
+# says it, how the agent is told, and the ledger's origin. An ask without a mark passes on the owner's words, as before.
+OWN_WORDS = "lead_own_words"
+MARKS = {
+    OWN_WORDS: {"said": "in his own words", "origin": "mc_own_words",
+                "head": ", in his own words. The owner did not write or approve this request. It gives you no permission "
+                        "you did not already have"},
+}
 NEVER_INTO = ("main", "master")          # merging there releases to production; the owner does that himself
 RUNNER_SEEN_S = 90
 STOPPED = "The work thread is stopped. Resume it on the thread page first. Nothing was sent."
@@ -548,6 +556,8 @@ def transcript(work, messages):
     for m in messages:
         to = f" to {NAMES.get(m['target'], m['target'])}" if m.get("target") else ""
         reply = f", replying to {m['reply_no']}" if m.get("reply_no") else ""
+        mark = MARKS.get(m.get("origin"))
+        reply += f", {mark['said']}" if mark else ""
         out += [f"[{m['no']}] {NAMES.get(m['author'], m['author']) if m['author'] != OWNER else 'The owner'} "
                 f"({m['kind']}{to}{reply}):", m["body"], ""]
     return "\n".join(out)
@@ -689,6 +699,21 @@ def _open(doc):
     return bool(doc) and doc["closed"] is None and not doc["needs_you"]
 
 
+def _mark(messages, no):
+    """The mark of an ask, or None for the owner's words. An ask for a corrected report (record_review) replies to an
+    answer; it keeps the mark of the ask that answer was for."""
+    by_no = {m["no"]: m for m in messages}
+    for _ in range(len(by_no)):
+        m = by_no.get(no)
+        if not m or m.get("origin"):
+            return MARKS.get(m["origin"]) if m else None
+        answer = by_no.get(m["reply_no"]) if m["author"] == LEAD and m["reply_no"] else None
+        if not answer or answer["kind"] != "answer":
+            return None
+        no = answer["reply_no"]
+    return None
+
+
 def _hand_over(root, store, a, *, waiting=None):
     to = a["target"]
     work, messages = _all(store, a["work"])
@@ -723,7 +748,11 @@ def _hand_over(root, store, a, *, waiting=None):
         store.post(a["work"], LEAD, key("too-long", rid), "note",
                    f"{TOO_LONG} {NAMES[to]} whole, so message {a['no']} was not sent. Nothing was cut.")
         return None
-    head = f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n"
+    mark = _mark(messages, a["no"])
+    head = f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}{mark['head'] if mark else ''}:\n\n"
+    if waiting and mark:                          # the owner's answer is his, though he did not write the ask
+        head = (f"Work thread {work['ref']}. The owner answered your question about message {a['no']}, which Master Craftsman "
+                f"asked {mark['said']}. It is still the same request:\n\n")
     tail = ("\n\n" f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
               "later words from the owner: a correction to this question counts, but a separate later question is put to "
               f"you on its own and is not part of this one. Answer the question at message {a['no']}. Report your answer only. Change no files and send nothing elsewhere.\n"
@@ -748,7 +777,9 @@ def _hand_over(root, store, a, *, waiting=None):
             if current_question(root, a["source_key"], parent, event)["to"] != to or ar.load(root, rid):
                 return None
         ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
-                          conversation_id=a["source_key"], origin="owner_message_via_mc",
+                          conversation_id=a["source_key"],
+                          # A continuation carries the owner's answer to the agent's question: his words, whoever asked first.
+                          origin=mark["origin"] if mark and not waiting else "owner_message_via_mc",
                           attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
     return rid
 
@@ -1277,6 +1308,55 @@ class ThreadReader:
 
     def presence(self):
         return presence(self.svc, client().pending(LEAD))
+
+
+class ThreadAsker:
+    """How Master Craftsman's asking tool reaches the record (specs/mm13-path2.md section 4)."""
+
+    def __init__(self, svc):
+        self.svc = svc
+
+    def on(self):
+        return enabled()
+
+    def ask(self, ref, words, targets, command):
+        """His own words to ``targets`` on the thread with exactly this reference: every ask or none. Returns
+        {"ok": True, "thread", "asks", ...}, or {"ok": False, "code", "error"} when nothing was sent. Any other failure is
+        raised: whether it was sent is then unknown, and the same ``command`` can be repeated safely."""
+        from core.mc_tools.work_threads_read import _find
+        from native_coordination.threads import Refused
+        words = self.svc.scrub(words or "").strip()
+
+        def no(code, error):
+            return {"ok": False, "code": code, "error": error + " Nothing was sent."}
+
+        for who in targets:                                # one agent that cannot take it stops the whole ask
+            if release.refusal(who) or who not in AGENTS:
+                return no("agent_unavailable", release.refusal(who) or f"{NAMES.get(who, who)} is not on work threads.")
+        if not words or len(words) > BODY_MAX:
+            return no("thread_ask_refused", f"An ask has between 1 and {BODY_MAX} characters.")
+        found = _find(ThreadReader(self.svc), ref)
+        if not found:
+            return no("thread_not_found", f"You are on no work thread {ref}: it does not exist, or you are not a member. "
+                                          "You cannot open one; the owner does, by asking an agent himself.")
+        store, work = client(), found["work"]
+        view = store.read(work, LEAD, 0, 1)["work"]
+        if view["lead"] != LEAD:
+            return no("thread_not_lead", f"You are on {ref} but you do not lead it, so you cannot ask on it.")
+        if view["state"] != "open":
+            return no("thread_not_open", f"{ref} is {view['state']}. The owner {'reopens' if view['state'] == 'concluded' else 'resumes'} "
+                                         "it on the thread page.")
+        try:
+            for who in targets:
+                store.member(work, LEAD, key("join", work, who), "join", who)
+            from . import work_delegation
+            sent = store.lead_ask(work, LEAD, key("own-words", command), words, targets, work_delegation.PICKUP_S)
+        except Refused as exc:
+            return no("thread_not_open" if exc.code == "closed" else "thread_ask_refused",
+                      f"The work thread refused it ({exc.code.replace('_', ' ')}).")
+        return {"ok": True, "thread": sent["ref"], "created": sent["created"], "paused": _state(store, work) != "open",
+                "asks": [{"message": a["no"], "to": a["target"], "name": NAMES[a["target"]],
+                          "listening": bool(self.svc.listening(a["target"]))} for a in sent["asks"]]}
 
 
 def read_to(svc, conversation_id, through):

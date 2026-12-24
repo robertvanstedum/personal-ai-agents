@@ -1010,7 +1010,7 @@ class ConnectionManager:
                 continue
             if self.relay_manifest is not None:
                 req = doc["request"]
-                if rid not in ids or req.get("origin") != "owner_message_via_mc" or req.get("from") != "mc":
+                if rid not in ids or req.get("origin") not in L.RELAYED_ORIGINS or req.get("from") != "mc":
                     summary["held"][rid] = "outside_relay"
                     continue
             verdict, why = self._plan(rid, attempts.get(rid, []))
