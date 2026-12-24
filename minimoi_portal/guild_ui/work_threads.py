@@ -748,7 +748,7 @@ def _hand_over(root, store, a, *, waiting=None):
             if current_question(root, a["source_key"], parent, event)["to"] != to or ar.load(root, rid):
                 return None
         ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
-                          conversation_id=a["source_key"], origin="owner_message_via_mc",
+                          conversation_id=a["source_key"], origin="owner_message_via_mc", thread=work["ref"],
                           attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
     return rid
 

@@ -21,6 +21,8 @@ FORMAT = 'minimoi-handoff/1'
 TEMPLATE = {'title':'', 'request':'', 'recipient':'', 'conversation_id':'', 'job_id':'',
             'record_refs':[], 'acceptance':[], 'owner_decisions':[], 'proposals':[],
             'open_questions':[], 'next_actions':[]}
+OPTIONAL = {'thread'}   # the work thread's reference, when the handoff comes from one (specs/mm13-path2.md section 2)
+THREAD = re.compile(r'T-[0-9a-f]{8}')
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
@@ -97,7 +99,8 @@ def write(fd,name,data):
         except FileNotFoundError:pass
 
 def validate_request(request):
-    need(isinstance(request,dict) and set(request)==set(TEMPLATE),'invalid_template_fields')
+    need(isinstance(request,dict) and set(request)-OPTIONAL==set(TEMPLATE),'invalid_template_fields')
+    need('thread' not in request or (isinstance(request['thread'],str) and THREAD.fullmatch(request['thread'])),'invalid_thread')
     for k in ('title','request','recipient','conversation_id','job_id'):
         need(isinstance(request[k],str) and len(request[k])<=8000 and '\x00' not in request[k],'invalid_request_text')
     need(all(request[k].strip() for k in ('title','request','recipient','conversation_id','job_id')),'missing_request_identity')
@@ -248,7 +251,7 @@ class Store:
                 os.fsync(sub)
             finally:os.close(sub)
             m['expired_at']=stamp();m['expired_request_sha256']=sha(json.dumps(m['request'],sort_keys=True,ensure_ascii=False).encode())
-            old=m['request'];m['request']=dict(TEMPLATE,title='Expired handoff',request='Transport content expired under the six-month policy.',recipient=old['recipient'],conversation_id=old['conversation_id'],job_id=old['job_id'],record_refs=old['record_refs'])
+            old=m['request'];m['request']=dict(TEMPLATE,title='Expired handoff',request='Transport content expired under the six-month policy.',recipient=old['recipient'],conversation_id=old['conversation_id'],job_id=old['job_id'],record_refs=old['record_refs'],**({'thread':old['thread']} if 'thread' in old else {}))
             self.save(fd,m)
             return {'expired':True,'id':record_id,'originals_deleted':False,'receipt_retained':True}
 

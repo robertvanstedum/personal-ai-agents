@@ -90,6 +90,8 @@ RELAY_BYTES = 196608          # one relay report stays well under production's 2
 _RID = re.compile(r"^r-[0-9a-f]{20,40}$")
 _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _EID = re.compile(r"^[0-9a-f]{8,40}$")
+_THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as core/agent_requests/ledger.valid_thread
+_THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
 # production, which tells the owner first; its acknowledgement comes down into alerts-ack.jsonl, so the Mac's own
@@ -314,6 +316,12 @@ def create_relayed(root, r):
     except (TypeError, ValueError):
         created_at = _now()
     request = {**body, "created_at": created_at, "content_sha256": digest}
+    thread = r.get("thread")
+    if thread is not None:                                    # the work thread it comes from: beside the hash, as the ledger keeps it, so checked here
+        named = _THREAD_ATTACHMENT.fullmatch(meta["name"]) if meta is not None else None
+        if type(thread) is not str or not _THREAD.fullmatch(thread) or (named and named.group(1) != thread):
+            return False
+        request["thread"] = thread
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)
@@ -339,7 +347,8 @@ def create_relayed(root, r):
     _append(folder / "events.jsonl", _delivery())
     _dir(root / "pending")
     _append(root / "pending" / f"{to}.log",
-            f"REQUEST {rid} from mc to {to} · agent-authored, not a message or approval from Robert"
+            f"REQUEST {rid} from mc to {to}{f' · work thread {thread}' if thread else ''}"
+            " · agent-authored, not a message or approval from Robert"
             f" · read it with the helper: scripts/agent_requests.py show {rid}")
     return True
 
