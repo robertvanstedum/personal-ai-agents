@@ -90,3 +90,24 @@ Not checked on the Mac: anything in the partners' own containers, live model cal
 2. Issue 950 on staging: rebuild Master Craftsman's container and add the rule to the staging policy.
 3. The remaining fold-ins: 951, 947, 805, 952, 953.
 4. Neither browser suite runs in an automated workflow (issue 968).
+
+## 6. Meeting rule: asking both partners in quick succession (24 December 2026)
+
+**Rule, decided by the owner on 24 December 2026.** In a Guildhall meeting, a request the owner makes to one partner,
+by name or by selecting him, is superseded only by a newer message to that same partner. A message to the other
+partner leaves it waiting, and he answers it. The rule is the same for Master Craftsman and Chief of Staff. Unstarted
+open-question turns and automatic follow-ups between partners are still dropped by any newer owner message.
+
+**Reason.** Before this, any newer owner message superseded every unstarted turn in the room. When the owner asked
+Master Craftsman and then at once Chief of Staff, the first question was cancelled within about 0.1 seconds, before it
+could be picked up, and was never answered (staging case E16, three of three runs).
+
+**Accepted cost.** A correction stops a partner's unstarted request only when it is addressed to him. "MC, open an
+issue", followed by "CoS, actually only discuss it", no longer stops Master Craftsman. The owner tells the partner who
+has the request, or pauses the meeting.
+
+**Where.** `on_human_message` and `queue_turn` in `domains/records/meetings.py`; tests at the end of
+`tests/rooms_worker/test_worker_meeting_flow.py`. Only the Records container changes.
+
+**Still to do.** Rule 4 of `docs/specs/spec_guildhall_meeting_flow_2026-11-02.md` says a newer correction supersedes
+unstarted work and does not name the partner. It needs the same note once the owner allows that edit.

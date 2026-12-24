@@ -682,9 +682,12 @@ class Meetings:
         for principal, display, disposition in notes:
             db.execute("INSERT OR IGNORE INTO routing_notes VALUES(?,?,?,?,?,?)",
                        (room, event["seq"], principal, display, disposition, now()))
-        # R3a: a new human message supersedes the unclaimed turns of an earlier round.
+        # A new human message supersedes the unclaimed discussion turns of an earlier round (R3a). A request made to one
+        # teammate directly is superseded only by a newer message to that same teammate (queue_turn below), so asking
+        # both partners in quick succession gets both answers (owner decision, 24 December 2026).
         db.execute("""UPDATE turns SET state='superseded',disposition='newer_message',updated=? WHERE room=? AND
-            state='queued' AND id IN (SELECT turn_id FROM turn_order)""", (now(), room))
+            state='queued' AND id IN (SELECT turn_id FROM turn_order)
+            AND id IN (SELECT turn_id FROM discussion_turns)""", (now(), room))
         for principal in addressees:
             turn = self.queue_turn(db, room, principal, event["seq"], 1)
             # Each addressed participant may answer as soon as its connector is

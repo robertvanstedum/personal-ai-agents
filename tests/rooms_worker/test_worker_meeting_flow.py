@@ -833,3 +833,54 @@ def test_the_longest_message_is_read_quickly(pair):
             began = time.monotonic()
             addressed_names(db, pair.room, body[:16000])
             assert time.monotonic() - began < 1, body[:20]
+
+
+# ── A direct request outlives a message to the other partner (owner decision, 24 December 2026) ──────────────────
+
+def _to(e, who, text):
+    assert e.call('POST', f'/rooms/{e.room}/events', {'body': text, 'target': who})[0] == 201
+
+
+def _states(e, who):
+    return [r['state'] for r in sorted(rows(e), key=lambda r: r['trigger_seq']) if r['addressee'] == who]
+
+
+@pytest.mark.parametrize('order', [('mc', 'cos'), ('cos', 'mc')])
+def test_both_partners_asked_in_quick_succession_each_answer_once(pair, order):
+    """Neither turn is claimed before the second message arrives: staging case E16 lost the first partner's reply."""
+    e, names = pair, {'mc': 'MC', 'cos': 'CoS'}
+    for who in order:
+        _to(e, who, f'{names[who]}, in one short sentence: what is your role here?')
+    assert _states(e, 'mc') == _states(e, 'cos') == ['queued']
+    assert e.worker.run_once() and e.cos.run_once()
+    assert not e.worker.run_once() and not e.cos.run_once()
+    assert len(e.relay.calls) == len(e.cos_relay.calls) == 1
+    assert _states(e, 'mc') == _states(e, 'cos') == ['committed']
+    said = [r['actor'] for r in e.events() if r['actor'] in names and r['kind'] == 'message']
+    assert sorted(said) == ['cos', 'mc']
+
+
+@pytest.mark.parametrize('who,name', [('mc', 'MC'), ('cos', 'CoS')])
+def test_a_newer_message_to_the_same_partner_supersedes_his_unstarted_request(pair, who, name):
+    _to(pair, who, f'{name}, what is your role?')
+    _to(pair, who, f'{name}, what is the date?')
+    assert _states(pair, who) == ['superseded', 'queued']
+
+
+@pytest.mark.parametrize('first,other', [('mc', 'cos'), ('cos', 'mc')])
+def test_a_correction_to_the_other_partner_does_not_stop_the_first_partners_request(pair, first, other):
+    """The accepted cost of the rule (owner decision, 24 December 2026): a correction stops a partner's unstarted
+    request only when it is addressed to that partner. Sent to the other one, the first request still runs."""
+    names = {'mc': 'MC', 'cos': 'CoS'}
+    _to(pair, first, f'{names[first]}, open an issue about this.')
+    _to(pair, other, f"{names[other]}, actually only discuss it; don't open an issue.")
+    assert _states(pair, first) == ['queued']
+    _to(pair, first, f"{names[first]}, actually don't open an issue.")
+    assert _states(pair, first) == ['superseded', 'queued']
+
+
+def test_a_direct_message_still_drops_an_unstarted_open_question(pair):
+    pair.call('POST', f'/rooms/{pair.room}/events', {'body': 'What should we check first?', 'recipients': ['mc', 'cos']})
+    _to(pair, 'cos', 'CoS, what is the date?')
+    assert _states(pair, 'mc') == ['superseded']
+    assert _states(pair, 'cos') == ['superseded', 'queued']
