@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Switch one agent connection on this Mac to one session for each work thread, or back to its one standing session (specs/mm13-path2.md section 6).
 
-  thread_sessions.py on  --label ai.minimoi.connection.claude-code --code DIR [--apply]
+  thread_sessions.py on  --label ai.minimoi.connection.claude-code --code DIR [--anchor-page FILE] [--apply]
   thread_sessions.py off --label ai.minimoi.connection.claude-code            [--apply]
 
 Without --apply it prints what it would do and changes nothing. DIR is the folder of the MiniMoi code the connection runs from then on.
@@ -39,7 +39,7 @@ def places(label: str) -> tuple[Path, Path]:
     return Path.home() / "Library/LaunchAgents" / f"{label}.plist", Path.home() / ".minimoi/thread-sessions" / f"{label}.plist"
 
 
-def switched(args: list[str], code: Path) -> list[str]:
+def switched(args: list[str], code: Path, anchor: str | None = None) -> list[str]:
     """The connection's command line on ``code``, with thread sessions and no standing session. ``args`` is [python, script, options…, run, --start]."""
     if len(args) < 4 or not args[1].endswith("/scripts/agent_connection.py") or args[-2:] != ["run", "--start"]:
         raise Stop("this launch file does not run an agent connection")
@@ -50,7 +50,7 @@ def switched(args: list[str], code: Path) -> list[str]:
         if not skip and a not in DROPPED:
             kept.append(a)
         skip = not skip and a in DROPPED
-    return [args[0], str(code / "scripts/agent_connection.py"), *kept, "--thread-sessions", "run", "--start"]
+    return [args[0], str(code / "scripts/agent_connection.py"), *kept, "--thread-sessions", *(["--anchor-page", anchor] if anchor else []), "run", "--start"]
 
 
 def connection(args: list[str], command: str) -> None:
@@ -85,16 +85,18 @@ def write(plist: Path, raw: bytes) -> None:
     os.replace(fresh, plist)
 
 
-def on(label: str, code: Path, apply: bool) -> None:
+def on(label: str, code: Path, anchor: str | None, apply: bool) -> None:
     plist, kept = places(label)
     raw = plist.read_bytes()
     doc = plistlib.loads(raw)
     old = doc["ProgramArguments"]
-    new = switched(old, code)
+    new = switched(old, code, anchor)
+    if anchor and not Path(anchor).is_file():
+        raise Stop(f"there is no anchor page at {anchor}")
     if not Path(new[1]).is_file():
         raise Stop(f"there is no connection code in {code}")
     standing = "--session-id" in old or (Path(old[old.index("--root") + 1]) / "connection" / old[old.index("--agent") + 1] / "identity.json").exists()
-    print(f"{label}\n  code: {old[1]} -> {new[1]}\n  standing session: {'put away' if standing else 'there is none'}\n  thread sessions: on")
+    print(f"{label}\n  code: {old[1]} -> {new[1]}\n  standing session: {'put away' if standing else 'there is none'}\n  thread sessions: on\n  anchor page: {anchor or 'none configured'}")
     if not apply:
         return
     kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -138,13 +140,14 @@ def main(argv=None) -> int:
     p.add_argument("command", choices=("on", "off"))
     p.add_argument("--label", required=True)
     p.add_argument("--code", help="folder of the MiniMoi code to run (for on)")
+    p.add_argument("--anchor-page", help="absolute path of the page a new session reads first (for on)")
     p.add_argument("--apply", action="store_true")
     a = p.parse_args(argv)
     try:
         if a.command == "on":
             if not a.code or not os.path.isabs(a.code):
                 p.error("on needs --code with an absolute folder")
-            on(a.label, Path(a.code), a.apply)
+            on(a.label, Path(a.code), a.anchor_page and os.path.abspath(a.anchor_page), a.apply)
         else:
             off(a.label, a.apply)
     except (Stop, OSError, KeyError, ValueError) as exc:

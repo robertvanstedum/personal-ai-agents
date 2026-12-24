@@ -34,7 +34,16 @@ with open(os.environ["FAKE_STARTS"], "a") as fh:
 if mode == "child":
     subprocess.Popen([sys.executable, "-c", "import os, time; os.setsid(); time.sleep(60)"])
 if mode == "no_resume" and "--resume" in argv:
-    os._exit(1)''').replace('if mode == "ack":', 'if mode == "hang":\n        subprocess.run(receipt, check=True, capture_output=True)\n        time.sleep(60)\n    if mode in ("ack", "child", "no_resume"):')
+    os._exit(1)''').replace('if mode == "ack":', 'if mode == "hang":\n        subprocess.run(receipt, check=True, capture_output=True)\n        time.sleep(60)\n    if mode in ("ack", "child", "no_resume"):').replace(
+    "    show, receipt, result = (", '''    if m is None:                                              # the closing handoff: the reply itself, no commands
+        with open(os.environ["FAKE_STARTS"] + ".asked", "a") as fh:
+            fh.write(json.dumps({"sid": sid, "pid": os.getpid(), "text": text}) + "\\n")
+        words = os.environ.get("FAKE_HANDOFF", "What I did: said hello.")
+        if words == "hang":
+            time.sleep(60)
+        print(json.dumps({"type": "result", "subtype": "success", "session_id": sid, "total_cost_usd": 0.05, "result": words, "is_error": words == "fail"}), flush=True)
+        continue
+    show, receipt, result = (''', 1)
 CODEX = FAKE_SERVER.replace("turn_n = 0\n", '''turn_n = 0
 with open(os.environ["FAKE_STARTS"] if "app-server" in sys.argv else os.devnull, "a") as fh:      # not the version check before each start
     fh.write(json.dumps({"pid": os.getpid(), "thread": os.environ.get("MINIMOI_THREAD"), "cwd": os.getcwd()}) + "\\n")
@@ -335,8 +344,8 @@ def test_an_operators_cut_waits_for_the_running_request_and_names_who_asked(box)
     m.step()
     assert T.request_cut(box.root, "claude-code", ONE, reason="superseded", by="owner") is True
     box.run(m, rid)
-    m.step()
-    assert box.record() is None and box.archived()[0]["cut_reason"] == "superseded by owner" and box.archived()[0]["session_id"] == first
+    assert wait_for(lambda: (m.step(), box.record() is None)[1])
+    assert box.archived()[0]["cut_reason"] == "superseded by owner" and box.archived()[0]["session_id"] == first
     for bad in (dict(thread="T-1"), dict(reason="$(x)"), dict(by="codex")):
         with pytest.raises(ValueError):
             T.request_cut(box.root, "claude-code", **{**dict(thread=ONE, reason="x", by="mc"), **bad})
@@ -354,6 +363,109 @@ def test_a_saved_session_that_will_not_resume_is_given_up_after_two_tries_on_the
         ar.cancel(box.root, rid, "mc")
     box.run(m, box.ask("d"))
     assert box.archived()[0]["cut_reason"] == "will_not_resume" and not box.starts()[-1]["resumed"]
+
+
+# ── the closing handoff and the start pack (section 7) ──
+def handoffs(box, thread=ONE, agent="claude-code"):
+    folder = Path(box.root, "connection", agent, "threads", thread, "handoffs")
+    return [p.read_text() for p in sorted(folder.glob("*.md"))]
+
+
+def asked(box):
+    path = Path(str(box.starts_file) + ".asked")
+    return [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+
+
+def started(box, rid, agent="claude-code"):
+    return subprocess.run([sys.executable, "-B", HELPER, "--root", box.root, "start", rid, "--as", agent], capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "codex"])
+def test_a_cut_session_leaves_a_handoff_on_the_thread_and_the_next_one_reads_it_first(box, agent):
+    anchor = box.tmp / "anchor.md"
+    anchor.write_text("The anchor page.")
+    m = box.manager(box.claude() if agent == "claude-code" else box.codex(), agent, max_turns=1, anchor=str(anchor))
+    words = "What I did: said hello." if agent == "claude-code" else "done"
+    a = box.ask("a", to=agent)
+    box.run(m, a)
+    first = box.record(ONE, agent)["session_id"]
+    assert handoffs(box, agent=agent) == [] and "none on this thread yet" in started(box, a, agent)
+    b = box.ask("b", to=agent, attachment={"name": f"thread-{ONE}-to-3.txt", "text": "The entries."})
+    box.run(m, b)
+    [kept] = handoffs(box, agent=agent)
+    assert kept.startswith(f"Closing handoff · work thread {ONE} · {agent} · session {first} · after request {a} · ") and kept.split("\n\n", 1)[1].strip() == words
+    said = [e["text"] for e in ar.load(box.root, a)["events"] if e["kind"] == "progress"]
+    assert said[-1] == kept.strip() and ar.load(box.root, a)["stage"] == "returned"          # on the closed request it came from, which stays closed
+    text = started(box, b, agent)
+    order = [text.index(x) for x in ("The anchor page.", words, "The entries.", "say hello")]
+    assert order == sorted(order) and box.archived(ONE, agent)[0]["handoff"] == "0001.md"
+    assert not any(alive(s["pid"]) for s in box.starts())
+
+
+def test_the_first_notice_of_a_new_session_reads_the_pack_and_a_resumed_ones_does_not(box, monkeypatch):
+    seen = []
+    real = ClaudeStreamProvider.deliver
+    monkeypatch.setattr(ClaudeStreamProvider, "deliver", lambda self, text, rid: seen.append(text) or real(self, text, rid))
+    m = box.manager()
+    for seed, thread in (("a", ONE), ("b", ONE), ("c", None)):
+        box.run(m, box.ask(seed, thread))
+    assert [" start r-" in s for s in seen] == [True, False, False] and [" show r-" in s for s in seen] == [False, True, True]
+    assert "no anchor page configured" in started(box, ar.request_id_for("a")) and "no start pack was made" in started(box, ar.request_id_for("b"))
+
+
+@pytest.mark.parametrize("words, why", [("hang", "it took too long"), ("fail", "its last turn failed"), ("", "it answered with nothing")])
+def test_a_handoff_that_does_not_come_is_recorded_and_never_holds_the_cut(box, words, why):
+    m = box.manager(max_turns=1, handoff_timeout_s=30)
+    a = box.ask("a")
+    box.run(m, a)
+    fake_controls(box.tmp, FAKE_HANDOFF=words)
+    b = box.ask("b")
+    m.step()
+    assert m.threads.status()["state"] == "handoff"
+    if words == "hang":
+        assert wait_for(lambda: bool(asked(box)))
+        box.clock.advance(31)
+    box.run(m, b)
+    assert box.archived()[0]["handoff_missing"] == why and handoffs(box) == []
+    assert [e["text"] for e in ar.load(box.root, a)["events"] if e["kind"] == "progress"][-1].endswith(f"None was written: {why}.")
+    assert f"The session before this one left none: {why}." in started(box, b)
+
+
+def test_a_session_that_would_not_resume_is_not_asked_and_an_unanswered_request_gets_no_receipt_for_it(box):
+    fake_controls(box.tmp, FAKE_MODE="die")
+    m = box.manager()
+    a = box.ask("a")
+    m.step()
+    assert wait_for(lambda: (m.step(), m.threads.job is None)[1])
+    fake_controls(box.tmp, FAKE_MODE="ack")
+    box.run(m, box.ask("b"))
+    assert asked(box) == [] and box.archived()[0]["handoff_missing"] == "its first turn never finished"
+    assert not [e for e in ar.load(box.root, a)["events"] if e["kind"] in ("receipt", "progress")]
+
+
+def test_a_work_request_ends_with_a_handoff_from_the_same_process_and_a_cut_does_not_ask_again(box, repo):
+    trees = box.tmp / "trees"
+    trees.mkdir()
+    m = box.manager(work=T.WorkTrees(str(trees), str(repo), "main"))
+    rid = box.ask("a", kind="work")
+    box.run(m, rid)
+    assert len(handoffs(box)) == 1 and asked(box)[0]["pid"] == box.starts()[0]["pid"] and len(box.starts()) == 1
+    assert T.request_cut(box.root, "claude-code", ONE, reason="handed over", by="mc", work=True)
+    m.step()
+    assert box.record(ONE, "claude-code", "work") is None and len(asked(box)) == 1 and len(box.starts()) == 1
+    b = box.ask("b")
+    box.run(m, b)
+    assert "said hello" in started(box, b)                                         # the thread's other session starts from it too
+
+
+def test_a_long_handoff_is_bounded_and_control_characters_go(box):
+    fake_controls(box.tmp, FAKE_HANDOFF="x\x1b" * 9000)
+    m = box.manager(max_turns=1)
+    a = box.ask("a")
+    box.run(m, a)
+    box.run(m, box.ask("b"))
+    [kept] = handoffs(box)
+    assert len(kept) < T.HANDOFF_CHARS + 400 and "\x1b" not in kept and "[cut here: a closing handoff is at most 6,000 characters]" in kept
 
 
 # ── stopping, and checking that it stopped ──
@@ -430,7 +542,7 @@ def test_a_restarted_manager_ends_the_process_left_behind_and_sends_nothing_twic
     assert len(box.starts()) == 1 and reasons(m2, rid)                             # it may have begun: a person decides, nothing is resent
     fake_controls(box.tmp, FAKE_MODE="ack")
     box.run(m2, box.ask("b"))
-    assert box.archived()[0]["cut_reason"] == "first_turn_never_finished"
+    assert asked(box) == [] and box.archived()[0]["cut_reason"] == "first_turn_never_finished"
 
 
 def test_a_reused_process_id_is_never_signalled(monkeypatch):

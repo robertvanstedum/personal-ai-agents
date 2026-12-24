@@ -50,6 +50,7 @@ _SHA = re.compile(r"^[0-9a-f]{64}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md section 6); one that does not say is an ask
+HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
 ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
 

@@ -90,6 +90,7 @@ class ClaudeStreamProvider(Provider):
         self._unknown = False                            # a result arrived without a readable cost: usage may be undercounted until the process is replaced
         self._turns = 0                                  # every finished turn of every process (never reset): the manager tells turns apart by it
         self._last_turn = None
+        self._last_text = ""                             # the newest turn's own closing words: read by the manager for a closing handoff, never logged
         self._run = run                                  # runs the sign-in check (``claude auth status``), never a model
         self._recycles = 0
         self.display_name = re.sub(r"[^\w .\-]", "", display_name)[:60]
@@ -238,6 +239,7 @@ class ClaudeStreamProvider(Provider):
                         self._attention = f"turn_failed:{str(ev.get('subtype') or 'error')[:40]}"
                 elif denied:
                     self._attention = "permission_denied:" + ",".join(sorted(set(str(x) for x in denied)))[:100]     # the normal approval policy blocked a tool: shown, never auto-approved
+                self._last_text = ev["result"] if isinstance(ev.get("result"), str) else ""
                 self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
 
     # ── cost and the restart before the cap (#296) ──
@@ -262,6 +264,10 @@ class ClaudeStreamProvider(Provider):
             self._recycles += 1
 
     # ── health (#784) ──
+    def last_text(self) -> str:
+        with self._lock:
+            return self._last_text
+
     def last_turn(self) -> dict | None:
         with self._lock:
             return None if self._last_turn is None else dict(self._last_turn)

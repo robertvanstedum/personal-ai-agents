@@ -71,6 +71,7 @@ class CodexAppServerProvider(Provider):
         self._ready = False
         self._busy = False
         self._attention = ""
+        self._text = self._last_text = ""                 # the newest message of the turn under way, and of the newest finished turn: for a closing handoff, never logged
         self._turns, self._last_turn, self._run = 0, None, run                 # every finished turn (never reset), the newest one's outcome, the sign-in check's runner
         self._next_id = 10
         self._waiting: dict[int, queue.Queue] = {}
@@ -237,9 +238,13 @@ class CodexAppServerProvider(Provider):
                     pass
                 return
             if method == "turn/started":
-                self._busy = True
+                self._busy, self._text = True, ""
+            elif method == "item/completed":
+                item = params.get("item")
+                if isinstance(item, dict) and item.get("type") == "agentMessage" and isinstance(item.get("text"), str):
+                    self._text = item["text"]
             elif method == "turn/completed":
-                self._busy = False
+                self._busy, self._last_text, self._text = False, self._text, ""
                 turn = params.get("turn")
                 if not isinstance(turn, dict):
                     self._attention = "malformed_event:turn/completed"                   # the turn ended but the answer is unreadable: the owner is told
@@ -255,6 +260,10 @@ class CodexAppServerProvider(Provider):
                 self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
 
     # ── health (#784) ──
+    def last_text(self) -> str:
+        with self._lock:
+            return self._last_text
+
     def last_turn(self) -> dict | None:
         with self._lock:
             return None if self._last_turn is None else dict(self._last_turn)

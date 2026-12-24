@@ -226,3 +226,64 @@ process ended, and the real launch agents.
 - Master Craftsman cannot cut a session from the server. An operator does it on the Mac.
 - A request that waits for a named reason is visible on the Mac. The server sees only that it was not picked up.
 - Old worktrees and archived records are not cleaned up.
+
+## 7. Closing handoff and the start pack
+
+24 December 2026. Author: Claude Code builder. Why: a session can only be cut without loss if the next one knows where
+the last one stopped. The owner's words: "something long running but hey cut it to new hand off for new meeting/session".
+
+### The closing handoff
+
+The connection manager asks for it as the session's last turn, with one fixed text: what I did, what I assumed, what I was
+unsure of, what is next. The session answers in words and runs no commands. At most 6,000 characters are kept.
+
+| When | How it is asked |
+|---|---|
+| A thread's session is cut | The saved session is started once more, for this question only |
+| A `work` request has its result | In the same process, before it ends. A cut right after does not ask again. |
+
+It is kept twice, with a first line written by the manager (thread, agent, session, last request, time, why it closed):
+
+- On the Mac: `connection/<agent>/threads/<T-ref>/handoffs/0001.md`, and so on.
+- On the thread: as a progress report on the session's last request. It travels the way every report does. The portal puts
+  it on the thread as the agent's own note, once. It answers nothing and asks nobody anything. It is scrubbed like
+  every other report. A thread that was stopped or concluded takes no notes, so there it stays on the request.
+
+**No handoff never holds the cut up.** After 4 minutes, a failed turn or an empty answer, the session is closed anyway.
+The record, the thread and the next session's start pack say plainly that there is none, and why. It is not asked at all
+when the cost hold is on, the first turn never finished, the session would not resume, or its rights or workspace changed.
+
+### The start pack
+
+The first notice of a new thread session points to `agent_requests.py start` in place of `show`. It prints, in order:
+
+1. The anchor page. Up to 16 KB of the file named with `--anchor-page`. With none it says "no anchor page configured".
+2. The last handoff on this thread, from any of this agent's sessions on it, or the plain fact that there is none.
+3. The thread's entries, as attached to the request.
+4. The request.
+
+It is marked as data, not instructions. The notice itself still carries only checked references. A resumed session gets
+none of this again.
+
+**A long thread now goes anyway.** Above 64 KB the portal used to send nothing. Now it attaches the message with the
+question and as many of the newest messages as fit, whole, and says how many older ones are left out. It still sends
+nothing when the question and the newest message do not fit.
+
+### Not included
+
+- **What the anchor page says.** Only its path and delivery are here. Until it is configured, sessions are told there is none.
+- **Meetings.** A meeting seat gets no start pack from here.
+- **Grok.** Its responder is unchanged.
+
+### Tests
+
+`tests/agent_requests/test_thread_sessions.py`: the handoff, its failures and its bound, the order of the pack, and the work
+request. `tests/agent_requests/test_thread_reference.py`: the note on the thread and the long thread.
+`tests/coordination_host_threads.py`: the note on a real database. **Not tested: what the real programs write** when
+asked for a handoff, and whether they keep to "use no tools".
+
+### Open points
+
+- A cut costs one more turn of a long session. For the largest sessions that is the dearest turn.
+- The session reads its pack as text. Nothing checks that it did.
+- Start packs and handoffs are not cleaned up.

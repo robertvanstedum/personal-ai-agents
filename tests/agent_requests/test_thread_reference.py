@@ -164,3 +164,69 @@ def test_a_thread_ask_is_handed_over_with_its_reference(root, monkeypatch):
     store = SimpleNamespace(outcome=lambda *a: {"reopened_no": 0})
     rid = work_threads._hand_over(root, store, {"target": "codex", "work": "w", "no": 3, "body": "Look.", "source_key": "c-132bc60f078e"})
     assert ar.load(root, rid)["request"]["thread"] == REF
+
+
+
+class Notes:
+    def __init__(self):
+        self.posted, self.closed = [], False
+
+    def find(self, *a):
+        return "w"
+
+    def read(self, *a):
+        return {"work": {"ref": REF}}
+
+    def pending(self, lead):
+        return []
+
+    def post(self, *a, **kw):
+        if self.closed:
+            raise Closed()
+        self.posted.append((a, kw))
+
+
+class Closed(Exception):
+    code = "closed"
+
+
+def test_a_closing_handoff_goes_on_its_thread_once_as_the_agents_note(root, monkeypatch):
+    notes = Notes()
+    monkeypatch.setattr(work_threads, "client", lambda: notes)
+    monkeypatch.setattr(work_threads, "installation", lambda: "test")
+    monkeypatch.setattr(work_threads, "_pending_mirrors", lambda *a, **k: set())
+    rid = ask(root, thread=REF, conversation_id="c-132bc60f078e")
+    ar.receipt(root, rid, "claude-code")
+    ar.progress(root, rid, "claude-code", "Working on it.")
+    ar.progress(root, rid, "claude-code", f"{ar.HANDOFF_HEAD} · x\n\nWhat I did: a card 4111.")
+    for _ in range(2):
+        work_threads.collect(root, scrub=lambda t: t.replace("4111", "[card]"))
+    [((work, who, _, kind, body), kw)] = notes.posted
+    assert (work, who, kind, kw) == ("w", "claude-code", "note", {}) and body.endswith("What I did: a card [card].")
+    other = ask(root, "b", thread=OTHER, conversation_id="c-132bc60f078e")
+    ar.progress(root, other, "claude-code", f"{ar.HANDOFF_HEAD} · y")
+    work_threads.collect(root, scrub=str)
+    assert len(notes.posted) == 1                                          # the conversation is on another thread now: never put on that one
+
+
+def test_a_thread_that_takes_no_more_notes_is_asked_once(root, monkeypatch):
+    notes = Notes()
+    notes.closed = True
+    monkeypatch.setattr(work_threads, "installation", lambda: "test")
+    rid = ask(root, thread=REF, conversation_id="c-132bc60f078e")
+    ar.progress(root, rid, "claude-code", f"{ar.HANDOFF_HEAD} · x")
+    work_threads._handoffs(root, notes, str)
+    notes.closed = False
+    work_threads._handoffs(root, notes, str)
+    assert notes.posted == []
+
+
+def test_a_thread_too_long_for_one_attachment_hands_over_its_newest_part_with_the_question(monkeypatch):
+    work = {"ref": REF, "title": "Long"}
+    say = lambda no, size: {"no": no, "author": "codex", "kind": "note", "target": None, "reply_no": None, "body": f"<{no}>" + "x" * size}
+    messages = [say(n, 15000) for n in range(1, 11)]
+    text, whole = work_threads.newest(work, messages, 2)
+    held = [n for n in range(1, 11) if f"<{n}>" in text]
+    assert not whole and held == [2, 8, 9, 10] and "6 older messages are left out" in text and len(text.encode()) <= work_threads.ATTACHMENT_MAX
+    assert work_threads.newest(work, messages[:3], 2)[1] is True
+    assert work_threads.newest(work, [say(1, 10), say(2, 70000)], 2) is None

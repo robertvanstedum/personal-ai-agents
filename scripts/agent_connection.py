@@ -81,6 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-session-turns", type=int, default=T.MAX_TURNS, help="a thread's session is closed after this many turns")
     p.add_argument("--max-session-bytes", type=int, default=T.MAX_BYTES, help="or when its saved history is this large")
     p.add_argument("--turn-timeout", type=float, default=T.TURN_TIMEOUT_S, help="seconds before a thread session's turn is stopped")
+    p.add_argument("--anchor-page", help="absolute path of the page a new thread session reads first; without it, it is told that none is configured")
     p.add_argument("--work-root", help="folder for the worktrees of work sessions (with --work-repo and --work-base); without it work is refused")
     p.add_argument("--work-repo")
     p.add_argument("--work-base")
@@ -142,7 +143,7 @@ def build_threads(a, identity: dict):
     if any(work) and not all(work):
         raise ValueError("work needs --work-root, --work-repo and --work-base together")
     return T.ThreadSessions(session_maker(a), workspace=a.cwd, work=T.WorkTrees(*work) if all(work) else None, on_demand=not given,
-                            max_turns=a.max_session_turns, max_bytes=a.max_session_bytes, turn_timeout_s=a.turn_timeout), not given
+                            max_turns=a.max_session_turns, max_bytes=a.max_session_bytes, turn_timeout_s=a.turn_timeout, anchor=a.anchor_page), not given
 
 
 def build_provider(a, identity: dict):

@@ -29,6 +29,7 @@ NAMES = {"owner": "You", "mc": "Master Craftsman", "codex": "Codex", "claude-cod
 SOURCE = "conversation"
 BODY_MAX = 16000
 ATTACHMENT_MAX = 64 * 1024
+HANDOFF_DAYS = 2                        # how long a closing handoff that could not be put on its thread is tried again
 SPACE = uuid.UUID("5d0d8b0e-6a57-4a34-9b0c-7f0a2b0c60a1")
 TOO_LONG = "This thread is now too long to hand to"
 # An agent's proposal is one exact line at the end of its report. Nothing else in the report can propose anything.
@@ -553,6 +554,23 @@ def transcript(work, messages):
     return "\n".join(out)
 
 
+def newest(work, messages, asked):
+    """(the thread, whole when one attachment holds it, else message ``asked`` and as many of the newest messages as fit, with a line that says what is left out;
+    whether it is whole), or None when not even that fits. No message is cut."""
+    whole = transcript(work, messages)
+    if len(whole.encode("utf-8")) <= ATTACHMENT_MAX:
+        return whole, True
+    kept, text = {asked}, None
+    for m in reversed(messages):
+        some = [x for x in messages if x["no"] in kept | {m["no"]}]
+        first, *rest = transcript(work, some).split("\n", 1)
+        tried = f"{first}\n[This thread is longer than one attachment. {len(messages) - len(some)} older messages are left out; these are the newest, and message {asked}.]\n" + "".join(rest)
+        if len(tried.encode("utf-8")) > ATTACHMENT_MAX:
+            break
+        kept, text = kept | {m["no"]}, tried
+    return None if text is None else (text, False)
+
+
 # Explicit short replies only. A bare answer or a model-supplied recipient
 # cannot authorize a handoff. Keep this route separate from a fresh ask.
 REPLY = re.compile(
@@ -696,7 +714,6 @@ def _hand_over(root, store, a, *, waiting=None):
         return None
     if a["no"] <= store.outcome(a["work"], LEAD)["reopened_no"]:     # concluded and reopened since then
         return None
-    text = transcript(work, messages)
     rid = request_id(a["work"], a["no"], to)
     if waiting:
         from .handoff_continuity import current_question, enabled as allowed, reply_id
@@ -719,12 +736,14 @@ def _hand_over(root, store, a, *, waiting=None):
         rid = reply_id(parent, event, to)
         a = dict(a, body=link["body"] + " Read the original question and the linked owner's answer. "
                  "Return the final answer, not an acknowledgment. No new permissions.")
-    if len(text.encode("utf-8")) > ATTACHMENT_MAX:
+    found = newest(work, messages, a["no"])
+    if found is None:
         store.post(a["work"], LEAD, key("too-long", rid), "note",
                    f"{TOO_LONG} {NAMES[to]} whole, so message {a['no']} was not sent. Nothing was cut.")
         return None
+    text, whole = found
     head = f"Work thread {work['ref']}. Master Craftsman asks you, at message {a['no']}:\n\n"
-    tail = ("\n\n" f"The whole thread up to message {work['head']} is attached. Read it before you answer: it may hold "
+    tail = ("\n\n" f"The {'whole thread' if whole else 'newest part of the thread, with this question,'} up to message {work['head']} is attached. Read it before you answer: it may hold "
               "later words from the owner: a correction to this question counts, but a separate later question is put to "
               f"you on its own and is not part of this one. Answer the question at message {a['no']}. Report your answer only. Change no files and send nothing elsewhere.\n"
               "If the owner asked for a pull request to be merged, do not merge it. End your report with one line, "
@@ -919,6 +938,31 @@ def _propose(root, store, work, who, rid, text, asked):
             LOG.warning("a proposal was not recorded (%s)", exc.code if isinstance(exc, Refused) else type(exc).__name__)
 
 
+def _handoffs(root, store, scrub):
+    """Put each closing handoff an agent's session left (a progress report on a thread's request that starts with ``ar.HANDOFF_HEAD``, specs/mm13-path2.md section 7)
+    on that thread as the agent's own note. It answers nothing and asks nothing. A second pass posts nothing twice: the note's key is the report."""
+    for doc in ar.sent_by(root, LEAD, changed_since=time.time() - HANDOFF_DAYS * 86400):
+        request, thread = doc["request"], ar.thread_of(doc["request"])
+        for e in doc["events"] if thread else ():
+            if e["kind"] != "progress" or e.get("actor") != request["to"] or not e["text"].startswith(ar.HANDOFF_HEAD):
+                continue
+            done = os.path.join(root, "requests", request["request_id"], f"handoff-{e['event_id']}.posted")
+            if os.path.exists(done):
+                continue
+            try:
+                work = find(request["conversation_id"], store)
+                if not work or store.read(work, LEAD, 0, 1)["work"]["ref"] != thread:
+                    continue
+                try:
+                    store.post(work, request["to"], key("handoff", request["request_id"], e["event_id"]), "note", _clip(scrub(e["text"])))
+                except Exception as exc:
+                    if getattr(exc, "code", None) != "closed":  # a stopped or concluded thread takes no more notes: it stays on the request
+                        raise
+                os.close(os.open(done, os.O_WRONLY | os.O_CREAT, 0o600))
+            except Exception as exc:
+                LOG.warning("a closing handoff was not posted (%s)", type(exc).__name__)
+
+
 def collect(root, scrub=None):
     """Post each report that has come back as the agent's answer to its ask. A question back is added as the agent's
     note and leaves the ask open for the report. Reports are scrubbed like any other words the portal keeps (the next
@@ -926,6 +970,7 @@ def collect(root, scrub=None):
     if scrub is None:
         from .payment_scrub import scrub
     store = client()
+    _handoffs(root, store, scrub)
     blocked = _pending_mirrors(root, retry=True)
     posted = []
     for a in store.pending(LEAD):

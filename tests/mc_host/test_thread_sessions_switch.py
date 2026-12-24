@@ -46,10 +46,13 @@ def test_without_apply_nothing_changes(mac):
 def test_on_and_off_give_back_exactly_what_was_there(mac):
     plist, folder, calls = mac
     before = plist.read_bytes()
-    assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--apply"]) == 0
+    page = folder / "anchor.md"
+    assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--anchor-page", str(page), "--apply"]) == 2 and calls == []       # not there yet
+    page.write_text("x")
+    assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--anchor-page", str(page), "--apply"]) == 0
     args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
     old = plistlib.loads(before)["ProgramArguments"]
-    assert args == [old[0], str(REPO / "scripts/agent_connection.py"), *old[2:8], *old[10:-2], "--thread-sessions", "run", "--start"]
+    assert args == [old[0], str(REPO / "scripts/agent_connection.py"), *old[2:8], *old[10:-2], "--thread-sessions", "--anchor-page", str(page), "run", "--start"]
     assert session(folder) == "on-demand" and calls == ["bootout", "bootstrap"]
     assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--apply"]) == 2 and len(calls) == 2
     assert S.main(["off", "--label", LABEL, "--apply"]) == 0

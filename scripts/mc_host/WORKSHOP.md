@@ -49,6 +49,9 @@ python3 scripts/mc_host/thread_sessions.py on --label ai.minimoi.connection.code
 Claude Code is the same with `--label ai.minimoi.connection.claude-code`. **That one connection serves production and
 staging**, so both change. The checkout must stay where it is: the connection runs from it.
 
+Add `--anchor-page /absolute/path.md` to give new sessions a page to read first. Without it they are told that none is
+configured. The staging portal must have the same release for closing handoffs to appear on the threads.
+
 Check: `connection/<agent>/status.json` in the agent's ledger folder shows `session_id` `on-demand`, and `thread_session`
 after the first request. `ps` shows no agent program between requests.
 

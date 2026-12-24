@@ -82,6 +82,15 @@ reached = {c["participant"]: c["through"] for c in shown["cursors"]}
 assert reached["codex"] == 3 and reached["owner"] is None, reached          # it was served the thread up to its ask
 print("PASS 2 the report returns as the agent's answer in the thread, once")
 
+# 2b. The agent's session closes later and leaves a handoff on the finished request: the agent's own note on the thread, once, asking for nothing.
+ledger.progress(root, pulled[0]["request_id"], "codex", ledger.HANDOFF_HEAD + " · session closed\n\nWhat is next: a key.")
+work_threads.tick(root, send=False)
+work_threads.tick(root, send=False)
+notes = [m for m in work_threads.view(svc, CID)["messages"] if m["body"].startswith(ledger.HANDOFF_HEAD)]
+assert [(m["author"], m["kind"], m["reply_no"]) for m in notes] == [("codex", "note", None)] and work_threads.view(svc, CID)["waiting"] == []
+assert not [w for w in work_threads.listing() if w["needs_owner"]]
+print("PASS 2b a closing handoff goes on the thread once and asks nobody anything")
+
 # 3. The owner adds a clarification; the second reviewer reads it without anything being copied by hand.
 work_threads.mirror(CID, CLARIFY, "note-2", svc.scrub)
 work_threads.mirror(CID, CLARIFY, "note-2", svc.scrub)

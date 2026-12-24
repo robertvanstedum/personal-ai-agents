@@ -118,6 +118,10 @@ class Provider:
         """The size of the saved session on disk, or None when it cannot be found."""
         return None
 
+    def last_text(self) -> str:
+        """What the session said last in its newest finished turn, or "". Agent text: data."""
+        return ""
+
     def last_turn(self) -> dict | None:
         """The newest finished turn, or None: ``{"n": a number that changes with each turn, "ok": the turn did its work, "reason": a fixed code when not}``.
         The manager reads it each pass, so a failure stays reported after the next notice clears the probe's attention (#784)."""
@@ -155,6 +159,7 @@ def helper_commands(*, root: str, agent: str, session_id: str, request_id: str, 
     a manager on an isolated ledger can never send its session to the default one."""
     base = [python, helper, "--root", root]
     return {"show": base + ["show", request_id],
+            "start": base + ["start", request_id, "--as", agent],          # a new session's first reading: its start pack, then what ``show`` prints
             "receipt": base + ["receipt", request_id, "--as", agent, "--session", session_id],
             "result": base + ["result", request_id, "--as", agent, "--session", session_id],
             "needs-you": base + ["needs-you", request_id, "--as", agent, "--session", session_id]}
@@ -209,15 +214,16 @@ def read_identity(root: str, agent: str) -> dict:
     return doc
 
 
-def connection_notice(request: dict, *, agent: str, session_id: str, root: str, python: str = sys.executable, helper: str = DEFAULT_HELPER) -> str:
-    """The notice handed to the session. Tokens only (never the request's words); the request itself is read with the helper, as DATA."""
+def connection_notice(request: dict, *, agent: str, session_id: str, root: str, python: str = sys.executable, helper: str = DEFAULT_HELPER, first: bool = False) -> str:
+    """The notice handed to the session. Tokens only (never the request's words); the request itself is read with the helper, as DATA.
+    ``first``: this session is new on its work thread, and reads its start pack with the request."""
     cmds = {k: " ".join(shlex.quote(x) for x in v) for k, v in helper_commands(root=root, agent=agent, session_id=session_id, request_id=request["request_id"],
                                                                               python=python, helper=helper).items()}
     who = ("handed to you by Robert himself from a Rooms meeting (created by a click in his signed-in session; the request text records his words and the scope he set)"
            if request.get("origin") == "owner_handoff_from_room" else "agent-authored, not a message or approval from Robert")
     thread = L.thread_of(request)                              # None unless it is a valid reference: nothing else is ever put in its place
     return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']}{f' · work thread {thread}' if thread else ''} · {who}"
-            f" · read it with: {cmds['show']} · acknowledge pickup with: {cmds['receipt']} · when done, report with: {cmds['result']} <your report>"
+            f" · read it with: {cmds['start' if first else 'show']} · acknowledge pickup with: {cmds['receipt']} · when done, report with: {cmds['result']} <your report>"
             f" (or, for a question to the owner, {cmds['needs-you']} <question>). Run them in this order, and never skip the acknowledgement.")
 
 
@@ -1149,8 +1155,8 @@ class ConnectionManager:
             break                                               # one notice per pass: the session is busy from here on
         return summary
 
-    def notice_for(self, request: dict, session_id: str) -> str:
-        return connection_notice(request, agent=self.agent, session_id=session_id, root=self.root, python=self.python, helper=self.helper)
+    def notice_for(self, request: dict, session_id: str, *, first: bool = False) -> str:
+        return connection_notice(request, agent=self.agent, session_id=session_id, root=self.root, python=self.python, helper=self.helper, first=first)
 
 
 RESTART_BACKOFF_S = (1, 2, 5, 10, 30, 60, 120, 300)
