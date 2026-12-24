@@ -129,7 +129,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
     (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
     item's one reminder (#664); None: no reminders are kept. ``vault`` (``domains.cos.vault_context.CosVault``) serves
     ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851).
-    ``meeting_open(binding)``: the meeting still runs, with nobody in it who was not there when the turn began; None: no meeting gets passages."""
+    ``meeting_open(binding)``: the meeting still runs, with nobody in it from outside the owner's own team; None: no meeting gets passages."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:

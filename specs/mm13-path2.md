@@ -157,8 +157,10 @@ Private chats with MC and CoS are unchanged: every action below is asked for and
   declined changes nothing. The exception is a member who can read the room without accepting: a person signed in through
   the portal, or a holder of an older key or of a key granted that room. He counts at once, so the partners never speak
   privately in front of him.
-- If someone joins while a partner is answering in a meeting of three, that answer is dropped, as before. The owner asks
-  again.
+- If someone joins while a partner is answering, the answer is kept only when everyone who joined is a workshop agent
+  Records vouches for. Anyone else joining, or an agent whose approval is withdrawn meanwhile, drops it. Decided 24
+  December 2026, the owner: "let the partner's answer through, but only when the one joining is one of my approved
+  agents. Keep dropping it for anyone else."
 
 ### 3.3 What a partner may use
 
@@ -207,7 +209,7 @@ close, all by the owner on the page, and the turn rules.
 | An open invitation changes nothing; a joined outsider closes the meeting | `test_a_pending_invitation_changes_nothing_and_joining_opens_the_workshop`, `test_a_pending_outsider_changes_nothing_and_an_accepted_one_closes_the_room` |
 | An invited member who can read the room already closes it | `test_a_pending_member_who_can_read_the_room_already_still_closes_it` |
 | Records alone vouches for an agent; a name opens nothing | `test_records_vouches_only_for_an_approved_proven_agent_with_its_current_credential`, `tests/test_room_scope.py` |
-| Nobody new hears a running answer | `test_an_agent_joining_during_a_private_turn_ends_it`, `test_revoking_an_agent_during_a_workshop_turn_ends_it`, `test_cos_keeps_its_answer_back_when_the_room_widens_not_when_it_narrows` |
+| Of those who join during an answer, only an approved agent hears it | `test_mcs_answer_survives_an_approved_agent_joining_and_nobody_else`, `test_coss_answer_survives_an_approved_agent_joining_and_nobody_else`, `test_revoking_an_agent_during_a_workshop_turn_ends_it`, `test_cos_keeps_its_answer_back_when_the_room_widens_not_when_it_narrows` |
 | Uploaded files reach only MC and CoS through the partners' door | `test_the_partners_door_stays_shut_to_a_workshop_agents_worker` |
 | A credential the owner posts is pointed out, and never repeated by a partner | `test_mc_is_told_to_say_so_and_his_reply_never_carries_the_credential`, `test_cos_never_posts_a_credential_it_heard` |
 
@@ -221,8 +223,6 @@ open.
 ### 3.6 Open
 
 - How a decision in a meeting becomes a ticket and an approval afterwards, beyond asking again in the private chat.
-- Whether an answer should survive when an agent joins while it is being written. Meetings no longer change anything, so
-  the reason to drop it is weaker.
 - A credential the owner posts is stored, and joined agents receive it.
 - The partners do not carry a meeting that had agents in it into their later private chats with the owner.
 - What the workshop seats can reach on the owner's machine is recorded in the planning repository, not here:

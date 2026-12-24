@@ -57,8 +57,7 @@ def meeting_scope(members, principal: str = "robert") -> str:
 
 
 def still_within(admitted: str, members, principal: str = "robert") -> bool:
-    """May a turn admitted under ``admitted`` go on with these members? A turn that began among the owner and his
-    partners ends when anyone joins, a workshop agent included: its prompt was made without the newcomer.
-    A workshop turn goes on while the room is a workshop or has narrowed to the owner and his partners."""
-    now = meeting_scope(members, principal)
-    return admitted != CLOSED and (now == admitted or (admitted, now) == (WORKSHOP, OWNER_PRIVATE))
+    """May a turn admitted under ``admitted`` go on, and its answer be posted, with these members? Yes while everyone in
+    the room is the owner's own team, so also when his approved workshop agent joins in the middle (owner, 24 December
+    2026; specs/mm13-path2.md section 3). Anyone else joining, or an agent Records no longer vouches for, ends it."""
+    return admitted in (OWNER_PRIVATE, WORKSHOP) and meeting_scope(members, principal) != CLOSED
