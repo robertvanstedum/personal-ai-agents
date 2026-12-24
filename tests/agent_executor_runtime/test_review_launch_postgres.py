@@ -31,7 +31,7 @@ from tests.partnership import synth as syn
 from tests.agent_executor_linux.test_build_registry import deadline,make_repo,owner_seam,unseal
 from tests.agent_executor_linux.test_registry import synthetic_mount
 from tests.agent_executor_linux.test_review_registry import Binds,edition,reviewer_seat
-from tests.agent_executor_operator.test_operator import Clock,Engine,monitor
+from tests.agent_executor_operator.test_operator import Clock,Engine,busy,monitor
 from tests.mc_delegation_runner.test_host_runtime import host_doc
 from core.agent_publisher.contracts import Publication
 from core.agent_publisher.retained import Retained
@@ -229,6 +229,29 @@ class ReviewLaunchTests(linked.DirectoryExecutorTests):
         self.engine.exit_code=1
         self.admitted();out=self.runtime.pass_once();self.assertEqual(out['state'],'failed',out)
         self.refused('review_item_unfinished')
+
+    def held_from(self,target,name,when=lambda *_:True):
+        """The ownership store is held for a moment, as a slow disk holds it, from the matching call of `name` on."""
+        real=getattr(target,name);holds=[]
+        def call(*args):
+            if when(*args):holds.append(busy(self.ownership/'ownership.sqlite',.8));holds[-1].__enter__()
+            return real(*args)
+        self.mp.setattr(target,name,call)
+        self.addCleanup(lambda:[h.__exit__(None,None,None) for h in holds]);return holds
+
+    def test_busy_store_as_the_launch_begins_leaves_a_failed_review_failed(self):
+        self.engine.exit_code=1;holds=self.held_from(self.backend.operator,'launch')
+        self.admitted();out=self.runtime.pass_once();self.assertEqual(out['state'],'failed',out);self.assertEqual(len(holds),1)
+
+    def test_busy_store_as_the_containers_are_made_leaves_a_finished_review_completed(self):
+        holds=self.held_from(self.engine,'create',lambda plan:plan['role']=='cli')
+        self.reviewed();self.assertEqual(len(holds),1);self.assertEqual(self.record(),'recorded')
+
+    def test_busy_store_does_not_withdraw_the_launch_authority(self):
+        self.admitted()
+        self.store.heartbeat('host-a:runner','online',CAPS,protocol=2,facts=cards_fixture.facts('host-a',roles=['worker']))
+        intent=self.intent(self.store.claim('host-a:runner',CAPS,protocol=2))
+        with busy(self.ownership/'ownership.sqlite',.5,'EXCLUSIVE'):self.launches.permit(intent)
 
     def test_changed_board_rows_are_refused(self):
         self.reviewed()
