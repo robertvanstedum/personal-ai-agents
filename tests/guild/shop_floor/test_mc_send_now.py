@@ -218,3 +218,87 @@ def test_send_now_on_a_held_line_whose_kind_cannot_be_read_changes_nothing(strea
     assert not q.rows[1].get("outcome") and [row["id"] for row in q._waiting()] == [1, 2]
     r = now()                                                    # the fault has passed: it is a command, held first
     assert r.status_code == 202 and r.get_json()["command_first"] is True and stops == []
+
+
+# ── Send now and what waits in the owner's OTHER chats (specs/in-flight-notes.md, section 16) ─────────────────
+
+class ScheduleRows:
+    """A cursor holding ledger rows, for the real ordering code without a database."""
+
+    def __init__(self, rows):
+        self.rows, self.found = rows, []
+
+    def execute(self, query, args):
+        state = "claimed" if "state='claimed'" in query else "queued"
+        ahead = lambda r: any((r[14] or {}).get(k) for k in ("send_now", "first", "retry"))
+        rows = [r for r in self.rows if r[8] == state]
+        self.found = sorted(rows, key=(lambda r: r[0]) if state == "claimed" else (lambda r: (not ahead(r), r[0])))
+
+    def fetchall(self):
+        return self.found
+
+
+def _row(lid, chat, state="queued", **outcome):
+    return (lid, "owner", chat, f"note-{lid}", f"turn-{lid}", "typed", [], [], state, 0, None, None, None, None, outcome)
+
+
+ADMISSION = [{}, {"split": True}, {"split": True, "pair": True}]
+
+
+@pytest.mark.parametrize("others", [0, 1, 5])
+@pytest.mark.parametrize("mode", ADMISSION, ids=["one_reply", "split", "pair"])
+def test_send_now_is_next_in_its_chat_whatever_waits_in_other_chats(monkeypatch, mode, others):
+    from minimoi_portal.guild_ui.mc import streaming as mc_streaming
+    from minimoi_portal.guild_ui.mc.turn_ledger import TurnLedger, _entry
+    stops = []
+    run = type("Run", (), {"stop": lambda self, interrupt=False: stops.append(interrupt)})()
+    monkeypatch.setattr(mc_streaming.RUNS, "for_claim", lambda who, lid: run if (who, lid) == ("owner", 1) else None)
+    line = _row(20, "here", send_now=True, previous_id=1, previous_note="note-1")
+    # An earlier ordinary line in the same chat, and in one other chat two lines whose order must hold.
+    elsewhere = [_row(2 + i, f"other-{i}") for i in range(others)] + ([_row(10, "other-0")] if others else [])
+    cur = ScheduleRows([_row(1, "here", "claimed"), _row(15, "here"), line, *elsewhere])
+    led = TurnLedger(lambda: None, **mode)
+    position = led._position(cur, "owner", 20)
+    assert position == 1
+    assert "Stop requested" in send_now.request_stop(_entry(line), position) and stops == [True]
+    _, waiting = led._schedule(cur, "owner")
+    assert [r["id"] for r in waiting if r["conversation_id"] == "here"] == [20, 15]
+    assert [r["id"] for r in waiting if r["conversation_id"] != "here"] == [r[0] for r in elsewhere]
+
+
+@pytest.mark.parametrize("mode", ADMISSION, ids=["one_reply", "split", "pair"])
+def test_a_command_or_a_retry_sent_ahead_is_also_next_in_its_chat(mode):
+    from minimoi_portal.guild_ui.mc.turn_ledger import TurnLedger
+    for mark in ("first", "retry"):
+        cur = ScheduleRows([_row(1, "here", "claimed"), _row(2, "here"), _row(3, "here", **{mark: True})])
+        assert TurnLedger(lambda: None, **mode)._position(cur, "owner", 3) == 1
+
+
+@pytest.mark.parametrize("others", [0, 1, 5])
+def test_send_now_stops_the_running_reply_with_priority_lines_waiting_in_other_chats(streaming, monkeypatch, others):
+    """The real route and stream. The lines elsewhere were sent ahead too, so they are before this one in the
+    owner-wide order; that place must not keep this chat's reply running."""
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    q = PriorityQueue()
+    _ledger_on(streaming, q)
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    runtime = streaming.extra["runtime"]
+    runtime.script = [nd({"t": "delta", "text": "A two minute window"}), "WAIT"] + HAPPY
+    old = _keep(client, token, "Draft our window specification.")
+    stream = iter(_stream(client, token, old["request_id"], "req-" + uuid.uuid4().hex).response)
+    assert json.loads(next(stream))["t"] == "ack" and json.loads(next(stream))["t"] == "delta"
+    assert runtime.waiting.wait(5)
+    for i in range(others):
+        q.rows.append({"id": len(q.rows) + 1, "state": "queued", "principal": "someone", "conversation_id": f"other-{i}",
+                       "note_request_id": f"other-note-{i}", "outcome": {"send_now": True}})
+    try:
+        body = queue(client, token, "Use thirty seconds.", True).get_json()
+        assert body["position"] == others + 1 and "Stop requested" in body["message"]
+        assert runtime.stopped.is_set()
+    finally:
+        runtime.gate.set()
+    end = [json.loads(line) for line in b"".join(stream).decode().splitlines()][-1]
+    _wait_idle()
+    assert end["stop_acknowledged"] is True and end["reply_note"] is None and "stopped_note" in end
+    assert [r["state"] for r in q.rows] == ["cancelled"] + ["queued"] * (others + 1)      # nothing lost elsewhere

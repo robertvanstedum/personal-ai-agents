@@ -52,11 +52,16 @@ def guidance(turn, floor, principal):
 
 
 def request_stop(entry, position):
+    """Stop the reply this line was bound to when it was sent (specs/in-flight-notes.md, section 16).
+
+    Only that reply, in the line's own chat, and only while it is still running here. ``position`` chooses the words
+    and never decides the stop: what waits in other chats must not keep the reply running. The return value says a
+    stop was requested, not that it happened; the ledger records the outcome."""
     from .streaming import RUNS
     prior = (entry.get("outcome") or {}).get("previous_id")
-    if position == 1 and prior:
-        run = RUNS.for_claim(entry["principal"], prior)
-        if run is not None:
-            run.stop(interrupt=True)
-            return "Kept first in line. Stop requested. The ledger will confirm the outcome."
-    return "Kept in priority order. Work already in progress may still finish."
+    run = RUNS.for_claim(entry["principal"], prior) if prior else None
+    if run is None:
+        return "Kept in priority order. Work already in progress may still finish."
+    run.stop(interrupt=True)
+    place = "Kept first in line." if position == 1 else "Kept behind what was already sent ahead."
+    return place + " Stop requested. The ledger will confirm the outcome."

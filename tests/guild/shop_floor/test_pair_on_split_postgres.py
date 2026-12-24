@@ -160,3 +160,59 @@ def test_held_lines_are_answered_together_on_the_split_and_pair_schema(monkeypat
     finally:
         sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (owner,))
         conn.close()
+
+
+@pytest.mark.parametrize("others", [0, 1, 5])
+def test_send_now_stops_and_follows_its_own_chat_whatever_waits_elsewhere(monkeypatch, others):
+    """specs/in-flight-notes.md, section 16, on the staging schema (011 to 014) with the chat pair on."""
+    import psycopg2
+    from minimoi_portal.guild_ui.mc import send_now, streaming
+    conn = psycopg2.connect(URL, connect_timeout=4)
+    conn.autocommit = True
+    owner = f"send-now-pair-{others}"
+
+    def sql(statement, args=None):
+        with conn.cursor() as cur:
+            cur.execute(statement, args)
+            return cur.fetchall() if cur.description else None
+
+    if not sql("SELECT 1 FROM pg_indexes WHERE schemaname = 'guild' AND indexname = 'mc_pair_first'"):
+        sql("CREATE SCHEMA IF NOT EXISTS guild")
+        for name in ("007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql", "011_split_admission.sql",
+                     "012_pause_per_chat.sql", "013_chat_pair_on_split.sql", "014_pair_drop_class_claim.sql"):
+            sql((SQL / name).read_text())
+    ledger = TurnLedger(lambda: URL, split=True, pair=True)
+    sql("SET minimoi.admission = 'chat_pair_v1'")
+
+    def turn(cid, key):
+        key = f"{owner}-{key}"
+        return dict(principal=owner, conversation_id=cid, note_request_id=key, turn_request_id="turn-" + key)
+
+    try:
+        running = ledger.admit(**turn("here", "running"))
+        elsewhere = [ledger.enqueue(**turn(f"other-{i}", f"other-{i}")) for i in range(others)]
+        if others:
+            elsewhere.append(ledger.enqueue(**turn("other-0", "second")))     # two lines of one chat: their order holds
+        earlier = ledger.enqueue(**turn("here", "earlier"))
+        now = ledger.enqueue(**turn("here", "now"), send_now=True)
+        stops = []
+        run = type("Run", (), {"stop": lambda self, interrupt=False: stops.append(interrupt)})()
+        monkeypatch.setattr(streaming.RUNS, "for_claim",
+                            lambda who, lid: run if (who, lid) == (owner, running.entry["id"]) else None)
+        assert now.position == 1
+        assert "Stop requested" in send_now.request_stop(now.entry, now.position) and stops == [True]
+        order = [e["id"] for e in ledger.status(owner)["queued"]]
+        assert [i for i in order if i in {e.entry["id"] for e in elsewhere}] == [e.entry["id"] for e in elsewhere]
+        assert ledger.finish(running.claim, "cancelled", {"status": "stopped", "reason": "owner_stop_acknowledged"})
+        assert ledger.status(owner, conversation_id="here")["ready_id"] == now.entry["id"]
+        assert ledger.claim_queued(owner, earlier.entry["id"]).result == "not_next"
+        got = ledger.claim_queued(owner, now.entry["id"])
+        assert got.result == "claimed"
+        for row in elsewhere:                                                 # the second place serves them meanwhile
+            other = ledger.claim_queued(owner, row.entry["id"])
+            assert other.result == "claimed" and ledger.finish(other.claim, "answered")
+        assert ledger.finish(got.claim, "answered")
+        assert ledger.claim_queued(owner, earlier.entry["id"]).result == "claimed"
+    finally:
+        sql("DELETE FROM guild.mc_turn_ledger WHERE principal = %s", (owner,))
+        conn.close()

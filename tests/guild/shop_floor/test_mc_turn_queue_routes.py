@@ -47,7 +47,7 @@ class FakeQueue:
 
     def enqueue(self, **kw):
         self.events.append(("enqueue", kw))
-        if len(self._waiting()) >= QUEUE_MAX:
+        if len(self._waiting()) >= QUEUE_MAX + int(bool(kw.get("send_now") or kw.get("first"))):   # as the store
             return Admission("queue_full", barrier=self.barrier)
         first = kw.pop("first", False)
         row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
