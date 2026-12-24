@@ -1242,23 +1242,29 @@ def test_the_sums_differ_so_no_answer_stands_for_another():
     assert len({a + b, b + c, a + c, a - b, a, b, c}) == 7
 
 
-def test_the_step_names_are_the_ones_the_page_shows():
-    from minimoi_portal.guild_ui.mc.turn_steps import LABELS
-    assert (LABELS["minimoi_work_threads"], LABELS["minimoi_thread_ask"], LABELS["minimoi_escalate"]) == (
-        uat.READ_THREADS, uat.OWN_ASK, uat.ESCALATED)
-    assert uat.reply_steps({"turn": {"steps": {"labels": ["Read the work threads"]}}}) == ["Read the work threads"]
+def test_the_steps_of_a_reply_are_kept_as_its_page_shows_them():
+    assert uat.reply_steps({"turn": {"steps": {"labels": ["Ran a command"]}}}) == ["Ran a command"]
     assert uat.reply_steps({}) == [] and uat.reply_steps({"turn": {"steps": None}}) == []
 
 
+def test_no_sentence_to_mc_says_to_keep_it_here(monkeypatch):
+    from core.mc_tools import keep_here
+    said = []
+    monkeypatch.setattr(uat, "mc_ask", lambda s, text, label: said.append(text))
+    monkeypatch.setattr(uat, "mc_send", lambda s, chat, text, label: said.append(text))
+    uat._assign(None, None, REF, "what is alder plus cedar?", "a")
+    uat._assign(None, "c1", REF, "what is alder plus cedar?", "b")
+    source = (ROOT / "tests" / "uat" / "staging_uat.py").read_text()
+    said.append(source[source.index("def case_t1("):source.index("\nORDER = [")])
+    assert len(said) == 3 and not [x[:80] for x in said if keep_here.says_keep_here(x)]
+
+
 def test_t1_the_report_line_decides_in_any_language():
-    steps = [uat.READ_THREADS]
-    german = f"Codex hat geantwortet, nichts wartet auf dich.\n\n**REPORT: {REF} | open | 6.0.11**"
-    assert uat.match_thread_report(german, steps, REF, "open", "6.0.11")["ok"]
-    assert not uat.match_thread_report(german, [], REF, "open", "6.0.11")["ok"]                         # said, not read
-    assert not uat.match_thread_report(german, [uat.READ_THREADS + " (refused)"], REF, "open", "6.0.11")["ok"]
-    assert not uat.match_thread_report(german, steps, "T-99999999", "open", "6.0.11")["ok"]
-    assert not uat.match_thread_report(german, steps, REF, "stopped", "6.0.11")["ok"]
-    assert not uat.match_thread_report("It is open and he said 6.0.11.", steps, REF, "open", "6.0.11")["ok"]
+    german = f"Codex hat geantwortet, nichts wartet auf dich.\n\n**REPORT: {REF} | open | 673**"
+    assert uat.match_thread_report(german, REF, "open", "673")["ok"]
+    assert not uat.match_thread_report(german, "T-99999999", "open", "673")["ok"]
+    assert not uat.match_thread_report(german, REF, "stopped", "673")["ok"]
+    assert not uat.match_thread_report("It is open and he said 673.", REF, "open", "673")["ok"]
 
 
 def test_t2_only_the_records_own_mark_makes_it_his_ask():

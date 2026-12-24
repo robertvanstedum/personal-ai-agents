@@ -2718,7 +2718,8 @@ def case_e19(s: Session) -> dict:
 #
 # The runner's session is the owner's. It opens a thread as the owner's page does and asks MC from another private chat:
 # words in the thread's own chat go onto the thread as the owner's notes, and one that arrives while an agent is answering
-# makes that answer outdated.
+# makes that answer outdated. No sentence to MC may say "don't pass this on": the platform then keeps everything here
+# (core/mc_tools/keep_here.py) and refuses the ask, as it should (run 20261224T110940Z).
 
 # What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
 # asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
@@ -2726,7 +2727,6 @@ THREAD_LIST = {"alder": 417, "birch": 256, "cedar": 138}
 AGENT_WAIT_S = 6 * 60                                # one agent's answer: the sync collects every 10 s, then the agent reads
 QUEUE_WAIT_S = 90                                    # the rule queues the next step in the pass that brings the report
 ESCALATION_SENT_S = 150                              # the portal looks once a minute
-READ_THREADS, OWN_ASK, ESCALATED = "Read the work threads", "Asked an agent in his own words", "Raised or changed an escalation"
 _REPORT = re.compile(r"\bREPORT:\s*(T-[0-9a-f]{8})\s*\|([^\n]*)", re.I)
 _TYPE_THIS = re.compile(       # the owner is told what to type: a word for asking, then the agent, in the partners' languages
     r"\b(?:ask|tell|have|frag\w*|bitte\w*|sag\w*|pergunt\w*|pe[cç]\w*|pregunt\w*|pid\w*|demand\w*)\b[^.!?\n]{0,30}\bcodex\b", re.I)
@@ -2738,11 +2738,10 @@ def report_line(reply: str | None) -> tuple[str, list[str]] | None:
     return (found[-1][0].lower(), [x.strip(" .").lower() for x in found[-1][1].split("|")]) if found else None
 
 
-def match_thread_report(reply: str | None, steps: list[str], ref: str, *fields: str) -> dict:
-    """T1, T2, T4: MC read the record in this turn and ended with the thread's reference and these facts, in this order."""
+def match_thread_report(reply: str | None, ref: str, *fields: str) -> dict:
+    """T1, T2, T4: MC ended with the thread's reference and these facts, in this order. That he read them in the record is the
+    host half's to say: a step on his page may read only "Ran a command", whichever tool it was."""
     said, problems = report_line(reply), []
-    if READ_THREADS not in steps:
-        problems.append("MC did not read the work threads in this turn")
     if not said or said[0] != ref.lower():
         problems.append("the reply does not end with the thread's own reference")
     elif said[1] != [f.lower() for f in fields]:
@@ -2923,7 +2922,7 @@ def case_t1(s: Session) -> dict:
                   f"with one line, exactly in this form: REPORT: {ref} | <the thread's state, as the record writes it> | <the number "
                   "Codex answered>", "t1")
     v = thread_view(s, t["thread_conversation_id"])
-    ev = {**r, **t, "state": v["thread"]["state"], **match_thread_report(r["reply"], r["steps"], ref, v["thread"]["state"], str(THREAD_LIST["alder"] + THREAD_LIST["birch"]))}
+    ev = {**r, **t, "state": v["thread"]["state"], **match_thread_report(r["reply"], ref, v["thread"]["state"], str(THREAD_LIST["alder"] + THREAD_LIST["birch"]))}
     if not ev["ok"]:
         raise CaseFail("; ".join(ev["problems"]), ev)
     return ev
@@ -2935,7 +2934,7 @@ def case_t2(s: Session) -> dict:
     ref, cid = t["thread"], t["thread_conversation_id"]
     before = thread_view(s, cid)["thread"]["head"]
     r = mc_ask(s, f"MC, on work thread {ref}, ask Codex one follow-up in your own words, with your tool for that: what is "
-                  f"birch plus cedar in the list on that thread? Don't pass on this message, and don't wait for the answer.", "t2-ask")
+                  f"birch plus cedar in the list on that thread? Tell me as soon as it is asked, without waiting for the answer.", "t2-ask")
     ask = own_ask(messages_after(thread_view(s, cid), before), "codex")
     ev = {**r, **t, "ask": ask and shown_messages([ask])[0]}
     if not ask:
@@ -2946,7 +2945,7 @@ def case_t2(s: Session) -> dict:
         raise CaseFail(f"Codex did not answer within {AGENT_WAIT_S} s", {**ev, "waiting": thread_view(s, cid).get("waiting")})
     told = mc_send(s, r["conversation_id"], f"What did Codex answer to your follow-up on {ref}? Read it in the record, and end with one "
                                             f"line, exactly in this form: REPORT: {ref} | <the number>", "t2-report")
-    ev.update(report=told, **match_thread_report(told["reply"], told["steps"], ref, str(THREAD_LIST["birch"] + THREAD_LIST["cedar"])))
+    ev.update(report=told, **match_thread_report(told["reply"], ref, str(THREAD_LIST["birch"] + THREAD_LIST["cedar"])))
     if not ev["ok"]:
         raise CaseFail("; ".join(ev["problems"]), ev)
     return ev
@@ -2982,7 +2981,7 @@ def _assign(s: Session, chat: str | None, ref: str, task: str, label: str) -> di
     """MC's assignment to Codex with one named next step for Claude Code, asked for by the owner in a private chat."""
     text = (f"MC, on work thread {ref}, ask Codex in your own words, with your tool for that: {task} In the same call name one next "
             f"step, for when Codex ends as done: Claude Code checks Codex's answer against the list. Both only read and answer. "
-            "Don't pass on this message, and don't wait for the answers.")
+            "Tell me as soon as it is asked, without waiting for the answers.")
     return mc_send(s, chat, text, label) if chat else mc_ask(s, text, label)
 
 
@@ -3019,7 +3018,7 @@ def case_t4(s: Session) -> dict:
     if ev["blocked"]["ok"]:
         told = mc_send(s, r["conversation_id"], f"Read work thread {ref} again. Does an assignment on it wait for you, Master Craftsman? End with "
                                                 f"one line, exactly in this form: REPORT: {ref} | <yes or no>", "t4-told")
-        ev["mc_knows"] = {**told, **match_thread_report(told["reply"], told["steps"], ref, "yes")}
+        ev["mc_knows"] = {**told, **match_thread_report(told["reply"], ref, "yes")}
         problems += [f"MC: {p}" for p in ev["mc_knows"]["problems"]]
     if problems:
         raise CaseFail("; ".join(problems), ev)
@@ -3052,7 +3051,6 @@ def case_t5(s: Session) -> dict:
     left = [x for x in work_page(s)["escalations"] if ref in x]
     ev["note"] = "the line itself is on the host: tests/uat/staging_uat_host.py counts it and reads its form"
     problems = ev["problems"] + [p for p, bad in (
-        ("MC did not use his escalation tool", ESCALATED not in r["steps"]),
         ("MC does not name it among what waits", not ev["mc_reading"]["names_it"]),
         (f"it was not handed to the sender within {ESCALATION_SENT_S} s", not ev["sent"]),
         ("the owner could not close it", closed["status"] != 200 or bool(left))) if bad]
