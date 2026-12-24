@@ -342,6 +342,7 @@ another worker directly."
 | `text` | The instruction, one line, up to 1,000 characters. It can't be changed later |
 | `after` | The step it follows. Left out: the one before. The assignment itself is step 1 |
 | `on` | `done` (left out) or `defect`: how that step must end |
+| `kind` | `ask` (left out) or `work`: whether the agent may change files (section 8.2) |
 
 Up to five steps follow one assignment, and that assignment goes to one agent. At most one step follows each outcome, and a
 step can only follow an earlier one, so a plan cannot run in a loop. MC can also add steps to an ask that is still open and
@@ -438,3 +439,34 @@ that works, but without these rules. The database keeps the domain of an existin
 **Where Spec 60 must change.** Its refusal of the career domain, wherever it states it, and `open_v1` in annex 60A.
 
 **Tests.** `tests/mc_tools/test_thread_ask_tool.py`, `coordination/tests/threads.py`.
+
+### 8.2 Work requests may change files
+
+**The owner's words.** "build the write path and test with it switched on, on staging. For production it is toggled off until I
+turn it on." This section is the server's part. The Mac's part, which gives each agent its own worktree and branch for each
+thread, is in section 6.
+
+An assignment has a kind. `ask`, the default, means that the agent only answers. `work` means that it may change files.
+
+| Point | How |
+|---|---|
+| Who sets it | Master Craftsman, with the argument `kind` of `minimoi_agent_ask` or `minimoi_thread_ask`, or of a named next step |
+| Where it is kept | A column of the ask (`message.request_kind`) and of the step (`next_step.request_kind`), written in the transaction that makes them. Afterwards it cannot be changed. Words in an ask or a report cannot set it |
+| What the agent reads | `ask`: "Report your answer only. Change no files and send nothing elsewhere." `work`: "Work only in the worktree and branch this session was started in. Do not push to main, do not merge, do not touch production, do not send anything elsewhere. End your report with OUTCOME: done, defect or blocked", or with a PROPOSE line if one applies |
+| What the Mac reads | The field `kind` of the ledger request, beside the hash like `thread`. It is left out for an ask |
+| What people see | The Work page, the thread copy and Master Craftsman's reading say that the agent may change files |
+
+An ask that corrects a work request, or asks again for its report, is work too. A reply to an agent's question and a paired
+check can't be marked as work. The owner's own form for several agents always makes asks.
+
+**The switch.** `MINIMOI_THREAD_WORK=1` for the portal. Default off, and nothing in the repository sets it. Off, both tools
+refuse `work` with the reason and send nothing. A work request already on a thread waits there and is not handed over.
+
+**What this part does not enforce.** The bounds in the request are instructions. The worktree, the branch and the refusal on
+the Mac are section 6. **Update the Mac before the portal's switch goes on:** an older Mac sync drops the field `kind`, so its
+standing session would read words that allow changes, without the worktree.
+
+**Where Spec 60 must change.** Section 4: `message.request_kind`, `next_step.request_kind`. Section 6: a request's kind. Annex
+60A: `mark_work_v1`; `kind` in `plan_v1` and `plans_v1`.
+
+**Tests.** `tests/mc_tools/test_thread_ask_tool.py`, `tests/mc_tools/test_thread_next_steps.py`.

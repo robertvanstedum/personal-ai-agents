@@ -45,6 +45,8 @@ OWNER_WORDS = {
     "thread_ask_refused": "The work thread did not take the ask, so nothing was sent.",
     "thread_ask_unconfirmed": "It could not be confirmed whether the ask reached the work thread.",
     "next_steps_off": "Next steps are not switched on here, so nothing was sent.",
+    "work_requests_off": "Work requests are switched off here, so an agent can only answer, and nothing was sent.",
+    "work_request_unsuitable": "A reply to an agent's question and a paired check can't be a work request, so nothing was sent.",
     "agent_unavailable": "An agent it named can't be asked here, so nothing was sent.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",

@@ -34,7 +34,7 @@ function line(i) {
   }
   const meta = el('div', 'meta');
   meta.append(`#${m.no} `, el('span', 'who', names[m.author] || m.author));
-  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `${{ lead_own_words: 'asked, in his own words,', rule_next_step: 'asked by rule, as a named next step,' }[m.origin] || 'asks'} ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
+  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `${{ lead_own_words: 'asked, in his own words,', rule_next_step: 'asked by rule, as a named next step,' }[m.origin] || 'asks'} ${names[m.target] || m.target}${m.request_kind === 'work' ? ', who may change files in its own worktree' : ''}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
   let said = null;

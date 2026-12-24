@@ -214,9 +214,10 @@ def _message(source, m, room, whole):
     kept = words[:room] if not whole else words.encode("utf-8")[:room].decode("utf-8", "ignore")
     facts = {"message": m["no"], "at": _at(m["at"]), "author": m["author"], "kind": m["kind"], "target": m["target"],
              "own_words": m.get("origin") == OWN_WORDS, "queued_by_rule": m.get("origin") == "rule_next_step",
+             "may_change_files": m.get("request_kind") == "work",
              "reply_to": m["reply_no"], "characters": len(m["body"]), "shown_whole": len(kept) == len(words)}
     about = _said(m["kind"], 20) + (f" to {_name(source, m['target'])}" if m["target"] else "") + (
-        f", on message {m['reply_no']}" if m["reply_no"] else "") + MARKS.get(m.get("origin"), "")
+        f", on message {m['reply_no']}" if m["reply_no"] else "") + MARKS.get(m.get("origin"), "") + (", may change files" if facts["may_change_files"] else "")
     cut = ("" if facts["shown_whole"] else
            " [cut here: the rest is on the thread page only]" if whole else
            f" [cut here, {len(kept)} of {len(words)} characters: message {m['no']} reads it whole]")

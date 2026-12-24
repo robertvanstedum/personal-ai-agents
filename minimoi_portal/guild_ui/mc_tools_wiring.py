@@ -742,7 +742,7 @@ class AgentAsker:
     def withdraw(self, conversation_id, request_id):
         return self.asks.withdraw_typed(conversation_id, request_id)
 
-    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None):
+    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None, request_kind="ask"):
         from . import work_threads
         if work_threads.REPLY.fullmatch(note_text):
             if pr_attachment:
@@ -770,7 +770,8 @@ class AgentAsker:
                 raise ValueError("Paired check changed")
             made = work_threads.ask(self.asks, {"id": conversation_id}, {"text": note_text}, note_request_id, to)
             return made, self.asks.words(made)
-        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
+        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment,
+                              **({"request_kind": request_kind} if request_kind != "ask" else {}))
         if pr_attachment is not None and attachment is pr_attachment:     # what went, for MC's words (finding 1)
             name = pr_attachment.get("name")
             for m in made:

@@ -77,7 +77,7 @@ def words(plan, names):
     name = lambda who: names.get(who, who)
     out = []
     for s in plan["steps"]:
-        when = f"step {s['step']} to {name(s['to'])}"
+        when = f"step {s['step']} to {name(s['to'])}" + (", which may change files," if s["kind"] == "work" else "")
         if s["message"]:
             out.append(f"{when} queued by rule as message {s['message']}")
         elif s["after"] in ended:

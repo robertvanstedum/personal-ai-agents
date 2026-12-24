@@ -1631,10 +1631,18 @@ class ToolService:
         kept_here = self._kept_here(text, "nothing was sent to anyone")
         if kept_here:
             return kept_here
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        if work:
+            if not on_threads or not work_threads.work_on():
+                return result("refused", "work_requests_off", "Work requests are switched off here: an agent can only answer, not "
+                              "change files. Nothing was sent. Say so, or send his message as an ordinary ask if that helps him.")
+            if work_threads.REPLY.fullmatch(text) or work_threads.paired_checks(text):
+                return result("refused", "work_request_unsuitable", "A reply to an agent's question and a paired check are not work "
+                              "requests. Leave kind out. Nothing was sent.")
         b, pr_attachment, pr_words = self._pr_attachment(caller, b, text)   # read before the effect begins (finding 3)
         edition = hashlib.sha256(text.encode("utf-8")).hexdigest()
         canonical = {"to": to, "source": {"conversation": b.conversation_id, "note": b.note_request_id,
-                                          "edition": edition}}
+                                          "edition": edition}, **work}
         op = self._operation_id(b, "agent.ask.owner_note", canonical)
         effect = lease = None
         with self._tx() as conn:
@@ -1647,7 +1655,7 @@ class ToolService:
                                                        operation_id=op, worker=self.worker)
         try:
             made, words = self.agent_ask(b.conversation_id, text, b.note_request_id, to,
-                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}))
+                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}), **work)
             words = self._pr_words(words, made, pr_attachment, pr_words)
         except Exception:
             _log.exception("mc tools: agent ask outcome unknown")
@@ -1692,7 +1700,7 @@ class ToolService:
         if not self._tier2(caller):
             return refused("tool_unavailable")
         steps, message = args.get("next_steps"), args.get("message")
-        if (not steps or {"to", "text"} & set(args)) if message is not None else (
+        if (not steps or {"to", "text", "kind"} & set(args)) if message is not None else (
                 not {"to", "text"} <= set(args) or (steps and len(args["to"]) != 1)):
             return result("refused", "tool_arguments_invalid", "Give to and text for an ask, or message and next_steps to add "
                           "steps to an ask that is still open. An ask with next_steps goes to one agent. Nothing was sent.")
@@ -1708,7 +1716,8 @@ class ToolService:
             return refusal
         targets = [a for a in ASK_AGENTS if a in args.get("to", ())]
         words = args.get("text", "")
-        canonical = {"thread": ref, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        canonical = {"thread": ref, **work, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),
                      **({"message": message} if message is not None else {}),
                      **({"steps": hashlib.sha256(json.dumps(steps, sort_keys=True).encode("utf-8")).hexdigest()} if steps else {})}
         op = self._operation_id(b, "agent.ask.own_words", canonical)
@@ -1723,7 +1732,7 @@ class ToolService:
                                                        operation_id=op, worker=self.worker)
         try:
             made = self.thread_ask.ask(ref, words, targets, op,             # op is its command: never a second ask
-                                       **({"message": message, "steps": steps} if steps else {}))
+                                       **({"message": message, "steps": steps} if steps else {}), **work)
         except Exception:
             _log.exception("mc tools: thread ask outcome unknown")
             made = None
@@ -1746,6 +1755,8 @@ class ToolService:
             return result("refused", made["code"], made["error"], outcome)
         lines = [f"Message {a['message']} to {a['name']}: " + ("its connection is up, so it should collect this shortly."
                  if a["listening"] else "its connection has not been seen just now; the ask waits until it is.") for a in made["asks"]]
+        if work:
+            lines.append("Marked as work: each agent may change files in its own worktree and branch, never main or production.")
         if made["paused"]:
             lines.append("The thread reached its message limit and is now paused: nothing goes out until the owner resumes it.")
         if steps:
