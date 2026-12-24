@@ -64,7 +64,9 @@ def test_the_role_names_no_tool_and_the_release_none_that_production_lacks():
 
 def test_the_role_promises_no_clock_and_grants_nothing():
     card = (NEW / CARD).read_text()
-    for held in ("You have no clock of your own and you cannot change a host.", "Where you cannot ask, give the owner the question to send.",
+    for held in ("You have no clock of your own and you cannot change a host.", "You have no background watch.",
+                 "read the existing closeout first", "confirm that the request was actually sent before you say so",
+                 "says nothing about another host",
                  "A responsibility gives you no new tool and no new permission.", "Production is changed only with a ticket and change control"):
         assert held in card, held
 

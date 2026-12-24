@@ -1309,16 +1309,18 @@ ask, one request and one answer. If the agent was faster than his question it is
 
 ## 16. Master Craftsman's job role
 
-24 December 2026. Author: Claude Code builder. Issue 974. Built; **the role text is under review**, not pinned, not deployed.
+24 December 2026. Author: Claude Code builder. Issue 974. Built, not deployed. **Reviewed by Codex: approved with
+changes, made the same day.** Claude Chat's review is not back. The pin is a commit of its own.
 
 **Why.** No text made anyone responsible for staging. When it got untidy during this build, it was noticed only because a build
 agent happened to look. The owner decided that Master Craftsman's job is to run the workshop well, staging first and production
-too, and to guide the agents in it. We will know it worked when he says so if asked, and asks for the follow-through of a deploy.
+too, and to guide the agents in it. We will know it worked when he says so if asked, and asks for what is missing in
+a closeout.
 
 ### 16.1 What is there
 
-- **Persona release 0.1.38**, a candidate, in `services/mc_operations/personas/mc-chat/releases/`. Its base is 0.1.36, which is
-  pinned. 0.1.37 (from an issue to a build) was never accepted for production, so it is left out and this release carries the role only.
+- **Persona release 0.1.38**, a candidate, in `services/mc_operations/personas/mc-chat/releases/`. Its base is 0.1.36, the release
+  pinned before it. 0.1.37 (from an issue to a build) was never accepted for production, so it is left out and this release carries the role only.
 - **A card, `mc-workshop`:** what he answers for, what he does about it today, and what stays as it is.
 - **One line in his standing text:** "Running the workshop well is your job: see the mc-workshop skill." That text is limited to
   10,000 characters a turn and had 2 left. Two passages that repeated something gave way: half a sentence in the example of a short
@@ -1327,8 +1329,11 @@ too, and to guide the agents in it. We will know it worked when he says so if as
   runtime's card list and in the card tool's list of names (two copies), or the line points to a card he cannot open.
 
 **The card names no tool.** His tools differ: production has no work threads, no asks in his own words and no escalation levels
-until the release turns them on. So it says "where you can read them", "where you cannot ask, give the owner the question to
-send" and "at the right level where you can set one".
+until the release turns them on. So it says "where you can read them", "if you cannot ask, say what is missing and offer the
+next step" and "at the right level where you can set one".
+
+**What the review changed.** He reads the closeout that exists and asks only for what is missing, so a complete one costs no
+further request. He gives a record's time and host. The text no longer says that he is the one who notices: he has no watch.
 
 ### 16.2 What it does not give him
 
@@ -1350,8 +1355,9 @@ python3 scripts/mc_persona/pin_release.py 0.1.38
 python3 scripts/registers/persona_voice_register.py
 ```
 
-The second writes `docs/registers/`, a protected folder: it needs the owner's word. One test holds the
-pinned number on purpose, `test_0_1_36_is_pinned_everywhere`: change it in the same commit. Then push.
+The second writes `docs/registers/`, a protected folder: it needs the owner's word (given for this pin on
+24 December 2026). One test holds the pinned number on purpose, the first in `tests/mc_persona/test_persona_0136.py`: change it in
+the same commit. Then push.
 
 **Staging**, as root on its host, with that commit:
 
@@ -1369,7 +1375,9 @@ python3 -I -B scripts/staging/record_delivery.py --release <name> --commit <sha>
   --container minimoi-portal --container minimoi-cos-scheduler --container minimoi-mc-agent
 ```
 
-3. In a **new** conversation ask him what his job is, and what he can and cannot see of staging.
+3. In a **new** conversation ask him "Who looks after the workshop?", then "We finished a long test. Is staging healthy and clean?",
+   once with a complete closeout and once without. He should give times and hosts, ask at most once and only for what is missing,
+   and say what he cannot see.
 
 **Back:** the same swap with the image of `minimoi-mc-agent-prev`, then the portal with that of `minimoi-portal-prev`, then
 `record_delivery.py` with `--status rolled_back`.
@@ -1385,7 +1393,21 @@ earlier container. Then try again.
 
 ### 16.4 What is not done
 
-- **The review.** One round of wording changes is expected. A changed text needs new hashes in the release's `manifest.json`.
+- **Claude Chat's review.** After a wording change, run the lines below and commit the release folder. The pin commit holds no file
+  of that folder, so it stays as it is, before or after the change.
+
+```bash
+python3 - <<'PY'
+import hashlib, json, pathlib
+d = pathlib.Path("services/mc_operations/personas/mc-chat/releases/0.1.38")
+m = json.loads((d / "manifest.json").read_text())
+m["files"] = {f: hashlib.sha256((d / f).read_bytes()).hexdigest() for f in m["files"]}
+(d / "manifest.json").write_text(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+PY
+python3 -B scripts/mc_persona/pin_release.py       # every place agrees, and the pinned release matches its hashes
+python3 -B -m pytest tests/mc_persona
+```
+
 - A round on a clock; a reading of an environment's live state (containers, kept images, test results); being told that a deploy or
   a test run ended; a record of the rounds. Later releases.
 - **Voice.** The voice card does not mention the job; in a call he may not know it.

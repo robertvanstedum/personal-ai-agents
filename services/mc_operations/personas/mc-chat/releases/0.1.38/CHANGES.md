@@ -1,12 +1,12 @@
-# 0.1.38: running the workshop well is his job (CANDIDATE, not pinned)
+# 0.1.38: running the workshop well is his job (CANDIDATE)
 
-24 December 2026 · Claude Code · issue 974. Base: 0.1.36, the pinned release. Not 0.1.37: that candidate was never pinned, and this release carries only the job role. The numbering skips it; its card is not in here. The role text is under review and one round of wording changes is expected.
+24 December 2026 · Claude Code · issue 974. Base: 0.1.36, the pinned release at the time. Not 0.1.37: that candidate was never pinned, and this release carries only the job role. The numbering skips it; its card is not in here. Changed after Codex's review the same day: read the existing closeout before asking, ask only for what is missing, give a record's time and host, and no promise of a watch.
 
 - **New card, mc-workshop.** What he answers for in production, on staging and on the workstation; what he does about it today; what stays as it is. It names no tool, because production does not have all of staging's: he has no work threads, asks in his own words or escalation levels there until the release turns them on. It gives no tool, no permission and no clock.
 - **One line in AGENTS**, in the opening: "Running the workshop well is your job: see the mc-workshop skill." Two passages gave way: "Not a page of every issue, source and caveat, but:" in the example under "How to answer" (the sentence before it already says so; now "Answer:"), and "The tool works on every model route." in the cards line (the tool's own description says it). No rule was dropped. Injected each turn: 9,984 characters of 10,000 (0.1.36: 9,998).
 - **Everything else is byte-identical to 0.1.36**: SOUL.md, RUNTIME, the voice card and the five other cards. The voice card does not mention the job.
 
-Not pinned: pin.json, the image and the tool catalogue still name 0.1.36's cards. `scripts/mc_persona/pin_release.py 0.1.38` moves them together (specs/mm13-path2.md, section 16).
+pin.json says which release is pinned. `scripts/mc_persona/pin_release.py 0.1.38` moves the pin, the image and the tool catalogue together (specs/mm13-path2.md, section 16).
 
 # 0.1.36: a vague message gets a question, even with state attached
 
