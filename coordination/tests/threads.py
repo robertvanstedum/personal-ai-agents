@@ -69,7 +69,9 @@ same = portal.open("owner", cid(), "conversation", "c-1", "Other title", "Ask Co
 assert same["work"] == work and not same["created"]
 refused("key_conflict", portal.open, "owner", cid(), "conversation", "c-1", "x", "Something else.", "mc")
 refused("forbidden", portal.open, "codex", cid(), "conversation", "c-2", "x", "An agent cannot open work.", "mc")
-refused("not_enabled", portal.open, "owner", cid(), "conversation", "c-3", "x", "Private.", "mc", domain="career")
+career = portal.open("owner", cid(), "conversation", "c-3", "x", "Private.", "mc", domain="career")["work"]
+assert portal.read(career, "owner")["work"]["domain"] == "career" and portal.read(work, "owner")["work"]["domain"] == "platform"
+refused("not_found", portal.read, career, "codex")            # its members only, as on any work
 assert str(portal.find("owner", "conversation", "c-1")) == work and portal.find("owner", "conversation", "nope") is None
 print("PASS open is the owner's, keeps the words whole and returns the same work for the same source")
 

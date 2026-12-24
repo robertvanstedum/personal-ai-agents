@@ -219,7 +219,7 @@ export function runBoundSealer({key = randomBytes(32), entries = new Map(), now 
 const okText = s => typeof s === 'string' && s === s.trim() && !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/u.test(s);
 // Written text (an issue body, a comment) may span lines: a line break and a tab are allowed there and nowhere else
 // (#395: every issue MC proposed in prod was refused for its line breaks). Mirrored in core/mc_tools/catalogue.py.
-const MULTILINE = new Set(['minimoi_repository_save.content','minimoi_planning_write.content','minimoi_work_save.content','minimoi_issue_create.body', 'minimoi_issue_update.body', 'minimoi_issue_comment.summary']);
+const MULTILINE = new Set(['minimoi_repository_save.content','minimoi_planning_write.content','minimoi_work_save.content','minimoi_issue_create.body', 'minimoi_issue_update.body', 'minimoi_issue_comment.summary', 'minimoi_thread_ask.text']);
 // Preserve Markdown indentation, final newline and CRLF verbatim. Only CRLF (not a lone CR)
 // is a line break; all other forbidden controls and invisible characters stay forbidden.
 const okLines = s => typeof s === 'string' && s.trim().length > 0 &&
@@ -272,6 +272,10 @@ function checkValue(spec, v, multiline = false) {
     if (!Array.isArray(v) || v.length < spec.minItems || v.length > spec.maxItems) return false;
     if (spec.uniqueItems && new Set(v.map(x => JSON.stringify(x))).size !== v.length) return false;
     return v.every(item => checkValue(spec.items, item));
+  }
+  if (spec.type === 'object') {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || spec.required.some(k => !Object.hasOwn(v, k))) return false;
+    return Object.keys(v).every(k => Object.hasOwn(spec.properties, k) && checkValue(spec.properties[k], v[k]));
   }
   return false;
 }

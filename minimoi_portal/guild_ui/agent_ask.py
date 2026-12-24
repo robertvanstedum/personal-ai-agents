@@ -659,13 +659,15 @@ class AskService:
         st = self.manager_status(to)
         return not (st and (st.get("error") or st.get("state") not in ("idle", "busy")))          # a blocked, offline or mismatched manager is not a listener, whatever the marker says
 
-    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None, *, approval=None) -> list[dict]:
+    def ask(self, conv: dict, note: dict, note_id: str, to: list[str], files=None, evidence=None, attachment=None, *, approval=None, request_kind="ask") -> list[dict]:
         """One request per recipient, written to the ledger with a stable id from the kept note (so a retry of the whole turn can never make a second one). Each recipient has its
         OWN outcome: a failure for one never hides that another was recorded (and possibly already picked up)."""
         made = []
         from . import saved_handoff, work_threads
         if approval is None and work_threads.enabled():          # Spec 60: the ask goes on the work thread, no approval
-            return work_threads.ask(self, conv, note, note_id, to, attachment=attachment, files=files)
+            return work_threads.ask(self, conv, note, note_id, to, attachment=attachment, files=files, request_kind=request_kind)
+        if request_kind != "ask":
+            return [dict(ok=False, to=who, request_id=None, error="Only a work thread carries a work request. Nothing was sent.") for who in to]
         if os.getenv("MINIMOI_HANDOFF_13") == "1" and approval is not saved_handoff.CAPABILITY:
             if note.get("page") != "voice" and (note.get("context") or {}).get("page") != "voice":
                 return [dict(ok=False, to=who, request_id=None,
@@ -907,7 +909,7 @@ class AskService:
                              "listening": self.listening(r["to"]), "needs_you": bool(doc["needs_you"])})
             if trail is not None and r.get("conversation_id") == conv["id"]:
                 trail.append(project(doc, requests[-1]["listening"]))
-                if doc["needs_you"] and r.get("origin") == "owner_message_via_mc" and os.getenv("MINIMOI_HANDOFF_13") == "1":
+                if doc["needs_you"] and r.get("origin") in ar.RELAYED_ORIGINS and os.getenv("MINIMOI_HANDOFF_13") == "1":
                     from .handoff_continuity import reply_id
                     event = doc["needs_you"]
                     child = reply_id(r["request_id"], event["event_id"], r["to"])

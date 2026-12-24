@@ -49,6 +49,12 @@ CALLS = (
     "follow_up_v1(text,uuid,text,uuid,bigint)",
     "pending_v2(text,text)",
     "track_v1(text,text,integer)",
+    "lead_ask_v1(text,uuid,text,uuid,text,text[],integer)",
+    "plan_v1(text,uuid,text,bigint,jsonb)",
+    "steps_due_v1(text,text)",
+    "advance_v1(text,uuid,text,bigint,text,integer)",
+    "plans_v1(text,uuid,text)",
+    "mark_work_v1(text,uuid,text,bigint[])",
 )
 
 
@@ -69,7 +75,9 @@ def install(dsn):
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
                                                   "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
                                                   "threads_step9.sql", "threads_step10.sql",
-                                                  "threads_step11.sql"]:
+                                                  "threads_step11.sql", "threads_step12.sql",
+                                                  "threads_step13.sql", "threads_step14.sql",
+                                                  "threads_step15.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -187,8 +195,9 @@ class Threads:
         return self._call("SELECT work_threads.open_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, actor, str(command), source_kind, source_key, title, domain, lead, body))
 
-    def post(self, work, actor, command, kind, body, target=None, reply_no=None, *, bind=None):
-        """A binding failure must roll back a new ask before agents can see it."""
+    def post(self, work, actor, command, kind, body, target=None, reply_no=None, *, bind=None, request_kind="ask"):
+        """A binding failure must roll back a new ask before agents can see it. ``request_kind`` work: the ask may
+        change files; marked in this same transaction (mark_work_v1)."""
         def remember(cur, posted):
             cur.execute("SELECT work_threads.read_v1(%s,%s,%s,%s,%s)",
                         (self.installation, str(work), actor, posted["no"] - 1, 1))
@@ -196,9 +205,18 @@ class Threads:
             if (message["no"], message["author"], message["kind"], message["target"]) != (posted["no"], actor, "ask", target):
                 raise ValueError("unconfirmed ask")
             bind(message)
+
+        def settle(cur, posted):
+            if request_kind == "work":
+                self._mark_work(cur, work, actor, [posted["no"]])
+            if bind:
+                remember(cur, posted)
         return self._call("SELECT work_threads.post_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), kind, body, target, reply_no, None),
-                          before_commit=remember if bind else None)
+                          before_commit=settle if bind or request_kind == "work" else None)
+
+    def _mark_work(self, cur, work, actor, numbers):
+        cur.execute("SELECT work_threads.mark_work_v1(%s,%s,%s,%s)", (self.installation, str(work), actor, numbers))
 
     def member(self, work, actor, command, op, participant):
         return self._call("SELECT work_threads.member_v1(%s,%s,%s,%s,%s,%s)",
@@ -298,6 +316,37 @@ class Threads:
         """The same words to several members as one command: every ask or none."""
         return self._call("SELECT work_threads.brief_v1(%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
+
+    def lead_ask(self, work, actor, command, body, targets, pickup_within_s=120, steps=None, request_kind="ask"):
+        """The lead's own words to one or several members, every ask or none. The record marks each ask as his own
+        (``origin`` lead_own_words). Refused: a work he does not lead, one no person opened, and one that is not open.
+        ``steps`` (plan) are named in the same transaction: the ask is never on the work without them.
+        ``request_kind`` work: they may change files, marked in the same transaction too."""
+        def settle(cur, made):
+            if request_kind == "work":
+                self._mark_work(cur, work, actor, [a["no"] for a in made["asks"]])
+            if steps:
+                cur.execute("SELECT work_threads.plan_v1(%s,%s,%s,%s,%s::jsonb)",
+                            (self.installation, str(work), actor, made["asks"][0]["no"], json.dumps(steps)))
+        return self._call("SELECT work_threads.lead_ask_v1(%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s),
+                          before_commit=settle if steps or request_kind == "work" else None)
+
+    def plan(self, work, actor, ask_no, steps):
+        """Name what follows an unanswered ask: a list of {target, body, after, on, kind}. They can't be changed afterwards."""
+        return self._call("SELECT work_threads.plan_v1(%s,%s,%s,%s,%s::jsonb)",
+                          (self.installation, str(work), actor, ask_no, json.dumps(steps)))
+
+    def steps_due(self, actor):
+        return self._call("SELECT work_threads.steps_due_v1(%s,%s)", (self.installation, actor))
+
+    def advance(self, work, actor, ask_no, outcome, pickup_within_s=120):
+        """Record how a step ended and post the step named for that, once. ``outcome``: done, defect, blocked or unclear."""
+        return self._call("SELECT work_threads.advance_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, ask_no, outcome, pickup_within_s))
+
+    def plans(self, work, actor):
+        return self._call("SELECT work_threads.plans_v1(%s,%s,%s)", (self.installation, str(work), actor))
 
     def pickup(self, work, actor, ask_no, lease_s=300):
         """The recipient has the ask. Safe to repeat: after a lost reply, a reconnect, or as a sign of life."""

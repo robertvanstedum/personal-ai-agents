@@ -213,6 +213,7 @@ class CatalogueTests(unittest.TestCase):
             "minimoi_issue_update": {"number": 402},
             "minimoi_issue_comment": {"number": 402, "refs": ["guild:3"]},
             "minimoi_owner_telegram": {},
+            "minimoi_thread_ask": {"thread": "T-1a2b3c4d", "to": ["codex"]},
         }
         for name, field in catalogue.MULTILINE:
             base = examples[name]

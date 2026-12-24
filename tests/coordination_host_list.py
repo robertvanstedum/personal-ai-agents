@@ -33,7 +33,7 @@ store.stop(made[200], "owner", uuid.uuid4())
 
 page = lambda **kw: store.works_page("owner", **kw)
 first = page()
-assert first["counts"] == {"all": N, "waiting": 5, "open": N - 1, "stopped": 1, "concluded": 0}, first["counts"]
+assert first["counts"] == {"all": N, "waiting": 5, "for_lead": 0, "open": N - 1, "stopped": 1, "concluded": 0}, first["counts"]
 assert len(first["waiting"]) == 5 and all(w["needs_owner"] and w["pending"] == 1 for w in first["waiting"])
 assert len(first["rows"]) == 50 and first["matched"] == N - 5
 

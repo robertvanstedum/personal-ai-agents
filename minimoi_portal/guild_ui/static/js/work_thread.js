@@ -34,12 +34,12 @@ function line(i) {
   }
   const meta = el('div', 'meta');
   meta.append(`#${m.no} `, el('span', 'who', names[m.author] || m.author));
-  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `asks ${names[m.target] || m.target}`, answer: `answered #${m.reply_no}` };
+  const what = { proposal: 'proposes', decision: 'decided', approval: 'decided', result: 'reports', request: 'asked for this', note: 'added', ask: `${{ lead_own_words: 'asked, in his own words,', rule_next_step: 'asked by rule, as a named next step,' }[m.origin] || 'asks'} ${names[m.target] || m.target}${m.request_kind === 'work' ? ', who may change files in its own worktree' : ''}`, answer: `answered #${m.reply_no}` };
   meta.append(` ${what[m.kind] || m.kind} · ${new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   // An ask usually repeats the owner's words just above it: say so once instead of printing them twice.
   let said = null;
   for (let j = i - 1; j >= 0 && j >= i - 10 && said === null; j--) if (all[j].kind === 'request' || all[j].kind === 'note') said = all[j].body;
-  if (m.kind === 'ask' && m.body === said) li.append(meta);
+  if (m.kind === 'ask' && !m.origin && m.body === said) li.append(meta);
   else li.append(meta, el('p', 'wt-body', m.body));
   return li;
 }
@@ -221,7 +221,7 @@ function show(view) {
   $('reached').textContent = view.cursors.filter(c => c.participant !== 'mc' && c.participant !== 'owner' && c.through)
     .map(c => `${names[c.participant] || c.participant} has received up to #${c.through}`).join(' · ');
   report();
-  $('waiting').replaceChildren(...(view.waiting || []).map(w => askLine(w, view)));
+  $('waiting').replaceChildren(...(view.waiting || []).map(w => askLine(w, view)), ...(view.next_steps || []).map(s => el('li', '', s)));
   proposals(view);
   outcome(view);
   attention(view);

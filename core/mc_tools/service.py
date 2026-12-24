@@ -408,6 +408,7 @@ class ToolService:
         # agent_ask(conversation_id, note_text, note_request_id, to) -> (made, words), with agent_ask.check(note_text,
         # to) -> None | (code, words): the front door (portal wiring, AgentAsker), or None while asking the agents is off.
         self.agent_ask = agent_ask
+        self.thread_ask = None                        # work_threads.ThreadAsker, set by the portal wiring; None: off
         self.build_log = build_log                    # domains.guild.queue_store.QueueStore (the Build Log), or None
         # activity_update: core.activity.writer.ActivityWriter for guild-build's update part (CoS 1.2 spec section 4.4),
         # or None while MC's build update is off.
@@ -1630,10 +1631,18 @@ class ToolService:
         kept_here = self._kept_here(text, "nothing was sent to anyone")
         if kept_here:
             return kept_here
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        if work:
+            if not on_threads or not work_threads.work_on():
+                return result("refused", "work_requests_off", "Work requests are switched off here: an agent can only answer, not "
+                              "change files. Nothing was sent. Say so, or send his message as an ordinary ask if that helps him.")
+            if work_threads.REPLY.fullmatch(text) or work_threads.paired_checks(text):
+                return result("refused", "work_request_unsuitable", "A reply to an agent's question and a paired check are not work "
+                              "requests. Leave kind out. Nothing was sent.")
         b, pr_attachment, pr_words = self._pr_attachment(caller, b, text)   # read before the effect begins (finding 3)
         edition = hashlib.sha256(text.encode("utf-8")).hexdigest()
         canonical = {"to": to, "source": {"conversation": b.conversation_id, "note": b.note_request_id,
-                                          "edition": edition}}
+                                          "edition": edition}, **work}
         op = self._operation_id(b, "agent.ask.owner_note", canonical)
         effect = lease = None
         with self._tx() as conn:
@@ -1646,7 +1655,7 @@ class ToolService:
                                                        operation_id=op, worker=self.worker)
         try:
             made, words = self.agent_ask(b.conversation_id, text, b.note_request_id, to,
-                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}))
+                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}), **work)
             words = self._pr_words(words, made, pr_attachment, pr_words)
         except Exception:
             _log.exception("mc tools: agent ask outcome unknown")
@@ -1678,6 +1687,87 @@ class ToolService:
                         else ("done", "asked_partly") if True in ok else ("refused", "agent_ask_not_recorded"))
         return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery. "
                       "Their pickup and reports come back into this conversation on their own.", data)
+
+    # ── tier 2: MC asks in his own words (specs/mm13-path2.md section 4) ─────────────────────────────────────────
+    def _thread_ask(self, args, caller, observation):
+        """MC's own words to agents on one work thread the owner opened and MC leads. No message from the owner is needed
+        for the ask itself, and it carries no authority of his: the record marks it as MC's own, not these arguments.
+        Refused: inside a meeting (by ``_bind``, as every write is), when the owner said to keep it here, an unknown or foreign thread, one that is not
+        open, and an agent that can't be asked. One turn's repeat of the same ask is the same ask."""
+        from . import work_threads_read
+        if self.thread_ask is None or not self.thread_ask.on():
+            return result("refused", "work_threads_off", "Work threads are off here, so nothing was sent. Say so.")
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        steps, message = args.get("next_steps"), args.get("message")
+        if (not steps or {"to", "text", "kind"} & set(args)) if message is not None else (
+                not {"to", "text"} <= set(args) or (steps and len(args["to"]) != 1)):
+            return result("refused", "tool_arguments_invalid", "Give to and text for an ask, or message and next_steps to add "
+                          "steps to an ask that is still open. An ask with next_steps goes to one agent. Nothing was sent.")
+        try:
+            ref = work_threads_read.check({"thread": args["thread"]})["thread"]
+        except work_threads_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        note, refusal = self._owner_words(b)             # unreadable: he may have said to keep it here, so nothing goes
+        refusal = refusal or self._kept_here(note, "nothing was sent to anyone")
+        if refusal:
+            return refusal
+        targets = [a for a in ASK_AGENTS if a in args.get("to", ())]
+        words = args.get("text", "")
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        canonical = {"thread": ref, **work, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),
+                     **({"message": message} if message is not None else {}),
+                     **({"steps": hashlib.sha256(json.dumps(steps, sort_keys=True).encode("utf-8")).hexdigest()} if steps else {})}
+        op = self._operation_id(b, "agent.ask.own_words", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("agent.ask.own_words", canonical),
+                                                       operation_id=op, worker=self.worker)
+        try:
+            made = self.thread_ask.ask(ref, words, targets, op,             # op is its command: never a second ask
+                                       **({"message": message, "steps": steps} if steps else {}), **work)
+        except Exception:
+            _log.exception("mc tools: thread ask outcome unknown")
+            made = None
+        outcome = {"thread": ref, "asks": (made or {}).get("asks", [])}
+        with self._tx() as conn:
+            if made is None:
+                if effect is not None:
+                    effect.unknown(conn)
+                elif lease is not None:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+            elif effect is not None:
+                effect.finish(conn, "thread_ask", outcome, verified=made["ok"])
+            elif lease is not None:
+                evidence = effects.record_evidence(conn, b.context(), op, "thread_ask", outcome)
+                effects.RECEIPTS.finish(conn, lease, "verified" if made["ok"] else "failed", evidence_refs=(evidence,))
+        if made is None:
+            return result("unknown", "thread_ask_unconfirmed", "MiniMoi could not confirm whether the ask reached the thread. "
+                          f"Read {ref} with minimoi_work_threads before anything else; do not ask again first.", outcome)
+        if not made["ok"]:
+            return result("refused", made["code"], made["error"], outcome)
+        lines = [f"Message {a['message']} to {a['name']}: " + ("its connection is up, so it should collect this shortly."
+                 if a["listening"] else "its connection has not been seen just now; the ask waits until it is.") for a in made["asks"]]
+        if work:
+            lines.append("Marked as work: each agent may change files in its own worktree and branch, never main or production.")
+        if made["paused"]:
+            lines.append("The thread reached its message limit and is now paused: nothing goes out until the owner resumes it.")
+        if steps:
+            lines.append(f"Next steps fixed: {len(steps)}. Each is queued by rule when the step before it ends as named. Anything "
+                         "else stops the plan and waits for you.")
+        if message is not None:
+            return result("done", "steps_named", f"On work thread {ref}, added to the ask in message {message}.\n" + lines[-1],
+                          {**outcome, "paused": made["paused"]})
+        return result("done", "asked", f"On work thread {ref}, marked as your own words and not the owner's.\n" + "\n".join(lines) +
+                      "\nThis says it is on the thread, not that anyone read it. The answers come back on the thread and into the "
+                      "conversation it belongs to.", {**outcome, "paused": made["paused"]})
 
     # ── tier 2: owner preferences (spec §10.1–10.2, M1.3) ────────────────────────────────────────────────────
     def _operation_id(self, b, capability, canonical) -> str:

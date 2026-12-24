@@ -71,6 +71,8 @@ def agent_root(agent):
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
 WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
+# The same list as core/agent_requests/ledger.RELAYED_ORIGINS: whose words a pulled request carries.
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50
@@ -91,6 +93,7 @@ _RID = re.compile(r"^r-[0-9a-f]{20,40}$")
 _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _EID = re.compile(r"^[0-9a-f]{8,40}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as core/agent_requests/ledger.valid_thread
+KINDS = ("ask", "brief", "work")
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
@@ -267,7 +270,7 @@ def _delivery():
 
 def create_relayed(root, r):
     """Create one request pulled from production in the ledger at ``root`` with the same id and content, exactly as
-    ``create_request(frm="mc", origin="owner_message_via_mc")`` writes it: the request file once, its first delivery
+    ``create_request(frm="mc")`` writes it, with the origin the pull names (none named: the owner's message): the request file once, its first delivery
     event, then the recipient's wake hint. True when it is there with that content (new or already); False when the
     pull does not check out (bad fields, or content that does not match production's hash) or the id holds another
     request. Raises OSError when the disk refuses, so it is neither acked nor remembered."""
@@ -281,8 +284,11 @@ def create_relayed(root, r):
             or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", action)
             or not (cid is None or (type(cid) is str and _CID.match(cid)))):
         return False
+    origin = r.get("origin", RELAYED_ORIGINS[0])
+    if origin not in RELAYED_ORIGINS:
+        return False
     body = {"v": 1, "request_id": rid, "from": "mc", "to": to, "action": action, "conversation_id": cid,
-            "topic_id": None, "pointer": None, "origin": "owner_message_via_mc"}
+            "topic_id": None, "pointer": None, "origin": origin}
     envelope = r.get("envelope")
     if envelope is not None:                                  # a typed request: review or analysis only, never a build
         if (type(envelope) is not dict or envelope.get("purpose") not in ("review", "analysis")
@@ -322,6 +328,12 @@ def create_relayed(root, r):
         if type(thread) is not str or not _THREAD.fullmatch(thread) or (named and named.group(1) != thread):
             return False
         request["thread"] = thread
+    kind = r.get("kind")
+    if kind is not None:                                      # what it asks for (core/agent_requests/ledger.KINDS): work belongs to a work thread
+        if type(kind) is not str or kind not in KINDS or (kind == "work" and thread is None):
+            return False
+        if kind != "ask":
+            request["kind"] = kind
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)

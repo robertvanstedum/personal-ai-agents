@@ -59,6 +59,8 @@ def snapshot(service, policy_tools, offered_tools):
         "minimoi_build_log_item": [(getattr(getattr(service, "readings", None), "queue", None) is not None,
                                     "build_log_unavailable")],
         "minimoi_work_threads": [(_threads_on(service), "work_threads_off")],
+        "minimoi_thread_ask": [(getattr(service, "thread_ask", None) is not None and service.thread_ask.on(), "work_threads_off"),
+                               (service.read_owner_note is not None, "owner_note_reader_unavailable")],
         "minimoi_open_card": [(_cards_readable(), "cards_unavailable")],
         "minimoi_vault_search": [(getattr(service, "vault_search", None) is not None, "vault_search_unavailable")],
         "minimoi_shared_lookup": [(_planning_on(), "planning_lookup_unavailable")],
