@@ -1118,3 +1118,45 @@ already marked keep the mark and the rules.
   the record shows it.
 
 **Tests.** `tests/mc_tools/test_career_mark.py`, `tests/guild/shop_floor/test_career_mark_turn.py`, `coordination/tests/threads.py`.
+
+## 13. What a release does with the connections' code
+
+**Why.** The release check splits `core/mc_delegation_runner/` into files the portal loads, where a change rebuilds the portal, and
+files only the Mac runs, where a change releases nothing. Everything in `core/agent_requests/` counted as portal code and could
+use only the first kind. Since section 6 the connections use two of the second kind: `runner.py` to end a process group, and
+`commands.py` for the builder's sandbox and command rules. The check failed, and it was right to: by its own lists, a change to
+either file would have reached portal code without a release.
+
+**What was wrong was the list, not the imports.** The portal loads ten files of `core/agent_requests/` besides `__init__.py`: the
+ledger, the parties, the evidence files, direct contact and what those use. It never loads the six that start, resume and end the
+agents' own programs: `claude_stream.py`, `codex_app_server.py`, `connection.py`, `processes.py`, `thread_sessions.py` and
+`work_trees.py`. Those run on the Mac, started by `scripts/agent_connection.py` from its own installed copy. Seen two ways: by
+following the imports of the portal, the supervisor and the scheduler image, and by importing the portal's modules and listing
+what was loaded.
+
+### 13.1 What is there
+
+`AGENT_CONNECTION_LOCAL_FILES` in `scripts/ci/classify_release.py` names the six. A change to one of them releases nothing; the
+operator reinstalls the connection, as for the Mac runner. Before, it rebuilt a portal that does not use them. Any other file in the
+folder, and any new one, still rebuilds the portal. No running code changed.
+
+**Not chosen: moving the shared helpers to a module both sides own.** It would hold process signals, the builder's sandbox and its
+command rules, which is most of what `commands.py` decides, and it would be listed as portal code that no portal loads. There is
+one copy of each now, and it stays with the runner.
+
+### 13.2 What holds it
+
+| Rule | Test in `tests/test_release_classifier.py` |
+|---|---|
+| Only the two Mac tools import one of the six, late and relative imports included | `test_only_the_macs_own_tools_import_the_connection_files` |
+| No live service reaches one, through any chain of imports | `test_live_services_reach_only_the_runner_files_they_release` |
+| The six may use `runner.py` and `commands.py` of the Mac's runner files and no other, so not the file that can push | `test_mc_runner_has_no_unclassified_production_consumer` |
+| The six release nothing; every neighbour releases the portal | `test_a_change_to_the_mac_connections_releases_nothing_and_its_neighbours_release_the_portal` |
+
+The check that failed existed when section 6 was built. It runs on every push to a branch in GitHub and first in every release;
+section 6 was tested with other folders only.
+
+### 13.3 Open
+
+A change to `runner.py` or `commands.py` reaches the connections only when an operator reinstalls them. Nothing says that an
+installed copy is behind.
