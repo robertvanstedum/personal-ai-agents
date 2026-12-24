@@ -347,7 +347,8 @@ class OnTheRecord(RecordBase, unittest.TestCase):
         self.assertEqual((row["thread"], row["state"], row["agents"], row["waits_for_owner"]),
                          (ref, "open", ["claude-code", "codex"], False))
         self.assertNotEqual(row["opened"], "unknown")
-        self.assertEqual(row["open_asks"], [{"message": numbers["claude-code"], "to": "claude-code", "state": "picked_up"}])
+        self.assertEqual(row["open_asks"], [{"message": numbers["claude-code"], "to": "claude-code", "state": "picked_up",
+                                              "handed_over": None}])
         self.assertIn("Codex is connected", listed["message"])
         self.assertIn("Claude Code is not connected, never seen", listed["message"])
 
@@ -378,7 +379,7 @@ class OnTheRecord(RecordBase, unittest.TestCase):
         self.db.stop(work, "owner", new())
         row = self.read(state="stopped")["data"]["threads"][0]
         self.assertEqual([a["message"] for a in row["open_asks"]], [second])
-        self.assertIn("its pickup is not tracked", self.read(thread=made["ref"])["message"])
+        self.assertIn("on the thread, not handed to the agent yet", self.read(thread=made["ref"])["message"])
 
     def late(self, work, *, quiet=False):
         """The clock passes the pickup limit, or the picked-up agent's limit, of every ask on this work."""

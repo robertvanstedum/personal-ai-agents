@@ -1006,6 +1006,7 @@ owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass)
 |---|---|---|
 | The connection program of Codex's standing session hands over only requests with origin `owner_message_via_mc`. MC's own asks (`mc_own_words`) and named steps (`mc_next_step`) are held as `outside_relay`. Nobody is told: MC reads "its connection is up, so it should collect this shortly", and the thread follows up three times | Run 111652Z, asks 5, 8 and 10 never picked up while Codex was idle; the check in that program's `core/agent_requests/connection.py` | Open. Comes with the update of the Mac programs. After it, name Codex in `OWN_ASK_AGENT` and run T2 and T4 again |
 | A request held that way stays queued after its thread is concluded | `T-7beea096`, ask 5 | Open. A later update could deliver it; here it is one sum |
+| An ask the owner made in Master Craftsman's chat was never sent. T1 to T5 did not see it, because none of them makes one | `T-ac9cc18a`, message 3: on the thread, no request on the ledger | Fixed in the repository, 12.9. Not deployed |
 | MC told the owner to type "Start a new work thread with Codex about …", which the portal refuses | Run 110940Z, T3; the portal's own check of that sentence | Fixed on the branch, in the tool's description, with a test. Not deployed: the portal and MC's container both carry that file |
 | The steps under MC's replies read "Ran a command", not "Read the work threads" and the like | Every T run | Open. The record on the host names the tool |
 
@@ -1110,7 +1111,8 @@ already marked keep the mark and the rules.
 
 ### 12.8 Not done
 
-- Nothing ran on staging, and no real message went through a real Master Craftsman.
+- On staging a message in the chat opened a marked thread, and the rules went with asks typed on the thread page. An ask typed in the
+  chat has not been seen to arrive there yet (12.9).
 - The sentences are English only.
 - The All work page does not show the mark. Its list comes from a database function that does not return the domain.
 - No warning when a thread looks like career material and is not marked. That would be detection.
@@ -1118,6 +1120,46 @@ already marked keep the mark and the rules.
   the record shows it.
 
 **Tests.** `tests/mc_tools/test_career_mark.py`, `tests/guild/shop_floor/test_career_mark_turn.py`, `coordination/tests/threads.py`.
+
+### 12.9 Found on staging: an ask made in the chat was never sent
+
+24 December 2026. "Start a career thread and ask Claude Code …" opened the marked thread, and the ask was on it as message 3. No
+request was made, and Master Craftsman said that the answer was pending.
+
+**The cause is older than the career mark and wider than it.** The portal has `MINIMOI_THREAD_DELEGATION_SINCE` set, the time from
+which it follows asks. It was added on 22 December so that three old asks would not be taken up. The code never read the time:
+with any value set, `to_send` and `follow` in `work_delegation.py` left out every ask that carries no brief id, however new.
+
+| Ask | Has a brief id | Sent before the fix |
+|---|---|---|
+| Typed by the owner in the chat, also through Chief of Staff, first or later, on a marked thread or not | no | **never** |
+| For a corrected report, when his later words change an answer (`record_review`) | no | **never** |
+| Typed on the thread page; a correction of one | yes | yes |
+| Master Craftsman's own words, and named next steps | yes | yes |
+
+T1 to T5 passed because they open their thread on the thread page and otherwise use Master Craftsman's own asks. Where the setting
+is absent, every ask was sent.
+
+**The rule now.**
+
+- An ask from the set time on is sent and followed, however it was posted. An older one without a brief id is still left alone.
+- An older one is called what it is, on the thread page, in `minimoi_work_threads` and in Master Craftsman's guidance: not sent, and
+  no answer is coming. To send it, the owner asks again, or corrects it on the page.
+- An ask on the thread for which no request exists yet reads "on the thread, not handed to the agent yet", where the record alone
+  said "sent". The field is `handed_over`. His guidance tells him not to say that the agent has it.
+- If the setting is no time, or lies in the future, a new chat ask is refused before it is recorded, and the owner is told.
+
+**To install.** First the thread installation: `threads_step18.sql`, one function, no table change, safe to run again. Then the portal,
+and Master Craftsman's container if it carries `core/mc_tools`. Without step 18 asks are sent all the same, but a missing pickup of a
+chat ask is not followed up. **At the swap, asks made in the chat since the set time go out**, if their thread is open and they have
+no answer. To prevent that, conclude those threads or set the time to the moment of the swap; the older asks then read as not sent.
+
+**Rollback.** The earlier portal, then `DROP FUNCTION work_threads.track_v2(text,text,integer,timestamptz);`.
+
+**To prove on staging.** Type an ask in the chat, once in a new conversation and once in one with a thread; each must be answered.
+The thread cases should get such a case: they have none.
+
+**Tests.** `tests/mc_tools/test_chat_ask_is_sent.py`, `tests/guild/shop_floor/test_spec60_isolation.py`.
 
 ## 13. What a release does with the connections' code
 

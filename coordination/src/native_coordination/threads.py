@@ -49,6 +49,7 @@ CALLS = (
     "follow_up_v1(text,uuid,text,uuid,bigint)",
     "pending_v2(text,text)",
     "track_v1(text,text,integer)",
+    "track_v2(text,text,integer,timestamptz)",
     "lead_ask_v1(text,uuid,text,uuid,text,text[],integer)",
     "plan_v1(text,uuid,text,bigint,jsonb)",
     "steps_due_v1(text,text)",
@@ -87,7 +88,7 @@ def install(dsn):
                                                   "threads_step11.sql", "threads_step12.sql",
                                                   "threads_step13.sql", "threads_step14.sql",
                                                   "threads_step15.sql", "threads_step16.sql",
-                                                  "threads_step17.sql"]:
+                                                  "threads_step17.sql", "threads_step18.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -391,8 +392,11 @@ class Threads:
     def asks(self, work, actor):
         return self._call("SELECT work_threads.asks_v1(%s,%s,%s)", (self.installation, str(work), actor))
 
-    def track(self, actor, pickup_within_s=120):
-        """Follow every unanswered ask on the lead's open work, including those posted with post(). Adds nothing twice."""
+    def track(self, actor, pickup_within_s=120, since=None):
+        """Follow every unanswered ask on the lead's open work, including those posted with post(). Adds nothing twice.
+        With ``since``, a time, only the asks posted from then on (step 18)."""
+        if since is not None:
+            return self._call("SELECT work_threads.track_v2(%s,%s,%s,%s)", (self.installation, actor, pickup_within_s, since))
         return self._call("SELECT work_threads.track_v1(%s,%s,%s)", (self.installation, actor, pickup_within_s))
 
     def overdue(self, actor):

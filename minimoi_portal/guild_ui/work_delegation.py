@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import datetime, timezone
 
 from core import agent_requests as ar
 
@@ -35,22 +36,80 @@ WORDS = {
     "cancelled": "cancelled",
     "revoked": "no longer on this work",
 }
+NOT_SENT = ("not sent: it is from before this portal began to send asks this way, so the agent never got it and no answer is "
+            "coming. It has to be asked again")
+NOT_HANDED = "on the thread, not handed to the agent yet"
 
 
 def on():
     return os.environ.get("MINIMOI_THREAD_DELEGATION") == "1"
 
 
-def isolate_legacy():
-    """When set, follow() does not adopt unanswered asks that were never a Spec 60 brief."""
-    return bool(os.environ.get("MINIMOI_THREAD_DELEGATION_SINCE"))
+def since():
+    """When this portal began to follow and send asks (MINIMOI_THREAD_DELEGATION_SINCE), or None when every ask counts.
+    An ask from before then that was no brief is left alone. One from then on is sent however it was posted. A value that
+    is no time counts as a time that never comes: ``refusal`` then stops new asks before they are recorded."""
+    value = (os.environ.get("MINIMOI_THREAD_DELEGATION_SINCE") or "").strip()
+    if not value:
+        return None
+    try:
+        found = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+    except ValueError:
+        LOG.error("MINIMOI_THREAD_DELEGATION_SINCE is not a time")
+        return datetime.max.replace(tzinfo=timezone.utc)
+
+
+def refusal():
+    """Why an ask posted now would stay on the thread unsent, or None. Said before it is recorded."""
+    start = since() if on() else None
+    if start and start > datetime.now(timezone.utc):
+        return "Sending from work threads has no valid start time here, so nothing can be sent. Nothing was recorded."
+
+
+def _too_old(a, start):
+    """``a`` is a row of store.asks()."""
+    return bool(start) and not a.get("brief") and datetime.fromisoformat(a["sent_at"]) < start
+
+
+def _ours(store, rows):
+    """The waiting rows without the asks from before ``since``. A work whose times cannot be read waits for the next pass."""
+    from . import work_threads as wt
+    start = since()
+    old = {}
+    for work in {a["work"] for a in rows if start and not a.get("brief")}:
+        try:
+            old[work] = {a["no"] for a in store.asks(work, wt.LEAD) if _too_old(a, start)}
+        except Exception as exc:
+            LOG.warning("the asks of a thread could not be read (%s)", type(exc).__name__)
+            old[work] = {a["no"] for a in rows if a["work"] == work and not a.get("brief")}
+    return [a for a in rows if a["no"] not in old.get(a["work"], ())]
 
 
 def to_send(store):
     """What dispatch may hand out: nothing superseded or cancelled, and nothing the owner is calling off."""
     from . import work_threads as wt
-    return [a for a in store.waiting(wt.LEAD) if not a["cancel"]
-            and (not isolate_legacy() or a.get("brief"))]
+    return _ours(store, [a for a in store.waiting(wt.LEAD) if not a["cancel"]])
+
+
+def asks(root, store, work, reader):
+    """store.asks(), and for an open ask that no request was made for yet: ``handed_over`` False and ``words`` that say so,
+    with ``not_sent`` True when none will be made. The record says "sent" of every ask that is on the thread."""
+    from . import work_threads as wt
+    start = since() if on() else None
+    out = []
+    for a in store.asks(work, reader):
+        a = {**a, "handed_over": None, "not_sent": False}
+        if a["state"] in ("sent", "not_picked_up") and a["attempt"] == 1:      # a second attempt follows a pickup
+            current = wt._inspect_request(root, wt.request_id(work, a["no"], a["target"]))
+            if current:                                    # None: it could not be read, and nothing is claimed
+                a["handed_over"] = bool(current[1])
+                if not current[1]:
+                    a["not_sent"] = _too_old(a, start)
+                    a["words"] = (NOT_SENT if a["not_sent"] else NOT_HANDED if a["state"] == "sent" else
+                                  f"{WORDS[a['state']]}: {NOT_HANDED}")
+        out.append(a)
+    return out
 
 
 def follow(root, svc=None, store=None):
@@ -62,10 +121,9 @@ def follow(root, svc=None, store=None):
         svc = AskService(root)
     store = store or wt.client()
     done = {"picked_up": [], "followed_up": [], "needs_owner": []}
-    only_briefs = isolate_legacy()
-    for a in store.waiting(wt.LEAD):
-        if only_briefs and not a.get("brief"):
-            continue
+    start = since()
+    ours = _ours(store, store.waiting(wt.LEAD))
+    for a in ours:
         to = a["target"]
         try:
             first = wt.request_id(a["work"], a["no"], to)
@@ -83,14 +141,16 @@ def follow(root, svc=None, store=None):
         except Exception as exc:                       # this ask is looked at again next pass; the others still go
             LOG.warning("a thread ask could not be followed (%s)", type(exc).__name__)
     try:
-        if not only_briefs:
-            store.track(wt.LEAD, PICKUP_S)             # the portal posts asks the earlier way; follow those too
+        store.track(wt.LEAD, PICKUP_S, *([start] if start else []))      # the portal posts asks the earlier way; follow those too
+    except Exception as exc:                           # the asks that are followed already still are
+        LOG.warning("asks could not be followed (%s)", type(exc).__name__)
+    try:
         late = store.overdue(wt.LEAD)
     except Exception as exc:
         LOG.warning("overdue asks could not be read (%s)", type(exc).__name__)
         return done
-    if only_briefs:
-        allowed = {(a["work"], a["no"]) for a in store.waiting(wt.LEAD) if a.get("brief")}
+    if start:
+        allowed = {(a["work"], a["no"]) for a in ours}
         late = [o for o in late if (o["work"], o["no"]) in allowed]
     for o in late:
         if not o["due"]:
@@ -141,14 +201,14 @@ def clarified(store, work, command, ask_no, body):
     return store.post(work, wt.LEAD, command, "note", body, reply_no=ask_no)
 
 
-def states(store, work):
+def states(root, store, work):
     """Every ask on the work and where it stands, in the page's words."""
     from . import work_threads as wt
     return [{"no": a["no"], "to": a["target"], "name": wt.NAMES.get(a["target"], a["target"]), "state": a["state"],
-             "words": WORDS.get(a["state"], a["state"]), "attempt": a["attempt"], "follow_ups": a["follow_ups"],
+             "words": a.get("words") or WORDS.get(a["state"], a["state"]), "not_sent": a["not_sent"], "attempt": a["attempt"], "follow_ups": a["follow_ups"],
              "needs_owner": a["needs_owner"], "supersedes": a["supersedes"], "superseded_by": a["superseded_by"],
              "picked_at": a["picked_at"], "revision": a["revision"], "answer": a["answer"]}
-            for a in store.asks(work, wt.OWNER)]
+            for a in asks(root, store, work, wt.OWNER)]
 
 
 def brief(svc, conv, note, note_id, to):
