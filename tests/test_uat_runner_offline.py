@@ -3,6 +3,7 @@ Covers the case registry, --list and --only, report writing, exit codes, the evi
 "yes" impossible on B5, and that the sign-in token never reaches report.json or report.md."""
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -870,6 +871,20 @@ def test_two_held_lines_together_or_one_by_one():
     assert "lost" in uat.match_replay("send", apart[:2], [L1, L2, L3], 9)["problems"][0]
 
 
+def test_an_opponent_named_with_host_or_at():
+    """Staging, 24 December 2026: a right answer named both opponents with "host" and "at" and was marked off the topic."""
+    one, two = _t(1, "answered", [L1], SEED, 0, 20), _t(2, "answered", [L2], HURT, 20, 30)
+    for said in ("After that they host Detroit.", "Then they are at Minnesota.", "They host the **Lions**, then finish at Minnesota."):
+        third = _t(3, "answered", [L3], said, 30, 40)
+        assert uat.match_replay("send", [one, two, third], [L1, L2, L3], 9)["verdict"] == "pass", said
+        early = _t(3, "answered", [L3], said, 20, 25)
+        assert any("out of order" in p for p in uat.match_replay("send", [one, two, early], [L1, L2, L3], 9)["problems"])
+        twice = [one, two, third, _t(4, "answered", [L3], said, 41, 50)]
+        assert "doubled" in uat.match_replay("send", twice, [L1, L2, L3], 9)["problems"][0]
+    for other in ("They have a host of injuries.", "He was limited at practice.", "Look at the report.", HURT):
+        assert not uat.on_topic(other, "opponent"), other
+
+
 def test_cos_turns_are_read_from_its_record():
     rows = [{"turn_id": "t-2", "seq": 2, "status": "answered", "user_text": f"{L2}\n\n{L3}", "reply_text": HURT,
              "lines": [{"text": L2}, {"text": L3}], "created_at": "2026-12-24T00:00:10Z", "answered_at": "2026-12-24T00:00:20Z"},
@@ -902,8 +917,20 @@ def test_command_first():
     words = "Held · this command runs first when the reply ends"
     assert uat.match_command_first(done, 9, True, words, True, None)["verdict"] == "pass"
     assert uat.match_command_first(done, 21, True, words, True, None)["verdict"] == "inconclusive"
+    # Staging, 24 December 2026: the reply had just ended, so the page showed its other line for a command held first.
+    assert uat.match_command_first(done, 9, True, "Held · this command runs next", True, None)["verdict"] == "pass"
+    for other in ("Held · next to send", "Held · MC answers this when the current reply ends", "Held · goes to CoS next", ""):
+        assert uat.match_command_first(done, 9, True, other, True, None)["problems"] == ["the page did not say the command runs first"]
+    assert uat.match_command_first(done, 9, False, "Held · this command runs next", True, None)["problems"] == ["the command was not held first"]
     cut = _t(1, "interrupted", [L1], "", 0, 10)
     assert len(uat.match_command_first(cut, 9, False, "", False, {"reason": "failed"})["problems"]) == 5
+
+
+def test_the_command_first_words_are_the_ones_both_pages_show():
+    said = [re.search(r"'(Held · this command runs first[^']*)' : '(Held · this command[^']*)'", (ROOT / p).read_text(encoding="utf-8"))
+            for p in ("minimoi_portal/guild_ui/static/js/mc_queue_words.js", "domains/cos/templates/cos_ui.html")]
+    assert all(said) and said[0].groups() == said[1].groups()
+    assert all(uat.says_command_first(words) for words in said[0].groups())
 
 
 def test_files_matcher():
