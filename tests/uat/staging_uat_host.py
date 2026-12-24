@@ -62,6 +62,29 @@ def spend_writes(container: str, started: str) -> dict:
     return {"files_changed": files, "switched_on": on}
 
 
+def relay_lines(started: str, finished: str) -> list[dict]:
+    out = subprocess.run(["docker", "logs", "--since", started, "--until", finished, "minimoi-mc-relay"],
+                         capture_output=True, text=True, timeout=60)
+    rows = []
+    for line in out.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("event") == "stream":
+            rows.append(row)
+    return rows
+
+
+def relay_end(turn: dict, lines: list[dict]) -> dict | None:
+    """Pure: the relay's own line for one ledger turn. The two share no id, so it is the line whose end is nearest the
+    turn's, within 5 seconds. ``recovered`` true means the runtime ended the stream in its append-only error and the
+    recorded answer was kept."""
+    near = [(abs((uat._epoch(r["at"]) or 0) - (turn["ended"] or 0)), r) for r in lines]
+    gap, row = min(near, key=lambda x: x[0], default=(99, None))
+    return {k: row.get(k) for k in ("at", "outcome", "recovered", "failure", "ms")} if row and gap <= 5 else None
+
+
 def checks(ran: dict, turns: list[dict], refusals: list[dict], spend: dict) -> dict:
     """Pure: the verdict of each host check from what was read. ``ran`` maps a case id to its conversation id."""
     out = {}
@@ -102,7 +125,11 @@ def main(argv: list[str]) -> int:
     turns = sql(TURNS.format(ids=", ".join(f"'{i}'" for i in sorted(ids)))) if ids else []
     refusals = sql(REFUSALS.format(a=a, b=b))
     found = checks(ran, turns, refusals, {c: spend_writes(c, a) for c in SPEND_CONTAINERS})
-    print(json.dumps({"run_id": report["run_id"], "started": a, "finished": b, "checks": found, "turns": turns,
+    lines = relay_lines(a, b)
+    by_chat = {c: k for k, c in ran.items()}
+    relay = [{"case": by_chat.get(t["conversation_id"]), "ledger_id": t["id"], "state": t["state"], "relay": relay_end(t, lines)}
+             for t in turns]
+    print(json.dumps({"relay": relay, "run_id": report["run_id"], "started": a, "finished": b, "checks": found, "turns": turns,
                       "refusals": refusals}, indent=1, ensure_ascii=False))
     return 0 if all(c["ok"] for c in found.values()) else 1
 
