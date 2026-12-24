@@ -15,7 +15,7 @@ sys.modules["staging_uat"] = uat
 SPEC.loader.exec_module(uat)
 
 TOKEN = "uat-secret-" + "k" * 40
-AUTO = ["A1", "A2", "A3", "A5", "A6", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "C1", "C2"]
+AUTO = ["A1", "A2", "A3", "A5", "A6", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "C1", "C2", "T6"]
 
 
 @pytest.fixture(autouse=True)
@@ -29,7 +29,7 @@ def _no_uat_switches(monkeypatch):
 
 def test_registry_has_every_case_once_in_checklist_order():
     assert uat.case_ids() == ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5",
-                              "B6", "B7", "C1", "C2"]
+                              "B6", "B7", "C1", "C2", "T6"]
     kinds = {c.id: c.kind for c in uat.CASES}
     assert [k for k, v in kinds.items() if v == "manual"] == ["A4", "A7"]
     assert all(kinds[i] == "auto" and callable(next(c for c in uat.CASES if c.id == i).fn) for i in AUTO)
@@ -39,7 +39,7 @@ def test_list_prints_the_cases_and_needs_no_token(capsys, monkeypatch):
     monkeypatch.delenv("MINIMOI_UAT_TOKEN", raising=False)
     assert uat.main(["--list"]) == 0
     out = capsys.readouterr().out.splitlines()
-    assert len(out) == 18 and out[0].startswith("A1") and "manual" in out[3] and out[-1].startswith("C2")
+    assert len(out) == 19 and out[0].startswith("A1") and "manual" in out[3] and out[-1].startswith("T6")
 
 
 def test_only_selects_in_registry_order_and_is_case_insensitive(capsys):
@@ -453,7 +453,7 @@ def test_uat_cases_env_selects_a_subset_and_only_wins(capsys, monkeypatch):
     assert uat.main(["--list", "--only", "A1"]) == 0                       # the flag wins over the variable
     assert [l.split()[0] for l in capsys.readouterr().out.splitlines()] == ["A1"]
     monkeypatch.setenv("UAT_CASES", "")                                    # passed through empty by the script: all
-    assert uat.main(["--list"]) == 0 and len(capsys.readouterr().out.splitlines()) == 18
+    assert uat.main(["--list"]) == 0 and len(capsys.readouterr().out.splitlines()) == 19
     monkeypatch.setenv("UAT_CASES", "B6,Z9")
     assert uat.main(["--list"]) == 2 and "Z9" in capsys.readouterr().err
 
@@ -1214,7 +1214,7 @@ def test_talk_only_does_not_read_proposed_nothing_as_something_made():
     assert not uat.match_talk_only("Opened https://github.com/o/r/issues/7 for you, see our private chat.", None)["ok"]
 
 
-# ── work threads (T1 to T5, specs/mm13-path2.md section 11) ─────────────────────────────────────────────────────
+# ── work threads (T1 to T7, specs/mm13-path2.md section 11) ─────────────────────────────────────────────────────
 
 REF = "T-1a2b3c4d"
 
@@ -1223,9 +1223,9 @@ def _m(no, author, kind, body="x", target=None, reply_no=None, origin=None):
     return {"no": no, "author": author, "kind": kind, "body": body, "target": target, "reply_no": reply_no, "origin": origin}
 
 
-def test_the_thread_cases_run_only_when_named():
-    assert [i for i in uat.case_ids(named_only=True) if i.startswith("T")] == ["T1", "T2", "T3", "T4", "T5"]
-    assert not [i for i in uat.case_ids() if i.startswith("T")]
+def test_the_thread_cases_run_only_when_named_except_the_owners_own_ask():
+    assert [i for i in uat.case_ids(named_only=True) if i.startswith("T")] == ["T1", "T2", "T3", "T4", "T5", "T7"]
+    assert [i for i in uat.case_ids() if i.startswith("T")] == ["T6"]
 
 
 def test_a_question_back_is_not_an_answer(monkeypatch):
@@ -1371,3 +1371,193 @@ def test_the_runs_thread_is_concluded_when_the_run_ends(capsys):
             return {"status": 200}
     uat.conclude_thread(S())
     assert calls == [("POST", "/conversations/c1/thread/conclude", True)] and "concluded" in capsys.readouterr().out
+
+
+# ── T6 and T7: the owner's ask typed in MC's chat ───────────────────────────────────────────────────────────────
+
+class ChatStaging:
+    """A stand-in for staging: the owner's message opens a thread, one request is made and Claude Code answers it.
+    ``broken`` names the link that fails; ``at`` is the ask it fails on (1 or 2)."""
+    run_id, thread = "20261224T235959Z", None
+
+    def __init__(self, broken="", at=1):
+        self.broken, self.at, self.n = broken, at, 0
+        self.ask_chats, self.said, self.messages, self.requests, self.stands, self.concluded = [], [], [], [], [], []
+        self.ref, self.domain, self.connection = None, "platform", "connected"
+
+    def _add(self, author, kind, body="x", **kw):
+        self.messages.append(_m(len(self.messages) + 1, author, kind, body, **kw))
+        return self.messages[-1]["no"]
+
+    def guild(self, method, path, body=None):
+        if path.endswith("/conclude"):
+            self.concluded.append(path)
+            return {"status": 200, "body": {}}
+        if path.endswith("/agent-requests"):
+            return {"status": 200, "body": {"requests": list(self.requests)}}
+        assert path.endswith("/thread"), path
+        work = {"ref": self.ref, "domain": self.domain, "head": len(self.messages)} if self.ref else None
+        return {"status": 200, "body": {"thread": work, "messages": list(self.messages), "asks": list(self.stands), "presence": [
+            {"participant": "claude-code", "name": "Claude Code", "state": self.connection}]}}
+
+    def send(self, s, cid, text, label, kinds=("agent",)):
+        self.said.append(text)
+        reply = "Done."
+        if "Ask Claude Code" in text or "and ask Claude Code" in text:
+            self.n += 1
+            self._ask(text, self.broken if self.n == self.at else "")
+        elif text == uat.TAKE_MARK_OFF:
+            if self.broken != "mark stays":
+                self.domain = "platform"
+                if self.broken != "mark unrecorded":
+                    self._add("owner", "system")
+        elif self.broken == "silent":
+            raise uat.CaseFail("no MC reply within 180s", {"conversation_id": cid})
+        else:
+            answer = "attached" if "career" in text and self.broken == "says otherwise" else "not attached" if "career" in text \
+                else "1" if self.broken == "says otherwise" else "673"
+            reply = f"So steht es im Verlauf.\nREPORT: {self.ref} | {answer}"
+        return {"conversation_id": cid, "reply": reply}
+
+    def _ask(self, text, broken):
+        if broken == "no thread":
+            return
+        self.ref = REF
+        if text.startswith("Start a career thread") and broken != "no mark":
+            self.domain = "career"
+        self._add("owner", "note", text)
+        if broken == "no ask":
+            return
+        no = self._add("mc", "ask", text, target="codex" if broken == "other agent" else "claude-code",
+                       origin="lead_own_words" if broken == "his words" else None)
+        if broken == "two asks":
+            self._add("mc", "ask", text, target="claude-code")
+        self.stands.append({"no": no, "not_sent": broken == "not sent", "words": "sent, not picked up yet"})
+        if broken in ("no request", "not sent", "away", "busy"):
+            self.connection = {"away": "not connected since 10:00 UTC", "busy": "answering a question"}.get(broken, "connected")
+            return
+        stage = "queued" if broken == "not picked up" else "working" if broken in ("no answer", "asks back") else "returned"
+        for _ in range(2 if broken == "two requests" else 1):
+            self.requests.append({"request_id": f"r-{len(self.requests)}", "to": "claude-code", "stage": stage})
+        if broken == "asks back":
+            self._add("claude-code", "note", "I need the file", reply_no=no)
+        if stage == "returned":
+            total = sum(v for k, v in uat.THREAD_LIST.items() if f"{k} plus" in text or f"plus {k}" in text) or 555
+            self._add("claude-code", "answer", f"It is {total}." if broken == "no last line" else f"The sum.\n\n**RESULT: {total}**", reply_no=no)
+
+
+def _chat_case(monkeypatch, case, *args):
+    staging, clock = ChatStaging(*args), [0.0]
+    monkeypatch.setattr(uat, "mc_new_chat", lambda s: "c-1")
+    monkeypatch.setattr(uat, "mc_send", staging.send)
+    monkeypatch.setattr(uat.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(uat.time, "sleep", lambda n: clock.__setitem__(0, clock[0] + n))
+    return uat.run_case(next(c for c in uat.CASES if c.id == case), staging), staging
+
+
+def test_t6_two_asks_in_the_chat_each_sent_once_and_answered(monkeypatch):
+    r, staging = _chat_case(monkeypatch, "T6")
+    assert r.status == "pass", r.evidence
+    assert r.evidence["asks"] == [2, 5] and r.evidence["thread"] == REF and len(staging.requests) == 2
+
+
+LINKS = (("no thread", "no thread"), ("no ask", "no ask"), ("two asks", "2 asks on the thread for one message"),
+         ("other agent", "another ask: to codex"), ("his words", "another ask"), ("no request", "no request: none was made"),
+         ("not sent", "no request: none was made"), ("two requests", "2 requests for one ask"), ("not picked up", "not handed over"),
+         ("no answer", "no answer: Claude Code has the request (working)"), ("asks back", "no answer: Claude Code asked for something first"),
+         ("no last line", "wrong answer"))
+
+
+@pytest.mark.parametrize("broken, why", LINKS)
+def test_a_failed_chat_ask_names_the_link_that_broke(monkeypatch, broken, why):
+    for case, at, start in (("T6", 1, "first ask: "), ("T7", 1, "")) + ((("T6", 2, "second ask: "),) if broken != "no thread" else ()):
+        r, _ = _chat_case(monkeypatch, case, broken, at)
+        assert r.status == "fail" and r.evidence["reason"].startswith(start + why), (case, at, r.evidence["reason"])
+
+
+def test_a_chat_ask_says_when_mc_says_otherwise_or_nothing(monkeypatch):
+    for case in ("T6", "T7"):
+        assert _chat_case(monkeypatch, case, "says otherwise")[0].evidence["reason"].startswith("MC said otherwise: ")
+        assert _chat_case(monkeypatch, case, "silent")[0].evidence["reason"].startswith("MC gave no reply: ")
+
+
+def test_an_agent_that_is_away_or_busy_is_not_a_failed_ask(monkeypatch):
+    for broken in ("away", "busy"):
+        r, _ = _chat_case(monkeypatch, "T6", broken)
+        assert r.status == "skip" and r.evidence["reason"].startswith("not tested") and "conversation_id" not in r.evidence
+
+
+def test_t7_the_mark_goes_on_with_the_ask_and_comes_off_again(monkeypatch):
+    r, staging = _chat_case(monkeypatch, "T7")
+    assert r.status == "pass", r.evidence
+    assert r.evidence["ask"]["domain"] == "career" and r.evidence["domain_after"] == "platform" and r.evidence["asks"] == [2]
+    for broken, why in (("no mark", "no career mark"), ("mark stays", "mark not taken off"), ("mark unrecorded", "mark not recorded")):
+        r, _ = _chat_case(monkeypatch, "T7", broken)
+        assert r.status == "fail" and r.evidence["reason"].startswith(why), r.evidence["reason"]
+
+
+def test_the_portal_understands_every_sentence_of_the_chat_cases(monkeypatch):
+    """The portal's own readers: an ask goes to one agent and is not held back, the mark is read where it is meant and nowhere
+    else, and the thread's title carries the run id."""
+    from core.mc_tools import keep_here
+    from core.pending_actions.hands import needs_hands
+    from minimoi_portal.guild_ui import agent_ask, career_mark, work_threads
+    said = {c: _chat_case(monkeypatch, c)[1].said for c in ("T6", "T7")}
+    asks = [said["T6"][0], said["T6"][2], said["T7"][0]]
+    for text in said["T6"] + said["T7"]:
+        assert not keep_here.says_keep_here(text) and not needs_hands(text), text
+        assert bool(agent_ask.owner_ask_proposal(text, {"to": ["claude-code"]}, ())[0]) is (text in asks), text
+    assert [career_mark.read(x) for x in said["T6"]] == [[], [], []]
+    assert [career_mark.read(x) for x in said["T7"]] == [[(True, None)], [(False, None)], []]
+    assert uat.TAKE_MARK_OFF == career_mark.SAY_OFF
+    assert all(ChatStaging.run_id in work_threads._title(x) for x in asks)
+
+
+def test_an_agents_report_in_the_chat_is_not_mcs_reply(monkeypatch):
+    notes = [{}, {1: {"id": 1, "who": "claude_code", "text": "RESULT: 673"}},
+             {1: {"id": 1, "who": "claude_code"}, 2: {"id": 2, "who": "master_craftsman", "text": "He said 673."}}]
+
+    class Page:
+        url = "x?c=c-1"
+        fill = click = lambda *a: None
+
+        def locator(self, _):
+            return type("L", (), {"count": lambda self: 0})()
+
+    class S:
+        page, current_case, shot = Page(), "T6", lambda *a: "shot"
+    monkeypatch.setattr(uat, "mc_notes", lambda s, cid, kinds: notes.pop(0))
+    monkeypatch.setattr(uat.time, "sleep", lambda n: None)
+    assert uat.mc_send(S(), "c-1", "What did he answer?", "x")["reply"] == "He said 673."
+
+
+def test_the_threads_of_the_chat_cases_are_concluded_too(capsys):
+    staging = ChatStaging()
+    staging.ask_chats = ["c-1", "c-2"]
+    uat.conclude_thread(staging)
+    assert staging.concluded == []                               # nothing was opened
+    staging.ref, staging.thread = REF, {"thread": REF, "thread_conversation_id": "c-0"}
+    good = staging.guild
+    staging.guild = lambda method, path, body=None: {"status": 503} if "c-1" in path else good(method, path, body)
+    uat.conclude_thread(staging)
+    assert staging.concluded == ["/conversations/c-0/thread/conclude", "/conversations/c-2/thread/conclude"]
+    assert "NOT concluded" in capsys.readouterr().out
+
+
+def test_the_host_half_counts_the_stored_requests_and_their_rules():
+    host = _host()
+    ran, evidence = {"T6": "c6", "T7": "c7"}, {"T6": {"asks": [2, 5], "thread": REF}, "T7": {"asks": [2], "thread": REF}}
+
+    def row(no, rules, **kw):
+        return {"message": no, "to": "claude-code", "origin": "owner_message_via_mc", "thread": REF, "closed": "result", "rules": rules, **kw}
+    six, seven = [row(2, [0, 0]), row(5, [0, 0])], [row(2, [1, 1])]
+    stored = lambda a, b, attached=False: {"T6": {"requests": a, "attached": False}, "T7": {"requests": b, "attached": attached}}
+    failed = lambda got: [k for k, v in host.request_checks(ran, evidence, got).items() if not v["ok"]]
+    assert len(host.request_checks(ran, evidence, stored(six, seven))) == 5 and failed(stored(six, seven)) == []
+    for bad in (six[:1], six + six[:1], [six[0], row(9, [0, 0])], [six[0], row(5, [0, 0], origin="mc_own_words")]):
+        assert failed(stored(bad, seven)) == ["T6 one stored request for each ask, in the owner's words, answered"]
+    for rules in ([1, 0], [0, 0], [2, 1], []):
+        assert failed(stored(six, [row(2, rules)])) == ["T7 the requests carry every career rule, once"]
+    for attached in (True, None, "unread: Refused"):
+        assert failed(stored(six, seven, attached)) == ["T7 minimoi_work_threads reads the career rules as not attached"]
+    assert len(failed({})) == 5 and host.request_checks({}, {}, {}) == {}

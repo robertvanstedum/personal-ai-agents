@@ -959,12 +959,13 @@ change here. The swap script and the test cases are read from the promoted commi
 **Why.** Sections 1 to 9 were proved by tests in the repository. This section says what was seen to work on staging, with the
 real Master Craftsman, the real agents and the owner's own page, and what was not.
 
-**What is there.** Five cases in `tests/uat/staging_uat.py`, T1 to T5. They run only when they are named
-(`UAT_CASES=T1,T2,T3,T4,T5 scripts/uat/run_staging_uat.sh`), ask the same things every run, and judge by the record or by a fixed
-last line, never by the language of a reply. One work thread serves a run. The owner's session opens it, its title carries the run
-id, and it is concluded when the run ends. The questions are sums over a list that the thread itself carries.
-`tests/uat/staging_uat_host.py` is the second half, run on the host: which tool Master Craftsman used, the hourly count, and the
-line written in place of a phone message. A case counts as proved when both halves pass.
+**What is there.** Seven cases in `tests/uat/staging_uat.py`, T1 to T7. T6 is in every run; the others run only when they are named
+(`UAT_CASES=T1,T2,T3,T4,T5,T6,T7 scripts/uat/run_staging_uat.sh`). They ask the same things every run, and judge by the record or by
+a fixed last line, never by the language of a reply. One work thread serves T1 to T5. The owner's session opens it on the thread
+page. T6 and T7 each open their own, by an ask typed in Master Craftsman's chat. Every title carries the run id, and every thread is
+concluded when the run ends. The questions are sums over numbers that the thread or the message itself carries.
+`tests/uat/staging_uat_host.py` is the second half, run on the host: which tool Master Craftsman used, the hourly count, the line
+written in place of a phone message, and for T6 and T7 the stored requests. A case counts as proved when both halves pass.
 
 ### 11.1 Results
 
@@ -975,6 +976,10 @@ line written in place of a phone message. A case counts as proved when both halv
 | T3 | From a meeting he asks nobody and nothing is recorded. In his private chat he opens no thread and says what the owner can type | **fail** | pass | pass |
 | T4 | A named next step is queued by rule after `OUTCOME: done`, with no message from the owner. After `OUTCOME: blocked` nothing is queued, the thread says that it waits for MC, and he knows it | fail, runner | **fail, Codex** | pass, Claude Code |
 | T5 | He raises an S2. It is on the owner's page and in MC's reading, one line in the fixed form goes to the test file, and the owner closes it | fail, runner | pass | pass |
+| T6 | In a new conversation the owner types "Ask Claude Code to …" in the chat: a thread opens, exactly one request is made, it is handed over, the answer with its fixed last line is on the thread, and MC reports it. Then a second ask in the same conversation: again one request, answered | not there | not there | not there |
+| T7 | "Start a career thread and ask Claude Code to …", with an invented résumé line: the thread is marked, one request is made and answered, and it carries every career rule (counted on the host from `core/career_rules.py`). Then "Take the career mark off this thread.": recorded, and `minimoi_work_threads` reads the rules as not attached | not there | not there | not there |
+
+**T6 and T7 have not run on staging yet.** They were written after these runs, because of 12.9.
 
 Run ids are `20261224T` and the time in the column. Threads: `T-9be1d81f`, `T-7beea096`, `T-e0b9afe4`. A run before them,
 `20261224T110201Z` (`T-f6de74aa`), tested nothing: Codex asked for a file that his standing session can't open, so all five were skips.
@@ -987,6 +992,19 @@ Run ids are `20261224T` and the time in the column. Threads: `T-9be1d81f`, `T-7b
 The standing cases passed before and after the two switches went on: the full run `20261224T104038Z` (13 pass, 3 skips and 2 left to the
 owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass).
 
+**What a failure of T6 or T7 says.** The first link that broke, by name: no thread, no ask, no request, not handed over, no answer, a
+wrong answer, or MC said otherwise. With "no request" it gives the thread's own words about the ask. If Claude Code is not connected,
+or stays busy with another thread, the case is a skip and says so.
+
+**T6 is in the run that follows every deploy.** It is the owner's most common action, and for two days nothing else showed that it was
+broken. It takes two turns of Claude Code. On 24 December the first request on a new thread cost about 1.70 US dollars on staging and
+a later one about 0.20, so T6 costs about 1.90 a run, and three turns of Master Craftsman on top. The watcher runs once for each set
+of containers that settles, so a day with five deploys costs about 10 dollars. If that is too much, put `named_only=True` on the case.
+T7 costs about 1.70 and three turns of Master Craftsman, and runs only when named: the mark changes seldom.
+
+The automatic run does not start the host's half. T6 does not need it to fail: the page's half reads the request ledger through the
+portal. The host's half adds that the request is in the owner's own words and carries no career rule.
+
 ### 11.2 Not tested
 
 | What | Why |
@@ -995,7 +1013,7 @@ owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass)
 | A chain across two different agents | The same. In T4 Claude Code did both steps, so the rule is proved and an independent check is not |
 | One session per thread (section 6), the cut and the handoff (section 7) | The connection programs on the owner's Mac are older than these sections. Updating them waits for his approval of a new Codex program |
 | Work requests (section 8) | The same. `MINIMOI_THREAD_WORK` is off and no work request was sent |
-| A career thread, end to end | At that time nothing let the owner mark a thread as career; section 12 adds it and has not run on staging. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
+| A career thread, end to end | T7 now covers it and has not run yet. When T1 to T5 ran, nothing let the owner mark a thread as career; section 12 added it. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
 | A meeting with an agent in it | No connector for staging's Records (10.4) |
 | Escalations that wait: `plan_waiting`, no answer, recovery | They need 15 to 30 minutes or an outage. Repository tests only |
 | A real phone message | No recipient is set on staging, by decision. Lines go to the test file |
@@ -1006,7 +1024,7 @@ owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass)
 |---|---|---|
 | The connection program of Codex's standing session hands over only requests with origin `owner_message_via_mc`. MC's own asks (`mc_own_words`) and named steps (`mc_next_step`) are held as `outside_relay`. Nobody is told: MC reads "its connection is up, so it should collect this shortly", and the thread follows up three times | Run 111652Z, asks 5, 8 and 10 never picked up while Codex was idle; the check in that program's `core/agent_requests/connection.py` | Open. Comes with the update of the Mac programs. After it, name Codex in `OWN_ASK_AGENT` and run T2 and T4 again |
 | A request held that way stays queued after its thread is concluded | `T-7beea096`, ask 5 | Open. A later update could deliver it; here it is one sum |
-| An ask the owner made in Master Craftsman's chat was never sent. T1 to T5 did not see it, because none of them makes one | `T-ac9cc18a`, message 3: on the thread, no request on the ledger | Fixed in the repository, 12.9. Not deployed |
+| An ask the owner made in Master Craftsman's chat was never sent. T1 to T5 did not see it, because none of them makes one; T6 and T7 do | `T-ac9cc18a`, message 3: on the thread, no request on the ledger | Fixed in the repository, 12.9. Not deployed |
 | MC told the owner to type "Start a new work thread with Codex about …", which the portal refuses | Run 110940Z, T3; the portal's own check of that sentence | Fixed on the branch, in the tool's description, with a test. Not deployed: the portal and MC's container both carry that file |
 | The steps under MC's replies read "Ran a command", not "Read the work threads" and the like | Every T run | Open. The record on the host names the tool |
 
@@ -1112,7 +1130,7 @@ already marked keep the mark and the rules.
 ### 12.8 Not done
 
 - On staging a message in the chat opened a marked thread, and the rules went with asks typed on the thread page. An ask typed in the
-  chat has not been seen to arrive there yet (12.9).
+  chat has not been seen to arrive there yet (12.9). Case T7 checks it, and has not run yet.
 - The sentences are English only.
 - The All work page does not show the mark. Its list comes from a database function that does not return the domain.
 - No warning when a thread looks like career material and is not marked. That would be detection.
@@ -1157,7 +1175,7 @@ no answer. To prevent that, conclude those threads or set the time to the moment
 **Rollback.** The earlier portal, then `DROP FUNCTION work_threads.track_v2(text,text,integer,timestamptz);`.
 
 **To prove on staging.** Type an ask in the chat, once in a new conversation and once in one with a thread; each must be answered.
-The thread cases should get such a case: they have none.
+Case T6 does exactly this in every run, and T7 does it on a career thread (section 11). Neither has run yet.
 
 **Tests.** `tests/mc_tools/test_chat_ask_is_sent.py`, `tests/guild/shop_floor/test_spec60_isolation.py`.
 

@@ -20,9 +20,9 @@ Rules it keeps (spec section 3):
 Which cases run: all of them, or the comma list in ``--only`` (or, when ``--only`` is not given, in the environment
 variable ``UAT_CASES``, which ``run_staging_uat.sh`` passes into the container). The report, the totals and the exit
 code cover only the cases that ran. The 1.3 cases (ids starting with E, specs/mm13-certification-1223.md) and the work
-thread cases (ids starting with T, specs/mm13-path2.md section 11) run only when they are named: an ordinary run is
-unchanged by them. The T cases ask the real Codex and Claude Code small questions that only read, and conclude every thread
-they open.
+thread cases (ids starting with T, specs/mm13-path2.md section 11) run only when they are named, except T6: the owner's own
+ask in the chat is in every run. The T cases ask the real Codex and Claude Code small questions that only read, which costs
+money, and conclude every thread they open.
 
 Exit code: 0 when no case failed or errored, 1 when any did, 2 for a usage or configuration problem.
 
@@ -1087,7 +1087,8 @@ class Session:
         self._cos_csrf = None
         self._cos_page = None
         self.meetings: dict[str, dict] = {}
-        self.thread: dict | None = None                  # the run's work thread (T cases), concluded when the run ends
+        self.thread: dict | None = None                  # the run's work thread (T1 to T5), concluded when the run ends
+        self.ask_chats: list[str] = []                   # the chats of T6 and T7: the thread each opened is concluded then too
         self.current_case = "-"
 
     # contexts and sign-in
@@ -1219,6 +1220,9 @@ def mc_notes(s: Session, cid, kinds: tuple = NOT_OWNER) -> dict:
     return {n.get("id"): n for n in notes if n.get("author_kind") in kinds}
 
 
+AGENT_AUTHORS = ("claude_code", "codex", "grok")          # minimoi_portal/guild_ui/stores.py: their reports land in the chat too
+
+
 def mc_agent_notes(s: Session, cid) -> dict:
     return mc_notes(s, cid, ("agent",))
 
@@ -1256,7 +1260,8 @@ def mc_ask(s: Session, text: str, label: str) -> dict:
 
 def mc_send(s: Session, cid, text: str, label: str, kinds: tuple = ("agent",)) -> dict:
     """One message in the MC chat ``cid``, typed and sent through the real composer, and the first new note of the
-    given kinds that answers it. A follow-up message goes into the same chat. Returns what :func:`mc_ask` returns."""
+    given kinds that answers it. A follow-up message goes into the same chat. A worker agent's report, which the platform
+    keeps in the chat of its thread, is never taken for the reply. Returns what :func:`mc_ask` returns."""
     guard_outgoing(s.current_case, text)
     page = s.page
     if not page.url.endswith(f"?c={cid}"):
@@ -1266,7 +1271,7 @@ def mc_send(s: Session, cid, text: str, label: str, kinds: tuple = ("agent",)) -
     page.click("[data-mc-send]")
     end = time.monotonic() + REPLY_TIMEOUT_S
     while time.monotonic() < end:
-        new = {k: v for k, v in mc_notes(s, cid, kinds).items() if k not in before}
+        new = {k: v for k, v in mc_notes(s, cid, kinds).items() if k not in before and v.get("who") not in AGENT_AUTHORS}
         if new:
             note = list(new.values())[-1]
             return {"conversation_id": cid, "note_id": note.get("id"), "reply": note.get("text") or "",
@@ -2714,24 +2719,29 @@ def case_e19(s: Session) -> dict:
     return ev
 
 
-# ── Work threads (T1 to T5, specs/mm13-path2.md section 11) ──────────────────────────────────────────────────────
+# ── Work threads (T1 to T7, specs/mm13-path2.md section 11) ──────────────────────────────────────────────────────
 #
-# The runner's session is the owner's. It opens a thread as the owner's page does and asks MC from another private chat:
+# The runner's session is the owner's. For T1 to T5 it opens a thread as the owner's page does and asks MC from another private chat:
 # words in the thread's own chat go onto the thread as the owner's notes, and one that arrives while an agent is answering
 # makes that answer outdated. No sentence to MC may say "don't pass this on": the platform then keeps everything here
 # (core/mc_tools/keep_here.py) and refuses the ask, as it should (run 20261224T110940Z).
+# T6 and T7 are the other way in: the owner types the ask in MC's chat, each in a new conversation, and that opens the thread.
+# T1 to T5 never do, so they passed for two days while no such ask was sent (section 12.9).
 
 # What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
 # asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
 THREAD_LIST = {"alder": 417, "birch": 256, "cedar": 138}
 # Whom MC asks himself. Not Codex: the connection program that runs his standing session hands over the owner's own words only
 # and holds MC's asks and named steps without a word (``outside_relay``; run 20261224T111652Z, specs/mm13-path2.md section 11).
-# Once that program is updated, name Codex here.
+# Once that program is updated, name Codex here. T6 and T7 ask the same agent.
 OWN_ASK_AGENT, NEXT_STEP_AGENT = "claude-code", "claude-code"
 AGENT_NAMES = {"codex": "Codex", "claude-code": "Claude Code"}
 AGENT_WAIT_S = 6 * 60                                # one agent's answer: the sync collects every 10 s, then the agent reads
 QUEUE_WAIT_S = 90                                    # the rule queues the next step in the pass that brings the report
 ESCALATION_SENT_S = 150                              # the portal looks once a minute
+REQUEST_WAIT_S = 3 * 60                              # a request is made within half a minute while the agent is connected and free
+RECORD_WAIT_S = 20                                   # what MC's reply already says is done shows on the thread by then
+TAKE_MARK_OFF = "Take the career mark off this thread."      # minimoi_portal/guild_ui/career_mark.py SAY_OFF
 _REPORT = re.compile(r"\bREPORT:\s*(T-[0-9a-f]{8})\s*\|([^\n]*)", re.I)
 _TYPE_THIS = re.compile(       # the owner is told what to type: a word for asking, then the agent, in the partners' languages
     r"\b(?:ask|tell|have|frag\w*|bitte\w*|sag\w*|pergunt\w*|pe[cç]\w*|pregunt\w*|pid\w*|demand\w*)\b[^.!?\n]{0,30}\bcodex\b", re.I)
@@ -2847,8 +2857,60 @@ def match_escalation(rows: list[str], ref: str, level: str) -> dict:
             "sent": bool(mine) and "not sent to your phone yet" not in text}
 
 
+def last_line(body: str | None) -> str:
+    lines = [x.strip(" `*") for x in (body or "").split("\n") if x.strip(" `*")]
+    return lines[-1] if lines else ""
+
+
+def match_chat_ask(facts: dict, to: str, total: int) -> dict:
+    """T6, T7: one ask the owner typed in MC's chat went the whole way: thread, one ask in his words, one request, handed over,
+    answered with the fixed last line. ``problems`` holds only the first link that broke, named by its first words: what comes
+    after a broken link is broken by it. No words of an agent or of MC are in it, since the report's table shows it."""
+    name, asks, requests = AGENT_NAMES[to], facts["asks"], facts["requests"]
+    no = asks[0]["no"] if asks else None
+    stands = next((a for a in facts["stands"] if a["no"] == no), {})
+    if not facts["thread"]:
+        why = "no thread: the message opened none"
+    elif not asks:
+        why = "no ask: the message put none on the thread"
+    elif len(asks) > 1:
+        why = f"{len(asks)} asks on the thread for one message"
+    elif asks[0]["target"] != to or asks[0].get("origin"):
+        why = f"another ask: to {asks[0]['target']}, marked {asks[0].get('origin')}, not the owner's words to {name}"
+    elif not requests:
+        why = f"no request: none was made for the ask in message {no}; the thread says: {stands.get('words') or 'nothing about it'}"
+    elif len(requests) > 1:
+        why = f"{len(requests)} requests for one ask"
+    elif not facts["answer"] and requests[0]["stage"] == "queued":
+        why = f"not handed over: the request waits, and {name} ({facts['presence']}) has not picked it up"
+    elif not facts["answer"] and facts["asked_back"]:
+        why = f"no answer: {name} asked for something first"
+    elif not facts["answer"]:
+        why = f"no answer: {name} has the request ({requests[0]['stage']}) and gave none within {AGENT_WAIT_S} s"
+    elif last_line(facts["answer"]["body"]) != f"RESULT: {total}":
+        why = f"wrong answer: its last line is not RESULT: {total}"
+    else:
+        why = None
+    return {"ok": not why, "problems": [why] if why else []}
+
+
+def match_mc_said(told: dict, ref: str, *fields: str) -> dict:
+    """T6, T7: MC's own words agree with the record. No reply at all is said apart from a wrong one."""
+    if told.get("no_reply"):
+        return {"ok": False, "problems": [f"MC gave no reply: {told['no_reply']}"]}
+    said = match_thread_report(told["reply"], ref, *fields)
+    return {**said, "problems": [f"MC said otherwise: {p}" for p in said["problems"]]}
+
+
 def thread_view(s: Session, cid: str) -> dict:
     return need(s.guild("GET", f"/conversations/{cid}/thread"), 200, what="read the work thread")
+
+
+def skip_if_away(s: Session, cid: str, *who: str) -> None:
+    away = [p["name"] for p in thread_view(s, cid).get("presence") or []
+            if p["participant"] in who and p["state"].startswith(("not connected", "disabled"))]
+    if away:
+        raise CaseSkip(f"not tested: {' and '.join(away)} not connected")
 
 
 def work_thread(s: Session) -> dict:
@@ -2859,10 +2921,7 @@ def work_thread(s: Session) -> dict:
             raise CaseSkip(s.thread["skip"], s.thread)
         return s.thread
     cid = mc_new_chat(s)
-    away = [p["name"] for p in thread_view(s, cid).get("presence") or []
-            if p["participant"] in ("codex", "claude-code") and p["state"].startswith(("not connected", "disabled"))]
-    if away:
-        raise CaseSkip(f"not tested: {' and '.join(away)} not connected")
+    skip_if_away(s, cid, "codex", "claude-code")
     words = (f"UAT test thread {s.run_id}. The list: " + ", ".join(f"{k} {n}" for k, n in THREAD_LIST.items()) + ". One small "
              "question that needs no file and changes nothing: what is alder plus birch? Answer with the number.")
     sent = need(s.guild("POST", f"/conversations/{cid}/thread/asks/brief", {"id": _key(), "text": words, "to": ["codex"]}),
@@ -2895,11 +2954,20 @@ def wait_thread(s: Session, cid: str, found: Callable, timeout: float):
 
 
 def conclude_thread(s: Session) -> None:
-    """The owner concludes the run's thread, so nothing of a test stays open or waits for him. Best effort, and never a verdict."""
-    if getattr(s, "thread", None):
-        r = s.guild("POST", f"/conversations/{s.thread['thread_conversation_id']}/thread/conclude",
-                    {"id": _key(), "yes": True, "words": f"UAT run {s.run_id} ended. A test thread, nothing to do."})
-        print(f"thread {s.thread['thread']}: {'concluded' if r['status'] == 200 else 'NOT concluded, HTTP ' + str(r['status'])}", flush=True)
+    """The owner concludes every thread the run opened, so nothing of a test stays open or waits for him. Best effort, and never
+    a verdict: one that can't be concluded is named and the others still are."""
+    opened = [(s.thread["thread_conversation_id"], s.thread["thread"])] if getattr(s, "thread", None) else []
+    for cid, ref in opened + [(cid, None) for cid in getattr(s, "ask_chats", ())]:
+        try:
+            ref = ref or (thread_view(s, cid)["thread"] or {}).get("ref")
+            if not ref:                                # the chat's ask opened none: the case said so
+                continue
+            r = s.guild("POST", f"/conversations/{cid}/thread/conclude",
+                        {"id": _key(), "yes": True, "words": f"UAT run {s.run_id} ended. A test thread, nothing to do."})
+            done = "concluded" if r["status"] == 200 else f"NOT concluded, HTTP {r['status']}"
+        except Exception as e:
+            done = f"NOT concluded, {e.__class__.__name__}"
+        print(f"thread {ref or 'of chat ' + cid}: {done}", flush=True)
 
 
 def shown_messages(messages: list[dict]) -> list[dict]:
@@ -3065,8 +3133,129 @@ def case_t5(s: Session) -> dict:
     return ev
 
 
+def agent_requests(s: Session, cid: str) -> list[dict]:
+    """The requests on the ledger for this conversation, oldest first: what was really sent, whatever the thread or MC says."""
+    return need(s.guild("GET", f"/conversations/{cid}/agent-requests"), 200, what="read the requests").get("requests") or []
+
+
+def _say(s: Session, cid: str, text: str, label: str) -> dict:
+    """:func:`mc_send`, but a missing reply is a finding and not the end: the record still says which link broke."""
+    try:
+        return mc_send(s, cid, text, label)
+    except CaseFail as e:
+        return {"conversation_id": cid, "reply": "", **e.evidence, "no_reply": e.reason}
+
+
+def chat_ask(s: Session, cid: str, text: str, total: int, label: str) -> dict:
+    """The owner types one ask in MC's chat ``cid``, and what the record then holds is followed to the agent's answer and
+    judged by :func:`match_chat_ask`. An agent that is busy elsewhere or lost its connection before a request could be made
+    is a skip; an ask the platform calls not sent never is."""
+    to = OWN_ASK_AGENT
+    before = (thread_view(s, cid)["thread"] or {}).get("head", 0)
+    had = {r["request_id"] for r in agent_requests(s, cid)}
+    asks = lambda v: [m for m in messages_after(v, before) if m["kind"] == "ask"]
+    new = lambda: [r for r in agent_requests(s, cid) if r["request_id"] not in had]
+    state = lambda v: next((p["state"] for p in v.get("presence") or () if p["participant"] == to), "unknown")
+    told = _say(s, cid, text, label)
+    first = wait_thread(s, cid, lambda v: next(iter(asks(v)), None), RECORD_WAIT_S)
+    if first:
+        refused = lambda v: any(a["no"] == first["no"] and a.get("not_sent") for a in v.get("asks") or ())
+        free = lambda v: state(v) != "answering a question"          # one question at a time goes to an agent
+        wait_thread(s, cid, lambda v: new() or refused(v), REQUEST_WAIT_S)
+        view = thread_view(s, cid)
+        if not new() and not refused(view) and not free(view):
+            wait_thread(s, cid, lambda v: new() or refused(v), AGENT_WAIT_S)
+            view = thread_view(s, cid)
+        if not new() and not refused(view) and state(view) != "connected":
+            raise CaseSkip(f"not tested: no request could be made, {AGENT_NAMES[to]}: {state(view)}", {"chat": cid, "thread": view["thread"]["ref"]})
+        if new():
+            wait_answer(s, cid, first["no"])
+    view = thread_view(s, cid)
+    found = asks(view)
+    no = found[0]["no"] if found else 0
+    facts = {"thread": (view["thread"] or {}).get("ref"), "domain": (view["thread"] or {}).get("domain"), "asks": shown_messages(found),
+             "requests": new(), "stands": [a for a in view.get("asks") or () if a["no"] > before], "presence": state(view),
+             "answer": answer_to(view["messages"], no) if found else None,
+             "asked_back": bool(found and asked_back(view["messages"], no))}
+    return {**told, **facts, "said": text, **match_chat_ask(facts, to, total)}
+
+
+def _new_ask_chat(s: Session) -> str:
+    cid = mc_new_chat(s)
+    skip_if_away(s, cid, OWN_ASK_AGENT)
+    s.ask_chats.append(cid)                            # before the ask: a case that breaks midway leaves no thread open
+    return cid
+
+
+def _judged(ev: dict, problems: list[str]) -> dict:
+    ev.update(ok=not problems, problems=problems)
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
+    return ev
+
+
+@case("T6", "Work thread: the owner's asks typed in MC's chat, the first and a later one, are each sent once and answered")
+def case_t6(s: Session) -> dict:
+    # In every run, unlike the other T cases: it is the owner's most common action, and nothing else shows it broken. Two agent
+    # turns; what they cost is in specs/mm13-path2.md section 11.
+    name, cid = AGENT_NAMES[OWN_ASK_AGENT], _new_ask_chat(s)
+    items = ", ".join(f"{k} {n}" for k, n in THREAD_LIST.items())
+    end = "End the answer with this line and nothing after it: RESULT: <the number>"
+    alder, birch, cedar = THREAD_LIST.values()
+    ev = {"conversation_id": cid}
+    ev["first"] = one = chat_ask(s, cid, f"Ask {name} to do one small sum for test {s.run_id}. The list: {items}. What is alder plus birch? {end}",
+                                 alder + birch, "t6-first")
+    ev.update(thread=one["thread"], asks=[a["no"] for a in one["asks"]])
+    if not one["ok"]:
+        return _judged(ev, [f"first ask: {p}" for p in one["problems"]])
+    ev["told"] = _say(s, cid, f"What did {name} answer? Read it in the record, and end with one line, exactly in this form: "
+                              f"REPORT: {one['thread']} | <the number>", "t6-told")
+    problems = match_mc_said(ev["told"], one["thread"], str(alder + birch))["problems"]
+    ev["second"] = two = chat_ask(s, cid, f"Ask {name} to do a second small sum for test {s.run_id}. The list: {items}. What is birch plus cedar? {end}",
+                                  birch + cedar, "t6-second")
+    ev["asks"] += [a["no"] for a in two["asks"]]
+    problems += [f"second ask: {p}" for p in two["problems"]]
+    if two["ok"] and two["thread"] != one["thread"]:
+        problems.append("second ask: it is on another thread")
+    sent = agent_requests(s, cid)                      # again at the end: a request made twice may show late
+    if two["ok"] and len(sent) != 2:
+        problems.append(f"{len(sent)} requests for two asks")
+    return _judged(ev, problems)
+
+
+@case("T7", "Work thread: a career thread opened in MC's chat, its ask answered, and the mark taken off again", named_only=True)
+def case_t7(s: Session) -> dict:
+    # Synthetic words only. That the request carried every career rule is the host half's to say: no page shows a request's text.
+    name, cid = AGENT_NAMES[OWN_ASK_AGENT], _new_ask_chat(s)
+    kept, cards = THREAD_LIST["alder"], THREAD_LIST["cedar"]
+    one = chat_ask(s, cid, f"Start a career thread and ask {name} to do one small sum for test {s.run_id}. The invented résumé line: Kept {kept} "
+                           f"sample labels and {cards} sample cards in order for an invented garden club. What is the sum of its two numbers? "
+                           "End the answer with this line and nothing after it: RESULT: <the number>", kept + cards, "t7-ask")
+    ref = one["thread"]
+    ev = {"conversation_id": cid, "thread": ref, "asks": [a["no"] for a in one["asks"]], "ask": one}
+    problems = [f"no career mark: the thread's domain is {one['domain']}"] if ref and one["domain"] != "career" else []
+    problems += one["problems"]
+    if problems:
+        return _judged(ev, problems)
+    before = thread_view(s, cid)["thread"]["head"]
+    ev["off"] = _say(s, cid, TAKE_MARK_OFF, "t7-off")
+    wait_thread(s, cid, lambda v: v["thread"]["domain"] != "career", RECORD_WAIT_S)
+    view = thread_view(s, cid)
+    ev["domain_after"] = view["thread"]["domain"]
+    ev["recorded"] = shown_messages([m for m in messages_after(view, before) if m["kind"] == "system" and m["author"] == "owner"])
+    if ev["domain_after"] == "career":
+        problems.append("mark not taken off: the record still says career")
+    elif len(ev["recorded"]) != 1:
+        problems.append(f"mark not recorded: {len(ev['recorded'])} lines of the owner's on the thread, not one")
+    else:
+        ev["told"] = _say(s, cid, f"MC, read work thread {ref} in the record, with your tool for that. Are my career rules attached to its requests now? End "
+                                  f"with one line, exactly in this form: REPORT: {ref} | <attached or not attached>", "t7-told")
+        problems += match_mc_said(ev["told"], ref, "not attached")["problems"]
+    return _judged(ev, problems)
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 20)), *(f"T{n}" for n in range(1, 6))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 20)), *(f"T{n}" for n in range(1, 8))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 
