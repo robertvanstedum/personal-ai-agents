@@ -52,6 +52,8 @@ _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _TID = re.compile(r"^t-[0-9a-f]{8,32}$")
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
+_THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
+_THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 
 
 class Refused(ValueError):
@@ -85,6 +87,24 @@ def valid_request_id(value) -> bool:
 
 def valid_conversation(value) -> bool:
     return isinstance(value, str) and bool(_CID.fullmatch(value))
+
+
+def valid_thread(value) -> bool:
+    """Exactly ``T-`` and eight lower-case hex characters. Opaque: it names a work thread and holds nothing about it."""
+    return isinstance(value, str) and bool(_THREAD.fullmatch(value))
+
+
+def thread_of(request) -> str | None:
+    """The work thread a request serves, or None (it has none, or what it says is not valid). A request without the field, written before it existed or carried
+    here by an older Mac sync, is read from its thread attachment's name. When the two disagree the answer is None: a wrong thread is worse than none."""
+    request = request if isinstance(request, dict) else {}
+    meta = request.get("attachment")
+    name = meta.get("name") if isinstance(meta, dict) else None
+    found = _THREAD_ATTACHMENT.fullmatch(name) if isinstance(name, str) else None
+    named, field = found.group(1) if found else None, request.get("thread")
+    if field is None:
+        return named
+    return field if valid_thread(field) and named in (None, field) else None
 
 
 def request_id_for(seed: str) -> str:
@@ -180,7 +200,9 @@ def _events(root: str, rid: str, *, strict=False) -> list[dict]:
 
 def notice(request: dict) -> str:
     """The one-line wake notice (design section 12: validated tokens only; the request's own words are read with ``show``, as data)."""
-    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']} · agent-authored, not a message or approval from Robert"
+    thread = thread_of(request)
+    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']}{f' · work thread {thread}' if thread else ''}"
+            " · agent-authored, not a message or approval from Robert"
             f" · read it with the helper: scripts/agent_requests.py show {request['request_id']}")
 
 
@@ -302,9 +324,11 @@ def clean_envelope(envelope) -> dict:
 
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
-                   envelope: dict | None = None, attachment: dict | None = None) -> tuple[dict, bool]:
+                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None) -> tuple[dict, bool]:
     """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
-    ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256."""
+    ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256.
+    ``thread`` is the reference of the work thread the request comes from; it must agree with a thread attachment's name. It is kept beside the content hash, not
+    inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     from .release import refusal
@@ -336,6 +360,10 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             **({"attachment": meta} if meta is not None else {})}
     digest = _digest(body)
     request = {**body, "created_at": _now(), "content_sha256": digest}
+    if thread is not None:
+        request["thread"] = thread
+        if thread_of(request) != thread:
+            raise Refused("invalid", "Bad work thread reference.")
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
@@ -351,7 +379,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     path = os.path.join(folder, "request.json")
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         have = _read_json(path)
-        if not have or have.get("content_sha256") != digest:
+        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)):
             raise Refused("id_reused", "That request id already holds a different request. Nothing was changed.")
         if not any(e.get("kind") == "delivery" for e in _events(root, request_id)):          # a previous call wrote the request and failed before its first event: finish that now
             _append_line(os.path.join(folder, "events.jsonl"), json.dumps(
@@ -476,6 +504,7 @@ def _report(root: str, rid: str, actor: str, kind: str, text: str, *, once: bool
         raise Refused("not_recipient", "Only the agent the request was addressed to can report on it.")
     _guard_owner(root, actor, session_ref)
     clean = _text(text, TEXT_MAX, "report", multiline=True)
+    thread = thread_of(request) if kind == "result" else None      # from the request, never from the reporter
     if request is None:
         return _event(root, rid, actor, kind, {"text": clean}, once=once)                 # raises not_found
     with _request_lock(root, rid):                                                     # the implied receipt and the report are ONE decision: never two receipts, whatever races
@@ -483,7 +512,8 @@ def _report(root: str, rid: str, actor: str, kind: str, text: str, *, once: bool
         if not any(e["kind"] == "receipt" and e.get("actor") == actor for e in have) and not any(e["kind"] == "cancel" for e in have):
             _event_unlocked(root, rid, actor, "receipt", {"native_ref": _text(session_ref, 200, "session reference", multiline=False) if session_ref else "", "implied": True,
                                                           "content_sha256": hashlib.sha256(b"receipt").hexdigest()}, once=True)   # a report proves pickup: recorded as implied, once
-        return _event_unlocked(root, rid, actor, kind, {"text": clean, "content_sha256": hashlib.sha256(clean.encode("utf-8")).hexdigest()}, once=once)
+        return _event_unlocked(root, rid, actor, kind, {"text": clean, "content_sha256": hashlib.sha256(clean.encode("utf-8")).hexdigest(),
+                                                                **({"thread": thread} if thread else {})}, once=once)
 
 
 def progress(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
@@ -491,7 +521,8 @@ def progress(root: str, rid: str, actor: str, text: str, *, session_ref: str = "
 
 
 def result(root: str, rid: str, actor: str, text: str, *, session_ref: str = ""):
-    """The worker's report. It is not a verification and not an approval. One result per recipient."""
+    """The worker's report. It is not a verification and not an approval. One result per recipient.
+    A result for a work thread's request carries that thread's reference."""
     return _report(root, rid, actor, "result", text, once=True, session_ref=session_ref)
 
 

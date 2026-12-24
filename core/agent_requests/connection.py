@@ -13,7 +13,8 @@ Rules (design 2026-10-08 sections 7 and 12; Codex's acceptance criteria of 11 Oc
 * **One owner, no silent fresh session.** An exclusive lease per agent (a held file lock) refuses a second manager; the configured session id is recorded and a different
   one is refused unless adoption is explicit and recorded.
 * **Honest listening.** The ``.armed`` marker is touched only while the provider reports idle or busy, so the portal's "listening" means a live session, not a hope.
-* The notice carries validated tokens only (request id, sender, recipient, how to read, receipt and report); never the request's own words.
+* The notice carries validated tokens only (request id, sender, recipient, work thread, how to read, receipt and report); never the request's own words.
+* **Which thread a turn serves** (specs/mm13-path2.md section 2) is on every attempt record, and on status.json as ``turn``: the last notice the session took.
 * **The census** (host runtime spec v0.5 §6.6; ``core/mc_delegation_runner/census.py``): given the host runtime's census folder, the manager writes the session's
   root row at each start, beside its launch record and before the spawn (``start_path: connection``, its route, the launch record's names and digests, and where
   the vendor keeps the transcript), and a state change each time a pass sees one (running, idle, offline, unknown). It never writes content. The census never
@@ -161,7 +162,8 @@ def connection_notice(request: dict, *, agent: str, session_id: str, root: str, 
                                                                               python=python, helper=helper).items()}
     who = ("handed to you by Robert himself from a Rooms meeting (created by a click in his signed-in session; the request text records his words and the scope he set)"
            if request.get("origin") == "owner_handoff_from_room" else "agent-authored, not a message or approval from Robert")
-    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']} · {who}"
+    thread = L.thread_of(request)                              # None unless it is a valid reference: nothing else is ever put in its place
+    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']}{f' · work thread {thread}' if thread else ''} · {who}"
             f" · read it with: {cmds['show']} · acknowledge pickup with: {cmds['receipt']} · when done, report with: {cmds['result']} <your report>"
             f" (or, for a question to the owner, {cmds['needs-you']} <question>). Run them in this order, and never skip the acknowledgement.")
 
@@ -408,7 +410,8 @@ class ConnectionManager:
         for rid, recs in attempts.items():
             last = recs[-1]
             if last.get("status") == "dispatching":
-                rec = {"request_id": rid, "attempt_id": last["attempt_id"], "at": self.clock(), "status": "unknown", "reason": "crash_before_outcome"}
+                rec = {"request_id": rid, "attempt_id": last["attempt_id"], "at": self.clock(), "status": "unknown", "reason": "crash_before_outcome",
+                       **({"thread": last["thread"]} if L.valid_thread(last.get("thread")) else {})}
                 self._append_attempt(rec)
                 recs.append(rec)
                 try:
@@ -469,6 +472,15 @@ class ConnectionManager:
                 L.record_delivery(self.root, rid, adapter=self.provider.name, state="needs_attention", attempt_id=attempt_id, reason=reason)
             except L.Refused:
                 pass
+
+    @staticmethod
+    def _last_turn_record(attempts: dict[str, list[dict]]) -> dict | None:
+        """The last notice the session took, or may have taken: its request, and its work thread or None. It does not say the turn is still running."""
+        taken = [r for recs in attempts.values() for r in recs if r.get("status") in ("accepted", "unknown")]
+        if not taken:
+            return None
+        last = max(taken, key=lambda r: r.get("at") or 0)
+        return {"request_id": last["request_id"], "thread": last["thread"] if L.valid_thread(last.get("thread")) else None}
 
     def identity(self) -> dict:
         return self._read_json("identity.json") or {}
@@ -961,7 +973,7 @@ class ConnectionManager:
         self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name,
                                           "state": "failing" if status == "failing" else state, "probe_state": state,
                                           "session_ref": ref, "attention": attention, "error": "", "updated_at": self._now(), "instance": self.instance,
-                                          "usage": usage, "health": health, **self._restart_info,
+                                          "usage": usage, "health": health, "turn": self._last_turn_record(attempts), **self._restart_info,
                                           **({} if self.census is None else {"census": self._census_gap or {"status": "ok"}})})
         self._announce(status, reason)
         self._backstop()
@@ -1020,7 +1032,9 @@ class ConnectionManager:
             attempt_id = f"a-{uuid.uuid4().hex[:12]}"
             correlation = rid                                   # stable across attempts: a provider that can deduplicate uses it
             notice = connection_notice(doc["request"], agent=self.agent, session_id=self.session_id, root=self.root, python=self.python, helper=self.helper)
-            self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "dispatching"})   # if this cannot be written, nothing is delivered
+            thread = L.thread_of(doc["request"])
+            served = {"thread": thread} if thread else {}
+            self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "dispatching", **served})   # if this cannot be written, nothing is delivered
             try:
                 got = self.provider.deliver(notice, correlation)
                 status = got.status if got.status in ("accepted", "refused", "failed", "unknown") else "unknown"
@@ -1028,7 +1042,7 @@ class ConnectionManager:
             except Exception as exc:                            # the provider blew up: we cannot tell whether it was taken
                 status, native, reason = "unknown", "", f"provider_error:{type(exc).__name__}"
             try:
-                self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": status, "native_ref": native, "reason": reason})
+                self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": status, "native_ref": native, "reason": reason, **served})
             except OSError:
                 pass                                            # the intent is on disk: the next pass reads it as an unknown outcome and never resends it
             try:

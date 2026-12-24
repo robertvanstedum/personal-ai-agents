@@ -96,7 +96,8 @@ class OnTheRecord(A.W.RecordBase, unittest.TestCase):
         self.report("codex", DONE)
         self.tick("claude-code")
         second = self.requests()["claude-code"]
-        self.assertEqual(second["origin"], "mc_next_step")
+        self.assertEqual((second["origin"], second["thread"]), ("mc_next_step", first["thread"]))
+        self.assertRegex(second["thread"], r"\AT-[0-9a-f]{8}\Z")
         self.assertIn("queued by rule as the next step of an earlier assignment", second["action"])
         self.assertIn("The owner did not write or approve them", second["action"])
         self.assertIn("OUTCOME: done", second["action"])

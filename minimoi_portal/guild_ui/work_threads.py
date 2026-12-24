@@ -789,7 +789,7 @@ def _hand_over(root, store, a, *, waiting=None):
             if current_question(root, a["source_key"], parent, event)["to"] != to or ar.load(root, rid):
                 return None
         ar.create_request(root, request_id=rid, frm=LEAD, to=to, action=notice.strip(),
-                          conversation_id=a["source_key"],
+                          conversation_id=a["source_key"], thread=work["ref"],
                           # A continuation carries the owner's answer to the agent's question: his words, whoever asked first.
                           origin=mark["origin"] if mark and not waiting else "owner_message_via_mc",
                           attachment={"name": f"thread-{work['ref']}-to-{work['head']}.txt", "text": text})
