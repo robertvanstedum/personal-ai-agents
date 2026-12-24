@@ -177,8 +177,20 @@ partner's unstarted direct request only when it is addressed to that same partne
 unstarted turn in the room, so "MC, …" followed at once by "CoS, …" silenced Master Craftsman. Accepted cost: a
 correction sent to the other partner no longer stops the first partner's waiting work; the owner addresses that
 partner or pauses the meeting. Open-question and peer follow-up turns are still dropped by any newer message. Rule 4
-of the Guildhall meeting flow spec needs the same note once the owner allows that edit. The code change is being built
-and is not in the candidate yet.
+of the Guildhall meeting flow spec needs the same note once the owner allows that edit. Code: `domains/records/meetings.py`, `on_human_message`; tests in
+`tests/rooms_worker/test_worker_meeting_flow.py`. A dropped question is still silent on the page; no notice is built.
+
+### 7.1 Saving a working document: an invented id is refused
+
+- **Fault.** The store accepted any unknown id at revision 0 as a new document's id, so a model that filled in the
+  optional id created documents under invented ids; one such id (all zeros) then existed, and every later save under
+  it was a true revision conflict. The platform also reported "refused, nothing was done" for a turn whose later try
+  succeeded.
+- **Rule.** An id that names no document is refused as `artifact_id_unknown` and never becomes a document. A wrong
+  revision on a real document is still `artifact_revision_conflict`. A new document is made by leaving the id out or
+  sending `"new"`. Each refusal says exactly what to send instead, so the partner can correct itself in the same
+  turn. The platform's lines say so when a later try with the same tool was done. Same rules for Chief of Staff.
+- **Code.** `core/work_artifacts.py`, both `tools.json` copies, `core/mc_tools/refusals.py`, the rooms bridge.
 
 ## 8. Tests
 
@@ -190,7 +202,6 @@ and is not in the candidate yet.
 ## 9. Open on 24 December
 
 - Production's deliveries folder ownership (6.2): read-only check before release.
-- Master Craftsman sometimes invents a document id when saving a new working document in a meeting; being fixed.
 - Master Craftsman's build card failed one run in four; not changed.
 - Not exercised on staging: issue writing, the end-to-end build, the call voices.
 - The partners' own containers and the gateway are not built from the candidate commit.
