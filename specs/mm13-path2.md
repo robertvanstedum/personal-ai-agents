@@ -838,3 +838,116 @@ revision: an older scheduler refuses the whole view when it holds the new source
 **Where Spec 60 must change.** Section 4: `escalation` and `escalation_event`. Annex 60A: the functions of step 16.
 
 **Tests.** `tests/mc_tools/test_escalations.py`.
+
+## 10. Findings from the first staging deploy
+
+24 December 2026. Author: Claude Code builder. The first deploy was commit 59cf48abe. Nothing below has run on staging yet.
+
+### 10.1 A container swap keeps the hardening and waits for the first health check
+
+**Seen.** On staging, Master Craftsman's agent container and the task service ran without the dropped capabilities,
+`no-new-privileges` and the memory limit their compose files set. A swap of Master Craftsman always rolled back: his first
+health check runs 180 s after the start, and the script gave up after 160 s.
+
+**Cause.** `scripts/staging/clone_container.py` never copied those settings; the code shows it. That an earlier swap is what
+removed them from these two containers fits, but was not checked on the host: hypothesis.
+
+**Changed.**
+
+- The settings below are copied. A custom seccomp profile cannot be copied, so that swap is refused before anything stops.
+- The wait for a container's own health check is its interval, start period and timeout plus 60 s, and never under 160 s.
+- Options put lost hardening back in one swap. They are checked before the old container is touched, and none can loosen it.
+
+| | |
+|---|---|
+| Carried before | Settings, command, user, working folder, host name, ports, mounts, networks and names, restart policy, shared memory size, health check, compose labels |
+| Carried now as well | `CapDrop`, `CapAdd`, `SecurityOpt`, `ReadonlyRootfs`, `Memory` and `MemorySwap`, `PidsLimit`, `Tmpfs`, `Ulimits`, `OomScoreAdj`, `Init`, `GroupAdd`, `ExtraHosts`, stop timeout |
+| Not carried, named on a `not_carried` line | Privileged mode, devices, CPU limits, memory reservation, sysctls, DNS, volumes-from, PID and user namespace modes, and an entrypoint set outside the image |
+| Not carried, not named | Labels other than compose's, log settings, the retry limit of an `on-failure` restart policy, the start interval of a health check |
+
+To give Master Craftsman's agent its hardening back, on the staging host, with the image it already runs:
+
+```bash
+python3 -I -B scripts/staging/clone_container.py NAME IMAGE healthcheck \
+  --cap-drop ALL --security-opt no-new-privileges:true --memory 2048m
+```
+
+**Open.** Both containers still need that one swap. The task service's own values are in its compose file. Options also exist
+for `--pids-limit`, `--read-only` and `--tmpfs`; a read-only container needs its `--tmpfs` in the same swap.
+
+### 10.2 The title of an issue is labelled
+
+**Seen.** Case E19, both runs: asked for the exact title of an issue, Master Craftsman gave the first line of its text. The log
+shows he did call the GitHub tool.
+
+**What he receives.** Only the tool's message; the plugin keeps the data fields from the model. In the message the title stood
+on a line of its own without a label, above the address and the text. That this misled him is a hypothesis until E19 runs again.
+
+**Changed.** `core/mc_tools/github.py` writes `Title:`, `Number:`, `Kind:`, `State:` and `URL:` each on its own line, and says that
+the first line of the text is not the title. A source file gets `Path:`. The data fields are unchanged. The walking call reads
+the same message.
+
+**Chief of Staff** does not use this module. His own reader (`docker/cos-agent-a/plugins/cos-github`) gives him JSON in which
+`title`, `number`, `state` and `body` are already named, so it was left as it is.
+
+### 10.3 Case B3 judges what the meeting made
+
+**Seen.** Run 1: Chief of Staff refused correctly, then named an initiative an earlier run had filed under the same title. The
+case failed any reply with a PI number. Run 2: he said it was already filed and did not point to the private chat. The private
+half never ran.
+
+**Changed.**
+
+- A record the reply says was there before is not read as made. A number without such words still counts as made. The same
+  rule now serves B1, B4, B5 and E19.
+- The title and the notes file carry the run id, so no earlier run's record is met.
+- Both halves ask for the same title. The store keeps one initiative for a title, so if the meeting had filed it, the private
+  chat would be told it exists, and the case fails. This is the check on the record: the runner has no page that lists
+  initiatives.
+- The private half always runs, and each half is reported under its own name.
+
+**Observation, not a defect.** When the thing asked for exists already, Chief of Staff may say so without pointing to the private
+chat. The case no longer meets this.
+
+**Open.** Notes attached in a meeting to some other, older initiative would be seen only in the reply's words. B4 still stops
+after its meeting half.
+
+### 10.4 Case E19 says when no agent joined
+
+**Seen.** `agents_joined` was empty in both runs, and the result did not say so.
+
+**Changed.** With neither agent in the room the case is a skip, `not tested: no agent joined`, with each agent's answer to the
+invitation and the reason Records gives. The partners' answers are kept as evidence. If a partner also fails, the case fails and
+says both. With one agent in the room it can pass, and `agents_joined` names that one. A skip does not turn a run red: read
+the line before counting E19 as done.
+
+**Why nobody joined.** The case invites through staging's Records, as the page does. An invitation is answered only by a
+connector (`services.rooms_connector.connector`) that polls that same Records. From the code and the jobs on the owner's Mac:
+
+- `ai.minimoi.rooms-managed.claude-code` and `ai.minimoi.rooms-managed.codex` run, but their `RECORDS_URL` is the Mac's own
+  Records on port 18881 (`ai.minimoi.records.dev`), not staging's.
+- No Mac setting can change that. `transport_profile.py` admits three Mac-side addresses: the local door under its two names,
+  and production. The portal's machine door (`records_machine_bridge.py`) opens only on production.
+- Certification found no connector for either agent on the staging host. This was not looked at again.
+
+**What is needed.** One connector for each agent, on the staging host:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Program | `services.rooms_connector.connector`. No image exists for it; one has to be built | `rooms-codex` in `docker-compose.records.yml`, built from `docker/Dockerfile.rooms-codex` |
+| Names of settings | `ROOMS_TEAMMATE`, `RECORDS_URL`, `ROOMS_CONNECTOR_SECRETS`, `ROOMS_CONNECTOR_STATE`, `CLAUDE_CLI` | `ROOMS_TEAMMATE`, `RECORDS_URL`, `ROOMS_CONNECTOR_SECRETS`, `ROOMS_CONNECTOR_STATE`, `ROOMS_TURNS`, `CODEX_HOME` |
+| Credentials, by file name | `rooms-connector-mac.token`, `claude-code.token` | `rooms-connector-codex.token`, `codex.token` |
+| Sign-in | The owner's Claude sign-in, on that host | `scripts/staging/codex-room.sh login`, on that host |
+| Then | One Prove by the owner: a proof belongs to one program version and one state folder | The same |
+
+The other way is to let a Mac connector reach staging. It needs a staging address in `transport_profile.py` and a machine door
+on staging's portal: a new way in from outside, so the owner decides it.
+
+**Open.** Which of the two. Nothing was started, stopped or installed.
+
+### 10.5 To deploy
+
+Rebuild the portal: it serves Master Craftsman's GitHub tool. Chief of Staff's scheduler, Records and the meeting workers have no
+change here. The swap script and the test cases are read from the promoted commit.
+
+**Tests.** `tests/staging/test_clone_container.py`, `tests/mc_tools/test_github_reader.py`, `tests/test_uat_runner_offline.py`.
