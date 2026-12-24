@@ -61,6 +61,11 @@ NATIVE_TOOLS = frozenset({"write", "edit", "exec", "apply_patch", "process"})
 READ_OPERATIONS = {"cos_tasks": frozenset({"repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt", "status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read"}), "cos_actions": frozenset({"list", "get"}), "cos_board": frozenset({"read", "list", "result"}), "cos_vault": frozenset({"search"}), "cos_shared_lookup": frozenset({"lookup"})}
 READ_ONLY_REFUSAL = ("Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                      "and tell him that a change needs him to ask for it, so he can confirm it.")
+# In a meeting with the owner's workshop agents (a read-only binding of scope "meeting"): the reads, and what only makes a card.
+CARD_OPERATIONS = {"cos_tasks": frozenset({"propose"})}
+MEETING_READ_ONLY_REFUSAL = ("Other agents are in this meeting, so here you can read, and propose a task for Robert to approve "
+                             "with its code. This would have acted without his code, so nothing was done. Say he can ask "
+                             "for it in his own chat with you, or in a meeting with only him, MC and you.")
 _log = logging.getLogger("cos_tools")
 
 
@@ -126,7 +131,7 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
     (#789); None: that tool is refused. ``due_reminders`` (``domains.cos.follow_up_due.sync``) keeps a dated Actions
     item's one reminder (#664); None: no reminders are kept. ``vault`` (``domains.cos.vault_context.CosVault``) serves
     ``cos_vault`` (#841); None: refused. ``restarted()`` hears of each new agent process (#851).
-    ``meeting_open(binding)``: the meeting still runs with only the owner and his partners; None: no meeting gets passages."""
+    ``meeting_open(binding)``: the meeting still runs, with nobody in it who was not there when the turn began; None: no meeting gets passages."""
     if type(token_sha256) is not str or not _DIGEST.fullmatch(token_sha256):
         raise ValueError("cos_tools_listener_config_invalid")
     if bindings.environment != writer.environment:
@@ -297,9 +302,11 @@ def create_app(*, bindings, writer, token_sha256: str, allowed_agents=("cos-agen
                 op = args.pop("operation", None)
             if not isinstance(op, str):
                 return _answer("refused", "arguments_invalid", "Name the operation, so nothing was done.")
-            if binding.read_only and op not in READ_OPERATIONS.get(name, ()):
+            if (binding.read_only and op not in READ_OPERATIONS.get(name, ())
+                    and not (binding.scope == "meeting" and op in CARD_OPERATIONS.get(name, ()))):
                 _log.info("cos tool %s refused: read_only (%s)", name, op[:24])
-                return _answer("refused", "read_only", READ_ONLY_REFUSAL)
+                return _answer("refused", "read_only",
+                               MEETING_READ_ONLY_REFUSAL if binding.scope == "meeting" else READ_ONLY_REFUSAL)
             from core.pending_actions.draft import REFUSAL as draft_refusal
             from core.pending_actions.draft import refused as draft_refused
             from core.pending_actions.draft import turn_marked, run_blocked

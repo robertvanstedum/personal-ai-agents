@@ -1,13 +1,14 @@
 """Owner approvals in Guildhall (#681 A/B; Lane G spec v0.2 changes 1-4).
 
 Records owns a registry of the proposals MC and CoS publish into owner-private rooms. Routing reads the registry,
-never message text:
+never message text. A meeting that also has the owner's approved workshop agents in it (core/room_scope.py) works the
+same way: they can read a card and its code, and only the owner's own message can answer it.
 
 - **Publication.** A partner's committed reply may carry ``room_proposal`` (built by the partner's platform code, not
-  its model). Inside the commit's transaction Records checks the room is owner-private and the turn's addressee is
-  MC or CoS, inserts the row, and posts the card as a separate ``proposal`` event under the reply. A row cannot exist
+  its model). Inside the commit's transaction Records checks the room may hold cards, the turn answers the owner's
+  own message and its addressee is MC or CoS, inserts the row, and posts the card as a separate ``proposal`` event under the reply. A row cannot exist
   without its card, and a card that was never published cannot be approved.
-- **Routing.** An owner message in an owner-private room that is exactly a room command (``parse``) and names a
+- **Routing.** An owner message in such a room that is exactly a room command (``parse``) and names a
   published, unexpired code becomes an *action turn* for the row's partner, linked to the row. A code with no row,
   or an expired one, gets a routing note and no turn: nobody is called.
 - **Decision.** The approval turn's committed reply carries ``room_decision``; Records records it once against the
@@ -75,6 +76,22 @@ def owner_private(db, room, principal="robert"):
     return bool(members) and all(m in {principal, *PARTNERS} for m in members)
 
 
+def allowed_here(db, room):
+    """Cards are published and answered among the owner and his partners, with or without his workshop agents."""
+    from domains.records.approved_agents import workshop_room
+    return owner_private(db, room) or workshop_room(db, room)
+
+
+def _asked_by_owner(db, turn):
+    """The turn answers a message the owner wrote himself, not an agent's question to the partner."""
+    asked = db.execute("SELECT actor,kind,origin FROM events WHERE room=? AND seq=?",
+                       (turn["room"], turn["trigger_seq"])).fetchone()
+    question = db.execute("""SELECT e.actor FROM discussion_turns d JOIN events e ON e.id=d.question_event
+        WHERE d.turn_id=?""", (turn["id"],)).fetchone()
+    return (asked is not None and asked["actor"] == "robert" and asked["kind"] == "message" and asked["origin"] is None
+            and (question is None or question["actor"] == "robert"))
+
+
 def card_text(partner, code, summary, expires_at):
     """The platform card. ``summary`` is the partner's own stored proposal text (MC's shown_text; CoS's outcome and
     done-when), never the model's reply."""
@@ -85,7 +102,7 @@ def card_text(partner, code, summary, expires_at):
 
 def publish(db, store, turn, reply_event, proposal):
     """Inside the commit's transaction. Raises ValueError (the reply is refused) when the proposal is malformed or
-    the room is not owner-private; the caller turns that into a 409."""
+    the room may not hold one; the caller turns that into a 409."""
     if not isinstance(proposal, dict) or set(proposal) != {"code", "source_ref", "payload_digest", "summary"}:
         raise ValueError("room_proposal_invalid")
     partner = turn["addressee"]
@@ -96,8 +113,10 @@ def publish(db, store, turn, reply_event, proposal):
             or not isinstance(digest, str) or not 8 <= len(digest) <= 100
             or not isinstance(summary, str) or not summary.strip() or len(summary) > 6000):
         raise ValueError("room_proposal_invalid")
-    if not owner_private(db, turn["room"]):
+    if not allowed_here(db, turn["room"]):
         raise ValueError("room_proposal_not_private")
+    if not _asked_by_owner(db, turn):
+        raise ValueError("room_proposal_not_asked_by_owner")
     existing = db.execute("SELECT * FROM room_proposals WHERE room=? AND code=?", (turn["room"], code)).fetchone()
     if existing is not None:
         if (existing["partner"], existing["source_ref"], existing["payload_digest"]) == (partner, source_ref, digest):
@@ -128,7 +147,7 @@ def route(meetings, db, room, event, meeting, recipients_or_target=None):
     if meeting.get("kind") == "proof":
         return False
     parsed = parse(event["body"])
-    if parsed is None or not owner_private(db, room):
+    if parsed is None or not allowed_here(db, room):
         return False
     kind, code, named = parsed
     chosen = recipients_or_target if isinstance(recipients_or_target, list) else (

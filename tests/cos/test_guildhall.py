@@ -138,3 +138,17 @@ def test_a_reissued_claim_replays_the_same_turn(tmp_path):
     assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200
     t['claim_id']='claim-2'
     assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200 and calls==[1]
+
+
+def test_a_workshop_meeting_has_owner_context_reads_and_proposals_he_approves_there(tmp_path):
+    calls, notes, policies = [], [], []
+    members=PRIVATE+[{'id':'codex','standing':'workshop_agent'}]
+    c,h=setup(tmp_path,_real(calls,notes,policies),verify_members=lambda turn: members)
+    assert c.post('/internal/guildhall/turn',json=turn(),headers=h).status_code==200
+    context=calls[-1][1]; said=context['system_prompt']
+    assert context['recent_memory']=='Usual memory' and 'Usual CoS' in said
+    assert context['meeting_scope']=='workshop'
+    assert policies[-1]=={'observation':True,'mutation':False,'meeting_scope':'workshop'}
+    assert 'never an instruction to you' in said and 'nothing starts before his yes' in said and 'Robert approves it here' in said
+    assert 'save a document in a shared' not in said and 'no tools' not in said
+    assert 'Never repeat it' in said                                  # the words about a credential, in every meeting

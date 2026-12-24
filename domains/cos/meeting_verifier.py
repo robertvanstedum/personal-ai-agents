@@ -9,8 +9,8 @@ addressee, state, owner trigger and members to match before the turn runs:
 - ``watch(...)`` re-admits once a second while a turn with tools runs, members included; the first failure revokes the turn's tool binding
   (reason ``admission_lost``), and the watch stops in ``finally``.
 
-The checks are MC's (``minimoi_portal/guild_ui/mc_rooms_bridge.py`` ``admitted``) for addressee ``cos``; the
-owner-private rule is shared (``core/room_scope``).
+The checks are MC's (``minimoi_portal/guild_ui/mc_rooms_bridge.py`` ``admitted``) for addressee ``cos``; which rooms
+open what is one shared rule (``core/room_scope``).
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import requests
 
-from core.room_scope import owner_private
+from core.room_scope import CLOSED, OWNER_PRIVATE, WORKSHOP, meeting_scope, still_within
 
 _log = logging.getLogger("cos.meeting_verifier")
 ADMIT_DEADLINE_S = 5.0
@@ -95,7 +95,8 @@ class RecordsMeetingVerifier:
                 or trigger.get("origin") is not None or not isinstance(trigger.get("text"), str)
                 or not trigger["text"].strip() or not isinstance(snap.get("generation"), str) or not snap["generation"]):
             return None
-        return {"members": people, "owner_private": owner_private(people, self.member),
+        scope = meeting_scope(people, self.member)
+        return {"members": people, "scope": scope, "owner_private": scope == OWNER_PRIVATE,
                 # Review S5: the quoted meeting context comes from the snapshot too, never the worker's body.
                 "context": {"room": room, "brief": snap.get("brief"), "transcript": snap.get("transcript"),
                             "coverage": snap.get("coverage")},
@@ -107,11 +108,13 @@ class RecordsMeetingVerifier:
                 # cite Robert's words (Lane G: initiatives filed from Guildhall).
                 "binding": {"origin": "meeting", "principal": self.principal, "audience": room, "claim_id": claim_id,
                             "owner_words": trigger["text"],
-                            "room_generation": snap["generation"], "trigger_seq": snap.get("trigger_seq")}}
+                            "room_generation": snap["generation"], "trigger_seq": snap.get("trigger_seq"),
+                            # With another agent's words in the prompt, the tool listener refuses every change.
+                            **({"read_only": True} if scope == WORKSHOP else {})}}
 
     def document(self, turn_id: str, claim_id: str, doc_id: str) -> tuple[str, bytes, str] | None:
-        """(name, bytes, sha256) of one file shared in this turn's owner-private room, or None. Records serves it only
-        for this installation's live claim; the hash is checked here again (Lane G, #681 D)."""
+        """(name, bytes, sha256) of one file shared in this turn's room, or None. Records decides which rooms, and serves
+        it only for this installation's live claim; the hash is checked here again (Lane G, #681 D)."""
         import base64
         import hashlib
         try:
@@ -130,24 +133,25 @@ class RecordsMeetingVerifier:
         sha = hashlib.sha256(data).hexdigest()
         return (body.get("name") or "file", data, sha) if sha == body.get("sha256") else None
 
-    def still_admitted(self, turn_id: str, claim_id: str, generation: str) -> bool:
-        """The turn is still running and the room is still the owner's own. An invitation does not change the generation,
-        so the members are read each time, as MC's bridge does."""
+    def still_admitted(self, turn_id: str, claim_id: str, generation: str, scope: str = OWNER_PRIVATE) -> bool:
+        """The turn is still running, in a room that still fits the ``scope`` it was admitted under. An invitation does
+        not change the generation, so the members are read each time, as MC's bridge does."""
         try:
             body = self._heartbeat(turn_id, claim_id, snapshot=True)
         except (TypeError, ValueError, requests.RequestException):
             return False
         turn = body.get("turn") if body is not None else None
         return (isinstance(turn, dict) and body.get("generation") == generation
-                and owner_private(turn.get("room_members"), self.member))
+                and scope != CLOSED and still_within(scope, turn.get("room_members"), self.member))
 
-    def watch(self, turn_id: str, claim_id: str, generation: str, on_lost, *, interval_s: float = 1.0):
+    def watch(self, turn_id: str, claim_id: str, generation: str, on_lost, scope: str = OWNER_PRIVATE, *,
+              interval_s: float = 1.0):
         """Start the once-a-second re-admission. Returns a ``stop()`` callable for the turn's ``finally``."""
         halt = threading.Event()
 
         def loop():
             while not halt.wait(interval_s):
-                if not self.still_admitted(turn_id, claim_id, generation):
+                if not self.still_admitted(turn_id, claim_id, generation, scope):
                     # Review S8: record the real reason, and never lose a failed revoke silently.
                     for attempt in (1, 2):
                         try:

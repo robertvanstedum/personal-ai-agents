@@ -5,8 +5,8 @@ current records do not answer. The platform decides which turns may ask, from th
 never from the model:
 
 - a turn the owner started on the CoS page, typed or through direct voice; never Telegram or a relayed message;
-- a meeting with only the owner, Master Craftsman and Chief of Staff (``core.room_scope``), as Master Craftsman may. The
-  binding exists only for such a room, and the listener drops the result if the room changed meanwhile;
+- a meeting of the owner and his partners, with or without his approved workshop agents (``core.room_scope``), as Master
+  Craftsman may. The binding exists only for such a room, and the listener drops the result if the room changed meanwhile;
 - the chat is ``source_ref.conversation_id`` (``cosc-…``), never ``audience``, which is ``owner`` for the first chat;
 - a UAT chat is refused;
 - a Private chat, or one whose record cannot be read, asks with the private mark (#532): the service then logs the query
@@ -23,7 +23,7 @@ import re
 import threading
 from types import SimpleNamespace
 
-from core.room_scope import OWNER_PRIVATE
+from core.room_scope import OWNER_PRIVATE, WORKSHOP
 
 MAX_QUERY = 200
 WAIT_S = 15.0                                  # as MC's search (#863); the agent's own limit for a tool call is 30 s
@@ -115,7 +115,8 @@ def _passages(result) -> int:
 
 def _may_search(context: dict) -> bool:
     binding = context.get("binding") if isinstance(context.get("binding"), dict) else {}
-    return ((binding.get("origin"), context.get("meeting_scope")) in (("owner", None), ("meeting", OWNER_PRIVATE))
+    return ((binding.get("origin"), context.get("meeting_scope")) in (
+                ("owner", None), ("meeting", OWNER_PRIVATE), ("meeting", WORKSHOP))
             and context.get("record_mode") != "off_record")
 
 

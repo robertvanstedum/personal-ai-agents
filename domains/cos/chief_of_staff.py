@@ -1158,10 +1158,13 @@ def _meeting_verifier():
 
 
 def _meeting_open():
-    """For the tool listener: is this bound meeting turn still running, in a room with only the owner and his partners?"""
+    """For the tool listener: is this bound meeting turn still running, in a room that still fits what it was admitted
+    under? A read-only meeting binding is a workshop meeting's (binding.TurnBinder)."""
+    from core.room_scope import OWNER_PRIVATE, WORKSHOP
     verifier = _meeting_verifier()
     return None if verifier is None else (
-        lambda binding: verifier.still_admitted(binding.turn_id, binding.claim_id, binding.room_generation))
+        lambda binding: verifier.still_admitted(binding.turn_id, binding.claim_id, binding.room_generation,
+                                                WORKSHOP if binding.read_only else OWNER_PRIVATE))
 
 
 def _ea_charter():

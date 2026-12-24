@@ -5,7 +5,7 @@ Every chat and every meeting turn runs in a session of its own. In the staging r
 happened, two minutes after they had handled it in their chats; and in a new chat, one minute after the meeting, MC found "no
 record of a Vault problem today". Both hosts use this one module, so the two partners cannot drift:
 
-- his own meeting (nobody but the owner, MC and CoS; the caller checks that) gets his latest chats with the partner;
+- his own meeting (the owner and his partners, with or without his approved workshop agents; the caller checks that) gets his latest chats with the partner;
 - his ordinary message gets what was said ELSEWHERE since the last answered message of that chat began, so each thing comes once
   per chat and a message that failed leaves it for the next. Never to or from a Private or test chat (the callers' stores know those).
 

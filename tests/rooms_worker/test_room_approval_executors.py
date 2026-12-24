@@ -359,6 +359,33 @@ def test_a_word_file_the_reader_refuses_still_reaches_mc_with_a_plain_note(tmp_p
     assert note.read_text().startswith("This Word file could not be turned into text (host_docx_refused)")
 
 
+def _pdf(sentence):
+    from tests.uat.staging_uat import marker_file
+    return marker_file("pdf", sentence)
+
+
+def test_containerized_mc_gets_a_text_rendering_of_a_pdf(tmp_path):
+    data = _pdf("The marker word is INDIGO.")
+    b, turn = _container_bridge(tmp_path, data, "Plan.PDF")
+    lines, gap = b.meeting_files(turn)
+    assert gap is None and len(lines) == 3
+    assert "rendering of the PDF above; read this one, not the .pdf" in lines[2]
+    files = {p.name: p for p in (tmp_path / "mc-agent-evidence").rglob("*") if p.is_file()}
+    assert files["01-Plan.PDF"].read_bytes() == data
+    assert "The marker word is INDIGO." in files["02-Plan.PDF.txt"].read_text()
+
+
+def test_a_pdf_without_text_says_so_and_a_long_one_says_it_is_cut(tmp_path, monkeypatch):
+    from minimoi_portal.guild_ui import doc_reader, mc_rooms_bridge
+    b, turn = _container_bridge(tmp_path, b"%PDF-1.4 not really", "scan.pdf")
+    lines, gap = b.meeting_files(turn)
+    assert gap is None and len(lines) == 3
+    [note] = [p for p in (tmp_path / "mc-agent-evidence").rglob("02-scan.pdf.txt")]
+    assert "Nothing from it can be quoted" in note.read_text()
+    monkeypatch.setattr(doc_reader, "extract_safely", lambda raw, name: {"text": "Page one.", "truncated": True})
+    assert b"longer than what was read" in mc_rooms_bridge._pdf_rendering(b"x")
+
+
 def test_a_text_file_gets_no_extra_rendering(tmp_path):
     b, turn = _container_bridge(tmp_path, NOTES, "notes.md")
     lines, gap = b.meeting_files(turn)

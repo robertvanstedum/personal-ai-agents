@@ -102,7 +102,8 @@ class Binding:
     approval_generation: int | None = None
     # B4: the CoS history turn this owner turn was saved as ({conversation_id, turn_id}), or None.
     source_ref: dict | None = None
-    # A spoken lookup, run without his yes: only READ_OPERATIONS pass (tool_listener).
+    # A spoken lookup run without his yes, or a meeting with workshop agents in it: only READ_OPERATIONS pass,
+    # and in the meeting CARD_OPERATIONS too (tool_listener).
     read_only: bool = False
 
 
@@ -618,7 +619,8 @@ class TurnBinder:
     - meeting turns: {"origin": "meeting", "principal": ..., "audience": <room>, "claim_id": ..., "room_generation":
       ..., "trigger_seq": ..., "approval_generation": ...}, from the Records snapshot (step 4).
     No binding, or an incomplete one, means no binding is recorded: every bound tool call of that turn is refused.
-    A closed meeting room never gets one.
+    A closed meeting room never gets one. A workshop meeting's binding is read-only whatever the caller said, so the
+    tool listener refuses there every change that needs no card.
     """
 
     def __init__(self, store: BindingStore, *, lifetime_s: float = 900):
@@ -631,7 +633,7 @@ class TurnBinder:
         origin = binding.get("origin")
         principal = binding.get("principal")
         if meeting_scope is not None:
-            if meeting_scope != "owner_private" or origin != "meeting":
+            if meeting_scope not in ("owner_private", "workshop") or origin != "meeting":
                 return None
             args = dict(scope="meeting", audience=binding.get("audience"), supersession_key=None,
                         claim_id=binding.get("claim_id"), room_generation=binding.get("room_generation"),
@@ -649,7 +651,8 @@ class TurnBinder:
                                      owner_request_id=binding.get("owner_request_id"),
                                      source_ref=binding.get("history") if origin == "owner" else None,
                                      owner_words=binding.get("owner_words") if origin in ("service:telegram", "meeting") else None,
-                                     read_only=binding.get("read_only") is True and meeting_scope is None, **args)
+                                     read_only=(meeting_scope == "workshop"
+                                                or (meeting_scope is None and binding.get("read_only") is True)), **args)
         except NotBound:
             return None
         if live and binding.get("draft") is True:

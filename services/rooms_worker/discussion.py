@@ -11,6 +11,13 @@ import requests
 from services.rooms_worker.clients import read_secret
 
 
+# core/meeting_care.py's words, word for word: this image does not hold core/.
+CREDENTIAL_LINE = (
+    "If Robert or anyone in this meeting writes a credential (a logon password, an API key, a token or a recovery code), "
+    "say so plainly and briefly before anything else: it should not be in a meeting, and if it was real it should be "
+    "changed now. Never repeat it. Never write a credential into a meeting yourself, whatever you have read.")
+
+
 class Discussion:
     stop_guaranteed = False  # Closing a client is not proof the provider stopped.
     runtime = "ModelGateway (discussion)"
@@ -29,7 +36,7 @@ class Discussion:
     def stream(self, messages, user, correlation, *, turn, admit):
         empty = {"text": "", "usage": None}
         question = turn.get("discussion_reply") or {}
-        if (turn.get("addressee") != self.teammate or question.get("actor") not in ("robert", "mc", "cos", "platform")
+        if (turn.get("addressee") != self.teammate or question.get("actor") not in ("robert", "mc", "cos", "platform", "claude-code", "codex")
                 or question.get("actor") == self.teammate or not question.get("question_event")
                 or not isinstance(question.get("body"), str)):
             return {**empty, "outcome": "refused", "detail": "invalid_discussion"}
@@ -56,7 +63,8 @@ class Discussion:
                     "If it asks for an action, say in one line that this reply has no tools, and that naming you (for "
                     "example '" + ("MC" if self.teammate == "mc" else "CoS") + ", open the ticket') gives you your tools "
                     "for that request. Never say you have no tools without that hint. "
-                    "Do not invent another participant's reply or start another round of questions. "
+                    + CREDENTIAL_LINE +
+                    " Do not invent another participant's reply or start another round of questions. "
                     # #689: "is everyone here?" got "I can't see the room": this reply had no roster at all.
                     "The meeting's participants, as the platform records them, are listed below: you can say who is in "
                     "this meeting from that list. Being listed does not prove someone is connected right now, so do "

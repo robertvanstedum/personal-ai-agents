@@ -2,7 +2,9 @@
 Initiative:   INIT-2026-0026 · MiniMoi 1.3
 Serves:       BUILD_SPEC_1.3.md v1.3; tracker 966; issues 856, 948, 950
 Purpose:      What the 1.3 staging candidate of 23 December contains, why, and how it was checked
-Departs:      Held lines are part of 1.3 (owner, 23 December), where the 1.3 build spec left them for later
+Departs:      Held lines are part of 1.3 (owner, 23 December), where the 1.3 build spec left them for later.
+              Section 11: Spec 158 §4.2 (lines 107 to 111), acceptance case 14 and D11, and design F2 v0.3 D8, for
+              meetings of the owner, his partners and his approved workshop agents only (owner, 24 December)
 Supersedes:   None
 Status:       built by Claude Code, 23 December 2026; not yet tested by Codex
 ```
@@ -219,7 +221,233 @@ partners.
 |---|---|
 | `specs/in-flight-notes.md` | Lines sent while a partner is writing: held lines, Send, Send now, command first, Retry; section 16, Send now across chats |
 | `specs/mm13-candidate-1223.md` | This file: what the candidate contains, decisions, host settings, checks, open items |
+| `specs/mm13-candidate-1223.md` section 11 | Guildhall as a workshop, for review before release |
 | `specs/mm13-certification-1223.md` | The independent certification: cases, runs, verdicts of 24 December |
 | `docs/specs/spec_770_approval_and_send_now_2026-12-03.md` | Approval cards and Send now, as changed by this candidate |
 
 The revision is the candidate's commit at release; the release record names it.
+
+## 11. Guildhall as a workshop: the partners answer in full with Claude Code and Codex in the room
+
+Written 24 December 2026 by the builder (Claude Opus, for Claude Code). First version, for review by Codex and Claude
+Chat before anything ships. Built on `claude/mm13-guildhall-workshop`; not deployed, not run on staging.
+
+### 11.1 Intent
+
+The owner's target, in his words: "the purpose of Guildhall is the same as a Teams meeting with leaders and staff.
+that is the target". Leaders are the owner and his two partners, Master Craftsman (MC) and Chief of Staff (CoS). Staff
+are his workshop agents, Claude Code and Codex.
+
+Also his words, 24 December: "This needs to work like a real guild or workshop. We align on the craft. what's built,
+what the issues are, what learnings we have. This is where I don't need to do handoffs since we are all in on the same
+conversation. Knowing about production is important for master craftsman, but so is the workshop build and staging. For
+sure MC and CoS should have no privacy issues. I like have claude code and codex in the call too. I can see some
+security issues. It might be ok if MC is the intermediary, but we see the responses of Claude code and codex." And MC
+"must for sure answer" a request such as "MC, check github and tell me the latest deployment to staging and also that
+latest to prod, with the ID and description from github".
+
+What happened instead, in production: once Claude Code and Codex were invited, MC answered such a question twice with
+"Platform: MC answers only in meetings with just you, MC and CoS, because it brings your private context and tools".
+On staging, in a room of the same shape, CoS answered without context and saw only a file's name. An invitation was
+enough; neither agent had to have joined.
+
+**How we will know**, on staging: with Claude Code and Codex invited, MC answers a question that needs a read tool, CoS
+quotes a marker from an uploaded file, a change he asks for waits as a card for his code, and nothing a workshop agent
+writes makes a partner run a tool or confirms a card.
+
+**The rule in one sentence:** the owner decides the topics, the partners keep him in line on secrets, and the platform
+enforces actions. A meeting never changes production.
+
+### 11.2 What was designed, and what the code did
+
+- **All four in one conversation is the design.** Spec 158
+  (`docs/specs/spec_158_collaboration_rooms_cos_beta_v09_2026-09-21.md`) line 46: "CoS, bring Claude and Codex into this
+  review."; line 32 calls that a primary outcome. `ARCHITECTURE.md` lines 248 to 258: "a standing room, the kind a
+  business team keeps in its chat tool", with the owner, CoS and MC as core team and Claude Code and Codex able to join.
+- **Partners speaking with full private context in front of workshop agents is not in any design document found.** Spec
+  158 §4.2 says the reverse: line 109, context comes from content "readable by every current principal entitled to
+  receive it, including agent members"; line 111, a session with the owner as its only human and Codex as a member "is
+  still shared"; acceptance case 14 (line 408) and D11 (line 480) repeat it.
+- **The code went further than Spec 158, and called itself provisional.** MC's bridge (`fb0f11bab`, 2 November): "Initial
+  deployment is the owner's private three-person room only". The shared rule for CoS (`899df6a05`, 4 November, design F2
+  D8): closed "until F10 adds audiences". The audience step was not built, and no record was found of the owner being
+  asked. Later work took the rule over: files and approvals (`43f08f8a2`, `1d3af44b2`), the platform line
+  (`79a158910`), Vault search and stopping on a join (`8f82ca50f`, `bcf82b6ac`).
+
+| | Spec 158 §4.2 | The code until now | This section |
+|---|---|---|---|
+| Partner's context with a workshop agent in the room | Only what every member may read | MC refuses to answer; CoS has none | Full, as in a meeting of three |
+| Tools | On that filtered context | None | Read tools, for the owner's own message |
+| Uploaded files | Readable by every member | Workshop agents get copies, partners do not | Everyone in the room |
+| Topics | Filtered by who may read the source | Everything private kept out | The owner decides; no filter |
+| Actions | By separate authority | None | Tickets, a Build Log status and tracked tasks, each only on the owner's own yes with the card's code (11.6). Nothing on production |
+| A guest, or an agent not approved | Filtered | Closed | Closed, unchanged |
+
+**The decision.** This is a new owner decision, not a return to the earlier design: his approved workshop agents are
+trusted to hear his partners speak with full knowledge. It replaces Spec 158 §4.2 and F2 D8 for these meetings only.
+Spec 158 stays the rule for any meeting with another person or an agent he has not approved, and such a meeting stays
+closed until audiences are designed.
+
+**What private means here.** The owner, 24 December, on the workshop agents: "we should clarify the private concerns.
+Codex and claude code in fact work on career areas now". And: "so this is not new. The issue I see is that it is now on
+production and access from production agents perhaps is a concern... But I think that it is up to me to decide what we
+discuss in a meeting and CoS or MC should keep me in line if i stray and mention a logon password or what not."
+
+- **The owner decides what is discussed.** The platform filters no topic, career included.
+- **The partners keep him in line on secrets** (11.5).
+- **The platform enforces actions** (11.6). The owner, the same day: "I think the platform enforces actions. there was
+  the code before to type in to confirm an action. I am ok with that". And: "No changes in production without tickets and
+  the change control, so no production actions in a meeting but yes for a follow up approval, something like that. we can
+  elaborate once we start use."
+- **His concern about production seats** is answered with facts in 11.7.
+
+Where the line runs is the builder's reading, for the reviewers and the owner to confirm: around the owner's own team,
+which is the owner, his two partners and his approved workshop agents with valid credentials. Outside it are other people,
+guests, agents not approved or whose credential is revoked, and public places such as GitHub. A meeting with any such
+member stays closed, and the standing rules about what goes to GitHub are untouched.
+
+### 11.3 The rule
+
+One function decides for both partners: `meeting_scope` in `core/room_scope.py`.
+
+| Scope | Members | A partner has |
+|---|---|---|
+| `owner_private` | The owner, MC, CoS. Meaning unchanged | Context, files, read tools, the writes and approvals allowed today |
+| `workshop` (new) | Those, and Claude Code or Codex, every one of them vouched for by Records | Context, files, read tools, and the proposals of 11.6, confirmed with the card's code |
+| `closed` | Any other room | As today: MC gives the platform line; CoS answers from the meeting alone. Both now name the owner's team correctly |
+
+Records vouches for an agent (`workshop_agent` in `domains/records/approved_agents.py`) when the owner's approval is
+active, the credential of that approval is still valid, and the agent has proven it answers. An agent that works but was
+never adopted ("legacy") does not count. A member that is only invited counts as a member, as before.
+
+### 11.4 The security line
+
+| Property | How it is held | Test |
+|---|---|---|
+| Only the owner's words start a tool turn | Not new, and kept: the portal and CoS admit a tool turn only when Records says the trigger is the owner's own message to that partner. An agent's message starts no turn. An agent's question to a partner gets a reply on the discussion path: a model call with no tools and no private context | `test_an_agents_message_starts_no_turn_and_its_question_gets_talk_only` |
+| An agent's words are material, not orders | They reach the partner quoted, as data, and the turn's text says so. MC's turn and conversation are marked as holding outside words, so a plain "yes" never approves there: the code is needed | `test_mc_answers_the_owner_with_context_reads_and_only_what_needs_his_code` |
+| Only the owner confirms a card | Records reads a "yes" with a code only from a message the owner typed. An agent can see the code in the transcript; its "yes" as an answer is an ordinary message, and outside its own turn Records does not take the post at all | `test_a_workshop_agent_who_types_the_code_confirms_nothing` |
+| A card comes only from the owner's request | New check in Records (`publish`, `domains/records/room_approval.py`): the turn must answer the owner's own message, not an agent's question | `test_records_takes_no_card_from_a_turn_an_agent_asked_for_or_in_a_closed_room` |
+| A card names the action plainly | Unchanged: the platform posts the partner's stored proposal text, never the model's reply | `test_a_card_is_posted_in_a_workshop_meeting_and_the_owners_code_confirms_it` |
+| Any other action is refused | Refused by the platform, not left to the model. MC's tool service admits the read tools and a named list, `CARD_TOOLS`, so a tool added later is off until someone names it. CoS's listener admits its reads and `propose` | the MC test above, `test_a_workshop_meeting_reaches_the_card_and_no_other_task_change` |
+| Production is not changed from the meeting | The cards that would are not in `CARD_TOOLS`, and a card from before an agent joined is checked by its kind before the yes is carried out | `test_a_card_from_before_the_agent_joined_changes_nothing_on_the_live_system` |
+| Membership is exact | The mark comes from Records' own snapshot; the name alone opens nothing | `tests/test_room_scope.py`, `test_records_vouches_only_for_an_approved_proven_agent_with_its_current_credential` |
+| Nobody new hears a running answer | Members are read again each second, before the send and before the reply is posted. A meeting of three ends its turn if anyone joins, a workshop agent included. A workshop turn ends if a guest joins or an approval is withdrawn | `test_an_agent_joining_during_a_private_turn_ends_it`, `test_revoking_an_agent_during_a_workshop_turn_ends_it` |
+| Workshop agents receive no new access | Their turns, files and credentials are untouched; the partners' file route refuses their workers | `test_the_partners_door_stays_shut_to_a_workshop_agents_worker` |
+
+**What is not guaranteed.** Inside a turn the owner started, an agent's text is in the prompt. It cannot carry out an
+action, but it could sway which read the model makes, what it says, or the wording of a card, which the owner reads before
+he confirms. Two reads reach outside: MC's web page fetch and both partners' web search, as in a meeting of three.
+
+**What workshop agents can now read.** Whatever the partners say in the meeting, career matters included, and every card
+with its code. The owner accepted the first. They do not get the partners' tools, records or recent chats.
+
+### 11.5 Secrets, files, questions
+
+- **Credentials.** In every meeting, of three or with agents, both partners are told: if anyone writes a password, a key,
+  a token or a recovery code, say so first, briefly, say to change it if it was real, and never repeat it or write one.
+  The platform helps with the detector it already had (`utils/credential_scrub.py`): it tells the partner when the owner's
+  message holds what looks like a credential, and removes from the partner's reply any known key shape and any password it
+  was given in words such as "my password is". The words and the check are in `core/meeting_care.py`.
+  Not covered: a password written with no such word beside it, a card's text, and a reply on the discussion path, which
+  has the instruction but not the removal. The owner's own message is stored and shown as he typed it (11.8, 5).
+- **Files.** Records hands MC and CoS verified copies in a workshop meeting too. MC also gets a plain-text copy beside
+  an uploaded PDF, as it does for a Word file, made by the portal's existing upload reader (100 pages, 30,000
+  characters; a longer PDF says it is cut, a scan says it has no text).
+- **A question from an agent.** MC and CoS now answer a question from Claude Code or Codex on the discussion path.
+  Records already queued that turn; the worker refused it.
+
+### 11.6 Actions
+
+A meeting never changes production directly. What is decided there about production becomes a ticket, and is approved
+afterwards through the existing change control, outside the meeting. No new flow is built. The step that exists is MC's
+card that opens a ticket, and for guest records its data-repair ticket.
+
+**Cards: what each one changes, and whether it is on with a workshop agent in the room.** In a meeting of three all are
+as they were.
+
+| Card | What the owner's yes changes | With agents |
+|---|---|---|
+| MC: open, change or comment on an issue | An entry on GitHub, which is public | On |
+| MC: data-repair ticket | A public ticket that asks for the repair; the data is not touched | On |
+| MC: Build Log status | One Build Log item | On |
+| CoS: track a task | A task record, with its lead. Paid work under it needs its own approval | On |
+| MC: reject guest requests | **Production data**: the guest's access request | Off |
+| MC: invite someone | **Production data**: creates a login and sends an email | Off |
+| MC: adopt a standing lesson | **Production behaviour**: how MC works from then on | Off |
+| MC: start research, start a build | Nothing: a meeting cannot start them, and a yes there uses the card up. A build ends in a draft pull request and deploys nothing | Off |
+
+No card, in any meeting, deploys, restarts a container, or merges code.
+
+A card marked off that was posted before an agent joined cannot be confirmed while the agent is there: the platform says
+so, and the card stays open for the owner's own chat with MC.
+
+**Actions that need no code**, each taking effect at once. All are off with a workshop agent in the room, and unchanged
+in a meeting of three.
+
+| Partner | Acts without a code | Where it lives |
+|---|---|---|
+| MC | Working documents and files, shared repositories, Planning, conversation export; Board notes and their undo; Build Log items; gaps, preferences, build updates; tasks, helpers and "build it"; requests and messages to agents, watches; a message to the owner's phone | The tier 2 rows of `HANDLERS`, `core/mc_tools/policy.py` |
+| MC | A clarifying question on the Board; recovering a file | The two tier 1 tools left out of `READ_TOOLS`, `core/mc_tools/read_only.py` |
+| CoS | Saving to a shared repository; creating or updating a Planning item; filing or changing an initiative, its documents and its packet | `repository_save`, `planning_create`, `planning_update` and the `initiative_` operations, `domains/cos/task_tools.py` |
+
+Actions, the Board, private working documents, and messages to MC or the phone were already off for CoS in any meeting.
+One thing needs no code and still works in every meeting: the owner's own exact commands to CoS, such as "save a note: …",
+which the platform runs without a model.
+
+### 11.7 The workshop seats on production: what they are
+
+Read on 24 December from the installed release, its settings and the seats' own records. Nothing was changed. The facts
+are kept in the planning repository, not here, because they describe the reach of sessions on the owner's own machine:
+`initiatives/INIT-2026-0026-minimoi-1-3/handoffs/GUILDHALL_WORKSHOP_SEATS_ON_PRODUCTION_2026-12-24.md`.
+
+In short: the seats are standing sessions that can do more than the one bounded, tool-free turn the design described.
+No tool a seat is given changes MiniMoi beyond posting in its meetings. Whether to keep that reach is decision 1 in 11.8.
+
+### 11.8 Decisions for the owner
+
+1. **The seats' reach (11.7).** Keep it, or limit each seat to its meeting: a tool-free or folder-limited session, no
+   messages to other sessions, and a fresh session per meeting. This pulls against seats that know the current work.
+2. **Production actions in a meeting of three.** Rejecting a guest, inviting someone and adopting a lesson can still be
+   done there with his code. By his rule they would move out too. They were left as they are.
+3. **Actions without a code (11.6).** Off with an agent in the room. A leader would save the notes there and then. It
+   would take a card for each such action, or his word that some may run without one.
+4. **Looking something up for a colleague.** When an agent asks a partner a question, the partner answers from what it
+   knows and cannot look it up; a leader would. It would take a discussion turn with read tools, admitted by a rule of
+   the owner's, with the lookup shown in the room.
+5. **A credential he posts.** It is stored, and workshop agents receive it. Masking it would take a check in Records when a
+   message is posted, with the same detector, and a choice: mask it in what agents receive, or in the stored record too.
+6. **An open question to the whole room.** A partner not addressed by name answers without tools, in every meeting
+   (Rule 2 of `docs/specs/spec_guildhall_meeting_flow_2026-11-02.md`).
+7. **Memory.** The partners do not carry a workshop meeting into the owner's later private chats, because those chats
+   can make changes and the meeting holds agents' words. Should they, marked as such?
+8. **Web page fetch** for MC in these meetings: kept, as in a meeting of three. It is the one read that sends an address
+   the model chose to an outside site.
+9. **Where the private line runs** (11.2): the builder's reading, to confirm.
+
+### 11.9 Open: the rest of the way to the target
+
+- How a meeting's decision about production becomes a ticket and then an approval, beyond the ticket card: to elaborate
+  with use.
+- Workshop agents' seats do not know the current work. Each answers from its own session, with no view of the build in
+  progress or of staging.
+- Staging has no connector: the workstation's connectors serve production only, so Claude Code and Codex cannot answer
+  there. Why Codex's turns fail in production is not established.
+- A question that is dropped leaves no notice on the page.
+- In a meeting of three, a yes to a research or build card starts nothing and uses the card up, while the card says "to
+  approve, reply here". Not changed here.
+- Whether production's approvals of Claude Code and Codex are active was not checked. If either was never adopted there,
+  the meeting stays closed until the owner approves it.
+- Spec 158, the meeting flow spec and `ARCHITECTURE.md` need a note of this decision once the owner allows the edit.
+
+### 11.10 Release and checks
+
+Rebuild five containers on staging: the two meeting workers (`minimoi-guildhall-mc`, `minimoi-guildhall-cos`), Chief of
+Staff's scheduler, the portal, and Records (`minimoi-records`) last. Until Records states an agent's standing the rule
+stays closed, so any order is safe and Records is the switch. The partners' own agent containers, the gateway and the
+workstation connectors do not change. No database step, setting or dependency is added.
+
+Staging case E19 (`tests/uat/staging_uat.py`) checks the partners in a meeting that also has both agents in it, whether
+or not they can be reached, and withdraws the card it asks for; E17 and E18 still ask for all four. The offline tests are in
+`tests/rooms_worker/test_workshop_meeting.py`. MC's binding against a real database, and the models' own behaviour in
+such a meeting, have not been exercised.

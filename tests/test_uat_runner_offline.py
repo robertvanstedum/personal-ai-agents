@@ -860,7 +860,7 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 
 def test_the_13_cases_run_only_when_named(capsys):
-    ids = [f"E{n}" for n in range(1, 19)]
+    ids = [f"E{n}" for n in range(1, 20)]
     assert uat.case_ids(named_only=True) == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
@@ -1089,6 +1089,20 @@ def test_the_marker_files_are_real_and_hold_the_sentence():
     assert pdf[first:first + 7] == b"1 0 obj"
     with pytest.raises(ValueError):
         uat.marker_file("odt", "x")
+
+
+def test_a_workshop_meeting_is_judged_on_the_partners():
+    here = [{"id": x} for x in ("robert", "mc", "cos", "claude-code", "codex")]
+    asked = {"mc": {"state": "committed", "reply": "Its title is \"Read this\"."},
+             "cos": {"state": "committed", "reply": "It holds QX1AB."}, "change": {"state": "committed", "reply": "It waits for your yes."}}
+    judge = lambda members=here, card={"code": "P-AB12"}, answered=True, **change: uat.match_workshop(
+        members, {**asked, **change}, "Read this", "QX1AB", card, answered)
+    assert judge()["ok"]
+    closed = judge(mc={"state": "committed", "reply": "Platform: MC answers only in meetings with just you, MC and CoS"})
+    assert closed["problems"] == ["MC did not answer from the issue it was asked to read (the closed-meeting line)"]
+    assert not judge(cos={"state": "committed", "reply": "I cannot read it."})["ok"]
+    assert not judge(change={"state": "note", "reply": None})["ok"]
+    assert not judge(card=None)["ok"] and not judge(answered=False)["ok"] and not judge(members=here[:3])["ok"]
 
 
 def test_the_marker_must_be_in_the_reply():

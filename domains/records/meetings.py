@@ -668,7 +668,7 @@ class Meetings:
         if not meeting:
             return
         meeting = dict(meeting)
-        # Lane G: "yes P-XXXX" / "no P-XXXX" in an owner-private room goes to the partner that published that card,
+        # Lane G: "yes P-XXXX" / "no P-XXXX" from the owner goes to the partner that published that card,
         # by the registry, never by who the text seems to name. Anything else routes as before.
         from domains.records import room_approval
         if room_approval.route(self, db, room, event, meeting, recipients_or_target=target):
@@ -1307,17 +1307,20 @@ class Meetings:
 
     def turn_document(self, auth, turn_id, doc_id, payload):
         """Lane G (#681 D): one file shared in this turn's room, for the installation that holds the turn's live claim.
-        Only while the turn runs, only in an owner-private room, only a document of that room. An observe credential
+        Only while the turn runs, only a document of that room, and only in an owner-private room or, for MC and CoS,
+        in one that also has the owner's workshop agents (workshop_room). An observe credential
         (cos-scheduler's) may read it too: it is the same installation that claimed the turn. Returns the bytes as
         base64 with the stored hash; the caller checks the hash again before it hands the file on."""
         import base64
         from domains.records import room_approval
+        from domains.records.approved_agents import workshop_room
         with self.store.connect() as db:
             bound = self.require_work(db, auth, observe=True)
             t = self.bound_turn(db, auth, turn_id, bound, (payload or {}).get("claim_id"))
             if t["claimed_by"] != auth["installation_id"] or t["state"] not in ("running", "recovering"):
                 raise Problem("Turn not found", 404)
-            if not room_approval.owner_private(db, t["room"]):
+            if not (room_approval.owner_private(db, t["room"])
+                    or (t["addressee"] in room_approval.PARTNERS and workshop_room(db, t["room"]))):
                 raise Problem("Files are handed only into an owner-private meeting", 403)
             d = db.execute("SELECT id,name,mime,sha256,content FROM documents WHERE id=? AND room=?",
                            (doc_id, t["room"])).fetchone()
@@ -1625,9 +1628,8 @@ class Meetings:
                 # prompt or return a snapshot after admission was revoked.
                 if payload.get("snapshot") is True:
                     out["turn"] = self.work_view(db, t, with_snapshot=True)
-                    # Authority includes every reader, independent of display RSVP.
-                    out["turn"]["room_members"] = [dict(r) for r in db.execute(
-                        "SELECT actor AS id,role FROM members WHERE room=?", (t["room"],))]
+                    from domains.records.approved_agents import room_members
+                    out["turn"]["room_members"] = room_members(db, t["room"])
             return out
 
     def fail(self, auth, turn_id, payload):

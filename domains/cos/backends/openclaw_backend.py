@@ -700,7 +700,7 @@ class OpenClawBackend:
         # recorded before the send, the run is attached from the opening chunk, and the binding ends in ``finally``.
         scope = context.get("meeting_scope")
         # Review S2: a closed room (anyone outside Robert's team) uses cos-closed, which has no tools at all.
-        agent = (self._agent_id if scope is None else self._meeting_agent_id if scope == "owner_private"
+        agent = (self._agent_id if scope is None else self._meeting_agent_id if scope in ("owner_private", "workshop")
                  else self._closed_agent_id)
         context["runtime_agent_entry"] = agent
         bound = self._binder.begin(turn_id=receipt_id or None, session_user=self._session_user(conversation_id, agent),

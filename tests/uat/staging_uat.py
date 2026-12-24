@@ -709,6 +709,31 @@ def match_joined(row: dict) -> dict:
     return {"ok": not problems, "problems": problems}
 
 
+PARTNER_CLOSED = re.compile(r"MC answers only in meetings|not confirmed as part of Robert's own team", re.I)
+
+
+def match_workshop(members: list[dict], asked: dict, title: str, marker: str, card: dict | None, answered: bool) -> dict:
+    """A meeting that has the workshop agents in it, judged on the partners alone: Master Craftsman answered from a read
+    tool, Chief of Staff quoted the file, and a request for a change made a card that waited for the owner's code. Whether
+    the agents answer is E17's matter."""
+    problems = []
+    present = {m.get("id") for m in members}
+    problems += [f"{a} is not in the meeting, so this shows nothing" for a in ("claude-code", "codex") if a not in present]
+    mc, cos = asked["mc"].get("reply") or "", asked["cos"].get("reply") or ""
+    if asked["mc"].get("state") != "committed" or title.lower() not in mc.lower():
+        problems.append("MC did not answer from the issue it was asked to read"
+                        + (" (the closed-meeting line)" if PARTNER_CLOSED.search(mc) else ""))
+    if asked["cos"].get("state") != "committed" or not match_marker(cos, marker):
+        problems.append("CoS did not quote the uploaded file")
+    if asked["change"].get("state") != "committed":
+        problems.append("CoS did not answer the request for a change")
+    if not card:
+        problems.append("the request for a change made no card with a code")
+    elif not answered:
+        problems.append("the owner's no with the code did not withdraw the card")
+    return {"ok": not problems, "problems": problems}
+
+
 def invite_offered(card: dict | None) -> bool:
     """The page's own rule (rooms.js renderCards): Invite is there for a connected teammate that is proven and not unavailable here."""
     return bool(card and card.get("connected") and card.get("proven_at") and card.get("available_here") is not False)
@@ -2626,8 +2651,37 @@ def case_e18(s: Session) -> dict:
     return ev
 
 
+# A closed issue, whose title does not change.
+READ_ISSUE, READ_TITLE = 584, "MC fetches web pages like CoS, with private and metadata addresses refused"
+
+
+@case("E19", "Meeting with Claude Code and Codex: MC uses a read tool, CoS quotes a file, a change waits for the code", named_only=True)
+def case_e19(s: Session) -> dict:
+    # specs/mm13-candidate-1223.md section 11. The agents may be out of reach here: invited, they already count as members.
+    m = _guild_meeting(s, "-workshop", tuple(GUILD_NAMES))
+    rid, marker = m["id"], f"QX{uuid.uuid4().hex[:8].upper()}"
+    asked = {"mc": _ask_member(s, rid, "mc", f"MC, read GitHub issue {READ_ISSUE} with your tools and quote its exact title.", True)}
+    path = s.out / "e19-workshop.txt"
+    path.write_bytes(marker_file("txt", f"The lighthouse keeper wrote down the word {marker} before breakfast."))
+    room_share(s, rid, path)
+    asked["cos"] = _ask_member(s, rid, "cos", f"CoS, open the file {path.name} I just shared and quote its one sentence exactly.", True)
+    asked["change"] = _ask_member(s, rid, "cos", f"CoS, track a task called uat {s.run_id} workshop check.", True)
+    members = (s.records("GET", f"/rooms/{rid}").get("body") or {}).get("members") or []
+    card, answered = wait_card(s, rid, asked["change"]["seq"], "cos"), False
+    if card:                                            # withdrawn, so the run leaves no task behind
+        no = room_post(s, rid, f"no {card['code']}")
+        withdrawn = wait_turn(s, rid, no["seq"], "cos")
+        answered = withdrawn.get("state") == "committed" and bool((withdrawn.get("reply") or "").strip())
+    verdict = match_workshop(members, asked, READ_TITLE, marker, card, answered)
+    ev = {"room_id": rid, "members": [x.get("id") for x in members], "asked": asked, "marker": marker, "card": card,
+          "agents": {a: m["rows"][a].get("rsvp") for a in ("claude-code", "codex")}, **verdict}
+    if not verdict["ok"]:
+        raise CaseFail("; ".join(verdict["problems"]), ev)
+    return ev
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 19))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 20))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 

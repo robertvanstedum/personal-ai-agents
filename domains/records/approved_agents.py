@@ -10,6 +10,7 @@ from uuid import uuid4
 from domains.records.platform_access import PlatformAccess, AccessError, hashed, stamp
 
 AGENTS = {'cos': 'Chief of Staff', 'mc': 'Master Craftsman', 'claude-code': 'Claude Code', 'codex': 'Codex'}
+WORKSHOP_AGENTS = ('claude-code', 'codex')
 OPERATIONS = ['read', 'post', 'receipt', 'upload', 'link', 'rsvp']
 
 
@@ -25,6 +26,39 @@ def allowed(db, agent):
 def turn_allowed(db, turn):
     row = approval(db, turn['addressee'])
     return row is None or (row['state'] == 'active' and turn['approval_generation'] == row['generation'])
+
+
+def workshop_agent(db, agent):
+    """Is this member one of the owner's own workshop agents, in good standing now? The owner approved it, it holds the
+    credential of that approval, and it has proven it answers. The portal and cos-scheduler open a partner's context
+    and read tools on this fact (core/room_scope.py), so an agent never adopted ("legacy") does not count."""
+    if agent not in WORKSHOP_AGENTS:
+        return False
+    row = approval(db, agent)
+    if row is None or row['state'] != 'active' or not row['member_id']:
+        return False
+    credential = PlatformAccess.lookup(db, credential_id=row['member_id'])
+    if not credential or credential['id'] != agent or credential['scope'] != 'membership':
+        return False
+    card = db.execute('SELECT proven_at FROM teammates WHERE principal=?', (agent,)).fetchone()
+    return bool(card and card['proven_at'])
+
+
+def room_members(db, room):
+    """Every reader of the room, whatever its RSVP, with Records' word on the workshop agents among them."""
+    rows = [dict(r) for r in db.execute('SELECT actor AS id,role FROM members WHERE room=?', (room,))]
+    for row in rows:
+        if workshop_agent(db, row['id']):
+            row['standing'] = 'workshop_agent'
+    return rows
+
+
+def workshop_room(db, room, owner='robert'):
+    """The owner, his partners, and at least one workshop agent in good standing; nobody else."""
+    rows = room_members(db, room)
+    agents = [r for r in rows if r.get('standing') == 'workshop_agent']
+    return bool(agents) and len(rows) > len(agents) and all(
+        r['id'] in (owner, 'mc', 'cos') for r in rows if r not in agents)
 
 
 class ApprovedAgents:

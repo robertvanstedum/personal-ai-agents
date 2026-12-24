@@ -1,15 +1,17 @@
 """A spoken lookup's CoS turn may only read (Robert, 8 Nov 2026: "I don't need you to ask me for permission to read
 things, maybe just to write things"). Its binding is kept read-only, and the bound listener refuses every operation
 that changes anything before it is admitted."""
+import hashlib
 import sqlite3
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from domains.cos import tool_listener  # noqa: E402
 from domains.cos.binding import BindingStore, TurnBinder  # noqa: E402
-from test_cos_tool_listener import RUN, USER, rig, tool  # noqa: E402,F401  (fixture)
+from test_cos_tool_listener import RUN, TOKEN, USER, StoreWriter, rig, sealed, tool  # noqa: E402,F401  (fixture)
 
 
 def lookup(bindings, turn="t1", run=1, read_only=True):
@@ -72,3 +74,38 @@ def test_only_reading_operations_pass_on_a_lookup():
                                                            "repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt"},
                                              "cos_actions": {"list", "get"}, "cos_board": {"read", "list", "result"}, "cos_vault": {"search"},
                                              "cos_shared_lookup": {"lookup"}}
+
+
+def test_a_workshop_meeting_reads_and_a_change_that_needs_no_code_is_refused_in_its_own_words(rig):
+    """Another agent is in the room (specs/mm13-candidate-1223.md section 11): limited whatever the caller passed."""
+    client, bindings, writer = rig
+    assert TurnBinder(bindings).begin(
+        turn_id="m2", session_user=USER, agent_entry="cos-meeting", conversation_id="room", meeting_scope="workshop",
+        binding={"origin": "meeting", "principal": "robert", "audience": "room", "claim_id": "c", "room_generation": "g",
+                 "read_only": False}) == "m2"
+    assert bindings.attach_run("m2", RUN.format(9))
+    ask = lambda args, call: tool(client, args, run=9, call=call, agent="cos-meeting",
+                                  session=f"agent:cos-meeting:openai-user:{USER}")
+    assert ask({"operation": "list"}, "r1")["status"] == "done"
+    refused = ask({"operation": "open", "title": "Prepare deck"}, "w1")
+    assert refused["code"] == "read_only" and "Other agents are in this meeting" in refused["message"]
+    assert writer.docs("cos.in_flight") == []
+
+
+def test_a_workshop_meeting_reaches_the_card_and_no_other_task_change(tmp_path):
+    """Only ``propose`` passes: it starts nothing until the owner's yes with the code."""
+    from domains.cos.task_tools import ARGS
+    served, bindings = [], BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
+    bindings.start_epoch("e1")
+    tasks = SimpleNamespace(serve=lambda b, op, args: served.append(op) or {"status": 200, "body": {"message": "ok"}})
+    client = tool_listener.create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, task_tools=tasks,
+                                      token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
+    head = lambda call: sealed(run=9, call=call, agent="cos-meeting", session=f"agent:cos-meeting:openai-user:{USER}")
+    client.post("/internal/cos/v1/instance", json={"instance": head("x")["X-CoS-Instance"]}, headers=head("x"))
+    TurnBinder(bindings).begin(turn_id="m3", session_user=USER, agent_entry="cos-meeting", conversation_id="room", meeting_scope="workshop",
+                               binding={"origin": "meeting", "principal": "robert", "audience": "room", "claim_id": "c", "room_generation": "g"})
+    assert bindings.attach_run("m3", RUN.format(9))
+    changes = sorted(set(ARGS) - tool_listener.READ_OPERATIONS["cos_tasks"])
+    codes = {op: client.post("/internal/cos/v1/tools/cos_tasks", json={"arguments": {"operation": op}},
+                             headers=head("c" + str(n))).json["code"] for n, op in enumerate(changes)}
+    assert served == ["propose"] and {op for op, code in codes.items() if code != "read_only"} == {"propose"}
