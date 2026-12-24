@@ -174,7 +174,7 @@ def compiled(name):
     return P.compile_policy(json.dumps(doc).encode(), json.dumps(authority).encode())
 
 
-@pytest.mark.parametrize("name", ["example"])
+@pytest.mark.parametrize("name", ["example", "prod"])
 def test_a_tier_1_read_in_the_policy(name):
     h = P.HANDLERS[HANDLER]
     assert (h.tool, h.tiers, h.verify, h.egress) == (TOOL, frozenset({1}), None, "none")
