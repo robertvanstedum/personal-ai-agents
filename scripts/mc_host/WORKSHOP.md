@@ -21,3 +21,16 @@ Logs: `~/.minimoi/supervision-dev/sync.log`, `~/minimoi-runtime/grok-dev/grok.lo
 `~/minimoi-runtime/merge-runner-dev/runner.log`.
 
 Nothing sends an alert when the Mac sleeps or the sync stops. The thread page is where it shows.
+
+## Commits that say which work thread they serve
+
+Run once for each repository on this Mac, from a current checkout. One install covers all its worktrees:
+
+```bash
+sh scripts/agents/install_thread_trailer.sh
+```
+
+A commit made while an agent works on a thread's request then ends with `Work-Thread: T-xxxxxxxx`. Nobody types it, and
+every other commit is left alone. The hook never stops a commit. Run it again after a change to
+`scripts/agents/thread_commit_trailer.py`. Turn it off with the same script and `--remove`. If another commit-msg hook is
+there, the script says so and changes nothing. How it works: `specs/mm13-path2.md`, section 2.
