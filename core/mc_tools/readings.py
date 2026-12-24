@@ -231,11 +231,13 @@ class Readings:
 
     def __init__(self, reader=None, *, facts=None, waiting=None, requests=None, root: Path = ROOT,
                  delivery_record: Path = DELIVERY_RECORD, clock=time.monotonic, queue=None,
-                 staging_record: Path = STAGING_RECORD, staging_report: Path = STAGING_REPORT, threads=None):
+                 staging_record: Path = STAGING_RECORD, staging_report: Path = STAGING_REPORT, threads=None,
+                 notes=None):
         self.reader, self.facts = reader, dict(facts or {})
         self.waiting, self.requests = waiting, requests
         self.queue = queue                      # the Build Log page's own reader (LiveBuildQueue), or None
         self.threads = threads                  # the work threads as mc reads them (work_threads.ThreadReader), or None
+        self.notes = notes                      # the folder of the agents' note register on this host, or None
         self.root, self.delivery_record, self.clock = Path(root), Path(delivery_record), clock
         self.staging_record, self.staging_report = Path(staging_record), Path(staging_report)
 
@@ -756,6 +758,11 @@ class Readings:
         if thread is None:
             return work_threads_read.listing(self.threads, **asked)
         return work_threads_read.thread(self.threads, thread, **asked)
+
+    # ── the agents' notes (section 17): core/mc_tools/agent_notes_read.py ──
+    def agent_notes(self, note=None, **asked):
+        from . import agent_notes_read
+        return agent_notes_read.listing(self.notes, **asked) if note is None else agent_notes_read.one(self.notes, note)
 
     # ── 3. what is in flight and what is waiting ──
     def work_status(self):

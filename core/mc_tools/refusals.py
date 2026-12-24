@@ -40,6 +40,8 @@ OWNER_WORDS = {
     "thread_reference_invalid": "That is not a work thread reference, so nothing was read.",
     "thread_not_found": "Master Craftsman is on no work thread with that reference.",
     "thread_message_not_found": "The work thread has no message with that number.",
+    "note_reference_invalid": "That is not a note's reference, so nothing was read.",
+    "note_not_found": "The copy of the agents' notes here has no note with that reference.",
     "thread_not_lead": "Master Craftsman does not lead that work thread, so nothing was sent.",
     "thread_not_open": "That work thread is stopped or concluded, so nothing was sent.",
     "thread_ask_refused": "The work thread did not take the ask, so nothing was sent.",

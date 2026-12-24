@@ -411,6 +411,23 @@ class GrokAndExchanges(unittest.TestCase):
         sent = {f"{e['request_id']}:{e['event_id']}" for e in found}
         self.assertEqual(sync.exchanges(sent, _time.time()), [])
 
+    def test_an_exchange_with_a_party_production_does_not_record_stays_on_the_mac(self):
+        """24 December 2026: one ask to Claude Chat made production refuse every report, and so every pass, for ten hours."""
+        import tempfile
+        import time as _time
+        from unittest import mock
+        from core import agent_requests as ar
+        from core.supervision.store import EXCHANGE_ACTORS
+        from scripts.mc_host import supervision_sync as sync
+        self.assertEqual(sync.EXCHANGE_ACTORS, EXCHANGE_ACTORS)
+        ledger, other = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        for to in ("claude-chat", "grok"):
+            ar.create_request(str(ledger), request_id=ar.request_id_for("x-" + to), frm="codex", to=to, action="Read this.",
+                              conversation_id="shop-floor-thread")
+        with mock.patch.object(sync, "LEDGER", ledger), mock.patch.object(sync, "WORKER_LEDGER", other):
+            found = sync.exchanges(set(), _time.time())
+        self.assertEqual([e["to"] for e in found], ["grok"])
+
     def test_stop_py_accepts_grok(self):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID")}
         out = subprocess.run([sys.executable, str(ROOT / "scripts/agents/stop.py"), "line", "--agent", "grok",

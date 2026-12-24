@@ -84,7 +84,9 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     assert "minimoi_thread_ask" in minimoi
     # 72: +escalate (specs/mm13-path2.md section 9): a write, tier 2: the record and one fixed line to the owner's own phone.
     assert "minimoi_escalate" in minimoi
-    assert len(minimoi) == 72
+    # 73: +agent_notes (specs/mm13-path2.md section 17): read-only, tier 1.
+    assert "minimoi_agent_notes" in minimoi
+    assert len(minimoi) == 73
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases" / PIN).rglob("*.md")]

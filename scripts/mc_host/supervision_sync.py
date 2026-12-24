@@ -7,6 +7,7 @@
         so MC on production can read them; each ledger entry is sent once. Then the relay (OPS-2026-10-27): the agents'
         replies to the requests Robert put to them through MC on production, each once, and which agents are listening.
         Then (#778, production's sync only) each connection manager's new alerts and its current health.
+        And, on both syncs, the copy of the agents' notes to Master Craftsman (notes_up; specs/mm13-path2.md section 17).
   down: Robert's answers to those decisions (with their receipts) and MC's fixed nudges, into each session's inbox,
         where a waiting `stop.py wait` picks them up and wakes its agent; and Robert's requests to the agents from
         production, each created in the shared ledger with the same id and content; and Master Craftsman's
@@ -73,6 +74,9 @@ WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
 # The same list as core/agent_requests/ledger.RELAYED_ORIGINS: whose words a pulled request carries.
 RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
+# Whom production's record of exchanges knows (core/supervision/store.EXCHANGE_ACTORS). It refuses a whole report for one
+# other name, and with it every later step of the pass, so an exchange with anyone else stays on this Mac.
+EXCHANGE_ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50
@@ -109,6 +113,13 @@ CONNECTION_WINDOW_S = 3600    # an alert older than this is not sent up: the Mac
 ALERTS_TAIL = 256 * 1024      # as the manager reads its own alerts.jsonl
 _ALERT_ID = re.compile(r"^[0-9a-f]{12}$")
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+# The note register (core/mc_notes/register.py) as this Mac writes it, and how it travels (core/mc_notes/mirror.py takes it).
+NOTES = Path(os.path.expanduser(os.environ.get("MINIMOI_MC_NOTES_DIR") or "~/minimoi-staging/data/guild/mc-notes"))
+_NOTES_NAME = re.compile(r"^notes-\d{4}-(0[1-9]|1[0-2])-mac\.jsonl$")
+NOTES_BYTES = 96 * 1024       # note lines in one call: escaped inside JSON they stay under production's 256 KiB body bound
+NOTES_EVERY_S = 300           # with nothing new, and after a failure: the copy's "last compared" time stays recent
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -161,7 +172,7 @@ def _epoch(stamp):
 def exchanges(sent_keys, now):
     """New ledger entries from both ledgers (the shared one, then the MC worker's), oldest first: each request's ask,
     then the recipient's replies; a request in both is read once. Never more than MAX_EXCHANGES per sync; a damaged
-    file is skipped, never guessed at."""
+    file is skipped, never guessed at. So is an exchange with a party production does not record."""
     found, seen = [], set()
     for ledger in (LEDGER, WORKER_LEDGER):
         folder = ledger / "requests"
@@ -176,11 +187,13 @@ def exchanges(sent_keys, now):
                 if rid in seen:
                     continue
                 seen.add(rid)
+                if frm not in EXCHANGE_ACTORS or to not in EXCHANGE_ACTORS:
+                    continue
                 if f"{rid}:ask" not in sent_keys:
                     found.append({"request_id": rid, "event_id": "ask", "kind": "ask", "actor": frm, "to": to,
                                   "at": _epoch(req["created_at"]), "text": (req.get("action") or "")[:600]})
                 for ev in _events(req_dir):
-                    if ev.get("kind") in REPLY_KINDS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
+                    if ev.get("kind") in REPLY_KINDS and ev.get("actor") in EXCHANGE_ACTORS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
                         found.append({"request_id": rid, "event_id": ev["event_id"], "kind": ev["kind"],
                                       "actor": ev.get("actor"), "to": frm, "at": _epoch(ev["at"]),
                                       "text": (ev.get("text") or "")[:600]})
@@ -598,6 +611,45 @@ def connection_acks(items):
     return sorted(k for k in (made | pending) - done if not CODEX_LEDGER or k.startswith("codex:"))[:MAX_CONNECTION_ACKS]
 
 
+def notes_up(secret, now):
+    """The agents' notes to Master Craftsman, to this sync's host: every register file's size, and the whole lines the
+    host does not have yet. The register is only read. Called when a file grew, and at least every NOTES_EVERY_S; a call
+    that failed, or a file the host will not take, waits as long, so an older portal is not asked on every pass."""
+    try:
+        state = json.loads((ROOT / "notes-sent.json").read_text())
+        have = {k: v for k, v in state["have"].items() if type(v) is int and v >= 0}
+        at, ok = float(state["at"]), state["ok"] is True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        have, at, ok = {}, 0.0, True
+    files = [(p, p.stat().st_size) for p in sorted(NOTES.glob("notes-*.jsonl"))
+             if _NOTES_NAME.match(p.name) and not p.is_symlink()] if NOTES.is_dir() else []
+    grew = any(size != have.get(p.name, 0) for p, size in files)
+    if not files or (0 <= now - at < NOTES_EVERY_S and not (ok and grew)):
+        return {}
+    out, room = [], NOTES_BYTES
+    for path, size in files:
+        offset, chunk = have.get(path.name, 0), b""
+        if offset < size and room > 0:
+            with open(path, "rb") as fh:
+                fh.seek(offset)
+                chunk = fh.read(min(room, size - offset))
+            chunk = chunk[:chunk.rfind(b"\n") + 1]
+            room -= len(chunk)
+        out.append({"name": path.name, "size": size, "offset": offset, "text": chunk.decode("utf-8", "replace")})
+    try:
+        held = call({"phase": "notes", "files": out}, secret)["notes"]
+        have = {f["name"]: held[f["name"]]["have"] for f in out}
+        ok = not any(h["problem"] for h in held.values())
+    except Exception:
+        _publish(ROOT / "notes-sent.json", {"have": have, "at": now, "ok": False})
+        raise
+    _publish(ROOT / "notes-sent.json", {"have": have, "at": now, "ok": ok})
+    if not ok:
+        print(f"{_now()} supervision sync: the host's copy of the notes does not follow this register: "
+              + ", ".join(sorted(n for n, h in held.items() if h["problem"])), file=sys.stderr)
+    return {"notes": [f["name"] for f in out if f["text"]]} if any(f["text"] for f in out) else {}
+
+
 def up(secret, now=None):
     now = now or time.time()
     stops, asks = ([], []) if RELAY_ONLY else (_pending("stops", 20), _pending("asks", 5))
@@ -672,7 +724,12 @@ def down(secret):
 
 def main():
     secret = token()
-    sent = up(secret)
+    try:                                               # first and apart: a report the host refuses must not hold the notes
+        notes = notes_up(secret, time.time())
+    except Exception as exc:                           # e.g. a portal without section 17 yet: everything else still syncs
+        notes = {}
+        _failed(": notes up", exc)
+    sent = dict(up(secret), **notes)
     got = down(secret)
     if any(v for k, v in sent.items() if k != "listeners") or any(got.values()):
         print(json.dumps({"up": {k: len(v) for k, v in sent.items()},

@@ -59,6 +59,7 @@ def snapshot(service, policy_tools, offered_tools):
         "minimoi_build_log_item": [(getattr(getattr(service, "readings", None), "queue", None) is not None,
                                     "build_log_unavailable")],
         "minimoi_work_threads": [(_threads_on(service), "work_threads_off")],
+        "minimoi_agent_notes": [(getattr(getattr(service, "readings", None), "notes", None) is not None, "agent_notes_unavailable")],
         "minimoi_thread_ask": [(getattr(service, "thread_ask", None) is not None and service.thread_ask.on(), "work_threads_off"),
                                (service.read_owner_note is not None, "owner_note_reader_unavailable")],
         "minimoi_escalate": [(getattr(service, "escalations", None) is not None and service.escalations.on(), "escalations_off"),

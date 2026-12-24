@@ -88,7 +88,7 @@ class Policy(unittest.TestCase):
         prod = json.loads((ROOT / "services/mc_operations/policy/mc-policy.prod.json").read_text())
         # #584 (web fetch), #594 (vault search), #599 (work documents) and #680 (initiative read) built on this one in a
         # later revisions added delegation results, Planning Studio and team repository access.
-        self.assertEqual(prod["revision"], "mc-prod-20261223-task-read")  # 10 Dec: the three readings, on the owner's word; #789's owner_telegram_v1 waits for the owner's policy approval
+        self.assertEqual(prod["revision"], "mc-prod-20261224-agent-notes")  # 10 Dec: the three readings, on the owner's word; #789's owner_telegram_v1 waits for the owner's policy approval
         handlers = [r["handler"] for r in prod["rules"]]
         self.assertIn("github_get_v1", handlers)            # #547's rule, unchanged
         self.assertEqual(handlers.index("open_card_v1"), handlers.index("github_get_v1") + 1)
@@ -102,7 +102,8 @@ class Policy(unittest.TestCase):
                      "repository_read_v1", "repository_save_v1",
                      "change_impact_v1", "live_status_v1", "work_status_v1",
                      "build_log_view_v1", "build_log_item_v1",
-                     "task_list_v1"}                           # 23 Dec, issue 948: the read of tracked work
+                     "task_list_v1",                           # 23 Dec, issue 948: the read of tracked work
+                     "agent_notes_read_v1"}                    # 24 Dec, specs/mm13-path2.md section 17
             self.assertTrue(later <= set(handlers))
             self.assertEqual([r for r in prod["rules"] if r["handler"] not in later], before["rules"])
 

@@ -103,6 +103,13 @@
       "status": "implemented"
     },
     {
+      "id": "notes.agents.read",
+      "kind": "read",
+      "label": "Read the notes the worker agents leave for Master Craftsman",
+      "mc_tool": "minimoi_agent_notes",
+      "status": "implemented"
+    },
+    {
       "id": "work.threads.ask",
       "kind": "action",
       "label": "Ask agents on a work thread in Master Craftsman's own words",
