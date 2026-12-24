@@ -1948,8 +1948,6 @@ class McChat(PartnerChat):
             self.page.click("[data-mc-send-now]")
         body = answered.value.json()
         self.now_answer = {k: body.get(k) for k in ("status", "position", "message", "paused", "command_first")}
-        self.now_answer["lines_waiting_in_other_chats"] = sum(
-            e.get("conversation_id") != self.cid for e in self.ledger().get("queued") or [])
 
     def visible_reply(self) -> str | None:
         """The words of the reply being written, or None while there are none."""
