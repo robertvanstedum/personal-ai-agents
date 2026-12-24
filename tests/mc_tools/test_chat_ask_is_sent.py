@@ -72,6 +72,46 @@ class ChatAsk(C.InTheChat, unittest.TestCase):
         self.assertEqual(sorted("4 and 5" in r["action"].split("The whole thread")[0] for r in self.requests()), [False, True])
         self.assertEqual([r["action"].count(C.RULES) for r in self.requests()], [0, 0])
 
+    def test_the_staging_cases_read_the_real_record(self):
+        """T6 and T7 (tests/uat) judge what the portal really returns, and the host's half counts what the ledger really holds."""
+        import contextlib
+        import io
+        import json
+        sys.path.append(str(Path(__file__).parents[1] / "uat"))
+        import staging_uat as uat
+        import staging_uat_host as host
+
+        def facts():
+            view = wt.view(self.svc, self.CID)
+            asks = [m for m in view["messages"] if m["kind"] == "ask"]
+            no = asks[0]["no"]
+            requests = [{"stage": d["stage"]} for d in ar.for_conversation(str(self.root), self.CID)]
+            return view, {"thread": view["thread"]["ref"], "asks": asks, "requests": requests, "stands": view["asks"], "presence": "connected",
+                          "answer": uat.answer_to(view["messages"], no), "asked_back": uat.asked_back(view["messages"], no)}
+        self.since(stamp(days=1))
+        self.his_ask(START, to="claude-code")
+        view, found = facts()
+        self.assertEqual(view["thread"]["domain"], "career")
+        self.assertIn(work_delegation.NOT_HANDED, uat.match_chat_ask(found, "claude-code", 5)["problems"][0])
+        self.passes()
+        self.assertIn("not handed over", uat.match_chat_ask(facts()[1], "claude-code", 5)["problems"][0])
+        (sent,) = self.requests()
+        ledger.receipt(str(self.root), sent["request_id"], "claude-code")
+        ledger.result(str(self.root), sent["request_id"], "claude-code", "The sum.\nRESULT: 5")
+        self.passes()
+        self.assertTrue(uat.match_chat_ask(facts()[1], "claude-code", 5)["ok"])
+        before = facts()[0]["thread"]["head"]
+        self.says(uat.TAKE_MARK_OFF)
+        view, _ = facts()
+        self.assertEqual((view["thread"]["domain"], [(m["kind"], m["author"]) for m in uat.messages_after(view, before)]),
+                         ("platform", [("system", "owner")]))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"GUILD_QUEUE_PATH": str(self.root.parent / "build_queue.json")}), \
+                mock.patch.object(sys, "argv", ["-c", self.CID, self.ref]), contextlib.redirect_stdout(out):
+            exec(host.REQUESTS, {})
+        checks = host.request_checks({"T7": self.CID}, {"T7": {"asks": [found["asks"][0]["no"]], "thread": self.ref}}, {"T7": json.loads(out.getvalue())})
+        self.assertEqual([k for k, v in checks.items() if not v["ok"]], [], checks)
+
     def test_a_pickup_that_does_not_come_is_followed_up(self):
         self.since(stamp(days=1))
         self.his_ask(START, to="claude-code")

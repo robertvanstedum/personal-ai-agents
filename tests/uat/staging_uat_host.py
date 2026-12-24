@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The host's half of the staging UAT's 1.3 cases (specs/mm13-certification-1223.md, cases E5 and E7) and of its work
-thread cases (specs/mm13-path2.md section 11, cases T1, T2, T4 and T5).
+thread cases (specs/mm13-path2.md section 11, cases T1, T2 and T4 to T7).
 
 A page cannot show when a tool call was admitted or whether it was refused, so this reads the platform's own record of
 the turns one finished run made: which run was bound to the turn and when, each tool call's admission and outcome, the
 refusals in the run's time window, and whether anything wrote a spend record in it. For the T cases it also reads whether
-Master Craftsman's own ask counts toward the thread's hourly limit, and the lines staging wrote in place of phone messages.
+Master Craftsman's own ask counts toward the thread's hourly limit, and the lines staging wrote in place of phone messages. For T6 and T7
+it reads the stored requests: how many, for which message, and how many of the owner's career rules each carries.
 
 Runs on the staging host as root, after run_staging_uat.sh. It reads only: SELECT statements through the database
 container, and file times through the partners' containers. It prints JSON, and never a setting's value or a token.
@@ -53,7 +54,7 @@ COUNTED = """SELECT json_build_object('messages', count(*), 'has_this_ask', coal
 THREAD_REF = re.compile(r"T-[0-9a-f]{8}")
 # The one shape a phone message may have (core/escalations.py, phone): fixed words, the thread and the number.
 PHONE_LINE = "S2 · work stopped on {ref}: An item is held and blocks the rest. Answer in MiniMoi (E-{no})."
-THREAD_TOOLS = {"T1": "minimoi_work_threads", "T2": "minimoi_thread_ask", "T4": "minimoi_thread_ask", "T5": "minimoi_escalate"}
+THREAD_TOOLS = {"T1": "minimoi_work_threads", "T2": "minimoi_thread_ask", "T4": "minimoi_thread_ask", "T5": "minimoi_escalate", "T7": "minimoi_work_threads"}
 
 
 def sql(statement: str):
@@ -62,6 +63,56 @@ def sql(statement: str):
     if out.returncode:
         raise RuntimeError(out.stderr.strip()[:300])
     return json.loads(out.stdout.split("\n", 1)[1])                 # the first line is the answer to SET
+
+
+# Runs in the portal's container, with its own code: the rules are counted there from core/career_rules.py, and the thread is
+# read as Master Craftsman's tool reads it. Prints counts and facts, never a request's words.
+REQUESTS = """import json, os, re, sys
+from core import agent_requests as ar, career_rules
+from core.mc_tools import work_threads_read
+from minimoi_portal.guild_ui import agent_ask, work_threads
+root = os.path.join(os.path.dirname(os.environ['GUILD_QUEUE_PATH']), 'agent_requests')
+cid, ref = sys.argv[1:3]
+rows = []
+for d in ar.for_conversation(root, cid):
+    r = d['request']
+    at = re.search(r'asks you, at message ([0-9]+)', r['action'])
+    rows.append({'message': int(at[1]) if at else None, 'to': r['to'], 'origin': r.get('origin'), 'thread': r.get('thread'),
+                 'stage': d['stage'], 'closed': d['closed'], 'rules': [r['action'].count(x) for x in career_rules.RULES]})
+try:
+    attached = work_threads_read.thread(work_threads.ThreadReader(agent_ask.AskService(root)), ref)[1]['career_rules_attached'] if ref else None
+except Exception as e:
+    attached = 'unread: ' + type(e).__name__
+print(json.dumps({'requests': rows, 'attached': attached}))"""
+
+
+def stored_requests(cid: str, ref: str) -> dict:
+    """What the ledger holds for one conversation, and whether the tool reads its thread as carrying the career rules."""
+    out = subprocess.run(["docker", "exec", "minimoi-portal", "python3", "-c", REQUESTS, cid, ref], capture_output=True, text=True, timeout=60)
+    if out.returncode:                                   # the last line names the error; nothing else of it is shown
+        return {"requests": [], "attached": None, "unread": (out.stderr.strip().splitlines() or ["no output"])[-1][:200]}
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def request_checks(ran: dict, evidence: dict, stored: dict) -> dict:
+    """Pure: T6 and T7 from the stored requests. ``stored`` maps a case id to what :func:`stored_requests` gave."""
+    out = {}
+    for case in ("T6", "T7"):
+        if case not in ran:
+            continue
+        ev, got = evidence[case], stored.get(case) or {"requests": [], "attached": None}
+        rows = got["requests"]
+        out[f"{case} one stored request for each ask, in the owner's words, answered"] = {
+            "ok": len(rows) == {"T6": 2, "T7": 1}[case] and sorted(str(r["message"]) for r in rows) == sorted(str(n) for n in ev.get("asks") or ())
+            and all(r["to"] == uat.OWN_ASK_AGENT and r["origin"] == "owner_message_via_mc" and r["thread"] == ev.get("thread")
+                    and r["closed"] == "result" for r in rows), "asks": ev.get("asks"), **got}
+        want = 1 if case == "T7" else 0
+        out[f"{case} the requests carry " + ("every career rule, once" if want else "no career rule")] = {
+            "ok": bool(rows) and all(r["rules"] and set(r["rules"]) == {want} for r in rows), "rules": [r["rules"] for r in rows]}
+    if "T7" in ran:
+        out["T7 minimoi_work_threads reads the career rules as not attached"] = {
+            "ok": (stored.get("T7") or {}).get("attached") is False, "attached": (stored.get("T7") or {}).get("attached")}
+    return out
 
 
 def spend_writes(container: str, started: str) -> dict:
@@ -173,6 +224,8 @@ def main(argv: list[str]) -> int:
     ref = str((evidence.get("T2") or {}).get("thread") or "")
     counted = sql(COUNTED.format(no=asked["no"], ref=ref)) if type(asked.get("no")) is int and THREAD_REF.fullmatch(ref) else None
     found.update(thread_checks(ran, turns, evidence, counted, phone_lines() if "T5" in ran else None))
+    refs = {c: str(evidence[c].get("thread") or "") for c in ("T6", "T7") if c in ran}
+    found.update(request_checks(ran, evidence, {c: stored_requests(ran[c], r if THREAD_REF.fullmatch(r) else "") for c, r in refs.items()}))
     lines = relay_lines(a, b)
     by_chat = {c: k for k, c in ran.items()}
     relay = [{"case": by_chat.get(t["conversation_id"]), "ledger_id": t["id"], "state": t["state"], "relay": relay_end(t, lines)}
