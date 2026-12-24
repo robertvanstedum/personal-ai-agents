@@ -53,6 +53,19 @@ The roles are durable even as which agent fills them changes:
     reminders, its to-do list, summaries, and GitHub items when warranted).
     Don't open issues from notes yourself.
   - Skip routine go-aheads on steps that were already agreed.
+- **Staging is the agents' own environment: leave it clean and well run** (24 Dec 2026).
+  It is where we learn to take care of production. Changes to it go under change
+  control. An agent that deploys to staging, or runs long tests there, finishes the job
+  in the same session, without being asked:
+  - it runs and was checked: containers healthy and set as designed, the cases run;
+  - the delivery record is written, and the way back is kept and written down;
+  - its test work is cleared away: test threads concluded, the test lock free,
+    containers and images that are no longer the way back removed, disk with headroom;
+  - Master Craftsman has a note: `scripts/mc_notes.py add --by <you> --topic "staging"
+    --text "<what runs now, what was checked, what was kept, what is left>"`.
+  Running the workshop well is Master Craftsman's job (issue 974). He will ask for
+  this follow-through; "deployed" is not done. Production is changed only with a
+  ticket and change control, on the owner's word.
 - A new scheduled job ships with its entry in `config/scheduled_jobs.json`.
 
 ## Protected files
