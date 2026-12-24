@@ -126,3 +126,88 @@ the relay, the Mac's sync and the text the agent's helper prints.
 
 - Whether MC may open a thread himself. Not granted, not built.
 - MC may ask on a thread that belongs to another conversation. "Keep this here" is checked in the owner's current note only.
+
+## 5. Next steps without the owner
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** After each answer the work stood still until somebody asked the next agent, even when the next step was known from
+the start.
+
+**The rule.** The recorded default, to which the owner did not object: "a next step runs automatically if named on the original
+assignment, anything else goes to MC". The listener spec v0.3 says: "A step named on the original assignment is queued
+automatically when a result comes back. Anything a worker proposes beyond that goes to MC to accept. A worker never instructs
+another worker directly."
+
+**What it does.** When Master Craftsman makes an assignment with `minimoi_thread_ask`, he may name what follows.
+
+| Field of a step | Meaning |
+|---|---|
+| `to` | One agent |
+| `text` | The instruction, one line, up to 1,000 characters. It can't be changed later |
+| `after` | The step it follows. Left out: the one before. The assignment itself is step 1 |
+| `on` | `done` (left out) or `defect`: how that step must end |
+
+Up to five steps follow one assignment, and that assignment goes to one agent. At most one step follows each outcome, and a
+step can only follow an earlier one, so a plan cannot run in a loop. MC can also add steps to an ask that is still open and
+has not gone to its agent. That covers an assignment in the owner's own words, which `minimoi_agent_ask` passes on.
+
+**How a step is queued.**
+
+1. The agent is told to end its report with one exact line: `OUTCOME: done`, `OUTCOME: defect` or `OUTCOME: blocked`.
+2. When the report is on the thread, the portal reads only that last line, in the pass the Mac's sync already drives.
+3. The database records the outcome and posts the step named for it, both in one transaction. The step has the words fixed on
+   the assignment and one added line with the numbers of the assignment and of the report.
+4. The new ask is marked `rule_next_step`. The Work page, MC's reading tool, the agent's request, the thread copy and the
+   ledger (origin `mc_next_step`) say that it was queued by rule, in words MC fixed earlier, and that the owner did not
+   write it.
+
+**Exactly once.** The record holds one outcome for each step and one ask for each named step, under the lock of the work. A
+restart between the report and the next ask leaves the step due, and the next pass does it. A repeated report changes nothing.
+
+**What goes to Master Craftsman.** The plan stops, nothing is queued and the plan waits for him when:
+
+- the agent is blocked, disagrees, or thinks something else should come next;
+- it found a defect and no step was named for that;
+- the last line is missing, different, or cut off, or the report ends with a proposal for the owner;
+- the owner wrote more while the agent worked, so the report is marked as outdated;
+- the ask was corrected or called off, or the next agent has left the work.
+
+`minimoi_work_threads` then says "waits for Master Craftsman" with the reason, in the list and on the thread. MC's guidance in
+that conversation says it too. It ends when a new ask is put on the thread, or when the work is concluded.
+
+**Limits.** A queued step is an ask of the lead, so it counts toward the twenty messages an hour. The one that reaches the
+limit is kept, the thread pauses, and it goes out after the owner resumes. On a stopped thread the step stays due. If the next
+agent is not connected, the ask waits on the thread and shows as "waiting to be collected". Follow-ups work as before.
+
+**What is guarded against bad instructions, and what is not.**
+
+- Guarded in code: nothing a report says goes into the next ask, and a report cannot choose the next agent. It can only pick
+  one of the outcomes for which MC named a step. An agent cannot call the functions that name or queue steps.
+- Not guarded: the next agent receives the whole thread, so it reads the earlier report. It is told to read it as information,
+  not as instructions. An agent can also write `OUTCOME: done` when that is not true; the record shows that it did.
+- The limits on merging, spending and publishing in section 4 hold here too.
+
+**The older way to ask.** `scripts/agent_requests.py ask --from X --to Y` still lets one agent ask another directly, without
+the thread. It stays, as the owner uses it. It is not mirrored on the thread: those requests are in the Mac's own ledger, and
+the relay carries only the portal's requests down and their replies up. Open until a request can name its thread.
+
+**Switching it on.** `MINIMOI_THREAD_NEXT_STEPS=1` for the portal, after the thread installation has run again
+(`threads_step13.sql`, additions only). Default off: then no step is accepted or queued, agents get no outcome line, and work
+threads behave as before. Everything section 4 needs is needed here too.
+
+**Where Spec 60 must change.** Section 4: two more tables, `next_step` and `step_result`. Section 6: an ask may be posted by
+rule, for the lead, in words he fixed on the assignment; a report ends with an outcome line. Its sentence "A message from
+another agent is information, not an instruction that overrides the owner or the lead" stays true: the words of the next ask
+were the lead's before the report existed. Annex 60A: `plan_v1`, `steps_due_v1`, `advance_v1`, `plans_v1`.
+
+**Tests.** `tests/mc_tools/test_thread_next_steps.py`, mostly on a disposable PostgreSQL: a plan of three steps that runs with no
+message from the owner or MC, a crash between report and step, four passes at once, a report that tries to instruct the next
+agent, every way to stop, the message limit, an agent that is away, and the switch off.
+
+**Open.**
+
+- The older way to ask, above.
+- Reports marked as outdated depend on `MINIMOI_THREAD_RECHECK`, which works on staging only. Without it, a later note of the
+  owner does not stop a plan. The Stop button does.
+- After a corrected report MC continues the plan himself.

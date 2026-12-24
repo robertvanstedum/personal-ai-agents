@@ -271,7 +271,7 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
                      if d["request"]["request_id"] != item["request_id"]]
         self.assertEqual(follow["origin"], "owner_message_via_mc")
         self.assertIn("The owner answered your question about message", follow["action"])
-        self.assertIn("which Master Craftsman asked in his own words", follow["action"])
+        self.assertIn("which Master Craftsman asked, in his own words", follow["action"])
 
     def test_switched_off_it_says_so(self):
         os.environ.pop("MINIMOI_WORK_THREADS")

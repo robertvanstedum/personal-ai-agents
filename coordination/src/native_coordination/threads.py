@@ -50,6 +50,10 @@ CALLS = (
     "pending_v2(text,text)",
     "track_v1(text,text,integer)",
     "lead_ask_v1(text,uuid,text,uuid,text,text[],integer)",
+    "plan_v1(text,uuid,text,bigint,jsonb)",
+    "steps_due_v1(text,text)",
+    "advance_v1(text,uuid,text,bigint,text,integer)",
+    "plans_v1(text,uuid,text)",
 )
 
 
@@ -70,7 +74,8 @@ def install(dsn):
         for name in (["threads.sql"] if new else []) + ["threads_step2.sql", "threads_step3.sql", "threads_step4.sql",
                                                   "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
                                                   "threads_step9.sql", "threads_step10.sql",
-                                                  "threads_step11.sql", "threads_step12.sql"]:
+                                                  "threads_step11.sql", "threads_step12.sql",
+                                                  "threads_step13.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -300,11 +305,32 @@ class Threads:
         return self._call("SELECT work_threads.brief_v1(%s,%s,%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
 
-    def lead_ask(self, work, actor, command, body, targets, pickup_within_s=120):
+    def lead_ask(self, work, actor, command, body, targets, pickup_within_s=120, steps=None):
         """The lead's own words to one or several members, every ask or none. The record marks each ask as his own
-        (``origin`` lead_own_words). Refused: a work he does not lead, one no person opened, and one that is not open."""
+        (``origin`` lead_own_words). Refused: a work he does not lead, one no person opened, and one that is not open.
+        ``steps`` (plan) are named in the same transaction: the ask is never on the work without them."""
+        def name_steps(cur, made):
+            cur.execute("SELECT work_threads.plan_v1(%s,%s,%s,%s,%s::jsonb)",
+                        (self.installation, str(work), actor, made["asks"][0]["no"], json.dumps(steps)))
         return self._call("SELECT work_threads.lead_ask_v1(%s,%s,%s,%s,%s,%s,%s)",
-                          (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s))
+                          (self.installation, str(work), actor, str(command), body, list(targets), pickup_within_s),
+                          before_commit=name_steps if steps else None)
+
+    def plan(self, work, actor, ask_no, steps):
+        """Name what follows an unanswered ask: a list of {target, body, after, on}. They can't be changed afterwards."""
+        return self._call("SELECT work_threads.plan_v1(%s,%s,%s,%s,%s::jsonb)",
+                          (self.installation, str(work), actor, ask_no, json.dumps(steps)))
+
+    def steps_due(self, actor):
+        return self._call("SELECT work_threads.steps_due_v1(%s,%s)", (self.installation, actor))
+
+    def advance(self, work, actor, ask_no, outcome, pickup_within_s=120):
+        """Record how a step ended and post the step named for that, once. ``outcome``: done, defect, blocked or unclear."""
+        return self._call("SELECT work_threads.advance_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, ask_no, outcome, pickup_within_s))
+
+    def plans(self, work, actor):
+        return self._call("SELECT work_threads.plans_v1(%s,%s,%s)", (self.installation, str(work), actor))
 
     def pickup(self, work, actor, ask_no, lease_s=300):
         """The recipient has the ask. Safe to repeat: after a lost reply, a reconnect, or as a sign of life."""

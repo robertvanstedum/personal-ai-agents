@@ -95,6 +95,9 @@ class Record:
     def effects(self, work):
         return []
 
+    def plans(self, work):
+        return []
+
     def presence(self):
         return [{"participant": "codex", "name": "Codex", "state": "connected"}]
 

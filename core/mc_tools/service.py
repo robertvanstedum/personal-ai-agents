@@ -1687,6 +1687,11 @@ class ToolService:
             return result("refused", "work_threads_off", "Work threads are off here, so nothing was sent. Say so.")
         if not self._tier2(caller):
             return refused("tool_unavailable")
+        steps, message = args.get("next_steps"), args.get("message")
+        if (not steps or {"to", "text"} & set(args)) if message is not None else (
+                not {"to", "text"} <= set(args) or (steps and len(args["to"]) != 1)):
+            return result("refused", "tool_arguments_invalid", "Give to and text for an ask, or message and next_steps to add "
+                          "steps to an ask that is still open. An ask with next_steps goes to one agent. Nothing was sent.")
         try:
             ref = work_threads_read.check({"thread": args["thread"]})["thread"]
         except work_threads_read.Refused as exc:
@@ -1702,8 +1707,11 @@ class ToolService:
         refusal = refusal or self._kept_here(note, "nothing was sent to anyone")
         if refusal:
             return refusal
-        targets = [a for a in ASK_AGENTS if a in args["to"]]
-        canonical = {"thread": ref, "to": targets, "text": hashlib.sha256(args["text"].encode("utf-8")).hexdigest()}
+        targets = [a for a in ASK_AGENTS if a in args.get("to", ())]
+        words = args.get("text", "")
+        canonical = {"thread": ref, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),
+                     **({"message": message} if message is not None else {}),
+                     **({"steps": hashlib.sha256(json.dumps(steps, sort_keys=True).encode("utf-8")).hexdigest()} if steps else {})}
         op = self._operation_id(b, "agent.ask.own_words", canonical)
         effect = lease = None
         with self._tx() as conn:
@@ -1715,7 +1723,8 @@ class ToolService:
                 effect = effects.begin_standing_effect(conn, b, effects.request("agent.ask.own_words", canonical),
                                                        operation_id=op, worker=self.worker)
         try:
-            made = self.thread_ask.ask(ref, args["text"], targets, op)      # op is its command: never a second ask
+            made = self.thread_ask.ask(ref, words, targets, op,             # op is its command: never a second ask
+                                       **({"message": message, "steps": steps} if steps else {}))
         except Exception:
             _log.exception("mc tools: thread ask outcome unknown")
             made = None
@@ -1740,6 +1749,12 @@ class ToolService:
                  if a["listening"] else "its connection has not been seen just now; the ask waits until it is.") for a in made["asks"]]
         if made["paused"]:
             lines.append("The thread reached its message limit and is now paused: nothing goes out until the owner resumes it.")
+        if steps:
+            lines.append(f"Next steps fixed: {len(steps)}. Each is queued by rule when the step before it ends as named. Anything "
+                         "else stops the plan and waits for you.")
+        if message is not None:
+            return result("done", "steps_named", f"On work thread {ref}, added to the ask in message {message}.\n" + lines[-1],
+                          {**outcome, "paused": made["paused"]})
         return result("done", "asked", f"On work thread {ref}, marked as your own words and not the owner's.\n" + "\n".join(lines) +
                       "\nThis says it is on the thread, not that anyone read it. The answers come back on the thread and into the "
                       "conversation it belongs to.", {**outcome, "paused": made["paused"]})

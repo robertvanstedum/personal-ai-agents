@@ -34,8 +34,8 @@ EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
 # Who a request speaks for, set by the program that writes it and covered by the request's hash. RELAYED: the ones the
 # portal writes as Master Craftsman and the Mac collects. mc_own_words: he wrote it himself; the owner did not
-# (specs/mm13-path2.md section 4).
-RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words")
+# (specs/mm13-path2.md section 4). mc_next_step: queued by rule in words he fixed on an earlier assignment (section 5).
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
 ORIGINS = ("agent", "owner_handoff_from_room", *RELAYED_ORIGINS)
 ACTION_MAX = 4000
 ENVELOPE_PURPOSES = ("review", "analysis")      # never "build": a ledger message cannot stand in for task admission (MC front door spec §4.2)

@@ -273,6 +273,10 @@ function checkValue(spec, v, multiline = false) {
     if (spec.uniqueItems && new Set(v.map(x => JSON.stringify(x))).size !== v.length) return false;
     return v.every(item => checkValue(spec.items, item));
   }
+  if (spec.type === 'object') {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || spec.required.some(k => !Object.hasOwn(v, k))) return false;
+    return Object.keys(v).every(k => Object.hasOwn(spec.properties, k) && checkValue(spec.properties[k], v[k]));
+  }
   return false;
 }
 

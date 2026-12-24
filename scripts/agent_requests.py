@@ -85,6 +85,7 @@ ORIGIN_WORDS = {
     "owner_handoff_from_room": "a platform-recorded owner handoff from a Rooms meeting (a click in his signed-in session), not verified by this file",
     "owner_message_via_mc": "a portal-recorded owner message, not verified by this file",
     "mc_own_words": "written by Master Craftsman himself; the owner did not write or approve it",
+    "mc_next_step": "queued by rule, in words Master Craftsman fixed on an earlier assignment; the owner did not write or approve it",
 }
 
 

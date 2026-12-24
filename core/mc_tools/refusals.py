@@ -45,6 +45,7 @@ OWNER_WORDS = {
     "thread_ask_refused": "The work thread did not take the ask, so nothing was sent.",
     "thread_ask_in_meeting": "Agents are not asked from inside a meeting, so nothing was sent.",
     "thread_ask_unconfirmed": "It could not be confirmed whether the ask reached the work thread.",
+    "next_steps_off": "Next steps are not switched on here, so nothing was sent.",
     "agent_unavailable": "An agent it named can't be asked here, so nothing was sent.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",

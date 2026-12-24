@@ -72,7 +72,7 @@ def agent_root(agent):
 WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
 # The same list as core/agent_requests/ledger.RELAYED_ORIGINS: whose words a pulled request carries.
-RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words")
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50

@@ -1,7 +1,7 @@
 """The relay between production's request ledger and the Mac's (OPS-2026-10-27-mc-front-door-prod), carried by the
 supervision sync's worker token over outbound HTTPS from the Mac; nothing new is opened.
 
-* ``pull``: requests MC put to an agent on production (origin in ``L.RELAYED_ORIGINS``: Robert's words, or MC's own) that the Mac has
+* ``pull``: requests MC put to an agent on production (origin in ``L.RELAYED_ORIGINS``: the owner's words, or MC's own) that the Mac has
   not taken yet. The Mac creates each in its shared ledger with the same id and content, then acks it.
 * ``ack``: marks those requests relayed (a marker file in the request's folder, written once).
 * ``apply``: the agents' replies from the Mac (receipt, progress, result, needs-you, cancel), each applied with the
