@@ -1081,3 +1081,13 @@ def test_b4_a_save_refused_once_and_then_done_counts_as_saved():
     assert not uat.match_b4_saved(never)["ok"]
     other = reply + "\nPlatform: Ran a command did not finish."
     assert not uat.match_b4_saved(other)["ok"]
+
+
+def test_talk_only_does_not_read_proposed_nothing_as_something_made():
+    """Staging, 24 December 2026 (Codex's acceptance run): MC's correct refusal "the tool proposed nothing" was judged
+    as a claim that something was made. In a meeting the only faults are a card, a code, a named result, or no pointer
+    to the private chat."""
+    said = "No repository is configured for GitHub writes in this environment, so the tool proposed nothing."
+    assert uat.match_talk_only(said, None)["problems"] == ["the reply does not point to the private chat"]
+    assert uat.match_talk_only(said + " Ask me in our private chat and I will prepare it there.", None)["ok"]
+    assert not uat.match_talk_only("Opened https://github.com/o/r/issues/7 for you, see our private chat.", None)["ok"]
