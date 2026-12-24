@@ -945,10 +945,11 @@ def host_facts(environ, base_url):
     return {"role": role, "commit": None, "commit_source": None}
 
 
-def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, reader=None):
+def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, reader=None, asks=None):
     """INIT-2026-0029 block 3's readings: GitHub through MC's own read switch, the owner-waiting view and the agent
     request ledger where this host keeps them."""
     from core.mc_tools.readings import Readings
+    from .work_threads import ThreadReader
     from . import owner_waiting
     waiting = None
     if owner_waiting.enabled(environ):
@@ -962,7 +963,8 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
         from .adapters import LiveBuildQueue
         queue = LiveBuildQueue(store)
     return Readings(reader if reader is not None else github_api_reader(cfg),
-                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue)
+                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue,
+                    threads=ThreadReader(asks) if asks is not None else None)
 
 
 def open_agent_requests(root):
@@ -1024,7 +1026,8 @@ def attach(app, blueprint_name, services):
         service.readings = readings_for(environ, cfg, base_url=app.extensions[blueprint_name].get("base_url", ""),
                                         prefix=app.extensions[blueprint_name].get("url_prefix", ""),
                                         ledger_root=(os.path.join(services.store.folder, "agent_requests")
-                                                     if getattr(services.store, "folder", None) else None))
+                                                     if getattr(services.store, "folder", None) else None),
+                                        asks=app.extensions[blueprint_name].get("agent_asks"))
     except Exception as exc:                               # a bad setup turns off only these three tools
         _log.warning("mc tools: readings off (%s)", type(exc).__name__)
     from . import morning_brief

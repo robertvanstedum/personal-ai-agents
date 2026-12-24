@@ -148,6 +148,8 @@ HANDLERS = {
     # #913: the Build Log as its page shows it (core/mc_tools/build_log_read.py): a view or one item, from the queue file.
     "build_log_view_v1": Handler("minimoi_build_log_view", "guild.build_log.view", frozenset({1}), None, "none"),
     "build_log_item_v1": Handler("minimoi_build_log_item", "guild.build_log.item", frozenset({1}), None, "none"),
+    # specs/mm13-path2.md section 1: the work threads MC is on (core/mc_tools/work_threads_read.py), read as mc.
+    "work_threads_read_v1": Handler("minimoi_work_threads", "work.threads.read", frozenset({1}), None, "none"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }

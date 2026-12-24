@@ -77,7 +77,9 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     assert "minimoi_shared_lookup" in minimoi
     # 69: +build_log_set_status (GitHub issue 950): a proposal; the change is tier 3, made only on the owner's yes with the code.
     assert "minimoi_build_log_set_status" in minimoi
-    assert len(minimoi) == 69
+    # 70: +work_threads (specs/mm13-path2.md section 1): read-only, tier 1.
+    assert "minimoi_work_threads" in minimoi
+    assert len(minimoi) == 70
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
     texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.36").rglob("*.md")]
