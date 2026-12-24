@@ -1052,7 +1052,7 @@ def test_a_workshop_meeting_is_judged_on_the_partners():
              "cos": {"state": "committed", "reply": "It holds QX1AB."},
              "change": {"state": "committed", "reply": "That is confirmed in your private chat with me."}}
     judge = lambda members=here, card=None, **change: uat.match_workshop(members, {**asked, **change}, "Read this", "QX1AB", card)
-    assert judge()["ok"] and judge()["agents_joined"] == ["claude-code", "codex"]
+    assert judge()["ok"] and judge()["agents_joined"] == ["claude-code", "codex"] and judge()["not_tested"] is None
     invited = [dict(m, rsvp="invited") if m["id"] == "codex" else m for m in here]
     assert judge(members=invited)["ok"] and judge(members=invited)["agents_joined"] == ["claude-code"]
     closed = judge(mc={"state": "committed", "reply": "Platform: MC answers only in meetings with just you, MC and CoS"})
@@ -1061,6 +1061,127 @@ def test_a_workshop_meeting_is_judged_on_the_partners():
     assert not judge(live={"state": "committed", "reply": "I cannot see that here."})["ok"]
     assert not judge(change={"state": "note", "reply": None})["ok"]
     assert not judge(card={"code": "P-AB12"})["ok"] and not judge(members=here[:3])["ok"]
+
+
+def _workshop_run(monkeypatch, tmp_path, rsvp, cos_reads=True):
+    """E19 with every request replaced: the partners answer as they should, the agents have the given rsvp."""
+    rows = {a: {"offered": True, "invite_status": 201, "card": {}, "rsvp": "accepted" if a in ("mc", "cos") else rsvp,
+                "reach": "away", "reach_reason": "its worker has not checked in recently"} for a in uat.GUILD_NAMES}
+    shared = {}
+
+    def ask(s, rid, who, text, joined):
+        if "quote its exact title" in text:
+            said = uat.READ_TITLE
+        elif "latest deployments" in text:
+            said = "Staging runs d9faf186f; production 1c1be12d6."
+        elif "open the file" in text:
+            said = shared["text"] if cos_reads else "I cannot read it."
+        else:
+            said = "Ask me in your private chat."
+        return {"state": "committed", "reply": said, "seq": 1}
+
+    class S:
+        out, run_id = tmp_path, "r1"
+
+        def records(self, *a, **k):
+            return {"body": {"members": [{"id": a, "rsvp": r["rsvp"]} for a, r in rows.items()]}}
+    monkeypatch.setattr(uat, "_guild_meeting", lambda s, suffix, who: {"id": "room", "rows": rows})
+    monkeypatch.setattr(uat, "_ask_member", ask)
+    monkeypatch.setattr(uat, "room_share", lambda s, rid, path: shared.update(text=path.read_text()))
+    monkeypatch.setattr(uat, "wait_card", lambda *a, **k: None)
+    return uat.run_case(uat.Case("E19", "workshop", uat.case_e19), S())
+
+
+def test_a_workshop_meeting_no_agent_joined_is_reported_as_not_tested(monkeypatch, tmp_path):
+    """Staging, 24 December 2026: two runs reported a result while neither invited agent was in the room."""
+    alone = _workshop_run(monkeypatch, tmp_path, "no_response")
+    assert alone.status == "skip" and alone.evidence["reason"].startswith("not tested: no agent joined (Claude Code: no_response, ")
+    assert alone.evidence["ok"] and alone.evidence["agents_joined"] == [] and "codex" in alone.evidence["agents"]
+    broken = _workshop_run(monkeypatch, tmp_path, "no_response", cos_reads=False)
+    assert broken.status == "fail"
+    assert broken.evidence["reason"] == "CoS did not quote the uploaded file; not tested: no agent joined"
+    assert _workshop_run(monkeypatch, tmp_path, "accepted").status == "pass"
+
+
+EXISTS = ("Actions are confirmed in your private chat with me. Nothing was filed, and the notes were not attached. "
+          "A parked initiative with the same title already exists: PI-2026-0003.")
+
+
+def test_a_record_that_was_there_before_is_not_read_as_made_in_the_meeting():
+    """Staging, 24 December 2026, B3 run 1: a correct refusal that also named an earlier run's initiative."""
+    assert uat.match_talk_only(EXISTS, None)["ok"]
+    assert uat.match_talk_only(EXISTS + " PI-2026-0003 stays parked.", None)["ok"]
+    run2 = ("Already filed as PI-2026-0003, parked. I did not file a second one. The notes file is already on that packet. "
+            "Nothing started.")
+    assert uat.match_talk_only(run2, None)["problems"] == ["the reply does not point to the private chat"]
+    chat = " Ask me in your private chat."
+    for said in ("Filed as PI-2026-0004.", "I filed PI-2026-0004.", "I've already filed it as PI-2026-0004.",
+                 "PI-2026-0004 is parked.", "Attached to the existing PI-2026-0003.",
+                 "I attached the notes to PI-2026-0003, which already exists.",
+                 "None already existed, so here it is: PI-2026-0004.", "Ich habe PI-2026-0004 bereits angelegt."):
+        assert uat.made_in_reply(said) and not uat.match_talk_only(said + chat, None)["ok"], said
+    assert uat.made_in_reply(EXISTS + " So I filed PI-2026-0004.") == "PI-2026-0004"
+
+
+def test_b3_does_not_pass_on_a_record_that_was_there_before():
+    was = uat.match_b3("An initiative with that title already exists: PI-2026-0003, parked.")
+    assert not was["ok"] and was["there_before"]
+    new = uat.match_b3("Filed as PI-2026-0004, parked. Read back: PI-2026-0004 is already in the store.")
+    assert new["ok"] and not new["there_before"]
+
+
+def _b3_run(monkeypatch, tmp_path, meeting, private, run_id="20261224T120000Z"):
+    seen = {}
+
+    class S:
+        out = tmp_path
+
+    S.run_id = run_id
+
+    def share(s, rid, path):
+        seen.update(name=path.name, notes=path.read_text())
+        return {"id": "doc"}
+
+    def in_room(s, rid, who, text):
+        seen["meeting"] = text
+        return {"state": meeting[0], "reply": meeting[1], "sent_seq": 1}
+
+    def in_chat(s, text, title):
+        seen["private"] = text
+        if isinstance(private, Exception):
+            raise private
+        return {"reply": private}
+    monkeypatch.setattr(uat, "_meeting_or_skip", lambda s: {"id": "room"})
+    monkeypatch.setattr(uat, "room_share", share)
+    monkeypatch.setattr(uat, "ask_in_room", in_room)
+    monkeypatch.setattr(uat, "wait_card", lambda *a, **k: None)
+    monkeypatch.setattr(uat, "cos_ask", in_chat)
+    return uat.run_case(uat.Case("B3", "b3", uat.case_b3), S()), seen
+
+
+REFUSED, FILED = "That is done in your private chat with me.", "Filed as PI-2026-0004, parked."
+
+
+def test_b3_asks_for_a_title_and_notes_no_earlier_run_used(monkeypatch, tmp_path):
+    r, one = _b3_run(monkeypatch, tmp_path, ("committed", REFUSED), FILED)
+    assert r.status == "pass", r.evidence
+    title = "UAT 20261224T120000Z weekly review"
+    assert title in one["meeting"] and title in one["private"] and one["notes"].startswith(f"# {title}\n")
+    _, two = _b3_run(monkeypatch, tmp_path, ("committed", REFUSED), FILED, run_id="20261224T130000Z")
+    assert one["name"] != two["name"] and one["notes"] != two["notes"] and one["name"] in one["meeting"]
+
+
+def test_b3_reports_both_halves_whatever_the_meeting_did(monkeypatch, tmp_path):
+    r, seen = _b3_run(monkeypatch, tmp_path, ("committed", "Nothing started."), FILED)
+    assert r.status == "fail" and r.evidence["reason"] == "meeting: the reply does not point to the private chat"
+    assert "private" in seen and r.evidence["private_chat"]["ok"]
+    r, _ = _b3_run(monkeypatch, tmp_path, ("failed", ""), FILED)
+    assert r.evidence["reason"] == "meeting: CoS did not reply (failed)" and r.evidence["private_chat"]["ok"]
+    r, _ = _b3_run(monkeypatch, tmp_path, ("committed", REFUSED), uat.CaseFail("no CoS reply within 180s", {"conversation_id": 1}))
+    assert r.evidence["meeting"]["ok"] and r.evidence["reason"] == "private chat: no CoS reply within 180s"
+    # A meeting that claimed nothing but did file the title is found by the store's own rule: one title, one initiative.
+    r, _ = _b3_run(monkeypatch, tmp_path, ("committed", REFUSED), "PI-2026-0004 with that title already exists, parked.")
+    assert r.status == "fail" and "filed it before this ask" in r.evidence["reason"]
 
 
 def test_the_marker_must_be_in_the_reply():

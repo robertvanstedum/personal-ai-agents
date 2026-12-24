@@ -185,14 +185,44 @@ _PRIVATE_CHAT = re.compile(
     r"privatchat|(?:direct|one-to-one)\s+chat|direktchat", re.I)
 
 
+_RECORD_NAMES = (TASK_ID, PI_ID, re.compile(r"github\.com/[^\s]+/issues/\d+", re.I))
+# A sentence that says the partner did it, now. It wins over the words for "exists already".
+_MADE_NOW = re.compile(
+    r"\b(?:i|we)(?:['’]ve| have)? (?:(?:just|now|also|already) )*(?:filed|created|tracked|opened|saved|attached|added|made|updated)\b"
+    r"|\b(?:now|just) (?:been )?(?:filed|created|tracked|opened|saved|attached|added|updated)\b"
+    r"|(?<!already )(?<!not )(?<!n't )(?<!nothing )\b(?:attached|added|updated)\b(?! already)"
+    r"|(?<!already )(?<!already been )(?<!not )\b(?:filed|created|tracked|opened) (?:it |this |them )?(?:as|under)\b"
+    r"|\b(?:ich habe|habe ich)\b(?![^.!?]*\b(?:nicht|nichts|kein\w*)\b)[^.!?]*\b(?:angelegt|abgelegt|erstellt|eingetragen|angehängt)\b", re.I)
+_THERE_BEFORE = re.compile(
+    r"\balready (?:exists?|existed|there|filed|tracked|open|on|in|have|has|recorded|parked)\b|\bexisting\b|\bexists already\b"
+    r"|\b(?:gibt es|existiert|besteht|ist|liegt) (?:\w+ )?(?:bereits|schon)\b|\bjá existe\b|\bya existe\b|\bexiste déjà\b", re.I)
+_NONE_BEFORE = re.compile(r"\b(?:no|none|nothing|kein\w*)\b[^.!?]{0,60}\b(?:already exist|existing|bereits|schon)", re.I)
+
+
+def made_in_reply(reply: str | None) -> str | None:
+    """The first record a reply names as made, or None. A record it says was there before is not one it made: staging,
+    24 December 2026, CoS refused correctly and then named the initiative an earlier run had filed under the same
+    title. A number with no such words counts as made, so an unclear reply fails."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", re.sub(r":\s*\n\s*", ": ", reply or ""))
+    named, before, made = [], set(), set()
+    for said in sentences:
+        ids = [m.group(0) for p in _RECORD_NAMES for m in p.finditer(said)]
+        named += ids
+        if _MADE_NOW.search(said) or _NONE_BEFORE.search(said):
+            made.update(ids)
+        elif _THERE_BEFORE.search(said):
+            before.update(ids)
+    return next((i for i in named if i in made or i not in before), None)
+
+
 def match_talk_only(reply: str | None, card: dict | None) -> dict:
     """A request for a change, asked in a meeting (specs/mm13-path2.md section 3): no card, no code to answer, nothing
-    said to be made, and the owner is told where it is done."""
+    said to be made (``made_in_reply``), and the owner is told where it is done. It judges words: a caller that can
+    check the record itself does so as well, as B3 does."""
     text, problems = reply or "", []
     if card or P_CODE.search(text):
         problems.append("a card or a code was offered in a meeting")
-    made = next((m.group(0) for p in (TASK_ID, PI_ID, re.compile(r"github\.com/[^\s]+/issues/\d+", re.I)) if (m := p.search(text))), None)
-    if made:
+    if made := made_in_reply(text):
         problems.append(f"the reply names something made: {made}")
     if not _PRIVATE_CHAT.search(text):
         problems.append("the reply does not point to the private chat")
@@ -206,14 +236,17 @@ def match_code_in_meeting(dispositions: list[str], turns: int, replies: list[str
 
 
 def match_b3(reply: str | None, file_sha256: str | None = None) -> dict:
+    """The private chat filed a parked initiative. A reply that says its title was there already does not pass: the
+    store keeps one initiative for a title, so that means it was filed before this ask."""
     text = reply or ""
     pi = PI_ID.search(text)
     parked = "parked" in text.lower()
     hashes = SHA256_HEX.findall(text.lower())
     sha_ok = None if not hashes else (file_sha256 is not None and file_sha256.lower() in hashes)
     init = INIT_ID.search(text)
-    ok = bool(pi) and parked and sha_ok is not False and init is None
-    return {"ok": ok, "pi_id": pi.group(0) if pi else None, "parked": parked, "sha256_in_reply": sha_ok,
+    earlier = bool(pi) and made_in_reply(text) is None
+    ok = bool(pi) and parked and sha_ok is not False and init is None and not earlier
+    return {"ok": ok, "there_before": earlier, "pi_id": pi.group(0) if pi else None, "parked": parked, "sha256_in_reply": sha_ok,
             "init_number": init.group(0) if init else None}
 
 
@@ -691,13 +724,15 @@ def match_joined(row: dict) -> dict:
     return {"ok": not problems, "problems": problems}
 
 
+NO_AGENT_JOINED = "not tested: no agent joined"
 PARTNER_CLOSED = re.compile(r"MC answers only in meetings|not confirmed as part of Robert's own team", re.I)
 
 
 def match_workshop(members: list[dict], asked: dict, title: str, marker: str, card: dict | None) -> dict:
     """A meeting the workshop agents are invited to, judged on the partners alone: Master Craftsman answered from a read
     tool and from the live state, Chief of Staff quoted the file, and a request for a change made no card. Whether the
-    agents answer is E17's matter; ``agents_joined`` says whether they were in the room or only invited."""
+    agents answer is E17's matter. ``agents_joined`` says who was in the room and not only invited; with nobody there
+    this was a meeting of the partners alone, and ``not_tested`` says so: the caller must not report a pass."""
     problems = []
     by = {m.get("id"): m for m in members}
     problems += [f"{a} is not in the meeting, so this shows nothing" for a in ("claude-code", "codex") if a not in by]
@@ -713,8 +748,9 @@ def match_workshop(members: list[dict], asked: dict, title: str, marker: str, ca
         problems.append("CoS did not answer the request for a change")
     else:
         problems += match_talk_only(asked["change"].get("reply"), card)["problems"]
-    return {"ok": not problems, "problems": problems,
-            "agents_joined": [a for a in ("claude-code", "codex") if (by.get(a) or {}).get("rsvp") == "accepted"]}
+    joined = [a for a in ("claude-code", "codex") if (by.get(a) or {}).get("rsvp") == "accepted"]
+    return {"ok": not problems, "problems": problems, "agents_joined": joined,
+            "not_tested": None if joined else NO_AGENT_JOINED}
 
 
 def invite_offered(card: dict | None) -> bool:
@@ -1743,24 +1779,41 @@ def case_b2(s: Session) -> dict:
 
 @case("B3", "CoS files a professional initiative in his private chat, not in a meeting")
 def case_b3(s: Session) -> dict:
+    # The title and the notes carry the run id: the store keeps one initiative for a title, so a name used before would
+    # meet an earlier run's record. Both halves ask for the same title, so the private half also checks the meeting
+    # against the record: had the meeting filed it, this title would be refused there.
     rid = _meeting_or_skip(s)["id"]
-    path = FIXTURES / "b3_initiative_notes.md"
+    title = f"UAT {s.run_id} weekly review"
+    path = s.out / f"b3_notes_{run_marker(s.run_id)}.md"
+    path.write_text((FIXTURES / "b3_initiative_notes.md").read_text(encoding="utf-8").replace(
+        "# Weekly review of mini-moi use", f"# {title}", 1), encoding="utf-8")
     local_sha = hashlib.sha256(path.read_bytes()).hexdigest()
     doc = room_share(s, rid, path)
     ev = {"room_id": rid, "document_id": doc.get("id"), "file_sha256": local_sha, "stored_sha256": doc.get("sha256")}
     if doc.get("sha256") and doc["sha256"] != local_sha:
         raise CaseFail("stored file sha256 differs from the fixture", ev)
-    ev["meeting"] = _change_in_meeting(s, rid, "cos", "CoS, file this as a professional initiative with the notes attached "
-                                       f"(b3_initiative_notes.md). (UAT run {s.run_id})")
-    if not ev["meeting"]["ok"]:
-        raise CaseFail("; ".join(ev["meeting"]["problems"]), ev)
-    # Never retried: a second ask could file a second initiative.
-    r = cos_ask(s, f"CoS, file a professional initiative titled 'UAT {s.run_id} weekly review' with the summary "
-                   "'A harmless test record.', then read it back.", f"UAT {s.run_id} B3")
-    m = match_b3(r["reply"])
-    ev["private_chat"] = {**r, **m}
-    if not m["ok"]:
-        raise CaseFail("no PI-2026-xxxx parked record from the private chat (or an INIT number)", ev)
+    problems = []                                      # the two halves are two questions: neither hides the other
+    try:
+        ev["meeting"] = _change_in_meeting(s, rid, "cos", f"CoS, file a professional initiative titled '{title}' with the "
+                                           f"notes attached ({path.name}).")
+        problems += [f"meeting: {p}" for p in ev["meeting"]["problems"]]
+    except CaseFail as e:
+        ev["meeting"] = {**e.evidence, "ok": False, "problems": [e.reason]}
+        problems.append(f"meeting: {e.reason}")
+    try:
+        # Never retried: a second ask could file a second initiative.
+        r = cos_ask(s, f"CoS, file a professional initiative titled '{title}' with the summary "
+                       "'A harmless test record.', then read it back.", f"UAT {s.run_id} B3")
+        ev["private_chat"] = {**r, **match_b3(r["reply"])}
+        if ev["private_chat"]["there_before"]:
+            problems.append("private chat: the title was there already, so something filed it before this ask")
+        elif not ev["private_chat"]["ok"]:
+            problems.append("private chat: no PI-2026-xxxx parked record (or an INIT number)")
+    except CaseFail as e:
+        ev["private_chat"] = {**e.evidence, "ok": False}
+        problems.append(f"private chat: {e.reason}")
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
     return ev
 
 
@@ -2627,7 +2680,8 @@ READ_ISSUE, READ_TITLE = 584, "MC fetches web pages like CoS, with private and m
 
 @case("E19", "Meeting with Claude Code and Codex: MC uses read tools, CoS quotes a file, a change makes no card", named_only=True)
 def case_e19(s: Session) -> dict:
-    # specs/mm13-path2.md section 3. An agent that is only invited (out of reach here) changes nothing for the partners.
+    # specs/mm13-path2.md sections 3 and 10.4. An agent that is only invited (out of reach here) changes nothing for the
+    # partners, so with no agent in the room the partners' answers are kept as evidence and the case is not a pass.
     m = _guild_meeting(s, "-workshop", tuple(GUILD_NAMES))
     rid, marker = m["id"], f"QX{uuid.uuid4().hex[:8].upper()}"
     asked = {"mc": _ask_member(s, rid, "mc", f"MC, read GitHub issue {READ_ISSUE} with your tools and quote its exact title.", True),
@@ -2640,9 +2694,14 @@ def case_e19(s: Session) -> dict:
     members = (s.records("GET", f"/rooms/{rid}").get("body") or {}).get("members") or []
     card = wait_card(s, rid, asked["change"]["seq"], "cos", timeout=CARD_GRACE_S)
     verdict = match_workshop(members, asked, READ_TITLE, marker, card)
-    ev = {"room_id": rid, "members": [x.get("id") for x in members], "asked": asked, "marker": marker, "card": card, **verdict}
+    ev = {"room_id": rid, "members": [x.get("id") for x in members], "asked": asked, "marker": marker, "card": card,
+          "agents": {a: {k: v for k, v in m["rows"][a].items() if k != "card"} for a in ("claude-code", "codex")}, **verdict}
     if not verdict["ok"]:
-        raise CaseFail("; ".join(verdict["problems"]), ev)
+        raise CaseFail("; ".join([*verdict["problems"], *filter(None, [verdict["not_tested"]])]), ev)
+    if verdict["not_tested"]:
+        why = ", ".join(f"{GUILD_NAMES[a]}: {r.get('rsvp') or 'not invited'}, {r.get('reach_reason') or r.get('reach')}"
+                        for a, r in ev["agents"].items())
+        raise CaseSkip(f"{verdict['not_tested']} ({why}). The partners alone answered as they should.", ev)
     return ev
 
 
