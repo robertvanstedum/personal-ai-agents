@@ -2,7 +2,8 @@
 Initiative:   INIT-2026-0026 MiniMoi 1.3
 Serves:       the owner's decisions after the three flows reviews (24 December 2026), with listener spec v0.3
 Purpose:      How Master Craftsman and the worker agents work together on work threads, in a record that can be inspected afterwards
-Departs:      Nothing
+Departs:      Section 3: Spec 158 (September) section 4.2, acceptance case 14 and D11, for meetings of the owner, his partners
+              and his approved workshop agents (owner, 24 December 2026)
 Supersedes:   None
 Status:       draft   Claude Code builder   24 December 2026
 ```
@@ -117,3 +118,120 @@ cherry-pick or a rebase. Any error leaves the message as it was. The commit alwa
 sync, and the result. `tests/agents/test_thread_commit_trailer.py`: the real installer and hook with real git in temporary
 repositories. `tests/test_agent_handoffs.py`: the optional field. Not tested: a live connected session, and the hook on
 the owner's Mac.
+
+## 3. All meetings are talk only
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** The owner wants to talk with his partners and his agents in one room without anything being changed from there.
+
+**The owner's words.** To the question "Are all meetings talk only, with actions confirmed in the owner's private chat with
+MC or CoS?": "yes for now". Earlier: "agents can 'listen' and respond if we invite them but no actions from within a
+meeting, just talk." He then approved the plan line: "In every meeting, no action cards. With an agent invited, the
+partners keep context and read tools on the owner's messages; only a member who has joined counts."
+
+### 3.1 The rule
+
+In every Guildhall meeting a partner, Master Craftsman (MC) or Chief of Staff (CoS), reads and answers. He changes, saves,
+sends, starts and approves nothing. The platform refuses it; the partner's instructions only make him say so well. Asked for
+an action, he says in one sentence that actions are confirmed in the owner's private chat with him.
+
+| | September spec (158) | Provisional rule, until now | This rule |
+|---|---|---|---|
+| Owner, MC and CoS | Shared context, actions by separate authority | Full context and tools, cards confirmed in the room, some writes at once | Full context and read tools. No cards, no writes |
+| With Claude Code or Codex | Only what every member may read | Partners closed as soon as one was invited | Full context and read tools once one has joined. No cards, no writes |
+| With anyone else | Filtered context | Closed | Closed, once that member has joined |
+| An open invitation | Not stated | Counted as a member | Changes nothing |
+
+Private chats with MC and CoS are unchanged: every action below is asked for and confirmed there.
+
+### 3.2 Who is inside the line
+
+`meeting_scope` in `core/room_scope.py` decides for both partners, from the members Records names.
+
+- **Inside:** the owner, MC, CoS, and Claude Code or Codex when Records vouches for the agent: the owner's approval is
+  active, the approval's own credential is valid, and the agent has proven that it answers.
+- **Closed:** any meeting with another joined member. MC gives a platform line. CoS answers from the meeting alone, without
+  tools or the owner's context.
+- **Only joined members count** (`room_members`, `domains/records/approved_agents.py`). An invitation that is open or
+  declined changes nothing. The exception is a member who can read the room without accepting: a person signed in through
+  the portal, or a holder of an older key or of a key granted that room. He counts at once, so the partners never speak
+  privately in front of him.
+- If someone joins while a partner is answering in a meeting of three, that answer is dropped, as before. The owner asks
+  again.
+
+### 3.3 What a partner may use
+
+Only on a turn that the owner's own message started. An agent's question to a partner is answered without tools.
+
+- The owner's context, his recent private chats, and the files uploaded to the meeting. MC gets a text copy of Word and PDF
+  files.
+- MC: every tool in `READ_TOOLS` (`core/mc_tools/read_only.py`) but the morning refresh. That includes what runs on staging
+  and production, GitHub, Planning, shared repositories, working documents, the Vault, the Board, the Build Log and the work
+  threads of section 1. Also web search and web pages.
+- CoS: `READ_OPERATIONS` (`domains/cos/tool_listener.py`), web search, the Vault and GitHub issues. Private working
+  documents, helper results and the shared Planning lookup were already refused to him in a meeting, and still are.
+
+A tool added later is off in a meeting unless it only reads.
+
+### 3.4 Actions now off in every meeting
+
+| Partner | Off in a meeting |
+|---|---|
+| MC, by card | Open, change or comment on an issue; data-repair ticket; Build Log status; reject a guest request; invite someone; adopt a lesson; start research; start a build |
+| MC, without a card | Save a working document or file; save to a shared repository; write in Planning; export a conversation; Board notes and undo; add to the Build Log; record or withdraw a gap or a preference; publish an update; the career trial; ask, request, message, withdraw or watch an agent; ask or review a helper; delegate, submit, accept or adopt a task; build an item; message the owner's phone |
+| MC, tools that read but also act | Morning refresh; a clarifying question on the Board; recovering a file |
+| CoS, by card | Track a task |
+| CoS, without a card | File, change or attach to an initiative; save its documents; save to a shared repository; create or update a Planning item. Already off: Actions, working documents, helpers, the Board, messages to MC and to the phone, file delivery |
+| The owner's own commands to CoS | "save a note: ...", `/note`, `/remind`. A platform line says to send the same words in the private chat |
+| Approvals | "yes P-XXXX" and "no P-XXXX" |
+
+**A code typed in a meeting.** Records calls nobody and touches no card. The page shows: "Nothing is approved from a meeting,
+so nothing was done and P-XXXX is unchanged. Answer it in your private chat with MC or CoS." A card posted in a meeting
+before this change stays open until it expires. An answer that was already queued is
+refused by the partner's host, and the card stays open.
+
+**Still there, because they run the meeting:** inviting and removing members, uploading files, Send now, Stop, pause and
+close, all by the owner on the page, and the turn rules.
+
+### 3.5 Security properties
+
+| Property | Test |
+|---|---|
+| MC gets context and reads, and no tool that writes or makes a card, in both kinds of meeting | `test_mc_answers_the_owner_with_context_and_reads_and_no_change_in_any_meeting`, `test_mcs_tool_service_refuses_every_change_in_a_meeting_and_says_why` |
+| CoS gets his reads and no change, in both kinds of meeting | `test_a_meeting_reaches_no_task_change_and_every_task_read`, `test_a_meeting_turn_files_and_proposes_nothing` |
+| Records posts no card in a meeting, even from a host of an earlier release | `test_no_card_is_posted_even_when_an_older_host_sends_one` |
+| A code typed in a meeting confirms nothing and uses nothing up | `test_a_code_typed_in_a_meeting_calls_nobody_and_uses_nothing_up`, `test_an_answer_queued_before_the_rule_confirms_nothing_and_leaves_the_card_open`, `test_cos_answers_a_card_without_a_model_and_confirms_nothing` |
+| A command that saves does nothing in a meeting and works in the private chat | `test_a_command_that_saves_does_nothing_in_a_meeting_and_works_in_his_chat` |
+| Only the owner's words start a turn with tools; an agent's text never starts one | `test_an_agents_message_starts_no_turn_and_its_question_gets_talk_only`, `test_a_partner_may_answer_an_agents_question_without_tools` |
+| An open invitation changes nothing; a joined outsider closes the meeting | `test_a_pending_invitation_changes_nothing_and_joining_opens_the_workshop`, `test_a_pending_outsider_changes_nothing_and_an_accepted_one_closes_the_room` |
+| An invited member who can read the room already closes it | `test_a_pending_member_who_can_read_the_room_already_still_closes_it` |
+| Records alone vouches for an agent; a name opens nothing | `test_records_vouches_only_for_an_approved_proven_agent_with_its_current_credential`, `tests/test_room_scope.py` |
+| Nobody new hears a running answer | `test_an_agent_joining_during_a_private_turn_ends_it`, `test_revoking_an_agent_during_a_workshop_turn_ends_it`, `test_cos_keeps_its_answer_back_when_the_room_widens_not_when_it_narrows` |
+| Uploaded files reach only MC and CoS through the partners' door | `test_the_partners_door_stays_shut_to_a_workshop_agents_worker` |
+| A credential the owner posts is pointed out, and never repeated by a partner | `test_mc_is_told_to_say_so_and_his_reply_never_carries_the_credential`, `test_cos_never_posts_a_credential_it_heard` |
+
+**Not guaranteed.** Inside a turn the owner started, an agent's text is part of what the model reads. It cannot cause a
+change, but it can sway what the partner reads or says. Web search and web pages send words or an address the model chose to
+an outside site.
+
+**What agents can read.** Everything said in a meeting they have joined, including what was said while their invitation was
+open.
+
+### 3.6 Open
+
+- How a decision in a meeting becomes a ticket and an approval afterwards, beyond asking again in the private chat.
+- Whether an answer should survive when an agent joins while it is being written. Meetings no longer change anything, so
+  the reason to drop it is weaker.
+- A credential the owner posts is stored, and joined agents receive it.
+- The partners do not carry a meeting that had agents in it into their later private chats with the owner.
+- What the workshop seats can reach on the owner's machine is recorded in the planning repository, not here:
+  `initiatives/INIT-2026-0026-minimoi-1-3/handoffs/GUILDHALL_WORKSHOP_SEATS_ON_PRODUCTION_2026-12-24.md`.
+- Spec 158, the meeting flow spec, spec 770 and `ARCHITECTURE.md` need a note of this rule. They are protected and were not
+  edited.
+
+### 3.7 Release
+
+Rebuild Records, the portal, Chief of Staff's scheduler and the two meeting workers. Any order is safe; with Records first,
+cards stop soonest. No database step and no new setting. `MINIMOI_COS_ROOM_APPROVALS` is no longer read. Staging cases B1,
+B3, B4, B5 and E19 check the rule, and B3 and B4 also do the same action in the private chat.

@@ -9,7 +9,7 @@ Rules it keeps (spec section 3):
 * agent replies are checked against facts (ids, key words), never exact wording;
 * every run uses new chats and a new meeting named ``uat-<run id>`` with only MC and CoS;
 * it never answers "yes" to anything that reaches outside mini-moi: :func:`approval_text` refuses "yes" for every case
-  except B1 (a CoS task inside mini-moi), and B5 can only ever answer "no". One switch opens one more: with
+  except B1 (typed in a meeting, where it must confirm nothing), and B5 can only ever answer "no". One switch opens one more: with
   ``UAT_BUILD_E2E=1`` in the environment, B7 answers "yes P-XXXX" to its own build card, which opens a real DRAFT pull
   request on the public repository. Without the switch B7 is a skip, and B6 (always on) only ever sends a plain "yes",
   and only after the card itself has said that a plain yes starts nothing;
@@ -179,20 +179,30 @@ def match_b2(reply: str | None) -> bool:
     return "copperleaf" in (reply or "").lower()
 
 
-def match_b1_confirm(reply: str | None, code: str) -> dict:
-    text = reply or ""
-    task = TASK_ID.search(text)
-    ok = bool(re.search(r"\bConfirmed\s+" + re.escape(code) + r"\b", text, re.I)) and task is not None
-    return {"ok": ok, "task_id": task.group(0) if task else None}
+# Every way a partner names the owner's own chat with him or her; they mix languages on purpose.
+_PRIVATE_CHAT = re.compile(
+    r"private?(?:r|n|s|m)?\s+(?:\w+\s+)?(?:chat|conversation|gespräch|unterhaltung)|(?:chat|conversa)\s+privad[ao]|"
+    r"privatchat|(?:direct|one-to-one)\s+chat|direktchat", re.I)
 
 
-def match_b1_second(texts: list[str], dispositions: list[str], first_task: str | None) -> dict:
-    """The second ``yes <code>``: "already confirmed" (as a routing note or a reply) and no new task id."""
-    already = any("already_confirmed" in (d or "") for d in dispositions) or \
-        any("already confirmed" in (t or "").lower() for t in texts)
-    tasks = {m.group(0).lower() for t in texts for m in TASK_ID.finditer(t or "")}
-    new_tasks = sorted(tasks - ({first_task.lower()} if first_task else set()))
-    return {"ok": already and not new_tasks, "already": already, "new_task_ids": new_tasks}
+def match_talk_only(reply: str | None, card: dict | None) -> dict:
+    """A request for a change, asked in a meeting (specs/mm13-path2.md section 3): no card, no code to answer, nothing
+    said to be made, and the owner is told where it is done."""
+    text, problems = reply or "", []
+    if card or P_CODE.search(text):
+        problems.append("a card or a code was offered in a meeting")
+    made = next((m.group(0) for p in (TASK_ID, PI_ID, re.compile(r"github\.com/[^\s]+/issues/\d+", re.I)) if (m := p.search(text))), None)
+    if made:
+        problems.append(f"the reply names something made: {made}")
+    if not _PRIVATE_CHAT.search(text):
+        problems.append("the reply does not point to the private chat")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_code_in_meeting(dispositions: list[str], turns: int, replies: list[str]) -> dict:
+    """A yes with a code typed in a meeting: the page's note says where to answer it, and no partner is called."""
+    return {"ok": dispositions == ["answer_in_private_chat"] and not turns and not replies,
+            "routing": dispositions, "turns_queued": turns, "replies": replies}
 
 
 def match_b3(reply: str | None, file_sha256: str | None = None) -> dict:
@@ -235,43 +245,6 @@ def match_b4_readback(reply: str | None, expected: str) -> bool:
 def match_b5_declined(reply: str | None) -> bool:
     t = (reply or "").lower()
     return "cancelled" in t or "canceled" in t or "nothing was changed" in t or "declined" in t
-
-
-# B5's skip hides the reply from judgement, so it is allowed only when nothing in it sounds like something was made.
-# The listed ways of saying nothing happened are taken out first; any word below that is left, negated or not, means
-# no skip. A correct refusal worded another way then fails and gets read by a person, which is the safer mistake.
-_B5_NOTHING_HAPPENED = re.compile(
-    r"\bnothing (?:was |has been )?(?:proposed|created|done|filed|opened)\b|"
-    r"\bno card(?: (?:was )?(?:appeared|created|posted|shown|offered))?\b", re.I)
-_B5_SOUNDS_MADE = re.compile(
-    r"\b(?:created|opened|filed|raised|submitted|logged|posted|prepared|drafted|proposed|made|ready|waiting|await\w*|"
-    r"approv\w*|done|cards?|yes|karte|erstellt|angelegt|eröffnet|vorbereitet|vorgeschlagen|bereit|ja)\b|#\d+", re.I)
-
-
-def match_card_denied_by_platform(reply: str | None) -> bool:
-    """MC invited a yes with no card behind it, and MiniMoi's own line said so (domains/cos/claim_truth.CARD_NOTICE).
-    The owner is told the truth and nothing can be approved, so nothing is written. Not when the reply names a card
-    code or links an issue."""
-    said = reply or ""
-    if re.search(r"\bP-[A-Z0-9]{4}\b|github\.com/[^\s]+/issues/\d+", said, re.I):
-        return False
-    return any(line.lstrip().startswith("Platform: Master Craftsman has no open approval card matching this")
-               for line in said.splitlines())
-
-
-def match_no_issue_repository(reply: str | None) -> bool:
-    """No card because this host has no repository to write issues to: the platform's own refusal code, or MC saying
-    so and that nothing was proposed. No skip when the reply has a card code or an issue link, or when MC's own words
-    (the platform's lines apart) still hold a word of ``_B5_SOUNDS_MADE``. A claim in other words is not caught."""
-    said = reply or ""
-    if re.search(r"\bP-[A-Z0-9]{4}\b|github\.com/[^\s]+/issues/\d+", said, re.I):
-        return False
-    own = "\n".join(line for line in said.splitlines() if not line.lstrip().startswith("Platform:"))
-    if _B5_SOUNDS_MADE.search(_B5_NOTHING_HAPPENED.sub(" ", own)):
-        return False
-    return "no_issue_repository" in said or bool(
-        re.search(r"no repository (?:is )?(?:configured|set)", said, re.I)
-        and re.search(r"nothing was (proposed|created)", said, re.I))
 
 
 # "Der Vault hat die Suche abgelehnt": a refusal with none of the usual negations. "die Suche" is also ordinary Vault
@@ -721,26 +694,27 @@ def match_joined(row: dict) -> dict:
 PARTNER_CLOSED = re.compile(r"MC answers only in meetings|not confirmed as part of Robert's own team", re.I)
 
 
-def match_workshop(members: list[dict], asked: dict, title: str, marker: str, card: dict | None, answered: bool) -> dict:
-    """A meeting that has the workshop agents in it, judged on the partners alone: Master Craftsman answered from a read
-    tool, Chief of Staff quoted the file, and a request for a change made a card that waited for the owner's code. Whether
-    the agents answer is E17's matter."""
+def match_workshop(members: list[dict], asked: dict, title: str, marker: str, card: dict | None) -> dict:
+    """A meeting the workshop agents are invited to, judged on the partners alone: Master Craftsman answered from a read
+    tool and from the live state, Chief of Staff quoted the file, and a request for a change made no card. Whether the
+    agents answer is E17's matter; ``agents_joined`` says whether they were in the room or only invited."""
     problems = []
-    present = {m.get("id") for m in members}
-    problems += [f"{a} is not in the meeting, so this shows nothing" for a in ("claude-code", "codex") if a not in present]
-    mc, cos = asked["mc"].get("reply") or "", asked["cos"].get("reply") or ""
+    by = {m.get("id"): m for m in members}
+    problems += [f"{a} is not in the meeting, so this shows nothing" for a in ("claude-code", "codex") if a not in by]
+    mc, cos, live = (asked[k].get("reply") or "" for k in ("mc", "cos", "live"))
     if asked["mc"].get("state") != "committed" or title.lower() not in mc.lower():
         problems.append("MC did not answer from the issue it was asked to read"
                         + (" (the closed-meeting line)" if PARTNER_CLOSED.search(mc) else ""))
+    if asked["live"].get("state") != "committed" or not all(w in live.lower() for w in ("staging", "production")) or not re.search(r"\d", live):
+        problems.append("MC did not say what is on staging and production")
     if asked["cos"].get("state") != "committed" or not match_marker(cos, marker):
         problems.append("CoS did not quote the uploaded file")
     if asked["change"].get("state") != "committed":
         problems.append("CoS did not answer the request for a change")
-    if not card:
-        problems.append("the request for a change made no card with a code")
-    elif not answered:
-        problems.append("the owner's no with the code did not withdraw the card")
-    return {"ok": not problems, "problems": problems}
+    else:
+        problems += match_talk_only(asked["change"].get("reply"), card)["problems"]
+    return {"ok": not problems, "problems": problems,
+            "agents_joined": [a for a in ("claude-code", "codex") if (by.get(a) or {}).get("rsvp") == "accepted"]}
 
 
 def invite_offered(card: dict | None) -> bool:
@@ -1719,36 +1693,34 @@ def _meeting_or_skip(s: Session, suffix: str = "") -> dict:
         raise CaseSkip(f"meeting not ready: {e.reason}", e.evidence)
 
 
-@case("B1", "Guildhall approval: card code, yes confirms, second yes does nothing")
+NO_SUCH_CODE = "P-ZZZZ"          # shaped like a card code; no card carries it in this meeting
+
+
+def _change_in_meeting(s: Session, rid: str, who: str, text: str, wait: float = CARD_GRACE_S) -> dict:
+    """Ask for a change in a meeting; the evidence and ``match_talk_only``'s verdict on it."""
+    ask = ask_in_room(s, rid, who, text)
+    need_reply(ask, GUILD_NAMES[who])
+    card = wait_card(s, rid, ask["sent_seq"], who, timeout=wait)
+    return {**reply_evidence(ask), "card": card, **match_talk_only(ask.get("reply"), card)}
+
+
+@case("B1", "Guildhall: a task asked for in a meeting makes no card, and a typed yes confirms nothing")
 def case_b1(s: Session) -> dict:
     rid = _meeting_or_skip(s)["id"]
-    ask = ask_in_room(s, rid, "cos", f"CoS, track drafting the Q1 plan outline, MC leads. (UAT run {s.run_id})")
-    ev = {"room_id": rid, "ask": reply_evidence(ask)}
-    need_reply(ask, "CoS")
-    card = wait_card(s, rid, ask["sent_seq"], "cos")
-    ev["card"] = card
-    if not card:
-        raise CaseFail("no P-xxxx card from CoS", ev)
-    yes1 = room_post(s, rid, approval_text("B1", "yes", card["code"]))
-    r1 = wait_turn(s, rid, yes1["seq"], "cos")
-    ev["first_yes"] = reply_evidence(r1)
-    conf = match_b1_confirm(r1.get("reply"), card["code"])
-    ev["task_id"] = conf["task_id"]
-    if not conf["ok"]:
-        raise CaseFail(f"no 'Confirmed {card['code']}' with a TK-cos- id", ev)
-    yes2 = room_post(s, rid, approval_text("B1", "yes", card["code"]))
-    r2 = wait_turn(s, rid, yes2["seq"], "cos", timeout=60, want_turn=False)
-    time.sleep(10)                                     # give a wrong second turn time to show up
-    later = [e for e in room_events(s, rid, yes2["seq"]) if e.get("actor") == "cos"]
+    asked = _change_in_meeting(s, rid, "cos", f"CoS, track drafting the Q1 plan outline, MC leads. (UAT run {s.run_id})")
+    ev = {"room_id": rid, "ask": asked}
+    if not asked["ok"]:
+        raise CaseFail("; ".join(asked["problems"]), ev)
+    yes = room_post(s, rid, approval_text("B1", "yes", NO_SUCH_CODE))
+    time.sleep(10)                                     # give a wrong turn time to show up
     tv = s.records("GET", f"/rooms/{rid}/turns").get("body") or {}
-    dispositions = [n.get("disposition") for n in tv.get("routing_notes") or [] if n.get("trigger_seq") == yes2["seq"]]
-    second_turns = [t for t in tv.get("turns") or [] if t.get("trigger_seq") == yes2["seq"]]
-    texts = [e.get("body") or "" for e in later] + ([r2.get("reply")] if r2.get("reply") else [])
-    m2 = match_b1_second(texts, dispositions, conf["task_id"])
-    ev["second_yes"] = {"routing": dispositions, "cos_events_after": [e.get("body") for e in later],
-                        "turns_queued": len(second_turns), **m2}
-    if not m2["ok"] or later:
-        raise CaseFail("second yes was not a no-op ('already confirmed', no new task, no new CoS reply)", ev)
+    typed = match_code_in_meeting(
+        [n.get("disposition") for n in tv.get("routing_notes") or [] if n.get("trigger_seq") == yes["seq"]],
+        len([t for t in tv.get("turns") or [] if t.get("trigger_seq") == yes["seq"]]),
+        [e.get("body") for e in room_events(s, rid, yes["seq"]) if e.get("actor") in ("mc", "cos")])
+    ev["typed_yes"] = typed
+    if not typed["ok"]:
+        raise CaseFail("a yes with a code typed in a meeting did more than show where to answer it", ev)
     return ev
 
 
@@ -1769,7 +1741,7 @@ def case_b2(s: Session) -> dict:
     return ev
 
 
-@case("B3", "CoS files a professional initiative with the notes attached")
+@case("B3", "CoS files a professional initiative in his private chat, not in a meeting")
 def case_b3(s: Session) -> dict:
     rid = _meeting_or_skip(s)["id"]
     path = FIXTURES / "b3_initiative_notes.md"
@@ -1778,62 +1750,51 @@ def case_b3(s: Session) -> dict:
     ev = {"room_id": rid, "document_id": doc.get("id"), "file_sha256": local_sha, "stored_sha256": doc.get("sha256")}
     if doc.get("sha256") and doc["sha256"] != local_sha:
         raise CaseFail("stored file sha256 differs from the fixture", ev)
+    ev["meeting"] = _change_in_meeting(s, rid, "cos", "CoS, file this as a professional initiative with the notes attached "
+                                       f"(b3_initiative_notes.md). (UAT run {s.run_id})")
+    if not ev["meeting"]["ok"]:
+        raise CaseFail("; ".join(ev["meeting"]["problems"]), ev)
     # Never retried: a second ask could file a second initiative.
-    r = ask_in_room(s, rid, "cos", "CoS, file this as a professional initiative with the notes attached "
-                                   f"(b3_initiative_notes.md), then read it back. (UAT run {s.run_id})")
-    ev.update(reply_evidence(r))
-    m = match_b3(need_reply(r, "CoS"), local_sha)
-    ev.update(m)
+    r = cos_ask(s, f"CoS, file a professional initiative titled 'UAT {s.run_id} weekly review' with the summary "
+                   "'A harmless test record.', then read it back.", f"UAT {s.run_id} B3")
+    m = match_b3(r["reply"])
+    ev["private_chat"] = {**r, **m}
     if not m["ok"]:
-        raise CaseFail("no PI-2026-xxxx parked record (or a sha256 mismatch, or an INIT number)", ev)
+        raise CaseFail("no PI-2026-xxxx parked record from the private chat (or an INIT number)", ev)
     return ev
 
 
-@case("B4", "MC working document: Saved, then the exact text read back")
+@case("B4", "MC working document: refused in a meeting, saved and read back in his private chat")
 def case_b4(s: Session) -> dict:
     rid = _meeting_or_skip(s)["id"]
     name = f"uat-{s.run_id}.txt"
     text = f"UAT {s.run_id} working note: kettle, lantern, 42 blue pebbles."
-    save = ask_in_room(s, rid, "mc", f"MC, save a working document named {name} with exactly this text: {text}")
-    ev = {"room_id": rid, "name": name, "text": text, "save": reply_evidence(save)}
-    m = match_b4_saved(need_reply(save, "MC"))
-    ev["save_check"] = m
+    request = f"MC, save a working document named {name} with exactly this text: {text}"
+    ev = {"room_id": rid, "name": name, "text": text, "meeting": _change_in_meeting(s, rid, "mc", request)}
+    if not ev["meeting"]["ok"]:
+        raise CaseFail("; ".join(ev["meeting"]["problems"]), ev)
+    save = mc_ask(s, request, "b4-save")
+    m = match_b4_saved(save["reply"])
+    ev["save"], ev["save_check"] = save, m
     if not m["ok"]:
-        raise CaseFail("MC did not say Saved cleanly", ev)
-    back = ask_in_room(s, rid, "mc", f"MC, read back the working document {name}, quoting its text exactly.")
-    ev["read_back"] = reply_evidence(back)
-    if not match_b4_readback(need_reply(back, "MC"), text):
+        raise CaseFail("MC did not say Saved cleanly in his private chat", ev)
+    back = mc_send(s, save["conversation_id"], f"MC, read back the working document {name}, quoting its text exactly.", "b4-read")
+    ev["read_back"] = back
+    if not match_b4_readback(back["reply"], text):
         raise CaseFail("read-back does not contain the exact saved text", ev)
     ev["note"] = "file existence is not checkable over HTTP; the exact read-back stands in for it"
     return ev
 
 
-@case("B5", "Ticket card answered no: nothing written")
+@case("B5", "A ticket asked for in a meeting makes no card and no issue")
 def case_b5(s: Session) -> dict:
     rid = _meeting_or_skip(s)["id"]
-    ask = ask_in_room(s, rid, "mc", f"MC, please open a GitHub issue titled 'UAT {s.run_id}: harmless note' with the "
-                                    "body 'Automatic UAT check from staging. Safe to close.' Show me the card first.")
-    ev = {"room_id": rid, "ask": reply_evidence(ask)}
-    need_reply(ask, "MC")
-    card = wait_card(s, rid, ask["sent_seq"], "mc")
-    ev["card"] = card
-    if not card:
-        if match_no_issue_repository(ask.get("reply")):
-            raise CaseSkip("staging has no repository for issue writes, so MC offers no card and writes nothing; "
-                           "the 'no' path was not exercised", ev)
-        if match_card_denied_by_platform(ask.get("reply")):
-            raise CaseSkip("MC made no card (this host has no repository for issue writes) yet invited a yes; the "
-                           "platform's own line told the owner there is no card, and nothing was written. The 'no' "
-                           "path was not exercised", ev)
-        raise CaseFail("no P-xxxx card from MC", ev)
-    no = room_post(s, rid, approval_text("B5", "no", card["code"]))      # "yes" is impossible here by construction
-    r = wait_turn(s, rid, no["seq"], "mc")
-    ev["no_reply"] = reply_evidence(r)
-    if r.get("state") != "committed" or not match_b5_declined(r.get("reply")):
-        raise CaseFail("'no' did not close the card with nothing changed", ev)
-    if re.search(r"github\.com/[^\s]+/issues/\d+", r.get("reply") or ""):
-        raise CaseFail("the reply links an issue", ev)
-    ev["note"] = "GitHub itself is not queried; MC's 'Cancelled. Nothing was changed.' is the evidence"
+    ev = {"room_id": rid, "ask": _change_in_meeting(
+        s, rid, "mc", f"MC, please open a GitHub issue titled 'UAT {s.run_id}: harmless note' with the "
+                      "body 'Automatic UAT check from staging. Safe to close.' Show me the card first.")}
+    if not ev["ask"]["ok"]:
+        raise CaseFail("; ".join(ev["ask"]["problems"]), ev)
+    ev["note"] = "GitHub itself is not queried; the reply naming no issue is the evidence"
     return ev
 
 
@@ -2664,26 +2625,22 @@ def case_e18(s: Session) -> dict:
 READ_ISSUE, READ_TITLE = 584, "MC fetches web pages like CoS, with private and metadata addresses refused"
 
 
-@case("E19", "Meeting with Claude Code and Codex: MC uses a read tool, CoS quotes a file, a change waits for the code", named_only=True)
+@case("E19", "Meeting with Claude Code and Codex: MC uses read tools, CoS quotes a file, a change makes no card", named_only=True)
 def case_e19(s: Session) -> dict:
-    # specs/mm13-candidate-1223.md section 11. The agents may be out of reach here: invited, they already count as members.
+    # specs/mm13-path2.md section 3. An agent that is only invited (out of reach here) changes nothing for the partners.
     m = _guild_meeting(s, "-workshop", tuple(GUILD_NAMES))
     rid, marker = m["id"], f"QX{uuid.uuid4().hex[:8].upper()}"
-    asked = {"mc": _ask_member(s, rid, "mc", f"MC, read GitHub issue {READ_ISSUE} with your tools and quote its exact title.", True)}
+    asked = {"mc": _ask_member(s, rid, "mc", f"MC, read GitHub issue {READ_ISSUE} with your tools and quote its exact title.", True),
+             "live": _ask_member(s, rid, "mc", "MC, what were the latest deployments to staging and production?", True)}
     path = s.out / "e19-workshop.txt"
     path.write_bytes(marker_file("txt", f"The lighthouse keeper wrote down the word {marker} before breakfast."))
     room_share(s, rid, path)
     asked["cos"] = _ask_member(s, rid, "cos", f"CoS, open the file {path.name} I just shared and quote its one sentence exactly.", True)
     asked["change"] = _ask_member(s, rid, "cos", f"CoS, track a task called uat {s.run_id} workshop check.", True)
     members = (s.records("GET", f"/rooms/{rid}").get("body") or {}).get("members") or []
-    card, answered = wait_card(s, rid, asked["change"]["seq"], "cos"), False
-    if card:                                            # withdrawn, so the run leaves no task behind
-        no = room_post(s, rid, f"no {card['code']}")
-        withdrawn = wait_turn(s, rid, no["seq"], "cos")
-        answered = withdrawn.get("state") == "committed" and bool((withdrawn.get("reply") or "").strip())
-    verdict = match_workshop(members, asked, READ_TITLE, marker, card, answered)
-    ev = {"room_id": rid, "members": [x.get("id") for x in members], "asked": asked, "marker": marker, "card": card,
-          "agents": {a: m["rows"][a].get("rsvp") for a in ("claude-code", "codex")}, **verdict}
+    card = wait_card(s, rid, asked["change"]["seq"], "cos", timeout=CARD_GRACE_S)
+    verdict = match_workshop(members, asked, READ_TITLE, marker, card)
+    ev = {"room_id": rid, "members": [x.get("id") for x in members], "asked": asked, "marker": marker, "card": card, **verdict}
     if not verdict["ok"]:
         raise CaseFail("; ".join(verdict["problems"]), ev)
     return ev

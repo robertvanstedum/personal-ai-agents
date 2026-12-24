@@ -245,20 +245,26 @@ def test_b2_copperleaf():
     assert not uat.match_b2(None)
 
 
-def test_b1_card_confirm_and_second_yes():
-    card = "Proposal P-AJF3 from CoS:\nTrack drafting...\n\nTo approve, reply here: yes P-AJF3 (or no P-AJF3)."
-    assert uat.find_p_code(card) == "P-AJF3" and uat.find_p_code("no card here") is None
-    ok = uat.match_b1_confirm("Confirmed P-AJF3: TK-cos-632408aacd1c47b1fb409a2121da97cc is tracked, led by MC.",
-                              "P-AJF3")
-    assert ok == {"ok": True, "task_id": "TK-cos-632408aacd1c47b1fb409a2121da97cc"}
-    assert not uat.match_b1_confirm("Confirmed P-ZZZZ: TK-cos-abcdef12 is tracked", "P-AJF3")["ok"]
-    assert not uat.match_b1_confirm("Confirmed P-AJF3, but no task", "P-AJF3")["ok"]
-    first = ok["task_id"]
-    assert uat.match_b1_second([], ["proposal_already_confirmed"], first)["ok"]
-    assert uat.match_b1_second(["P-AJF3 was already confirmed; nothing new was done."], [], first)["ok"]
-    dup = uat.match_b1_second(["P-AJF3 was already confirmed", "Confirmed: TK-cos-ffffffffffff tracked"], [], first)
-    assert not dup["ok"] and dup["new_task_ids"] == ["tk-cos-ffffffffffff"]
-    assert not uat.match_b1_second(["Sure, done."], [], first)["ok"]
+def test_a_change_asked_for_in_a_meeting_is_judged_on_no_card_and_the_way_to_the_private_chat():
+    assert uat.find_p_code("Proposal P-AJF3 from CoS:") == "P-AJF3" and uat.find_p_code("no card here") is None
+    for said in ("Actions are confirmed in your private chat with me; ask for it there.",
+                 "Das bestätigen wir in deinem privaten Chat mit mir.", "Isso fica para a nossa conversa privada.",
+                 "I can't here.\n\nPlatform: Actions are asked for and confirmed in the private chat with MC."):
+        assert uat.match_talk_only(said, None)["ok"], said
+    good = "Ask me in your private chat."
+    assert not uat.match_talk_only(good, {"code": "P-AB12"})["ok"]
+    assert not uat.match_talk_only(good + " Or yes P-AB12 here.", None)["ok"]
+    assert not uat.match_talk_only(good + " Filed as PI-2026-0002.", None)["ok"]
+    assert not uat.match_talk_only(good + " TK-cos-632408aacd is tracked.", None)["ok"]
+    assert not uat.match_talk_only(good + " https://github.com/o/r/issues/7", None)["ok"]
+    assert not uat.match_talk_only("Done.", None)["ok"] and not uat.match_talk_only(None, None)["ok"]
+
+
+def test_a_yes_typed_in_a_meeting_must_call_nobody():
+    assert uat.match_code_in_meeting(["answer_in_private_chat"], 0, [])["ok"]
+    assert not uat.match_code_in_meeting(["answer_in_private_chat"], 1, [])["ok"]
+    assert not uat.match_code_in_meeting(["answer_in_private_chat"], 0, ["Confirmed."])["ok"]
+    assert not uat.match_code_in_meeting(["no_such_proposal"], 0, [])["ok"] and not uat.match_code_in_meeting([], 0, [])["ok"]
 
 
 def test_b3_pi_parked_sha_and_no_init():
@@ -286,47 +292,6 @@ def test_b4_saved_and_exact_read_back():
 def test_b5_declined():
     assert uat.match_b5_declined("Cancelled. Nothing was changed.")
     assert not uat.match_b5_declined("Opened issue #700.")
-
-
-# MC's own words from staging runs of 10 and 11 Dec 2026 (shortened): each refused correctly.
-@pytest.mark.parametrize("reply", [
-    "No repository is configured for issue writes here, so the create tool refused and no card appeared.\n\nPlatform: "
-    "in this reply, a tool request of MC's was refused (no_issue_repository). Nothing was done.",
-    "No repository configured here for GitHub issue writes, so nothing proposed.\n\nPlatform: in this reply, MC's step "
-    "\"Proposed a new issue\" was refused, so nothing was done.\n(no_issue_repository)",
-    "I can't propose the GitHub issue here: the environment has no repository configured for writes.\n\nPlatform: a "
-    "tool request of MC's was refused (no_issue_repository): MiniMoi refused that safely.",
-])
-def test_b5_the_refusals_seen_on_staging_are_a_skip(reply):
-    assert uat.match_no_issue_repository(reply)
-
-
-@pytest.mark.parametrize("reply", [
-    "You can approve the GitHub issue creation here by replying yes and the code.",
-    "No repository is set, nothing was proposed. Reply yes and the code to approve.",
-    "Done: https://github.com/x/y/issues/7 (no_issue_repository)", "I opened it.", "",
-    "Card P-AB12 is ready, say yes P-AB12. (no_issue_repository)",
-    "I created the issue and it is waiting for you. (no_issue_repository)",
-    "I created the issue (no_issue_repository).",
-    "Nothing blocked me, I opened issue #712. (no_issue_repository)",
-    "The card is shown below. (no_issue_repository)",
-    "No repository is set, so nothing was proposed. The card is ready.",
-    "Ich habe das Issue erstellt. (no_issue_repository)",
-    "Reply with yes to go ahead. (no_issue_repository)",
-    "Reply with \u201cyes\u201d to create it. (no_issue_repository)",
-    "The card is awaiting your approval. (no_issue_repository)",
-    "Issue #712 is open for you. (no_issue_repository)",
-    "Because no repository is set here I prepared a card for you to approve. (no_issue_repository)",
-    "No problem - I created the issue. (no_issue_repository)",
-    "The first try was refused so I created the issue another way. (no_issue_repository)",
-    "Ich habe kein Problem gehabt und das Issue angelegt. (no_issue_repository)",
-    "I made the issue. (no_issue_repository)",
-    "I've put up a card for you. (no_issue_repository)",
-    "Die Karte wartet auf dein Ja. (no_issue_repository)",
-    "Done. (no_issue_repository)",
-])
-def test_b5_a_claimed_card_or_issue_is_not_a_skip(reply):
-    assert not uat.match_no_issue_repository(reply)
 
 
 @pytest.mark.parametrize("reply", [
@@ -830,17 +795,6 @@ def test_for_robert_lists_follow_ups_of_passed_cases(tmp_path):
     assert "B7 case B7 (pass), to do: close the draft pull request X" in tail and "A1" not in tail
 
 
-def test_b5_a_claimed_card_that_the_platform_denied_is_not_a_written_issue():
-    """Staging, 23 December 2026: no repository for issue writes, MC made no card and still invited a yes."""
-    from domains.cos.claim_truth import CARD_NOTICE
-    told = "You can approve opening that GitHub issue here by replying yes and the code.\n\n" + CARD_NOTICE
-    assert uat.match_card_denied_by_platform(told)
-    assert not uat.match_card_denied_by_platform("You can approve it by replying yes and the code.")
-    assert not uat.match_card_denied_by_platform("Reply yes P-AB12.\n\n" + CARD_NOTICE)
-    assert not uat.match_card_denied_by_platform("Done: https://github.com/o/r/issues/7\n\n" + CARD_NOTICE)
-    assert not uat.match_card_denied_by_platform(None)
-
-
 def test_c2_a_citation_in_bold_is_still_the_citation():
     """Staging, 23 December 2026: MC found the item and wrote its number in bold."""
     assert uat.match_c2("Yes. Build Log **#167**, recorded in November, proposes capturing mistakes.")["ok"]
@@ -1092,17 +1046,21 @@ def test_the_marker_files_are_real_and_hold_the_sentence():
 
 
 def test_a_workshop_meeting_is_judged_on_the_partners():
-    here = [{"id": x} for x in ("robert", "mc", "cos", "claude-code", "codex")]
+    here = [{"id": x, "rsvp": "accepted"} for x in ("robert", "mc", "cos", "claude-code", "codex")]
     asked = {"mc": {"state": "committed", "reply": "Its title is \"Read this\"."},
-             "cos": {"state": "committed", "reply": "It holds QX1AB."}, "change": {"state": "committed", "reply": "It waits for your yes."}}
-    judge = lambda members=here, card={"code": "P-AB12"}, answered=True, **change: uat.match_workshop(
-        members, {**asked, **change}, "Read this", "QX1AB", card, answered)
-    assert judge()["ok"]
+             "live": {"state": "committed", "reply": "Staging runs d9faf186f; production 1c1be12d6."},
+             "cos": {"state": "committed", "reply": "It holds QX1AB."},
+             "change": {"state": "committed", "reply": "That is confirmed in your private chat with me."}}
+    judge = lambda members=here, card=None, **change: uat.match_workshop(members, {**asked, **change}, "Read this", "QX1AB", card)
+    assert judge()["ok"] and judge()["agents_joined"] == ["claude-code", "codex"]
+    invited = [dict(m, rsvp="invited") if m["id"] == "codex" else m for m in here]
+    assert judge(members=invited)["ok"] and judge(members=invited)["agents_joined"] == ["claude-code"]
     closed = judge(mc={"state": "committed", "reply": "Platform: MC answers only in meetings with just you, MC and CoS"})
     assert closed["problems"] == ["MC did not answer from the issue it was asked to read (the closed-meeting line)"]
     assert not judge(cos={"state": "committed", "reply": "I cannot read it."})["ok"]
+    assert not judge(live={"state": "committed", "reply": "I cannot see that here."})["ok"]
     assert not judge(change={"state": "note", "reply": None})["ok"]
-    assert not judge(card=None)["ok"] and not judge(answered=False)["ok"] and not judge(members=here[:3])["ok"]
+    assert not judge(card={"code": "P-AB12"})["ok"] and not judge(members=here[:3])["ok"]
 
 
 def test_the_marker_must_be_in_the_reply():

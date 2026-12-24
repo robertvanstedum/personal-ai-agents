@@ -5,10 +5,11 @@ The durable ledger refuses reinference after uncertainty, including a restart.
 Meeting sessions are separate from the private owner chat. CoS brings the
 owner's private context and read tools only into a room whose members a verifier
 confirmed from the authoritative Records snapshot: the owner and his partners, or
-those and his approved workshop agents (core/room_scope.py). In the second, CoS
-reads and proposes, and nothing is changed without the owner's yes to the card
-(specs/mm13-candidate-1223.md section 11). Any other room, or one not verified, is
-closed: no tools, no owner context.
+those and his approved workshop agents (core/room_scope.py). Any other room, or one
+not verified, is closed: no tools, no owner context.
+A meeting is talk only (owner, 24 December 2026; specs/mm13-path2.md section 3): the
+tool listener admits only reads there, no card is posted, and "yes P-XXXX" is
+answered with a platform line that leaves the card open.
 """
 import hashlib
 import hmac
@@ -57,7 +58,7 @@ def admit_environment(environ, *, verifier):
 
 
 def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verify_members=None, stop_turn=None,
-            verifier=None, room_proposal=None, approve_room=None, files=None):
+            verifier=None, files=None):
     """``verify_members(turn)`` returns the room's members from Records, or None; never the request body's.
     ``verifier`` (F2 step 4, ``meeting_verifier.RecordsMeetingVerifier``) supersedes it: the turn runs only when
     Records admits it, with the owner's text from the snapshot, the meeting binding and a once-a-second watch."""
@@ -191,15 +192,14 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
         prompt=json.dumps(context,ensure_ascii=False)
         binding=None
         try:
-            from core.room_scope import CLOSED, OWNER_PRIVATE, WORKSHOP, meeting_scope
+            from core.room_scope import CLOSED, WORKSHOP, approval_line, meeting_scope
             admitted=(facts.get('scope') or meeting_scope(facts['members'])) if facts is not None else None
             ra=(facts or {}).get('room_approval')
-            if ra is not None and approve_room is not None and admitted in (OWNER_PRIVATE,WORKSHOP):
-                # Robert's exact yes/no for a card CoS published here (Records routed it by its registry). The portal
-                # confirms it against the stored digest; no model call is made.
-                decision=approve_room(value['room'],value['id'],ra)
-                answer={'text':decision['receipt'],'turn_id':value['id'],'room':value['room'],
-                        'room_decision':{'code':ra['code'],'state':decision['state'],'receipt':decision['receipt']}}
+            if ra is not None:
+                # An answer to a card, queued before Records stopped routing them: nothing is approved in a meeting.
+                line=approval_line('CoS',ra['code'])
+                answer={'text':line,'turn_id':value['id'],'room':value['room'],
+                        'room_decision':{'code':ra['code'],'state':'refused','receipt':line}}
                 with db() as c:c.execute('UPDATE turns SET state=?,result=? WHERE id=?',('done',json.dumps(answer),value['id']))
                 return jsonify(answer)
             if value['trigger']['text'].strip() == '/new':
@@ -219,7 +219,6 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
                                            else (lambda turn,reason:None), scope)
                             if facts is not None and binding is not None else (lambda:None))
                 try:
-                    if room_proposal is not None:room_proposal(value['room'])   # drop any card left by an earlier failed turn
                     if binding is not None and facts is not None:
                         shared=meeting_files(value,facts)
                         if shared:text=text+'\n\n'+shared
@@ -231,10 +230,6 @@ def install(app, *, token_file, data_dir, run_turn, is_ready=lambda: True, verif
             reply=without_credentials(result.reply,prompt,value['trigger']['text']) if isinstance(result.reply,str) else result.reply
             answer={'text':HELD_BACK if held else reply,'turn_id':value['id'],'room':value['room']}
             if not isinstance(answer['text'],str) or not answer['text'].strip():raise ValueError('Empty reply')
-            # Lane G: a proposal this owner-private turn made goes to Records as a platform card (the stored task terms,
-            # with the digest Robert's room "yes" must match). Kept with the result, so a replay returns the same card.
-            card=room_proposal(value['room']) if room_proposal is not None and facts is not None and admitted in (OWNER_PRIVATE,WORKSHOP) and binding is not None and not held else None
-            if card is not None:answer['room_proposal']=card
             with db() as c:c.execute('UPDATE turns SET state=?,result=? WHERE id=?',('done',json.dumps(answer),value['id']))
             return jsonify(answer)
         except Exception as exc:

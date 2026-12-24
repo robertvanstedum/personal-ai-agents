@@ -101,15 +101,14 @@ class RecordsMeetingVerifier:
                 "context": {"room": room, "brief": snap.get("brief"), "transcript": snap.get("transcript"),
                             "coverage": snap.get("coverage")},
                 "trigger_text": trigger["text"], "claim_id": claim_id, "room_generation": snap["generation"],
-                # Lane G: an owner approval turn names the registry row of a card CoS published in this room.
+                # An answer to a card, queued before meetings became talk only: guildhall.py refuses it.
                 "room_approval": snap.get("room_approval"),
                 "trigger_seq": snap.get("trigger_seq"),
-                # owner_words: the verified trigger text, kept with the binding so an owner-private meeting turn can
-                # cite Robert's words (Lane G: initiatives filed from Guildhall).
+                # owner_words: the verified trigger text, the binding's record of what the turn was asked.
                 "binding": {"origin": "meeting", "principal": self.principal, "audience": room, "claim_id": claim_id,
                             "owner_words": trigger["text"],
                             "room_generation": snap["generation"], "trigger_seq": snap.get("trigger_seq"),
-                            # With another agent's words in the prompt, the tool listener refuses every change.
+                            # Marks a meeting with workshop agents in it. Changes are refused in every meeting.
                             **({"read_only": True} if scope == WORKSHOP else {})}}
 
     def document(self, turn_id: str, claim_id: str, doc_id: str) -> tuple[str, bytes, str] | None:

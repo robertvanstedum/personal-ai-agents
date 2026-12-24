@@ -102,8 +102,9 @@ class Binding:
     approval_generation: int | None = None
     # B4: the CoS history turn this owner turn was saved as ({conversation_id, turn_id}), or None.
     source_ref: dict | None = None
-    # A spoken lookup run without his yes, or a meeting with workshop agents in it: only READ_OPERATIONS pass,
-    # and in the meeting CARD_OPERATIONS too (tool_listener).
+    # A spoken lookup run without his yes, or a meeting with workshop agents in it: only READ_OPERATIONS pass
+    # (tool_listener). In a meeting of three the scope alone limits it the same way; there the flag also tells the two
+    # kinds of meeting apart when the members are read again (chief_of_staff._meeting_open).
     read_only: bool = False
 
 
@@ -619,8 +620,8 @@ class TurnBinder:
     - meeting turns: {"origin": "meeting", "principal": ..., "audience": <room>, "claim_id": ..., "room_generation":
       ..., "trigger_seq": ..., "approval_generation": ...}, from the Records snapshot (step 4).
     No binding, or an incomplete one, means no binding is recorded: every bound tool call of that turn is refused.
-    A closed meeting room never gets one. A workshop meeting's binding is read-only whatever the caller said, so the
-    tool listener refuses there every change that needs no card.
+    A closed meeting room never gets one. A workshop meeting's binding is read-only whatever the caller said, and the
+    tool listener refuses every change in any meeting.
     """
 
     def __init__(self, store: BindingStore, *, lifetime_s: float = 900):

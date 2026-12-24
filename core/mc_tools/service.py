@@ -149,9 +149,9 @@ REFUSED_WORDS = {
     "tool_run_not_bound": "This call does not belong to Robert's current turn. Nothing was done.",
     "tool_read_only": "Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                       "and tell him that a change needs him to ask for it, so he can confirm it.",
-    "tool_meeting_read_only": "Other agents are in this meeting, so MiniMoi lets you read here, and propose what the owner "
-                              "approves with a code. This tool acts without one, or on the live system, so nothing was done. Say he can ask for "
-                              "it in his own chat with you.",
+    # The room shows these words under MC's reply too, so they speak to the owner as well as to MC.
+    "tool_meeting_read_only": "Nothing is changed from a meeting, so nothing was done. Actions are asked for and confirmed "
+                              "in the private chat with MC.",
     "tool_turn_stopped": "Robert stopped this turn, so no tool runs for it any more. Nothing was done.",
     "tool_runtime_replaced": "MiniMoi could not match this call's runtime process to the process bound to this turn "
                              "and currently registered. This call was blocked. This does not establish why the "

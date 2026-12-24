@@ -44,21 +44,39 @@ def workshop_agent(db, agent):
     return bool(card and card['proven_at'])
 
 
+def _reads_already(db, actor, room):
+    """Can this member read the room without having accepted? An approved agent cannot (PlatformAccess.enforce), but a
+    person signed in through the portal, an older key, or one granted this room is asked for no acceptance."""
+    if db.execute("SELECT 1 FROM principals WHERE id=? AND kind='human'", (actor,)).fetchone():
+        return True
+    for row in db.execute('''SELECT c.id FROM client_credentials c JOIN client_installations i ON i.id=c.installation
+            WHERE i.principal=? AND c.revoked IS NULL''', (actor,)).fetchall():
+        key = PlatformAccess.lookup(db, credential_id=row['id'])
+        if key and (key['legacy'] or 'read' in json.loads(key['grants'] or '{}').get(room, [])):
+            return True
+    return False
+
+
 def room_members(db, room):
-    """Every reader of the room, whatever its RSVP, with Records' word on the workshop agents among them."""
-    rows = [dict(r) for r in db.execute('SELECT actor AS id,role FROM members WHERE room=?', (room,))]
-    for row in rows:
+    """Who is in the meeting, with Records' word on the workshop agents among them. An invitation that was not accepted
+    changes nothing for the partners, so it is not listed; the exception is a member who can read the room already."""
+    from domains.records.meetings import rsvp_of
+    rows = []
+    for row in [dict(r) for r in db.execute('SELECT actor AS id,role FROM members WHERE room=?', (room,))]:
+        if rsvp_of(db, room, row['id'])['rsvp'] != 'accepted' and not _reads_already(db, row['id'], room):
+            continue
         if workshop_agent(db, row['id']):
             row['standing'] = 'workshop_agent'
+        rows.append(row)
     return rows
 
 
-def workshop_room(db, room, owner='robert'):
-    """The owner, his partners, and at least one workshop agent in good standing; nobody else."""
+def partners_read_here(db, room, owner='robert'):
+    """Only the owner, his partners, and workshop agents in good standing are in the room. The same rule as
+    core/room_scope.py, which this image does not hold."""
     rows = room_members(db, room)
-    agents = [r for r in rows if r.get('standing') == 'workshop_agent']
-    return bool(agents) and len(rows) > len(agents) and all(
-        r['id'] in (owner, 'mc', 'cos') for r in rows if r not in agents)
+    people = [r for r in rows if r.get('standing') != 'workshop_agent']
+    return bool(people) and all(r['id'] in (owner, 'mc', 'cos') for r in people)
 
 
 class ApprovedAgents:

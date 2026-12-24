@@ -365,12 +365,9 @@ class Worker:
             if result["outcome"] == "done" and result["text"].strip():
                 payload = adapter.reply_payload(turn, result["text"], correlation, result["usage"],
                                                 agent_id=self.agent_id, runtime=getattr(transport, "runtime", self.runtime))
-                # Lane G: the partner's platform code may hand Records a proposal card to publish, or the outcome of an
-                # owner approval turn. Journaled with the reply, so a recovery delivery sends exactly the same.
-                if not turn.get("discussion_reply"):
-                    for extra in ("room_proposal", "room_decision"):
-                        if isinstance(result.get(extra), dict):
-                            payload[extra] = result[extra]
+                # The outcome of an owner's answer to a card, journaled with the reply, so a recovery delivery sends the same.
+                if not turn.get("discussion_reply") and isinstance(result.get("room_decision"), dict):
+                    payload["room_decision"] = result["room_decision"]
                 self.journal.generated(journal_key(turn["id"]), payload)
                 return payload
             if result["outcome"] == "done":
@@ -451,11 +448,13 @@ class Worker:
             status, data = self.mc.call("GET", f"/rooms/{room}?after={waiting['after']}")
             fetched = data["events"] if status == 200 else []
             # A guest who was here and has left: nothing said before their last change of membership goes on to his chats.
-            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in TEAM_IDS), default=0)
+            # An invitation nobody accepted, to someone who never spoke here, changes nothing.
+            waiting_for = {m["id"] for m in data["members"] if m.get("joined") is False and not m.get("last_contribution")}
+            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in {*TEAM_IDS, *waiting_for}), default=0)
             events = [e for e in fetched if e["kind"] in TELL_KINDS and e["seq"] > floor][-TELL_ROWS:]
             if events and events[-1]["seq"] != waiting["last"]:
                 status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
-                                          "members": [{"id": m["id"]} for m in data["members"]], "rows": [told_row(e) for e in events]})
+                                          "members": [{"id": m["id"]} for m in data["members"] if m["id"] not in waiting_for], "rows": [told_row(e) for e in events]})
                 if status == 200:
                     waiting.update(last=events[-1]["seq"], until=self.clock.time() + TELL_LOOK_FOR_S)
                     if len(events) == TELL_ROWS:

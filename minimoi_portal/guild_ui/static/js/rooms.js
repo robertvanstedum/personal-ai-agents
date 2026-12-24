@@ -1012,6 +1012,8 @@ function turnLine(t) {
 function noteLine(n) {
   const f = facilitator();
   const alt = f ? ` ${labelOf(f)} can answer — say @${handle(f)} or leave it unaddressed.` : '';
+  if (n.disposition === 'answer_in_private_chat') return `Nothing is approved from a meeting, so nothing was done and ${n.label} is unchanged. Answer it in your private chat with MC or CoS.`;
+  // Notes kept from before meetings became talk only.
   if (n.disposition === 'no_such_proposal') return `Nothing named ${n.label} is waiting in this meeting, so nothing was done.`;
   if (n.disposition === 'proposal_expired') return `${n.label} expired, so nothing was done. Ask for it again to get a new code.`;
   if (n.disposition && n.disposition.startsWith('proposal_already_')) return `${n.label} was already ${n.disposition.slice(17)}; nothing new was done.`;
