@@ -190,6 +190,7 @@ function show(view) {
   $('resume').hidden = !view.thread || view.thread.state !== 'stopped';
   if (!view.thread) { $('loading').hidden = true; return; }
   names = view.names;
+  $('career').hidden = view.thread.domain !== 'career';      // the mark core/career_rules.py follows
   $('title').textContent = `${view.thread.ref} · ${view.thread.title}`;
   document.title = `${view.thread.ref} · ${view.thread.title} — mini-moi`;
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 80;

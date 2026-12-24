@@ -369,7 +369,7 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
         got = self.read(thread=made["ref"])
         self.assertEqual((got["data"]["domain"], got["message"].count(rules)), ("career", 1))
         self.assertIn(rules, self.wt.guide("c-ca4ee4ca4ee4"))
-        self.assertNotIn("career", self.wt.guide(self.CID) + self.read(thread=self.ref)["message"])   # another thread
+        self.assertNotIn(rules, self.wt.guide(self.CID) + self.read(thread=self.ref)["message"])   # another thread
 
     def test_the_career_rules_stay_whole_when_the_words_are_cut(self):
         made = self.db.open("owner", uuid.uuid4(), "conversation", "c-ca4ee4ca4ee4", "x", "Please review it.", "mc",

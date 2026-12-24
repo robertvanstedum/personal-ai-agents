@@ -177,6 +177,8 @@ def brief(svc, conv, note, note_id, to):
     if len(words) > wt.BODY_MAX:
         return none(f"That is longer than one thread message holds ({wt.BODY_MAX} characters), so nothing was sent.")
     try:
+        # Typed by the owner on the thread page: what he says about the career mark counts before anything is asked.
+        wt._apply_marks(conv.get("id"), words, note_id, svc.scrub)
         store = wt.client()
         work = wt.find(conv.get("id"), store)
         if not work:

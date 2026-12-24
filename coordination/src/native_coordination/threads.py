@@ -63,6 +63,7 @@ CALLS = (
     "escalations_v1(text,text,integer)",
     "escalation_facts_v1(text,text,integer)",
     "report_v1(text,text,integer)",
+    "mark_career_v1(text,uuid,text,uuid,boolean)",
 )
 
 
@@ -85,7 +86,8 @@ def install(dsn):
                                                   "threads_step9.sql", "threads_step10.sql",
                                                   "threads_step11.sql", "threads_step12.sql",
                                                   "threads_step13.sql", "threads_step14.sql",
-                                                  "threads_step15.sql", "threads_step16.sql"]:
+                                                  "threads_step15.sql", "threads_step16.sql",
+                                                  "threads_step17.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -251,6 +253,12 @@ class Threads:
     def resume(self, work, actor, command, reason=""):
         return self._call("SELECT work_threads.resume_v1(%s,%s,%s,%s,%s)",
                           (self.installation, str(work), actor, str(command), reason))
+
+    def mark_career(self, work, actor, command, on):
+        """The work's owner marks it as a career thread, or takes the mark off. Refused for everybody else. The caller has
+        read it in the owner's own words; the database does not know them."""
+        return self._call("SELECT work_threads.mark_career_v1(%s,%s,%s,%s,%s)",
+                          (self.installation, str(work), actor, str(command), on))
 
     # ── the guard ──
     def propose(self, work, actor, command, target):

@@ -600,9 +600,9 @@ The owner's wider rule holds for all work: "private material never goes into a c
 whether the work is led by CoS or MC." The career text has one line that says so. That line is an instruction to the agent,
 not a check.
 
-**Open: nothing marks a thread as career yet.** The domain is set when a thread is opened. The portal opens every thread
-without naming one, so each is `platform`. Until something sets `career`, a conversation about career material gets a thread
-that works, but without these rules. The database keeps the domain of an existing thread.
+**What makes a thread career.** Its domain in the record. The portal opens a thread as `platform` unless the owner said that it
+is a career thread. He can also say it later. Section 12 has the rule. A conversation about career material that he did not
+mark gets a thread that works, but without these rules.
 
 **Where Spec 60 must change.** Its refusal of the career domain, wherever it states it, and `open_v1` in annex 60A.
 
@@ -995,7 +995,7 @@ owner's ear, as always) and `20261224T115231Z` (H1, B1 to B5, E6, E16, all pass)
 | A chain across two different agents | The same. In T4 Claude Code did both steps, so the rule is proved and an independent check is not |
 | One session per thread (section 6), the cut and the handoff (section 7) | The connection programs on the owner's Mac are older than these sections. Updating them waits for his approval of a new Codex program |
 | Work requests (section 8) | The same. `MINIMOI_THREAD_WORK` is off and no work request was sent |
-| A career thread, end to end | Nothing lets the owner mark a thread as career yet. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
+| A career thread, end to end | At that time nothing let the owner mark a thread as career; section 12 adds it and has not run on staging. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
 | A meeting with an agent in it | No connector for staging's Records (10.4) |
 | Escalations that wait: `plan_waiting`, no answer, recovery | They need 15 to 30 minutes or an outage. Repository tests only |
 | A real phone message | No recipient is set on staging, by decision. Lines go to the test file |
@@ -1016,3 +1016,105 @@ On the portal, besides the switches that were on before: `MINIMOI_THREAD_NEXT_ST
 which `scripts/staging/clone_container.py` carries over at a swap. Production is unchanged.
 
 **Tests.** `tests/test_uat_runner_offline.py`, `tests/mc_tools/test_thread_ask_tool.py`.
+
+## 12. The owner marks a career thread
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** The career rules of section 8.1 travel with every request on a career thread, but nothing let the owner make a thread
+one. The goal: he can say so and see that it is so, and nobody else can do it.
+
+**The owner's decision.** "Marking a career thread: I say so when I open it ("start a thread on career"), and I can mark an
+existing thread the same way. No automatic detection."
+
+### 12.1 The rule
+
+The mark is the thread's domain, `career`, which section 8.1 already followed. There is no second mechanism. Only the owner's own
+message sets it. The portal reads his kept message for a few plain sentences, before Master Craftsman reads it. No model decides.
+
+| He says | What happens |
+|---|---|
+| "Start a thread on career." "Open a career thread." "Start a career thread and ask Codex to review the summary." | A new thread is marked as it opens. No agent has to be named. If this conversation has a thread already, that one is marked: a conversation has one thread |
+| "Mark this thread as career." "This is a career thread." "Mark it as a career thread." | This conversation's thread is marked. If there is none, one opens, marked |
+| "Mark T-1a2b3c4d as career." | That thread is marked, from any conversation of his with Master Craftsman. This conversation's own is not touched |
+| "Take the career mark off this thread." "This is no longer a career thread." "Unmark this thread as career." | The mark goes |
+
+The sentence has to begin with these words. A greeting, "please", "MC," or "can you" may stand before it.
+
+**What does not mark.**
+
+- What a thread or a message is about: "Ask Codex to review my résumé", "I want to talk about my career", "Start a thread on career
+  pages for the website".
+- "Mark this as career", because it does not say thread.
+- A question, a condition, a refusal or a later time: "Is this a career thread?", "… if Codex agrees", "don't …", "… but not yet".
+- Text he quotes, and everything after a line that ends with a colon, where he usually passes on somebody else's words.
+- Two sentences in one message that contradict each other.
+
+When a sentence is unclear there is no mark, and he can see that there is none.
+
+### 12.2 Who can
+
+| Who | Held by |
+|---|---|
+| Only a message the owner wrote and the platform kept | `owner_marks` in `minimoi_portal/guild_ui/work_threads.py` checks the author, the person and the message id. An agent's report, Master Craftsman's words and an item attached to the owner's message are never read for it |
+| Not in a meeting, a Private or an archived conversation | The same function |
+| In the database, only the person who owns the thread | `mark_career_v1` and `open_v1`. The lead, agents, programs and other people are refused |
+
+Master Craftsman has no tool for it. The portal's database login acts for the owner and for Master Craftsman, as before, so the
+database cannot know whether the owner said it. The portal's check is what holds that.
+
+On the thread page a note he types there counts too, but opens no thread.
+
+### 12.3 Taking it off
+
+**Yes, by the owner only.** Section 8 does not decide it. Its sentence that the database keeps the domain of an existing thread
+described the code of that day. Marking and unmarking are each one dated line of the thread, in his name. Requests already sent
+keep the rules they were sent with. A request that was asked but not yet collected follows the mark at the moment it is handed
+over. The other way round: a request that went out before the mark has no rules and is not called back.
+
+A stopped thread can be marked. A concluded one takes nothing more; he reopens it first.
+
+### 12.4 Where it shows
+
+- **The thread page:** a line under the title, and the line in the record.
+- **`minimoi_work_threads`:** "career thread" in the list. On one thread the rules themselves, or "Not marked as a career thread:
+  the owner's career rules are not attached to its requests". The field is `career_rules_attached`.
+- **Master Craftsman's guidance, each turn:** whether this conversation's thread is marked, and when the owner's message was about
+  the mark, whether the record now agrees. So he does not have to guess.
+
+### 12.5 When the record cannot be reached
+
+The message is kept for another try, which the Mac's next calls make. Until the mark is made, no request leaves that
+conversation. One try is kept for each conversation: the last thing he said counts.
+
+When he says to keep something here, no thread opens, because opening one puts his words on it. A thread that exists is still
+marked, since that passes nothing on.
+
+### 12.6 Chief of Staff
+
+By the standing decision she reaches agents only through Master Craftsman, so she opens and marks no thread and has no tool for it.
+What the owner tells her to send to Master Craftsman arrives as his own words, unchanged ("Tell MC to start a career thread"), and
+counts there, for the thread of that "Through CoS" conversation. An item she attaches is not read for it. She does not see the mark.
+
+### 12.7 To install
+
+Run the thread installation again **before** the new portal starts: `threads_step17.sql`, one function, no table change, safe to run
+again on a record that has steps 2 to 16. Without it a thread can be marked only at opening; a later mark waits, and with it that
+conversation's requests. Rebuild the portal. Master Craftsman's container carries one changed sentence in a tool description. No
+new switch: it works where work threads are on.
+
+**Rollback.** Go back to the earlier portal, then `DROP FUNCTION work_threads.mark_career_v1(text,uuid,text,uuid,boolean);`. Threads
+already marked keep the mark and the rules.
+
+**Where Spec 60 must change.** Annex 60A: `mark_career_v1`. Section 4: a work's domain can change between `platform` and `career`.
+
+### 12.8 Not done
+
+- Nothing ran on staging, and no real message went through a real Master Craftsman.
+- The sentences are English only.
+- The All work page does not show the mark. Its list comes from a database function that does not return the domain.
+- No warning when a thread looks like career material and is not marked. That would be detection.
+- If the owner's older message is sent again after he said the opposite in a later one, the older one counts again. The line in
+  the record shows it.
+
+**Tests.** `tests/mc_tools/test_career_mark.py`, `tests/guild/shop_floor/test_career_mark_turn.py`, `coordination/tests/threads.py`.
