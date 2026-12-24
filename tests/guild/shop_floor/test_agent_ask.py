@@ -323,7 +323,7 @@ def test_a_report_is_told_to_mc_once_and_never_again_and_open_requests_are_resta
     ar.receipt(root, rid, "claude-code")
     _plain_turn(asks, cid, "Any news?")
     first = _sent_texts(asks)[-1]
-    assert "picked the request up" in first and "Open requests:" in first and "picked up" in first
+    assert "picked the request up" in first and "Open requests:" in first and re.search(r"picked up · .*, as read at \d\d:\d\d:\d\d UTC", first)
     _plain_turn(asks, cid, "And now?")
     second = _sent_texts(asks)[-1]
     assert "picked the request up" not in second and "Open requests:" in second                      # the receipt is not repeated; the open request still is

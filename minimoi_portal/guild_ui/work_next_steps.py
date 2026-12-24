@@ -14,7 +14,7 @@ import re
 
 LOG = logging.getLogger(__name__)
 OUTCOME = re.compile(r"[`*]*OUTCOME: (done|defect|blocked)[`*]*")
-OUTDATED = "[Outdated answer to #"          # native_coordination.threads.record_review: the owner wrote more meanwhile
+OUTDATED = "[Outdated answer to #"          # on answers from before section 14.1; now a line of its own says it (LATER)
 TOLD = ("\nThis is a step of an assignment with named next steps. End your report with one line, exactly one of these:\n"
         "OUTCOME: done (you did what was asked)\nOUTCOME: defect (you found a fault in what you were asked to check)\n"
         "OUTCOME: blocked (you could not do it, you disagree, or something other than the named step should come next)\n"
@@ -45,7 +45,11 @@ def advance(store, blocked=()):
         if due["source_key"] in blocked:
             continue
         try:
-            done.append(store.advance(due["work"], wt.LEAD, due["no"], outcome_in(due["body"]), work_delegation.PICKUP_S))
+            # The owner typed more while the agent worked: Master Craftsman reads it before anything follows.
+            more = any(m["author"] == wt.LEAD and m["reply_no"] == due["no"] and m["body"].startswith(wt.LATER)
+                       for m in wt._all(store, due["work"])[1])
+            done.append(store.advance(due["work"], wt.LEAD, due["no"], "unclear" if more else outcome_in(due["body"]),
+                                      work_delegation.PICKUP_S))
         except Exception as exc:
             LOG.warning("a next step was not settled (%s)", getattr(exc, "code", type(exc).__name__))
     return done

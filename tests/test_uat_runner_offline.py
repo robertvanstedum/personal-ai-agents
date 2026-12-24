@@ -1224,7 +1224,7 @@ def _m(no, author, kind, body="x", target=None, reply_no=None, origin=None):
 
 
 def test_the_thread_cases_run_only_when_named_except_the_owners_own_ask():
-    assert [i for i in uat.case_ids(named_only=True) if i.startswith("T")] == ["T1", "T2", "T3", "T4", "T5", "T7"]
+    assert [i for i in uat.case_ids(named_only=True) if i.startswith("T")] == ["T1", "T2", "T3", "T4", "T5", "T7", "T8"]
     assert [i for i in uat.case_ids() if i.startswith("T")] == ["T6"]
 
 
@@ -1479,6 +1479,38 @@ def test_a_chat_ask_says_when_mc_says_otherwise_or_nothing(monkeypatch):
     for case in ("T6", "T7"):
         assert _chat_case(monkeypatch, case, "says otherwise")[0].evidence["reason"].startswith("MC said otherwise: ")
         assert _chat_case(monkeypatch, case, "silent")[0].evidence["reason"].startswith("MC gave no reply: ")
+
+
+class OpenAsk(ChatStaging):
+    """T8's staging: the answer comes after the owner's question. ``broken``: a second request, or an answer before it."""
+
+    def send(self, s, cid, text, label, kinds=("agent",)):
+        if not text.startswith("Did "):
+            sent = super().send(s, cid, text, label)
+            self.last = self.messages.pop()
+            return sent
+        self.said.append(text)
+        if self.how == "early":
+            self.messages.append(self.last)
+        self._add("owner", "note", text)
+        if self.how != "early":
+            self.messages.append({**self.last, "no": len(self.messages) + 1})
+        if self.how == "asked again":
+            self._add("mc", "ask", "Update your answer to message 2.", target="claude-code", reply_no=4)
+            self.requests.append({"request_id": "r-9", "to": "claude-code", "stage": "queued"})
+        return {"conversation_id": cid, "reply": "Ja."}
+
+
+@pytest.mark.parametrize("how, status, why", (("well", "pass", ""), ("early", "skip", "not tested: Claude Code answered before"),
+                                              ("asked again", "fail", "2 asks and 2 requests where the owner asked once")))
+def test_t8_a_question_about_an_open_ask_makes_no_second_request(monkeypatch, how, status, why):
+    monkeypatch.setitem(globals(), "ChatStaging", OpenAsk)
+    monkeypatch.setattr(OpenAsk, "how", how, raising=False)
+    r, staging = _chat_case(monkeypatch, "T8")
+    assert r.status == status and r.evidence.get("reason", "").startswith(why), r.evidence
+    from minimoi_portal.guild_ui import agent_ask
+    assert agent_ask.owner_ask_proposal(staging.said[0], {"to": ["claude-code"]}, ())[0]
+    assert not agent_ask.owner_ask_proposal(staging.said[1], {"to": ["claude-code"]}, ())[0]
 
 
 def test_an_agent_that_is_away_or_busy_is_not_a_failed_ask(monkeypatch):

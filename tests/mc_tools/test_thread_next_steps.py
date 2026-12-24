@@ -116,6 +116,15 @@ class OnTheRecord(A.W.RecordBase, unittest.TestCase):
         self.assertIn(f"Next steps of the assignment in message {no}", read["message"])
         self.assertTrue(self.wt.view(self.svc, self.CID)["next_steps"][0].startswith("Next steps of the assignment"))
 
+    def test_a_plan_waits_for_him_when_the_owner_typed_more_while_the_agent_worked(self):
+        self.give()
+        self.tick("codex")
+        self.wt.mirror(self.CID, "Leave out the second file.", "note-late")
+        self.report("codex", DONE)
+        self.tick("claude-code")
+        self.assertEqual((len(self.asks()), self.plan()["for_lead"]["why"]), (1, "unclear"))
+        self.assertIn("Not in the answer: message", self.read(thread=self.ref)["message"])
+
     def test_each_step_is_queued_once_whatever_is_repeated(self):
         no = self.give()
         self.tick("codex")
