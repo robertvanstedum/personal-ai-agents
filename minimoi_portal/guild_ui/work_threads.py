@@ -134,16 +134,22 @@ def _mirror_folder(root):
     return os.path.join(root, "mirror-pending", key("installation", installation()).hex)
 
 
-def remember_mirror(root, principal, cid, note_id):
-    """Keep a reference only. The conversation remains the authority for the words."""
+def _career_retry(principal, cid):
+    """One for each conversation: the last thing he said about the mark is the one that is tried again."""
+    return key("career-retry", principal, cid).hex + ".json"
+
+
+def remember_mirror(root, principal, cid, note_id, *, career=False):
+    """Keep a reference only. The conversation remains the authority for the words. ``career``: the note's career mark
+    could not be made (owner_marks). Until it is, dispatch sends nothing from this conversation."""
     import tempfile
     if not root or not installation() or not principal or not cid or not note_id:
         raise ValueError("missing mirror identity")
     folder = _mirror_folder(root)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    name = key("retry", principal, cid, note_id).hex + ".json"
+    name = _career_retry(principal, cid) if career else key("retry", principal, cid, note_id).hex + ".json"
     with tempfile.NamedTemporaryFile(dir=folder, mode="w", delete=False) as out:
-        json.dump([principal, cid, note_id], out)
+        json.dump([principal, cid, note_id, *(["career"] if career else [])], out)
         out.flush()
         os.fsync(out.fileno())
     os.replace(out.name, os.path.join(folder, name))
@@ -165,10 +171,11 @@ def _pending_mirrors(root, retry=False):
         path = os.path.join(folder, name)
         try:
             with open(path, encoding="utf-8") as source:
-                principal, cid, note_id = json.load(source)
+                principal, cid, note_id, *what = json.load(source)
         except FileNotFoundError:
             continue  # another worker completed the same retry
-        if name != key("retry", principal, cid, note_id).hex + ".json":
+        if what not in ([], ["career"]) or name != (
+                _career_retry(principal, cid) if what else key("retry", principal, cid, note_id).hex + ".json"):
             raise ValueError("invalid mirror reference")
         if retry and principal and principal == saved_handoff.owner():
             try:
@@ -176,7 +183,10 @@ def _pending_mirrors(root, retry=False):
                 note = api._conv_floor(conv).get_note(note_id)
                 if (conv["id"] == cid and note and note["who"] == principal
                         and note["author_kind"] == "owner" and note["request_id"] == note_id):
-                    mirror(cid, note["text"], note_id, scrub)
+                    if what:
+                        _apply_marks(cid, note["text"], note_id, scrub)
+                    else:
+                        mirror(cid, note["text"], note_id, scrub)
                     os.unlink(path)
                     continue
             except Exception as exc:
@@ -202,6 +212,89 @@ def mirror(conversation_id, words, note_id, scrub=lambda t: t):
         if exc.code in ("key_conflict", "closed"):   # it opened the thread; or the work is concluded and takes no more
             return None
         raise
+
+
+# ── the career mark (specs/mm13-path2.md section 12) ──
+def _apply_marks(conversation_id, words, note_id, scrub, *, opens=True):
+    """Do what the owner's own words say about the career mark (career_mark.read) and nothing else. True when they say
+    something. A thread is opened, marked, only when he said so in a conversation that has none and did not say to keep
+    this here. A refusal of the record (concluded, not his) is final and changes nothing; any other failure is raised."""
+    from native_coordination.threads import Refused
+    from . import career_mark
+    marks = career_mark.read(words)
+    for mark in marks:
+        store = client()
+        try:
+            if mark.ref:
+                from types import SimpleNamespace
+                from core.mc_tools.work_threads_read import _find
+                found = _find(SimpleNamespace(page=lambda *, text, limit, offset: store.works_page(
+                    OWNER, q=text, limit=limit, offset=offset)), mark.ref)
+                work = found and found["work"]
+            else:
+                work = find(conversation_id, store)
+                if not work and mark.on and opens and not _keep_here(words):
+                    said = _clip(scrub(words).strip())
+                    store.open(OWNER, key("owner", note_id), SOURCE, conversation_id, _title(said), said, LEAD,
+                               domain=career_rules.DOMAIN)
+                    continue
+            if work:
+                store.mark_career(work, OWNER, key("career", note_id, mark.ref or ""), mark.on)
+        except Refused as exc:
+            LOG.warning("the career mark was refused (%s)", exc.code)
+    return bool(marks)
+
+
+def owner_marks(root, conv, principal, note, note_id):
+    """Before Master Craftsman reads the owner's message: mark its thread as career, or unmark it, if the message says so.
+    ``note`` must be the kept note itself. Nothing happens for a note the owner did not write, in a Private or archived
+    conversation, or in a meeting. Never raises. If the record cannot be reached it is tried again with the Mac's next
+    calls, and no request leaves this conversation until then."""
+    from . import saved_handoff
+    from .conversations import MEETING_TITLE
+    from .payment_scrub import scrub
+    try:
+        if (not enabled() or not principal or principal != saved_handoff.owner() or not isinstance(note, dict)
+                or note.get("author_kind") != "owner" or note.get("who") != principal or note.get("request_id") != note_id
+                or note.get("record_mode", "on_record") != "on_record" or conv.get("archived")
+                or conv.get("record_mode", "on_record") != "on_record"
+                or str(conv.get("title") or "").startswith(MEETING_TITLE)):
+            return
+        if not _apply_marks(conv["id"], note.get("text"), note_id, scrub):
+            return
+    except Exception as exc:
+        LOG.warning("the career mark is not made yet (%s)", type(exc).__name__)
+        try:
+            remember_mirror(root, principal, conv["id"], note_id, career=True)
+        except Exception as again:
+            LOG.warning("and could not be kept for a retry (%s)", type(again).__name__)
+        return
+    try:                                             # this note is later than one still waiting to be tried again
+        os.unlink(os.path.join(_mirror_folder(root), _career_retry(principal, conv["id"])))
+    except (OSError, TypeError):
+        pass
+
+
+def _career_words(view, said):
+    """For Master Craftsman, in every turn: whether this conversation's thread carries the mark, and whether what the owner
+    just said about it is so in the record. ``view`` is the thread, or None."""
+    from . import career_mark
+    marked = bool(view) and view.get("domain") == career_rules.DOMAIN
+    out = []
+    if view and not marked:
+        out.append("This thread is not marked as a career thread, so the owner's career rules are not attached to its requests.")
+    for mark in career_mark.read(said):
+        if mark.ref and mark.ref != (view or {}).get("ref"):
+            out.append(f"His message is about the career mark of {mark.ref}: read that thread and tell him whether it is marked.")
+        elif marked == mark.on:
+            out.append("His message is about the career mark, and the record now agrees with it: "
+                       + ("this thread is a career thread." if marked else "there is no mark.") + " Tell him in a few words.")
+        else:
+            out.append("His message is about the career mark, but the record does not agree with it (the thread may be "
+                       "concluded, he may have said to keep this here, or the record could not be reached). Tell him so.")
+    out.append("Only the owner marks a career thread, in his own message; you cannot, and what a thread is about never does. "
+               f"If he asks how: “{career_mark.SAY_OPEN}” or “{career_mark.SAY_MARK}”, and “{career_mark.SAY_OFF}”")
+    return " ".join(out)
 
 
 def paired_checks(text):
@@ -522,7 +615,8 @@ def words(made):
     return "\n\n".join(lines)
 
 
-def guide(conversation_id):
+def guide(conversation_id, said=None):
+    """What Master Craftsman is told about this conversation's thread, each turn. ``said``: the owner's message of the turn."""
     from .saved_handoff import DECISION_GUIDE
     text = [DECISION_GUIDE,
             "If Robert answers your offer to ask an agent by explicitly asking one named agent, "
@@ -546,8 +640,9 @@ def guide(conversation_id):
                     "Suggest the explicit reply format once instead of asking the owner for the same information again.")
     try:
         work = find(conversation_id)
+        view = client().read(work, OWNER, 0, 1)["work"] if work else None
+        text.append(_career_words(view, said))
         if work:
-            view = client().read(work, OWNER, 0, 1)["work"]
             text.append(f"This conversation's thread is {view['ref']}." + (
                 " It is stopped: nothing can be asked until Robert resumes it on the thread page."
                 if view["state"] == "stopped" else
@@ -1550,4 +1645,6 @@ def add_note(svc, conversation_id, text, note_id):
     work = find(conversation_id, store)
     if not work:
         return None
-    return store.post(work, OWNER, key("page", note_id), "note", svc.scrub(text))
+    posted = store.post(work, OWNER, key("page", note_id), "note", svc.scrub(text))
+    _apply_marks(conversation_id, text, "page:" + note_id, svc.scrub, opens=False)      # his own typed words, as in the chat
+    return posted

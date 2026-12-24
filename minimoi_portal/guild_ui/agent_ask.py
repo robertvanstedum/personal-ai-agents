@@ -24,6 +24,7 @@ from flask import jsonify
 from core import agent_requests as ar
 from core import owner_referent
 
+from . import career_mark
 from .security import check_write, json_error
 from .stores import CLAUDE_CODE, CODEX, GROK, GUILD_PLATFORM
 
@@ -311,7 +312,9 @@ _OWNER_VAGUE = r"(?:an?\s+agent|the\s+agents?|one\s+of\s+(?:them|the\s+agents)|t
 _OWNER_PENDING = re.compile(r"\b" + _OWNER_VERB + r"\s+(?:(?P<agent>" + _OWNER_AGENT + r")|" + _OWNER_VAGUE + r")\b", re.I)
 
 
-def _owner_clauses(text):
+def _owner_visible(text):
+    """The owner's note without what he quotes (fences, block quotes, inline code, quotation marks), or None when a quote
+    is left open: then nothing in it can be told apart."""
     # Strip fenced/blockquoted DATA before parsing other quoted spans; quote
     # removal can never expose a command that was originally inside a fence.
     lines = []
@@ -334,14 +337,18 @@ def _owner_clauses(text):
             break
         closer = re.search(r'(?<!`)' + re.escape(opener[0]) + r'(?!`)', visible[opener.end():])
         if closer is None:
-            return  # Unclosed inline DATA is ambiguous through end-of-note.
+            return None  # Unclosed inline DATA is ambiguous through end-of-note.
         end = opener.end() + closer.end()
         visible = visible[:opener.start()] + ' ' + visible[end:]
     visible = re.sub('"[^"]*"|“[^”]*”|(?<!\\w)\'[^\']*\'', ' ', visible, flags=re.S)
     if '"' in visible or '“' in visible or '”' in visible:
-        return
-    for clause in re.split(r'[.!?;\n]', visible):
-        yield clause
+        return None
+    return visible
+
+
+def _owner_clauses(text):
+    visible = _owner_visible(text)
+    return () if visible is None else re.split(r'[.!?;\n]', visible)
 
 
 def refused_words(owner_text, refusal):
@@ -401,7 +408,7 @@ def owner_ask_proposal(owner_text, proposal, current_doc_ids):
             if _OWNER_NEGATIVE.search(prefix) or re.search(r'\bno\b', prefix, re.I):
                 excluded |= set(recipients(who))
                 continue
-            lead = prefix
+            lead = career_mark.after(prefix)          # "Start a career thread and ask Codex …" asks Codex (section 12)
             if re.match(r'(?:pull|bring|loop)\s', match[0], re.I) and not _OWNER_CONDITION.search(prefix):
                 lead = prefix.rsplit(',', 1)[-1].strip()         # "we need a war room on this, pull in Claude and Codex"
             if not _OWNER_LEAD.fullmatch(lead):

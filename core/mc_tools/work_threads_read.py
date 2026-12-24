@@ -142,22 +142,24 @@ def listing(source, *, state=None, agent=None, text=None, start=1):
     threads = []
     for position, w in enumerate(shown, start):
         more = r.read("each thread's opening and asks", lambda: (
-            source.read(w["work"], 0, 1)["messages"][0]["at"],
+            source.read(w["work"], 0, 1),
             [a for a in _asks(source, w["work"], w["state"]) if a["open"]],
             [p["waits"] for p in source.plans(w["work"]) if p["waits"]]), miss="when some threads were opened and their asks")
-        opened, asks, for_you = more or (None, None, ())
+        first, asks, for_you = more or (None, None, ())
+        opened = first and first["messages"][0]["at"]
+        career = None if first is None else first["work"].get("domain") == career_rules.DOMAIN
         row = {"position": position, "thread": w["ref"], "title": _said(w["title"], 140), "state": w["state"],
                "opened": _at(opened) if opened else None, "last_activity": _at(w["at"]),
                "agents": [a for a in w["agents"] if a in source.agents],
                "open_asks": None if asks is None else [{"message": a["no"], "to": a["target"], "state": a["state"]}
                                                        for a in asks],
-               "waits_for_owner": bool(w["needs_owner"]),
+               "career_rules_attached": career, "waits_for_owner": bool(w["needs_owner"]),
                "waits_for_master_craftsman": list(for_you), "decision": _said(w["decision"], 200) or None}
         threads.append(row)
         waiting = ("open asks unknown" if asks is None else "no open asks" if not asks else "open asks: " + ", ".join(
             f"{_name(source, a['target'])} on message {a['no']} ({_state_words(source, a)})" for a in asks[:6])
             + (f" and {len(asks) - 6} more" if len(asks) > 6 else ""))
-        lines.append(f"{position}. {row['thread']} “{row['title']}”: {row['state']}, opened {row['opened'] or 'unknown'}, last "
+        lines.append(f"{position}. {row['thread']} “{row['title']}”: {row['state']}{', career thread' if career else ''}, opened {row['opened'] or 'unknown'}, last "
                      f"activity {row['last_activity']}; agents {', '.join(_name(source, a) for a in row['agents']) or 'none'}; "
                      f"{waiting}" + ("; waits for the owner" if row["waits_for_owner"] else "")
                      + (f"; waits for Master Craftsman: {'; '.join(for_you)}" if for_you else "")
@@ -266,8 +268,9 @@ def thread(source, ref, *, start=None, message=None):
              f"Lead: {_name(source, work['lead'])}.", QUOTED,
              "Members: " + ", ".join(f"{_name(source, m['participant'])} ({m['role']}, from message {m['from']})"
                                      for m in got["members"] or ()) + "."]
-    if career_rules.block(work.get("domain")):
-        lines.append(career_rules.block(work["domain"]))
+    # Said either way, so he can tell the owner plainly. The mark is the owner's (section 12), never read from the messages.
+    lines.append(career_rules.block(work.get("domain")) or
+                 "Not marked as a career thread: the owner's career rules are not attached to its requests.")
     if decision:
         lines.append(f"Concluded: “{_said(decision, BODY)}”")
     if waits is not None:
@@ -308,6 +311,7 @@ def thread(source, ref, *, start=None, message=None):
         r.unseen(f"messages {high + 1} to {head} of this thread")
     r.unseen("what an agent did or thought that it did not put on the thread")
     return r.done(lines, asked=asked, found=True, title=_said(work["title"], 200), state=work["state"], domain=work.get("domain"),
+                  career_rules_attached=work.get("domain") == career_rules.DOMAIN,
                   opened=_at(opened),
                   head=head, lead=work["lead"], members=got["members"], waits_for_owner=waits, asks=asks,
                   next_steps=plans,

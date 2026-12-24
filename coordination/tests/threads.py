@@ -72,6 +72,16 @@ refused("forbidden", portal.open, "codex", cid(), "conversation", "c-2", "x", "A
 career = portal.open("owner", cid(), "conversation", "c-3", "x", "Private.", "mc", domain="career")["work"]
 assert portal.read(career, "owner")["work"]["domain"] == "career" and portal.read(work, "owner")["work"]["domain"] == "platform"
 refused("not_found", portal.read, career, "codex")            # its members only, as on any work
+# Step 17: only the owner marks a work that exists, or takes the mark off; each change is one line, once.
+again_key = cid()
+for who in ("mc", "codex", "claude-code"):
+    refused("forbidden", portal.mark_career, career, who, cid(), False)
+off = portal.mark_career(career, "owner", again_key, False)
+assert off["created"] and portal.mark_career(career, "owner", again_key, False)["no"] == off["no"]
+refused("key_conflict", portal.mark_career, career, "owner", again_key, True)
+assert portal.read(career, "owner")["work"]["domain"] == "platform" and portal.mark_career(career, "owner", cid(), False)["created"] is False
+assert portal.mark_career(career, "owner", cid(), True)["created"] and portal.read(career, "owner")["work"]["domain"] == "career"
+print("PASS only the owner marks a career thread or takes the mark off")
 assert str(portal.find("owner", "conversation", "c-1")) == work and portal.find("owner", "conversation", "nope") is None
 print("PASS open is the owner's, keeps the words whole and returns the same work for the same source")
 

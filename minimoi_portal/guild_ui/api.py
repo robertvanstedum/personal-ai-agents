@@ -2086,6 +2086,7 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
     sent_text = _owner_words(note["text"])      # the owner's own words, as he wrote them (#406); a file-only note has none (#335)
     if note["text"] == ATTACHMENT_ONLY and files is None:
         return "refused", {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+    _hear_marks(conv, principal, note, note_id)
     agent_state = _agent_state(conv)
     route, route_refusal = _route_snapshot(services, conv, sent_text,  # unaugmented owner words only
                                            attached=_turn_attached(files, ctx), principal=principal)
@@ -3173,6 +3174,7 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         if note["text"] == ATTACHMENT_ONLY and files is None:
             DISPATCHED.forget(request_id)
             return {"error": "invalid", "message": "This message has no text and no file. Nothing was sent."}, 422
+        _hear_marks(conv, principal, note, note_id)
         agent_state = _agent_state(conv)
         # Opt-in on the non-streaming shared CoS transport only. Authority is
         # this authenticated kept owner turn; Board/model text grants nothing.
@@ -3499,6 +3501,17 @@ def _agent_state(conv):
     return turn_state(conv)
 
 
+def _hear_marks(conv, principal, note, note_id):
+    """What the owner's kept note says about the career mark is done before MC reads it, so an ask in the same message
+    already goes with the career rules (specs/mm13-path2.md section 12)."""
+    from . import agent_ask, work_threads
+    try:
+        if conv and work_threads.enabled():
+            work_threads.owner_marks(getattr(agent_ask.service(), "root", None), conv, principal, note, note_id)
+    except Exception as exc:                      # his message still reaches MC, whose guidance then says what the record says
+        _mc_log().warning("the career mark was not looked at (%s)", type(exc).__name__)
+
+
 def _with_agent(text: str, state) -> str:
     """The owner's words (and files), then the agents' status as clearly marked DATA. Stored notes and the capture keep the owner's words only."""
     return f"{text}\n\n{state.text}" if state is not None else text
@@ -3533,7 +3546,7 @@ def _with_context(text: str, owner_text: str, conv, principal: str, *, current_v
     if card_reads.enabled() and not voiced:
         from . import handoff_work, saved_handoff, work_threads
         if conv and work_threads.enabled() and principal == saved_handoff.owner():
-            extra.append(work_threads.guide(conv["id"]))
+            extra.append(work_threads.guide(conv["id"], owner_text))
         elif conv and handoff_work.enabled() and principal == saved_handoff.owner():
             from . import agent_ask
             extra.append(handoff_work.guide(agent_ask.service(), conv["id"]))
