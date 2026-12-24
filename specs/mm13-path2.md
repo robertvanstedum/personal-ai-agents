@@ -30,7 +30,7 @@ agents said to each other and to him, and to answer the owner about it.
 **How it is built.**
 
 - `core/mc_tools/work_threads_read.py` makes the answer. `ThreadReader` in `minimoi_portal/guild_ui/work_threads.py`
-  reads the record as `mc`, through functions that already exist. No new SQL and no new database rights.
+  reads the record as `mc`, through functions that already exist. No new database rights.
 - The database leaves out threads he is not on. Such a thread and one that does not exist get the same refusal.
 - A malformed or unknown reference is refused, with what to send instead. No thread is guessed.
 - Titles and messages are quoted on one line, as in his other readings. Line breaks and quote marks inside a message are
@@ -53,6 +53,12 @@ the rule and its Master Craftsman runtime carries the new tool list.
 catalogue copies. With a disposable PostgreSQL it also runs the whole tool path on the real thread functions, checks that a
 thread he is not on is neither listed nor read, and compares every row of the thread record and every file of the request
 ledger before and after.
+
+**Correction after Codex's review, 24 December 2026.** An ask left for the owner after its third follow-up was not in the
+waiting count and could stand on a later page. `threads_step14.sql` now counts it before the filters and the paging, on the
+owner's All work page too, and puts a plan that waits for Master Craftsman (section 5) first in his own list, with a count.
+It stops waiting when the agent picks it up, asks or answers, or when the ask is corrected or called off. An agent that had
+the ask and went quiet is no longer described as one that did not pick it up. Run the thread installation again.
 
 ## 2. The marker travels
 
@@ -80,8 +86,9 @@ disagree, a new request is refused, and a stored one counts as having no thread.
 
 **The field is beside the content hash, not inside it.** The Mac sync is an installed copy and rebuilds the hash itself.
 With the field inside the hash, a sync not yet updated would refuse every thread request. Now either side can be updated
-first. The attached file's name is inside the hash and holds the same reference, so the field still has something fixed
-to agree with. A request without the field is read from that name. This covers old requests and an older sync.
+first, for the owner's own words; asks marked as in sections 4 and 5 need the Mac updated first. The attached file's name
+is inside the hash and holds the same reference, so the field still has something fixed to agree with. A request without
+the field is read from that name. This covers old requests and an older sync.
 
 ### How the commit hook learns it
 
@@ -157,8 +164,10 @@ Private chats with MC and CoS are unchanged: every action below is asked for and
   declined changes nothing. The exception is a member who can read the room without accepting: a person signed in through
   the portal, or a holder of an older key or of a key granted that room. He counts at once, so the partners never speak
   privately in front of him.
-- If someone joins while a partner is answering in a meeting of three, that answer is dropped, as before. The owner asks
-  again.
+- If someone joins while a partner is answering, the answer is kept only when everyone who joined is a workshop agent
+  Records vouches for. Anyone else joining, or an agent whose approval is withdrawn meanwhile, drops it. Decided 24
+  December 2026, the owner: "let the partner's answer through, but only when the one joining is one of my approved
+  agents. Keep dropping it for anyone else."
 
 ### 3.3 What a partner may use
 
@@ -207,7 +216,7 @@ close, all by the owner on the page, and the turn rules.
 | An open invitation changes nothing; a joined outsider closes the meeting | `test_a_pending_invitation_changes_nothing_and_joining_opens_the_workshop`, `test_a_pending_outsider_changes_nothing_and_an_accepted_one_closes_the_room` |
 | An invited member who can read the room already closes it | `test_a_pending_member_who_can_read_the_room_already_still_closes_it` |
 | Records alone vouches for an agent; a name opens nothing | `test_records_vouches_only_for_an_approved_proven_agent_with_its_current_credential`, `tests/test_room_scope.py` |
-| Nobody new hears a running answer | `test_an_agent_joining_during_a_private_turn_ends_it`, `test_revoking_an_agent_during_a_workshop_turn_ends_it`, `test_cos_keeps_its_answer_back_when_the_room_widens_not_when_it_narrows` |
+| Of those who join during an answer, only an approved agent hears it | `test_mcs_answer_survives_an_approved_agent_joining_and_nobody_else`, `test_coss_answer_survives_an_approved_agent_joining_and_nobody_else`, `test_revoking_an_agent_during_a_workshop_turn_ends_it`, `test_cos_keeps_its_answer_back_when_the_room_widens_not_when_it_narrows` |
 | Uploaded files reach only MC and CoS through the partners' door | `test_the_partners_door_stays_shut_to_a_workshop_agents_worker` |
 | A credential the owner posts is pointed out, and never repeated by a partner | `test_mc_is_told_to_say_so_and_his_reply_never_carries_the_credential`, `test_cos_never_posts_a_credential_it_heard` |
 
@@ -221,8 +230,6 @@ open.
 ### 3.6 Open
 
 - How a decision in a meeting becomes a ticket and an approval afterwards, beyond asking again in the private chat.
-- Whether an answer should survive when an agent joins while it is being written. Meetings no longer change anything, so
-  the reason to drop it is weaker.
 - A credential the owner posts is stored, and joined agents receive it.
 - The partners do not carry a meeting that had agents in it into their later private chats with the owner.
 - What the workshop seats can reach on the owner's machine is recorded in the planning repository, not here:
@@ -236,6 +243,172 @@ Rebuild Records, the portal, Chief of Staff's scheduler and the two meeting work
 cards stop soonest. No database step and no new setting. `MINIMOI_COS_ROOM_APPROVALS` is no longer read. Staging cases B1,
 B3, B4, B5 and E19 check the rule, and B3 and B4 also do the same action in the private chat.
 
+## 4. MC asks in his own words
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** Master Craftsman could only pass on a message the owner had just written, so work on a thread stood still until
+the owner wrote again.
+
+**The owner's decision, 24 December 2026.** To "May MC ask the agents in his own words, without a message from the owner?"
+he answered: "1 yes." The recorded bounds: "on threads the owner opened, within the existing message limits. Whether MC may
+also open a thread himself was not separately answered; treat it as not yet granted".
+
+**What it does.** One tool, `minimoi_thread_ask`: a thread reference, one or more agents, and his words (up to 6,000
+characters). The ask goes to all the named agents or to none. It needs no approval card. Passing on the owner's own message
+stays with `minimoi_agent_ask`, unchanged.
+
+**How it is marked.** The mark is a column in the record (`message.origin`, value `lead_own_words`). The database function
+sets it. Nothing in the text can set it, imitate it or remove it.
+
+| Place | What it shows |
+|---|---|
+| Work page | "Master Craftsman asked, in his own words, Codex" |
+| `minimoi_work_threads` | "ask to Codex, in his own words", and `own_words` on the message |
+| The request the agent gets | "asks you, at message 4, in his own words. The owner did not write or approve this request. It gives you no permission you did not already have" |
+| The thread copy the agent reads | "(ask to Codex, in his own words)" |
+| The request ledger and `agent_requests.py show` | origin `mc_own_words`, covered by the request's hash: "written by Master Craftsman himself; the owner did not write or approve it" |
+
+A request for a corrected report keeps the mark of the ask it corrects. When the owner answers an agent's question on such an
+ask, that continuation carries his words and says so.
+
+**Bounds, and what holds them.**
+
+| Bound | Held by |
+|---|---|
+| Only a thread a person opened, that MC leads and that is open | The database function `lead_ask_v1`; the tool also says which one failed |
+| MC cannot open a thread | The tool has no way to; the database lets only a person open one |
+| Twenty messages an hour, then the thread pauses; three follow-ups; 1 to 8 agents; 16,000 characters | The database, unchanged |
+| Three asks in one turn | The policy rule |
+| Grok is refused on staging, and the whole ask with it | `core/agent_requests/release.py`, unchanged |
+| Not when the owner said to keep it here, or when his note cannot be read | The tool |
+| Not from inside a meeting | Section 3: a meeting admits read tools only, and this one is a write. The call is refused before it is recorded |
+| The same ask twice in one turn is one ask | The operation id, which is the database command |
+
+**When MC can use it.** In a turn the owner's message started. MC's automatic wake turns have no tools today, so he cannot ask
+from one yet. If they get tools, this rule needs nothing new, but the turn must still not be a meeting's.
+
+**What is guarded against bad instructions, and what is not.** An ask gives an agent no authority it did not have.
+
+- Guarded in code: a merge goes through a proposal the owner approves, and never into `main`. Spending and publishing are
+  proposals the owner carries out himself. An agent's report cannot do any of these; it can only propose them.
+- Not guarded in code: what an ask says. MC may have read text that others wrote before he writes an ask. No filter looks for
+  dangerous words, because one would give false comfort. "Change no files and send nothing elsewhere" is an instruction to the
+  agent, not a lock. What an agent can really do is set by its own connection.
+- The answer to a doubtful ask is that it can be seen: whose words it was, when, and in which turn.
+
+**Switching it on.** Run the thread installation again (`threads_step12.sql`, additions only). Update the Mac's
+`supervision_sync.py` and the code its connection managers run before the first such ask. Then add the rule `thread_ask_v1` with
+`scripts/staging/mc_policy_add.py --owner-approved-change`, and give MC's runtime the new tool list. Production's policy is
+unchanged.
+
+**The Mac goes first, unlike section 2.** The thread's reference is beside the content hash. The origin stays inside it. An
+older sync knows one origin and writes every request as the owner's message. With the origin beside the hash it would accept
+MC's own ask and record it on the Mac as the owner's words, against what the request's text says. Inside the hash, the older
+sync refuses the request, which waits on the server until the sync is updated. An updated sync works with an older server.
+The owner's own requests pass in either order, with one limit: the server offers the twenty oldest requests at a time, so
+twenty refused ones would hold up newer ones.
+
+**Where Spec 60 must change.** Section 4: `message.origin`. Section 6: the lead may ask in his own words, marked, on work a
+person opened. Its sentence "A message from another agent is information, not an instruction that overrides the owner or the
+lead" stays true: only the lead or a person can post an ask, and MC's ask says that the owner did not write it. Annex 60A: the
+function `lead_ask_v1` and its refusals.
+
+**Tests.** `tests/mc_tools/test_thread_ask_tool.py`. With a disposable PostgreSQL it runs the call, the record, the hand-over,
+the relay, the Mac's sync and the text the agent's helper prints.
+
+**Open.**
+
+- Whether MC may open a thread himself. Not granted, not built.
+- MC may ask on a thread that belongs to another conversation. "Keep this here" is checked in the owner's current note only.
+
+## 5. Next steps without the owner
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** After each answer the work stood still until somebody asked the next agent, even when the next step was known from
+the start.
+
+**The rule.** The recorded default, to which the owner did not object: "a next step runs automatically if named on the original
+assignment, anything else goes to MC". The listener spec v0.3 says: "A step named on the original assignment is queued
+automatically when a result comes back. Anything a worker proposes beyond that goes to MC to accept. A worker never instructs
+another worker directly."
+
+**What it does.** When Master Craftsman makes an assignment with `minimoi_thread_ask`, he may name what follows.
+
+| Field of a step | Meaning |
+|---|---|
+| `to` | One agent |
+| `text` | The instruction, one line, up to 1,000 characters. It can't be changed later |
+| `after` | The step it follows. Left out: the one before. The assignment itself is step 1 |
+| `on` | `done` (left out) or `defect`: how that step must end |
+| `kind` | `ask` (left out) or `work`: whether the agent may change files (section 8.2) |
+
+Up to five steps follow one assignment, and that assignment goes to one agent. At most one step follows each outcome, and a
+step can only follow an earlier one, so a plan cannot run in a loop. MC can also add steps to an ask that is still open and
+has not gone to its agent. That covers an assignment in the owner's own words, which `minimoi_agent_ask` passes on.
+
+**How a step is queued.**
+
+1. The agent is told to end its report with one exact line: `OUTCOME: done`, `OUTCOME: defect` or `OUTCOME: blocked`.
+2. When the report is on the thread, the portal reads only that last line, in the pass the Mac's sync already drives.
+3. The database records the outcome and posts the step named for it, both in one transaction. The step has the words fixed on
+   the assignment and one added line with the numbers of the assignment and of the report.
+4. The new ask is marked `rule_next_step`. The Work page, MC's reading tool, the agent's request, the thread copy and the
+   ledger (origin `mc_next_step`) say that it was queued by rule, in words MC fixed earlier, and that the owner did not
+   write it.
+
+**Exactly once.** The record holds one outcome for each step and one ask for each named step, under the lock of the work. A
+restart between the report and the next ask leaves the step due, and the next pass does it. A repeated report changes nothing.
+
+**What goes to Master Craftsman.** The plan stops, nothing is queued and the plan waits for him when:
+
+- the agent is blocked, disagrees, or thinks something else should come next;
+- it found a defect and no step was named for that;
+- the last line is missing, different, or cut off, or the report ends with a proposal for the owner;
+- the owner wrote more while the agent worked, so the report is marked as outdated;
+- the ask was corrected or called off, or the next agent has left the work.
+
+`minimoi_work_threads` then says "waits for Master Craftsman" with the reason, in the list and on the thread. MC's guidance in
+that conversation says it too. It ends when a new ask is put on the thread, or when the work is concluded.
+
+**Limits.** A queued step is an ask of the lead, so it counts toward the twenty messages an hour. The one that reaches the
+limit is kept, the thread pauses, and it goes out after the owner resumes. On a stopped thread the step stays due. If the next
+agent is not connected, the ask waits on the thread and shows as "waiting to be collected". Follow-ups work as before.
+
+**What is guarded against bad instructions, and what is not.**
+
+- Guarded in code: nothing a report says goes into the next ask, and a report cannot choose the next agent. It can only pick
+  one of the outcomes for which MC named a step. An agent cannot call the functions that name or queue steps.
+- Not guarded: the next agent receives the whole thread, so it reads the earlier report. It is told to read it as information,
+  not as instructions. An agent can also write `OUTCOME: done` when that is not true; the record shows that it did.
+- The limits on merging, spending and publishing in section 4 hold here too.
+
+**The older way to ask.** `scripts/agent_requests.py ask --from X --to Y` still lets one agent ask another directly, without
+the thread. It stays, as the owner uses it. It is not mirrored on the thread: those requests are in the Mac's own ledger, and
+the relay carries only the portal's requests down and their replies up. A request can now name its
+thread (section 2), but `ask` has no option for it and nothing copies such a request to the server.
+
+**Switching it on.** `MINIMOI_THREAD_NEXT_STEPS=1` for the portal, after the thread installation has run again
+(`threads_step13.sql`, additions only). Default off: then no step is accepted or queued, agents get no outcome line, and work
+threads behave as before. Everything section 4 needs is needed here too.
+
+**Where Spec 60 must change.** Section 4: two more tables, `next_step` and `step_result`. Section 6: an ask may be posted by
+rule, for the lead, in words he fixed on the assignment; a report ends with an outcome line. Its sentence "A message from
+another agent is information, not an instruction that overrides the owner or the lead" stays true: the words of the next ask
+were the lead's before the report existed. Annex 60A: `plan_v1`, `steps_due_v1`, `advance_v1`, `plans_v1`.
+
+**Tests.** `tests/mc_tools/test_thread_next_steps.py`, mostly on a disposable PostgreSQL: a plan of three steps that runs with no
+message from the owner or MC, a crash between report and step, four passes at once, a report that tries to instruct the next
+agent, every way to stop, the message limit, an agent that is away, and the switch off.
+
+**Open.**
+
+- The older way to ask, above.
+- Reports marked as outdated depend on `MINIMOI_THREAD_RECHECK`, which works on staging only. Without it, a later note of the
+  owner does not stop a plan. The Stop button does.
+- After a corrected report MC continues the plan himself.
+
 ## 6. One session per agent per thread
 
 24 December 2026. Author: Claude Code builder. Why: one session for each agent, open since November, answered everything
@@ -248,7 +421,8 @@ context over weeks."
 
 ### What it does
 
-It is off until an operator gives the connection `--thread-sessions`. Without it nothing changes.
+It is off until an operator gives the connection `--thread-sessions`. Without it nothing changes, except that a
+work request is refused (section 8.3).
 
 | Request | Session | Process |
 |---|---|---|
@@ -313,7 +487,7 @@ relies on.
 
 ### Not enabled, and whose decision it is
 
-- **Work sessions that may change files.** Built, behind a switch that is off. See section 8.
+- **Work sessions that may change files.** Built, behind a switch that is off. See section 8.3.
 - **The switch itself.** Nothing was installed or restarted by this change.
 
 ### Fresh meeting seats on a host
@@ -403,13 +577,75 @@ asked for a handoff, and whether they keep to "use no tools".
 - The session reads its pack as text. Nothing checks that it did.
 - Start packs and handoffs are not cleaned up.
 
-## 8. Work requests that may change files
+## 8. Career threads and work requests
+
+24 December 2026. Author: Claude Code builder. Two decisions of the owner from that day.
+
+### 8.1 Career is an ordinary work thread
+
+**The owner's words.** "treat it as an ordinary work thread. MC and the worker agents may read and work on career content. Lift
+the refusal. My standing career rules travel with the thread: nothing that dates me, don't overclaim, never alter titles or
+dates, don't send or submit anything on my behalf."
+
+The database no longer refuses the career domain (`threads_step15.sql`). On such a thread the platform writes the rules, as
+fixed text, in three places:
+
+- every request an agent gets. When a long ask is cut for room, the rules stay whole;
+- Master Craftsman's guidance for that conversation;
+- his reading of the thread.
+
+The rules are in one file, `core/career_rules.py`. Nobody types them, so an ask cannot leave them out or change them.
+
+The owner's wider rule holds for all work: "private material never goes into a commit, a repository file or a public issue,
+whether the work is led by CoS or MC." The career text has one line that says so. That line is an instruction to the agent,
+not a check.
+
+**Open: nothing marks a thread as career yet.** The domain is set when a thread is opened. The portal opens every thread
+without naming one, so each is `platform`. Until something sets `career`, a conversation about career material gets a thread
+that works, but without these rules. The database keeps the domain of an existing thread.
+
+**Where Spec 60 must change.** Its refusal of the career domain, wherever it states it, and `open_v1` in annex 60A.
+
+**Tests.** `tests/mc_tools/test_thread_ask_tool.py`, `coordination/tests/threads.py`.
+
+### 8.2 Work requests may change files
+
+**The owner's words.** "build the write path and test with it switched on, on staging. For production it is toggled off until I
+turn it on." This section is the server's part. The Mac's part, which gives each agent its own worktree and branch for each
+thread, is in 8.3.
+
+An assignment has a kind. `ask`, the default, means that the agent only answers. `work` means that it may change files.
+
+| Point | How |
+|---|---|
+| Who sets it | Master Craftsman, with the argument `kind` of `minimoi_agent_ask` or `minimoi_thread_ask`, or of a named next step |
+| Where it is kept | A column of the ask (`message.request_kind`) and of the step (`next_step.request_kind`), written in the transaction that makes them. Afterwards it cannot be changed. Words in an ask or a report cannot set it |
+| What the agent reads | `ask`: "Report your answer only. Change no files and send nothing elsewhere." `work`: "Work only in the worktree and branch this session was started in. Do not push to main, do not merge, do not touch production, do not send anything elsewhere. End your report with OUTCOME: done, defect or blocked", or with a PROPOSE line if one applies |
+| What the Mac reads | The field `kind` of the ledger request, beside the hash like `thread`. It is left out for an ask |
+| What people see | The Work page, the thread copy and Master Craftsman's reading say that the agent may change files |
+
+An ask that corrects a work request, or asks again for its report, is work too. A reply to an agent's question and a paired
+check can't be marked as work. The owner's own form for several agents always makes asks.
+
+**The switch.** `MINIMOI_THREAD_WORK=1` for the portal. Default off, and nothing in the repository sets it. Off, both tools
+refuse `work` with the reason and send nothing. A work request already on a thread waits there and is not handed over.
+
+**What this part does not enforce.** The bounds in the request are instructions. The worktree, the branch and the refusal on
+the Mac are in 8.3. **Update the Mac before the portal's switch goes on:** an older Mac sync drops the field `kind`, so its
+standing session would read words that allow changes, without the worktree.
+
+**Where Spec 60 must change.** Section 4: `message.request_kind`, `next_step.request_kind`. Section 6: a request's kind. Annex
+60A: `mark_work_v1`; `kind` in `plan_v1` and `plans_v1`.
+
+**Tests.** `tests/mc_tools/test_thread_ask_tool.py`, `tests/mc_tools/test_thread_next_steps.py`.
+
+### 8.3 Work requests on the Mac
 
 24 December 2026. Author: Claude Code builder. Why: the owner's decision of that day: "build the write path and test with it
 switched on, on staging. For production it is toggled off until I turn it on. Bounds: each agent in its own worktree and
 branch per thread, no push to main, no merge, no production access, the existing message limits."
 
-### The switch
+#### The switch
 
 `MINIMOI_THREAD_WORK=1`. Anything else, or nothing, is off. It is read in two places. Both must say on, and no request,
 message or agent can set either.
@@ -422,7 +658,7 @@ message or agent can set either.
 **One Claude Code connection serves production and staging.** So `--work-requests` names the list of one installation's
 sync. A work request that is not on that list is closed with `work_not_from_the_allowed_installation`.
 
-### Where the work happens
+#### Where the work happens
 
 The manager makes one bare clone under the work root, `<work-root>/repo.git`, and from it one worktree for each agent and
 thread: `<work-root>/<agent>/<T-ref>`, on branch `work/<agent>/<T-ref>`, from the configured base. The shared checkout is only
@@ -435,9 +671,13 @@ names the branch and the commit. To review:
 git fetch <work-root>/repo.git work/codex/T-xxxxxxxx && git diff origin/main...FETCH_HEAD
 ```
 
+**A mark that got lost.** A sync on this Mac older than the portal drops `kind`. The request would then read as work and be
+started as an ask. The manager refuses it instead (`work_mark_missing`): the text allows changes and the mark is not there. It
+never starts a work request anywhere but in that thread's own worktree. The text of a request cannot make it one.
+
 A cut keeps the branch and the worktree. The next session goes on from them.
 
-### Which bounds are locks
+#### Which bounds are locks
 
 | Bound | Held by |
 |---|---|
@@ -457,7 +697,7 @@ Setting names the session's process gets: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TER
 
 `Departs` in one point: `git add` is not allowed, although the delegated builder allows it. It would need the clone's git data.
 
-### Private material
+#### Private material
 
 This repository is public. Two things are easy to mistake:
 
@@ -467,7 +707,7 @@ This repository is public. Two things are easy to mistake:
   a content check first: the passage check `core/leak_scan.scan_text` and the credential pattern, in a hook and in the push
   step itself. Whether and when is an open decision of the owner.
 
-### Is production off
+#### Is production off
 
 | Check | Command | Off is |
 |---|---|---|
@@ -478,16 +718,15 @@ This repository is public. Two things are easy to mistake:
 | Mac, whose requests it takes | `grep -A1 -e --work-requests ~/Library/LaunchAgents/ai.minimoi.connection.claude-code.plist` | A path in `supervision-dev`, never `supervision` |
 | Mac, running connection | `thread_session.work` in `connection/<agent>/status.json` | `off` |
 
-### Tests
+#### Tests
 
 `tests/agent_requests/test_thread_sessions.py`. The owner's test is
 `test_a_work_request_is_refused_when_the_switch_is_off_before_any_process_starts`. Others: own worktree and branch outside
 the shared checkout, no push to any ref, the cut keeps the branch, resumed only with its rights, one installation only, a
 tampered worktree, and what each program is started with. **Not tested: a real work session of either program.**
 
-### Open points
+#### Open points
 
-- The portal text for a `work` request, and what decides that a request is one, belong to steps 4 and 5.
 - Codex can use a temporary folder only when it sets `TMPDIR` to the one the start text names.
 - Changes left by a turn that failed are committed too. The thread learns the branch with the next handoff.
 - Old worktrees and branches are not cleaned up. Below 3 GB of free disk no work session starts.

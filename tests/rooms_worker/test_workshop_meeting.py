@@ -143,15 +143,54 @@ def test_mc_answers_the_owner_with_context_and_reads_and_no_change_in_any_meetin
     assert read_only.reason(seen.note) == "tool_meeting_read_only"
 
 
-def test_an_agent_joining_during_a_private_turn_ends_it(env, tmp_path):
-    """Its prompt was made without the newcomer, so it never goes on in front of someone new."""
+def join_midway(e, tmp_path, *who):
+    """What happens while a partner is writing. An agent is approved and invited beforehand, and accepts with its own key."""
+    keys = {}
+    if "codex" in who:
+        keys = approve(e, tmp_path, "codex")
+        add(e, "codex"); rsvp(e, "codex", "invited")
+
+    def during():
+        if keys:
+            done = e.app.test_client(use_cookies=False).post(
+                f"/api/v1/rooms/{e.room}/rsvp", json={"state": "accepted"}, base_url="http://minimoi-records:18880",
+                headers={"Authorization": "Bearer " + keys["membership"]["token"], "Idempotency-Key": str(uuid4())})
+            assert done.status_code == 200, done.json
+        if "revoked" in who:
+            e.store.approved_agents.change("robert", "codex", False)
+        if "guest" in who:
+            invite_outsider(e); rsvp(e, "guest", "accepted")
+    return during
+
+
+JOINS = pytest.mark.parametrize("who,kept", [(("codex",), True), (("guest",), False), (("codex", "guest"), False),
+                                             (("codex", "revoked"), False)])
+
+
+@JOINS
+def test_mcs_answer_survives_an_approved_agent_joining_and_nobody_else(env, tmp_path, who, kept):
     seen = mc_room(env, tmp_path)
-    approve(env, tmp_path, "codex")
-    prepare = seen.bridge.prepare
-    seen.bridge.prepare = lambda *a: (add(env, "codex"), prepare(*a))[1]
+    during, collect = join_midway(env, tmp_path, *who), seen.bridge.collect
+
+    def answered(*a, **k):
+        answer = collect(*a, **k)
+        during()
+        return answer
+    seen.bridge.collect = answered
     env.say("MC, read issue 469")
     env.worker.run_once()
-    assert seen.dispatched == 0 and not _said_by_mc(env)
+    said = _said_by_mc(env)
+    assert said == ["Issue read with the bound tool."] if kept else "Issue read" not in str(said)
+    assert scope_of(env) == (WORKSHOP if kept else CLOSED)
+
+
+@JOINS
+def test_coss_answer_survives_an_approved_agent_joining_and_nobody_else(cos_alone, tmp_path, who, kept):
+    from domains.cos.guildhall import HELD_BACK
+    e = cos_alone
+    e.during = join_midway(e, tmp_path, *who)
+    turn = running_turn(e, "CoS, what is next?")
+    assert e.ask(turn, "CoS, what is next?")["text"] == ("It says INDIGO-7." if kept else HELD_BACK)
 
 
 def test_revoking_an_agent_during_a_workshop_turn_ends_it(env, tmp_path):
@@ -364,9 +403,14 @@ def test_a_partner_may_answer_an_agents_question_without_tools(tmp_path, asker, 
 
 # ---- CoS -----------------------------------------------------------------------------------------------------------
 @pytest.fixture
-def cos(rig, tmp_path):
+def cos(cos_alone, tmp_path):
+    approve(cos_alone, tmp_path, "claude-code"); add(cos_alone, "claude-code")
+    return cos_alone
+
+
+@pytest.fixture
+def cos_alone(rig, tmp_path):
     e = rig
-    approve(e, tmp_path, "claude-code"); add(e, "claude-code")
     from domains.cos.files import CosFiles
     from domains.cos.guildhall import install
     for d in ("cos-in", "cos-out"):

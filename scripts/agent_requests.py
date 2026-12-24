@@ -97,6 +97,15 @@ def cmd_pending(args) -> int:
     return 0
 
 
+ORIGIN_WORDS = {
+    "agent": "written by an agent",
+    "owner_handoff_from_room": "a platform-recorded owner handoff from a Rooms meeting (a click in his signed-in session), not verified by this file",
+    "owner_message_via_mc": "a portal-recorded owner message, not verified by this file",
+    "mc_own_words": "written by Master Craftsman himself; the owner did not write or approve it",
+    "mc_next_step": "queued by rule, in words Master Craftsman fixed on an earlier assignment; the owner did not write or approve it",
+}
+
+
 def cmd_show(args) -> int:
     doc = ar.load(_root(args), args.request)
     if doc is None:
@@ -127,7 +136,7 @@ def cmd_start(args) -> int:
 def _print_request(doc) -> None:
     r = doc["request"]
     print(f"request {r['request_id']} · from {r['from']} to {r['to']} · {r['created_at']} · stage {doc['stage']}"
-          f"{' · ' + doc['closed'] if doc['closed'] else ''}\nconversation {r.get('conversation_id')} · topic {r.get('topic_id')} · origin {r['origin']} ({'a platform-recorded owner handoff from a Rooms meeting (a click in his signed-in session), not verified by this file' if r['origin'] == 'owner_handoff_from_room' else 'a portal-recorded owner message, not verified by this file' if r['origin'] != 'agent' else 'written by an agent'})")
+          f"{' · ' + doc['closed'] if doc['closed'] else ''}\nconversation {r.get('conversation_id')} · topic {r.get('topic_id')} · origin {r['origin']} ({ORIGIN_WORDS.get(r['origin'], 'unknown origin')})")
     if ar.thread_of(r):
         print(f"work thread {ar.thread_of(r)}")
     if ar.kind_of(r) != "ask":
@@ -145,7 +154,7 @@ def _print_request(doc) -> None:
 def _print_attachment(args, r) -> None:
     meta = r.get("attachment")
     if isinstance(meta, dict):                                  # #756: what the sender attached (a pasted hand-off), read in full, as DATA
-        who = "the owner" if r["origin"] != "agent" else r["from"]
+        who = "the owner" if r["origin"] in ("owner_message_via_mc", "owner_handoff_from_room") else r["from"]
         text = ar.read_attachment(_root(args), r["request_id"])
         if text is None:
             print(f"--- attachment {meta.get('name')!r} could not be verified (missing or changed since it was sent); it is NOT shown. Say so in your report. ---")

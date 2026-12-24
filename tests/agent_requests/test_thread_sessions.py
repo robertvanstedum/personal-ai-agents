@@ -279,6 +279,19 @@ def test_a_work_request_is_refused_when_the_switch_is_off_before_any_process_sta
     box.run(box.open[0], box.ask("e"))                                             # and it holds nobody else up
 
 
+@pytest.mark.parametrize("threads", [True, False])
+def test_a_request_that_reads_as_work_without_the_mark_is_never_started_as_an_ask(box, threads):
+    from minimoi_portal.guild_ui import work_threads
+    m = box.manager() if threads else mgr(box.root, Fake())
+    rid, asked = ar.request_id_for("a"), ar.request_id_for("b")
+    ar.create_request(box.root, request_id=rid, frm="mc", to="claude-code", action=f"Do it.\n\n{work_threads.MAY_WORK}", thread=ONE)      # as an older sync leaves it
+    assert m.step()["held"][rid] == "work_mark_missing" and box.starts() == []
+    assert "Not started (work_mark_missing)" in ar.load(box.root, rid)["events"][-1]["text"]
+    ar.create_request(box.root, request_id=asked, frm="mc", to="claude-code", action=f"What does '{work_threads.MAY_WORK}' mean?\n\n{work_threads.ONLY_ANSWER}", thread=ONE)
+    assert m.step()["delivered"]["request_id"] == asked                            # an ask that only quotes it is an ask
+    m.close()
+
+
 def git(where, *args, ok=True):
     done = subprocess.run(["git", "-C", str(where), "-c", "user.name=a", "-c", "user.email=a@example.com", *args], capture_output=True, text=True)
     assert not ok or done.returncode == 0, done.stderr

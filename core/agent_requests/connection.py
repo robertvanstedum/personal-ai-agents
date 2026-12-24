@@ -1115,7 +1115,7 @@ class ConnectionManager:
                 continue
             if self.relay_manifest is not None:
                 req = doc["request"]
-                if rid not in ids or req.get("origin") != "owner_message_via_mc" or req.get("from") != "mc":
+                if rid not in ids or req.get("origin") not in L.RELAYED_ORIGINS or req.get("from") != "mc":
                     summary["held"][rid] = "outside_relay"
                     continue
             verdict, why = self._plan(rid, attempts.get(rid, []))
@@ -1129,6 +1129,11 @@ class ConnectionManager:
                     if why != "wait":
                         self.turn_away(rid, why)
                     continue
+            elif doc["request"]["action"].rfind(L.WORK_WORDS) > doc["request"]["action"].rfind("Change no files"):
+                # The text allows changes and the mark is gone: an older sync on this Mac dropped it. It is not started as an ask, whose session has no worktree.
+                summary["held"][rid] = "work_mark_missing"
+                self.turn_away(rid, "work_mark_missing")
+                continue
             own = self.threads is not None and self.threads.takes(doc["request"])
             if own:
                 why = self.threads.refusal(doc["request"])
@@ -1165,7 +1170,8 @@ class ConnectionManager:
     def turn_away(self, rid: str, why: str) -> None:
         """Close a request this connection never starts, with the reason as its result, so that it is on the request and comes back to the thread. No process was
         started; the text says that it is the manager's, not the agent's."""
-        words = {"work_sessions_not_enabled": "work sessions are switched off on this connection", "work_needs_a_thread": "work needs a work thread",
+        words = {"work_mark_missing": "it reads as work but carries no work mark, so the sync on this Mac is older than the portal and must be updated",
+                 "work_sessions_not_enabled": "work sessions are switched off on this connection", "work_needs_a_thread": "work needs a work thread",
                  "work_not_from_the_allowed_installation": "this connection does work for another installation only"}[why]
         self.act_as({"session_id": "connection-manager", "request_id": rid})
         try:

@@ -81,4 +81,7 @@ Without `--apply` it only shows what it would do. Turn off with `work-off --labe
 `supervision-dev` in the last option is what keeps production's requests out: that connection serves both.
 
 Each agent and thread has a folder and a branch there, never pushed. How it works, what is a lock, and how to check that
-production is off: `specs/mm13-path2.md`, section 8.
+production is off: `specs/mm13-path2.md`, section 8.3.
+
+Order: update the Mac sync and the connection first, then the server, and switch the server on last. An older sync drops the mark
+that says a request is work.

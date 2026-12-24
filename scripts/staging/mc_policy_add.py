@@ -2,7 +2,8 @@
 """Add tool rules to the staging host's installed MC policy, and record the approval they were added under.
 
 Staging only. The read-only reading rules (``ALLOWED``) need nothing more. A rule that changes something (``CHANGING``)
-is added only with ``--owner-approved-change`` and only if it asks for the owner's exact approval of each use. The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
+is added only with ``--owner-approved-change`` and only if it asks for the owner's exact approval of each use; one the
+owner approved to act without that (``STANDING``) needs the same flag. The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
 hand. Both files are backed up first. Nothing else in the policy changes, and a rule that is already there is left as it
 is. The portal re-reads the files when they change; the change revokes turns that are live at that moment.
 
@@ -27,6 +28,9 @@ ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_vi
 # owner's exact approval of every single use (tier 3), and only because the owner approved that rule for staging by name.
 # build_log_status_v1: issue 950, approved for staging on 23 December 2026.
 CHANGING = ("build_log_status_v1",)
+# Rules that act without a yes for each use (tier 2, standing). Added only with --owner-approved-change and only because the
+# owner decided it. thread_ask_v1: specs/mm13-path2.md section 4, his decision of 24 December 2026 that MC may ask.
+STANDING = ("thread_ask_v1",)
 REF_MAX = 300
 
 
@@ -62,23 +66,24 @@ def add(policy_path: Path, authority_path: Path, example_path: Path, handlers: l
         raise SystemExit("the approval words are empty: nothing was changed")
     if len(words.strip()) > REF_MAX:
         raise SystemExit(f"the approval words are over {REF_MAX} characters and would be cut: nothing was changed")
-    changing = [h for h in handlers if h in CHANGING]
+    changing = [h for h in handlers if h in CHANGING + STANDING]
     if changing and not owner_approved_change:
         raise SystemExit(f"{', '.join(changing)} changes something and needs --owner-approved-change: nothing was changed")
-    other = [h for h in handlers if h not in ALLOWED and h not in CHANGING]
+    other = [h for h in handlers if h not in ALLOWED + CHANGING + STANDING]
     if other:
-        raise SystemExit(f"this script adds only {', '.join(ALLOWED + CHANGING)}, not {', '.join(other)}: "
+        raise SystemExit(f"this script adds only {', '.join(ALLOWED + CHANGING + STANDING)}, not {', '.join(other)}: "
                          "nothing was changed")
     rows = {row["handler"]: row for row in json.loads(example_path.read_text("utf-8"))["rules"]}
     missing = [h for h in handlers if h not in rows]
     if missing:
         raise SystemExit(f"not in the example policy: {', '.join(missing)}: nothing was changed")
-    wider = [h for h in handlers if h not in CHANGING and rows[h].get("tier") != 1]
+    wider = [h for h in handlers if h not in changing and rows[h].get("tier") != 1]
     if wider:
         raise SystemExit(f"not a tier 1 rule: {', '.join(wider)}: nothing was changed")
-    loose = [h for h in changing if rows[h].get("tier") != 3 or rows[h].get("approval") != "exact"]
+    asks = {**dict.fromkeys(CHANGING, (3, "exact")), **dict.fromkeys(STANDING, (2, "standing"))}
+    loose = [h for h in changing if (rows[h].get("tier"), rows[h].get("approval")) != asks[h]]
     if loose:
-        raise SystemExit(f"a changing rule must ask for exact approval (tier 3): {', '.join(loose)}: nothing was changed")
+        raise SystemExit(f"not the approval this script may add it with: {', '.join(loose)}: nothing was changed")
     have = {row["handler"] for row in policy["rules"]}
     added = [h for h in handlers if h not in have]
     if not added:

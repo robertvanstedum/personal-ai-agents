@@ -32,6 +32,11 @@ CONNECTED = _parties.connected()         # who has an automated session connecti
 NOT_WAKEABLE = _parties.not_wakeable()
 EVENT_KINDS = ("delivery", "receipt", "progress", "result", "needs_you", "cancel")
 STAGES = ("queued", "acknowledged", "working", "returned")          # the Workshop Log's request stages; set by receipts here, not by hand
+# Who a request speaks for, set by the program that writes it and covered by the request's hash. RELAYED: the ones the
+# portal writes as Master Craftsman and the Mac collects. mc_own_words: he wrote it himself; the owner did not
+# (specs/mm13-path2.md section 4). mc_next_step: queued by rule in words he fixed on an earlier assignment (section 5).
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
+ORIGINS = ("agent", "owner_handoff_from_room", *RELAYED_ORIGINS)
 ACTION_MAX = 4000
 ENVELOPE_PURPOSES = ("review", "analysis")      # never "build": a ledger message cannot stand in for task admission (MC front door spec §4.2)
 ENVELOPE_MAX = 40 * 1024
@@ -49,8 +54,9 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
-KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md section 6); one that does not say is an ask
-WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8). Read on the server, which makes them, and on the Mac, which runs them: both must say so
+KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md sections 6 and 8); one that does not say is an ask
+WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8.3). Read on the server, which makes them, and on the Mac, which runs them: both must say so
+WORK_WORDS = "Work only in the worktree and branch this session was started in."      # how the portal's text for a work request sets its bounds
 HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
 ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
@@ -357,7 +363,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
         raise Refused("invalid", "Bad conversation id.")
     if topic_id is not None and not _TID.fullmatch(topic_id):
         raise Refused("invalid", "Bad topic id.")
-    if origin not in ("agent", "owner_message_via_mc", "owner_handoff_from_room"):
+    if origin not in ORIGINS:
         raise Refused("invalid", "Unknown origin.")
     ptr = None
     if pointer is not None:

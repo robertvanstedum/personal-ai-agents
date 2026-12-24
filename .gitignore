@@ -209,3 +209,12 @@ static/public/preview/
 minimoi_portal/static/preview/*.html
 minimoi_portal/static/preview/*/*.html
 minimoi_portal/static/preview/manifest.json
+
+# Private material must not enter this public repository by accident (owner rule, 24 December 2026).
+# In the shared checkout planning-studio/ is a clone of the private planning repository; in every worktree the same
+# path is this repository's public scaffold. New files there are never added by a plain "git add"; the scaffold's
+# tracked files are unaffected. The two data folders are where a request ledger or handoffs would land if a root were
+# ever pointed inside the repository.
+/planning-studio/**
+/data/guild/agent_requests/
+/data/handoffs/

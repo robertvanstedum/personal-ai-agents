@@ -175,7 +175,7 @@ def current_question(root, cid, rid, eid):
     require(row and not row['closed'] and row['needs_you'] and row['needs_you']['event_id'] == eid)
     req = row['request']
     require(req.get('conversation_id') == cid and req.get('from') == 'mc'
-            and req.get('origin') == 'owner_message_via_mc' and req['to'] in ('codex','claude-code','grok')
+            and req.get('origin') in ledger.RELAYED_ORIGINS and req['to'] in ('codex','claude-code','grok')
             and row['needs_you']['actor'] == req['to'])
     return req
 

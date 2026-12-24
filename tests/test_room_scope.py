@@ -45,8 +45,8 @@ def test_a_workshop_meeting_needs_every_other_member_vouched_for(members, expect
     assert owner_private(members) is (expected == OWNER_PRIVATE)                    # what it means is unchanged
 
 
-def test_a_turn_goes_on_only_in_front_of_the_people_it_began_with():
+def test_a_turn_goes_on_only_in_front_of_the_owners_own_team():
     private, workshop, closed = room('robert', 'mc'), room('robert', 'mc', 'codex', standing=BOTH), room('robert', 'x')
-    assert [still_within(OWNER_PRIVATE, m) for m in (private, workshop, closed)] == [True, False, False]
+    assert [still_within(OWNER_PRIVATE, m) for m in (private, workshop, closed)] == [True, True, False]
     assert [still_within(WORKSHOP, m) for m in (private, workshop, closed)] == [True, True, False]
     assert not any(still_within(CLOSED, m) for m in (private, workshop, closed))

@@ -57,7 +57,7 @@ class Refused(ValueError):
 
 
 class OwnerRoomRequired(Refused):
-    """The room is closed (core.room_scope), or someone joined who was not there when the turn began: MC's private
+    """The room is closed (core.room_scope), or someone outside the owner's own team joined during the turn: MC's private
     context and tools stay out."""
     detail, line = 'owner_room_required', CLOSED_ROOM_LINE
 
@@ -211,7 +211,7 @@ class Bridge:
 
     def admitted(self, ids, *, snapshot=False, scope=None):
         """Records' word that this turn may run now. ``scope``: what the turn was admitted under; it then also has to
-        hold still (``still_within``), so nobody who joined later gets an answer made without them."""
+        hold still (``still_within``), so nobody outside the owner's own team who joined later gets the answer."""
         started = time.monotonic()
         status, body = self.records.call('POST', f"/turns/{ids['turn_id']}/heartbeat",
             {'claim_id': ids['claim_id'], 'intent': 'dispatch', 'snapshot': True}, key=str(uuid4()))
@@ -495,7 +495,7 @@ class Bridge:
                     raise ValueError('stream_required')  # no buffered retry or second dispatch
             answer = self.collect(BoundBackend(), req, on_run=run['binding'].attach_run)
             try:
-                self.admitted(ids, scope=scope)         # the watcher looks once a second: nobody who joined since gets this answer
+                self.admitted(ids, scope=scope)         # the watcher looks once a second: an outsider who joined since does not get this answer
             except Exception:
                 self.stop(correlation)
             with self.lock:

@@ -1315,6 +1315,24 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 8
+    },
+    {
+      "capability": "agent.ask.own_words",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "thread_ask_v1",
+      "verify": "agent_request_readback_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 3
     }
   ]
 }
