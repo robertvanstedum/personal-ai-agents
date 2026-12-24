@@ -1250,7 +1250,8 @@ def test_mc_persona_releases_redeploy_the_portal_only():
 
 
 def test_mc_persona_tools_redeploy_nothing():
-    assert classify(["scripts/mc_persona/make_header_release.py", "scripts/mc_persona/project_agents.py"]) == ("documents", ())
+    assert classify(["scripts/mc_persona/make_header_release.py", "scripts/mc_persona/project_agents.py",
+                     "scripts/mc_persona/pin_release.py"]) == ("documents", ())
     assert classify(["scripts/mc_personas/x.py"]) == ("full", ALL_SERVICES)
     assert classify(["scripts/mc_persona/project_agents.py", "minimoi_portal/app.py"]) == ("domain", ("portal",))
 

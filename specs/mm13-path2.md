@@ -1223,3 +1223,95 @@ section 6 was tested with other folders only.
 
 A change to `runner.py` or `commands.py` reaches the connections only when an operator reinstalls them. Nothing says that an
 installed copy is behind.
+
+## 16. Master Craftsman's job role
+
+24 December 2026. Author: Claude Code builder. Issue 974. Built; **the role text is under review**, not pinned, not deployed.
+
+**Why.** No text made anyone responsible for staging. When it got untidy during this build, it was noticed only because a build
+agent happened to look. The owner decided that Master Craftsman's job is to run the workshop well, staging first and production
+too, and to guide the agents in it. We will know it worked when he says so if asked, and asks for the follow-through of a deploy.
+
+### 16.1 What is there
+
+- **Persona release 0.1.38**, a candidate, in `services/mc_operations/personas/mc-chat/releases/`. Its base is 0.1.36, which is
+  pinned. 0.1.37 (from an issue to a build) was never accepted for production, so it is left out and this release carries the role only.
+- **A card, `mc-workshop`:** what he answers for, what he does about it today, and what stays as it is.
+- **One line in his standing text:** "Running the workshop well is your job: see the mc-workshop skill." That text is limited to
+  10,000 characters a turn and had 2 left. Two passages that repeated something gave way: half a sentence in the example of a short
+  answer, and "The tool works on every model route", which the tool says itself. It is now 9,984.
+- **`scripts/mc_persona/pin_release.py`** moves the pin. A release was named by hand in four files. A new card is also needed in his
+  runtime's card list and in the card tool's list of names (two copies), or the line points to a card he cannot open.
+
+**The card names no tool.** His tools differ: production has no work threads, no asks in his own words and no escalation levels
+until the release turns them on. So it says "where you can read them", "where you cannot ask, give the owner the question to
+send" and "at the right level where you can set one".
+
+### 16.2 What it does not give him
+
+No tool, no permission and no clock. He cannot change a host, and the card says so. An ask of his still gives an agent no
+permission it did not have (section 4). Production stays with a ticket, change control and the owner's word.
+
+**Chief of Staff: his alone for now.** Her standing text already says that deployments, what production runs and job health are
+Master Craftsman's, and how to send him the owner's words. A second line would repeat it.
+
+### 16.3 How it deploys
+
+A persona goes last and by itself: everything else of the release is already on staging and accepted. **The portal goes before Master
+Craftsman's container.** The portal serves the cards; the other way round he would for some minutes be pointed to a card that is refused.
+
+**To pin**, on a new branch from the commit staging runs:
+
+```bash
+python3 scripts/mc_persona/pin_release.py 0.1.38
+python3 scripts/registers/persona_voice_register.py
+```
+
+The second writes `docs/registers/`, a protected folder: it needs the owner's word. One test holds the
+pinned number on purpose, `test_0_1_36_is_pinned_everywhere`: change it in the same commit. Then push.
+
+**Staging**, as root on its host, with that commit:
+
+1. `PROMOTE_COMMIT=<sha> PROMOTE_BRANCH=<branch> PROMOTE_RELEASE=<name> PROMOTE_BY=<seat> bash scripts/staging/promote_candidate.sh`.
+   It swaps Chief of Staff's scheduler too, though nothing in it changes.
+2. Then, from `/opt/minimoi-staging/operators/promote-src`:
+
+```bash
+docker build --pull=false --label org.opencontainers.image.revision=<sha> --build-arg MINIMOI_RELEASE_SHA=<sha> \
+  -f docker/mc-agent-container/Dockerfile -t candidate-mc-agent:<sha9> .
+flock -w 2400 /opt/minimoi-staging/uat/.uat.lock \
+  python3 -I -B scripts/staging/clone_container.py minimoi-mc-agent candidate-mc-agent:<sha9> healthcheck
+docker logs minimoi-mc-agent 2>&1 | grep -E "persona 0.1.38 laid out|skills:"
+python3 -I -B scripts/staging/record_delivery.py --release <name> --commit <sha> --branch <branch> --by <seat> \
+  --container minimoi-portal --container minimoi-cos-scheduler --container minimoi-mc-agent
+```
+
+3. In a **new** conversation ask him what his job is, and what he can and cannot see of staging.
+
+**Back:** the same swap with the image of `minimoi-mc-agent-prev`, then the portal with that of `minimoi-portal-prev`, then
+`record_delivery.py` with `--status rolled_back`.
+
+**Production**, on the owner's word: the pin commit is merged with the release, or after it, and the pipeline deploys the portal. When
+that is done, tag the merged commit `mc-agent-v0.1.38-1`; `deploy-mc-agent.yml` builds and deploys his container. The tool policy
+does not change. Back: the pin moved to 0.1.36 and merged, and his earlier tag deployed again with the workflow's own start button.
+
+**What stops meanwhile.** Estimates from `docs/runbooks/dev_fast_update.md`, not measured for this release: the portal and the
+scheduler under 2 minutes each; Master Craftsman 6 to 8 minutes, or 10 to 12 if his runtime does not release its lease when it
+stops. On staging the swap script waits a limited time for his health check: a lease that stays held may end in a rollback to the
+earlier container. Then try again.
+
+### 16.4 What is not done
+
+- **The review.** One round of wording changes is expected. A changed text needs new hashes in the release's `manifest.json`.
+- A round on a clock; a reading of an environment's live state (containers, kept images, test results); being told that a deploy or
+  a test run ended; a record of the rounds. Later releases.
+- **Voice.** The voice card does not mention the job; in a call he may not know it.
+- **Recording a gap.** His tool for that takes only a capability that a domain already lists, and only the owner's words. So
+  the card tells him to propose an issue, which the owner approves.
+- The matching duty of the worker agents, a paragraph in the protected `AGENTS.md`.
+- No model has read the card yet: whether he acts on it is not tested.
+
+### 16.5 Tests
+
+`tests/mc_persona/test_persona_0138.py`: only the role differs from 0.1.36; the container lays the card out read-only; both size limits;
+the card names no tool and the release none that production's policy lacks; the pin moves everywhere and back to the same bytes.
