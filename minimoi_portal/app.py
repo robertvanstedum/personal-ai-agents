@@ -3359,6 +3359,8 @@ def main():
     debug = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
     _notices.start()                 # the one sweep thread; nothing when the notices service is off
     _push.start()                    # the phone push thread (#787); nothing when MINIMOI_PUSH is off
+    from minimoi_portal.guild_ui import escalations as _escalations
+    _escalations.start()             # the escalation rules and their sending; nothing when MINIMOI_ESCALATIONS is off
     app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
 
 

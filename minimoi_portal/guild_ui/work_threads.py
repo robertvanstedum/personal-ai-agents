@@ -537,6 +537,8 @@ def guide(conversation_id):
     text += ["Work threads are on. Asking Codex, Claude Code or Grok (your ask tool, when Robert asks) puts the question straight "
             "on this conversation's work thread: no approval, no send card, do not offer one. The agent reads the whole "
             "thread as it stands when the question is collected, and its answer appears in the thread and in this conversation."]
+    from . import escalations
+    text += escalations.guide()
     if os.getenv("MINIMOI_ENV") == "staging" and os.getenv("MINIMOI_THREAD_RECHECK") == "1":
         text.append("If the owner writes Reply to Claude Code: or Reply to Codex: with a short answer to a pending "
                     "question, call minimoi_agent_ask for that exact recipient. A short answer alone stays in the thread. "

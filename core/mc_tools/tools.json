@@ -1412,6 +1412,61 @@
       }
     },
     {
+      "name": "minimoi_escalate",
+      "capability": "owner.escalate",
+      "label": "Escalate to the owner with a severity",
+      "description": "Raise something to the owner with a level, or change an escalation that is already open. You are the escalation point: an agent reports a problem on its thread and you decide whether the owner must know. Settle what you can yourself first. To raise one give severity, kind, text and, if it is about one work thread, its reference (T- and eight characters; never make one up). S1: something is broken or at risk now. S2: work has stopped and needs his decision. S3: for information. Kinds: production (down or changed unexpectedly), secret (one may be exposed), rights (an agent acted outside its rights), blocked (an item is held and blocks the rest), disagreement (two agents still disagree after one round), spend (past a limit), information (a note, nothing to decide). text is one or two sentences of yours that he reads in MiniMoi. His phone gets only the level, the kind, the thread reference and a fixed line, never your text. Never put a password, a key or private material in it. The same open matter is not raised twice. To change one give escalation (its number, 4 for E-4) with state: acknowledged when you have taken it on, resolved when it is over, or with a new severity. You can close or re-level only what you raised; what the platform raised ends when its cause ends. At most 2 in a turn and 6 in an hour. Not in a meeting, and not when he says to keep it here. The result says it is on the record, not that he has read it.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "severity": {
+            "type": "string",
+            "enum": [
+              "S1",
+              "S2",
+              "S3"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "production",
+              "secret",
+              "rights",
+              "blocked",
+              "disagreement",
+              "spend",
+              "information"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "thread": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "escalation": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "acknowledged",
+              "resolved"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "minimoi_agent_request",
       "capability": "agent.request.typed",
       "label": "Ask a builder to review or analyse",

@@ -30,7 +30,8 @@ ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_vi
 CHANGING = ("build_log_status_v1",)
 # Rules that act without a yes for each use (tier 2, standing). Added only with --owner-approved-change and only because the
 # owner decided it. thread_ask_v1: specs/mm13-path2.md section 4, his decision of 24 December 2026 that MC may ask.
-STANDING = ("thread_ask_v1",)
+# escalate_v1: section 9, his decision of the same day that escalations have a severity and may reach him at any hour.
+STANDING = ("thread_ask_v1", "escalate_v1")
 REF_MAX = 300
 
 

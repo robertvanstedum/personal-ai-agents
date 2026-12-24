@@ -237,6 +237,7 @@ EXPECTED = {
     "/guild-next/api/v1/conversations/<cid>/thread/conclude",
     "/guild-next/api/v1/conversations/<cid>/thread/decide",
     "/guild-next/api/v1/conversations/<cid>/thread/reopen",
+    "/guild-next/api/v1/escalations/<int:no>",
     "/guild-next/api/v1/conversations/<cid>/thread/resume",
     "/guild-next/api/v1/conversations/<cid>/thread/seen",
     "/guild-next/api/v1/conversations/<cid>/thread/stop",

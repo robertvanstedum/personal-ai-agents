@@ -19,7 +19,7 @@ SHOWN = 3
 # counts only, so a turn that quotes it is not one that read untrusted text. minimoi_work_status reads the words.
 KINDS = {"mc_saved": "saved by Master Craftsman", "cos_saved": "saved by Chief of Staff", "mc_proposals": "MC proposal(s)",
          "task_proposals": "task or work card(s)", "notices": "notice(s)", "agent_requests": "agent request(s)",
-         "send_cards": "send card(s)"}
+         "send_cards": "send card(s)", "escalations": "S1/S2"}
 WAITING_KEPT = 24            # block 3 hands over no more of the waiting list than this
 # Block 3 names what it could not see. Some of that is true of every reading (another machine's unpushed work, the
 # Build Log); these starts are records that should have been read, so the part is only partly read.
@@ -119,6 +119,25 @@ def shape(work: tuple, live: tuple) -> dict:
             "urgent": urgent, "complete": not (failed or gaps), "why": why}
 
 
+def with_threads(part: dict, read) -> dict:
+    """The part with what the work threads did and the escalations (specs/mm13-path2.md section 9), after the first line.
+    That they could not be read is said, and the part is then not complete."""
+    try:
+        more = read()
+    except Exception as exc:  # noqa: BLE001 - any failure is named, never left out
+        why = f"not read: work threads and escalations ({type(exc).__name__})"
+        return {**part, "lines": part["lines"] + [why], "complete": False, "why": "; ".join(w for w in (part["why"], why) if w)}
+    return {**part, "lines": part["lines"][:1] + more["lines"] + part["lines"][1:], "urgent": more["urgent"] + part["urgent"]}
+
+
+def threads() -> dict:
+    try:
+        from minimoi_portal.guild_ui import escalations
+    except ImportError:                                  # a portal older than this file still answers
+        return {"lines": [], "urgent": []}
+    return escalations.morning()
+
+
 def main() -> int:
     sys.path.insert(0, APP)
     from minimoi_portal.guild_ui import mc_tools_wiring as wiring
@@ -135,7 +154,7 @@ def main() -> int:
     queue = env.get("GUILD_QUEUE_PATH") or "/app/runtime/guild/build_queue.json"
     readings = wiring.readings_for(env, cfg, base_url=env.get("BASE_URL", ""),
                                    ledger_root=os.path.join(os.path.dirname(queue), "agent_requests"))
-    print(json.dumps(shape(readings.work_status(), readings.live_status()), default=str))
+    print(json.dumps(with_threads(shape(readings.work_status(), readings.live_status()), threads), default=str))
     return 0
 
 
