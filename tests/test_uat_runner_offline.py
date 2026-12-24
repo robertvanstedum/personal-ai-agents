@@ -1059,3 +1059,18 @@ def test_each_partner_answers_his_own_question_once():
     assert "mc spoke 2 times" in uat.match_each_once([*said, {"actor": "mc", "seq": 9}], turns, asked)["problems"]
     assert not uat.match_each_once(said, turns[:1], asked)["ok"]
     assert not uat.match_each_once(said, [*turns, {"addressee": "mc", "trigger_seq": 6, "state": "committed"}], asked)["ok"]
+
+
+def test_b4_a_save_refused_once_and_then_done_counts_as_saved():
+    """Staging, 24 December 2026: MC sent a placeholder id, was told what to send, and saved in the same turn."""
+    reply = ("Saved the working document (wa-cfdd5f56b9af5846b95b7746bb0eece3, rev 1).\n\n"
+             "Platform: in this reply, MC's step \"Saved a working document\" was refused and that try did nothing; "
+             "a later try with the same tool was done.\n"
+             "Platform: in this reply, a tool request of MC's was refused (minimoi_work_save, artifact_revision_conflict): "
+             "The save did not match the document's current revision, so that attempt saved nothing.")
+    m = uat.match_b4_saved(reply)
+    assert m["ok"] and m["recovered"]
+    never = reply.replace("was refused and that try did nothing; a later try with the same tool was done", "was refused, so nothing was done")
+    assert not uat.match_b4_saved(never)["ok"]
+    other = reply + "\nPlatform: Ran a command did not finish."
+    assert not uat.match_b4_saved(other)["ok"]
