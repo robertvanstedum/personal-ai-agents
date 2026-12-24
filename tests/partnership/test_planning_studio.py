@@ -316,7 +316,7 @@ def test_cos_live_bound_chat_creates_reads_updates(setup, tmp_path):
     bindings=BindingStore(tmp_path/'bindings.sqlite3','dev');bindings.start_epoch('e1');bindings.register_instance('a'*32)
     tools=CosTaskTools(platform=TaskClient('http://tasks:8772','tok-platform',session=session),
                        cos=TaskClient('http://tasks:8772','tok-cos',session=session),history=history,
-                       environment=svc.environment,bindings=bindings)
+                       environment=svc.environment)
     client=listener_app(bindings=bindings,writer=StoreWriter(tmp_path/'cos-store','dev'),
                         token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest(),wait_s=0,task_tools=tools).test_client()
     owner_turn(history,bindings,'Create an official Planning Studio initiative for this.',n=1)

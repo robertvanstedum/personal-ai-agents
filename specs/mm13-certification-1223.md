@@ -4,7 +4,7 @@ Serves:       SPEC_CONFER_INFLIGHT_NOTES v0.8; specs/in-flight-notes.md; specs/m
 Purpose:      Whether the 1.3 candidate does on the staging host what its specs promise, with the evidence
 Departs:      Nothing
 Supersedes:   None
-Status:       certification by Claude Code, not the builder, 24 December 2026 (UTC); second section, for 580585596, added the same day; not reviewed
+Status:       certification by Claude Code, not the builder, 24 December 2026 (UTC); second section, for 580585596, and a third on Guildhall meetings, for b4b43c278, added the same day; not reviewed
 ```
 
 # MiniMoi 1.3 staging certification, commit 649918849
@@ -228,3 +228,29 @@ that link word for word, so the check was wrong and was corrected; the reply its
 - Master Craftsman seldom shows a word of his reply in the first 45 seconds of a replay.
 - In one E12 run the two held lines were answered in two replies, not one. The first reply had ended as the second line
   was sent. Nothing was lost.
+
+# Guildhall meetings: who can join, who can read a file, 24 December 2026, staging at b4b43c278
+
+Asked by the owner. Cases E17 and E18, one run, `20261224T030712Z`. Four-way room
+`fa59083d-1c2d-4f92-8052-6c5af84fca56`; MC and CoS alone `43c7c38b-a697-4e86-b865-04821786a748`. Both cases fail.
+
+| Member | Joins | Answers in the four-way meeting | .txt | .docx | .pdf | .txt in the four-way meeting |
+|---|---|---|---|---|---|---|
+| MC | yes | no, refused by rule | yes | yes | no | no |
+| CoS | yes | yes | yes | yes | yes | no |
+| Claude Code | no | no | not testable | not testable | not testable | no |
+| Codex | no | no | not testable | not testable | not testable | no |
+
+- **Claude Code and Codex.** Records on staging knows both: approved, proven on 2 October, credentials not revoked, so the page
+  offers Invite. Nothing runs that would answer. The staging host has no connector for either. The four connectors on the
+  owner's Mac talk to the Mac's own Records and to production. Both invitations timed out after two minutes and no
+  question was picked up. No Prove step is involved. `transport_profile.py` has no address for a Mac connector to reach
+  staging, so either the connectors run on the staging host or that address is added.
+- **Inviting either one costs MC and CoS their access, even if it never joins.** The private-meeting rule counts every member,
+  invited or not (`core/room_scope.py`, `room_approval.owner_private`). MC then answers only with a platform line that he meets
+  with the owner, MC and CoS alone; CoS still talks, without files or tools.
+- **Files against the code.** In the private meeting both partners were given copies: MC's in his evidence folder, CoS's in his
+  inbox. In the four-way meeting neither was: `metadata_only`, the file's name and no content. This matches the code. The code
+  gives Claude Code and Codex verified copies, by their own credential, once a connector runs; not seen live.
+- **MC and PDF.** MC was given the PDF but said he cannot read it. Only Word files get a plain-text copy beside them
+  (`mc_rooms_bridge.meeting_files`). Tried once, with a one-page PDF with real text; a scan was not tried.

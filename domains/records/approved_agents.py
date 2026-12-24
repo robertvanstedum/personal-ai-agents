@@ -10,6 +10,7 @@ from uuid import uuid4
 from domains.records.platform_access import PlatformAccess, AccessError, hashed, stamp
 
 AGENTS = {'cos': 'Chief of Staff', 'mc': 'Master Craftsman', 'claude-code': 'Claude Code', 'codex': 'Codex'}
+WORKSHOP_AGENTS = ('claude-code', 'codex')
 OPERATIONS = ['read', 'post', 'receipt', 'upload', 'link', 'rsvp']
 
 
@@ -25,6 +26,57 @@ def allowed(db, agent):
 def turn_allowed(db, turn):
     row = approval(db, turn['addressee'])
     return row is None or (row['state'] == 'active' and turn['approval_generation'] == row['generation'])
+
+
+def workshop_agent(db, agent):
+    """Is this member one of the owner's own workshop agents, in good standing now? The owner approved it, it holds the
+    credential of that approval, and it has proven it answers. The portal and cos-scheduler open a partner's context
+    and read tools on this fact (core/room_scope.py), so an agent never adopted ("legacy") does not count."""
+    if agent not in WORKSHOP_AGENTS:
+        return False
+    row = approval(db, agent)
+    if row is None or row['state'] != 'active' or not row['member_id']:
+        return False
+    credential = PlatformAccess.lookup(db, credential_id=row['member_id'])
+    if not credential or credential['id'] != agent or credential['scope'] != 'membership':
+        return False
+    card = db.execute('SELECT proven_at FROM teammates WHERE principal=?', (agent,)).fetchone()
+    return bool(card and card['proven_at'])
+
+
+def _reads_already(db, actor, room):
+    """Can this member read the room without having accepted? An approved agent cannot (PlatformAccess.enforce), but a
+    person signed in through the portal, an older key, or one granted this room is asked for no acceptance."""
+    if db.execute("SELECT 1 FROM principals WHERE id=? AND kind='human'", (actor,)).fetchone():
+        return True
+    for row in db.execute('''SELECT c.id FROM client_credentials c JOIN client_installations i ON i.id=c.installation
+            WHERE i.principal=? AND c.revoked IS NULL''', (actor,)).fetchall():
+        key = PlatformAccess.lookup(db, credential_id=row['id'])
+        if key and (key['legacy'] or 'read' in json.loads(key['grants'] or '{}').get(room, [])):
+            return True
+    return False
+
+
+def room_members(db, room):
+    """Who is in the meeting, with Records' word on the workshop agents among them. An invitation that was not accepted
+    changes nothing for the partners, so it is not listed; the exception is a member who can read the room already."""
+    from domains.records.meetings import rsvp_of
+    rows = []
+    for row in [dict(r) for r in db.execute('SELECT actor AS id,role FROM members WHERE room=?', (room,))]:
+        if rsvp_of(db, room, row['id'])['rsvp'] != 'accepted' and not _reads_already(db, row['id'], room):
+            continue
+        if workshop_agent(db, row['id']):
+            row['standing'] = 'workshop_agent'
+        rows.append(row)
+    return rows
+
+
+def partners_read_here(db, room, owner='robert'):
+    """Only the owner, his partners, and workshop agents in good standing are in the room. The same rule as
+    core/room_scope.py, which this image does not hold."""
+    rows = room_members(db, room)
+    people = [r for r in rows if r.get('standing') != 'workshop_agent']
+    return bool(people) and all(r['id'] in (owner, 'mc', 'cos') for r in people)
 
 
 class ApprovedAgents:

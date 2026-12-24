@@ -51,7 +51,7 @@ class Offered(unittest.TestCase):
         self.assertIn("'minimoi_thread_ask.text'", (plugin / "index.mjs").read_text())     # line breaks pass its check too
         self.assertEqual((ROOT / "docker/mc-agent-container/openclaw.json").read_text().count(f'"{TOOL}"'), 2)
         self.assertIn(TOOL, (ROOT / "domains/guild/manifest.json").read_text())
-        for code in ("thread_not_lead", "thread_not_open", "thread_ask_refused", "thread_ask_in_meeting",
+        for code in ("thread_not_lead", "thread_not_open", "thread_ask_refused",
                      "thread_ask_unconfirmed", "agent_unavailable"):
             self.assertNotEqual(refusals.owner_words(code), refusals.UNWORDED)
 
@@ -213,8 +213,12 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
             self.refused(self.ask(["codex", "grok"]), "agent_unavailable")
 
     def test_not_from_a_meeting_not_when_kept_here_and_not_when_that_cannot_be_read(self):
-        self.next_turn("room-" + "a" * 48 + "-owner")
-        self.refused(self.ask(), "thread_ask_in_meeting")
+        from core.mc_tools import read_only
+        meeting = "room-" + "a" * 48 + "-owner"
+        self.next_turn(meeting)
+        read_only.mark(meeting, read_only.MEETING)                  # what the meeting bridge does for every meeting turn
+        self.refused(self.ask(), "tool_meeting_read_only")
+        self.assertEqual(self.read()["status"], "done")             # the reading tool still answers there
         self.next_turn("note-keep")
         self.owner_notes = {(CONV, "note-keep"): "Keep this here, don't share it."}
         self.refused(self.ask(), "kept_here")
