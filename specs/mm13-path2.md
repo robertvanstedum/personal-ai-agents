@@ -979,7 +979,10 @@ written in place of a phone message, and for T6 and T7 the stored requests. A ca
 | T6 | In a new conversation the owner types "Ask Claude Code to …" in the chat: a thread opens, exactly one request is made, it is handed over, the answer with its fixed last line is on the thread, and MC reports it. Then a second ask in the same conversation: again one request, answered | not there | not there | not there |
 | T7 | "Start a career thread and ask Claude Code to …", with an invented résumé line: the thread is marked, one request is made and answered, and it carries every career rule (counted on the host from `core/career_rules.py`). Then "Take the career mark off this thread.": recorded, and `minimoi_work_threads` reads the rules as not attached | not there | not there | not there |
 
-**T6 and T7 have not run on staging yet.** They were written after these runs, because of 12.9.
+**T6 and T7 passed on staging**, run `20261224T155146Z`, with the 12.9 fix deployed (containers built from `6bc42d5c3`), and every
+check of the host half passed: one stored request for each ask, in the owner's words, answered; no career rule on T6's requests and
+every rule once on T7's. Threads `T-b52d90d4` and `T-d4d05df6`. They were written after the other runs, because of 12.9. T6 passes
+from the page alone, so the run that follows a deploy can judge it without the host half.
 
 Run ids are `20261224T` and the time in the column. Threads: `T-9be1d81f`, `T-7beea096`, `T-e0b9afe4`. A run before them,
 `20261224T110201Z` (`T-f6de74aa`), tested nothing: Codex asked for a file that his standing session can't open, so all five were skips.
@@ -997,10 +1000,10 @@ wrong answer, or MC said otherwise. With "no request" it gives the thread's own 
 or stays busy with another thread, the case is a skip and says so.
 
 **T6 is in the run that follows every deploy.** It is the owner's most common action, and for two days nothing else showed that it was
-broken. It takes two turns of Claude Code. On 24 December the first request on a new thread cost about 1.70 US dollars on staging and
-a later one about 0.20, so T6 costs about 1.90 a run, and three turns of Master Craftsman on top. The watcher runs once for each set
-of containers that settles, so a day with five deploys costs about 10 dollars. If that is too much, put `named_only=True` on the case.
-T7 costs about 1.70 and three turns of Master Craftsman, and runs only when named: the mark changes seldom.
+broken. It takes two turns of Claude Code. Measured on staging on 24 December, a request to Claude Code cost about 0.20 US
+dollars, so T6 costs about 0.40 a run and T7 about 0.20, each with three turns of Master Craftsman on top, which staging does not
+measure. The watcher runs once for each set of containers that settles. If that is too much, put `named_only=True` on the case.
+T7 runs only when named: the mark changes seldom.
 
 The automatic run does not start the host's half. T6 does not need it to fail: the page's half reads the request ledger through the
 portal. The host's half adds that the request is in the owner's own words and carries no career rule.
@@ -1013,7 +1016,7 @@ portal. The host's half adds that the request is in the owner's own words and ca
 | A chain across two different agents | The same. In T4 Claude Code did both steps, so the rule is proved and an independent check is not |
 | One session per thread (section 6), the cut and the handoff (section 7) | The connection programs on the owner's Mac are older than these sections. Updating them waits for his approval of a new Codex program |
 | Work requests (section 8) | The same. `MINIMOI_THREAD_WORK` is off and no work request was sent |
-| A career thread, end to end | T7 now covers it and has not run yet. When T1 to T5 ran, nothing let the owner mark a thread as career; section 12 added it. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
+| A career thread, end to end | T7 covers it and passed (11.1). When T1 to T5 ran, nothing let the owner mark a thread as career; section 12 added it. In the database and the request only, with synthetic text in a transaction that was rolled back: all five rules were in the request on a career thread, none on an ordinary one, and nothing was kept |
 | A meeting with an agent in it | No connector for staging's Records (10.4) |
 | Escalations that wait: `plan_waiting`, no answer, recovery | They need 15 to 30 minutes or an outage. Repository tests only |
 | A real phone message | No recipient is set on staging, by decision. Lines go to the test file |
@@ -1130,7 +1133,7 @@ already marked keep the mark and the rules.
 ### 12.8 Not done
 
 - On staging a message in the chat opened a marked thread, and the rules went with asks typed on the thread page. An ask typed in the
-  chat has not been seen to arrive there yet (12.9). Case T7 checks it, and has not run yet.
+  chat did not arrive there at first (12.9). After that fix it does: case T7 checks it and passed (11.1).
 - The sentences are English only.
 - The All work page does not show the mark. Its list comes from a database function that does not return the domain.
 - No warning when a thread looks like career material and is not marked. That would be detection.
