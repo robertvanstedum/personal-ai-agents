@@ -123,6 +123,9 @@ class GitHubIssues:
         return result[0], message, result[2]
 
     def _text_page(self, body, offset, digest, data, continuation):
+        """One page of a description or a source file. The model is given the message only, never the data, so each fact
+        in it has a label: with the title on a bare line, MC gave the first line of the text as the title
+        (specs/mm13-path2.md section 10.2)."""
         if len(body.encode("utf-8")) > TEXT_BYTES:
             return "too_large", "GitHub text exceeds the bounded reader; no complete text was read.", {}
         actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
@@ -134,9 +137,12 @@ class GitHubIssues:
         next_args = {**continuation, "offset": end, "digest": actual} if end < len(body) else None
         data = {**data, "offset": offset, "end": end, "total_chars": len(body), "sha256": actual,
                 "text": body[offset:end], "next": next_args, "complete": next_args is None}
-        message = (f"{self.head}\n{data.get('title', data.get('path', 'GitHub text'))}\n{data['url']}\n"
-                   f"Kind: {data.get('kind', 'source')}; state: {data.get('state', 'exact commit')}. "
-                   f"Characters {offset}:{end} of {len(body)}; SHA-256 {actual}.\n")
+        if "title" in data:
+            facts = (f"Title: {data['title']}\nNumber: #{data['number']}\nKind: {data['kind']}\nState: {data['state']}\n"
+                     f"URL: {data['url']}\nThe text below is the description. Its first line is not the title.\n")
+        else:
+            facts = f"Path: {data['path']}\nKind: source\nState: exact commit\nURL: {data['url']}\n"
+        message = f"{self.head}\n{facts}Characters {offset}:{end} of {len(body)}; SHA-256 {actual}.\n"
         if data.get('head_sha'):
             message += f"PR head {data['head_sha']}; base {data.get('base_sha')}.\n"
         message += f"BEGIN GITHUB DATA\n{body[offset:end]}\nEND GITHUB DATA\n"

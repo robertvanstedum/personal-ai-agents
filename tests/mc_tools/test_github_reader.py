@@ -44,6 +44,28 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(reader.issue(7, offset=1, digest='0'*64)[0], 'source_changed')
         self.assertEqual(reader.issue(7, offset=len(body)+1, digest=data['sha256'])[0], 'invalid_window')
 
+    def test_the_title_cannot_be_taken_for_the_first_line_of_the_text(self):
+        """Staging E19, 24 December 2026: asked for the exact title, MC gave the first line of the description."""
+        body = '**Step 1d.** MC gets web fetch.\n\nTitle: not this one'
+        reader = self.reader(lambda url, _: Reply([] if url.endswith('/comments') else
+                                                  {'state': 'closed', 'title': 'MC fetches\nweb pages', 'body': body}))
+        _, message, data = reader.issue(584)
+        facts, text = message.split('BEGIN GITHUB DATA\n')
+        self.assertEqual(facts.splitlines()[1:7], [
+            'Title: MC fetches web pages', 'Number: #584', 'Kind: issue', 'State: closed',
+            'URL: https://github.com/' + DEFAULT_REPO + '/issues/584',
+            'The text below is the description. Its first line is not the title.'])
+        self.assertTrue(text.startswith(body))
+        self.assertEqual((data['title'], data['number'], data['state'], data['text']), ('MC fetches web pages', 584, 'closed', body))
+
+    def test_a_source_file_is_labelled_by_its_path(self):
+        raw = b'# A heading\n'
+        reader = self.reader(lambda *_: Reply({'type': 'file', 'path': 'a.md', 'encoding': 'base64', 'size': len(raw),
+                                               'content': base64.b64encode(raw).decode()}))
+        message = reader.source(REF, 'a.md')[1]
+        self.assertIn('\nPath: a.md\nKind: source\nState: exact commit\nURL: ', message)
+        self.assertNotIn('Title:', message)
+
     def test_pr_status_and_links_not_issue_status_guess(self):
         def response(url, _):
             if url.endswith('/comments'):return Reply([])
