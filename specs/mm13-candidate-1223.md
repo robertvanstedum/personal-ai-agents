@@ -195,3 +195,20 @@ and is not in the candidate yet.
 - Not exercised on staging: issue writing, the end-to-end build, the call voices.
 - The partners' own containers and the gateway are not built from the candidate commit.
 - Chief of Staff calls a delivered file "pending".
+
+## 10. Specs this release names
+
+Per the development method (line 5: the spec ships with the code, at the exact revision shipped). Sections 6 to 9
+were written by Claude Code on 24 December 2026, from the builders' reports and the staging evidence, in the same
+branch as the code. The intent they tie back to is the 1.3 fast follow (tracker 966, INIT-2026-0026): the owner can
+write to a partner while it is still answering, and 1.3 gives the best performance and use for the owner and for both
+partners.
+
+| Spec | What it covers |
+|---|---|
+| `specs/in-flight-notes.md` | Lines sent while a partner is writing: held lines, Send, Send now, command first, Retry; section 16, Send now across chats |
+| `specs/mm13-candidate-1223.md` | This file: what the candidate contains, decisions, host settings, checks, open items |
+| `specs/mm13-certification-1223.md` | The independent certification: cases, runs, verdicts of 24 December |
+| `docs/specs/spec_770_approval_and_send_now_2026-12-03.md` | Approval cards and Send now, as changed by this candidate |
+
+The revision is the candidate's commit at release; the release record names it.
