@@ -1461,7 +1461,8 @@ class ToolService:
 
     def _register_effect(self, caller, b, op, capability, canonical, write, code):
         """Tier-2 file effect on MC's work register (§10.1): dispatched receipt first, the store's own request-id
-        idempotent save, read-back by that request id, then the receipt finished. A retry never saves twice."""
+        idempotent save, read-back by that request id, then the receipt finished. A retry never saves twice
+        and answers with the first save's reference and revision, however much later it comes."""
         from core.work_registers import RegisterRefused, RegisterUncertain
         req = effects.request(capability, canonical)
         effect = lease = None
@@ -1480,7 +1481,10 @@ class ToolService:
                 # The card may be on disk: that is "unknown" below, never a refusal that invites a second one.
                 if isinstance(exc, RegisterUncertain) or str(exc) == "register_prior_publication_uncertain":
                     raise
-                refusal = str(exc)
+                # ``op`` is made from the whole request, so a save already kept under it is this same request. Only the
+                # composed card differs (the second it was observed, the day it closed): the first save is the answer.
+                if str(exc) != "register_idempotency_conflict":
+                    refusal = str(exc)
         except Exception:
             _log.exception("mc tools: register %s outcome unknown", capability)
             if effect is not None:
