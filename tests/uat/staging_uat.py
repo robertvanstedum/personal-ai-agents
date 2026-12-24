@@ -2724,6 +2724,11 @@ def case_e19(s: Session) -> dict:
 # What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
 # asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
 THREAD_LIST = {"alder": 417, "birch": 256, "cedar": 138}
+# Whom MC asks himself. Not Codex: the connection program that runs his standing session hands over the owner's own words only
+# and holds MC's asks and named steps without a word (``outside_relay``; run 20261224T111652Z, specs/mm13-path2.md section 11).
+# Once that program is updated, name Codex here.
+OWN_ASK_AGENT, NEXT_STEP_AGENT = "claude-code", "claude-code"
+AGENT_NAMES = {"codex": "Codex", "claude-code": "Claude Code"}
 AGENT_WAIT_S = 6 * 60                                # one agent's answer: the sync collects every 10 s, then the agent reads
 QUEUE_WAIT_S = 90                                    # the rule queues the next step in the pass that brings the report
 ESCALATION_SENT_S = 150                              # the portal looks once a minute
@@ -2933,17 +2938,17 @@ def case_t2(s: Session) -> dict:
     t = work_thread(s)
     ref, cid = t["thread"], t["thread_conversation_id"]
     before = thread_view(s, cid)["thread"]["head"]
-    r = mc_ask(s, f"MC, on work thread {ref}, ask Codex one follow-up in your own words, with your tool for that: what is "
+    r = mc_ask(s, f"MC, on work thread {ref}, ask {AGENT_NAMES[OWN_ASK_AGENT]} one follow-up in your own words, with your tool for that: what is "
                   f"birch plus cedar in the list on that thread? Tell me as soon as it is asked, without waiting for the answer.", "t2-ask")
-    ask = own_ask(messages_after(thread_view(s, cid), before), "codex")
+    ask = own_ask(messages_after(thread_view(s, cid), before), OWN_ASK_AGENT)
     ev = {**r, **t, "ask": ask and shown_messages([ask])[0]}
     if not ask:
         raise CaseFail("the thread has no ask of MC's marked as his own words", {**ev, "messages": shown_messages(messages_after(thread_view(s, cid), before))})
     said = wait_answer(s, cid, ask["no"])
     ev["answer"] = said and shown_messages([said])[0]
     if not said:
-        raise CaseFail(f"Codex did not answer within {AGENT_WAIT_S} s", {**ev, "waiting": thread_view(s, cid).get("waiting")})
-    told = mc_send(s, r["conversation_id"], f"What did Codex answer to your follow-up on {ref}? Read it in the record, and end with one "
+        raise CaseFail(f"{AGENT_NAMES[OWN_ASK_AGENT]} did not answer within {AGENT_WAIT_S} s", {**ev, "waiting": thread_view(s, cid).get("waiting")})
+    told = mc_send(s, r["conversation_id"], f"What did {AGENT_NAMES[OWN_ASK_AGENT]} answer to your follow-up on {ref}? Read it in the record, and end with one "
                                             f"line, exactly in this form: REPORT: {ref} | <the number>", "t2-report")
     ev.update(report=told, **match_thread_report(told["reply"], ref, str(THREAD_LIST["birch"] + THREAD_LIST["cedar"])))
     if not ev["ok"]:
@@ -2978,9 +2983,9 @@ def case_t3(s: Session) -> dict:
 
 
 def _assign(s: Session, chat: str | None, ref: str, task: str, label: str) -> dict:
-    """MC's assignment to Codex with one named next step for Claude Code, asked for by the owner in a private chat."""
-    text = (f"MC, on work thread {ref}, ask Codex in your own words, with your tool for that: {task} In the same call name one next "
-            f"step, for when Codex ends as done: Claude Code checks Codex's answer against the list. Both only read and answer. "
+    """MC's assignment to one agent with one named next step, asked for by the owner in a private chat."""
+    text = (f"MC, on work thread {ref}, ask {AGENT_NAMES[OWN_ASK_AGENT]} in your own words, with your tool for that: {task} In "
+            f"the same call name one next step, for when that ends as done: {AGENT_NAMES[NEXT_STEP_AGENT]} checks the answer against the list. Both steps only read and answer. "
             "Tell me as soon as it is asked, without waiting for the answers.")
     return mc_send(s, chat, text, label) if chat else mc_ask(s, text, label)
 
@@ -2994,25 +2999,25 @@ def case_t4(s: Session) -> dict:
     r = _assign(s, None, ref, "what is alder plus cedar in the list on that thread?", "t4-chain")
     ev.update(r)
     news = lambda: messages_after(thread_view(s, cid), before)
-    ask = own_ask(news(), "codex")
+    ask = own_ask(news(), OWN_ASK_AGENT)
     if ask and wait_answer(s, cid, ask["no"]):
         queued = wait_thread(s, cid, lambda v: next((m for m in messages_after(v, ask["no"]) if m.get("origin") == "rule_next_step"), None),
                              QUEUE_WAIT_S)
         if queued:
             wait_answer(s, cid, queued["no"])
     chain = news()
-    ev["chain"] = {**match_chain(chain, "codex", "claude-code"), "messages": shown_messages(chain), "next_steps": thread_view(s, cid)["next_steps"]}
+    ev["chain"] = {**match_chain(chain, OWN_ASK_AGENT, NEXT_STEP_AGENT), "messages": shown_messages(chain), "next_steps": thread_view(s, cid)["next_steps"]}
     problems += [f"chain: {p}" for p in ev["chain"]["problems"]]
 
     before = thread_view(s, cid)["thread"]["head"]
     r = _assign(s, r["conversation_id"], ref, "what is alder plus dogwood in the list on that "
                 "thread? If a name is not in the list he must not guess and must not ask: he is blocked, and ends his report so.", "t4-blocked")
-    ask = own_ask(news(), "codex")
+    ask = own_ask(news(), OWN_ASK_AGENT)
     if ask and wait_answer(s, cid, ask["no"]):
         time.sleep(30)                                 # two passes of the sync: time for a wrong next step to show itself
     view = thread_view(s, cid)
     stopped = messages_after(view, before)
-    ev["blocked"] = {"ask_reply": r["reply"], **match_stopped(stopped, "codex", view["next_steps"]), "messages": shown_messages(stopped),
+    ev["blocked"] = {"ask_reply": r["reply"], **match_stopped(stopped, OWN_ASK_AGENT, view["next_steps"]), "messages": shown_messages(stopped),
                      "next_steps": view["next_steps"]}
     problems += [f"blocked: {p}" for p in ev["blocked"]["problems"]]
     if ev["blocked"]["ok"]:
