@@ -86,7 +86,7 @@ def read_tools() -> list[dict]:
 
 
 def _release(release: str | None) -> str:
-    return release or os.environ.get("MINIMOI_MC_PERSONA_RELEASE", "0.1.36")
+    return release or os.environ.get("MINIMOI_MC_PERSONA_RELEASE", "0.1.38")
 
 
 def _persona_dir(release: str | None, root: str | None) -> Path:
