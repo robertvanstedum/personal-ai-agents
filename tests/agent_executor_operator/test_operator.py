@@ -1,11 +1,13 @@
 """Durable synthetic engine only. No Docker, network, credentials or providers."""
 import base64
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime,timedelta,timezone
 import hashlib
 import json
 import multiprocessing
 import os
+import signal
 import sqlite3
 import time
 from uuid import uuid4
@@ -36,25 +38,25 @@ def qualified(profile,intent):return True # TEST ONLY independent synthetic evid
 class Engine:
     def __init__(self,path):
         self.path=str(path);self.lose_create=False;self.lose_start=False;self.bad_stop=False
-        with sqlite3.connect(self.path,timeout=1) as c:
+        with sqlite3.connect(self.path,timeout=5) as c:
             c.execute('CREATE TABLE IF NOT EXISTS containers (id TEXT PRIMARY KEY,name TEXT UNIQUE,body TEXT)')
     def create(self,plan):
         cid=hashlib.sha256(plan['name'].encode()).hexdigest()
         info=dict(id=cid,spec=plan,stopped=False,exit_code=None,descendants_empty=False,starts=0,stdout='',stderr='',complete=False,truncated=False)
-        with sqlite3.connect(self.path,timeout=1) as c:c.execute('INSERT INTO containers VALUES (?,?,?)',(cid,plan['name'],json.dumps(info)))
+        with sqlite3.connect(self.path,timeout=5) as c:c.execute('INSERT INTO containers VALUES (?,?,?)',(cid,plan['name'],json.dumps(info)))
         if self.lose_create:raise OSError('synthetic acknowledgment loss')
         return cid
     def find(self,name):
-        with sqlite3.connect(self.path,timeout=1) as c:
+        with sqlite3.connect(self.path,timeout=5) as c:
             row=c.execute('SELECT body FROM containers WHERE name=?',(name,)).fetchone()
             return json.loads(row[0]) if row else None
     def inspect(self,cid):
-        with sqlite3.connect(self.path,timeout=1) as c:
+        with sqlite3.connect(self.path,timeout=5) as c:
             row=c.execute('SELECT body FROM containers WHERE id=?',(cid,)).fetchone()
             if row is None:raise OSError('missing synthetic identity')
             return json.loads(row[0])
     def change(self,cid,fn):
-        with sqlite3.connect(self.path,timeout=1) as c:
+        with sqlite3.connect(self.path,timeout=5) as c:
             c.execute('BEGIN IMMEDIATE');row=c.execute('SELECT body FROM containers WHERE id=?',(cid,)).fetchone()
             body=json.loads(row[0]);fn(body);c.execute('UPDATE containers SET body=? WHERE id=?',(json.dumps(body),cid))
     def start(self,cid,brief):
@@ -75,7 +77,7 @@ class Engine:
         r=self.inspect(cid)
         return r['stdout'].encode(),r['stderr'].encode(),r['complete'],r['truncated']
     def all(self):
-        with sqlite3.connect(self.path,timeout=1) as c:return [json.loads(r[0]) for r in c.execute('SELECT body FROM containers')]
+        with sqlite3.connect(self.path,timeout=5) as c:return [json.loads(r[0]) for r in c.execute('SELECT body FROM containers')]
 
 
 def monitor(root,engine_path,profile,boot,stop,operator_id='synthetic-operator'):
@@ -258,6 +260,51 @@ def test_dead_watchdog_denies_launch(rig):
     assert op.engine.all()==[]
 
 
+@contextmanager
+def busy(path,seconds,mode='IMMEDIATE'):
+    """Another process holds this SQLite file for a moment, as one slow write to disk does."""
+    import threading
+    held=threading.Event()
+    def hold():
+        c=sqlite3.connect(path,timeout=5,isolation_level=None);c.execute('BEGIN '+mode);held.set()
+        time.sleep(seconds);c.rollback();c.close()
+    holder=threading.Thread(target=hold);holder.start()
+    try:
+        assert held.wait(6);yield
+    finally:holder.join()
+
+
+def test_a_busy_store_during_a_launch_does_not_make_it_uncertain(rig,monkeypatch):
+    op,i,p,_,_=rig;real=op.engine.start;held=[]
+    def start(cid,brief):
+        real(cid,brief)
+        if brief is not None:held.append(busy(op.store.path,.8));held[0].__enter__()
+    monkeypatch.setattr(op.engine,'start',start)
+    try:assert op.launch(i,p()).state=='running'
+    finally:held[0].__exit__(None,None,None)
+    row=op.store.get(i.launch_id);assert not row['ambiguous'] and not row['stop']
+
+
+def test_a_busy_store_does_not_hide_how_the_launch_ended(rig):
+    op,i,p,_,_=rig;op.launch(i,p())
+    with paused_monitor(rig):
+        natural_cli_exit(op)
+        with busy(op.store.path,.8):obs=op.reconcile(i)
+    assert obs.state=='terminated' and obs.logs_complete and all(x.exit_code==0 for x in obs.containers)
+
+
+def test_a_late_watchdog_is_waited_for_and_a_silent_one_still_refuses(rig):
+    import threading
+    op,i,p,process,_=rig
+    with paused_monitor(rig):
+        time.sleep(1.1)                                                                      # the last beat is too old
+        with pytest.raises(op.c.OperatorUnavailable):op.launch(i,p())
+        assert op.engine.all()==[] and op.store.get(i.launch_id) is None
+        later=threading.Timer(.3,os.kill,(process.pid,signal.SIGCONT));later.start()
+        try:assert op.launch(i,p()).state=='running'
+        finally:later.join()
+
+
 def test_independent_watchdog_expires_without_controller(rig):
     op,i,p,_,_=rig;op.launch(i,p(.5))
     deadline=time.monotonic()+3
@@ -402,7 +449,7 @@ def test_delayed_start_after_stopped_snapshot_is_not_terminal(rig,monkeypatch):
 def test_stop_snapshot_cannot_terminalize_a_late_start_ack(rig,monkeypatch):
     """Valid stopped snapshots become stale when an outstanding start settles."""
     from concurrent.futures import ThreadPoolExecutor
-    import threading,signal
+    import threading
     op,i,p,watchdog,_=rig
     in_start=threading.Event();start_release=threading.Event();snapshot=threading.Event()
     snapshot_release=threading.Event();acked=threading.Event();launch_release=threading.Event()
@@ -429,7 +476,7 @@ def test_stop_snapshot_cannot_terminalize_a_late_start_ack(rig,monkeypatch):
             assert in_start.wait(2)
             # Freeze the independently tested periodic monitor to expose this
             # observer's exact stale-snapshot window deterministically.
-            os.kill(watchdog.pid,signal.SIGSTOP);suspended=True
+            freeze(op,watchdog);suspended=True
             stop=stops.submit(op.terminate,i,'stop');assert snapshot.wait(2)
             start_release.set();assert acked.wait(2)
             cli=next(x for x in op.engine.all() if x['spec']['role']=='cli')
@@ -479,12 +526,16 @@ def test_terminal_compare_and_set_refuses_later_start(rig,monkeypatch):
     assert all(row['starts']==0 for row in op.engine.all())
 
 
-from contextlib import contextmanager
+def freeze(op,process):
+    """Stop the watchdog between its transactions. Stopped inside one, it would keep that file locked."""
+    with sqlite3.connect(op.store.path,timeout=5) as store,sqlite3.connect(op.engine.path,timeout=5) as engine:
+        store.execute('BEGIN IMMEDIATE');engine.execute('BEGIN EXCLUSIVE')
+        os.kill(process.pid,signal.SIGSTOP);os.waitpid(process.pid,os.WUNTRACED)
+
 
 @contextmanager
 def paused_monitor(rig):
-    import signal
-    process=rig[3];os.kill(process.pid,signal.SIGSTOP)
+    process=rig[3];freeze(rig[0],process)
     try:yield
     finally:os.kill(process.pid,signal.SIGCONT)
 
