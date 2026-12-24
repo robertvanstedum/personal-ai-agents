@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Switch one agent connection on this Mac to one session for each work thread, or back to its one standing session (specs/mm13-path2.md section 6).
+
+  thread_sessions.py on  --label ai.minimoi.connection.claude-code --code DIR [--apply]
+  thread_sessions.py off --label ai.minimoi.connection.claude-code            [--apply]
+
+Without --apply it prints what it would do and changes nothing. DIR is the folder of the MiniMoi code the connection runs from then on.
+
+on:  stops the launch agent, puts the standing session's record away (connection/<agent>/retired/), rewrites the launch file to run DIR's connection with
+     --thread-sessions and without a standing session, and starts it. The launch file as it was is kept in ~/.minimoi/thread-sessions/. If a step fails, the old
+     launch file is put back and started.
+off: stops it, puts the standing record and the old launch file back, and starts it. The threads' own sessions stay on disk, unused.
+
+Everything else in the launch file stays: the pinned program, the workspace, the tools or sandbox, the cost cap. No right is added.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DROPPED = ("--session-id", "--thread-id")
+
+
+class Stop(Exception):
+    pass
+
+
+def launchctl(*args: str) -> int:
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True, timeout=60).returncode
+
+
+def places(label: str) -> tuple[Path, Path]:
+    return Path.home() / "Library/LaunchAgents" / f"{label}.plist", Path.home() / ".minimoi/thread-sessions" / f"{label}.plist"
+
+
+def switched(args: list[str], code: Path) -> list[str]:
+    """The connection's command line on ``code``, with thread sessions and no standing session. ``args`` is [python, script, options…, run, --start]."""
+    if len(args) < 4 or not args[1].endswith("/scripts/agent_connection.py") or args[-2:] != ["run", "--start"]:
+        raise Stop("this launch file does not run an agent connection")
+    if "--thread-sessions" in args:
+        raise Stop("thread sessions are on already; switch them off first to move to other code")
+    kept, skip = [], False
+    for a in args[2:-2]:
+        if not skip and a not in DROPPED:
+            kept.append(a)
+        skip = not skip and a in DROPPED
+    return [args[0], str(code / "scripts/agent_connection.py"), *kept, "--thread-sessions", "run", "--start"]
+
+
+def connection(args: list[str], command: str) -> None:
+    """Run one of the connection's own operator commands with the same options. It refuses while the connection still runs, so a slow stop is waited for."""
+    for wait in (1, 2, 4, 8, 0):
+        done = subprocess.run([*args[:-2], command], capture_output=True, text=True, timeout=60)
+        if done.returncode == 0:
+            print(f"  {command}: {done.stdout.strip()}")
+            return
+        if "is running" not in done.stderr:
+            break
+        time.sleep(wait)
+    raise Stop(f"{command}: {done.stderr.strip()[-300:]}")
+
+
+def stop_job(label: str) -> None:
+    launchctl("bootout", f"gui/{os.getuid()}/{label}")          # not loaded is fine: the connection's own lock says whether it still runs
+
+
+def start_job(plist: Path) -> None:
+    for wait in (1, 2, 4, 0):                                    # just after a bootout, launchd can refuse for a moment
+        if launchctl("bootstrap", f"gui/{os.getuid()}", str(plist)) == 0:
+            return
+        time.sleep(wait)
+    raise Stop(f"launchd did not start {plist}")
+
+
+def write(plist: Path, raw: bytes) -> None:
+    fresh = plist.with_suffix(".new")
+    fresh.write_bytes(raw)
+    os.chmod(fresh, 0o600)
+    os.replace(fresh, plist)
+
+
+def on(label: str, code: Path, apply: bool) -> None:
+    plist, kept = places(label)
+    raw = plist.read_bytes()
+    doc = plistlib.loads(raw)
+    old = doc["ProgramArguments"]
+    new = switched(old, code)
+    if not Path(new[1]).is_file():
+        raise Stop(f"there is no connection code in {code}")
+    standing = "--session-id" in old or (Path(old[old.index("--root") + 1]) / "connection" / old[old.index("--agent") + 1] / "identity.json").exists()
+    print(f"{label}\n  code: {old[1]} -> {new[1]}\n  standing session: {'put away' if standing else 'there is none'}\n  thread sessions: on")
+    if not apply:
+        return
+    kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    write(kept, raw)
+    stop_job(label)
+    try:
+        if standing:
+            connection(new, "retire-standing")
+        write(plist, plistlib.dumps({**doc, "ProgramArguments": new}))
+        start_job(plist)
+    except (Stop, OSError, subprocess.SubprocessError) as exc:
+        write(plist, raw)
+        try:
+            if standing:
+                connection(new, "restore-standing")
+        except Stop:
+            pass                                                # it was never put away
+        start_job(plist)
+        raise Stop(f"not switched, the old connection was started again: {exc}") from None
+
+
+def off(label: str, apply: bool) -> None:
+    plist, kept = places(label)
+    if not kept.is_file():
+        raise Stop(f"{kept} is not there; nothing to go back to")
+    args = plistlib.loads(plist.read_bytes())["ProgramArguments"]
+    if "--thread-sessions" not in args:
+        raise Stop("thread sessions are not on")
+    print(f"{label}\n  code: {args[1]} -> {plistlib.loads(kept.read_bytes())['ProgramArguments'][1]}\n  standing session: put back\n  thread sessions: off")
+    if not apply:
+        return
+    stop_job(label)
+    connection(args, "restore-standing")
+    write(plist, kept.read_bytes())
+    start_job(plist)
+    shutil.move(kept, kept.with_name(f"{kept.stem}-{time.strftime('%Y%m%dT%H%M%S')}.plist"))
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=("on", "off"))
+    p.add_argument("--label", required=True)
+    p.add_argument("--code", help="folder of the MiniMoi code to run (for on)")
+    p.add_argument("--apply", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        if a.command == "on":
+            if not a.code or not os.path.isabs(a.code):
+                p.error("on needs --code with an absolute folder")
+            on(a.label, Path(a.code), a.apply)
+        else:
+            off(a.label, a.apply)
+    except (Stop, OSError, KeyError, ValueError) as exc:
+        print(f"stopped: {exc}", file=sys.stderr)
+        return 2
+    print("done" if a.apply else "nothing changed (no --apply)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

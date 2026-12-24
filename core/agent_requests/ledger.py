@@ -49,6 +49,8 @@ _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
+KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md section 6); one that does not say is an ask
+ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
 
 class Refused(ValueError):
@@ -100,6 +102,12 @@ def thread_of(request) -> str | None:
     if field is None:
         return named
     return field if valid_thread(field) and named in (None, field) else None
+
+
+def kind_of(request) -> str | None:
+    """``ask``, ``brief`` or ``work``; ``ask`` when the request does not say, None when what it says is not one of them (it is then started by nobody)."""
+    kind = request.get("kind", "ask") if isinstance(request, dict) else None
+    return kind if isinstance(kind, str) and kind in KINDS else None
 
 
 def request_id_for(seed: str) -> str:
@@ -319,11 +327,13 @@ def clean_envelope(envelope) -> dict:
 
 def create_request(root: str, *, request_id: str, frm: str, to: str, action: str, conversation_id: str | None = None,
                    topic_id: str | None = None, pointer: dict | None = None, origin: str = "agent",
-                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None) -> tuple[dict, bool]:
+                   envelope: dict | None = None, attachment: dict | None = None, thread: str | None = None, kind: str | None = None) -> tuple[dict, bool]:
     """(request, created). The same id with the same content is ``created=False`` and changes nothing; the same id with different content is refused.
     ``attachment`` (``{"name", "text"}``, #756) is kept in its own file, written before the request, and bound to it by its SHA-256.
     ``thread`` is the reference of the work thread the request comes from; it must agree with a thread attachment's name. It is kept beside the content hash, not
-    inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request."""
+    inside it: a Mac sync older than the field rebuilds the hashed content without it, and would otherwise refuse every thread request.
+    ``kind`` (KINDS) is kept beside the hash for the same reason: a side that does not know it reads an ask, which has the fewest rights. ``work`` belongs to a
+    work thread and is Master Craftsman's to send; recording it here starts nothing and grants nothing (the connection decides)."""
     if not valid_request_id(request_id):
         raise Refused("invalid", "Bad request id.")
     from .release import refusal
@@ -359,6 +369,13 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
         request["thread"] = thread
         if thread_of(request) != thread:
             raise Refused("invalid", "Bad work thread reference.")
+    if kind is not None:
+        if kind not in KINDS:
+            raise Refused("invalid", "A request is an ask, a brief or work.")
+        if kind == "work" and (thread is None or frm != "mc"):
+            raise Refused("invalid", "Work is asked for by Master Craftsman, on a work thread.")
+        if kind != "ask":
+            request["kind"] = kind
     folder = _dirs(root, request_id)
     _mkdir(_dirs(root))
     _mkdir(folder)
@@ -374,7 +391,7 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
     path = os.path.join(folder, "request.json")
     if not _write_new(path, json.dumps(request, ensure_ascii=False, sort_keys=True).encode("utf-8")):
         have = _read_json(path)
-        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)):
+        if not have or have.get("content_sha256") != digest or (thread is not None and have.get("thread") not in (None, thread)) or (kind is not None and kind_of(have) != kind):
             raise Refused("id_reused", "That request id already holds a different request. Nothing was changed.")
         if not any(e.get("kind") == "delivery" for e in _events(root, request_id)):          # a previous call wrote the request and failed before its first event: finish that now
             _append_line(os.path.join(folder, "events.jsonl"), json.dumps(
@@ -488,7 +505,7 @@ def receipt(root: str, rid: str, actor: str, *, session_ref: str = "") -> tuple[
     request = _request(root, rid)
     if request is not None and actor != request["to"]:
         raise Refused("not_recipient", "Only the agent the request was addressed to can acknowledge it.")
-    _guard_owner(root, actor, session_ref)
+    _guard_owner(root, actor, session_ref, rid)
     ref = _text(session_ref, 200, "session reference", multiline=False) if session_ref else ""
     return _event(root, rid, actor, "receipt", {"native_ref": ref, "content_sha256": hashlib.sha256(b"receipt").hexdigest()}, once=True)
 
@@ -497,7 +514,7 @@ def _report(root: str, rid: str, actor: str, kind: str, text: str, *, once: bool
     request = _request(root, rid)
     if request is not None and recipient_only and actor != request["to"]:
         raise Refused("not_recipient", "Only the agent the request was addressed to can report on it.")
-    _guard_owner(root, actor, session_ref)
+    _guard_owner(root, actor, session_ref, rid)
     clean = _text(text, TEXT_MAX, "report", multiline=True)
     thread = thread_of(request) if kind == "result" else None      # from the request, never from the reporter
     if request is None:
@@ -651,7 +668,8 @@ def for_conversation(root: str, conversation_id: str) -> list[dict]:
 
 def connection_owner(root: str, agent: str) -> dict | None:
     """The managed session that currently OWNS this agent's connection (its manager holds the lease), or None. Used to keep two real sessions from acting on the same
-    request: while a managed connection is live, only that session may acknowledge or answer as this agent."""
+    request: while a managed connection is live, only that session may acknowledge or answer as this agent. ``session_id`` is ON_DEMAND when the connection keeps no
+    standing session; ``active`` is ``{"session_id", "request_id"}`` while a session started for one request is running, else None."""
     import fcntl
     folder = os.path.join(root, "connection", agent)
     lock = os.path.join(folder, "lease.lock")
@@ -674,16 +692,22 @@ def connection_owner(root: str, agent: str) -> dict | None:
     if not held:
         return None
     doc = _read_json(os.path.join(folder, "lease.json")) or {}
-    return {"session_id": doc.get("session_id"), "provider": doc.get("provider"), "pid": doc.get("pid")}
+    active = doc.get("active")
+    return {"session_id": doc.get("session_id"), "provider": doc.get("provider"), "pid": doc.get("pid"), "active": active if isinstance(active, dict) else None}
 
 
-def _guard_owner(root: str, actor: str, session_ref: str) -> None:
-    """Refuse a write as ``actor`` from any session other than the managed one while a managed connection holds the lease."""
+def _guard_owner(root: str, actor: str, session_ref: str, rid: str) -> None:
+    """Refuse a write as ``actor`` from any session other than the managed one while a managed connection holds the lease. A session started for one request
+    (specs/mm13-path2.md section 6) may write on that request only, and while it runs nobody else may."""
     if actor not in RECIPIENTS:
         return
     owner = connection_owner(root, actor)
-    if owner is not None and session_ref != owner.get("session_id"):
-        raise Refused("owned_by_managed_session", f"{actor} is connected through a managed session ({owner.get('provider')}, session {owner.get('session_id')}). "
+    if owner is None:
+        return
+    active = owner["active"]
+    allowed = active.get("session_id") if active and active.get("request_id") == rid else owner.get("session_id")
+    if session_ref != allowed or allowed in (None, "", ON_DEMAND):
+        raise Refused("owned_by_managed_session", f"{actor} is connected through a managed session ({owner.get('provider')}, session {allowed}). "
                       "Only that session can acknowledge or answer as this agent; a second session would be a second writer.")
 
 

@@ -99,6 +99,7 @@ def test_the_command_has_no_tools_no_mcp_no_settings_a_stripped_env_and_an_empty
     argv = call["argv"]
     assert argv[:12] == ["-p", "--output-format", "stream-json", "--verbose", "--tools", "", "--strict-mcp-config",
                          "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--disable-slash-commands"]
+    assert not {"--resume", "--continue", "--session-id"} & set(argv)          # never a saved session: not a work thread's either (specs/mm13-path2.md section 6)
     assert "--no-session-persistence" in argv and argv[argv.index("--system-prompt") + 1] == "etiquette"
     assert not any(k.startswith("ANTHROPIC") for k in call["env"])
     assert set(call["env"]) <= {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR", "CLAUDE_CODE_MAX_RETRIES", "FAKE_CLAUDE_MODE",

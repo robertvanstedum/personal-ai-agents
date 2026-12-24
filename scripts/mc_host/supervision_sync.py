@@ -91,6 +91,7 @@ _RID = re.compile(r"^r-[0-9a-f]{20,40}$")
 _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _EID = re.compile(r"^[0-9a-f]{8,40}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as core/agent_requests/ledger.valid_thread
+KINDS = ("ask", "brief", "work")
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
@@ -322,6 +323,12 @@ def create_relayed(root, r):
         if type(thread) is not str or not _THREAD.fullmatch(thread) or (named and named.group(1) != thread):
             return False
         request["thread"] = thread
+    kind = r.get("kind")
+    if kind is not None:                                      # what it asks for (core/agent_requests/ledger.KINDS): work belongs to a work thread
+        if type(kind) is not str or kind not in KINDS or (kind == "work" and thread is None):
+            return False
+        if kind != "ask":
+            request["kind"] = kind
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)

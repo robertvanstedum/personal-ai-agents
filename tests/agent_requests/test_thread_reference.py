@@ -117,6 +117,16 @@ def _pulled(root, **kw):
     return rid, item
 
 
+def test_the_relay_carries_what_kind_of_request_it_is_and_the_sync_checks_it(root, tmp_path):
+    mac = tmp_path / "mac"
+    mac.mkdir()
+    rid, item = _pulled(root, thread=REF, kind="work")
+    for bad in ({**item, "kind": "root"}, {**item, "kind": 1}, {**item, "kind": "work", "thread": None}):
+        assert not sync.create_relayed(mac, bad)
+    assert sync.create_relayed(mac, item)
+    assert ar.kind_of(json.loads(path(str(mac), rid).read_text())) == "work"
+
+
 def test_the_relay_carries_it_to_the_mac_and_the_result_back(root, tmp_path):
     mac = tmp_path / "mac"
     mac.mkdir()

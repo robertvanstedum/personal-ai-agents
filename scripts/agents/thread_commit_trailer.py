@@ -2,10 +2,12 @@
 """One trailer, ``Work-Thread: T-xxxxxxxx``, on a commit made while the session works for a work thread (specs/mm13-path2.md section 2).
 
 The commit-msg hook (installed by copy, scripts/agents/install_thread_trailer.sh) learns the reference with nothing typed:
-  1. ``MINIMOI_THREAD``, for a session started for one thread. When it is set, nothing else is read.
+  1. ``MINIMOI_THREAD``, set by the connection manager for a session it starts for one thread. When it is set, nothing else is read.
   2. else the marker file ``minimoi-thread.json`` in this worktree's own git folder, never in the tree. The ledger helper (scripts/agent_requests.py) writes
      it at the receipt of a thread's request and removes it when the request closes or the session picks up a request that has no thread.
-A marker counts only for the session that wrote it, and for one day: another session in the same worktree, or a request nobody closed, never labels a commit.
+A marker names the session it was written for and counts for that session only. A process whose tool names no session writes none and is given none, so two
+unnamed processes in one worktree never share one. It counts for one day, and only while its request is still open in the ledger, which the hook reads itself:
+a cancel written from another worktree ends it too. Where any of this cannot be read, the commit gets no trailer.
 
 The hook never fails a commit: on any doubt it leaves the message as it was. The reference is opaque, so it is safe in a public repository.
 Standard library only, no repository imports, Python 3.9.
@@ -38,8 +40,9 @@ def _git_dir():
 
 
 def _session():
-    """The agent session this process runs in (as scripts/agents/stop.py), or "" when its tool does not say."""
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_SESSION_ID") or ""
+    """The agent session this process runs in, or "" when its tool does not say: Claude Code sets the first name for its commands. The installed Codex carries the
+    second in its binary (24 December 2026); that it sets it was not observed, and nothing here depends on it."""
+    return next((os.environ[k] for k in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID") if os.environ.get(k)), "")
 
 
 def _valid(ref):
@@ -62,17 +65,21 @@ def _remove(git_dir):
         pass
 
 
-def mark(ref, request_id):
-    """This session, in this worktree, now works for thread ``ref``. With no valid ``ref`` its own earlier marker is removed. Raises outside a git worktree."""
+def mark(ref, request_id, ledger):
+    """This session, in this worktree, now works for thread ``ref``, on that request in the ledger folder ``ledger``. With no valid ``ref`` its own earlier marker is
+    removed. Nothing is written for a session that has ``MINIMOI_THREAD`` or that its tool does not name. Raises outside a git worktree."""
+    session = _session()
+    if os.environ.get(ENV) or not session:
+        return
     git_dir = _git_dir()
     if not _valid(ref):
-        if _read(git_dir).get("session") == _session():
+        if _read(git_dir).get("session") == session:
             _remove(git_dir)
         return
     path = os.path.join(git_dir, MARKER)
     tmp = f"{path}.{secrets.token_hex(4)}.tmp"
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as fh:
-        json.dump({"thread": ref, "request_id": request_id, "session": _session(), "at": time.time()}, fh)
+        json.dump({"thread": ref, "request_id": request_id, "session": session, "ledger": ledger, "at": time.time()}, fh)
     os.replace(tmp, path)
 
 
@@ -83,6 +90,18 @@ def clear(request_id):
         _remove(git_dir)
 
 
+def _still_open(ledger, request_id):
+    """Whether that request has neither a result nor a cancel. An event log that is missing or damaged is not "open"."""
+    if not isinstance(ledger, str) or not os.path.isabs(ledger) or not isinstance(request_id, str) or not re.fullmatch(r"r-[0-9a-f]{20,40}", request_id):
+        return False
+    try:
+        with open(os.path.join(ledger, "requests", request_id, "events.jsonl"), "rb") as fh:
+            events = [json.loads(line.decode("utf-8")) for line in fh.read(8 * 1024 * 1024).splitlines()]
+    except (OSError, ValueError):
+        return False
+    return bool(events) and all(isinstance(e, dict) and e.get("kind") not in ("result", "cancel") for e in events)
+
+
 def current(git_dir):
     """The reference this session's commits carry, or None."""
     given = os.environ.get(ENV)
@@ -91,7 +110,8 @@ def current(git_dir):
     doc = _read(git_dir)
     at = doc.get("at")
     fresh = isinstance(at, (int, float)) and 0 <= time.time() - at < MARKER_MAX_AGE_S
-    return doc["thread"] if fresh and doc.get("session") == _session() and _valid(doc.get("thread")) else None
+    mine = bool(_session()) and doc.get("session") == _session()
+    return doc["thread"] if fresh and mine and _valid(doc.get("thread")) and _still_open(doc.get("ledger"), doc.get("request_id")) else None
 
 
 def commit_msg(path):

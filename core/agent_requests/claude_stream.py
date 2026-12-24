@@ -17,7 +17,9 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
+from core.agent_requests import ledger as L
 from core.agent_requests.connection import Delivery, Probe, Provider, _UUID
+from core.agent_requests import processes
 from core.mc_delegation_runner import launch, launch_env
 
 ROUTE = "claude-code.subscription"                              # the plan sign-in; no key can reach the session (R6.7-e)
@@ -42,7 +44,13 @@ class ClaudeStreamProvider(Provider):
 
     def __init__(self, *, claude_bin: str, session_id: str, cwd: str, allowed_tools: list[str], ledger_root: str, permission_mode: str = "default",
                  max_budget_usd=5.0, resume: bool = False, display_name: str = "", helper_bash: str | None = None, popen=subprocess.Popen, recycle_fraction: float = 0.6,
-                 binary_sha256: str | None = None, run=subprocess.run):
+                 binary_sha256: str | None = None, run=subprocess.run, thread: str | None = None, own_group: bool = False):
+        if thread is not None and not L.valid_thread(thread):
+            raise ValueError("thread must be a work thread's reference")
+        self._pid = None                                   # the newest process this provider started, kept after it ends
+        self._stopped = "stopped"                          # what the last stop() found; a failed start keeps it for the caller
+        self.thread, self.own_group = thread, own_group    # the one work thread this process serves; its own process group, so that stop() can end and check all of it
+        self.helper_bash = helper_bash
         if not os.path.isabs(ledger_root):
             raise ValueError("ledger_root must be an absolute path (there is no default ledger for a managed session)")
         self.ledger_root = ledger_root
@@ -114,8 +122,10 @@ class ClaudeStreamProvider(Provider):
     def child_env(self) -> dict:
         """The session's environment, from the one launch policy (``launch_env``), never the whole parent environment: a provider key or token in this
         process's environment would make Claude Code bill the API instead of the plan sign-in. Extras by exact name only (``launch_env.EXTRA_ALLOW``): the
-        child's own ledger (never the global default), ``DISABLE_AUTOUPDATER`` so the pinned CLI never replaces itself, and a UTF-8 ``LANG``."""
-        return launch_env.child_env({"MINIMOI_AGENT_REQUESTS_DIR": self.ledger_root, "DISABLE_AUTOUPDATER": "1", "LANG": "en_US.UTF-8"})
+        child's own ledger (never the global default), ``DISABLE_AUTOUPDATER`` so the pinned CLI never replaces itself, a UTF-8 ``LANG``, and
+        ``MINIMOI_THREAD`` for a process started for one work thread."""
+        return launch_env.child_env({"MINIMOI_AGENT_REQUESTS_DIR": self.ledger_root, "DISABLE_AUTOUPDATER": "1", "LANG": "en_US.UTF-8",
+                                     **({"MINIMOI_THREAD": self.thread} if self.thread else {})})
 
     def launch_record(self, env: dict) -> dict:
         """The launch contract around the environment (``launch.connection_start``): the pinned binary, the sign-in and the key-setting checks
@@ -149,7 +159,8 @@ class ClaudeStreamProvider(Provider):
                 origin = float(hint) if isinstance(hint, (int, float)) and not isinstance(hint, bool) and hint == hint and hint >= 0 else None
             self._origin = self._last_cum = origin
             self._proc = self._popen(self.argv(cap, origin or 0.0), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.cwd, text=True, bufsize=1,
-                                     env=env)
+                                     env=env, **({"start_new_session": True} if self.own_group else {}))
+            self._pid = getattr(self._proc, "pid", None)
             self._busy = False
             self.resume = True                                  # any later start continues the same saved session
             threading.Thread(target=self._read, args=(self._proc,), daemon=True).start()
@@ -300,7 +311,32 @@ class ClaudeStreamProvider(Provider):
             self._attention = ""
             return Delivery("accepted", native_ref=self._ref or self.session_id)
 
+    def begin(self, *, create: bool) -> str:
+        self.resume = not create
+        self.start()
+        return self.session_id
+
+    def rights(self) -> dict:
+        """The helper's selector names an interpreter and a checkout, which move with each installed version; the right it gives is the same one, so it is named, not copied."""
+        return {"allowed_tools": sorted("ledger-helper" if t == self.helper_bash else t for t in self.allowed_tools), "permission_mode": self.permission_mode}
+
+    def pid(self) -> int | None:
+        return self._pid
+
+    def saved_bytes(self) -> int | None:
+        return processes.newest_size(f"~/.claude/projects/*/{self.session_id}.jsonl")
+
+    def stop(self, *, now: bool = False) -> str:
+        with self._lock:
+            proc, self._proc = self._proc, None
+        if proc is not None:
+            self._stopped = processes.stop_child(proc, now=now)
+        return self._stopped
+
     def close(self) -> None:
+        if self.own_group:
+            self.stop(now=True)
+            return
         with self._lock:
             proc, self._proc = self._proc, None
         if proc is not None and proc.poll() is None:

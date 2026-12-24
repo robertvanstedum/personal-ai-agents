@@ -118,6 +118,8 @@ class Relay:
                     "created_at": r["created_at"], "content_sha256": r["content_sha256"], **({"envelope": r["envelope"]} if r.get("envelope") else {})}
             if L.thread_of(r):
                 item["thread"] = L.thread_of(r)               # the work thread it comes from (specs/mm13-path2.md section 2); an older Mac sync ignores it
+            if L.kind_of(r) != "ask":
+                item["kind"] = r["kind"]                      # section 6; an older Mac sync ignores it too, and the request is then an ask
             if isinstance(r.get("attachment"), dict):
                 # #756: the attached text travels with its request, base64 so its size on the wire is fixed (at most ~87 KB: one always fits a pull).
                 # One that cannot be verified here is not sent at all: the Mac would refuse it, and an agent must never get a request without what it names.

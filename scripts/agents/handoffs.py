@@ -21,7 +21,7 @@ FORMAT = 'minimoi-handoff/1'
 TEMPLATE = {'title':'', 'request':'', 'recipient':'', 'conversation_id':'', 'job_id':'',
             'record_refs':[], 'acceptance':[], 'owner_decisions':[], 'proposals':[],
             'open_questions':[], 'next_actions':[]}
-OPTIONAL = {'thread'}   # the work thread's reference, when the handoff comes from one (specs/mm13-path2.md section 2)
+OPTIONAL = {'thread'}   # the work thread's reference, when the handoff comes from one; create() fills it in (specs/mm13-path2.md section 6)
 THREAD = re.compile(r'T-[0-9a-f]{8}')
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -107,6 +107,18 @@ def validate_request(request):
     for k in set(TEMPLATE)-{'title','request','recipient','conversation_id','job_id'}:
         need(isinstance(request[k],list) and len(request[k])<=30 and all(isinstance(x,str) and len(x)<=2000 for x in request[k]),'invalid_request_list')
 
+def thread_here():
+    """The work thread this session serves, as its commits say it (thread_commit_trailer.current), or None. Never a guess: any doubt is None."""
+    try:
+        from scripts.agents import thread_commit_trailer as trailer
+    except ImportError:
+        try:import thread_commit_trailer as trailer
+        except ImportError:return None
+    given=os.environ.get(trailer.ENV)
+    if given:return given if THREAD.fullmatch(given) else None
+    try:return trailer.current(trailer._git_dir())
+    except Exception:return None
+
 class Store:
     def __init__(self,root,durable_roots=None):
         self.root=Path(root)
@@ -152,6 +164,11 @@ class Store:
         return m
     def save(self,fd,m): write(fd,'handoff.json',(json.dumps(m,indent=2,ensure_ascii=False)+'\n').encode())
     def create(self,role,request,record_id=None):
+        """A session that serves a work thread need not name it, and may not name another one."""
+        here=thread_here()
+        if here and isinstance(request,dict):
+            need(request.get('thread',here)==here,'thread_is_not_this_sessions')
+            request=dict(request,thread=here)
         need(len(json.dumps(request,ensure_ascii=False).encode())+4096<=META_MAX,'metadata_too_large')
         validate_request(request);need(role in ROLES,'invalid_role');need(shutil.disk_usage(self.root).free>=RESERVE+2*META_MAX,'insufficient_space');record_id=hid(record_id or str(uuid.uuid4()))
         with self.locked() as root:

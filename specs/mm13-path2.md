@@ -117,3 +117,112 @@ cherry-pick or a rebase. Any error leaves the message as it was. The commit alwa
 sync, and the result. `tests/agents/test_thread_commit_trailer.py`: the real installer and hook with real git in temporary
 repositories. `tests/test_agent_handoffs.py`: the optional field. Not tested: a live connected session, and the hook on
 the owner's Mac.
+
+## 6. One session per agent per thread
+
+24 December 2026. Author: Claude Code builder. Why: one session for each agent, open since November, answered everything
+and carried weeks of context.
+
+The owner's words: "the part we need is multple threads for claude code and not one big one from november like we have
+now". "something long running but hey cut it to new hand off for new meeting/session". "we need a method to keep sessions
+fresh but with previous history". "The listener on the mac needs to be fixed to not be always on consuming token and have
+context over weeks."
+
+### What it does
+
+It is off until an operator gives the connection `--thread-sessions`. Without it nothing changes.
+
+| Request | Session | Process |
+|---|---|---|
+| Names a work thread, ask or brief | The saved session of that agent and that thread. A new one if the thread has none. | Starts for the request, ends when its turn is over |
+| Names a work thread, work | A second saved session, in its own git worktree. **Refused unless configured.** | The same |
+| Names no thread, connection has no standing session | A session of its own, not kept | The same |
+| Names no thread, connection has a standing session | The standing session, as before | Stays, as before |
+| A meeting turn | Not here. The meeting connector starts its own fresh session. | Not here |
+
+- **The key** is the agent and the thread reference. The record is `connection/<agent>/threads/<T-ref>/identity.json` in the
+  agent's ledger folder: session id, workspace, rights, turns, size, cost, last request, and why it was new.
+- **Resumed only as it was made.** If the workspace or the rights differ, the request waits. The status names
+  `thread_session_workspace_changed` or `thread_session_rights_changed`. It goes on when that is put right, or when an
+  operator cuts the session.
+- **A new session is announced** in `status.json`, and as a progress line on the request once the agent has picked it up.
+- **One request at a time** for each agent. The next one waits.
+- **`MINIMOI_THREAD`** is set for the process of a thread request, so its commits and handoffs carry the reference.
+- **Only that session may write**, and only on the request it was started for, while it runs.
+- **Never twice.** The intent is written before the start, as before. After a restart of the manager, a request whose turn
+  may have begun is flagged and not sent again. A process the old manager left is ended first.
+
+`Departs` from listener spec v0.3 in one point: its table says an ask is always fresh. Here an ask on a work thread uses
+that thread's session, because the owner asked for fresh sessions "with previous history". It stays bounded by the cut.
+
+### The cut
+
+A saved session is closed after 20 turns, when its saved history passes 2 MiB, when two resumed starts in a row end with
+no turn, or when its first turn never finished. The two limits are options (`--max-session-turns`,
+`--max-session-bytes`); both numbers are a first guess, not measured. An operator can close one:
+
+```bash
+python3 scripts/agent_connection.py <the connection's own options> cut --thread T-xxxxxxxx --by owner --reason superseded
+```
+
+The running manager does it when the agent is free. The old record goes to `archive/` beside it with the reason. Nothing
+is deleted. The next request starts a new session.
+
+### Stopping
+
+"Stopped" is said only after a check that the process, its group and everything it started are gone, including a child that
+left the group. A cancel, a turn past 30 minutes and a normal end all use it. If the check fails, the status says
+`stop_unverified` and the connection starts nothing new until the process is gone.
+
+### Kinds
+
+A request can say `ask`, `brief` or `work`. One that says nothing is an ask. Only Master Craftsman can send work, and only
+on a thread. The field sits beside the content hash, like the thread, so an older sync reads work as an ask, which has
+fewer rights. No screen or tool sends `work` yet.
+
+### Codex's findings on step 2, closed
+
+| Finding | Now |
+|---|---|
+| The handoff's thread was copied by hand | `scripts/agents/handoffs.py` fills it from `MINIMOI_THREAD`, or from this session's own marker. Naming another thread is refused. |
+| The marker could label another session's commit | The marker names its session, and the hook uses it for that session only. A tool that gives no session id gets no marker at all. |
+| A repeated receipt moved the marker back | Only a newly recorded receipt marks the worktree |
+| A cancel from another worktree left the marker | The hook reads the request in the ledger and stops at a result or a cancel |
+
+This replaces the sentence in section 2 about a tool that gives no session id. For Codex, `CODEX_THREAD_ID` is in the
+installed program, but whether it reaches its shell was not observed. `MINIMOI_THREAD` is what a connected Codex session
+relies on.
+
+### Not enabled, and whose decision it is
+
+- **Work sessions that may change files.** They need `--work-root`, `--work-repo` and `--work-base` on the connection, and
+  the root must be outside the repository's checkout. Nothing in the repository gives them. Turning this on is a separate
+  decision of the owner. Without it the request waits with `work_sessions_not_enabled`. The options give a session its own
+  folder. They do not give it more tools: those stay what the connection's options say.
+- **The switch itself.** Nothing was installed or restarted by this change.
+
+### Fresh meeting seats on a host
+
+The meeting runners already start a fresh session each turn: Claude Code with `--no-session-persistence`, Codex with an
+ephemeral read-only thread. Neither reads the store above, and a test holds that. To use them on a host, a later
+deployment step has to: run one connector for each agent with its fresh runner and not the managed one; give it a pinned
+program, a signed-in home and an empty state folder; and add its launch file and its watchdog entry by a committed script.
+
+### On the Mac
+
+`scripts/mc_host/thread_sessions.py` switches one connection on, and back. The lines are in `scripts/mc_host/WORKSHOP.md`.
+The Claude Code connection serves production and staging with one ledger, so switching it changes both. The staging Codex
+connection has its own.
+
+### Tests
+
+`tests/agent_requests/test_thread_sessions.py`: the rules above through the real providers and stand-ins for both programs.
+`tests/mc_host/test_thread_sessions_switch.py`: the switch and back. The marker, the handoff field, the relay and the
+meeting runners in their own test files. **Not tested: the real Claude Code and Codex programs**, their resume after the
+process ended, and the real launch agents.
+
+### Open points
+
+- Master Craftsman cannot cut a session from the server. An operator does it on the Mac.
+- A request that waits for a named reason is visible on the Mac. The server sees only that it was not picked up.
+- Old worktrees and archived records are not cleaned up.

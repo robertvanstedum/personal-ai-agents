@@ -21,7 +21,8 @@ class Box:
     def __init__(self, tmp):
         self.tmp, self.dir, self.ledger = tmp, tmp / "repo", str(tmp / "ledger")
         self.env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "GIT_CONFIG_NOSYSTEM": "1", "GIT_EDITOR": "true",
-                    "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.com"}
+                    "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.com",
+                    "CLAUDE_CODE_SESSION_ID": SESSION}
         self.dir.mkdir()
         self.git("init", "-q", "-b", "main")
         self.git("commit", "-q", "--allow-empty", "-m", "start")
@@ -106,13 +107,47 @@ def test_the_receipt_works_outside_a_repository(box):
 
 def test_only_the_session_that_picked_it_up_is_labelled_and_only_in_its_worktree(box):
     box.git("worktree", "add", "-q", box.tmp / "second", "-b", "second")
-    box.helper("receipt", box.ask("a"), CLAUDE_CODE_SESSION_ID=SESSION)
-    assert trailers(box.commit(CLAUDE_CODE_SESSION_ID=SESSION))
+    box.helper("receipt", box.ask("a"))
+    assert trailers(box.commit())
     assert not trailers(box.commit(CLAUDE_CODE_SESSION_ID="another-session"))
-    assert not trailers(box.commit())                                       # a person's own commit in the same folder
-    assert not trailers(box.commit(cwd=box.tmp / "second", CLAUDE_CODE_SESSION_ID=SESSION))
+    assert not trailers(box.commit(CLAUDE_CODE_SESSION_ID=""))              # a person's own commit in the same folder
+    assert not trailers(box.commit(cwd=box.tmp / "second"))
     box.helper("receipt", box.ask("b", OTHER), cwd=box.tmp / "second")      # the one install serves every worktree
     assert trailers(box.commit(cwd=box.tmp / "second")) == [f"Work-Thread: {OTHER}"]
+
+
+def test_a_repeated_receipt_never_displaces_a_newer_assignment(box):
+    first, second = box.ask("a"), box.ask("b", OTHER)
+    box.helper("receipt", first)
+    box.helper("receipt", second)
+    assert '"recorded": false' in box.helper("receipt", first).stdout.lower()
+    assert trailers(box.commit()) == [f"Work-Thread: {OTHER}"]
+
+
+def test_a_request_closed_from_another_worktree_ends_the_marker(box):
+    box.git("worktree", "add", "-q", box.tmp / "second", "-b", "second")
+    rid = box.ask("a")
+    box.helper("receipt", rid, cwd=box.tmp / "second")
+    assert trailers(box.commit(cwd=box.tmp / "second"))
+    box.sh(sys.executable, "-B", HELPER, "--root", box.ledger, "cancel", rid, "--as", "mc", CLAUDE_CODE_SESSION_ID="")
+    assert (box.dir / ".git/worktrees/second/minimoi-thread.json").exists() and not trailers(box.commit(cwd=box.tmp / "second"))
+
+
+def test_a_session_its_tool_does_not_name_gets_no_marker_and_uses_none(box):
+    rid = box.ask("a")
+    box.helper("receipt", rid, CLAUDE_CODE_SESSION_ID="")
+    assert ar.load(box.ledger, rid)["stage"] == "acknowledged" and not box.marker.exists()
+    box.helper("receipt", box.ask("b"))
+    box.marker.write_text(json.dumps({**json.loads(box.marker.read_text()), "session": ""}))
+    assert not trailers(box.commit(CLAUDE_CODE_SESSION_ID=""))
+    assert trailers(box.commit(CLAUDE_CODE_SESSION_ID="", MINIMOI_THREAD=REF)) == [f"Work-Thread: {REF}"]
+
+
+def test_a_ledger_that_cannot_be_read_adds_nothing(box):
+    rid = box.ask("a")
+    box.helper("receipt", rid)
+    (Path(box.ledger) / "requests" / rid / "events.jsonl").write_text("{")
+    assert box.commit() == "A change"
 
 
 @pytest.mark.parametrize("doc", ["", "{", "[]", {"thread": "T-XYZ"}, {"thread": REF + "0"}, {"thread": REF + "\n"}, {"thread": None}, {"at": 0}, {"at": "now"}])

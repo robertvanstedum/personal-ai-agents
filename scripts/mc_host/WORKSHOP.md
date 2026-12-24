@@ -34,3 +34,30 @@ A commit made while an agent works on a thread's request then ends with `Work-Th
 every other commit is left alone. The hook never stops a commit. Run it again after a change to
 `scripts/agents/thread_commit_trailer.py`. Turn it off with the same script and `--remove`. If another commit-msg hook is
 there, the script says so and changes nothing. How it works: `specs/mm13-path2.md`, section 2.
+
+## One session for each work thread
+
+Switches one agent connection from its one standing session to a saved session for each work thread. A process then runs
+only while a request is served. Run from the checkout the connection should use from then on. The first line only shows
+what would happen:
+
+```bash
+python3 scripts/mc_host/thread_sessions.py on --label ai.minimoi.connection.codex.dev --code "$PWD"
+python3 scripts/mc_host/thread_sessions.py on --label ai.minimoi.connection.codex.dev --code "$PWD" --apply
+```
+
+Claude Code is the same with `--label ai.minimoi.connection.claude-code`. **That one connection serves production and
+staging**, so both change. The checkout must stay where it is: the connection runs from it.
+
+Check: `connection/<agent>/status.json` in the agent's ledger folder shows `session_id` `on-demand`, and `thread_session`
+after the first request. `ps` shows no agent program between requests.
+
+Go back, with the old standing session and the old code:
+
+```bash
+python3 scripts/mc_host/thread_sessions.py off --label ai.minimoi.connection.codex.dev --apply
+```
+
+Close one thread's session, so that its next request starts a new one: `agent_connection.py … cut --thread T-xxxxxxxx`, with the
+options from the connection's launch file. If the status says `stop_unverified`, a process did not end: find it with
+`ps`, end it, and the connection goes on. How it works: `specs/mm13-path2.md`, section 6.

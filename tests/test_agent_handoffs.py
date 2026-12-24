@@ -23,6 +23,13 @@ class Handoffs(unittest.TestCase):
   r=self.store.create('mc',dict(self.req,thread='T-0a1b2c3d'));self.assertEqual(self.store.get('mc',r['id'])['request']['thread'],'T-0a1b2c3d')
   for bad in ('T-0A1B2C3D','T-0a1b2c3d\n','',None,7):
    with self.subTest(bad=bad),self.assertRaises(h.Refused):self.store.create('mc',dict(self.req,thread=bad))
+ def test_the_thread_is_filled_in_for_a_session_that_serves_one(self):
+  with patch.dict(os.environ,{'MINIMOI_THREAD':'T-0a1b2c3d'}):
+   self.assertEqual(self.store.create('mc',self.req)['request']['thread'],'T-0a1b2c3d')
+   self.assertEqual(self.store.create('mc',dict(self.req,thread='T-0a1b2c3d'))['request']['thread'],'T-0a1b2c3d')
+   with self.assertRaises(h.Refused):self.store.create('mc',dict(self.req,thread='T-99999999'))
+  with patch.dict(os.environ,{'MINIMOI_THREAD':'T-0a1b2c3d; x'}):
+   self.assertNotIn('thread',self.store.create('mc',self.req)['request'])
  def test_role_and_uuid_cannot_escape(self):
   for role,rid in [('..',self.id),('mc','../escape'),('mc','invalid')]:
    with self.subTest(role=role,rid=rid),self.assertRaises((ValueError,FileNotFoundError)):self.store.get(role,rid)
