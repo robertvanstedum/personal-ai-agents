@@ -10,8 +10,8 @@ from core.mc_tools.service import REFUSED_WORDS
 
 
 class _Cursor:
-    def __init__(self, store, rows=(), tool="unknown"):
-        self.store, self.rows, self.tool = store, list(rows), tool
+    def __init__(self, store, rows=(), tool="unknown", done_later=False):
+        self.store, self.rows, self.tool, self.done_later = store, list(rows), tool, done_later
 
     def __enter__(self):
         return self
@@ -27,15 +27,15 @@ class _Cursor:
         return ("11111111-1111-1111-1111-111111111111",)
 
     def fetchall(self):
-        return [(self.tool, code) for code in self.rows]
+        return [(self.tool, code, self.done_later) for code in self.rows]
 
 
 class _Conn:
-    def __init__(self, rows=(), tool="unknown"):
-        self.inserted, self.rows, self.tool = [], rows, tool
+    def __init__(self, rows=(), tool="unknown", done_later=False):
+        self.inserted, self.rows, self.tool, self.done_later = [], rows, tool, done_later
 
     def cursor(self):
-        return _Cursor(self.inserted, self.rows, self.tool)
+        return _Cursor(self.inserted, self.rows, self.tool, self.done_later)
 
 
 class RefusalCodesKept(unittest.TestCase):
@@ -128,6 +128,19 @@ class TheRefusalSaysWhichCall(unittest.TestCase):
         lines = refusals.for_turn(conn, principal="owner", environment="dev", ledger_id=7, generation=1,
                                   conversation_id="conv", note_id="note")
         self.assertIn("(minimoi_github_issues, unreadable)", lines[0])
+
+    def test_a_refused_save_that_was_then_done_is_not_told_as_a_failed_save(self):
+        turn = dict(principal="owner", environment="dev", ledger_id=7, generation=1, conversation_id="conv", note_id="note")
+        rows = dict(rows=["artifact_id_unknown"], tool="minimoi_work_save")
+        failed = refusals.for_turn(_Conn(**rows), **turn)[0]
+        recovered = refusals.for_turn(_Conn(**rows, done_later=True), **turn)[0]
+        self.assertIn("that attempt saved nothing", failed)
+        self.assertNotIn("was done", failed)
+        self.assertEqual(recovered, failed + " A later request with the same tool in this reply was done.")
+
+    def test_a_refused_save_has_words_for_the_owner(self):
+        for code in ("artifact_id_unknown", "artifact_id_missing", "artifact_revision_conflict"):
+            self.assertIn("saved nothing", refusals.owner_line(code, "minimoi_work_save"))
 
 
 if __name__ == "__main__":

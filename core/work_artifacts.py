@@ -118,6 +118,11 @@ class Store:
                 'indexed_revision': None, 'untrusted_data': True}
 
     def save(self, *, artifact_id, expected_revision, title, content, unresolved, operation_id):
+        """Save revision 1 of a new document (artifact_id None, expected_revision 0) or the next revision of a saved one.
+
+        The host makes every new id. A caller's id must already name a document here: an unknown one is refused
+        (artifact_id_unknown) and never becomes a document, because models fill the field with placeholders. A saved
+        document is changed only from its current revision (artifact_revision_conflict)."""
         b = self.binding
         self.validate_source(b)
         if not isinstance(operation_id, str) or not 1 <= len(operation_id) <= 200:
@@ -132,9 +137,11 @@ class Store:
                 not isinstance(q, str) or not 1 <= len(q) <= 300 for q in unresolved):
             raise ValueError('invalid unresolved questions')
         event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, self.partition + ':' + operation_id))
-        if artifact_id is None:
+        new = artifact_id is None
+        if new:
             if expected_revision != 0:
-                raise ValueError('new artifact requires revision zero')
+                return {'status': 'policy_refused', 'reason': 'artifact_id_missing', 'committed': False,
+                        'evidence': {}, 'artifact_id': None}
             artifact_id = 'wa-' + uuid.UUID(event_id).hex
         if not isinstance(artifact_id, str) or not ID.fullmatch(artifact_id):
             raise ValueError('invalid artifact id')
@@ -160,6 +167,8 @@ class Store:
             workflow.check(intent, events, resolver)
             self.validate_source(b)
             head = _heads(events).get(artifact_id)
+            if head is None and not new:
+                raise PolicyRefused('artifact_id_unknown')
             actual = _ref(head)['edition'] if head else 0
             if actual != expected_revision:
                 raise PolicyRefused('artifact_revision_conflict', evidence={'current_revision': actual})

@@ -1974,7 +1974,7 @@
       "name": "minimoi_work_save",
       "label": "Save working revision",
       "capability": "work.artifact.save",
-      "description": "Save a working document: a named private draft, note or decision discussion Robert asks you to save or keep, never action approval. Read it back later, in any conversation, with minimoi_work_read. Supply title, content, unresolved questions and expected_revision: 0 for a new document (omit artifact_id), otherwise first read its artifact_id/current revision. Conflicts require reconciliation, never force overwrite. Unknown saves must be reconciled by reading canonical state before another write.",
+      "description": "Save a working document: a named private draft, note or decision discussion Robert asks you to save or keep, never action approval. Read it back later, in any conversation, with minimoi_work_read. Supply title, content, unresolved questions and expected_revision. New document: expected_revision 0 and artifact_id left out (or \"new\"); MiniMoi makes the id and returns it, never make one up. New revision of a saved document: first read it, then send its artifact_id and current revision. Conflicts require reconciliation, never force overwrite. Unknown saves must be reconciled by reading canonical state before another write.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -1987,12 +1987,14 @@
         "properties": {
           "artifact_id": {
             "type": "string",
-            "minLength": 35,
+            "description": "Only the id of a saved working document, exactly as minimoi_work_read or minimoi_work_save returned it. For a new document leave this out, or send \"new\". Never make an id up or fill in a placeholder.",
+            "minLength": 3,
             "maxLength": 35,
-            "pattern": "^wa-[0-9a-f]{32}$"
+            "pattern": "^(new|wa-[0-9a-f]{32})$"
           },
           "expected_revision": {
             "type": "integer",
+            "description": "0 for a new document; otherwise the current revision you read with minimoi_work_read.",
             "minimum": 0,
             "maximum": 999999
           },
