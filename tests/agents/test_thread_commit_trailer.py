@@ -116,7 +116,13 @@ def test_only_the_session_that_picked_it_up_is_labelled_and_only_in_its_worktree
     assert trailers(box.commit(cwd=box.tmp / "second")) == [f"Work-Thread: {OTHER}"]
 
 
-def test_a_repeated_receipt_never_displaces_a_newer_assignment(box):
+# A session is named by Claude Code's variable or by one of Codex's two: the same rules for each.
+TOOLS = ({"CLAUDE_CODE_SESSION_ID": SESSION}, *({"CLAUDE_CODE_SESSION_ID": "", name: SESSION} for name in ("CODEX_THREAD_ID", "CODEX_SESSION_ID")))
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_repeated_receipt_never_displaces_a_newer_assignment(box, tool):
+    box.env.update(tool)
     first, second = box.ask("a"), box.ask("b", OTHER)
     box.helper("receipt", first)
     box.helper("receipt", second)
@@ -124,13 +130,30 @@ def test_a_repeated_receipt_never_displaces_a_newer_assignment(box):
     assert trailers(box.commit()) == [f"Work-Thread: {OTHER}"]
 
 
-def test_a_request_closed_from_another_worktree_ends_the_marker(box):
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_request_closed_from_another_worktree_ends_the_marker(box, tool):
+    box.env.update(tool)
     box.git("worktree", "add", "-q", box.tmp / "second", "-b", "second")
     rid = box.ask("a")
     box.helper("receipt", rid, cwd=box.tmp / "second")
     assert trailers(box.commit(cwd=box.tmp / "second"))
-    box.sh(sys.executable, "-B", HELPER, "--root", box.ledger, "cancel", rid, "--as", "mc", CLAUDE_CODE_SESSION_ID="")
+    box.sh(sys.executable, "-B", HELPER, "--root", box.ledger, "cancel", rid, "--as", "mc", CLAUDE_CODE_SESSION_ID="", CODEX_THREAD_ID="", CODEX_SESSION_ID="")
     assert (box.dir / ".git/worktrees/second/minimoi-thread.json").exists() and not trailers(box.commit(cwd=box.tmp / "second"))
+
+
+def test_a_handoff_written_by_the_working_session_gets_its_thread_and_loses_it_when_the_request_closes(box):
+    from scripts.agents import handoffs
+    script, store = REPO / "scripts/agents/handoffs.py", box.tmp / "handoffs"
+    ask = json.dumps({**handoffs.TEMPLATE, "title": "t", "request": "Go on.", "recipient": "builder", "conversation_id": "c-1", "job_id": "j-1"})
+    (box.tmp / "ask.json").write_text(ask)
+    handoffs.Store(store, durable_roots=()).init()
+    made = lambda **env: json.loads(box.sh(sys.executable, "-B", script, "--root", store, "create", "--role", "mc", "--request-json", box.tmp / "ask.json", **env).stdout)["request"].get("thread")
+    rid = box.ask("a")
+    assert made() is None and made(MINIMOI_THREAD=OTHER) == OTHER
+    box.helper("receipt", rid)
+    assert made() == REF and made(CLAUDE_CODE_SESSION_ID="another-session") is None
+    box.helper("result", rid, "done")
+    assert made() is None
 
 
 def test_a_session_its_tool_does_not_name_gets_no_marker_and_uses_none(box):
