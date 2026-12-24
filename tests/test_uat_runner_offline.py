@@ -846,3 +846,153 @@ def test_c2_a_citation_in_bold_is_still_the_citation():
     assert uat.match_c2("Yes. Build Log **#167**, recorded in November, proposes capturing mistakes.")["ok"]
     assert not uat.match_c2("I could not find a plan for that.")["ok"]
 
+
+
+# ── the 1.3 cases (E1 to E13) ─────────────────────────────────────────────────────────────────────────────────
+
+L1, L2, L3 = uat.BEARS_FIRST, uat.BEARS_SECOND, uat.BEARS_THIRD
+SEED = "If the Bears lose they could drop to the sixth seed in the NFC."
+HURT = "Bears injury report: two starters are questionable."
+
+
+def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
+    return uat.Turn(id=str(n), state=state, lines=lines, reply=reply, started=started, ended=ended, **kw)
+
+
+def test_the_13_cases_run_only_when_named(capsys):
+    ids = [f"E{n}" for n in range(1, 14)]
+    assert uat.case_ids(named_only=True) == ids
+    assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
+    assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
+    for cid in ids:
+        with pytest.raises(uat.ApprovalRefused):
+            uat.approval_text(cid, "yes", "P-7K3M")
+
+
+def test_the_replay_uses_the_owners_two_lines_word_for_word():
+    assert L1 == "I'm not sure what happens for playoffs if the bears lose this week.  will they drop in the rankings"
+    assert L2 == "and what is the injury report"
+
+
+def test_send_now_replay():
+    stopped = _t(1, "interrupted", [L1], "Stopped · unfinished reply.", 0, 10, marked_unfinished=True)
+    good = _t(2, "answered", [L2], HURT, 10, 30)
+    assert uat.match_replay("now", [stopped, good], [L1, L2], 9)["verdict"] == "pass"
+    finished = _t(1, "answered", [L1], SEED, 0, 8)
+    assert uat.match_replay("now", [finished, good], [L1, L2], 9)["verdict"] == "inconclusive"
+    ran_on = _t(1, "answered", [L1], SEED, 0, 25)
+    assert "not stopped" in uat.match_replay("now", [ran_on, good], [L1, L2], 9)["problems"][0]
+    unmarked = _t(1, "interrupted", [L1], "", 0, 10)
+    assert "not marked unfinished" in uat.match_replay("now", [unmarked, good], [L1, L2], 9)["problems"][0]
+    twice = [stopped, good, _t(3, "answered", [L2], HURT, 31, 40)]
+    assert "doubled" in uat.match_replay("now", twice, [L1, L2], 9)["problems"][0]
+    lost_thread = _t(2, "answered", [L2], "Which team's injury report do you mean?", 10, 30)
+    assert "Bears context" in uat.match_replay("now", [stopped, lost_thread], [L1, L2], 9)["problems"][0]
+
+
+def test_ordinary_send_replay():
+    one, two = _t(1, "answered", [L1], SEED, 0, 20), _t(2, "answered", [L2], HURT, 20, 40)
+    m = uat.match_replay("send", [one, two], [L1, L2], 9)
+    assert m["verdict"] == "pass" and m["seconds_from_first_end_to_last_answer"] == 20.0
+    german = _t(2, "answered", [L2], "Verletzungen bei den Bears: zwei Stammspieler fraglich.", 20, 40)
+    assert uat.match_replay("send", [one, german], [L1, L2], 9)["verdict"] == "pass"
+    assert uat.match_replay("send", [one, two], [L1, L2], 21)["verdict"] == "inconclusive"
+    cut = _t(1, "interrupted", [L1], "", 0, 10, marked_unfinished=True)
+    assert "did not finish" in uat.match_replay("send", [cut, two], [L1, L2], 9)["problems"][0]
+    assert "lost" in uat.match_replay("send", [one], [L1, L2], 9)["problems"][0]
+    failed = _t(2, "failed", [L2], "", 20, 21, note="provider_unavailable")
+    assert "provider_unavailable" in uat.match_replay("send", [one, failed], [L1, L2], 9)["problems"][0]
+    early = _t(2, "answered", [L2], HURT, 5, 15)
+    assert any("out of order" in p for p in uat.match_replay("send", [one, early], [L1, L2], 9)["problems"])
+
+
+def test_two_held_lines_together_or_one_by_one():
+    one = _t(1, "answered", [L1], SEED, 0, 20)
+    both = _t(2, "answered", [L2, L3], HURT + " Next they play Green Bay.", 20, 40)
+    m = uat.match_replay("send", [one, both], [L1, L2, L3], 9)
+    assert m["verdict"] == "pass" and m["answered_together"] == 2
+    apart = [one, _t(2, "answered", [L2], HURT, 20, 30), _t(3, "answered", [L3], "They play Green Bay.", 30, 40)]
+    assert uat.match_replay("send", apart, [L1, L2, L3], 9)["verdict"] == "pass"
+    assert "lost" in uat.match_replay("send", apart[:2], [L1, L2, L3], 9)["problems"][0]
+
+
+def test_cos_turns_are_read_from_its_record():
+    rows = [{"turn_id": "t-2", "seq": 2, "status": "answered", "user_text": f"{L2}\n\n{L3}", "reply_text": HURT,
+             "lines": [{"text": L2}, {"text": L3}], "created_at": "2026-12-24T00:00:10Z", "answered_at": "2026-12-24T00:00:20Z"},
+            {"turn_id": "t-1", "seq": 1, "status": "failed", "failure_code": "owner_stop", "user_text": L1,
+             "reply_text": "Stopped · unfinished reply. Actions already started may still finish.",
+             "created_at": "2026-12-24T00:00:00Z", "answered_at": None}]
+    a, b = uat.cos_turns_from(rows)
+    assert (a.state, a.marked_unfinished, a.lines) == ("interrupted", True, [L1])
+    assert (b.state, b.lines, b.ended - b.started) == ("answered", [L2, L3], 10.0)
+    assert uat.cos_turns_from([{**rows[1], "failure_code": "interrupted"}])[0].state == "failed"
+
+
+def test_mc_turns_are_read_from_its_ledger_and_notes():
+    key = "mc-partial-" + uat.hashlib.sha256(b"n1").hexdigest()
+    notes = [{"id": 1, "request_id": "n1", "text": L1}, {"id": 2, "request_id": "n2", "text": L2},
+             {"id": 3, "request_id": "n3", "text": L3}, {"id": 4, "request_id": key, "text": "Stopped · incomplete reply. …"},
+             {"id": 9, "request_id": "r9", "text": HURT}]
+    at = {"created_at": "2026-12-24T00:00:00+00:00", "updated_at": "2026-12-24T00:00:20+00:00"}
+    entries = [{"id": 12, "note_request_id": "n3", "state": "joined", "outcome": {"joined_to": 11}, **at},
+               {"id": 11, "note_request_id": "n2", "state": "answered", "outcome": {"reply_note_id": 9}, **at},
+               {"id": 10, "note_request_id": "n1", "state": "cancelled", "outcome": {"reason": "owner_stop_acknowledged"}, **at}]
+    a, b = uat.mc_turns_from(entries, notes)
+    assert (a.state, a.marked_unfinished, a.lines) == ("interrupted", True, [L1])
+    assert (b.state, b.reply, b.lines) == ("answered", HURT, [L2, L3])
+    assert uat.mc_turns_from([{**entries[2], "outcome": {}}], notes)[0].state == "withdrawn"
+
+
+def test_command_first():
+    done = _t(1, "answered", [L1], SEED, 0, 20)
+    words = "Held · this command runs first when the reply ends"
+    assert uat.match_command_first(done, 9, True, words, True, None)["verdict"] == "pass"
+    assert uat.match_command_first(done, 21, True, words, True, None)["verdict"] == "inconclusive"
+    cut = _t(1, "interrupted", [L1], "", 0, 10)
+    assert len(uat.match_command_first(cut, 9, False, "", False, {"reason": "failed"})["problems"]) == 5
+
+
+def test_files_matcher():
+    f = [{"name": "a.txt"}]
+    assert uat.match_files(f, [], "a.txt", "x\n", "x", "1", True)["ok"]
+    for bad in ((([]), [], "a.txt", "x", "x", "1", True), (f, f, "a.txt", "x", "x", "1", True),
+                (f, [], "a.txt", "y", "x", "1", True), (f, [], "a.txt", None, "x", "1", True),
+                (f, [], "a.txt", "x", "x", "?", True), (f, [], "a.txt", "x", "x", "0", True), (f, [], "a.txt", "x", "x", "1", False)):
+        assert not uat.match_files(*bad)["ok"]
+
+
+def test_status_card_matcher():
+    card = ("Proposal P-7K3M\nChange the status of Build Log item #171?\nTitle: Fix “it”\nStatus now: design\n"
+            "New status: cancelled\nNote: x\nReply “yes P-7K3M” to approve.")
+    assert uat.match_status_card(card, "P-7K3M", 171, 'Fix "it"', "design", "cancelled")["ok"]
+    assert uat.match_status_card(card.replace("Status now: design\n", ""), "P-7K3M", 171, 'Fix "it"', "design",
+                                 "cancelled")["missing"] == ["its status now"]
+
+
+def _host():
+    spec = importlib.util.spec_from_file_location("staging_uat_host", ROOT / "tests" / "uat" / "staging_uat_host.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_host_checks_read_binding_admissions_refusals_and_spend():
+    host = _host()
+    call = {"tool": "minimoi_shared_lookup", "status": "done", "code": "x", "admitted": 5.0, "finished": 6.0}
+    row = {"id": 1, "conversation_id": "c1", "started": 0.0, "ended": 10.0, "run_bound": 1.0, "admissions": [call]}
+    off = {"minimoi-portal": {"files_changed": "0", "switched_on": "no"}}
+    ran = {"E5": "c1", "E7": "c1"}
+    assert all(c["ok"] for c in host.checks(ran, [row], [], off).values())
+    assert not uat.match_tool_turn({**row, "run_bound": 11.0})["ok"] and not uat.match_tool_turn({**row, "admissions": []})["ok"]
+    assert not uat.match_tool_turn({**row, "admissions": [{**call, "admitted": 12.0}]})["ok"]
+    assert not uat.match_admission({**row, "admissions": [{**call, "status": None}]}, "minimoi_shared_lookup")["ok"]
+    bad = host.checks(ran, [row], [{"tool": "t", "code": "tool_run_not_bound"}], {"p": {"files_changed": "2", "switched_on": "yes"}})
+    assert [k for k, v in bad.items() if not v["ok"]] == ["no tool_run_not_bound refusal in the run's window",
+                                                         "no spend record written in the run's window"]
+    assert not host.checks(ran, [], [], off)["E5 bound and admitted before the reply ended"]["ok"]
+
+
+def test_host_script_only_reads():
+    src = (ROOT / "tests" / "uat" / "staging_uat_host.py").read_text()
+    assert "default_transaction_read_only = on" in src
+    assert not uat.re.search(r"\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\s", src)
