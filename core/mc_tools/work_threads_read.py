@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
+from core import career_rules
+
 from .readings import Unread, _Reading, _said
 
 REFERENCE = re.compile(r"[Tt]-[0-9a-fA-F]{8}")
@@ -263,6 +265,8 @@ def thread(source, ref, *, start=None, message=None):
              f"Lead: {_name(source, work['lead'])}.", QUOTED,
              "Members: " + ", ".join(f"{_name(source, m['participant'])} ({m['role']}, from message {m['from']})"
                                      for m in got["members"] or ()) + "."]
+    if career_rules.block(work.get("domain")):
+        lines.append(career_rules.block(work["domain"]))
     if decision:
         lines.append(f"Concluded: “{_said(decision, BODY)}”")
     if waits is not None:
@@ -302,7 +306,8 @@ def thread(source, ref, *, start=None, message=None):
         lines.append(f"(Later messages {high + 1} to {head} are not shown: start {high + 1} reads on.)")
         r.unseen(f"messages {high + 1} to {head} of this thread")
     r.unseen("what an agent did or thought that it did not put on the thread")
-    return r.done(lines, asked=asked, found=True, title=_said(work["title"], 200), state=work["state"], opened=_at(opened),
+    return r.done(lines, asked=asked, found=True, title=_said(work["title"], 200), state=work["state"], domain=work.get("domain"),
+                  opened=_at(opened),
                   head=head, lead=work["lead"], members=got["members"], waits_for_owner=waits, asks=asks,
                   next_steps=plans,
                   messages=[facts for facts, _ in shown])

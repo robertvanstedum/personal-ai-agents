@@ -10,7 +10,7 @@ COPY . .
 # The portal adds /app to sys.path. Ship the exact coordinator and its SQL
 # from this revision so a fresh build does not depend on a runtime overlay.
 COPY coordination/src/native_coordination/ /app/native_coordination/
-RUN python -c "from native_coordination.threads import Threads; from importlib.resources import files; assert hasattr(Threads, 'record_review') and files('native_coordination').joinpath('threads_step14.sql').is_file()"
+RUN python -c "from native_coordination.threads import Threads; from importlib.resources import files; assert hasattr(Threads, 'record_review') and files('native_coordination').joinpath('threads_step15.sql').is_file()"
 
 # Which commit this image was built from, for Master Craftsman's live-status reading. Empty when the build is not told.
 ARG MINIMOI_BUILD_COMMIT=""

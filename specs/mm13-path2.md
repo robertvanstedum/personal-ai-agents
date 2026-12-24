@@ -278,7 +278,6 @@ ask, that continuation carries his words and says so.
 |---|---|
 | Only a thread a person opened, that MC leads and that is open | The database function `lead_ask_v1`; the tool also says which one failed |
 | MC cannot open a thread | The tool has no way to; the database lets only a person open one |
-| The career domain is refused | The database function |
 | Twenty messages an hour, then the thread pauses; three follow-ups; 1 to 8 agents; 16,000 characters | The database, unchanged |
 | Three asks in one turn | The policy rule |
 | Grok is refused on staging, and the whole ask with it | `core/agent_requests/release.py`, unchanged |
@@ -408,3 +407,34 @@ agent, every way to stop, the message limit, an agent that is away, and the swit
 - Reports marked as outdated depend on `MINIMOI_THREAD_RECHECK`, which works on staging only. Without it, a later note of the
   owner does not stop a plan. The Stop button does.
 - After a corrected report MC continues the plan himself.
+
+## 8. Career threads and work requests
+
+24 December 2026. Author: Claude Code builder. Two decisions of the owner from that day.
+
+### 8.1 Career is an ordinary work thread
+
+**The owner's words.** "treat it as an ordinary work thread. MC and the worker agents may read and work on career content. Lift
+the refusal. My standing career rules travel with the thread: nothing that dates me, don't overclaim, never alter titles or
+dates, don't send or submit anything on my behalf."
+
+The database no longer refuses the career domain (`threads_step15.sql`). On such a thread the platform writes the rules, as
+fixed text, in three places:
+
+- every request an agent gets. When a long ask is cut for room, the rules stay whole;
+- Master Craftsman's guidance for that conversation;
+- his reading of the thread.
+
+The rules are in one file, `core/career_rules.py`. Nobody types them, so an ask cannot leave them out or change them.
+
+The owner's wider rule holds for all work: "private material never goes into a commit, a repository file or a public issue,
+whether the work is led by CoS or MC." The career text has one line that says so. That line is an instruction to the agent,
+not a check.
+
+**Open: nothing marks a thread as career yet.** The domain is set when a thread is opened. The portal opens every thread
+without naming one, so each is `platform`. Until something sets `career`, a conversation about career material gets a thread
+that works, but without these rules. The database keeps the domain of an existing thread.
+
+**Where Spec 60 must change.** Its refusal of the career domain, wherever it states it, and `open_v1` in annex 60A.
+
+**Tests.** `tests/mc_tools/test_thread_ask_tool.py`, `coordination/tests/threads.py`.

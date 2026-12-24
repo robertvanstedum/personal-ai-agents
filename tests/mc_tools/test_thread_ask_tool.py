@@ -243,12 +243,34 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
         self.assertEqual(code(command=used), "key_conflict")
         self.assertEqual({m["origin"] for m in self.messages() if m["kind"] == "ask"}, {None})
         with self.connect() as conn, conn.cursor() as cur:
-            cur.execute("UPDATE work_threads.work SET domain='career'")
-        self.assertEqual(code(), "not_enabled")
-        with self.connect() as conn, conn.cursor() as cur:
-            cur.execute("UPDATE work_threads.work SET domain='platform'")
             cur.execute("UPDATE work_threads.message SET author='codex' WHERE no=1")   # as if no person had opened it
         self.assertEqual(code(), "forbidden")
+
+    def test_a_career_thread_works_as_any_other_and_its_rules_travel(self):
+        from core import career_rules
+        made = self.db.open("owner", uuid.uuid4(), "conversation", "c-ca4ee4ca4ee4", "The summary", "Please review it.", "mc",
+                            domain="career")
+        self.assertEqual(self.ask(text="Review it.", thread=made["ref"])["status"], "done")
+        item, shown = self.pull("codex")
+        rules = career_rules.block("career")
+        for words in ("nothing that dates the owner", "not overclaim", "Never alter titles or dates",
+                      "Do not send or submit anything", "never goes into a commit, a repository file or a public issue"):
+            self.assertIn(words, rules)
+        self.assertEqual((item["action"].count(rules), item["thread"]), (1, made["ref"]))
+        self.assertGreater(item["action"].index(rules), item["action"].index("Review it."))        # the platform's, not the ask's
+        got = self.read(thread=made["ref"])
+        self.assertEqual((got["data"]["domain"], got["message"].count(rules)), ("career", 1))
+        self.assertIn(rules, self.wt.guide("c-ca4ee4ca4ee4"))
+        self.assertNotIn("career", self.wt.guide(self.CID) + self.read(thread=self.ref)["message"])   # another thread
+
+    def test_the_career_rules_stay_whole_when_the_words_are_cut(self):
+        made = self.db.open("owner", uuid.uuid4(), "conversation", "c-ca4ee4ca4ee4", "x", "Please review it.", "mc",
+                            domain="career")
+        self.ask(text="Review it. " * 500, thread=made["ref"])
+        item, _ = self.pull("codex")
+        from core import career_rules
+        self.assertIn("[cut here: the whole question is message", item["action"])
+        self.assertTrue(item["action"].endswith(career_rules.block("career")))
 
     def test_installing_again_keeps_the_mark(self):
         from native_coordination import threads as T

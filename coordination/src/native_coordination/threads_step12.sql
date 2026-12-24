@@ -1,6 +1,6 @@
 -- Work threads, step 12 (specs/mm13-path2.md section 4): an ask Master Craftsman wrote himself is marked as his.
 -- The mark is a column the database sets, so nothing in the words of an ask can add it, fake it or take it away.
--- Additions, and one function replaced whole: read_v1 (step 9) also returns the mark. Safe to run again.
+-- Additions, and one function replaced whole: read_v1 (step 9) also returns the mark and the work's domain. Safe to run again.
 
 -- Null: a message as before (an ask of the lead then passes on the owner's words). The check is set by name, so a later
 -- step can widen it.
@@ -9,7 +9,7 @@ ALTER TABLE work_threads.message ADD COLUMN IF NOT EXISTS origin text
 
 -- The lead asks in his own words: the same ask to one or several members, all or none, through brief_v1, so its limits
 -- (1 to 8 recipients, 16000 characters, twenty messages an hour) apply unchanged. Refused: anyone but the work's lead,
--- a lead that is a person, a work no person opened, the career domain, and work that is not open. It never opens a work.
+-- a lead that is a person, a work no person opened, and work that is not open. It never opens a work.
 CREATE OR REPLACE FUNCTION work_threads.lead_ask_v1(inst text, wid uuid, actor text, cid uuid, txt text, targets text[],
                                                     pickup_within_s integer)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, work_threads, pg_temp AS $$
@@ -19,7 +19,6 @@ BEGIN
   SELECT * INTO w FROM work x WHERE x.installation = inst AND x.id = wid FOR UPDATE;
   IF NOT FOUND OR NOT is_member(inst, wid, actor) THEN PERFORM fail('not_found'); END IF;
   IF actor <> w.lead OR who <> 'agent' THEN PERFORM fail('forbidden'); END IF;
-  IF w.domain = 'career' THEN PERFORM fail('not_enabled'); END IF;
   IF NOT EXISTS (SELECT 1 FROM message m JOIN acts_for a ON a.installation = m.installation AND a.participant = m.author
                  WHERE m.installation = inst AND m.work_id = wid AND m.no = 1 AND m.kind = 'request' AND a.kind = 'person')
     THEN PERFORM fail('forbidden'); END IF;
@@ -47,7 +46,7 @@ BEGIN
     FROM (SELECT * FROM message m WHERE m.installation = inst AND m.work_id = wid AND m.no > coalesce(after_no, 0)
           ORDER BY m.no LIMIT greatest(1, least(coalesce(lim, 100), 200))) s;
   RETURN jsonb_build_object(
-    'work', jsonb_build_object('id', w.id, 'ref', w.short_ref, 'title', w.title, 'state', w.state, 'lead', w.lead,
+    'work', jsonb_build_object('id', w.id, 'ref', w.short_ref, 'title', w.title, 'state', w.state, 'lead', w.lead, 'domain', w.domain,
                                'head', w.last_no, 'source_key', w.source_key),
     'members', (SELECT jsonb_agg(jsonb_build_object('participant', m.participant, 'role', m.role, 'from', m.from_no)
                                  ORDER BY m.from_no, m.participant)

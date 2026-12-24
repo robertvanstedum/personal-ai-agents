@@ -75,7 +75,8 @@ def install(dsn):
                                                   "threads_step5.sql", "threads_step6.sql", "threads_step7.sql", "threads_step8.sql",
                                                   "threads_step9.sql", "threads_step10.sql",
                                                   "threads_step11.sql", "threads_step12.sql",
-                                                  "threads_step13.sql", "threads_step14.sql"]:
+                                                  "threads_step13.sql", "threads_step14.sql",
+                                                  "threads_step15.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 

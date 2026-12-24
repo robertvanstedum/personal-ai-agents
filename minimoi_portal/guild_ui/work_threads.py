@@ -17,7 +17,7 @@ import re
 import time
 import uuid
 
-from core import agent_requests as ar
+from core import agent_requests as ar, career_rules
 from core.agent_requests import release
 
 LOG = logging.getLogger("guild_ui.work_threads")
@@ -540,6 +540,8 @@ def guide(conversation_id):
                 " You lead it. Once the answers on it settle what Robert asked, end your reply with one line, exactly: "
                 "PROPOSE CONCLUSION: <one sentence with the reason>. It is only a proposal; Robert confirms or changes it on "
                 "the thread page. Do not propose one before an agent has answered."))
+            if career_rules.block(view.get("domain")):
+                text.append(career_rules.block(view.get("domain")))
             from . import work_next_steps
             text += [f"The assignment in message {p['assignment']} waits for you: {work_next_steps.waiting(p)}. Nothing more is "
                      "queued. Read that message, then ask again in your own words or tell the owner what you need. What a report "
@@ -775,6 +777,8 @@ def _hand_over(root, store, a, *, waiting=None):
     from . import work_next_steps
     if work_next_steps.part_of(work_next_steps.known(store, a["work"], LEAD), a["no"]):
         tail += work_next_steps.TOLD
+    rules = career_rules.block(work.get("domain"))          # a record before step 15 names none, and has no career thread
+    tail += f"\n\n{rules}" if rules else ""
     question, room = a["body"], ar.ACTION_MAX - len(head) - len(tail)
     if len(question) > room:
         cut = f"\n[cut here: the whole question is message {a['no']} in the attached thread]"
