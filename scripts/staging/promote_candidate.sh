@@ -45,9 +45,9 @@ docker build -q --pull=false "${REV[@]}" -f docker/Dockerfile.cos-scheduler -t "
 PSQL=(docker exec -i postgres-ai-agents psql -U postgres -d personal_agents -v ON_ERROR_STOP=1 -q)
 for f in ${PROMOTE_SQL:-}; do "${PSQL[@]}" < "$f" && echo "applied $f"; done
 
-sets() { local out=(); for kv in $1; do out+=(--set "$kv"); done; printf '%s\n' "${out[@]}"; }
-mapfile -t S_SET < <(sets "${SCHEDULER_SET:-} MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT")
-mapfile -t P_SET < <(sets "${PORTAL_SET:-} MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT")
+# Switches as --set arguments (no arrays read from a command: this must also parse under the Mac's older bash).
+S_SET=(); for kv in ${SCHEDULER_SET:-} "MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT"; do S_SET+=(--set "$kv"); done
+P_SET=(); for kv in ${PORTAL_SET:-} "MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT"; do P_SET+=(--set "$kv"); done
 python3 -B scripts/staging/clone_container.py minimoi-cos-scheduler "candidate-scheduler:$TAG" http://127.0.0.1:8769/health "${S_SET[@]}"
 python3 -B scripts/staging/clone_container.py minimoi-portal "candidate-portal:$TAG" http://127.0.0.1:5001/health "${P_SET[@]}"
 
