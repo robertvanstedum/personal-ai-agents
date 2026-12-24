@@ -348,6 +348,19 @@ def test_send_now_binds_typed_claim_and_preserves_waiting_order(owner):
     assert led.promote(owner, b.entry["id"]) is None
 
 
+@pytest.mark.parametrize("others", [0, 1, 5])
+def test_send_now_is_ahead_of_other_chats_lines_which_keep_their_order(owner, others):
+    led = ledger()
+    current = admit(led, owner)
+    waiting = [enqueue(led, owner, conv=f"other-{i}") for i in range(others)]
+    now = enqueue(led, owner, send_now=True)
+    assert now.position == 1 and now.entry["outcome"]["previous_id"] == current.entry["id"]
+    assert led.finish(current.claim, "cancelled", {"status": "stopped", "reason": "owner_stop_acknowledged"})
+    for row in (now, *waiting):
+        got = led.claim_queued(owner, row.entry["id"])
+        assert got.result == "claimed" and led.finish(got.claim, "answered")
+
+
 # ── held lines answered together (specs/in-flight-notes.md, section 5) ────────
 
 @pytest.fixture

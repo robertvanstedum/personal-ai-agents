@@ -342,10 +342,12 @@ class TurnLedger:
                     "WHERE principal=%s AND state='queued' ORDER BY " + _ORDER, (principal,))
         waiting = [_entry(row) for row in cur.fetchall()]
         if self.split:
-            # Preserve order within a chat. Only eligible heads can take priority.
+            # Each chat keeps its own order, with a line sent ahead (_ORDER) at its front, so Send now is next in its
+            # chat. Between chats, one that cannot start now ranks last: this list says who may go next, and must
+            # not be read as a line's place in its own chat (_position).
             held = {row["conversation_id"] for row in active if self.pair or row["kind"] == "lead_review"}
             by_chat = {}
-            for row in sorted(waiting, key=lambda r: r["id"]):
+            for row in waiting:
                 by_chat.setdefault(row["conversation_id"], []).append(row)
             waiting = []
             while by_chat:
@@ -366,7 +368,12 @@ class TurnLedger:
                 self.pair or not self.split or row["conversation_id"] == cid for row in waiting)
 
     def _position(self, cur, principal, ledger_id):
+        """The line's place among those it really waits behind, 1 is next: the lines of its own chat under split or
+        pair admission, where claim_queued orders each chat by itself; all the owner's lines otherwise."""
         _, waiting = self._schedule(cur, principal)
+        if self.split:
+            chat = next(row["conversation_id"] for row in waiting if row["id"] == ledger_id)
+            waiting = [row for row in waiting if row["conversation_id"] == chat]
         return next(i for i, row in enumerate(waiting, 1) if row["id"] == ledger_id)
 
     @staticmethod
@@ -480,7 +487,8 @@ class TurnLedger:
     def enqueue(self, *, principal: str, conversation_id: str, note_request_id: str, turn_request_id: str,
                 attachment_ids: list | None = None, topic_refs: list | None = None, send_now=False,
                 first=False) -> Admission:
-        """Record a typed turn as waiting (state queued). Owner-wide FIFO; at most QUEUE_MAX waiting.
+        """Record a typed turn as waiting (state queued), in order; at most QUEUE_MAX waiting (per chat under split
+        admission, per owner otherwise).
         Nothing is dispatched here. An exact replay returns the same entry; a mismatch is refused.
         ``send_now`` puts it ahead and binds the reply to interrupt. ``first`` (a platform command sent with Send
         now) puts it ahead and binds nothing: the running reply is never stopped for it."""

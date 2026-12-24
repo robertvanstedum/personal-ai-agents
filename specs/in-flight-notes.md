@@ -126,7 +126,7 @@ Pause choices, on both leads: **Retry** is offered only when the failure is conf
 
 **Classification through dispatch.** A joined turn is never tried as a platform command and never read as a file request. A line that asks for a file is never joined (`line_kind.alone`).
 
-**Send now.** `_queue_turn` and `mc_turn_queue_now` sort with `line_kind.command`. A command gets the `first` mark and is ordered ahead; the running reply is not stopped. When its turn comes the platform carries it out and answers in its own words. If the platform finds nothing to act on, it says so itself (`_command_alone`). In neither case is the model called. This covers named answers to a proposal, a decision, a send card and a notice.
+**Send now.** What waits in other chats never decides whether the reply stops (section 16). `_queue_turn` and `mc_turn_queue_now` sort with `line_kind.command`. A command gets the `first` mark and is ordered ahead; the running reply is not stopped. When its turn comes the platform carries it out and answers in its own words. If the platform finds nothing to act on, it says so itself (`_command_alone`). In neither case is the model called. This covers named answers to a proposal, a decision, a send card and a notice.
 
 **Failure pause.** A failed or unknown turn sets the ledger's pause for the conversation, and dispatch is refused until the owner chooses.
 
@@ -223,3 +223,20 @@ Built under the adopted `development-method` and `document-header` processes. Co
 | Chief of Staff let Send now on a held line pass a pause | The pause is checked for Send now too, before anything is stopped | `test_send_now_on_a_held_line_does_not_pass_a_pause` |
 
 A store refusal no longer sets a pause on Chief of Staff: only a line that was tried and could not be carried out does.
+
+## 16. Send now while other chats have waiting lines (24 December 2026)
+
+Why: on the 1.3 staging candidate, Send now on Master Craftsman did not stop the reply when any other chat had a line waiting. The stop was tied to the line's place in one list of all the owner's chats, and with one reply per chat switched on (`MC_RELAY_CHAT_PAIR`) a chat that is writing ranks last in that list.
+
+**The rule, on both leads.** Send now on conversation stops the reply running in that chat, and the line is answered next in that chat, ahead of lines held there earlier. What waits in other chats does not matter.
+
+- **The stop.** It goes to the one reply the line was bound to when it was sent (same owner, same chat, still running). The line's place in the queue only chooses the words the owner reads.
+- **The place.** With split admission (with or without the pair) each chat has its own order, so the place is counted in the line's own chat. Without it one reply runs at a time for the owner, and the place is counted over all his lines.
+- **Inside a chat,** a line sent ahead (Send now, a command sent first, a retry) is at the front. Under split admission the lines were taken strictly in the order sent; that departed from section 3 and is corrected.
+- **Other chats** keep every line and their order. Send now does not stop their replies.
+
+**Between chats** v0.8 does not set an order. The choice made here: Send now does not reserve a place. With the pair on, two chats may be answered at once; when both places are taken and one frees, the first chat to ask takes it. The page of the chat that was stopped asks within a few seconds of its reply ending. A reservation was rejected because a page that was closed after Send now would hold up every other chat.
+
+**Chief of Staff** did not have the fault: `send_now.admission` finds the running reply by its chat and stops it without looking at any place in the queue. Nothing was changed there; tests now hold it to the rule.
+
+Tests: `test_mc_send_now.py`, `test_mc_turn_queue_postgres.py`, `test_pair_on_split_postgres.py`, `test_split_admission_postgres.py`, `tests/cos/test_send_now.py`; 0, 1 and 5 lines waiting elsewhere.

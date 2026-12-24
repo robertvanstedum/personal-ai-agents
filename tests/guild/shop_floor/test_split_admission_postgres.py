@@ -27,7 +27,8 @@ def test_review_and_interactive_admission(tmp_path, monkeypatch):
         assert Path(sql("SHOW data_directory")[0][0]).resolve() == (Path(ROOT) / "data").resolve()
         sql("CREATE SCHEMA guild")
         for file in ("001_floor_b1.sql", "002_board.sql", "003_media.sql", "004_board_place.sql",
-                     "005_board_size.sql", "006_agent_reply_size.sql", "007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql"):
+                     "005_board_size.sql", "006_agent_reply_size.sql", "007_mc_turn_ledger.sql", "009_mc_lead_review_lane.sql",
+                     "012_pause_per_chat.sql"):
             sql((SQL / file).read_text())
         up = (SQL / "011_split_admission.sql").read_text()
         down = (SQL / "011_split_admission_down.sql").read_text()
@@ -86,8 +87,9 @@ def test_review_and_interactive_admission(tmp_path, monkeypatch):
         assert not b.finish(second.claim, "answered")
         q1 = b.enqueue(**turn("b", "b3"))
         q2 = b.enqueue(**turn("b", "b4"), send_now=True)
-        assert b.claim_queued(owner, q2.entry["id"]).result == "not_next"
-        for row in (q1, q2):
+        assert q2.position == 1                                     # Send now is next in its own chat
+        assert b.claim_queued(owner, q1.entry["id"]).result == "not_next"
+        for row in (q2, q1):
             claim = b.claim_queued(owner, row.entry["id"])
             assert claim.result == "claimed" and b.finish(claim.claim, "answered")
         assert a.finish(task.claim, "not_sent")

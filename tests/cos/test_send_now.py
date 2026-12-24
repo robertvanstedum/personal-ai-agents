@@ -183,3 +183,43 @@ def test_signed_default_chat_wait_does_not_block_other_chat(dev, monkeypatch, tm
             assert not pending.done()
         assert pending.result(timeout=5).status_code == 200
     assert dev._history.turn(dev.cid, history.turn_id_for(first["request_id"]))["status"] == "answered"
+
+
+@pytest.mark.parametrize("others", [0, 1, 5])
+def test_send_now_stops_its_chat_and_leaves_lines_waiting_in_other_chats(dev, monkeypatch, others):
+    """specs/in-flight-notes.md, section 16: the twin of Master Craftsman's tests (test_mc_send_now.py)."""
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def chat(prompt, context, tools):
+        calls.append(prompt)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(6)
+            return "late reply"
+        return "Thirty seconds."
+
+    monkeypatch.setattr(dev._backend, "call_backend", chat)
+    old = command(dev, "Write the timing specification", background=True)
+    old_tid = history.turn_id_for(old["request_id"])
+    assert post(dev, old).status_code == 202 and started.wait(3)
+    for i in range(others):
+        cid = dev._history.create(f"Other {i}")["conversation_id"]
+        dev._history.queue_add(1, **dict(command(dev, f"Waiting {i}"), conversation_id=cid), attachments=[])
+    try:
+        now = post(dev, command(dev, "Use 30 seconds", send_now=True, interrupt_turn=old_tid, background=True))
+        assert now.status_code == 202
+        for _ in range(200):
+            if dev.fences:
+                break
+            time.sleep(.01)
+        assert dev.fences == [old_tid] and len(calls) == 1          # stopped while the reply was still being written
+    finally:
+        release.set()
+    for _ in range(200):
+        answer = dev.app.test_client().get("/ui/turn/" + now.json["turn"]).json
+        if answer.get("state") == "done":
+            break
+        time.sleep(.01)
+    assert answer["history"]["reply_saved"] and len(calls) == 2 and "Use 30 seconds" in calls[1]
+    assert [q["text"] for q in dev._history.queue(1)] == [f"Waiting {i}" for i in range(others)]
