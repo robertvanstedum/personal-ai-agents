@@ -73,6 +73,9 @@ WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
 # The same list as core/agent_requests/ledger.RELAYED_ORIGINS: whose words a pulled request carries.
 RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
+# Whom production's record of exchanges knows (core/supervision/store.EXCHANGE_ACTORS). It refuses a whole report for one
+# other name, and with it every later step of the pass, so an exchange with anyone else stays on this Mac.
+EXCHANGE_ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50
@@ -161,7 +164,7 @@ def _epoch(stamp):
 def exchanges(sent_keys, now):
     """New ledger entries from both ledgers (the shared one, then the MC worker's), oldest first: each request's ask,
     then the recipient's replies; a request in both is read once. Never more than MAX_EXCHANGES per sync; a damaged
-    file is skipped, never guessed at."""
+    file is skipped, never guessed at. So is an exchange with a party production does not record."""
     found, seen = [], set()
     for ledger in (LEDGER, WORKER_LEDGER):
         folder = ledger / "requests"
@@ -176,11 +179,13 @@ def exchanges(sent_keys, now):
                 if rid in seen:
                     continue
                 seen.add(rid)
+                if frm not in EXCHANGE_ACTORS or to not in EXCHANGE_ACTORS:
+                    continue
                 if f"{rid}:ask" not in sent_keys:
                     found.append({"request_id": rid, "event_id": "ask", "kind": "ask", "actor": frm, "to": to,
                                   "at": _epoch(req["created_at"]), "text": (req.get("action") or "")[:600]})
                 for ev in _events(req_dir):
-                    if ev.get("kind") in REPLY_KINDS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
+                    if ev.get("kind") in REPLY_KINDS and ev.get("actor") in EXCHANGE_ACTORS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
                         found.append({"request_id": rid, "event_id": ev["event_id"], "kind": ev["kind"],
                                       "actor": ev.get("actor"), "to": frm, "at": _epoch(ev["at"]),
                                       "text": (ev.get("text") or "")[:600]})
