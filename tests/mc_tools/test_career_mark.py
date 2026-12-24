@@ -93,8 +93,8 @@ class WhoseWords(unittest.TestCase):
         self.assertFalse(self.heard(principal="guest"))
 
 
-@unittest.skipUnless(W.DSN, "requires disposable MC_BINDING_TEST_DSN")
-class OnTheRecord(W.RecordBase, unittest.TestCase):
+class InTheChat(W.RecordBase):
+    """One conversation of the owner with Master Craftsman, as its turns run."""
     CID = "c-ca4ee4ca4ee4"
     ask, pull = A.OnTheRecord.ask, A.OnTheRecord.pull
 
@@ -133,6 +133,9 @@ class OnTheRecord(W.RecordBase, unittest.TestCase):
     def domain(self, cid=None):
         return self.thread(cid)["work"]["domain"]
 
+
+@unittest.skipUnless(W.DSN, "requires disposable MC_BINDING_TEST_DSN")
+class OnTheRecord(InTheChat, unittest.TestCase):
     def test_marked_at_opening_and_the_rules_go_with_the_first_request(self):
         text = "Start a career thread and ask Codex to review the summary."
         self.his_ask(text)

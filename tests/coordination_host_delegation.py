@@ -99,7 +99,7 @@ work_threads.tick(root, send=True)
 work_threads.tick(root, send=True)                                      # the second pass adds nothing: not due yet
 lines = [m["body"] for m in work_threads.view(svc, CID)["messages"] if m["kind"] == "system" and "follow-up" in m["body"]]
 assert len(lines) == 1 and "claude-code has not picked up" in lines[0] and "follow-up 1 of 3" in lines[0], lines
-assert asks()[claude_no]["follow_ups"] == 1 and asks()[claude_no]["words"] == "not picked up in time"
+assert asks()[claude_no]["follow_ups"] == 1 and asks()[claude_no]["words"].startswith("not picked up in time")
 for _ in range(2):
     late(claude_no, "next_follow_up")
     work_threads.tick(root, send=True)

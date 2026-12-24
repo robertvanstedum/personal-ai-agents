@@ -89,6 +89,8 @@ def _asks(source, work, state):
 def _state_words(source, a) -> str:
     if a["state"] in OPEN_ASKS and not a["open"]:
         words = "never answered; the thread was concluded since, so nothing is expected"
+    elif a.get("words"):                                    # no request was made for it (work_delegation.asks)
+        words = a["words"]
     elif a["state"] == "sent" and a["due_at"] is None:      # not followed after sending: "not picked up" would be a guess
         words = "no answer yet; its pickup is not tracked"
     else:
@@ -151,8 +153,8 @@ def listing(source, *, state=None, agent=None, text=None, start=1):
         row = {"position": position, "thread": w["ref"], "title": _said(w["title"], 140), "state": w["state"],
                "opened": _at(opened) if opened else None, "last_activity": _at(w["at"]),
                "agents": [a for a in w["agents"] if a in source.agents],
-               "open_asks": None if asks is None else [{"message": a["no"], "to": a["target"], "state": a["state"]}
-                                                       for a in asks],
+               "open_asks": None if asks is None else [{"message": a["no"], "to": a["target"], "state": a["state"],
+                                                        "handed_over": a.get("handed_over")} for a in asks],
                "career_rules_attached": career, "waits_for_owner": bool(w["needs_owner"]),
                "waits_for_master_craftsman": list(for_you), "decision": _said(w["decision"], 200) or None}
         threads.append(row)
@@ -284,6 +286,7 @@ def thread(source, ref, *, start=None, message=None):
             lines.append(f"({len(asks) - len(kept)} older asks not listed here.)")
             r.unseen(f"{len(asks) - len(kept)} older asks of this thread")
         asks = [{"message": a["no"], "by": a["by"], "to": a["target"], "state": a["state"], "open": a["open"],
+                 "handed_over": a.get("handed_over"),
                  "sent": _at(a["sent_at"]), "picked_up": _at(a["picked_at"]) if a["picked_at"] else None,
                  "attempt": a["attempt"], "answer": a["answer"], "supersedes": a["supersedes"],
                  "superseded_by": a["superseded_by"], "needs_owner": a["needs_owner"]} for a in kept]
