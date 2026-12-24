@@ -40,3 +40,15 @@ def test_a_health_check_set_outside_the_image_is_carried_over():
     portal["Config"]["Healthcheck"] = {"Test": ["CMD-SHELL", "true"]}
     cmd, _ = run_command("minimoi-portal", portal, "sha256:new", "/tmp/e.env")
     assert cmd[cmd.index("--health-cmd") + 1] == "true"
+
+
+def test_a_service_keeps_the_names_it_is_called_by_on_every_network():
+    """Staging, 24 December 2026: the task service lost its short name on its second network in a swap."""
+    tasks = {"Config": {"Env": [], "Cmd": ["python"], "Labels": {}},
+             "HostConfig": {"NetworkMode": "minimoi-staging-partnership"},
+             "NetworkSettings": {"Networks": {
+                 "minimoi-staging-partnership": {"Aliases": ["minimoi-partnership-tasks", "partnership-tasks", "9da53858303a"]},
+                 "writer-private": {"Aliases": ["minimoi-partnership-tasks", "partnership-tasks", "9da53858303a"]}}},
+             "Mounts": []}
+    _, connects = run_command("minimoi-partnership-tasks", tasks, "sha256:new", "/tmp/e.env")
+    assert connects == [["docker", "network", "connect", "--alias", "partnership-tasks", "writer-private", "minimoi-partnership-tasks"]]

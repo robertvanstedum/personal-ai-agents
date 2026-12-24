@@ -24,9 +24,12 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+import re
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.staging.inspect_clone import policy  # noqa: E402
+
+_ID = re.compile(r"[0-9a-f]{12}")
 
 
 def run_command(name: str, inspect: dict, image: str, env_file: str) -> tuple[list[str], list[list[str]]]:
@@ -66,9 +69,13 @@ def run_command(name: str, inspect: dict, image: str, env_file: str) -> tuple[li
     cmd.append(image)
     cmd += list(cfg.get("Cmd") or [])
     connects = []
+    old_nets = (inspect.get("NetworkSettings") or {}).get("Networks") or {}
     for net in pol["extra_networks"]:
         c = ["docker", "network", "connect"]
-        for alias in pol["network_aliases"].get(net, []):
+        # The names other services call it by on that network: the policy's, and those the old container had there.
+        # Docker's own entries (the container's ids and its name) are left out; it adds the new ones itself.
+        had = [a for a in (old_nets.get(net) or {}).get("Aliases") or [] if a != name and not _ID.fullmatch(a)]
+        for alias in dict.fromkeys([*pol["network_aliases"].get(net, []), *had]):
             c += ["--alias", alias]
         connects.append(c + [net, name])
     return cmd, connects
