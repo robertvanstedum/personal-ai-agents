@@ -730,3 +730,111 @@ tampered worktree, and what each program is started with. **Not tested: a real w
 - Codex can use a temporary folder only when it sets `TMPDIR` to the one the start text names.
 - Changes left by a turn that failed are committed too. The thread learns the branch with the next handoff.
 - Old worktrees and branches are not cleaned up. Below 3 GB of free disk no work session starts.
+
+## 9. Escalations with a severity
+
+24 December 2026. Author: Claude Code, builder. Why: work now runs at night without the owner, so what goes wrong needs one
+place, one level and one way to his phone.
+
+**The owner's words.** "by wake me overnight, an esclation is ok. we just make s1, s2 ,s3 but mesage can come. I can ignore or
+silence it. better to know than not know for now". And: "The harness needs to be very very solid with MC as escalation point... I
+don't want me in the 2 am handoffs like today."
+
+### 9.1 The levels: a starting point for the owner to correct
+
+| Level | Meaning | Examples |
+|---|---|---|
+| S1 | Something is broken or at risk now | Production down or changed unexpectedly; a secret exposed; an agent acting outside its rights |
+| S2 | Work has stopped and needs his decision | An item held that blocks the rest; two agents disagreeing after one round; spend past a limit |
+| S3 | For information | Workshop offline; a step retried and recovered; an overnight run finished |
+
+### 9.2 What the platform raises by rule
+
+The portal looks once a minute. No model takes part.
+
+| Case | Level | Raised when | Ends |
+|---|---|---|---|
+| `rights` | S1 | The relay refuses a report with the code `not_recipient`: an agent reported on a request sent to another agent | When someone closes it |
+| `no_answer` | S2 | An ask is marked as needing the owner after its follow-ups (three) | With an answer, or when the ask is corrected or called off |
+| `plan_waiting` | S2 | A plan has waited more than 30 minutes for Master Craftsman | When he asks again on the thread, or it is concluded |
+| `workshop_offline` | S3 | The Mac's sync has not called for 15 minutes and at least one ask waits | When the Mac calls again, or nothing waits |
+| `recovered` | S3 | An ask was answered after a follow-up | At once; it is told once |
+| `run_finished` | S3 | Every step of a chain ended, nothing waits, and it began or ended between 22:00 and 07:00 Chicago time | At once; it is told once |
+
+The last two are raised only for the last six hours, so switching this on tells no old news.
+
+**Rights violations.** `not_recipient` is the only existing refusal code that the server receives and that names an agent acting
+as another. The agent's own helper refuses such a report first, so one that arrives got past it. These are not rights violations:
+a write refused in a meeting, a request that is closed, a repeat, a limit, a switch that is off.
+
+### 9.3 Master Craftsman's tool
+
+`minimoi_escalate` raises one matter: a level, a kind, one or two sentences (up to 400 characters) and, if it has one, a thread he
+is on. The kinds are `production`, `secret`, `rights`, `blocked`, `disagreement`, `spend` and `information`. Any level goes with
+any kind. The tool can also mark an open escalation as taken on or settled, or change its level.
+
+| Bound | Value |
+|---|---|
+| In one turn | 2 (policy) |
+| In one hour | 6 raised or re-levelled (kept in the database) |
+| Same open matter | Not raised twice. The same kind on the same thread is one matter; without a thread, the same words are |
+| What he may close or re-level | Only what he raised. He may take on any |
+| Where it is refused | In a meeting, in a spoken lookup, and when the owner said to keep it here |
+
+It is a tier 2 tool with standing approval, like his asks. The record sets who raised something; no argument can.
+
+**An agent never escalates to the owner.** It reports `blocked` on its thread and Master Craftsman decides. **Chief of Staff has
+no such tool.** She reaches the agents through Master Craftsman, by the owner's decision, so the escalation of work is his. She
+sees the open S1 and S2 in the view of what waits for the owner, read only.
+
+### 9.4 Delivery
+
+**In MiniMoi.** The All work page lists the open ones, highest level first, with "Seen" and, for those raised by hand, "Close".
+Master Craftsman reads them in his guidance in every turn. Open S1 and S2 are in the view that answers "what waits for me". The
+count on the Work button does not include them.
+
+**On the phone.** Through the existing sender, `core/owner_telegram.py`, at any hour. The message has this shape:
+
+    S2 · work stopped on T-1a2b3c4d: Two agents still disagree after one round. Answer in MiniMoi (E-4).
+
+It holds the level, the kind, the thread reference, one fixed line and the escalation's number. The fixed lines are in
+`core/escalations.py`. Words that Master Craftsman or an agent wrote are never in it; his sentences are shown only in MiniMoi. A
+staging host writes the message to a test file unless that sender is set to the phone.
+
+**Once.** An open escalation is sent once. A new level, "Master Craftsman is on it" and "settled" are each sent once more. The
+owner's own changes are not sent back to him. An unclear answer from Telegram counts as sent. A clear refusal is tried again,
+with growing pauses, for a day. If the portal stops between sending and recording, the message can go a second time. Above 20
+messages in an hour only S1 goes; the rest wait.
+
+**To silence.** `MINIMOI_ESCALATIONS_MIN_LEVEL` names the lowest level that goes to the phone. `S3`, the default, sends all; `S2`
+leaves out S3; `S1` sends only S1. A wrong value sends all. What is silenced stays in MiniMoi and is not sent later. There are no
+quiet hours.
+
+### 9.5 The switch, the record and the morning
+
+`MINIMOI_ESCALATIONS=1` for the portal, default off. Off, nothing is recorded and nothing is sent. Recording without sending was
+not chosen: switching on would then send a pile of old matters, and a host without step 16 would fail once a minute.
+
+The record is step 16 of the thread record (`threads_step16.sql`): one row for each escalation and one dated event for each
+change. Events are never changed. Each message is handed to one sender, so two portal processes do not send it twice.
+
+The morning record gets the counts of the last 24 hours (asked, handed on by rule, answered, recovered), the number of open
+threads and the open escalations. An open S1 is marked urgent. `scripts/morning/in_flight.py` reads them; there is no new job.
+
+### 9.6 Open
+
+- The level table and the bounds are for the owner to correct: 30 minutes, 15 minutes, 22:00 to 07:00, 6 and 20 an hour.
+- A work session's refused push is stopped on the Mac (section 6) and leaves no code on the server. The platform cannot raise it
+  until the Mac reports it.
+- No rule watches production, secrets or spending. Those come from Master Craftsman, or from the alerts that already exist.
+- Master Craftsman's tool works only in a turn that a message of the owner started. At night only the rules raise something.
+- If the portal itself is down, nothing is raised or sent.
+- With the Mac offline no follow-ups are made, so a silent agent shows only as `workshop_offline` until it is back.
+
+**Before staging.** Install step 16 before the switch goes on. Rebuild the portal and Chief of Staff's scheduler from the same
+revision: an older scheduler refuses the whole view when it holds the new source. Add the rule `escalate_v1` with
+`scripts/staging/mc_policy_add.py` and update Master Craftsman's container for the new tool. The production policy is unchanged.
+
+**Where Spec 60 must change.** Section 4: `escalation` and `escalation_event`. Annex 60A: the functions of step 16.
+
+**Tests.** `tests/mc_tools/test_escalations.py`.

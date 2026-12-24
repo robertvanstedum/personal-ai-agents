@@ -1034,6 +1034,8 @@ def attach(app, blueprint_name, services):
     if app.extensions[blueprint_name].get("agent_asks") is not None:
         from .work_threads import ThreadAsker
         service.thread_ask = ThreadAsker(app.extensions[blueprint_name]["agent_asks"])
+        from .escalations import Escalator
+        service.escalations = Escalator(app.extensions[blueprint_name]["agent_asks"])
     from . import morning_brief
     service.morning_root = lambda: morning_brief.refresh_root(cfg["principal"], environ)
     agent_worker_sha = (environ.get('MINIMOI_MC_AGENT_WORKER_TOKEN_SHA256') or '').strip().lower()

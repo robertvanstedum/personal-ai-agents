@@ -70,6 +70,9 @@ HANDLERS = {
     # MC's own words on a work thread the owner opened and MC leads (specs/mm13-path2.md section 4). A write, tier 2, so any
     # place that admits only reads, such as a voice lookup, refuses it.
     "thread_ask_v1": Handler("minimoi_thread_ask", "agent.ask.own_words", frozenset({2}), "agent_request_readback_v1", "none"),
+    # MC raises something to the owner with a level (section 9). The record is written here; the portal's own program sends
+    # a fixed line to the owner's phone, so the egress is his Telegram although no words of MC's go there.
+    "escalate_v1": Handler("minimoi_escalate", "owner.escalate", frozenset({2}), "escalation_readback_v1", "telegram_owner"),
     # An idea on the Build Log (MC front door spec §4.1): his note kept whole, MC's take apart from it. Builds nothing.
     # A typed review or analysis request (spec §4.2): server-built from the item and his note; it can never carry a build.
     "agent_request_v1": Handler("minimoi_agent_request", "agent.request.typed", frozenset({2}), "agent_request_readback_v1", "none"),

@@ -1333,6 +1333,24 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 3
+    },
+    {
+      "capability": "owner.escalate",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "escalate_v1",
+      "verify": "escalation_readback_v1",
+      "undo": null,
+      "egress": "telegram_owner",
+      "max_operations_per_turn": 2
     }
   ]
 }

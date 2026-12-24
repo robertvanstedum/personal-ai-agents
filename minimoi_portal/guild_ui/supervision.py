@@ -159,7 +159,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
                 work_threads.tick(ledger_root, send=True)
         out = s.worker(body, **kw)
         if relay is not None:                  # what the sync just delivered reaches the work record with no page open
-            from . import handoff_work
+            from . import escalations, handoff_work
+            escalations.refused_reports(ledger_root, body, out)      # S1 when an agent reported on another's request
             handoff_work.catch_up_soon(ledger_root)
             work_threads.tick(ledger_root, send=False)
         if post is not None and phase == "report" and out.get("connection_alerts"):

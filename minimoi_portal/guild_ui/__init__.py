@@ -314,6 +314,8 @@ def register_guild_ui(app, *, owner_guard, current_user, url_prefix: str, bluepr
     attach_jobs(app, blueprint_name, services)         # Master Craftsman jobs: nothing happens unless MINIMOI_GUILD_JOBS is on
     from .agent_ask import attach as attach_agent_asks
     attach_agent_asks(app, blueprint_name, services)   # asking Claude Code / Codex through MC: nothing happens unless MINIMOI_GUILD_AGENT_REQUESTS is on
+    from .escalations import attach as attach_escalations
+    attach_escalations(app, blueprint_name)            # escalations with a severity: nothing happens unless MINIMOI_ESCALATIONS is on
     from .mc_wake import attach as attach_mc_wake
     attach_mc_wake(app, blueprint_name, services)      # MC speaks up when handed-off work ends: nothing happens unless MINIMOI_MC_WAKE is on
     from .mc_managed_realtime import install as attach_mc_realtime

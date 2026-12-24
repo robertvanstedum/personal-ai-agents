@@ -1,12 +1,14 @@
 {% extends 'guild_floor/_base.html' %}
 {% block title %}All work · Guild{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
+{% if escalations %}<script type="module" src="{{ url_for('.asset', filename='js/escalations.js') }}"></script>{% endif %}{% endblock %}
 {% block main %}
 <div class="wt">
   <header class="wt-head">
     <h1>All work</h1>
     <p class="small">The threads between you and the agents. What waits for you is always first.</p>
   </header>
+  {% include 'guild_floor/_escalations.html' %}
   {% include 'guild_floor/_work_list_body.html' %}
 </div>
 {% endblock %}

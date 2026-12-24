@@ -110,6 +110,13 @@
       "status": "implemented"
     },
     {
+      "id": "owner.escalate",
+      "kind": "action",
+      "label": "Escalate to the owner with a severity",
+      "mc_tool": "minimoi_escalate",
+      "status": "implemented"
+    },
+    {
       "id": "guild.build_log.set_status",
       "kind": "action",
       "label": "Cancel, supersede or defer a Build Log item (with Robert's yes)",

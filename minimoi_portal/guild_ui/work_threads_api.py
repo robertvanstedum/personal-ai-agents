@@ -344,7 +344,9 @@ def work_list():
     except Exception as exc:
         logging.getLogger(__name__).warning("work list failed (%s)", type(exc).__name__)
         result = None
+    from . import escalations
     return render_template("guild_floor/work_list.html", result=result, filters=filters,
+                           escalations=escalations.shown(), csrf=csrf_token(),
                            qs={k: v for k, v in filters.items() if v},
                            **_context("work", "Work", "All work", page_open=True))
 

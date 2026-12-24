@@ -55,12 +55,20 @@ CALLS = (
     "advance_v1(text,uuid,text,bigint,text,integer)",
     "plans_v1(text,uuid,text)",
     "mark_work_v1(text,uuid,text,bigint[])",
+    "escalate_v1(text,text,boolean,text,text,text,text,text,uuid,text,integer)",
+    "escalation_change_v1(text,text,bigint,text,text,integer)",
+    "escalation_settle_v1(text,text,text,text[])",
+    "escalation_claim_v1(text,text,text[],integer)",
+    "escalation_told_v1(text,text,bigint,integer,text,text)",
+    "escalations_v1(text,text,integer)",
+    "escalation_facts_v1(text,text,integer)",
+    "report_v1(text,text,integer)",
 )
 
 
 class Refused(Exception):
     """A refusal the database made on purpose: ``code`` is one of forbidden, not_found, closed, key_conflict, answered,
-    invalid, not_enabled."""
+    invalid, not_enabled; for an escalation also limit and by_rule."""
 
     def __init__(self, code):
         super().__init__(code)
@@ -77,7 +85,7 @@ def install(dsn):
                                                   "threads_step9.sql", "threads_step10.sql",
                                                   "threads_step11.sql", "threads_step12.sql",
                                                   "threads_step13.sql", "threads_step14.sql",
-                                                  "threads_step15.sql"]:
+                                                  "threads_step15.sql", "threads_step16.sql"]:
             cur.execute(files(__package__).joinpath(name).read_text(encoding="utf8"))
         return new
 
@@ -389,3 +397,36 @@ class Threads:
     def waiting(self, actor):
         """pending() without superseded and cancelled asks, with the attempt, a stop request and a clarification."""
         return self._call("SELECT work_threads.pending_v2(%s,%s)", (self.installation, actor))
+
+    # Escalations (step 16). ``actor`` is a person or a lead. What an escalation says on a phone is ``line`` only.
+    def escalate(self, actor, key, severity, kind, line, *, words=None, work=None, by_rule=False, settles="hand", per_hour=1):
+        """Raise one matter once: the same open ``key`` is returned, not repeated. ``by_rule`` is for the platform's own
+        program and never comes from a tool's arguments. ``settles``: rule, hand, or none (settled when raised)."""
+        return self._call("SELECT work_threads.escalate_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                          (self.installation, actor, by_rule, key, severity, kind, line, words,
+                           str(work) if work else None, settles, per_hour))
+
+    def escalation_change(self, actor, no, state=None, severity=None, per_hour=1):
+        return self._call("SELECT work_threads.escalation_change_v1(%s,%s,%s,%s,%s,%s)",
+                          (self.installation, actor, no, state, severity, per_hour))
+
+    def escalation_settle(self, actor, prefix, keys):
+        """End every open matter of one rule that is not in ``keys``. Call it only after that rule's read succeeded."""
+        return self._call("SELECT work_threads.escalation_settle_v1(%s,%s,%s,%s)", (self.installation, actor, prefix, list(keys)))
+
+    def escalation_claim(self, actor, levels, per_hour):
+        """The next one the owner's phone has not been told of, for this sender only, or None."""
+        return self._call("SELECT work_threads.escalation_claim_v1(%s,%s,%s,%s)", (self.installation, actor, list(levels), per_hour))
+
+    def escalation_told(self, actor, no, version, outcome, code):
+        self._call("SELECT work_threads.escalation_told_v1(%s,%s,%s,%s,%s,%s)",
+                   (self.installation, actor, no, version, outcome, code))
+
+    def escalations(self, actor, hours=24):
+        return self._call("SELECT work_threads.escalations_v1(%s,%s,%s)", (self.installation, actor, hours))
+
+    def escalation_facts(self, actor, hours):
+        return self._call("SELECT work_threads.escalation_facts_v1(%s,%s,%s)", (self.installation, actor, hours))
+
+    def report(self, actor, hours=24):
+        return self._call("SELECT work_threads.report_v1(%s,%s,%s)", (self.installation, actor, hours))

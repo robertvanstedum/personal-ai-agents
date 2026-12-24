@@ -408,6 +408,7 @@ class ToolService:
         # agent_ask(conversation_id, note_text, note_request_id, to) -> (made, words), with agent_ask.check(note_text,
         # to) -> None | (code, words): the front door (portal wiring, AgentAsker), or None while asking the agents is off.
         self.agent_ask = agent_ask
+        self.escalations = None      # MC's side of the escalation record (escalations.Escalator); set by the wiring
         self.thread_ask = None                        # work_threads.ThreadAsker, set by the portal wiring; None: off
         self.build_log = build_log                    # domains.guild.queue_store.QueueStore (the Build Log), or None
         # activity_update: core.activity.writer.ActivityWriter for guild-build's update part (CoS 1.2 spec section 4.4),
@@ -1768,6 +1769,79 @@ class ToolService:
         return result("done", "asked", f"On work thread {ref}, marked as your own words and not the owner's.\n" + "\n".join(lines) +
                       "\nThis says it is on the thread, not that anyone read it. The answers come back on the thread and into the "
                       "conversation it belongs to.", {**outcome, "paused": made["paused"]})
+
+    # ── tier 2: MC escalates to the owner (specs/mm13-path2.md section 9) ────────────────────────────────────────
+    def _escalate(self, args, caller, observation):
+        """Raise one matter with a level, or change one that is open. It writes the record; the portal's own program tells the
+        owner's phone, with a fixed line and never these words. Refused: in a meeting (by ``_bind``), when the owner said to
+        keep it here, a thread MC is not on, above the hourly limit, and closing what the platform raised. The caller must
+        not assume that the owner has read it."""
+        from . import work_threads_read
+        if self.escalations is None or not self.escalations.on():
+            return refused("escalations_off")
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        given = set(args)
+        if not ({"severity", "kind", "text"} <= given and not given & {"escalation", "state"}
+                or "escalation" in given and given & {"state", "severity"} and not given & {"kind", "text", "thread"}):
+            return result("refused", "tool_arguments_invalid", "Give severity, kind and text to raise one, or escalation with state "
+                          "or severity to change one. Nothing was recorded.")
+        args = dict(args)
+        if "thread" in args:
+            try:
+                args["thread"] = work_threads_read.check({"thread": args["thread"]})["thread"]
+            except work_threads_read.Refused as exc:
+                return result("refused", exc.code, str(exc))
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        note, refusal = self._owner_words(b)
+        refusal = refusal or self._kept_here(note, "nothing was escalated")
+        if refusal:
+            return refusal
+        canonical = {**args, **({"text": hashlib.sha256(args["text"].encode("utf-8")).hexdigest()} if "text" in args else {})}
+        op = self._operation_id(b, "owner.escalate", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("owner.escalate", canonical),
+                                                       operation_id=op, worker=self.worker)
+        try:
+            made = self.escalations.act(args)                 # a repeat finds the same open matter: never a second one
+        except Exception:
+            _log.exception("mc tools: escalation outcome unknown")
+            made = None
+        outcome = {k: made[k] for k in ("no", "severity", "state", "thread") if k in made} if made else {}
+        with self._tx() as conn:
+            if made is None:
+                if effect is not None:
+                    effect.unknown(conn)
+                elif lease is not None:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+            elif effect is not None:
+                effect.finish(conn, "escalation", outcome, verified=made["ok"])
+            elif lease is not None:
+                evidence = effects.record_evidence(conn, b.context(), op, "escalation", outcome)
+                effects.RECEIPTS.finish(conn, lease, "verified" if made["ok"] else "failed", evidence_refs=(evidence,))
+        if made is None:
+            return result("unknown", "escalation_unconfirmed", "MiniMoi could not confirm whether it was recorded. The same call "
+                          "again is safe: an open matter is never raised twice.")
+        if not made["ok"]:
+            return result("refused", made["code"], made["error"] + " Nothing was changed.")
+        what = f"E-{made['no']}, {made['severity']}{', on ' + made['thread'] if made['thread'] else ''}"
+        if "escalation" in args:
+            return result("done", "escalation_changed" if made["changed"] else "escalation_unchanged",
+                          f"{what} is {made['state']}." + ("" if made["changed"] else " Nothing needed changing."), outcome)
+        if not made["changed"]:
+            return result("done", "escalation_already_raised", f"{what} was already raised and is {made['state']}. It was not raised "
+                          "or sent again.", outcome)
+        return result("done", "escalated", f"{'Raised as' if made['created'] else 'Level changed:'} {what}. The owner sees it in "
+                      "MiniMoi." + (" His phone gets one short line about it, without your words." if made["phone"] else
+                                    " That level is silenced on his phone, so it is only in MiniMoi.") +
+                      " This does not say that he has read it.", outcome)
 
     # ── tier 2: owner preferences (spec §10.1–10.2, M1.3) ────────────────────────────────────────────────────
     def _operation_id(self, b, capability, canonical) -> str:
