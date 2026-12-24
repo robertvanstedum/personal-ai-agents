@@ -191,6 +191,9 @@ class StreamContext:
     on_answered: Callable[[], None] = lambda: None   # called once, only when the turn ended answered and its reply was kept (never for a failure, timeout or cancel)
     job_hook: object = None              # jobs.JobHook: lets the reply PROPOSE a job (None: a reply is kept exactly as written)
     guard: Callable[[str], str] = lambda text: text      # platform truth lines added to the reply before it is kept
+    # Names of the files this turn saved and verified, read only when it ends without an answer: the owner is told of
+    # them. A failure to read says nothing about files.
+    saved_files: Callable[[], list] = lambda: []
     # The turn ledger's end (mc/ledger_gate.Turn.finish_stream): called exactly once, when the
     # backend work has ended (or never started), never when the browser merely goes away.
     on_end: Callable | None = None
@@ -452,6 +455,13 @@ class StreamRun:
                 if ctx.paired_stream and self.outcome is not None:
                     self._put(("end", self.outcome), essential=True)
 
+    def _saved_files(self) -> list:
+        try:
+            return [str(name) for name in self.ctx.saved_files()]
+        except Exception as exc:
+            _log.warning("mc turn %s: this turn's saved files could not be read (%s)", self.ctx.turn_id, type(exc).__name__)
+            return []
+
     def _finish(self, started, final_at, parts, usage, failure, answered, reply_note):
         ctx = self.ctx
         with self._stop_lock:
@@ -559,6 +569,10 @@ class StreamRun:
                 "Master Craftsman did not answer.")
             if cls == "stopped" and getattr(self, "tool_admission", "none") == "unconfirmed":
                 message += " Tool access could not be confirmed revoked; further messages remain paused."
+            saved = self._saved_files() if dispatched else []
+            if saved:
+                message += (f" {'This file was' if len(saved) == 1 else 'These files were'} saved and checked: "
+                            f"{', '.join(saved)}. Use the Files button in this chat to download.")
             outcome = {**base, "t": "error", "status": status, "failure_class": cls, "partial": bool(parts),
                        "reply_note": None, "message": message,
                        "stop_acknowledged": stop_acknowledged,

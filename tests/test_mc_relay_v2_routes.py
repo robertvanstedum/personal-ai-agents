@@ -378,3 +378,58 @@ def test_the_relay_serves_a_runs_end_receipt_to_the_portal_only(relay, tmp_path)
     assert _get(env, "/v1/runs/chatcmpl_33333333-3333-4333-8333-333333333333/terminal")[0] == 404
     assert _get(env, "/v1/runs/../terminal")[0] in (401, 403, 404)
     assert _get(env, f"/v1/runs/{RUN}/terminal", token="wrong" * 8)[0] == 401
+
+
+# OpenClaw 2026.12.16 tells the model to hand a file over as a [name](file:///path) line, takes that line out of the final
+# text, and then fails its own stream because it was already sent (staging, 24 Dec 2026: four saved files, no reply kept).
+APPEND_ONLY = {"type": "api_error", "message": "Assistant output cannot be represented as an append-only response stream."}
+FILE_REPLY = "Created the file.\n\n[Download a.txt](file:///opt/minimoi/mc/artifacts/mc-artifacts/x/a.txt)"
+
+
+def _broken(relay, tmp_path, error, partial, steps=None, **record):
+    if steps:
+        _steps_db(tmp_path / "chat.sqlite", steps, **record)
+    env = with_db(relay, tmp_path, "sse_error")
+    env.gateway.error, env.gateway.partial = error, partial
+    events = _stream_events(env)
+    line = next(json.loads(x) for x in env.log_lines().splitlines() if '"event":"stream"' in x)
+    return events, line
+
+
+def test_a_whole_recorded_answer_survives_openclaws_append_only_error(relay, tmp_path):
+    events, line = _broken(relay, tmp_path, APPEND_ONLY, "I'll save it." + FILE_REPLY, ["I'll save it.", FILE_REPLY])
+    assert not [e for e in events if e["t"] == "error"]
+    assert [e for e in events if e["t"] in ("answer", "finish")] == [{"t": "answer", "text": FILE_REPLY}, {"t": "finish", "reason": "stop"}]
+    assert line["outcome"] == "done" and line["recovered"] is True and "append-only" in line["failure"]["message"]
+
+
+@pytest.mark.parametrize("case", ["no_record", "other_run", "ended_on_a_tool", "differs", "another_error", "no_text"])
+def test_the_append_only_error_stands_when_the_record_does_not_prove_the_answer(relay, tmp_path, case):
+    record = {"other_run": {"run": OTHER_RUN}, "ended_on_a_tool": {"last_stop": "toolUse"}}.get(case, {})
+    steps = None if case == "no_record" else ["I'll save it.", "Other words." if case == "differs" else FILE_REPLY]
+    error = {"type": "api_error", "message": "internal error"} if case == "another_error" else APPEND_ONLY
+    events, line = _broken(relay, tmp_path, error, "" if case == "no_text" else FILE_REPLY, steps, **record)
+    assert [e for e in events if e["t"] in ("finish", "error")] == [{"t": "error", "class": "upstream"}]
+    assert line["outcome"] == "upstream" and "recovered" not in line
+
+
+def test_a_failed_stream_logs_what_broke_it_and_never_reply_text_or_a_credential(relay, tmp_path):
+    secret = "k" * 40
+    events, line = _broken(relay, tmp_path, {"type": "api_error", "code": "bad_gateway", "message": f"refused Bearer {secret} {secret} " + "x y " * 200}, "")
+    assert events[-1] == {"t": "error", "class": "upstream"}            # nothing of it reaches the caller
+    failure = line["failure"]
+    assert (failure["kind"], failure["type"], failure["code"]) == ("error_chunk", "api_error", "bad_gateway")
+    assert failure["message"].startswith("refused Bearer [masked]") and len(failure["message"]) <= 300 and secret not in json.dumps(line)
+
+
+def test_an_incomplete_turns_words_are_reply_text_and_stay_out_of_the_log(relay, tmp_path):
+    _, line = _broken(relay, tmp_path, {"type": "api_error", "code": "incomplete_turn", "message": "PRIVATE WORDS"}, "")
+    assert line["failure"] == {"kind": "error_chunk", "type": "api_error", "code": "incomplete_turn"}
+
+
+def test_a_connection_that_breaks_mid_stream_is_logged_as_a_read_exception(relay, tmp_path):
+    env = with_db(relay, tmp_path, "sse_cut")
+    events = _stream_events(env)
+    line = next(json.loads(x) for x in env.log_lines().splitlines() if '"event":"stream"' in x)
+    assert events[-1] == {"t": "error", "class": "upstream"}
+    assert line["failure"]["kind"] == "read_exception" and line["failure"]["name"]

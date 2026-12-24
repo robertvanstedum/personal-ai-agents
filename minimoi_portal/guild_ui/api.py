@@ -2161,8 +2161,10 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
 
     from .jobs_api import make_hook
     from . import feature_environ
+    from .mc_files_panel import name_saved_files, saved_in_chat
     from .mc_tools_wiring import guard_card_claims
     environ = feature_environ()                  # read now: the worker has no request context
+    ledger_id = getattr(getattr(ledger_turn, "claim", None), "ledger_id", None)
     see, record = _lead_hook(principal, conv, turn_id, note)
     mark = agent_state.mark if agent_state is not None else (lambda: None)
 
@@ -2175,7 +2177,8 @@ def open_mc_stream(services, *, conversations, floor, conv, principal, note, not
         turn_id=turn_id, principal=principal, backend=services.mc, events=events, floor=floor, reply_key=reply_key,
         job_hook=hook,
         mirror_warning=next(iter(mirror_warnings), None),
-        guard=lambda text: see(guard_card_claims(environ, principal, text)),
+        guard=lambda text: see(guard_card_claims(environ, principal, name_saved_files(text, environ, principal, conv["id"]))),
+        saved_files=lambda: [name for _op, name in saved_in_chat(environ, principal, conv["id"], ledger_id)] if ledger_id else [],
         context={"area": ctx.get("area"), "item_ref": ctx.get("item_ref"), "page": ctx.get("page")},
         paired_stream=isinstance(slot, tuple), release=lambda: _mc_release(slot), request_id=request_id, turn_log=turns, mc_health=services.mc_health,
         header=lambda: floor_state.mc_view(services, notes_ok=True),

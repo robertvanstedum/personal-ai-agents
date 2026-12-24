@@ -59,6 +59,9 @@
 //   in flight exclusive by default. Optional pair of distinct portal chat streams.
 //   trace     X-MC-Correlation-Id (32 hex) is logged and echoed back, never
 //             forwarded; logs never carry a token or message text
+//   failures  a broken stream logs what broke it: "failure" {kind: error_chunk | read_exception | request_exception, name,
+//             type, code, message (300 characters at most, never reply text)}. When OpenClaw ends a complete, recorded
+//             answer with its append-only error, the answer stands (finish "stop") and the line says recovered: true.
 //   plan down OpenClaw's own error type says a plan cannot serve (PLAN_SIGNALS below). The relay only reports it: on the
 //             stream's error line {"t":"error","class":"upstream","signal":…,"tools":…}, or as X-MC-Plan-Signal and
 //             X-MC-Plan-Tools on a non-200. tools is "none" only when MC's tool hook is known to be marking and marked
@@ -117,6 +120,18 @@ function claimChat(body, correlation) {
 
 function log(fields) {
   console.log(JSON.stringify({ at: new Date().toISOString(), relay: "mc", ...fields }));
+}
+
+// What a failed stream may say in the log: its class words and the first 300 characters of the error's own message, so a
+// cause is read from the log and not guessed. Never reply text: an incomplete_turn error carries MC's words as its message,
+// so that message is left out. Anything shaped like a credential is masked.
+const LOG_WORD = /^[A-Za-z0-9_.:-]{1,64}$/;
+export function failureDetail(kind, error) {
+  const from = error && typeof error === "object" ? error : { message: error };
+  const word = (value) => (LOG_WORD.test(String(value ?? "")) ? String(value) : undefined);
+  const message = from.code === "incomplete_turn" ? undefined : String(from.message ?? "")
+    .replace(/Bearer\s+\S+/gi, "Bearer [masked]").replace(/[A-Za-z0-9_\-]{24,}/g, "[masked]").slice(0, 300) || undefined;
+  return { kind, name: word(from.name), type: word(from.type), code: word(from.code ?? from.cause?.code), message };
 }
 
 function reply(res, status, type, message, extra = {}) {
@@ -344,6 +359,13 @@ export function readAnswer(dbPath, sessionKey, runId) {
   } finally {
     try { db?.close(); } catch { /* read-only */ }
   }
+}
+// OpenClaw's stream check (openai-compatible-http, 2026.12.16) refuses a finished reply whose final text no longer starts
+// with what it already streamed. It takes a line that is only a [name](file:///path) link, or a MEDIA: line, out of the final
+// text as an attachment, so a complete answer that ends with one arrives whole and is then followed by this error.
+const APPEND_ONLY = "Assistant output cannot be represented as an append-only response stream.";
+export function appendOnlyError(error) {
+  return Boolean(error) && typeof error === "object" && error.type === "api_error" && error.message === APPEND_ONLY;
 }
 async function answerOf(body, runId) {
   if (!CHAT_DB || !runId) return null;
@@ -641,7 +663,9 @@ export function* sseEvents(line) {
   if (chunk.error) {
     const signal = planSignal(chunk.error);
     const cap = /budget/i.test(String(chunk.error?.message || ""));      // the gateway's cap, in whatever type OpenClaw gave it
-    yield { t: "error", class: "upstream", ...(signal ? { signal } : {}), ...(cap ? { cap } : {}) };
+    // detail and appendOnly are for the relay itself (its log, its check of the record): streamTurn never sends them on.
+    yield { t: "error", class: "upstream", ...(signal ? { signal } : {}), ...(cap ? { cap } : {}),
+            detail: failureDetail("error_chunk", chunk.error), appendOnly: appendOnlyError(chunk.error) };
     return;
   }
   const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
@@ -668,6 +692,8 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
   const send = (event) => { if (streaming && !callerGone && res.writable) res.write(`${JSON.stringify(event)}\n`); };
   let outcome = "ended";
   let steps = null;
+  let failed = null;            // why the stream broke, for the log line
+  let recovered = false;        // the answer was whole and OpenClaw's record proved it, although the stream ended in an error
   try {
     touch();
     const clean = JSON.stringify({ model: body.model, user: body.user, stream: true, stream_options: { include_usage: true },
@@ -713,8 +739,19 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
         for (const event of sseEvents(line)) {
           if (event.t === "done") break read;
           if (event.t === "error") {
+            const { detail, appendOnly, ...line } = event;
+            failed = detail;
+            // Only this one error, and only when OpenClaw's record of this exact run ended normally ("stop") with the very
+            // text already streamed. Anything less keeps the failure.
+            const whole = appendOnly && !finish && streamed.trim() ? await answerOf(body, runId) : null;
+            if (whole && !why && streamed.trimEnd().endsWith(whole.trim())) {
+              finish = { t: "finish", reason: "stop" };
+              recovered = true;
+              break read;
+            }
+            if (why) break read;                              // a limit or Stop came meanwhile: its own error line goes out below
             flush();                                          // the order OpenClaw sent them in
-            send(event.signal || event.cap ? { ...event, tools: emitted > 0 ? "may_have_begun" : toolsSince(TOOL_STARTS, started) } : event);
+            send(line.signal || line.cap ? { ...line, tools: emitted > 0 ? "may_have_begun" : toolsSince(TOOL_STARTS, started) } : line);
             outcome = "upstream";
             break read;
           }
@@ -749,6 +786,7 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
   } catch (error) {
     const reason = why || (error?.name === "TimeoutError" ? "deadline" : "upstream");
     outcome = reason;
+    if (!why) failed = failureDetail(streaming ? "read_exception" : "request_exception", error);
     if (streaming) send({ t: "error", class: reason });
     else if (reason === "stopped") reply(res, 409, "relay_stopped", "the turn was stopped before Master Craftsman answered", echo);
     else if (reason === "deadline" || reason === "idle") reply(res, 504, "relay_timeout", "Master Craftsman did not answer within the deadline", echo);
@@ -758,7 +796,8 @@ async function streamTurn(res, body, correlation, echo, started, claim, routeHea
     clearTimeout(deadline);
     clearTimeout(idle);
     if (!controller.signal.aborted && why) controller.abort();
-    log({ event: "stream", correlation, outcome, caller_gone: callerGone, ms: Date.now() - started });
+    log({ event: "stream", correlation, outcome, caller_gone: callerGone, ms: Date.now() - started,
+          ...(failed ? { failure: failed } : {}), ...(recovered ? { recovered } : {}) });
     if (streaming && !callerGone && res.writable) res.end();
   }
 }

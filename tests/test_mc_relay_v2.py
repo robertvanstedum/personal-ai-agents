@@ -88,6 +88,15 @@ class Gateway:
                         self.wfile.write(b"data: " + json.dumps({"id": outer.run_id, "choices": [{"delta": delta}]}).encode() + b"\n\n")
                     self.wfile.write(b"data: " + json.dumps({"error": outer.error}).encode() + b"\n\ndata: [DONE]\n\n")
                     return
+                if mode == "sse_cut":                    # the connection breaks before the promised length arrived
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream")
+                    self.send_header("content-length", "9999")
+                    self.end_headers()
+                    self.wfile.write(b"data: " + json.dumps({"id": outer.run_id, "choices": [{"delta": {"content": "Half"}}]}).encode() + b"\n\n")
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 if mode == "json_error":
                     return self._send(outer.error_status, {"error": outer.error})
                 if mode == "status500":
