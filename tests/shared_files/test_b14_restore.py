@@ -14,9 +14,9 @@ from core.shared_files.artifacts import generate, reopen
 from core.shared_files.broker import Broker, Context, uid
 from core.shared_files.dropbox_adapter import Gap
 from core.shared_files.providers import snapshot, import_offline, digest
-from test_archive import Vault, populate
+from test_file_archive import Vault, populate
 
-pytest_plugins = ["test_receipts"]
+pytest_plugins = ["test_file_receipts"]
 
 HERE = Path(__file__).resolve().parent
 mc, cos = Context("MC", owner="fixture"), Context("CoS", owner="fixture")
@@ -121,8 +121,6 @@ def test_office_versions_conflict_pending_reauthorize(tmp_path):
             })
     (tmp_path / "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
     assert all(row["match"] for row in report)
-    HERE.joinpath("samples").mkdir(exist_ok=True)
-    HERE.joinpath("samples", "comparison.json").write_text(json.dumps(report, indent=2) + "\n")
 
 
 @pytest.mark.parametrize("fault", [

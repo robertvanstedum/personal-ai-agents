@@ -3,7 +3,6 @@ import io, json, os, sys, subprocess, shutil
 from pathlib import Path
 from hashlib import sha256
 import pytest
-import fitz
 from docx import Document
 from docx.shared import Pt
 from cryptography.fernet import Fernet
@@ -11,6 +10,11 @@ from core.shared_files.broker import Broker,Context
 from core.shared_files.providers import snapshot
 from domains.cos.history import History
 
+# Page checks only; no image installs PyMuPDF, so neither does requirements.test.txt.
+fitz = pytest.importorskip("fitz", reason="needs PyMuPDF to inspect the rendered pages")
+
+@pytest.mark.skipif(not os.environ.get("T14B_REUSE") and not shutil.which("soffice"),
+                    reason="needs LibreOffice (soffice) to render Word files as PDF")
 def test_career(tmp_path,synthetic_roots,flow):
     root=tmp_path/'exercise'
     root.mkdir()

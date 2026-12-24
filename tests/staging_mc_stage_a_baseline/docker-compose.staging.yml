@@ -221,6 +221,8 @@ services:
     image: minimoi-staging/cos-scheduler:${MINIMOI_IMAGE_TAG:?run scripts/staging/build.sh}
     pull_policy: never
     environment:
+      # Enable the bounded Spec 54 excerpt on CoS planning reads. No MC tool grants.
+      - MINIMOI_HANDOFF_13=1
       - MINIMOI_ROLE=standby
       - MINIMOI_VAULT_ASK_TOKEN=
       - MINIMOI_VAULT_ASK_URL=

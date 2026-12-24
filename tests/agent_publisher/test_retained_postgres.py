@@ -294,10 +294,11 @@ class RetainedPipelineTests(PostgresFixture, unittest.TestCase):
         self.assertIsNone(self.head())
 
     def test_failed_timeout_and_missing_checks_cannot_seal_or_dispatch(self):
-        for command, status in (((sys.executable, '-c', 'raise SystemExit(1)'), 'failed'),
-                                ((sys.executable, '-c', 'import time;time.sleep(5)'), 'timed_out')):
+        # Only the second is meant to run out of time: a busy machine can take over 0.1 s just to start Python.
+        for command, limit, status in (((sys.executable, '-c', 'raise SystemExit(1)'), 30, 'failed'),
+                                       ((sys.executable, '-c', 'import time;time.sleep(5)'), .1, 'timed_out')):
             p = replace(self.pub, quality_ref=str(uuid4()))
-            self.broker.test_runner = LocalChecks({'unit': command}, timeout=.1)
+            self.broker.test_runner = LocalChecks({'unit': command}, timeout=limit)
             self.broker.deliver('test-token', 'test', p)
             checks = self.broker.tests('test-token', p)
             self.assertEqual(checks[0].status, status)

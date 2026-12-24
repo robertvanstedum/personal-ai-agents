@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import Crash
+from work_support import Crash
 from domains.cos.work import records, store
 from domains.cos.work.envelope import new_operation_id
 

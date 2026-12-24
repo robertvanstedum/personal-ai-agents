@@ -220,7 +220,7 @@ vm.runInContext(String.raw`
   meeting.turns = [{id:'paused',addressee:'mc',state:'failed',disposition:'mc_paused'}];
   renderTurns();
   assert.ok(failureText('MC','mc_paused','mc').includes('earlier action is not replayed'));
-  assert.ok(failureText('MC','mc_paused','mc').includes('holds MC everywhere (Craft, voice and meetings)'));
+  assert.ok(failureText('MC','mc_paused','mc').includes('Other chats stay sendable'));
   // #699: a paused MC is connected and waiting for the owner, and the other definite refusals say nothing was sent.
   assert.equal(participantState({id:'mc',label:'MC',rsvp:'accepted',reach:{state:'reachable',reason:null,held:'mc_paused'}}),'Connected · paused, waiting for you');
   assert.equal(participantState({id:'mc',label:'MC',rsvp:'accepted',reach:{state:'reachable',reason:null}}),'Available');

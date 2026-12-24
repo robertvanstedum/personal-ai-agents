@@ -282,8 +282,9 @@ def test_a_busy_provider_never_sends_and_a_json_rpc_error_is_a_refusal_that_free
 def test_no_answer_eof_or_an_odd_answer_after_the_write_is_unknown_never_accepted_and_never_resent(fake_codex, tmp_path, root, monkeypatch, mode, reason):
     fake_controls(tmp_path, FAKE_MODE=mode)
     rid = ask(root)
-    p = provider(fake_codex, tmp_path, root, request_timeout=0.6)
+    p = provider(fake_codex, tmp_path, root)
     p.start(create=True)
+    p.timeout = 0.6                                       # short only for the answer that never comes, not for the start
     m = mgr(root, p)
     out = m.step()
     assert out["delivered"] == {"request_id": rid, "status": "unknown"}

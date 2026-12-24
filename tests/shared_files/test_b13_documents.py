@@ -16,7 +16,7 @@ from core.shared_files.broker import Broker, Context, uid
 from core.shared_files.providers import snapshot, restore, digest
 
 HERE = Path(__file__).resolve().parent
-SAMPLES = HERE / "samples"
+# The committed files in samples/ are kept evidence; the tests write their own copies to a temporary folder.
 mc, cos = Context("MC", owner="fixture"), Context("CoS", owner="fixture")
 FORMATS = ("pptx", "docx", "xlsx", "pdf")
 
@@ -45,10 +45,9 @@ def record(version, extension):
     }
 
 
-def test_mc_creates_cos_revises_and_reverse(store):
+def test_mc_creates_cos_revises_and_reverse(store, tmp_path):
     refs = sources(store)
     text = "MiniMoi briefing"
-    SAMPLES.mkdir(exist_ok=True)
     ledger = []
     for extension in FORMATS:
         first_author, second_author = (mc, cos) if extension != "pdf" else (cos, mc)
@@ -74,15 +73,15 @@ def test_mc_creates_cos_revises_and_reverse(store):
         if extension == "pdf":
             assert "Independent readable page" in preview["pages"][0]
             assert preview["reader"] == "pypdf"
-        (SAMPLES / f"{extension}-v1.{extension}").write_bytes(v1.data)
-        (SAMPLES / f"{extension}-v2.{extension}").write_bytes(v2.data)
-        (SAMPLES / f"{extension}-preview.json").write_text(json.dumps(
+        (tmp_path / f"{extension}-v1.{extension}").write_bytes(v1.data)
+        (tmp_path / f"{extension}-v2.{extension}").write_bytes(v2.data)
+        (tmp_path / f"{extension}-preview.json").write_text(json.dumps(
             {"v1": record(v1, extension), "v2": record(v2, extension),
              "preview_v1": {k: v for k, v in preview.items() if k != "cells"} |
              ({"cells": {c: list(val) for c, val in preview.get("cells", {}).items()}} if "cells" in preview else {})
              }, indent=2) + "\n")
         ledger.extend([record(v1, extension), record(v2, extension)])
-    (SAMPLES / "ledger.json").write_text(json.dumps(ledger, indent=2) + "\n")
+    (tmp_path / "ledger.json").write_text(json.dumps(ledger, indent=2) + "\n")
     assert {row["author"] for row in ledger} == {"MC", "CoS"}
 
 

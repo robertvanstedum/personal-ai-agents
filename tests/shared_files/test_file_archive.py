@@ -1,7 +1,7 @@
 from dataclasses import replace
 from cryptography.fernet import Fernet, InvalidToken
 import pytest
-from test_receipts import case,send
+from test_file_receipts import case,send
 from core.shared_files.archive import archive,recover
 from core.shared_files.dropbox_adapter import Gap
 

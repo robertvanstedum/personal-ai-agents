@@ -23,7 +23,7 @@ from types import MappingProxyType
 
 import pytest
 
-from conftest import Crash
+from work_support import Crash
 from domains.cos.work import control, grants, service, store
 from domains.cos.work.envelope import (
     Receipt,

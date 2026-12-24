@@ -27,6 +27,7 @@ def image(tmp_path_factory):
     for source, dest in re.findall(r"^COPY (\S+) (\S+)$", (ROOT / "docker/Dockerfile.cos-scheduler").read_text(), re.M):
         if source.startswith("docker/"):
             continue
+        dest = dest.removeprefix("/app/")          # WORKDIR; as written, an absolute path would leave the temporary folder
         if (ROOT / source).is_dir():
             shutil.copytree(ROOT / source, app / dest, dirs_exist_ok=True, ignore=lambda folder, names: [
                 n for n in names if n == "__pycache__" or not (n.endswith(".py") or (pathlib.Path(folder) / n).is_dir())])
