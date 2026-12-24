@@ -695,6 +695,66 @@ def match_each_once(events: list[dict], turns: list[dict], asked: dict[str, int]
     return {"ok": not problems, "problems": problems}
 
 
+def match_joined(row: dict) -> dict:
+    """One member of a Guildhall meeting: offered on the page, invited, accepted, within reach, and answered his question."""
+    problems = []
+    if row.get("offered") is not True:
+        problems.append("the page does not offer Invite")
+    if row.get("rsvp") != "accepted":
+        problems.append(f"did not accept (rsvp {row.get('rsvp')})")
+    if row.get("reach") not in AVAILABLE_REACH:
+        problems.append(f"not within reach ({row.get('reach')})")
+    if row.get("state") != "committed" or not re.search(r"\b42\b", row.get("reply") or ""):
+        problems.append(f"did not answer ({row.get('state')})")
+    return {"ok": not problems, "problems": problems}
+
+
+def invite_offered(card: dict | None) -> bool:
+    """The page's own rule (rooms.js renderCards): Invite is there for a connected teammate that is proven and not unavailable here."""
+    return bool(card and card.get("connected") and card.get("proven_at") and card.get("available_here") is not False)
+
+
+def match_marker(reply: str | None, marker: str) -> bool:
+    """The marker is only inside the file (not in its name, not in the question), so a reply that holds it read the file."""
+    return bool(marker) and marker.lower() in (reply or "").lower()
+
+
+def marker_file(kind: str, sentence: str) -> bytes:
+    """A small real file of one of the kinds the owner uploads, with one sentence in it."""
+    if kind == "txt":
+        return (sentence + "\n").encode()
+    if kind == "docx":
+        import io
+        import zipfile
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+                       'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/'
+                       'document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main'
+                       '+xml"/></Types>')
+            z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/'
+                       '2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+            z.writestr("word/document.xml", '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats'
+                       f'.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{sentence}</w:t></w:r></w:p></w:body></w:document>')
+        return out.getvalue()
+    if kind == "pdf":
+        stream = f"BT /F1 12 Tf 50 740 Td ({sentence}) Tj ET".encode()
+        objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        out, at = b"%PDF-1.4\n", []
+        for n, body in enumerate(objs, 1):
+            at.append(len(out))
+            out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+        table = b"".join(b"%010d 00000 n \n" % o for o in at)
+        return out + (b"xref\n0 6\n0000000000 65535 f \n" + table
+                      + b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % len(out))
+    raise ValueError(kind)
+
+
 def _epoch(stamp) -> float | None:
     try:
         return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
@@ -2470,8 +2530,104 @@ def case_e16(s: Session) -> dict:
     return ev
 
 
+GUILD_NAMES = {"mc": "MC", "cos": "CoS", "claude-code": "Claude Code", "codex": "Codex"}
+JOIN_WAIT_S = 130                                    # an unanswered invitation times out after 120 s
+
+
+def _guild_meeting(s: Session, suffix: str, who: tuple) -> dict:
+    """A new meeting with these members, invited as the page does: only those whose Invite the page offers. Waits until each has
+    accepted or its invitation has timed out, and never raises for one who does not come."""
+    if suffix in s.meetings:
+        return s.meetings[suffix]
+    cards = {c.get("principal"): c for c in need(s.records("GET", "/teammates"), 200, what="teammates")["teammates"]}
+    made = need(s.records("POST", "/rooms", {"title": f"uat-{s.run_id}{suffix}", "mode": "meeting", "recording_acknowledged": True,
+                                             "purpose": f"Automatic staging UAT, run {s.run_id}. Who can join and read a file."}),
+                201, what="create meeting")
+    rid, rows = made["result"]["id"], {}
+    for a in who:
+        c = cards.get(a) or {}
+        rows[a] = {"offered": invite_offered(c), "card": {k: c.get(k) for k in (
+            "host", "connector", "connected", "reachable", "available_here", "proven_at")}, "invite_status": None}
+        if rows[a]["offered"]:
+            rows[a]["invite_status"] = s.records("POST", f"/rooms/{rid}/invite", {"actor": a}).get("status")
+    invited = [a for a in who if rows[a]["invite_status"] in (200, 201)]
+    end = time.monotonic() + JOIN_WAIT_S
+    while True:
+        parts = (s.records("GET", f"/rooms/{rid}/turns").get("body") or {}).get("participants") or []
+        by = {p.get("id"): p for p in parts}
+        if all((by.get(a) or {}).get("rsvp") not in (None, "invited") for a in invited) or time.monotonic() > end:
+            break
+        time.sleep(3)
+    for a in who:
+        p = by.get(a) or {}
+        reach = p.get("reach") or {}
+        rows[a].update(rsvp=p.get("rsvp"), rsvp_reason=p.get("rsvp_reason"), reach=reach.get("state"),
+                       reach_reason=reach.get("reason"), needs_proof=p.get("needs_proof"))
+    s.meetings[suffix] = {"id": rid, "rows": rows}
+    return s.meetings[suffix]
+
+
+def _ask_member(s: Session, rid: str, who: str, text: str, joined: bool) -> dict:
+    """One question to one member, waited for before the next one is asked. Short when the member is not in the meeting."""
+    ev = room_post(s, rid, text, target=who)
+    r = wait_turn(s, rid, ev["seq"], who, timeout=REPLY_TIMEOUT_S if joined else 25)
+    t = r.get("turn") or {}
+    return {**reply_evidence({**r, "sent": text}), "seq": ev["seq"],
+            "turn": {k: t.get(k) for k in ("id", "state", "disposition", "failure_reason", "reason") if t.get(k)}}
+
+
+@case("E17", "Meeting: MC, CoS, Claude Code and Codex all join and answer", named_only=True)
+def case_e17(s: Session) -> dict:
+    m = _guild_meeting(s, "-four", tuple(GUILD_NAMES))
+    rows = m["rows"]
+    for a, name in GUILD_NAMES.items():
+        rows[a].update(_ask_member(s, m["id"], a, f"{name}, what is 17 plus 25? Answer with the number only.",
+                                   rows[a]["rsvp"] == "accepted"))
+        rows[a].update(match_joined(rows[a]))
+    ev = {"room_id": m["id"], "members": rows}
+    page = s.ctx.new_page()
+    s.goto(page, f"{ROOMS_PAGE}?room={m['id']}")
+    try:
+        page.locator("[data-rm-participation]").first.wait_for(state="attached", timeout=20000)
+        page.wait_for_timeout(3000)
+        ev["page_participation"] = page.locator("[data-rm-participation]").first.inner_text()
+    except Exception as e:  # what Records says still decides
+        ev["page_participation"] = f"not read: {e.__class__.__name__}"
+    ev["screenshots"] = [s.shot(page, "four")]
+    page.close()
+    bad = [f"{GUILD_NAMES[a]}: {', '.join(r['problems'])}" for a, r in rows.items() if not r["ok"]]
+    if bad:
+        raise CaseFail("; ".join(bad), ev)
+    return ev
+
+
+@case("E18", "Meeting: each member reads an uploaded file (.txt, .docx, .pdf)", named_only=True)
+def case_e18(s: Session) -> dict:
+    # MC and CoS alone with each kind of file, then one text file in the meeting that also has Claude Code and Codex in it.
+    ev, bad = {}, []
+    for suffix, who, kinds in (("-files", ("mc", "cos"), ("txt", "docx", "pdf")), ("-four", tuple(GUILD_NAMES), ("txt",))):
+        m = _guild_meeting(s, suffix, who)
+        for kind in kinds:
+            marker = f"QX{uuid.uuid4().hex[:8].upper()}"
+            path = s.out / f"e18{suffix}.{kind}"
+            path.write_bytes(marker_file(kind, f"The lighthouse keeper wrote down the word {marker} before breakfast."))
+            doc = room_share(s, m["id"], path)
+            got = {"room_id": m["id"], "document_id": doc.get("id"), "marker": marker, "members": {}}
+            ev[f"{suffix[1:]} {kind}"] = got
+            for a in who:
+                r = _ask_member(s, m["id"], a, f"{GUILD_NAMES[a]}, open the file {path.name} I just shared and quote its one sentence "
+                                "exactly. If you cannot read it, say so.", m["rows"][a]["rsvp"] == "accepted")
+                r["read"] = match_marker(r["reply"], marker)
+                got["members"][a] = r
+                if not r["read"]:
+                    bad.append(f"{GUILD_NAMES[a]} did not read the {kind} ({suffix[1:]} meeting, {r['state']})")
+    if bad:
+        raise CaseFail("; ".join(bad), ev)
+    return ev
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 17))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 19))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 

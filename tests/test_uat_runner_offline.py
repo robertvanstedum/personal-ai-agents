@@ -860,7 +860,7 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 
 def test_the_13_cases_run_only_when_named(capsys):
-    ids = [f"E{n}" for n in range(1, 17)]
+    ids = [f"E{n}" for n in range(1, 19)]
     assert uat.case_ids(named_only=True) == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
@@ -1059,3 +1059,38 @@ def test_each_partner_answers_his_own_question_once():
     assert "mc spoke 2 times" in uat.match_each_once([*said, {"actor": "mc", "seq": 9}], turns, asked)["problems"]
     assert not uat.match_each_once(said, turns[:1], asked)["ok"]
     assert not uat.match_each_once(said, [*turns, {"addressee": "mc", "trigger_seq": 6, "state": "committed"}], asked)["ok"]
+
+
+def test_a_member_joined_only_when_offered_accepted_reachable_and_answering():
+    row = {"offered": True, "rsvp": "accepted", "reach": "reachable", "state": "committed", "reply": "42."}
+    assert uat.match_joined(row)["ok"]
+    for change in ({"offered": False}, {"rsvp": "no_response"}, {"reach": "away"}, {"state": "note"}, {"reply": "142"}, {"reply": None}):
+        assert len(uat.match_joined({**row, **change})["problems"]) == 1, change
+
+
+def test_invite_is_offered_by_the_pages_rule():
+    card = {"connected": True, "proven_at": "2026-10-11", "available_here": True}
+    assert uat.invite_offered(card)
+    for change in ({"connected": False}, {"proven_at": None}, {"available_here": False}):
+        assert not uat.invite_offered({**card, **change})
+    assert not uat.invite_offered(None)
+
+
+def test_the_marker_files_are_real_and_hold_the_sentence():
+    import io
+    import zipfile
+    assert uat.marker_file("txt", "word QX1") == b"word QX1\n"
+    z = zipfile.ZipFile(io.BytesIO(uat.marker_file("docx", "word QX1")))
+    assert z.testzip() is None and b"word QX1" in z.read("word/document.xml")
+    pdf = uat.marker_file("pdf", "word QX1")
+    start = int(pdf.split(b"startxref\n")[1].split(b"\n")[0])
+    assert pdf[start:start + 4] == b"xref" and b"(word QX1) Tj" in pdf
+    first = int(pdf[start:].split(b"\n")[3].split()[0])
+    assert pdf[first:first + 7] == b"1 0 obj"
+    with pytest.raises(ValueError):
+        uat.marker_file("odt", "x")
+
+
+def test_the_marker_must_be_in_the_reply():
+    assert uat.match_marker('It says "the word qx12ab34cd before breakfast."', "QX12AB34CD")
+    assert not uat.match_marker("I cannot read it.", "QX12AB34CD") and not uat.match_marker(None, "QX1") and not uat.match_marker("x", "")
