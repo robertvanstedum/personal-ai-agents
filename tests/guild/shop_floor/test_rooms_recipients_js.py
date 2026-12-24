@@ -136,6 +136,7 @@ vm.runInContext(String.raw`
   assert.deepEqual([...targets],['mc']);
   assert.equal($('[data-rm-input]').value,'My unsent draft');
   targets.clear(); requireRecipient=false; meeting.routing_notes=[];
+  assert.match(noteLine({disposition:'answer_in_private_chat',label:'P-AB12'}),/^Nothing is approved from a meeting.*P-AB12 is unchanged.*your private chat with MC or CoS\.$/);
   let resolveOld;
   records=async()=>new Promise(resolve=>{resolveOld=resolve;});
   const oldRead=loadMeeting(); current='room-b';

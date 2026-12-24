@@ -10,7 +10,7 @@
 - One turn gives at most one proposal (N1). Ids derive from the history turn, so a retry is the same command, and a
   different second proposal answers ``already_proposed``.
 
-``status``: a task's state, for the principal's tasks CoS can read. It is allowed in an owner-private meeting (read
+``status``: a task's state, for the principal's tasks CoS can read. It is allowed in a meeting too (read
 only), and the read is logged in the binding trace by the listener's admission.
 
 Runtime on every command comes from here (``cos-bound/1``, model unknown stays null), and ``session_id`` is the
@@ -19,7 +19,6 @@ binding's turn. Neither ever comes from tool arguments (S3).
 from __future__ import annotations
 
 import os
-import secrets
 from core.canonical_json import digest
 from services.partnership_tasks.client import (CORRECTION_NOTE, TaskServiceRefused, TaskServiceUnavailable, command,
                                                 task_detail)
@@ -97,23 +96,11 @@ def _refuse(status, error, **extra):
 
 class CosTaskTools:
     def __init__(self, *, platform, cos, history, environment: str, scope: str = "personal", charter=None, sleep=None,
-                 bindings=None, files=None):
+                 files=None):
         self.platform, self.cos, self.history = platform, cos, history
-        self.bindings, self.files = bindings, files            # owner words of a meeting turn; the CoS inbox
-        self.meeting_proposals = {}                            # room -> the proposal its running turn made (Lane G)
+        self.files = files                                     # the CoS inbox
         self.environment, self.scope = environment, scope
         self.charter, self.sleep = charter, sleep                # the EA's approved charter, or None: helpers off
-
-    def room_proposal(self, room):
-        """The card Records publishes for the proposal this meeting turn made, or None. The words are the stored task
-        terms and the digest is the one the owner's confirmation must name (never recomputed at approval)."""
-        made = self.meeting_proposals.pop(room, None)
-        if made is None:
-            return None
-        task = made["proposed"]["task"]
-        return {"code": "P-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4)),
-                "source_ref": made["interpretation_id"], "payload_digest": digest(made["proposed"]),
-                "summary": f"Track: {task['outcome']}\nDone when: {task['done_when']}\nLead: {task['lead'].upper()}"}
 
     def serve(self, binding, op: str, args: dict) -> dict:
         if op not in ARGS:
@@ -131,7 +118,7 @@ class CosTaskTools:
         if op.startswith("initiative_"):
             return self._initiative(binding, op, args)
         if op == "propose":
-            if binding.scope not in ("owner", "meeting"):
+            if binding.scope != "owner":
                 return _refuse(403, "scope_read_only")
             return self._propose(binding, args)
         if op in ("ask_helper", "helper_result", "helper_review"):
@@ -231,9 +218,8 @@ class CosTaskTools:
             return _refuse(422, "work_arguments_invalid")
 
     def _owner_source(self, binding):
-        """(source, words) for the owner's own words in this turn, or a refusal. A CoS conversation turn cites its
-        history record; a Guildhall turn is bound only in an owner-private room the scheduler verified, and cites the
-        verified trigger text the binding store kept (store ``cos-meeting-owner``)."""
+        """(source, words) for the owner's own words in this turn, or a refusal. Every change needs it, and only a turn of
+        his CoS conversation has it: nothing is changed from a meeting (specs/mm13-path2.md section 3)."""
         if binding.scope == "owner" and binding.origin == "owner" and isinstance(binding.source_ref, dict):
             ref = binding.source_ref
             turn = self.history.turn(ref["conversation_id"], ref["turn_id"])
@@ -241,14 +227,8 @@ class CosTaskTools:
                 return None, _refuse(409, "owner_words_not_found")
             return ({"store": "cos-history", "id": ref["conversation_id"] + ":" + ref["turn_id"],
                      "position": int(turn.get("seq") or 1)}, turn["user_text"]), None
-        if binding.scope == "meeting" and binding.origin == "meeting" and self.bindings is not None:
-            words = self.bindings.owner_words(binding.turn_id)
-            if not isinstance(words, str) or not words.strip():
-                return None, _refuse(409, "owner_words_not_found")
-            return ({"store": "cos-meeting-owner", "id": f"guildhall:{binding.audience}:{binding.turn_id}",
-                     "position": int(binding.trigger_seq or 1)}, words), None
         return None, _refuse(403, "private_owner_turn_required",
-                             message="Nothing was filed: an initiative is filed only from Robert's own turn, in your conversation or a private meeting.")
+                             message="Nothing was filed: an initiative is filed only from Robert's own message in his private chat with you.")
 
     def _packet(self, file_ids):
         """Stage inbox files with the task service; returns [{file_ref, name}]. Hashes are checked twice."""
@@ -409,8 +389,6 @@ class CosTaskTools:
             return {"status": 503, "body": {"error": "task_service_unconfirmed", "answer": getattr(exc, "answer", None)}}
 
     def _propose(self, binding, args):
-        # Lane G: an owner-private Guildhall turn may propose too. Its source is the verified trigger text the binding
-        # store kept (store cos-meeting-owner); its card is posted in the room and Robert answers "yes P-XXXX" there.
         source, refused = self._owner_source(binding)
         if refused:
             if refused["body"]["error"] == "owner_words_not_found":
@@ -423,8 +401,7 @@ class CosTaskTools:
         if lead not in EXECUTOR_SEATS or holder not in EXECUTOR_SEATS:
             return _refuse(422, "lead_and_holder_must_be", seats=sorted(EXECUTOR_SEATS))
         (src, words) = source
-        key = digest(f"{self.environment}\0{src['store']}\0{src['id']}")[7:47] if src["store"] != "cos-history" else \
-            digest(f"{self.environment}\0{src['id'].rpartition(':')[0]}\0{src['id'].rpartition(':')[2]}")[7:47]
+        key = digest(f"{self.environment}\0{src['id'].rpartition(':')[0]}\0{src['id'].rpartition(':')[2]}")[7:47]
         sid, iid = "SE-cos-" + key[:32], "IN-cos-" + key[:32]
         source_cmd = command("source_event.record", "source_event", sid,
                              {"source": src, "content": words[:8000], "correction_of": None},
@@ -448,14 +425,6 @@ class CosTaskTools:
         except TaskServiceUnavailable as exc:
             return {"status": 503, "body": {"error": "task_service_unconfirmed", "answer": exc.answer}}
         if out.get("outcome") == "accepted":
-            if binding.scope == "meeting":
-                self.meeting_proposals[binding.audience] = {"interpretation_id": iid, "proposed": proposed}
-                return {"status": 200, "body": {
-                    "schema": SCHEMA, "interpretation_id": iid, "state": "awaiting_robert",
-                    "replayed": bool(out.get("replayed")),
-                    "message": "Proposed. Nothing starts until Robert approves it. The platform posts its card in this "
-                               "meeting with a code; tell him in one line he can approve it here with \"yes\" and the "
-                               "code, and never repeat the card yourself."}}
             return {"status": 200, "body": {
                 "schema": SCHEMA, "interpretation_id": iid, "state": "awaiting_robert",
                 "replayed": bool(out.get("replayed")),

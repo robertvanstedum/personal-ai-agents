@@ -50,6 +50,7 @@ OWNER_WORDS = {
     "artifact_id_missing": "The save did not say which working document to revise, so that attempt saved nothing.",
     "artifact_revision_conflict": "The save did not match the document's current revision, so that attempt saved "
                                   "nothing and the document is unchanged.",
+    "tool_meeting_read_only": "Nothing is changed from a meeting. Ask for it in your private chat with MC, and confirm it there.",
     "source_changed": "What was asked for does not match what GitHub holds now, so nothing was read.",
 }
 # Refusals the model is told to correct in the same turn: their words speak of that attempt, never of the whole reply.
