@@ -4,7 +4,7 @@ Serves:       SPEC_CONFER_INFLIGHT_NOTES v0.8; specs/in-flight-notes.md; specs/m
 Purpose:      Whether the 1.3 candidate does on the staging host what its specs promise, with the evidence
 Departs:      Nothing
 Supersedes:   None
-Status:       certification by Claude Code, not the builder, 24 December 2026 (UTC); not reviewed
+Status:       certification by Claude Code, not the builder, 24 December 2026 (UTC); second section, for 580585596, added the same day; not reviewed
 ```
 
 # MiniMoi 1.3 staging certification, commit 649918849
@@ -143,3 +143,88 @@ check that each answers exactly once when both are asked together.
 
 Fix defects 1 to 3, then run E3 and E6. Run E3 with a line waiting in another chat: without one it does not test the
 fault.
+
+# Second certification, 24 December 2026, commit 580585596
+
+**Verdict: certified with named exceptions.** The three faults above no longer appear: Send now on Master Craftsman, the
+Files panel and his file reply passed every time they were run. No case failed on the product. The exceptions are listed
+below; none is a failure seen on this build, and each is something not proven or a smaller fault that remains.
+
+## What was tested
+
+Read at 01:53 and 02:32 UTC; no container below changed in between. `applied.json` and `DEV.json` name 580585596.
+
+| Container | Image | Started (UTC) | Revision label |
+|---|---|---|---|
+| minimoi-portal `a7daa117c945` | `19113c31ecb0` | 24 Dec 01:48:05 | 580585596 |
+| minimoi-cos-scheduler `68f8e23db4fc` | `ff58d69d502f` | 24 Dec 01:47:24 | 580585596 |
+| minimoi-mc-relay `7f27f9c4670a` | `5c219a5423de` (`mm13-relay-file-reply:580585596`) | 24 Dec 01:45:43 | 580585596 |
+| minimoi-partnership-tasks `fb7b204f5902`, -worker `9596cafda60d` | `7468e477ff8a` | 24 Dec 00:11:58, 00:12:41 | 649918849 |
+| minimoi-helper-ea `3ef6d5a2db28`, -apprentice `7c619f7db04d` | `7468e477ff8a` | 24 Dec 00:12 | 649918849 |
+| minimoi-mc-agent `47a5fb517034` | `b24a17663d10` | 23 Dec 22:00:58 | 012a4574c |
+| minimoi-cos-agent-a `f03a89a8b544` | `23666a3e19c0` | 23 Dec 20:26:42 | 012a4574c |
+| minimoi-model-gateway `64fdd959ef0a` | `41428036c1a4` | 22 Dec 06:40:22 | 61c6ab783 |
+
+The builder's claims, checked: `send_now.py`, `turn_ledger.py` and `relay_v2.mjs` in the running containers are byte for
+byte those of 580585596. Nothing changed under `services/partnership_tasks` or `services/helper_seats`, and those
+processes load none of the changed modules when they start. The deliveries folder and its files now belong to user 0,
+the user the portal runs as.
+
+## Runs
+
+| Run | What | Result |
+|---|---|---|
+| `20261224T015957Z` | Existing full set | 12 pass, 0 fail, 4 skip (A5, A8, B5, B7), 2 manual (A4, A7) |
+| `20261224T015516Z` | E3, E6, E14, E15 | 3 pass; E15 failed by the case's own fault, see below |
+| `20261224T020821Z` | E1 to E13 | 13 pass |
+| `20261224T022646Z` | E3, E6 | 2 pass |
+| `20261224T023012Z` | E14, E15, E16 | 3 pass |
+
+In all of them: no `tool_run_not_bound` refusal, every tool turn bound early, no spend record written. Page suites on the
+Mac: 42 and 31 passed. The offline tests of the changed parts: 385 passed, 25 skipped, among them the Postgres tests of
+the queue order, which need a database the Mac does not have. The skips have the same reasons and the same judgement as in the first section.
+
+**E3, three of three.** The case now makes its own waiting line in another chat and fails if that line is not waiting
+when Send now goes. Each time the server answered position 1 and "Stop requested", the relay logged `stopped`, the reply
+was marked unfinished, and the next line was answered once, 44 to 59 seconds after it was sent. The other chat's reply was
+not stopped and its waiting line was answered afterwards.
+
+**E6, three of three.** The file is listed, counted on the button, downloads exactly, is absent from another chat, and is
+refused through another chat's address. The relay logged each of these replies as plain `done`, not `recovered`. All 146
+file lists served since the promotion were answered 200.
+
+**The recovery path, seen live on both partners, twice each.** E14 and E15 ask for a reply that ends with a file link.
+
+- Master Craftsman: the relay logged the append-only error and `recovered: true`. The owner received the whole reply, with
+  the link replaced by "(under Files in this chat)".
+- Chief of Staff: the scheduler logged the same error, then "the answer was complete and recorded; the runtime's closing
+  error is set aside". The owner received the whole reply.
+
+E15's first run was recorded as a fail because the reply held a `file:///tmp` link. The case's own message had dictated
+that link word for word, so the check was wrong and was corrected; the reply itself was kept both times.
+
+**E16, new.** Both partners were asked at once in a meeting, and each answered his own question once.
+
+## Exceptions
+
+1. **Chief of Staff still calls a delivered file pending** (small). E9 delivers the exact file and refuses it to someone
+   signed out, but his reply says "The platform has not yet confirmed the download."
+2. **The Files panel rests on a repair of staging's data, not on code** (could be high in production). Where that folder
+   belongs to another user than the portal runs as, every chat's list fails again. Production was not looked at. Check it
+   before a promotion.
+3. **Three things were tested offline only, or not at all.** The words that tell the owner his file exists when a reply
+   still breaks after a save: offline only. ZIP packages from Master Craftsman: not run. Retry of a failed message: page
+   suites only.
+4. **The build card is not proven reliable** (medium). B6 passed in this run. Of the four runs read in both sections it
+   failed one, and nothing was changed for it. His reply in this run again opened with the Q1 plan outline, from another
+   conversation.
+5. **Issue writing (B5) and the build end to end (B7) are not exercised on staging,** and the call voices (A4, A7) still
+   need the owner's ear.
+6. **The two agents and the gateway do not come from this commit.** What was certified is this commit with those images.
+
+## Smaller things that still stand
+
+- Chief of Staff shows a Send now line as "Priority request received · …" until the answer arrives (code unchanged).
+- Master Craftsman seldom shows a word of his reply in the first 45 seconds of a replay.
+- In one E12 run the two held lines were answered in two replies, not one. The first reply had ended as the second line
+  was sent. Nothing was lost.

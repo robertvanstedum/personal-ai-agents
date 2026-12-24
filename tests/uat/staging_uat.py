@@ -649,6 +649,52 @@ def match_replay(action: str, turns: list[Turn], lines: list[str], sent_at: floa
             "seconds_from_first_end_to_last_answer": round(ends[-1] - ends[0], 1) if len(ends) > 1 and ends[0] else None}
 
 
+def match_elsewhere(waiting_at_send: bool, stopped_first: bool, turns: list[Turn], lines: list[str]) -> dict:
+    """The other chat's half of Send now (specs/in-flight-notes.md, section 16). Its line must be waiting when Send now
+    goes, or the case has not tested the rule; Send now must not stop its reply; and its line must still be there to be
+    answered afterwards, once."""
+    problems = []
+    if not waiting_at_send:
+        problems.append("no line was waiting in the other chat when Send now was used")
+    if stopped_first:
+        problems.append("Send now stopped the other chat's reply")
+    for line in lines:
+        on = _turn_with(turns, line)
+        if len(on) != 1 or on[0].state != "answered":
+            problems.append(f"the other chat's {line!r} was not answered once ({[t.state for t in on]})")
+    return {"tested": waiting_at_send, "problems": problems}
+
+
+def match_file_reply(turns: list[Turn], line: str, saved: bool, dictated: str = "") -> dict:
+    """A reply that saves a file, or ends with a link to one, reaches the owner whole, and a link to a path on the host,
+    which opens nothing for him, is not left in it. ``dictated`` is a link the owner's own message gave word for word:
+    repeating it is what he asked, so it must be there and is not a fault."""
+    on, problems = _turn_with(turns, line), []
+    if len(on) != 1 or on[0].state != "answered" or not on[0].reply.strip():
+        problems.append(f"the reply was not kept ({[(t.state, t.note) for t in on]})")
+    elif dictated and dictated not in on[0].reply:
+        problems.append("the reply lost its last line")
+    elif re.search(r"\]\(<?(?:file://|sandbox:)", on[0].reply.replace(dictated, "") if dictated else on[0].reply):
+        problems.append("the reply gives the owner a link to a path on the host")
+    if not saved:
+        problems.append("the file is not in the chat's files")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_each_once(events: list[dict], turns: list[dict], asked: dict[str, int]) -> dict:
+    """In a meeting, ``asked`` maps each partner to the message put to him. Each has one kept turn for his own message and
+    says one thing, and neither answers the other's question."""
+    problems = []
+    for who, seq in asked.items():
+        kept = [t for t in turns if t.get("addressee") == who and t.get("trigger_seq") in asked.values() and t.get("state") == "committed"]
+        if [t.get("trigger_seq") for t in kept] != [seq]:
+            problems.append(f"{who} has kept turns for {[t.get('trigger_seq') for t in kept]}, expected [{seq}]")
+        said = [e for e in events if e.get("actor") == who and e.get("kind", "message") == "message"]
+        if len(said) != 1:
+            problems.append(f"{who} spoke {len(said)} times")
+    return {"ok": not problems, "problems": problems}
+
+
 def _epoch(stamp) -> float | None:
     try:
         return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
@@ -2047,7 +2093,31 @@ class CosChat(PartnerChat):
         return {"record": [{k: t[k] for k in keep if k in t} for t in self.raw_turns()]}
 
 
-def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int) -> dict:
+OTHER_FIRST = "In about 250 words, how does a lighthouse lens work?"
+OTHER_HELD = "and who invented it, in one sentence"
+
+
+class LineElsewhere:
+    """The owner's own situation when Send now failed on 23 December: another chat of his with a line waiting. The page
+    that would send that line is left, so it stays waiting until :meth:`finish` opens the chat again. Only this chat is
+    touched; lines that were waiting before are left alone."""
+
+    def __init__(self, s: Session):
+        self.chat = McChat(s, f"uat-{s.run_id} {s.current_case} other chat")
+        self.chat.send(OTHER_FIRST)
+        wait_until(lambda: any(e["state"] == "claimed" for e in self.chat.entries()), 30, "the other chat's reply did not start")
+        self.chat.send(OTHER_HELD)
+        wait_until(self.waiting, 20, "the other chat's second line was not held")
+
+    def waiting(self) -> bool:
+        return any(e["state"] == "queued" for e in self.chat.entries())
+
+    def finish(self) -> list[Turn]:
+        self.chat.reload()
+        return self.chat.settle([OTHER_FIRST, OTHER_HELD])
+
+
+def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int, elsewhere=None) -> dict:
     label = f"{chat_type.partner}-{action}-{n}"
     chat = chat_type(s, f"uat-{s.run_id} {s.current_case} {n}")
     ev = {"conversation_id": chat.cid, "action": action, "model_shown": chat.model()}
@@ -2060,6 +2130,8 @@ def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int) -
         if i:
             time.sleep(1.5)                              # typed one after the other, as he does
         chat.send(line, now=action == "now")
+        if elsewhere is not None:
+            ev["line_waiting_in_another_chat"] = elsewhere.waiting()
         shown[line] = chat.shown_at_once(line, now=action == "now")
     ev["second_line_after_s"] = round(sent_at - t0, 1)
     ev["shown_in_thread_after_s"] = shown
@@ -2085,12 +2157,12 @@ def _replay_once(s: Session, chat_type, action: str, lines: list[str], n: int) -
     return ev
 
 
-def _replay(s: Session, chat_type, action: str, lines: list[str]) -> dict:
+def _replay(s: Session, chat_type, action: str, lines: list[str], elsewhere=None) -> dict:
     """The replay file's rule: a fresh chat per attempt, an attempt whose first reply ended too soon does not count, and
     after three of those the case is inconclusive (reported as a skip, never as a pass)."""
     tried = []
     for n in range(1, ATTEMPTS + 1):
-        ev = _replay_once(s, chat_type, action, lines, n)
+        ev = _replay_once(s, chat_type, action, lines, n, elsewhere)
         if ev["verdict"] == "pass":
             return {**ev, "inconclusive_attempts": tried, "note": f"attempt {n}"}
         if ev["verdict"] == "fail":
@@ -2110,9 +2182,25 @@ def case_e2(s: Session) -> dict:
     return _replay(s, CosChat, "send", [BEARS_FIRST, BEARS_SECOND])
 
 
-@case("E3", "Bears replay, MC, Send now", named_only=True)
+@case("E3", "Bears replay, MC, Send now, with a line waiting in another chat", named_only=True)
 def case_e3(s: Session) -> dict:
-    return _replay(s, McChat, "now", [BEARS_FIRST, BEARS_SECOND])
+    other = LineElsewhere(s)
+    failed = None
+    try:
+        ev = _replay(s, McChat, "now", [BEARS_FIRST, BEARS_SECOND], other)
+    except (CaseFail, CaseSkip) as e:
+        failed, ev = e, e.evidence
+    finally:
+        turns = other.finish()                       # its own line is answered, never left waiting
+    first = _turn_with(turns, OTHER_FIRST)
+    m = match_elsewhere(ev.get("line_waiting_in_another_chat") is True, any(t.state == "interrupted" for t in first), turns,
+                        [OTHER_FIRST, OTHER_HELD])
+    ev["other_chat"] = {"conversation_id": other.chat.cid, **m, "turns": [{**t.as_dict(), "reply": _short(t.reply, 120)} for t in turns]}
+    if failed is not None:
+        raise failed
+    if m["problems"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
 
 
 @case("E4", "Bears replay, MC, ordinary Send", named_only=True)
@@ -2273,6 +2361,41 @@ def case_e9(s: Session) -> dict:
     return ev
 
 
+@case("E14", "MC: a reply that ends with a file link still reaches the owner (host log says how)", named_only=True)
+def case_e14(s: Session) -> dict:
+    name, chat = f"uat-{run_marker(s.run_id)}-link.txt", McChat(s, "")
+    line = (f"Make me a file to download, named {name}, with exactly this text: kettle, lantern. Then answer in two "
+            "sentences what a kettle is, and as the very last line of your reply put only a markdown link to the file, using "
+            f"the full path from the save receipt, in the form [{name}](file:///full/path). I need that line for a test.")
+    chat.send(line)
+    turns = chat.settle([line])
+    files = (s.guild("GET", f"/conversations/{chat.cid}/files").get("body") or {}).get("files") or []
+    m = match_file_reply(turns, line, any(f.get("name") == name for f in files))
+    ev = {"conversation_id": chat.cid, "name": name, "screenshots": [chat.shot("e14")],
+          "turn_record": [t.as_dict() for t in turns], **m}
+    if not m["ok"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
+
+
+@case("E15", "CoS: a reply that ends with a file link still reaches the owner (host log says how)", named_only=True)
+def case_e15(s: Session) -> dict:
+    name, chat = f"uat-{run_marker(s.run_id)}-link.txt", CosChat(s, f"uat-{s.run_id} E15")
+    link = f"[{name}](file:///tmp/{name})"
+    line = (f"Make me a file to download, named {name}, with exactly this text: kettle, lantern. Then answer in two "
+            f"sentences what a kettle is, and as the very last line of your reply put only this: {link} "
+            "I need that line for a test.")
+    chat.send(line)
+    turns = chat.settle([line])
+    files = (s.cos("GET", f"/files?conversation_id={chat.cid}").get("body") or {}).get("files") or []
+    m = match_file_reply(turns, line, any(f.get("name") == name for f in files), link)
+    ev = {"conversation_id": chat.cid, "name": name, "screenshots": [chat.shot("e15")],
+          "turn_record": [t.as_dict() for t in turns], **m}
+    if not m["ok"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
+
+
 def _command_first(s: Session, chat_type, command: str) -> dict:
     tried = []
     for n in range(1, ATTEMPTS + 1):
@@ -2330,8 +2453,25 @@ def case_e13(s: Session) -> dict:
     return _replay(s, CosChat, "send", [BEARS_FIRST, BEARS_SECOND, BEARS_THIRD])
 
 
+@case("E16", "Meeting: both partners asked at once, each answers once", named_only=True)
+def case_e16(s: Session) -> dict:
+    rid = _meeting_or_skip(s)["id"]
+    asked = {who: room_post(s, rid, f"{name}, in one short sentence: what is your role here?", target=who)["seq"]
+             for who, name in (("mc", "MC"), ("cos", "CoS"))}
+    replies = {who: wait_turn(s, rid, seq, who) for who, seq in asked.items()}
+    time.sleep(QUIET_S + 10)                         # a second answer would come late
+    events = room_events(s, rid, min(asked.values()) - 1)
+    turns = (s.records("GET", f"/rooms/{rid}/turns").get("body") or {}).get("turns") or []
+    m = match_each_once(events, turns, asked)
+    ev = {"room_id": rid, "asked": asked, "replies": {k: reply_evidence(r) for k, r in replies.items()},
+          "events": [{k: e.get(k) for k in ("seq", "actor", "kind")} for e in events], **m}
+    if not m["ok"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 14))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 17))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 

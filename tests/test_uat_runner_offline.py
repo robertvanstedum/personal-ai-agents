@@ -860,7 +860,7 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 
 def test_the_13_cases_run_only_when_named(capsys):
-    ids = [f"E{n}" for n in range(1, 14)]
+    ids = [f"E{n}" for n in range(1, 17)]
     assert uat.case_ids(named_only=True) == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
@@ -996,3 +996,66 @@ def test_host_script_only_reads():
     src = (ROOT / "tests" / "uat" / "staging_uat_host.py").read_text()
     assert "default_transaction_read_only = on" in src
     assert not uat.re.search(r"\b(?:INSERT|UPDATE|DELETE|ALTER|DROP|TRUNCATE)\s", src)
+
+
+def test_send_now_needs_a_line_waiting_in_another_chat_and_leaves_it_alone():
+    a, b = _t(1, "answered", [uat.OTHER_FIRST], "x", 0, 9), _t(2, "answered", [uat.OTHER_HELD], "y", 50, 60)
+    lines = [uat.OTHER_FIRST, uat.OTHER_HELD]
+    assert uat.match_elsewhere(True, False, [a, b], lines) == {"tested": True, "problems": []}
+    assert "no line was waiting" in uat.match_elsewhere(False, False, [a, b], lines)["problems"][0]
+    assert "stopped the other" in uat.match_elsewhere(True, True, [a, b], lines)["problems"][0]
+    assert "not answered once" in uat.match_elsewhere(True, False, [a], lines)["problems"][0]
+
+
+def test_e3_makes_its_own_waiting_line_and_always_finishes_it(monkeypatch):
+    done = []
+
+    class Elsewhere:
+        def __init__(self, s):
+            self.chat = type("C", (), {"cid": "c-other"})()
+
+        def finish(self):
+            done.append(1)
+            return [_t(1, "answered", [uat.OTHER_FIRST], "x"), _t(2, "answered", [uat.OTHER_HELD], "y")]
+    monkeypatch.setattr(uat, "LineElsewhere", Elsewhere)
+    monkeypatch.setattr(uat, "_replay", lambda *a: {"line_waiting_in_another_chat": True})
+    assert uat.case_e3(None)["other_chat"]["tested"] is True
+    monkeypatch.setattr(uat, "_replay", lambda *a: {"line_waiting_in_another_chat": False})
+    with pytest.raises(uat.CaseFail, match="no line was waiting"):
+        uat.case_e3(None)
+
+    def not_stopped(*a):
+        raise uat.CaseFail("the first reply was not stopped", {})
+    monkeypatch.setattr(uat, "_replay", not_stopped)
+    with pytest.raises(uat.CaseFail, match="not stopped"):
+        uat.case_e3(None)
+    assert len(done) == 3
+
+
+def test_a_file_reply_must_be_kept_and_carry_no_host_link():
+    ok = _t(1, "answered", ["q"], "Saved a.txt (under Files in this chat)")
+    assert uat.match_file_reply([ok], "q", True)["ok"]
+    assert not uat.match_file_reply([ok], "q", False)["ok"]
+    assert not uat.match_file_reply([_t(1, "failed", ["q"], "", note="upstream")], "q", True)["ok"]
+    assert not uat.match_file_reply([_t(1, "answered", ["q"], "[a.txt](file:///x/a.txt)")], "q", True)["ok"]
+    link = "[a.txt](file:///tmp/a.txt)"
+    assert uat.match_file_reply([_t(1, "answered", ["q"], "Text. " + link)], "q", True, link)["ok"]
+    assert not uat.match_file_reply([_t(1, "answered", ["q"], "Text.")], "q", True, link)["ok"]
+
+
+def test_the_relays_line_is_matched_to_its_turn_by_when_it_ended():
+    host = _host()
+    at = "2026-12-24T01:00:10.000Z"
+    row = {"at": at, "event": "stream", "outcome": "done", "recovered": True, "ms": 5}
+    assert host.relay_end({"ended": uat._epoch(at) + 1}, [row])["recovered"] is True
+    assert host.relay_end({"ended": uat._epoch(at) + 60}, [row]) is None and host.relay_end({"ended": 1.0}, []) is None
+
+
+def test_each_partner_answers_his_own_question_once():
+    turns = [{"addressee": "mc", "trigger_seq": 5, "state": "committed"}, {"addressee": "cos", "trigger_seq": 6, "state": "committed"}]
+    said = [{"actor": "robert", "seq": 5}, {"actor": "mc", "seq": 7}, {"actor": "cos", "seq": 8}]
+    asked = {"mc": 5, "cos": 6}
+    assert uat.match_each_once(said, turns, asked)["ok"]
+    assert "mc spoke 2 times" in uat.match_each_once([*said, {"actor": "mc", "seq": 9}], turns, asked)["problems"]
+    assert not uat.match_each_once(said, turns[:1], asked)["ok"]
+    assert not uat.match_each_once(said, [*turns, {"addressee": "mc", "trigger_seq": 6, "state": "committed"}], asked)["ok"]
