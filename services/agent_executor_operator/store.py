@@ -25,7 +25,9 @@ class Store:
 
     @contextmanager
     def tx(self):
-        c=sqlite3.connect(self.path,timeout=.5)
+        # Controller and watchdog share this file and neither does engine I/O while holding it, so a wait means a slow
+        # disk, not a fault. Giving up early lost finished work. Callers check expiry again after the wait.
+        c=sqlite3.connect(self.path,timeout=5)
         try:
             c.execute('PRAGMA synchronous=FULL');c.execute('BEGIN IMMEDIATE')
             yield c;c.commit()

@@ -12,6 +12,7 @@ from functools import wraps
 import base64
 import json
 import re
+import time
 import uuid
 
 
@@ -191,7 +192,7 @@ class Operator:
         # Fresh actual authority after preparation/readiness waits. This does not
         # extend task lifetime, phase maximum, budget or an expired lease.
         if self.qualification(self._intent(intent),intent) is not True:self._fail()
-        self._permit(intent,permit);self._watchdog_ready()
+        self._watchdog_ready();self._permit(intent,permit)
         self.engine.release_build(row['roles']['cli']['id'],receipt)
         # The engine records receipt, release intent, GO and ACK in this row.
         # Anything short of an acknowledged release is not model-started.
@@ -391,12 +392,19 @@ class Operator:
         return self.c.Observation(**d)
 
     def _watchdog_ready(self):
+        """A beat of the last second from a living watchdog. One that is only late is waited for, two seconds at most:
+        the caller checks permit and expiry again afterwards, so the wait never lets anything start late."""
         import os
-        beat=self.store.heartbeat()
-        if (beat is None or beat['boot']!=self.clock.boot_id or beat['pid']==os.getpid()
-                or not 0<=self.clock.monotonic_ns()-beat['ns']<=1000000000):self._fail()
-        try:os.kill(beat['pid'],0)
-        except OSError:self._fail()
+        end=time.monotonic()+2
+        while True:
+            beat=self.store.heartbeat()
+            if beat is None or beat['boot']!=self.clock.boot_id or beat['pid']==os.getpid():self._fail()
+            try:os.kill(beat['pid'],0)
+            except OSError:self._fail()
+            age=self.clock.monotonic_ns()-beat['ns']
+            if 0<=age<=1000000000:return
+            if age<0 or time.monotonic()>=end:self._fail()
+            time.sleep(.02)
 
     def watchdog_once(self):
         """Separate supervisor process, same trusted store/engine, never launches."""

@@ -212,11 +212,20 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+_B4_LATER_DONE = "a later try with the same tool was done"
+_B4_SAVE_LINE = re.compile(r"Saved a working document|minimoi_work_save")
+
+
 def match_b4_saved(reply: str | None) -> dict:
     text = reply or ""
-    trouble = PLATFORM_TROUBLE.search(text)
-    saved = bool(re.search(r"\bsaved\b", text, re.I))
-    return {"ok": saved and trouble is None, "saved": saved, "platform_line": trouble.group(0) if trouble else None}
+    # A first try refused and a later try done, as the platform itself reports it, is a save that worked: the read-back
+    # that follows proves the text. Those platform lines about the save tool are set aside; any other trouble still fails.
+    recovered = _B4_LATER_DONE in text
+    judged = "\n".join(l for l in text.splitlines() if not (recovered and l.startswith("Platform:") and _B4_SAVE_LINE.search(l)))
+    trouble = PLATFORM_TROUBLE.search(judged)
+    saved = bool(re.search(r"\bsaved\b", judged, re.I))
+    return {"ok": saved and trouble is None, "saved": saved, "recovered": recovered,
+            "platform_line": trouble.group(0) if trouble else None}
 
 
 def match_b4_readback(reply: str | None, expected: str) -> bool:
