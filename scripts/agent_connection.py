@@ -14,7 +14,8 @@
 
 ``--thread-sessions`` (specs/mm13-path2.md section 6): each work thread gets its own saved session, in a process that runs only while a request is served. Without
 --session-id / --thread-id (or with the standing session retired) the connection has no standing session at all, and a request that names no thread gets a
-session of its own that is not kept. Work sessions, which may change files, stay refused unless --work-root, --work-repo and --work-base are given: that is
+session of its own that is not kept. Work requests, which may change files, are turned away unless MINIMOI_THREAD_WORK=1 is in this process's own environment (its
+launch file) and --work-root, --work-repo, --work-base and --work-requests are given (specs/mm13-path2.md section 8): that is
 the owner's decision, and nothing in the repository gives them.
 
 Every start goes through the launch contract (host runtime spec v0.5 R6.7-d; core/mc_delegation_runner/launch.py and launch_policy.json): the binary must
@@ -38,12 +39,15 @@ import signal
 import sys
 import threading
 import uuid
+from pathlib import Path
 import xml.sax.saxutils as xml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.agent_requests.claude_stream import ClaudeStreamProvider, LaunchRefused, helper_selector  # noqa: E402
 from core.agent_requests.codex_app_server import CodexAppServerProvider  # noqa: E402
 from core.agent_requests import ledger as L, thread_sessions as T  # noqa: E402
+from core.agent_requests.work_trees import WorkTrees, claude_launch  # noqa: E402
+from core.mc_delegation_runner.commands import builder_tmp  # noqa: E402
 from core.agent_requests.connection import (DEFAULT_HELPER, RESTART_BACKOFF_S, ConnectionManager, IdentityMismatch, LeaseHeld, StateUnreadable,  # noqa: E402
                                             read_identity, run_forever)
 
@@ -82,9 +86,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-session-bytes", type=int, default=T.MAX_BYTES, help="or when its saved history is this large")
     p.add_argument("--turn-timeout", type=float, default=T.TURN_TIMEOUT_S, help="seconds before a thread session's turn is stopped")
     p.add_argument("--anchor-page", help="absolute path of the page a new thread session reads first; without it, it is told that none is configured")
-    p.add_argument("--work-root", help="folder for the worktrees of work sessions (with --work-repo and --work-base); without it work is refused")
-    p.add_argument("--work-repo")
-    p.add_argument("--work-base")
+    p.add_argument("--work-root", help="folder for the worktrees of work sessions; the four --work options go together, and count only with MINIMOI_THREAD_WORK=1")
+    p.add_argument("--work-repo", help="the checkout they are cloned from (only read)")
+    p.add_argument("--work-base", help="the revision new branches start from, such as origin/main")
+    p.add_argument("--work-requests", help="relayed.json of the one sync whose requests may be work")
     p.add_argument("--print-argv", action="store_true")
     p.add_argument("--interval", type=float, default=1.0)
     sub = p.add_subparsers(dest="cmd")
@@ -128,21 +133,45 @@ def session_maker(a):
     return codex
 
 
+def work_maker(a, trees):
+    """What starts a session that may change files: only its own worktree, no network, no git data, and none of the standing options that widen a session
+    (--allowed-tools, --permission-mode, --sandbox, --writable-root are not used here)."""
+    root = os.path.abspath(a.root)
+    ask = session_maker(a)
+
+    def claude(*, session_id, cwd, thread):
+        selector, held = helper_selector(sys.executable, DEFAULT_HELPER, root), claude_launch(cwd, trees.repo, root)
+        limits = getattr(a, "limits_obj", None)
+        return ClaudeStreamProvider(claude_bin=a.claude_bin, session_id=session_id or str(uuid.uuid4()), cwd=cwd, allowed_tools=[selector, *held["bash"]], helper_bash=selector,
+                                    permission_mode="acceptEdits", work=held,
+                                    max_budget_usd=(lambda: limits.value("claude.session_cap_usd")) if limits is not None else a.max_budget_usd,
+                                    display_name=f"claude-code work {thread}", ledger_root=root, binary_sha256=a.claude_bin_sha256, thread=thread, own_group=True)
+
+    def codex(*, session_id, cwd, thread):
+        return CodexAppServerProvider(codex_bin=a.codex_bin, cwd=cwd, ledger_root=root, thread_id=session_id, approval_policy="on-request", sandbox="workspace-write",
+                                      writable_roots=[str(builder_tmp(Path(cwd)))], request_timeout=a.request_timeout, binary_sha256=a.codex_bin_sha256, thread=thread, own_group=True)
+    return claude if ask.__name__ == "claude" else codex
+
+
 def build_threads(a, identity: dict):
     """(the thread sessions, or None without --thread-sessions; whether the connection has no standing session)."""
     given = a.session_id if a.provider == "claude-stream" else (a.thread_id or a.create or identity.get("session_id") not in (None, L.ON_DEMAND))
-    work = (a.work_root, a.work_repo, a.work_base)
+    work = (a.work_root, a.work_repo, a.work_base, a.work_requests)
     if not a.thread_sessions:
-        if any(work):
-            raise ValueError("--work-root, --work-repo and --work-base go with --thread-sessions")
+        if any(work) or L.work_on():
+            raise ValueError("work requests go with --thread-sessions")
         if identity.get("session_id") == L.ON_DEMAND:
             raise ValueError("the standing session was retired: run restore-standing first, or keep --thread-sessions")
         return None, False
     if given and identity.get("session_id") == L.ON_DEMAND:
         raise ValueError("the standing session was retired: leave --session-id / --thread-id out, or run restore-standing first")
-    if any(work) and not all(work):
-        raise ValueError("work needs --work-root, --work-repo and --work-base together")
-    return T.ThreadSessions(session_maker(a), workspace=a.cwd, work=T.WorkTrees(*work) if all(work) else None, on_demand=not given,
+    if (any(work) or L.work_on()) and not all(work):
+        raise ValueError("work needs --work-root, --work-repo, --work-base and --work-requests together")
+    trees = WorkTrees(*work) if L.work_on() else None             # the switch: without it the options alone do nothing
+    ledger = os.path.realpath(a.root)
+    if trees and (trees.root == ledger or trees.root.startswith(ledger + os.sep) or ledger.startswith(trees.root + os.sep)):
+        raise ValueError("the work root must be outside the ledger")
+    return T.ThreadSessions(session_maker(a), workspace=a.cwd, work=trees, make_work=work_maker(a, trees) if trees else None, on_demand=not given,
                             max_turns=a.max_session_turns, max_bytes=a.max_session_bytes, turn_timeout_s=a.turn_timeout, anchor=a.anchor_page), not given
 
 

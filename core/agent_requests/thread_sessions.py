@@ -9,6 +9,7 @@ The connection manager (connection.py) hands every request that names a work thr
   (processes.py), and until then nothing new is started. One at a time for each agent.
 * **Cut, never erased.** A session that is too long, that will not resume, or that an operator closes is moved to ``archive/`` with the reason; the next request
   starts a new one.
+* **Work only behind its switch** (section 8; work_trees.py). ``work`` is None unless the operator switched it on, and a work request is then turned away.
 * **It leaves a handoff** (section 7). A session that is cut, and one that finished a work request, is asked for one as its last turn. The next new session on the
   thread reads it in its start pack. A handoff that does not come is recorded as missing and never holds the cut up.
 * **Never twice.** The manager writes its intent first, as for the standing session, so a request whose turn may have begun is not sent again after a restart.
@@ -24,6 +25,7 @@ import time
 
 from core.agent_requests import ledger as L, processes
 from core.agent_requests.connection import Delivery, Probe, Provider, StateUnreadable, _safe_dir, read_json, write_json
+from core.agent_requests.work_trees import WorkTrees
 from core.mc_delegation_runner.launch import LaunchRefused
 
 MAX_TURNS = 20
@@ -33,6 +35,7 @@ WILL_NOT_RESUME = 2                     # this many resumed starts that ended wi
 HANDOFF_TIMEOUT_S = 240
 HANDOFF_CHARS = 6000
 ANCHOR_BYTES = 16 * 1024
+LISTED_WITHIN_S = 60                    # the sync writes a request to the ledger a moment before it writes its own list
 CUT = "cut.json"
 HANDOFF_ASK = ("[connection manager] This is the last turn of this session on this work thread. Write the closing handoff for the session that comes next. Use no tools and "
                "run no commands: your reply itself is the handoff. Four short parts, plain text, at most 5,000 characters in all: What I did. What I assumed. What I was "
@@ -65,42 +68,6 @@ class OnDemand(Provider):
         return None
 
 
-class WorkTrees:
-    """The folder a ``work`` session may change: one git worktree for each agent and thread, under a root the operator names, from a base he names. The
-    repository's own checkout is refused as a place for them."""
-
-    def __init__(self, root: str, repo: str, base: str):
-        if not all(isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p) for p in (root, repo)) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/\-]{0,199}", base or ""):
-            raise ValueError("work needs an existing absolute root folder, an existing absolute repository and a plain base revision")
-        self.root, self.repo, self.base = os.path.realpath(root), os.path.realpath(repo), base
-        main = os.path.realpath(self._git(self.repo, "worktree", "list", "--porcelain").splitlines()[0].removeprefix("worktree "))
-        if self.root == main or self.root.startswith(main + os.sep) or main.startswith(self.root + os.sep):
-            raise ValueError("the work root must be outside the repository's own checkout")
-
-    @staticmethod
-    def _git(where: str, *args: str) -> str:
-        done = subprocess.run(["git", "-C", where, *args], capture_output=True, text=True, timeout=120)
-        if done.returncode != 0:
-            raise ValueError(f"git {args[0]} was refused")
-        return done.stdout
-
-    def path(self, agent: str, thread: str) -> str:
-        return os.path.join(self.root, agent, thread)
-
-    def ensure(self, agent: str, thread: str) -> str:
-        """That worktree, made if it is not there. Raises ValueError when what is there is not this repository's worktree."""
-        path, branch = self.path(agent, thread), f"work/{agent}/{thread}"
-        if not os.path.lexists(path):
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            known = subprocess.run(["git", "-C", self.repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], capture_output=True, timeout=30).returncode == 0
-            self._git(self.repo, "worktree", "add", *(["--", path, branch] if known else ["-b", branch, "--", path, self.base]))
-        top, common = self._git(path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").split("\n")[:2]
-        ours = self._git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-        if os.path.realpath(top) != path or os.path.realpath(common) != os.path.realpath(ours):
-            raise ValueError("the folder is not this repository's worktree")
-        return path
-
-
 class _Job:
     """The one request being served, and the process serving it."""
 
@@ -112,20 +79,25 @@ class _Job:
 
 
 class ThreadSessions:
-    """``make(session_id=, cwd=, thread=)`` builds a provider for one session, not started (``session_id`` None: a new one)."""
+    """``make(session_id=, cwd=, thread=)`` builds a provider for one session, not started (``session_id`` None: a new one). ``make_work`` does the same for a session
+    that may change files, in the worktree it is given, and is needed with ``work``."""
 
-    def __init__(self, make, *, workspace: str, work: WorkTrees | None = None, on_demand: bool = False, max_turns: int = MAX_TURNS, max_bytes: int = MAX_BYTES,
+    def __init__(self, make, *, workspace: str, work: WorkTrees | None = None, make_work=None, on_demand: bool = False, max_turns: int = MAX_TURNS, max_bytes: int = MAX_BYTES,
                  turn_timeout_s: float = TURN_TIMEOUT_S, anchor: str | None = None, handoff_timeout_s: float = HANDOFF_TIMEOUT_S):
         if not (1 <= max_turns <= 1000 and max_bytes >= 1 and turn_timeout_s > 0 and handoff_timeout_s > 0):
             raise ValueError("a session's limits must be above zero")
         if anchor is not None and not os.path.isabs(anchor):
             raise ValueError("the anchor page is named by an absolute path")
         self.anchor, self.handoff_timeout_s = anchor, handoff_timeout_s
+        if (work is None) != (make_work is None):
+            raise ValueError("work needs its folder and its own way to start a session")
+        self.make_work = make_work
         self.make, self.workspace, self.work, self.on_demand = make, workspace, work, on_demand
         self.max_turns, self.max_bytes, self.turn_timeout_s = max_turns, max_bytes, turn_timeout_s
         self.template = make(session_id=None, cwd=workspace, thread=None)
         self.rights = self.template.rights()
         self.m, self.job, self.left, self.last = None, None, None, None
+        self.unlisted: dict[str, float] = {}
 
     def attach(self, manager) -> None:
         """Bind to the manager that holds the lease. A session process an earlier manager left behind is ended before anything else can start."""
@@ -150,10 +122,13 @@ class ThreadSessions:
     def _workspace(self, request: dict) -> str:
         return self.work.path(self.m.agent, L.thread_of(request)) if L.kind_of(request) == "work" else self.workspace
 
-    def _mismatch(self, record: dict, workspace: str) -> str:
-        if record.get("workspace") != workspace:
+    def _rights(self, kind: str, thread: str | None, workspace: str) -> dict:
+        return self.rights if kind != "work" else self.make_work(session_id=None, cwd=workspace, thread=thread).rights()
+
+    def _mismatch(self, record: dict, kind: str, workspace: str) -> str:
+        if record.get("workspace") != workspace or not os.path.isdir(workspace):
             return "thread_session_workspace_changed"
-        return "thread_session_rights_changed" if record.get("rights") != self.rights else ""
+        return "thread_session_rights_changed" if record.get("rights") != self._rights(kind, record["thread"], workspace) else ""
 
     # ── what the manager asks ──
     def takes(self, request: dict) -> bool:
@@ -164,10 +139,19 @@ class ThreadSessions:
         kind, thread = L.kind_of(request), L.thread_of(request)
         if kind is None:
             return "request_kind_not_valid"
-        if kind == "work" and (self.work is None or thread is None):
-            return "work_sessions_not_enabled"
         record = self._record(self._lane(thread, kind)) if thread else None
-        return self._mismatch(record, self._workspace(request)) if record else ""
+        return self._mismatch(record, kind, self._workspace(request)) if record else ""
+
+    def work_refusal(self, request: dict) -> str:
+        """Why this connection never does this work request, "" when it does, or ``wait`` while the sync's list may still be on its way to disk."""
+        if self.work is None:
+            return "work_sessions_not_enabled"
+        if L.thread_of(request) is None:
+            return "work_needs_a_thread"
+        if self.work.sent_here(request["request_id"]):
+            return ""
+        first = self.unlisted.setdefault(request["request_id"], self.m.clock())
+        return "wait" if self.m.clock() - first < LISTED_WITHIN_S else "work_not_from_the_allowed_installation"
 
     def cut_requested(self, hold: str = "") -> bool:
         """Carry out one cut an operator asked for (``request_cut``), if there is one. True when this pass did."""
@@ -214,7 +198,8 @@ class ThreadSessions:
         if os.path.basename(lane) == "work":
             workspace = self.work.path(self.m.agent, record["thread"]) if self.work else ""
         why = ("the cost hold is on" if hold else "its first turn never finished" if not record.get("turns") else "it would not resume" if record.get("failed_resumes", 0) >= WILL_NOT_RESUME
-               else "its last request is not in the ledger" if doc is None else self._mismatch(record, workspace))
+               else "its last request is not in the ledger" if doc is None else "work is switched off" if not workspace
+               else self._mismatch(record, "work" if os.path.basename(lane) == "work" else "ask", workspace))
         if not why:
             job = self._start(doc["request"], lane, record, workspace)
             if not isinstance(job, Delivery):
@@ -265,7 +250,9 @@ class ThreadSessions:
         if len(text) > HANDOFF_CHARS:
             text = text[:HANDOFF_CHARS] + "\n[cut here: a closing handoff is at most " + f"{HANDOFF_CHARS:,} characters]"
         stamp = (f"{L.HANDOFF_HEAD} · work thread {record['thread']} · {m.agent} · session {record['session_id']} · after request {rid} · {m._now()}"
-                 + (f" · session closed: {cut}" if cut else ""))
+                 + (f" · session closed: {cut}" if cut else "")
+                 + (f" · branch {record['branch']} on this Mac, {('at ' + record['commit']) if record.get('commit') else 'no change'}, not pushed" if record.get("branch") else "")
+                 + (f" · its last changes were NOT committed: {record['commit_problem']}" if record.get("commit_problem") else ""))
         record.update(handoff=None, handoff_missing=why or None)
         if text:
             folder = self._handoffs(record["thread"])
@@ -356,19 +343,21 @@ class ThreadSessions:
         job = got
         if lane:
             if created:
-                job.record = {"v": 1, "agent": m.agent, "thread": thread, "session_id": job.session, "workspace": workspace, "rights": self.rights,
+                job.record = {"v": 1, "agent": m.agent, "thread": thread, "session_id": job.session, "workspace": workspace, "rights": self._rights(kind, thread, workspace),
+                              **({"branch": self.work.branch(m.agent, thread)} if kind == "work" else {}),
                               "created_at": m._now(), "why_new": why, "turns": 0, "saved_bytes": None, "total_usd": 0.0}
             job.record.update(last_used_at=m._now(), last_request=job.rid)
             self._save(lane, job.record)
             if created:
                 self._pack(lane, thread, job.rid)
-        return self._hand(job, m.notice_for(request, job.session, first=bool(lane) and created))
+        note = f" {self.work.start_text(m.agent, thread)}" if kind == "work" else ""         # fixed words and checked references, like the rest of the notice
+        return self._hand(job, m.notice_for(request, job.session, first=bool(lane) and created) + note)
 
     def _start(self, request: dict, lane: str | None, record: dict | None, workspace: str):
         """The job, with its process running, or the Delivery that says why it did not start: nothing was handed over, so it may be tried again."""
         m, thread = self.m, L.thread_of(request)
         launched = {}
-        p = self.make(session_id=record["session_id"] if record else None, cwd=workspace, thread=thread)
+        p = (self.make_work if L.kind_of(request) == "work" else self.make)(session_id=record["session_id"] if record else None, cwd=workspace, thread=thread)
         job = _Job(request, p, lane, record, record is None, m.clock() + self.turn_timeout_s)
 
         def launch(rec):
@@ -476,7 +465,19 @@ class ThreadSessions:
         self.job = None
         self.last = {"thread": job.thread, "session_id": job.session, "request_id": job.rid, "state": how, "at": self.m._now()}
         self._stopped(job, how)
+        if how == "stopped" and L.kind_of(job.request) == "work" and self.work and job.record is not None:
+            self._keep_work(job)
         return how
+
+    def _keep_work(self, job: _Job) -> None:
+        """Commit what a work session left in its worktree, on its own branch. Only once its process is gone: nothing changes under the commit."""
+        try:
+            made, why = self.work.commit(self.m.agent, job.thread, job.rid), ""
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            made, why = "", str(exc)[:120]
+        if made or why:
+            job.record.update(commit=made or job.record.get("commit"), commit_problem=why or None)
+            self._save(job.lane, job.record)
 
     def _stopped(self, job: _Job, how: str) -> None:
         if how == "stopped":
@@ -512,7 +513,10 @@ class ThreadSessions:
                 pass
 
     def status(self) -> dict:
-        """For status.json: which thread's session is running, or the last one and how it ended."""
+        """For status.json: whether work is switched on, and which thread's session is running, or the last one and how it ended."""
+        return {"work": "on" if self.work else "off", **self._running()}
+
+    def _running(self) -> dict:
         job = self.job
         if self.left is not None:
             return {**{k: self.left.get(k) for k in ("thread", "session_id", "request_id")}, "state": "stop_unverified"}

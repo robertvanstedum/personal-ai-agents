@@ -117,7 +117,8 @@ def _pulled(root, **kw):
     return rid, item
 
 
-def test_the_relay_carries_what_kind_of_request_it_is_and_the_sync_checks_it(root, tmp_path):
+def test_the_relay_carries_what_kind_of_request_it_is_and_the_sync_checks_it(root, tmp_path, monkeypatch):
+    monkeypatch.setenv(ar.WORK_SWITCH, "1")
     mac = tmp_path / "mac"
     mac.mkdir()
     rid, item = _pulled(root, thread=REF, kind="work")

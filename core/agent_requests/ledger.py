@@ -50,6 +50,7 @@ _SHA = re.compile(r"^[0-9a-f]{64}$")
 _THREAD = re.compile(r"T-[0-9a-f]{8}")                               # a work thread's own reference, made in the database (specs/mm13-path2.md section 2)
 _THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 KINDS = ("ask", "brief", "work")         # what a request asks for (specs/mm13-path2.md section 6); one that does not say is an ask
+WORK_SWITCH = "MINIMOI_THREAD_WORK"      # "1" switches on work requests (section 8). Read on the server, which makes them, and on the Mac, which runs them: both must say so
 HANDOFF_HEAD = "Closing handoff"         # how the first line of a progress report starts when it is a session's closing handoff (section 7); the portal puts it on the thread
 ON_DEMAND = "on-demand"                  # what a connection with no standing session records in place of a session id; no session ever acts under it
 
@@ -109,6 +110,11 @@ def kind_of(request) -> str | None:
     """``ask``, ``brief`` or ``work``; ``ask`` when the request does not say, None when what it says is not one of them (it is then started by nobody)."""
     kind = request.get("kind", "ask") if isinstance(request, dict) else None
     return kind if isinstance(kind, str) and kind in KINDS else None
+
+
+def work_on(environ=None) -> bool:
+    """Whether this process's own environment switches work requests on. Nothing in a request can."""
+    return (os.environ if environ is None else environ).get(WORK_SWITCH) == "1"
 
 
 def request_id_for(seed: str) -> str:
@@ -375,6 +381,8 @@ def create_request(root: str, *, request_id: str, frm: str, to: str, action: str
             raise Refused("invalid", "A request is an ask, a brief or work.")
         if kind == "work" and (thread is None or frm != "mc"):
             raise Refused("invalid", "Work is asked for by Master Craftsman, on a work thread.")
+        if kind == "work" and not work_on():
+            raise Refused("work_not_enabled", "Work requests are switched off here. Nothing was sent.")
         if kind != "ask":
             request["kind"] = kind
     folder = _dirs(root, request_id)

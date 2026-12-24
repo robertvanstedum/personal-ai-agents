@@ -60,6 +60,24 @@ def test_on_and_off_give_back_exactly_what_was_there(mac):
     assert S.main(["off", "--label", LABEL, "--apply"]) == 2
 
 
+def test_work_is_switched_on_and_off_in_the_launch_file_only(mac, tmp_path):
+    plist, folder, calls = mac
+    root, listed = tmp_path / "work", tmp_path / "relayed.json"
+    root.mkdir()
+    values = ["--work-root", str(root), "--work-repo", str(REPO), "--work-base", "origin/main", "--work-requests", str(listed)]
+    assert S.main(["work-on", "--label", LABEL, *values, "--apply"]) == 2                                      # thread sessions are not on
+    assert S.main(["on", "--label", LABEL, "--code", str(REPO), "--apply"]) == 0
+    before = plistlib.loads(plist.read_bytes())
+    assert S.main(["work-on", "--label", LABEL, *values, "--apply"]) == 2                                      # that sync has no list
+    listed.write_text("[]")
+    assert S.main(["work-on", "--label", LABEL, *values]) == 0 and plistlib.loads(plist.read_bytes()) == before
+    assert S.main(["work-on", "--label", LABEL, *values, "--apply"]) == 0
+    now = plistlib.loads(plist.read_bytes())
+    assert now["EnvironmentVariables"]["MINIMOI_THREAD_WORK"] == "1" and now["ProgramArguments"] == [*before["ProgramArguments"][:-2], *values, "run", "--start"]
+    assert S.main(["work-off", "--label", LABEL, "--apply"]) == 0
+    assert plistlib.loads(plist.read_bytes()) == {**before, "EnvironmentVariables": {}} and calls[-2:] == ["bootout", "bootstrap"]
+
+
 def test_a_switch_that_fails_puts_the_old_connection_back(mac, monkeypatch):
     plist, folder, calls = mac
     before, tries = plist.read_bytes(), []

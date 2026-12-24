@@ -64,3 +64,21 @@ python3 scripts/mc_host/thread_sessions.py off --label ai.minimoi.connection.cod
 Close one thread's session, so that its next request starts a new one: `agent_connection.py … cut --thread T-xxxxxxxx`, with the
 options from the connection's launch file. If the status says `stop_unverified`, a process did not end: find it with
 `ps`, end it, and the connection goes on. How it works: `specs/mm13-path2.md`, section 6.
+
+## Work requests that may change files
+
+Off unless switched on here **and** in the server's portal environment (`MINIMOI_THREAD_WORK=1` in its env file). For
+production it stays off until the owner turns it on. Thread sessions must be on first. For staging:
+
+```bash
+mkdir -p ~/minimoi-runtime/thread-work-staging
+python3 scripts/mc_host/thread_sessions.py work-on --label ai.minimoi.connection.codex.dev \
+  --work-root ~/minimoi-runtime/thread-work-staging --work-repo ~/Projects/personal-ai-agents --work-base origin/main \
+  --work-requests ~/.minimoi/supervision-dev/relayed.json --apply
+```
+
+Without `--apply` it only shows what it would do. Turn off with `work-off --label … --apply`. For Claude Code use its own label.
+`supervision-dev` in the last option is what keeps production's requests out: that connection serves both.
+
+Each agent and thread has a folder and a branch there, never pushed. How it works, what is a lock, and how to check that
+production is off: `specs/mm13-path2.md`, section 8.

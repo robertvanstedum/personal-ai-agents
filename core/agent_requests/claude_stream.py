@@ -44,13 +44,14 @@ class ClaudeStreamProvider(Provider):
 
     def __init__(self, *, claude_bin: str, session_id: str, cwd: str, allowed_tools: list[str], ledger_root: str, permission_mode: str = "default",
                  max_budget_usd=5.0, resume: bool = False, display_name: str = "", helper_bash: str | None = None, popen=subprocess.Popen, recycle_fraction: float = 0.6,
-                 binary_sha256: str | None = None, run=subprocess.run, thread: str | None = None, own_group: bool = False):
+                 binary_sha256: str | None = None, run=subprocess.run, thread: str | None = None, own_group: bool = False, work: dict | None = None):
         if thread is not None and not L.valid_thread(thread):
             raise ValueError("thread must be a work thread's reference")
         self._pid = None                                   # the newest process this provider started, kept after it ends
         self._stopped = "stopped"                          # what the last stop() found; a failed start keeps it for the caller
         self.thread, self.own_group = thread, own_group    # the one work thread this process serves; its own process group, so that stop() can end and check all of it
         self.helper_bash = helper_bash
+        self.work = work                                   # work_trees.claude_launch: the sandbox and the exact commands of a session that may change files; None for every other
         if not os.path.isabs(ledger_root):
             raise ValueError("ledger_root must be an absolute path (there is no default ledger for a managed session)")
         self.ledger_root = ledger_root
@@ -65,7 +66,7 @@ class ClaudeStreamProvider(Provider):
         if not allowed_tools or any(not isinstance(t, str) or not _TOOL.fullmatch(t) for t in allowed_tools):
             raise ValueError("allowed_tools must be a non-empty list of plain tool names")
         for t in allowed_tools:                                         # a Bash permission may only be the exact ledger-helper selector, never general
-            if (t == "Bash" or t.startswith("Bash(") or t.startswith("Bash ")) and t != helper_bash:
+            if (t == "Bash" or t.startswith("Bash(") or t.startswith("Bash ")) and t not in (helper_bash, *(work["bash"] if work else ())):
                 raise ValueError("a Bash permission must be exactly the ledger-helper selector, not a general one")
         # The cap may be a number or a function that reads the limits registry at each process start (#296): a changed cap applies at the next start, never mid-process.
         self._cap_source = max_budget_usd if callable(max_budget_usd) else (lambda: max_budget_usd)
@@ -116,6 +117,8 @@ class ClaudeStreamProvider(Provider):
         out = [self.claude_bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--resume" if self.resume else "--session-id", self.session_id,
                "--permission-mode", self.permission_mode, "--allowedTools", ",".join(self.allowed_tools), "--max-budget-usd", f"{cap + max(0.0, floor):g}"]
+        if self.work:
+            out += ["--settings", self.work["settings"], "--setting-sources", "user", "--strict-mcp-config", "--disallowedTools", ",".join(self.work["denied"])]
         if self.display_name:
             out += ["--name", self.display_name]
         return out
@@ -324,7 +327,9 @@ class ClaudeStreamProvider(Provider):
 
     def rights(self) -> dict:
         """The helper's selector names an interpreter and a checkout, which move with each installed version; the right it gives is the same one, so it is named, not copied."""
-        return {"allowed_tools": sorted("ledger-helper" if t == self.helper_bash else t for t in self.allowed_tools), "permission_mode": self.permission_mode}
+        known = {self.helper_bash: "ledger-helper", **({self.work["bash"][0]: "test-command"} if self.work else {})}
+        return {"allowed_tools": sorted(known.get(t, t) for t in self.allowed_tools), "permission_mode": self.permission_mode,
+                **({"denied": self.work["denied"], "settings": self.work["settings"]} if self.work else {})}
 
     def pid(self) -> int | None:
         return self._pid

@@ -64,6 +64,7 @@ class Box:
         monkeypatch.delenv("MINIMOI_AGENT_REQUESTS_DIR", raising=False)
         monkeypatch.delenv("MINIMOI_THREAD", raising=False)
         monkeypatch.setenv("HOME", str(tmp / "home"))
+        monkeypatch.setenv(ar.WORK_SWITCH, "1")                                    # the server's side of the switch; the Mac's is what the manager is given
         signed_in(tmp / "home")
         self.bins = {name: self._bin(name, text) for name, text in (("claude", CLAUDE), ("codex", CODEX))}
         self.open = []
@@ -256,53 +257,169 @@ def test_a_kind_is_checked_kept_and_an_ask_when_not_said(box):
         box.ask("b", kind="ask")                                                   # the same id asked for as something else
 
 
-def test_work_is_refused_until_a_work_root_is_configured(box):
-    m = box.manager()
-    rid = box.ask("a", kind="work")
-    assert m.step()["held"][rid] == "work_sessions_not_enabled" and box.starts() == [] and reasons(m, rid) == ["work_sessions_not_enabled"]
-    ar.cancel(box.root, rid, "mc")
-    box.run(m, box.ask("b"))                                                       # it holds nobody else up
+# ── work requests: the switch, and what a work session may do (section 8) ──
+def test_a_work_request_is_refused_when_the_switch_is_off_before_any_process_starts(box, monkeypatch):
+    """The owner's test, 24 December 2026: with the switch off the write path is refused, on both sides, and the refusal is on the request."""
+    monkeypatch.delenv(ar.WORK_SWITCH)
+    with pytest.raises(ar.Refused, match="switched off"):                          # the server: it does not even make one
+        box.ask("a", kind="work")
+    assert not os.path.exists(os.path.join(box.root, "requests"))
+    monkeypatch.setenv(ar.WORK_SWITCH, "1")
+    for seed, m in (("b", box.manager()), ("c", mgr(box.root, Fake(), agent="codex"))):      # the Mac: with thread sessions and without them
+        rid = box.ask(seed, kind="work", to=m.agent)
+        assert m.step()["held"][rid] == "work_sessions_not_enabled" and box.starts() == []
+        doc = ar.load(box.root, rid)
+        assert doc["closed"] == "result" and doc["events"][-1]["text"].startswith("[connection manager] Not started (work_sessions_not_enabled): work sessions are switched off")
+        if m.threads is None:
+            assert m.provider.delivered == []
+            m.close()
+    monkeypatch.delenv(ar.WORK_SWITCH)
+    with pytest.raises(ar.Refused):
+        box.ask("d", kind="work")
+    box.run(box.open[0], box.ask("e"))                                             # and it holds nobody else up
 
 
-def git(where, *args):
-    return subprocess.run(["git", "-C", str(where), "-c", "user.name=a", "-c", "user.email=a@example.com", *args], check=True, capture_output=True, text=True).stdout.strip()
+def git(where, *args, ok=True):
+    done = subprocess.run(["git", "-C", str(where), "-c", "user.name=a", "-c", "user.email=a@example.com", *args], capture_output=True, text=True)
+    assert not ok or done.returncode == 0, done.stderr
+    return done.stdout.strip() if ok else done
+
+
+class Work:
+    """A shared checkout with an origin, a work root, and a sync's list."""
+    def __init__(self, box):
+        self.box, self.repo, self.root, self.list = box, box.tmp / "repo", box.tmp / "trees", box.tmp / "relayed.json"
+        self.repo.mkdir()
+        self.root.mkdir()
+        self.list.write_text("[]")
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "file.txt").write_text("one")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "start")
+        self.trees = T.WorkTrees(str(self.root), str(self.repo), "main", str(self.list))
+        self.clone = Path(self.trees.repo)
+
+    def manager(self, agent="claude-code", **kw):
+        make = self.box.claude() if agent == "claude-code" else self.box.codex()
+        return self.box.manager(make, agent, work=self.trees, make_work=kw.pop("make_work", make), **kw)
+
+    def ask(self, seed, thread=ONE, **kw):
+        rid = self.box.ask(seed, thread, kind="work", **kw)
+        self.list.write_text(json.dumps([*json.loads(self.list.read_text()), rid]))
+        return rid
+
+    def tree(self, thread=ONE, agent="claude-code"):
+        return Path(self.trees.path(agent, thread))
 
 
 @pytest.fixture
-def repo(tmp_path):
-    folder = tmp_path / "repo"
-    folder.mkdir()
-    git(folder, "init", "-q", "-b", "main")
-    git(folder, "commit", "-q", "--allow-empty", "-m", "start")
-    return folder
+def work(box):
+    return Work(box)
 
 
-def test_a_configured_work_session_has_its_own_worktree_and_is_never_the_one_that_answers(box, repo):
-    trees = box.tmp / "trees"
-    trees.mkdir()
-    m = box.manager(work=T.WorkTrees(str(trees), str(repo), "main"))
-    box.run(m, box.ask("a", kind="work"))
+def test_each_thread_works_in_its_own_worktree_and_branch_outside_the_shared_checkout(box, work):
+    before = git(work.repo, "for-each-ref"), git(work.repo, "worktree", "list"), (work.repo / ".git/config").read_text(), sorted(os.listdir(work.repo / ".git/hooks"))
+    m = work.manager()
+    box.run(m, work.ask("a"))
+    (work.tree() / "new.txt").write_text("made here")                              # as the session would, before its next turn ends
     box.run(m, box.ask("b"))
-    box.run(m, box.ask("c", TWO, kind="work"))
-    box.run(m, box.ask("d", kind="work"))
-    where = [os.path.relpath(s["cwd"], os.path.realpath(box.tmp)) for s in box.starts()]
-    assert where == [f"trees/claude-code/{ONE}", "space", f"trees/claude-code/{TWO}", f"trees/claude-code/{ONE}"]
+    box.run(m, work.ask("c", TWO))
+    box.run(m, work.ask("d"))
+    assert [os.path.relpath(s["cwd"], os.path.realpath(box.tmp)) for s in box.starts()] == [f"trees/claude-code/{ONE}", "space", f"trees/claude-code/{TWO}", f"trees/claude-code/{ONE}"]
     assert box.record()["session_id"] != box.record(ONE, "claude-code", "work")["session_id"] == box.starts()[3]["sid"] and box.starts()[3]["resumed"]
-    assert git(repo, "branch", "--show-current") == "main" and git(trees / "claude-code" / ONE, "branch", "--show-current") == f"work/claude-code/{ONE}"
+    mine = f"work/claude-code/{ONE}"
+    assert git(work.tree(), "branch", "--show-current") == mine and git(work.tree(TWO), "branch", "--show-current") == f"work/claude-code/{TWO}"
+    assert git(work.clone, "show", f"{mine}:new.txt") == "made here" and not (work.tree(TWO) / "new.txt").exists()
+    assert git(work.clone, "log", "-1", "--format=%B", mine).endswith(f"Work-Thread: {ONE}") and git(work.clone, "rev-list", "--count", mine) == "2"
+    commit = git(work.clone, "rev-parse", mine)
+    assert f"branch {mine} on this Mac, at {commit}, not pushed" in handoffs(box)[-1]
+    assert git(work.clone, "rev-parse", "main") == git(work.repo, "rev-parse", "main")
+    assert before == (git(work.repo, "for-each-ref"), git(work.repo, "worktree", "list"), (work.repo / ".git/config").read_text(), sorted(os.listdir(work.repo / ".git/hooks")))
+    assert (work.repo / "file.txt").read_text() == "one" and sorted(os.listdir(work.repo)) == [".git", "file.txt"]
 
 
-def test_a_work_root_inside_the_repository_or_a_foreign_folder_is_refused(box, repo):
-    inside = repo / "trees"
+def test_no_push_leaves_a_work_worktree_to_any_ref(box, work):
+    box.run(work.manager(), work.ask("a"))
+    (work.tree() / "new.txt").write_text("x")
+    git(work.tree(), "add", "-A")
+    git(work.tree(), "commit", "-q", "-m", "try")
+    target = box.tmp / "target.git"
+    git(box.tmp, "init", "-q", "--bare", str(target))
+    for where in ("origin", str(work.repo), str(target)):
+        for ref in ("HEAD:main", "HEAD:master", "HEAD:refs/heads/any", f"work/claude-code/{ONE}", "--all"):
+            done = git(work.tree(), "push", where, ref, ok=False)
+            assert done.returncode != 0, (where, ref)
+            assert where == "origin" or "a work session never pushes" in done.stderr
+    assert git(work.tree(), "push", "--no-verify", "origin", "HEAD:main", ok=False).returncode != 0     # past the hook, the remote still has no push address
+    assert git(target, "for-each-ref") == "" and git(work.repo, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+
+
+def test_a_cut_keeps_the_branch_and_the_next_session_goes_on_from_it(box, work):
+    m = work.manager()
+    box.run(m, work.ask("a"))
+    (work.tree() / "new.txt").write_text("kept")
+    assert T.request_cut(box.root, "claude-code", ONE, reason="superseded", by="owner", work=True)
+    m.step()
+    first = box.starts()[0]["sid"]
+    box.run(m, work.ask("b"))
+    assert box.starts()[-1]["sid"] != first and box.starts()[-1]["cwd"] == box.starts()[0]["cwd"]
+    assert git(work.clone, "show", f"work/claude-code/{ONE}:new.txt") == "kept"
+
+
+def test_a_work_session_is_resumed_only_in_its_worktree_with_its_rights(box, work):
+    m = work.manager()
+    box.run(m, work.ask("a"))
+    m.close()
+    m = work.manager(make_work=box.claude(tools=("Read", "Edit")))
+    rid = work.ask("b")
+    assert m.step()["held"][rid] == "thread_session_rights_changed" and len(box.starts()) == 1
+
+
+def test_work_is_done_only_for_the_installation_whose_sync_is_named(box, work):
+    m = work.manager()
+    rid = box.ask("a", kind="work")                                                # in the shared ledger, but from another sync
+    assert m.step()["held"][rid] == "wait" and ar.load(box.root, rid)["closed"] is None
+    box.clock.advance(61)
+    assert m.step()["held"][rid] == "work_not_from_the_allowed_installation" and box.starts() == []
+    assert "Not started (work_not_from_the_allowed_installation)" in ar.load(box.root, rid)["events"][-1]["text"]
+    late = box.ask("b", kind="work")
+    (work.list.parent / "relay-pending.json").write_text(json.dumps([late]))
+    box.run(m, late)
+
+
+def test_a_worktree_the_session_tampered_with_is_neither_committed_nor_used_again(box, work):
+    m = work.manager()
+    box.run(m, work.ask("a"))
+    evil = box.tmp / "ran"
+    fake = work.tree() / "sub"
+    git(box.tmp, "init", "-q", str(fake))
+    git(fake, "config", "core.fsmonitor", f"touch {evil}")
+    with pytest.raises(ValueError, match="another repository"):
+        work.trees.commit("claude-code", ONE, "r-" + "0" * 24)
+    link = work.tree() / ".git"
+    good = link.read_text()
+    link.write_text(f"gitdir: {fake}/.git")
+    for call in (lambda: work.trees.commit("claude-code", ONE, "r-" + "0" * 24), lambda: work.trees.ensure("claude-code", ONE)):
+        with pytest.raises(ValueError):
+            call()
+    link.write_text(good)
+    (work.tree() / ".codex").mkdir()
+    with pytest.raises(ValueError, match="tool settings"):
+        work.trees.ensure("claude-code", ONE)
+    assert not evil.exists()
+
+
+def test_a_work_root_near_the_shared_checkout_or_a_bad_base_is_refused(box, work):
+    inside = work.repo / "trees"
     inside.mkdir()
     linked = box.tmp / "linked"
-    git(repo, "worktree", "add", "-q", str(linked), "-b", "linked")
-    for root, base in ((inside, "main"), (box.tmp, "main"), (repo, "main"), (linked, "--upload-pack=x")):
+    git(work.repo, "worktree", "add", "-q", str(linked), "-b", "linked")
+    for root, base in ((inside, "main"), (box.tmp, "main"), (work.repo, "main"), (linked, "main"), (work.root, "--upload-pack=x"), (work.root, "a..b")):
         with pytest.raises(ValueError):
-            T.WorkTrees(str(root), str(linked), base)                              # named through a linked worktree, the main checkout is still found
-    trees = box.tmp / "trees"
-    (trees / "codex" / ONE).mkdir(parents=True)
+            T.WorkTrees(str(root), str(linked), base, str(work.list))              # named through a linked worktree, the shared checkout is still found
+    (work.root / "codex" / ONE).mkdir(parents=True)
     with pytest.raises(ValueError):
-        T.WorkTrees(str(trees), str(repo), "main").ensure("codex", ONE)
+        work.trees.ensure("codex", ONE)
 
 
 # ── the cut ──
@@ -443,11 +560,9 @@ def test_a_session_that_would_not_resume_is_not_asked_and_an_unanswered_request_
     assert not [e for e in ar.load(box.root, a)["events"] if e["kind"] in ("receipt", "progress")]
 
 
-def test_a_work_request_ends_with_a_handoff_from_the_same_process_and_a_cut_does_not_ask_again(box, repo):
-    trees = box.tmp / "trees"
-    trees.mkdir()
-    m = box.manager(work=T.WorkTrees(str(trees), str(repo), "main"))
-    rid = box.ask("a", kind="work")
+def test_a_work_request_ends_with_a_handoff_from_the_same_process_and_a_cut_does_not_ask_again(box, work):
+    m = work.manager()
+    rid = work.ask("a")
     box.run(m, rid)
     assert len(handoffs(box)) == 1 and asked(box)[0]["pid"] == box.starts()[0]["pid"] and len(box.starts()) == 1
     assert T.request_cut(box.root, "claude-code", ONE, reason="handed over", by="mc", work=True)
@@ -600,6 +715,44 @@ def test_the_command_runs_thread_sessions_with_no_standing_one_and_cuts_on_reque
     assert proc.returncode == 0, err
     refused = subprocess.run(cli(box, "--session-id", SID, "run", "--start"), env=env, capture_output=True, text=True)
     assert refused.returncode == 2 and "restore-standing" in refused.stderr
+
+
+@pytest.mark.parametrize("agent", ["claude-code", "codex"])
+def test_the_launch_file_decides_and_a_work_session_gets_only_its_worktree(box, work, monkeypatch, agent):
+    from scripts import agent_connection as C
+    other = ["--provider", "codex-app-server", "--codex-bin", box.bins["codex"], "--codex-bin-sha256", "0" * 64, "--sandbox", "read-only", "--writable-root", str(box.space)]
+    args = cli(box, "--thread-sessions")[3:]
+    if agent == "codex":
+        args = ["--root", box.root, "--agent", "codex", *other, "--cwd", str(box.space), "--thread-sessions"]
+    given = ["--work-root", str(work.root), "--work-repo", str(work.repo), "--work-base", "main", "--work-requests", str(work.list)]
+    parse = lambda *more: C.build_threads(C.build_parser().parse_args([*args, *more, "run", "--start"]), {})[0]
+    monkeypatch.delenv(ar.WORK_SWITCH)
+    assert parse(*given).work is None                                              # the options without the switch
+    monkeypatch.setenv(ar.WORK_SWITCH, "1")
+    with pytest.raises(ValueError):
+        parse()                                                                    # the switch without the options
+    threads = parse(*given)
+    path = threads.work.ensure(agent, ONE)
+    p = threads.make_work(session_id=None, cwd=path, thread=ONE)
+    tmp = f"{os.path.realpath(work.root)}/{agent}-builder-tmp/{ONE}"
+    if agent == "codex":
+        assert (p.cwd, p.sandbox, p.writable_roots) == (path, "workspace-write", [box.root, tmp]) and p._turn_policy()["networkAccess"] is False
+    else:
+        argv = p.argv(1.0)
+        after = lambda flag: argv[argv.index(flag) + 1]
+        held = json.loads(after("--settings"))["sandbox"]
+        assert held["enabled"] and held["failIfUnavailable"] and not held["allowUnsandboxedCommands"] and not held["autoAllowBashIfSandboxed"]
+        assert held["network"]["allowedDomains"] == [] and held["filesystem"]["allowWrite"] == ["/" + tmp, "/" + box.root] and held["filesystem"]["denyWrite"] == ["/" + threads.work.repo]
+        assert after("--permission-mode") == "acceptEdits" and after("--setting-sources") == "user" and "--strict-mcp-config" in argv
+        assert "Bash(git push:*)" in after("--disallowedTools") and "git" not in after("--allowedTools") and "Edit" not in after("--allowedTools")
+        assert "allowed_tools" in p.rights() and p.rights() == threads.make_work(session_id=None, cwd=path, thread=ONE).rights()
+    assert not {k for k in p.child_env() if k not in {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "SHELL", "MINIMOI_AGENT_REQUESTS_DIR", "DISABLE_AUTOUPDATER", "MINIMOI_THREAD"}}
+
+
+def test_the_start_text_of_a_work_session_says_what_is_public(work):
+    text = work.trees.start_text("codex", ONE)
+    for said in (str(work.tree(ONE, "codex")), f"work/codex/{ONE}", "Do not commit, push, merge or deploy", "This repository is public", "write no planning documents here"):
+        assert said in text
 
 
 # ── a meeting never meets a thread's session ──

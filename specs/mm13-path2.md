@@ -313,10 +313,7 @@ relies on.
 
 ### Not enabled, and whose decision it is
 
-- **Work sessions that may change files.** They need `--work-root`, `--work-repo` and `--work-base` on the connection, and
-  the root must be outside the repository's checkout. Nothing in the repository gives them. Turning this on is a separate
-  decision of the owner. Without it the request waits with `work_sessions_not_enabled`. The options give a session its own
-  folder. They do not give it more tools: those stay what the connection's options say.
+- **Work sessions that may change files.** Built, behind a switch that is off. See section 8.
 - **The switch itself.** Nothing was installed or restarted by this change.
 
 ### Fresh meeting seats on a host
@@ -405,3 +402,92 @@ asked for a handoff, and whether they keep to "use no tools".
 - A cut costs one more turn of a long session. For the largest sessions that is the dearest turn.
 - The session reads its pack as text. Nothing checks that it did.
 - Start packs and handoffs are not cleaned up.
+
+## 8. Work requests that may change files
+
+24 December 2026. Author: Claude Code builder. Why: the owner's decision of that day: "build the write path and test with it
+switched on, on staging. For production it is toggled off until I turn it on. Bounds: each agent in its own worktree and
+branch per thread, no push to main, no merge, no production access, the existing message limits."
+
+### The switch
+
+`MINIMOI_THREAD_WORK=1`. Anything else, or nothing, is off. It is read in two places. Both must say on, and no request,
+message or agent can set either.
+
+| Where | What it holds | Off means |
+|---|---|---|
+| The portal's own environment, on each server | Whether a `work` request can be made at all (`core/agent_requests/ledger.py`) | The request is refused with `work_not_enabled`. Nothing is sent. |
+| The connection's launch file on the Mac, with the four `--work` options | Whether a `work` request is started, where, and for which installation | The request is closed before any process starts. Its result says `Not started (work_sessions_not_enabled)`, in the manager's words, and comes back to the thread. |
+
+**One Claude Code connection serves production and staging.** So `--work-requests` names the list of one installation's
+sync. A work request that is not on that list is closed with `work_not_from_the_allowed_installation`.
+
+### Where the work happens
+
+The manager makes one bare clone under the work root, `<work-root>/repo.git`, and from it one worktree for each agent and
+thread: `<work-root>/<agent>/<T-ref>`, on branch `work/<agent>/<T-ref>`, from the configured base. The shared checkout is only
+read. The work root must be outside it.
+
+When the turn is over and its process is gone, the manager commits what is there, on that branch. The closing handoff
+names the branch and the commit. To review:
+
+```bash
+git fetch <work-root>/repo.git work/codex/T-xxxxxxxx && git diff origin/main...FETCH_HEAD
+```
+
+A cut keeps the branch and the worktree. The next session goes on from them.
+
+### Which bounds are locks
+
+| Bound | Held by |
+|---|---|
+| Files change only in its worktree and its temporary folder. The ledger is open too, for the receipt and the report. | **Lock.** Codex: its workspace-write sandbox. Claude Code: file edits only in its folder, and commands only in its sandbox, with a fixed command list. |
+| No push, to any ref | **Lock.** No network in either sandbox. Also a pre-push hook in the clone that refuses all, and a remote with no push address. There is no option to allow one. |
+| No commit, no merge, no other branch | **Lock.** The clone's git data is outside what either sandbox can write. Only the manager commits, on that one branch. |
+| Another agent's or thread's worktree | **Lock.** Outside its folder |
+| No production access | **Lock** on the way out: no network, and no key or token in the environment. **Not a lock** on reading: Codex can read other files on this Mac, as it can today. Claude Code's commands cannot read the usual key folders. |
+| Message limits | Unchanged, on the thread |
+| No private material in files; no planning documents | **Instruction only.** The start text says it. A person reviews the branch. |
+
+The locks of Codex and Claude Code are the programs' own. We set them, and tests check what we set. That they hold was
+not tested here with the real programs.
+
+Setting names the session's process gets: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `USER`, `SHELL`,
+`MINIMOI_AGENT_REQUESTS_DIR`, `MINIMOI_THREAD`, and for Claude Code `DISABLE_AUTOUPDATER`. Nothing else.
+
+`Departs` in one point: `git add` is not allowed, although the delegated builder allows it. It would need the clone's git data.
+
+### Private material
+
+This repository is public. Two things are easy to mistake:
+
+- **`planning-studio/` in a work worktree is a public, tracked folder.** In the shared checkout the same path holds the
+  private planning repository. The start text says that planning documents are not written from a work worktree.
+- **Nothing checks what is in a commit.** The branch stays on this Mac, so nothing is published. Allowing a push later needs
+  a content check first: the passage check `core/leak_scan.scan_text` and the credential pattern, in a hook and in the push
+  step itself. Whether and when is an open decision of the owner.
+
+### Is production off
+
+| Check | Command | Off is |
+|---|---|---|
+| Production server, running portal | `docker exec minimoi-portal sh -c '[ "$MINIMOI_THREAD_WORK" = 1 ] && echo ON || echo off'` | `off` |
+| Production server, file it starts from | `grep -c '^MINIMOI_THREAD_WORK=' /opt/minimoi/.env` | `0` |
+| Mac, production Codex | `grep -c MINIMOI_THREAD_WORK ~/Library/LaunchAgents/ai.minimoi.connection.codex.plist` | `0` |
+| Mac, Claude Code (both installations) | `grep -c MINIMOI_THREAD_WORK ~/Library/LaunchAgents/ai.minimoi.connection.claude-code.plist` | `0`, or, when on for staging, the next line |
+| Mac, whose requests it takes | `grep -A1 -e --work-requests ~/Library/LaunchAgents/ai.minimoi.connection.claude-code.plist` | A path in `supervision-dev`, never `supervision` |
+| Mac, running connection | `thread_session.work` in `connection/<agent>/status.json` | `off` |
+
+### Tests
+
+`tests/agent_requests/test_thread_sessions.py`. The owner's test is
+`test_a_work_request_is_refused_when_the_switch_is_off_before_any_process_starts`. Others: own worktree and branch outside
+the shared checkout, no push to any ref, the cut keeps the branch, resumed only with its rights, one installation only, a
+tampered worktree, and what each program is started with. **Not tested: a real work session of either program.**
+
+### Open points
+
+- The portal text for a `work` request, and what decides that a request is one, belong to steps 4 and 5.
+- Codex can use a temporary folder only when it sets `TMPDIR` to the one the start text names.
+- Changes left by a turn that failed are committed too. The thread learns the branch with the next handoff.
+- Old worktrees and branches are not cleaned up. Below 3 GB of free disk no work session starts.

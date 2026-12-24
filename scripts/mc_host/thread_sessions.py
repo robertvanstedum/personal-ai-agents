@@ -3,6 +3,8 @@
 
   thread_sessions.py on  --label ai.minimoi.connection.claude-code --code DIR [--anchor-page FILE] [--apply]
   thread_sessions.py off --label ai.minimoi.connection.claude-code            [--apply]
+  thread_sessions.py work-on  --label L --work-root DIR --work-repo CHECKOUT --work-base origin/main --work-requests FILE [--apply]
+  thread_sessions.py work-off --label L                                       [--apply]
 
 Without --apply it prints what it would do and changes nothing. DIR is the folder of the MiniMoi code the connection runs from then on.
 
@@ -11,7 +13,11 @@ on:  stops the launch agent, puts the standing session's record away (connection
      launch file is put back and started.
 off: stops it, puts the standing record and the old launch file back, and starts it. The threads' own sessions stay on disk, unused.
 
-Everything else in the launch file stays: the pinned program, the workspace, the tools or sandbox, the cost cap. No right is added.
+work-on:  sets MINIMOI_THREAD_WORK=1 and the four --work options in the launch file and restarts the connection, so work requests from the one installation whose
+          sync writes FILE (its relayed.json) are done, each in its own worktree. Thread sessions must be on. For production this is the owner's to switch on.
+work-off: takes them out again and restarts it. Worktrees and branches stay.
+
+Everything else in the launch file stays: the pinned program, the workspace, the tools or sandbox, the cost cap. ``on`` adds no right.
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ import time
 from pathlib import Path
 
 DROPPED = ("--session-id", "--thread-id")
+SWITCH = "MINIMOI_THREAD_WORK"          # core/agent_requests/ledger.WORK_SWITCH
 
 
 class Stop(Exception):
@@ -45,12 +52,7 @@ def switched(args: list[str], code: Path, anchor: str | None = None) -> list[str
         raise Stop("this launch file does not run an agent connection")
     if "--thread-sessions" in args:
         raise Stop("thread sessions are on already; switch them off first to move to other code")
-    kept, skip = [], False
-    for a in args[2:-2]:
-        if not skip and a not in DROPPED:
-            kept.append(a)
-        skip = not skip and a in DROPPED
-    return [args[0], str(code / "scripts/agent_connection.py"), *kept, "--thread-sessions", *(["--anchor-page", anchor] if anchor else []), "run", "--start"]
+    return [args[0], str(code / "scripts/agent_connection.py"), *without(args[2:-2], DROPPED), "--thread-sessions", *(["--anchor-page", anchor] if anchor else []), "run", "--start"]
 
 
 def connection(args: list[str], command: str) -> None:
@@ -135,11 +137,56 @@ def off(label: str, apply: bool) -> None:
     shutil.move(kept, kept.with_name(f"{kept.stem}-{time.strftime('%Y%m%dT%H%M%S')}.plist"))
 
 
+def without(args: list[str], names) -> list[str]:
+    kept, skip = [], False
+    for a in args:
+        if not skip and a not in names:
+            kept.append(a)
+        skip = not skip and a in names
+    return kept
+
+
+WORK = ("--work-root", "--work-repo", "--work-base", "--work-requests")
+
+
+def work(label: str, values: list[str] | None, apply: bool) -> None:
+    """Switch work requests on with the four ``values``, or off with None. A connection that does not start again gets its launch file from before."""
+    plist, _ = places(label)
+    raw = plist.read_bytes()
+    doc = plistlib.loads(raw)
+    args = doc["ProgramArguments"]
+    if "--thread-sessions" not in args:
+        raise Stop("thread sessions are not on")
+    env = {k: v for k, v in doc.get("EnvironmentVariables", {}).items() if k != SWITCH}
+    args = without(args, WORK)
+    if values:
+        for v in values[:2]:
+            if not (os.path.isabs(v) and os.path.isdir(v)):
+                raise Stop(f"{v} is not an existing absolute folder")
+        if not os.path.isfile(values[3]):
+            raise Stop(f"{values[3]} is not there")
+        env[SWITCH] = "1"
+        args = [*args[:-2], *[x for pair in zip(WORK, values) for x in pair], *args[-2:]]
+    print(f"{label}\n  work requests: {'on, for the requests in ' + values[3] if values else 'off'}")
+    if not apply:
+        return
+    stop_job(label)
+    write(plist, plistlib.dumps({**doc, "ProgramArguments": args, "EnvironmentVariables": env}))
+    try:
+        start_job(plist)
+    except Stop:
+        write(plist, raw)
+        start_job(plist)
+        raise
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=("on", "off"))
+    p.add_argument("command", choices=("on", "off", "work-on", "work-off"))
     p.add_argument("--label", required=True)
     p.add_argument("--code", help="folder of the MiniMoi code to run (for on)")
+    for name in WORK:
+        p.add_argument(name, help="for work-on")
     p.add_argument("--anchor-page", help="absolute path of the page a new session reads first (for on)")
     p.add_argument("--apply", action="store_true")
     a = p.parse_args(argv)
@@ -148,8 +195,13 @@ def main(argv=None) -> int:
             if not a.code or not os.path.isabs(a.code):
                 p.error("on needs --code with an absolute folder")
             on(a.label, Path(a.code), a.anchor_page and os.path.abspath(a.anchor_page), a.apply)
-        else:
+        elif a.command == "off":
             off(a.label, a.apply)
+        else:
+            values = [a.work_root, a.work_repo, a.work_base, a.work_requests] if a.command == "work-on" else None
+            if values and not all(values):
+                p.error("work-on needs the four --work options")
+            work(a.label, values, a.apply)
     except (Stop, OSError, KeyError, ValueError) as exc:
         print(f"stopped: {exc}", file=sys.stderr)
         return 2

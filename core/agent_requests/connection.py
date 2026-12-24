@@ -1122,6 +1122,13 @@ class ConnectionManager:
             if verdict != "send":
                 summary["held"][rid] = why
                 continue
+            if L.kind_of(doc["request"]) == "work":
+                why = self.threads.work_refusal(doc["request"]) if self.threads is not None else "work_sessions_not_enabled"
+                if why:
+                    summary["held"][rid] = why
+                    if why != "wait":
+                        self.turn_away(rid, why)
+                    continue
             own = self.threads is not None and self.threads.takes(doc["request"])
             if own:
                 why = self.threads.refusal(doc["request"])
@@ -1154,6 +1161,20 @@ class ConnectionManager:
             summary["delivered"] = {"request_id": rid, "status": status, **({"own_session": True} if own else {})}
             break                                               # one notice per pass: the session is busy from here on
         return summary
+
+    def turn_away(self, rid: str, why: str) -> None:
+        """Close a request this connection never starts, with the reason as its result, so that it is on the request and comes back to the thread. No process was
+        started; the text says that it is the manager's, not the agent's."""
+        words = {"work_sessions_not_enabled": "work sessions are switched off on this connection", "work_needs_a_thread": "work needs a work thread",
+                 "work_not_from_the_allowed_installation": "this connection does work for another installation only"}[why]
+        self.act_as({"session_id": "connection-manager", "request_id": rid})
+        try:
+            L.result(self.root, rid, self.agent, f"[connection manager] Not started ({why}): {words}. No agent session saw this request, and nothing was changed.",
+                     session_ref="connection-manager")
+        except L.Refused:
+            pass                                                # closed by someone else meanwhile
+        finally:
+            self.act_as(None)
 
     def notice_for(self, request: dict, session_id: str, *, first: bool = False) -> str:
         return connection_notice(request, agent=self.agent, session_id=session_id, root=self.root, python=self.python, helper=self.helper, first=first)
