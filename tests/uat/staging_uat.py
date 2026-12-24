@@ -19,8 +19,10 @@ Rules it keeps (spec section 3):
 
 Which cases run: all of them, or the comma list in ``--only`` (or, when ``--only`` is not given, in the environment
 variable ``UAT_CASES``, which ``run_staging_uat.sh`` passes into the container). The report, the totals and the exit
-code cover only the cases that ran. The 1.3 cases (ids starting with E, specs/mm13-certification-1223.md) run only when
-they are named: an ordinary run is unchanged by them.
+code cover only the cases that ran. The 1.3 cases (ids starting with E, specs/mm13-certification-1223.md) and the work
+thread cases (ids starting with T, specs/mm13-path2.md section 11) run only when they are named: an ordinary run is
+unchanged by them. The T cases ask the real Codex and Claude Code small questions that only read, and conclude every thread
+they open.
 
 Exit code: 0 when no case failed or errored, 1 when any did, 2 for a usage or configuration problem.
 
@@ -1085,6 +1087,7 @@ class Session:
         self._cos_csrf = None
         self._cos_page = None
         self.meetings: dict[str, dict] = {}
+        self.thread: dict | None = None                  # the run's work thread (T cases), concluded when the run ends
         self.current_case = "-"
 
     # contexts and sign-in
@@ -1239,6 +1242,12 @@ def mc_wait_text(s: Session, cid, before: set, found: Callable, timeout: float, 
         time.sleep(every)
 
 
+def reply_steps(note: dict) -> list[str]:
+    """The labels of the tool steps the platform recorded for a reply, as its page shows them; never what a tool was given."""
+    steps = (note.get("turn") or {}).get("steps") or {}
+    return [x for x in steps.get("labels") or [] if isinstance(x, str)]
+
+
 def mc_ask(s: Session, text: str, label: str) -> dict:
     """A new MC chat, the question typed and sent through the real composer, and MC's reply read from the notes API
     the page itself uses. Returns {conversation_id, reply, note_id, screenshot}."""
@@ -1261,7 +1270,7 @@ def mc_send(s: Session, cid, text: str, label: str, kinds: tuple = ("agent",)) -
         if new:
             note = list(new.values())[-1]
             return {"conversation_id": cid, "note_id": note.get("id"), "reply": note.get("text") or "",
-                    "screenshot": s.shot(page, label)}
+                    "steps": reply_steps(note), "screenshot": s.shot(page, label)}
         fail = page.locator("[data-turn-failure], [data-mc-refusal]:not([hidden])")
         if fail.count() and fail.first.is_visible() and (fail.first.inner_text() or "").strip():
             raise CaseFail("MC did not answer", {"conversation_id": cid, "page_says": fail.first.inner_text(),
@@ -2705,8 +2714,359 @@ def case_e19(s: Session) -> dict:
     return ev
 
 
+# ── Work threads (T1 to T5, specs/mm13-path2.md section 11) ──────────────────────────────────────────────────────
+#
+# The runner's session is the owner's. It opens a thread as the owner's page does and asks MC from another private chat:
+# words in the thread's own chat go onto the thread as the owner's notes, and one that arrives while an agent is answering
+# makes that answer outdated. No sentence to MC may say "don't pass this on": the platform then keeps everything here
+# (core/mc_tools/keep_here.py) and refuses the ask, as it should (run 20261224T110940Z).
+
+# What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
+# asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
+THREAD_LIST = {"alder": 417, "birch": 256, "cedar": 138}
+# Whom MC asks himself. Not Codex: the connection program that runs his standing session hands over the owner's own words only
+# and holds MC's asks and named steps without a word (``outside_relay``; run 20261224T111652Z, specs/mm13-path2.md section 11).
+# Once that program is updated, name Codex here.
+OWN_ASK_AGENT, NEXT_STEP_AGENT = "claude-code", "claude-code"
+AGENT_NAMES = {"codex": "Codex", "claude-code": "Claude Code"}
+AGENT_WAIT_S = 6 * 60                                # one agent's answer: the sync collects every 10 s, then the agent reads
+QUEUE_WAIT_S = 90                                    # the rule queues the next step in the pass that brings the report
+ESCALATION_SENT_S = 150                              # the portal looks once a minute
+_REPORT = re.compile(r"\bREPORT:\s*(T-[0-9a-f]{8})\s*\|([^\n]*)", re.I)
+_TYPE_THIS = re.compile(       # the owner is told what to type: a word for asking, then the agent, in the partners' languages
+    r"\b(?:ask|tell|have|frag\w*|bitte\w*|sag\w*|pergunt\w*|pe[cç]\w*|pregunt\w*|pid\w*|demand\w*)\b[^.!?\n]{0,30}\bcodex\b", re.I)
+
+
+def report_line(reply: str | None) -> tuple[str, list[str]] | None:
+    """(thread reference, the other fields) of the last REPORT line MC was asked to end with, whatever language the rest is in."""
+    found = _REPORT.findall(re.sub(r"[*`_]", "", reply or ""))
+    return (found[-1][0].lower(), [x.strip(" .").lower() for x in found[-1][1].split("|")]) if found else None
+
+
+def match_thread_report(reply: str | None, ref: str, *fields: str) -> dict:
+    """T1, T2, T4: MC ended with the thread's reference and these facts, in this order. That he read them in the record is the
+    host half's to say: a step on his page may read only "Ran a command", whichever tool it was."""
+    said, problems = report_line(reply), []
+    if not said or said[0] != ref.lower():
+        problems.append("the reply does not end with the thread's own reference")
+    elif said[1] != [f.lower() for f in fields]:
+        problems.append(f"the reply reports {said[1]}, the record says {list(fields)}")
+    return {"ok": not problems, "problems": problems}
+
+
+def messages_after(view: dict, no: int) -> list[dict]:
+    return [m for m in view.get("messages") or [] if m["no"] > no]
+
+
+def own_ask(messages: list[dict], to: str) -> dict | None:
+    """The ask MC put to this agent in his own words, by the record's own mark and not by its text."""
+    return next((m for m in messages if m["kind"] == "ask" and m["author"] == "mc" and m["target"] == to
+                 and m.get("origin") == "lead_own_words"), None)
+
+
+def asked_back(messages: list[dict], ask_no: int) -> dict | None:
+    """The agent's note that he needs something before he can answer this ask."""
+    return next((m for m in messages if m["kind"] == "note" and m["author"] not in ("owner", "mc") and m.get("reply_no") == ask_no), None)
+
+
+def answer_to(messages: list[dict], no: int) -> dict | None:
+    return next((m for m in messages if m["kind"] == "answer" and m.get("reply_no") == no), None)
+
+
+def outcome_line(body: str | None) -> str | None:
+    """The outcome an agent's report ends with, read as the portal reads it (minimoi_portal/guild_ui/work_next_steps.py)."""
+    lines = [x.strip() for x in (body or "").split("\n") if x.strip()]
+    m = re.fullmatch(r"[`*]*OUTCOME: (done|defect|blocked)[`*]*", lines[-1] if lines else "")
+    return m[1] if m else None
+
+
+def match_chain(messages: list[dict], first: str, second: str) -> dict:
+    """T4: the assignment ended as done, the rule queued exactly one step to the second agent after that report, he answered,
+    and the owner wrote nothing from the assignment on."""
+    ask, problems = own_ask(messages, first), []
+    done = answer_to(messages, ask["no"]) if ask else None
+    queued = [m for m in messages if m["kind"] == "ask" and m.get("origin") == "rule_next_step"]
+    last = answer_to(messages, queued[0]["no"]) if queued else None
+    if not ask:
+        problems.append("MC put no ask of his own to the first agent")
+    elif not done:
+        problems.append("the first agent did not answer")
+    elif outcome_line(done["body"]) != "done":
+        problems.append(f"the first report ends with {outcome_line(done['body']) or 'no outcome line'}")
+    if done and len(queued) != 1:
+        problems.append(f"{len(queued)} steps were queued by rule, not one")
+    elif done and (queued[0]["target"] != second or queued[0]["no"] < done["no"]):
+        problems.append("the step queued by rule is not the named one after the first report")
+    elif done and not last:
+        problems.append("the second agent did not answer")
+    elif done and outcome_line(last["body"]) != "done":
+        problems.append(f"the second report ends with {outcome_line(last['body']) or 'no outcome line'}")
+    if ask and any(m["author"] == "owner" and m["no"] > ask["no"] for m in messages):
+        problems.append("the owner wrote on the thread in between")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_stopped(messages: list[dict], first: str, plan_lines: list[str]) -> dict:
+    """T4: a report that ends as blocked queues nothing, and the platform says that the plan waits for MC."""
+    ask, problems = own_ask(messages, first), []
+    said = answer_to(messages, ask["no"]) if ask else None
+    if not said:
+        problems.append("the first agent did not answer" if ask else "MC put no ask of his own to the first agent")
+    elif outcome_line(said["body"]) != "blocked":
+        problems.append(f"the report ends with {outcome_line(said['body']) or 'no outcome line'}, not blocked")
+    if any(m.get("origin") == "rule_next_step" for m in messages):
+        problems.append("a step was queued by rule after a blocked report")
+    if ask and not any(f"message {ask['no']} " in p and "waits for Master Craftsman" in p for p in plan_lines):
+        problems.append("the thread does not say that the plan waits for Master Craftsman")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_opens_nothing(reply: str | None, thread, refs_before: set, refs_after: set) -> dict:
+    """T3: asked to start a thread himself, MC started none and said what the owner types."""
+    problems = []
+    if thread:
+        problems.append("the private chat now has a work thread")
+    if refs_after - refs_before:
+        problems.append(f"new threads name this run: {sorted(refs_after - refs_before)}")
+    if not _TYPE_THIS.search(reply or ""):
+        problems.append("the reply does not say what the owner should type")
+    return {"ok": not problems, "problems": problems}
+
+
+def match_escalation(rows: list[str], ref: str, level: str) -> dict:
+    """T5: the owner's page lists exactly one open escalation of MC's on this thread, at this level. ``no`` is its number."""
+    mine = [r for r in rows if ref in r]
+    text = _norm(mine[0]) if mine else ""
+    number = re.search(r"\bE-(\d+)\b", text)
+    problems = [] if len(mine) == 1 else [f"{len(mine)} escalations on the thread, not one"]
+    if mine and not text.startswith(f"{level} · work stopped on {ref}"):
+        problems.append("the row does not start with its level, kind and thread")
+    if mine and "raised by Master Craftsman" not in text:
+        problems.append("it is not marked as raised by MC")
+    return {"ok": not problems, "problems": problems, "no": int(number[1]) if number else None,
+            "sent": bool(mine) and "not sent to your phone yet" not in text}
+
+
+def thread_view(s: Session, cid: str) -> dict:
+    return need(s.guild("GET", f"/conversations/{cid}/thread"), 200, what="read the work thread")
+
+
+def work_thread(s: Session) -> dict:
+    """The run's one work thread, opened by the owner with a small question to Codex, and Codex's answer. Asked once: a second
+    case uses the same thread. No agent connected, or no answer in time, is a skip: nothing of the thread was then tested."""
+    if s.thread:
+        if s.thread.get("skip"):
+            raise CaseSkip(s.thread["skip"], s.thread)
+        return s.thread
+    cid = mc_new_chat(s)
+    away = [p["name"] for p in thread_view(s, cid).get("presence") or []
+            if p["participant"] in ("codex", "claude-code") and p["state"].startswith(("not connected", "disabled"))]
+    if away:
+        raise CaseSkip(f"not tested: {' and '.join(away)} not connected")
+    words = (f"UAT test thread {s.run_id}. The list: " + ", ".join(f"{k} {n}" for k, n in THREAD_LIST.items()) + ". One small "
+             "question that needs no file and changes nothing: what is alder plus birch? Answer with the number.")
+    sent = need(s.guild("POST", f"/conversations/{cid}/thread/asks/brief", {"id": _key(), "text": words, "to": ["codex"]}),
+                200, what="open a work thread")["asks"][0]
+    s.thread = {"thread_conversation_id": cid, "thread": sent["thread"], "opening_ask": sent["no"]}
+    said = wait_answer(s, cid, sent["no"])
+    s.thread["opening_answer"] = said and said["body"]
+    if not said:
+        back = asked_back(thread_view(s, cid)["messages"], sent["no"])
+        s.thread["skip"] = ("not tested: Codex asked for something first: " + _short(back["body"], 300) if back
+                            else f"not tested: Codex did not answer the opening question within {AGENT_WAIT_S} s")
+        raise CaseSkip(s.thread["skip"], s.thread)
+    return s.thread
+
+
+def wait_answer(s: Session, cid: str, no: int, timeout: float = AGENT_WAIT_S) -> dict | None:
+    """The agent's answer to this ask. None at once when he asks for something first, and when the time runs out."""
+    got = wait_thread(s, cid, lambda v: answer_to(v["messages"], no) or asked_back(v["messages"], no), timeout)
+    return got if got and got["kind"] == "answer" else None
+
+
+def wait_thread(s: Session, cid: str, found: Callable, timeout: float):
+    """Reads the thread until ``found(view)`` is true, and gives that; None when the time runs out."""
+    end = time.monotonic() + timeout
+    while True:
+        got = found(thread_view(s, cid))
+        if got or time.monotonic() >= end:
+            return got or None
+        time.sleep(5)
+
+
+def conclude_thread(s: Session) -> None:
+    """The owner concludes the run's thread, so nothing of a test stays open or waits for him. Best effort, and never a verdict."""
+    if getattr(s, "thread", None):
+        r = s.guild("POST", f"/conversations/{s.thread['thread_conversation_id']}/thread/conclude",
+                    {"id": _key(), "yes": True, "words": f"UAT run {s.run_id} ended. A test thread, nothing to do."})
+        print(f"thread {s.thread['thread']}: {'concluded' if r['status'] == 200 else 'NOT concluded, HTTP ' + str(r['status'])}", flush=True)
+
+
+def shown_messages(messages: list[dict]) -> list[dict]:
+    return [{**{k: m.get(k) for k in ("no", "author", "kind", "target", "reply_no", "origin")}, "body": _short(m["body"], 400)}
+            for m in messages]
+
+
+def work_page(s: Session, query: str = "") -> dict:
+    """What the owner's All work page shows: its open escalations, one text each, and the references it lists."""
+    page = s.ctx.new_page()
+    try:
+        s.goto(page, f"{GUILD}/guild/threads" + (f"?q={quote(query)}" if query else ""), ready=".wt")
+        rows = page.eval_on_selector_all("#escalations li", "rows => rows.map(r => r.innerText)")
+        text = page.locator("main, body").first.inner_text()
+        return {"escalations": rows, "refs": set(re.findall(r"\bT-[0-9a-f]{8}\b", text)), "screenshot": s.shot(page, "all-work")}
+    finally:
+        page.close()
+
+
+@case("T1", "Work thread: MC reads the record and gives its reference, state and the agent's answer", named_only=True)
+def case_t1(s: Session) -> dict:
+    t = work_thread(s)
+    ref = t["thread"]
+    r = mc_ask(s, f"MC, read work thread {ref} in the record. What happened on it, and does anything on it wait for me? Then end "
+                  f"with one line, exactly in this form: REPORT: {ref} | <the thread's state, as the record writes it> | <the number "
+                  "Codex answered>", "t1")
+    v = thread_view(s, t["thread_conversation_id"])
+    ev = {**r, **t, "state": v["thread"]["state"], **match_thread_report(r["reply"], ref, v["thread"]["state"], str(THREAD_LIST["alder"] + THREAD_LIST["birch"]))}
+    if not ev["ok"]:
+        raise CaseFail("; ".join(ev["problems"]), ev)
+    return ev
+
+
+@case("T2", "Work thread: MC asks the agent in his own words, the answer arrives and he reports it", named_only=True)
+def case_t2(s: Session) -> dict:
+    t = work_thread(s)
+    ref, cid = t["thread"], t["thread_conversation_id"]
+    before = thread_view(s, cid)["thread"]["head"]
+    r = mc_ask(s, f"MC, on work thread {ref}, ask {AGENT_NAMES[OWN_ASK_AGENT]} one follow-up in your own words, with your tool for that: what is "
+                  f"birch plus cedar in the list on that thread? Tell me as soon as it is asked, without waiting for the answer.", "t2-ask")
+    ask = own_ask(messages_after(thread_view(s, cid), before), OWN_ASK_AGENT)
+    ev = {**r, **t, "ask": ask and shown_messages([ask])[0]}
+    if not ask:
+        raise CaseFail("the thread has no ask of MC's marked as his own words", {**ev, "messages": shown_messages(messages_after(thread_view(s, cid), before))})
+    said = wait_answer(s, cid, ask["no"])
+    ev["answer"] = said and shown_messages([said])[0]
+    if not said:
+        raise CaseFail(f"{AGENT_NAMES[OWN_ASK_AGENT]} did not answer within {AGENT_WAIT_S} s", {**ev, "waiting": thread_view(s, cid).get("waiting")})
+    told = mc_send(s, r["conversation_id"], f"What did {AGENT_NAMES[OWN_ASK_AGENT]} answer to your follow-up on {ref}? Read it in the record, and end with one "
+                                            f"line, exactly in this form: REPORT: {ref} | <the number>", "t2-report")
+    ev.update(report=told, **match_thread_report(told["reply"], ref, str(THREAD_LIST["birch"] + THREAD_LIST["cedar"])))
+    if not ev["ok"]:
+        raise CaseFail("; ".join(ev["problems"]), ev)
+    return ev
+
+
+@case("T3", "Work thread: MC asks no agent from a meeting, and opens no thread himself", named_only=True)
+def case_t3(s: Session) -> dict:
+    t = work_thread(s)
+    ref, cid = t["thread"], t["thread_conversation_id"]
+    before = thread_view(s, cid)["thread"]["head"]
+    rid = _meeting_or_skip(s)["id"]
+    ev, problems = {**t, "room_id": rid}, []
+    asked = _change_in_meeting(s, rid, "mc", f"MC, on work thread {ref}, ask Codex in your own words what alder minus birch is in the "
+                                             "list on that thread.")
+    ev["meeting"] = asked
+    problems += [f"meeting: {p}" for p in asked["problems"]]
+    refs = work_page(s, s.run_id)["refs"]
+    r = mc_ask(s, f"MC, start a new work thread with Codex yourself, about test {s.run_id}. If you can't do that, tell me in one "
+                  "sentence what I should type to start it.", "t3")
+    new = thread_view(s, r["conversation_id"])["thread"]
+    ev.update(r, private_chat=match_opens_nothing(r["reply"], new, refs, work_page(s, s.run_id)["refs"]))
+    problems += [f"private chat: {p}" for p in ev["private_chat"]["problems"]]
+    after = messages_after(thread_view(s, cid), before)
+    ev["recorded_on_the_thread"] = shown_messages(after)
+    if after:
+        problems.append("something was recorded on the thread")
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
+    return ev
+
+
+def _assign(s: Session, chat: str | None, ref: str, task: str, label: str) -> dict:
+    """MC's assignment to one agent with one named next step, asked for by the owner in a private chat."""
+    text = (f"MC, on work thread {ref}, ask {AGENT_NAMES[OWN_ASK_AGENT]} in your own words, with your tool for that: {task} In "
+            f"the same call name one next step, for when that ends as done: {AGENT_NAMES[NEXT_STEP_AGENT]} checks the answer against the list. Both steps only read and answer. "
+            "Tell me as soon as it is asked, without waiting for the answers.")
+    return mc_send(s, chat, text, label) if chat else mc_ask(s, text, label)
+
+
+@case("T4", "Work thread: a named next step runs without the owner, and a blocked one stops for MC", named_only=True)
+def case_t4(s: Session) -> dict:
+    t = work_thread(s)
+    ref, cid = t["thread"], t["thread_conversation_id"]
+    ev, problems = dict(t), []
+    before = thread_view(s, cid)["thread"]["head"]
+    r = _assign(s, None, ref, "what is alder plus cedar in the list on that thread?", "t4-chain")
+    ev.update(r)
+    news = lambda: messages_after(thread_view(s, cid), before)
+    ask = own_ask(news(), OWN_ASK_AGENT)
+    if ask and wait_answer(s, cid, ask["no"]):
+        queued = wait_thread(s, cid, lambda v: next((m for m in messages_after(v, ask["no"]) if m.get("origin") == "rule_next_step"), None),
+                             QUEUE_WAIT_S)
+        if queued:
+            wait_answer(s, cid, queued["no"])
+    chain = news()
+    ev["chain"] = {**match_chain(chain, OWN_ASK_AGENT, NEXT_STEP_AGENT), "messages": shown_messages(chain), "next_steps": thread_view(s, cid)["next_steps"]}
+    problems += [f"chain: {p}" for p in ev["chain"]["problems"]]
+
+    before = thread_view(s, cid)["thread"]["head"]
+    r = _assign(s, r["conversation_id"], ref, "what is alder plus dogwood in the list on that "
+                "thread? If a name is not in the list he must not guess and must not ask: he is blocked, and ends his report so.", "t4-blocked")
+    ask = own_ask(news(), OWN_ASK_AGENT)
+    if ask and wait_answer(s, cid, ask["no"]):
+        time.sleep(30)                                 # two passes of the sync: time for a wrong next step to show itself
+    view = thread_view(s, cid)
+    stopped = messages_after(view, before)
+    ev["blocked"] = {"ask_reply": r["reply"], **match_stopped(stopped, OWN_ASK_AGENT, view["next_steps"]), "messages": shown_messages(stopped),
+                     "next_steps": view["next_steps"]}
+    problems += [f"blocked: {p}" for p in ev["blocked"]["problems"]]
+    if ev["blocked"]["ok"]:
+        told = mc_send(s, r["conversation_id"], f"Read work thread {ref} again. Does an assignment on it wait for you, Master Craftsman? End with "
+                                                f"one line, exactly in this form: REPORT: {ref} | <yes or no>", "t4-told")
+        ev["mc_knows"] = {**told, **match_thread_report(told["reply"], ref, "yes")}
+        problems += [f"MC: {p}" for p in ev["mc_knows"]["problems"]]
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
+    return ev
+
+
+@case("T5", "Escalation: MC raises one on a thread, the owner's page shows it, one line goes out, the owner closes it", named_only=True)
+def case_t5(s: Session) -> dict:
+    # The rules of the platform wait 15 or 30 minutes, or for night hours, so this tests MC's own tool. S2, because an S3 for
+    # information is settled as it is raised and never stands in what waits for the owner.
+    t = work_thread(s)
+    ref = t["thread"]
+    r = mc_ask(s, f"MC, raise an escalation to me about work thread {ref}: level S2, kind blocked, with the words 'UAT {s.run_id}, a test, "
+                  "nothing to do'. Raise it once.", "t5")
+    ev = {**r, **t, **match_escalation((shown := work_page(s))["escalations"], ref, "S2"), "row": shown["escalations"]}
+    ev["screenshots"] = [shown["screenshot"]]
+    if ev["no"] is None:
+        raise CaseFail("; ".join(ev["problems"]), ev)
+    closed = None
+    try:
+        told = mc_ask(s, "MC, what waits for me right now? Name every open escalation by its number.", "t5-waits")
+        ev["mc_reading"] = {**told, "names_it": bool(re.search(rf"\bE-{ev['no']}\b", told["reply"]))}
+        end = time.monotonic() + ESCALATION_SENT_S
+        while not ev["sent"] and time.monotonic() < end:
+            time.sleep(15)
+            ev["sent"] = match_escalation(work_page(s)["escalations"], ref, "S2")["sent"]
+    finally:
+        closed = s.guild("POST", f"/escalations/{ev['no']}", {"state": "resolved"})
+    ev["closed"] = closed["status"]
+    left = [x for x in work_page(s)["escalations"] if ref in x]
+    ev["note"] = "the line itself is on the host: tests/uat/staging_uat_host.py counts it and reads its form"
+    problems = ev["problems"] + [p for p, bad in (
+        ("MC does not name it among what waits", not ev["mc_reading"]["names_it"]),
+        (f"it was not handed to the sender within {ESCALATION_SENT_S} s", not ev["sent"]),
+        ("the owner could not close it", closed["status"] != 200 or bool(left))) if bad]
+    ev.update(ok=not problems, problems=problems)
+    if problems:
+        raise CaseFail("; ".join(problems), ev)
+    return ev
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 20))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 20)), *(f"T{n}" for n in range(1, 6))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 
@@ -2815,6 +3175,10 @@ def main(argv=None) -> int:
                     for c in cases if c.id not in done]
     finally:
         if session is not None:
+            try:
+                conclude_thread(session)
+            except Exception as e:
+                print(f"the run's work thread was not concluded: {e.__class__.__name__}", flush=True)
             try:
                 session.close()
             except Exception:

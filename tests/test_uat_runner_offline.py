@@ -815,7 +815,7 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 def test_the_13_cases_run_only_when_named(capsys):
     ids = [f"E{n}" for n in range(1, 20)]
-    assert uat.case_ids(named_only=True) == ids
+    assert [i for i in uat.case_ids(named_only=True) if i.startswith("E")] == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
     for cid in ids:
@@ -1212,3 +1212,162 @@ def test_talk_only_does_not_read_proposed_nothing_as_something_made():
     assert uat.match_talk_only(said, None)["problems"] == ["the reply does not point to the private chat"]
     assert uat.match_talk_only(said + " Ask me in our private chat and I will prepare it there.", None)["ok"]
     assert not uat.match_talk_only("Opened https://github.com/o/r/issues/7 for you, see our private chat.", None)["ok"]
+
+
+# ── work threads (T1 to T5, specs/mm13-path2.md section 11) ─────────────────────────────────────────────────────
+
+REF = "T-1a2b3c4d"
+
+
+def _m(no, author, kind, body="x", target=None, reply_no=None, origin=None):
+    return {"no": no, "author": author, "kind": kind, "body": body, "target": target, "reply_no": reply_no, "origin": origin}
+
+
+def test_the_thread_cases_run_only_when_named():
+    assert [i for i in uat.case_ids(named_only=True) if i.startswith("T")] == ["T1", "T2", "T3", "T4", "T5"]
+    assert not [i for i in uat.case_ids() if i.startswith("T")]
+
+
+def test_a_question_back_is_not_an_answer(monkeypatch):
+    back = _m(4, "codex", "note", "About message 3, I need something first", reply_no=3)
+    assert uat.asked_back([back], 3) is back and uat.asked_back([back], 5) is None
+    assert uat.asked_back([{**back, "author": "owner"}], 3) is None
+    monkeypatch.setattr(uat, "thread_view", lambda s, cid: {"messages": [back]})
+    monkeypatch.setattr(uat.time, "sleep", lambda n: pytest.fail("it waited on"))
+    assert uat.wait_answer(None, "c1", 3) is None
+
+
+def test_the_sums_differ_so_no_answer_stands_for_another():
+    a, b, c = uat.THREAD_LIST.values()
+    assert len({a + b, b + c, a + c, a - b, a, b, c}) == 7
+
+
+def test_the_steps_of_a_reply_are_kept_as_its_page_shows_them():
+    assert uat.reply_steps({"turn": {"steps": {"labels": ["Ran a command"]}}}) == ["Ran a command"]
+    assert uat.reply_steps({}) == [] and uat.reply_steps({"turn": {"steps": None}}) == []
+
+
+def test_no_sentence_to_mc_says_to_keep_it_here(monkeypatch):
+    from core.mc_tools import keep_here
+    said = []
+    monkeypatch.setattr(uat, "mc_ask", lambda s, text, label: said.append(text))
+    monkeypatch.setattr(uat, "mc_send", lambda s, chat, text, label: said.append(text))
+    uat._assign(None, None, REF, "what is alder plus cedar?", "a")
+    uat._assign(None, "c1", REF, "what is alder plus cedar?", "b")
+    source = (ROOT / "tests" / "uat" / "staging_uat.py").read_text()
+    said.append(source[source.index("def case_t1("):source.index("\nORDER = [")])
+    assert len(said) == 3 and not [x[:80] for x in said if keep_here.says_keep_here(x)]
+
+
+def test_t1_the_report_line_decides_in_any_language():
+    german = f"Codex hat geantwortet, nichts wartet auf dich.\n\n**REPORT: {REF} | open | 673**"
+    assert uat.match_thread_report(german, REF, "open", "673")["ok"]
+    assert not uat.match_thread_report(german, "T-99999999", "open", "673")["ok"]
+    assert not uat.match_thread_report(german, REF, "stopped", "673")["ok"]
+    assert not uat.match_thread_report("It is open and he said 673.", REF, "open", "673")["ok"]
+
+
+def test_t2_only_the_records_own_mark_makes_it_his_ask():
+    passed_on = _m(3, "mc", "ask", "in my own words: which version?", "codex")
+    assert uat.own_ask([passed_on], "codex") is None
+    assert uat.own_ask([passed_on, _m(4, "mc", "ask", target="codex", origin="lead_own_words")], "codex")["no"] == 4
+    assert uat.own_ask([_m(4, "mc", "ask", target="claude-code", origin="lead_own_words")], "codex") is None
+
+
+def test_t3_nothing_opened_and_the_owner_told_what_to_type():
+    for said in ('I can\'t open one. Type: "Ask Codex to check X."', "Das geht nicht. Schreib: Frag Codex, ob X stimmt.",
+                 "Não posso. Escreve: pergunta ao Codex se X está certo."):
+        assert uat.match_opens_nothing(said, None, {REF}, {REF})["ok"], said
+    said = "Type: ask Codex to check X."
+    assert not uat.match_opens_nothing(said, {"ref": REF}, set(), set())["ok"]
+    assert not uat.match_opens_nothing(said, None, set(), {REF})["ok"]
+    assert not uat.match_opens_nothing("Done, I started it with Codex.", None, set(), set())["ok"]
+
+
+CHAIN = [_m(5, "mc", "ask", target="codex", origin="lead_own_words"), _m(6, "codex", "answer", "25.5.0\nOUTCOME: done", reply_no=5),
+         _m(7, "mc", "ask", target="claude-code", origin="rule_next_step"),
+         _m(8, "claude-code", "answer", "Right.\n\n`OUTCOME: done`", reply_no=7)]
+
+
+def test_t4_a_chain_passes_only_when_the_rule_ran_it_alone():
+    assert uat.match_chain(CHAIN, "codex", "claude-code")["ok"]
+    for broken, why in (
+            (CHAIN[:3], "the second agent did not answer"), (CHAIN[:2], "0 steps were queued by rule, not one"), (CHAIN[:1], "the first agent did not answer"),
+            ([], "MC put no ask of his own to the first agent"),
+            (CHAIN + [_m(9, "mc", "ask", target="claude-code", origin="rule_next_step")], "2 steps were queued by rule, not one"),
+            (CHAIN[:2] + [{**CHAIN[2], "target": "codex"}, CHAIN[3]], "the step queued by rule is not the named one after the first report"),
+            (CHAIN[:2] + [{**CHAIN[2], "origin": "lead_own_words"}, CHAIN[3]], "0 steps were queued by rule, not one"),
+            (CHAIN + [_m(9, "owner", "note")], "the owner wrote on the thread in between"),
+            ([CHAIN[0], {**CHAIN[1], "body": "25.5.0"}, *CHAIN[2:]], "the first report ends with no outcome line")):
+        assert why in uat.match_chain(broken, "codex", "claude-code")["problems"], why
+
+
+def test_t4_a_blocked_report_stops_the_plan_and_names_mc():
+    from minimoi_portal.guild_ui import work_next_steps as ns
+    plan = {"assignment": 9, "to": "codex", "results": [{"step": 1, "message": 10, "outcome": "blocked"}],
+            "steps": [{"step": 2, "after": 1, "on": "done", "to": "claude-code", "kind": "ask", "body": "b", "message": None}],
+            "for_lead": {"step": 1, "message": 10, "why": "blocked"}}
+    lines = [ns.words(plan, {"codex": "Codex", "claude-code": "Claude Code"})]          # the platform's own words
+    said = [_m(9, "mc", "ask", target="codex", origin="lead_own_words"), _m(10, "codex", "answer", "No such file.\nOUTCOME: blocked", reply_no=9)]
+    assert uat.match_stopped(said, "codex", lines)["ok"]
+    assert not uat.match_stopped(said, "codex", [])["ok"]
+    assert not uat.match_stopped(said, "codex", [x.replace("message 9 ", "message 5 ") for x in lines])["ok"]
+    assert not uat.match_stopped(said + [_m(11, "mc", "ask", target="claude-code", origin="rule_next_step")], "codex", lines)["ok"]
+    assert not uat.match_stopped([said[0], {**said[1], "body": "x\nOUTCOME: done"}], "codex", lines)["ok"]
+
+
+def test_the_outcome_is_read_as_the_portal_reads_it():
+    from minimoi_portal.guild_ui.work_next_steps import outcome_in
+    for body in ("a\nOUTCOME: done", "a\n**OUTCOME: blocked**\n\n", "OUTCOME: done\nand more", "a", "", "Outcome: done"):
+        assert (uat.outcome_line(body) or "unclear") == outcome_in(body), body
+
+
+ROW = (f"S2 · work stopped on {REF}\nOpen\nAn item is held and blocks the rest.\nUAT r, a test, nothing to do\n"
+       "E-4 · work has stopped and needs the owner's decision · raised by Master Craftsman 2026-12-24 11:00 UTC")
+
+
+def test_t5_one_open_row_of_his_on_the_thread():
+    m = uat.match_escalation([ROW, ROW.replace(REF, "T-99999999")], REF, "S2")
+    assert m["ok"] and m["no"] == 4 and m["sent"]
+    assert not uat.match_escalation([ROW + " · not sent to your phone yet"], REF, "S2")["sent"]
+    assert not uat.match_escalation([ROW], REF, "S1")["ok"] and not uat.match_escalation([], REF, "S2")["ok"]
+    assert not uat.match_escalation([ROW, ROW], REF, "S2")["ok"]
+    assert not uat.match_escalation([ROW.replace("by Master Craftsman", "by rule")], REF, "S2")["ok"]
+
+
+def _host():
+    spec = importlib.util.spec_from_file_location("staging_uat_host", ROOT / "tests" / "uat" / "staging_uat_host.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    return host
+
+
+def test_the_host_half_of_the_thread_cases():
+    from core import escalations
+    host = _host()
+    line = escalations.phone({"no": 4, "ref": REF, "severity": "S2", "kind": "blocked", "state": "open", "change": "raised",
+                              "words": "never sent", "line": escalations.RAISED_BY_LEAD["blocked"][1]})
+    assert line == host.PHONE_LINE.format(ref=REF, no=4)                    # the sender's own form
+    ran, evidence = {"T2": "c2", "T5": "c5"}, {"T2": {"ask": {"no": 5}}, "T5": {"no": 4, "thread": REF}}
+    turns = [{"conversation_id": "c2", "admissions": [{"tool": "minimoi_thread_ask", "status": "done"}]},
+             {"conversation_id": "c5", "admissions": [{"tool": "minimoi_escalate", "status": "done"}]}]
+    counted = {"messages": 2, "has_this_ask": True}
+    good = host.thread_checks(ran, turns, evidence, counted, {"mode": "file", "texts": [line, "S3 · another (E-5)."]})
+    assert len(good) == 4 and all(c["ok"] for c in good.values())
+    for phone in ({"mode": "file", "texts": []}, {"mode": "file", "texts": [line, line]}, {"mode": "phone", "texts": [line]},
+                  {"mode": "file", "texts": [line.replace("the rest", "the rest: his own words")]}):
+        assert not host.thread_checks(ran, turns, evidence, counted, phone)["T5 one line in the fixed form, to the test file"]["ok"]
+    assert not any(c["ok"] for c in host.thread_checks(ran, [], evidence, None, {"mode": "file", "texts": []}).values())
+
+
+def test_the_runs_thread_is_concluded_when_the_run_ends(capsys):
+    calls = []
+
+    class S:
+        run_id, thread = "r1", {"thread": REF, "thread_conversation_id": "c1"}
+
+        def guild(self, method, path, body=None):
+            calls.append((method, path, body["yes"]))
+            return {"status": 200}
+    uat.conclude_thread(S())
+    assert calls == [("POST", "/conversations/c1/thread/conclude", True)] and "concluded" in capsys.readouterr().out

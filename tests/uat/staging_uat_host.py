@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""The host's half of the staging UAT's 1.3 cases (specs/mm13-certification-1223.md, cases E5 and E7).
+"""The host's half of the staging UAT's 1.3 cases (specs/mm13-certification-1223.md, cases E5 and E7) and of its work
+thread cases (specs/mm13-path2.md section 11, cases T1, T2, T4 and T5).
 
 A page cannot show when a tool call was admitted or whether it was refused, so this reads the platform's own record of
 the turns one finished run made: which run was bound to the turn and when, each tool call's admission and outcome, the
-refusals in the run's time window, and whether anything wrote a spend record in it.
+refusals in the run's time window, and whether anything wrote a spend record in it. For the T cases it also reads whether
+Master Craftsman's own ask counts toward the thread's hourly limit, and the lines staging wrote in place of phone messages.
 
 Runs on the staging host as root, after run_staging_uat.sh. It reads only: SELECT statements through the database
 container, and file times through the partners' containers. It prints JSON, and never a setting's value or a token.
@@ -42,6 +44,17 @@ REFUSALS = """SELECT coalesce(json_agg(json_build_object('tool', r.tool, 'code',
     'conversation_id', l.conversation_id)), '[]') FROM guild.mc_tool_refusals r
   LEFT JOIN guild.mc_turn_ledger l ON l.id = r.ledger_id WHERE r.recorded_at BETWEEN '{a}' AND '{b}'"""
 
+# The count the database holds against the limit (cap_after, threads_step10.sql) at the moment of one ask of the lead's.
+COUNTED = """SELECT json_build_object('messages', count(*), 'has_this_ask', coalesce(bool_or(m.no = {no}), false))
+  FROM work_threads.work w JOIN work_threads.message a ON a.installation = w.installation AND a.work_id = w.id AND a.no = {no}
+  JOIN work_threads.message m ON m.installation = w.installation AND m.work_id = w.id AND m.author = 'mc'
+    AND m.kind IN ('note', 'ask', 'answer', 'proposal') AND m.no > w.cap_from AND m.no <= a.no AND m.at > a.at - interval '1 hour'
+  WHERE w.short_ref = '{ref}'"""
+THREAD_REF = re.compile(r"T-[0-9a-f]{8}")
+# The one shape a phone message may have (core/escalations.py, phone): fixed words, the thread and the number.
+PHONE_LINE = "S2 · work stopped on {ref}: An item is held and blocks the rest. Answer in MiniMoi (E-{no})."
+THREAD_TOOLS = {"T1": "minimoi_work_threads", "T2": "minimoi_thread_ask", "T4": "minimoi_thread_ask", "T5": "minimoi_escalate"}
+
 
 def sql(statement: str):
     out = subprocess.run([*DB, "-v", "ON_ERROR_STOP=1", "-c", "SET default_transaction_read_only = on", "-c", statement],
@@ -60,6 +73,36 @@ def spend_writes(container: str, started: str) -> dict:
     out = subprocess.run(["docker", "exec", container, "sh", "-c", script], capture_output=True, text=True, timeout=60)
     files, on = (out.stdout.split() + ["?", "?"])[:2]
     return {"files_changed": files, "switched_on": on}
+
+
+def phone_lines() -> dict:
+    """Where the portal's messages to the owner go, and the texts staging wrote to its test file instead of a phone."""
+    script = ("import json, os\nfrom core import owner_telegram as o\ns = o.from_environ(partner='mc')\n"
+              "rows = [json.loads(x)['text'] for x in open(s.path, encoding='utf-8')] if os.path.exists(s.path) else []\n"
+              "print(json.dumps({'mode': s.mode, 'texts': rows}))")
+    out = subprocess.run(["docker", "exec", "minimoi-portal", "python3", "-c", script], capture_output=True, text=True, timeout=60)
+    return json.loads(out.stdout) if out.returncode == 0 else {"mode": "unknown", "texts": []}
+
+
+def thread_checks(ran: dict, turns: list[dict], evidence: dict, counted: dict | None, phone: dict | None) -> dict:
+    """Pure: the host's verdicts for the T cases that ran. ``evidence`` maps a case id to what the page's half kept."""
+    out = {}
+    for case, tool in THREAD_TOOLS.items():
+        if case in ran:
+            calls = [a for t in turns if t["conversation_id"] == ran[case] for a in t.get("admissions") or () if a["tool"] == tool]
+            out[f"{case} {tool} recorded as done"] = {"ok": any(a["status"] == "done" for a in calls),
+                                                     "calls": [{k: a.get(k) for k in ("status", "code")} for a in calls]}
+    if "T2" in ran and evidence["T2"].get("ask"):
+        got = counted or {}
+        out["T2 the ask counts toward the twenty messages an hour"] = {
+            "ok": got.get("has_this_ask") is True and got.get("messages", 99) <= 20, **got}
+    if "T5" in ran and evidence["T5"].get("no"):
+        ev = evidence["T5"]
+        mine = [x for x in (phone or {}).get("texts") or () if f"(E-{ev['no']})" in x]
+        out["T5 one line in the fixed form, to the test file"] = {
+            "ok": mine == [PHONE_LINE.format(ref=ev["thread"], no=ev["no"])] and phone["mode"] == "file", "lines": mine,
+            "mode": (phone or {}).get("mode")}
+    return out
 
 
 def relay_lines(started: str, finished: str) -> list[dict]:
@@ -125,6 +168,11 @@ def main(argv: list[str]) -> int:
     turns = sql(TURNS.format(ids=", ".join(f"'{i}'" for i in sorted(ids)))) if ids else []
     refusals = sql(REFUSALS.format(a=a, b=b))
     found = checks(ran, turns, refusals, {c: spend_writes(c, a) for c in SPEND_CONTAINERS})
+    evidence = {r["id"]: r["evidence"] for r in report["results"]}
+    asked = (evidence.get("T2") or {}).get("ask") or {}
+    ref = str((evidence.get("T2") or {}).get("thread") or "")
+    counted = sql(COUNTED.format(no=asked["no"], ref=ref)) if type(asked.get("no")) is int and THREAD_REF.fullmatch(ref) else None
+    found.update(thread_checks(ran, turns, evidence, counted, phone_lines() if "T5" in ran else None))
     lines = relay_lines(a, b)
     by_chat = {c: k for k, c in ran.items()}
     relay = [{"case": by_chat.get(t["conversation_id"]), "ledger_id": t["id"], "state": t["state"], "relay": relay_end(t, lines)}
