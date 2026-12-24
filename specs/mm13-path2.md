@@ -366,7 +366,7 @@ restart between the report and the next ask leaves the step due, and the next pa
 - the agent is blocked, disagrees, or thinks something else should come next;
 - it found a defect and no step was named for that;
 - the last line is missing, different, or cut off, or the report ends with a proposal for the owner;
-- the owner wrote more while the agent worked, so the report is marked as outdated;
+- the owner wrote more while the agent worked (a line on the thread names his words, 14.1);
 - the ask was corrected or called off, or the next agent has left the work.
 
 `minimoi_work_threads` then says "waits for Master Craftsman" with the reason, in the list and on the thread. MC's guidance in
@@ -405,9 +405,7 @@ agent, every way to stop, the message limit, an agent that is away, and the swit
 **Open.**
 
 - The older way to ask, above.
-- Reports marked as outdated depend on `MINIMOI_THREAD_RECHECK`, which works on staging only. Without it, a later note of the
-  owner does not stop a plan. The Stop button does.
-- After a corrected report MC continues the plan himself.
+- Any later words of the owner stop a plan for MC, a question about its status too (14.1). MC then continues it himself.
 
 ## 6. One session per agent per thread
 
@@ -1154,7 +1152,7 @@ with any value set, `to_send` and `follow` in `work_delegation.py` left out ever
 | Ask | Has a brief id | Sent before the fix |
 |---|---|---|
 | Typed by the owner in the chat, also through Chief of Staff, first or later, on a marked thread or not | no | **never** |
-| For a corrected report, when his later words change an answer (`record_review`) | no | **never** |
+| For a corrected report, when his later words change an answer (`record_review`; removed since, 14.1) | no | **never** |
 | Typed on the thread page; a correction of one | yes | yes |
 | Master Craftsman's own words, and named next steps | yes | yes |
 
@@ -1167,7 +1165,7 @@ is absent, every ask was sent.
 - An older one is called what it is, on the thread page, in `minimoi_work_threads` and in Master Craftsman's guidance: not sent, and
   no answer is coming. To send it, the owner asks again, or corrects it on the page.
 - An ask on the thread for which no request exists yet reads "on the thread, not handed to the agent yet", where the record alone
-  said "sent". The field is `handed_over`. His guidance tells him not to say that the agent has it.
+  said "sent". The field is `handed_over`. His guidance no longer carries this state (14.2).
 - If the setting is no time, or lies in the future, a new chat ask is refused before it is recorded, and the owner is told.
 
 **To install.** First the thread installation: `threads_step18.sql`, one function, no table change, safe to run again. Then the portal,
@@ -1223,3 +1221,88 @@ section 6 was tested with other folders only.
 
 A change to `runner.py` or `commands.py` reaches the connections only when an operator reinstalls them. Nothing says that an
 installed copy is behind.
+
+## 14. Found after the chat ask fix
+
+24 December 2026. Author: Claude Code builder.
+
+**Why.** With chat asks going out (12.9), the owner used them on staging, and three things went wrong. Codex's review rates the
+first two "fix before production" and the third "investigate before production". Evidence: run `20261224T150655Z`, thread
+`T-041513fc`.
+
+### 14.1 A question about an open ask made a second paid request
+
+**Found.** While the ask in message 3 was open the owner typed "Did Claude Code get it?" in the chat. It went on the thread as his
+note. When the answer came it was marked outdated, and a request for a corrected report was made and answered.
+
+**Cause.** `record_review` took every note of the owner that the agent had not read as a change to the ask. All his chat messages in a
+conversation with a thread become such notes, so any word of his could cost another turn: a question, "thanks", or an ask to another
+agent. A correction that named the agent ("Tell Claude Code to …") was sent as its own request and as a corrected report too. It
+worked on staging only (`MINIMOI_THREAD_RECHECK`), and until 12.9 the second request was recorded and never sent.
+
+**The rule now.** An agent is asked again only when the owner says so to the agent:
+
+| He does | What happens |
+|---|---|
+| "Tell Claude Code to use 2 and 4 instead", in the chat | One new request, in his words, with the thread |
+| **Correct** on the thread page, while the ask is open | The corrected ask replaces it: one new request |
+| "Reply to Claude Code: …", to its question | The answer goes to the waiting request, as before |
+| Anything else in the chat, or a note on the thread page | It is on the thread for the next reader. Nobody is asked again |
+
+**What he sees.** If he typed something after the agent had read the thread, one line stands before the answer: "Not in the answer:
+message 4 of the owner, typed after Claude Code had read the thread up to message 3. Claude Code was not asked again. If that changes
+what message 3 asked, the owner asks once more, …". The answer itself is unchanged. Master Craftsman reads the same line, and his
+guidance says how a change gets to the agent. Words that went to an agent as their own ask are not named.
+
+**Why not tell a correction from a question.** That needs a model's guess, and a wrong guess spends money or drops his correction
+silently. The line costs nothing and drops nothing. The page already says of a note "for the next reader".
+
+**A plan still stops.** If he typed more while a step was worked on, the next step is not queued and the plan waits for Master
+Craftsman, who reads his words (section 5). That holds for a status question too. It is the safe side and costs no agent turn. It now
+works wherever next steps are on, not on staging only.
+
+**Removed:** `record_review`, and with it the request for a corrected report. Answers marked outdated before this stay as they are,
+and a corrected report already asked for is still sent and answered.
+
+### 14.2 Master Craftsman said where an ask stood from a text that was old
+
+**Found.** "Not handed to the agent yet", said at 15:08:14; the request had been made at 15:08:03. He called no tool. The guidance that the
+portal wrote before the turn held that state, with "Say exactly that" (12.9).
+
+**The rule now.** Nothing that can change while he writes is in that text. It names the thread and tells him to call
+`minimoi_work_threads` in the same turn before he says whether an ask was handed over, picked up or answered, or to say that he has not
+looked. The list of open requests (`status_block`) does the same for a request on a thread. A request on no thread has no such tool, so
+its state carries the time it was read. One state stays, because it does not change: an ask that will never be sent (12.9).
+
+**Not chosen: only adding "as of".** He would still repeat an old "not yet", now with a time beside it.
+
+**His own account of an answer.** On staging he does not retell an agent's answer, because the platform's report card carries it. That is
+rated "improve in 1.3.x" and nothing here was built for it. This change does not touch the answers he is given.
+
+### 14.3 A line about another conversation opened a new one
+
+**Found.** His first reply in a new conversation began "Claude Code's request r-… is done". It belonged to the thread of another one.
+
+**By design, badly labelled.** `handoff_status.py` (issue 585) tells him once, in his next turn wherever that is, which handoffs have
+finished, and to open with one line on them. It is not a leak: `status_block` holds only the requests of the conversation itself. But
+the text asked him to name who, which request and how it ended, not that it was elsewhere.
+
+**Now** such an item reads "ANOTHER conversation, not this one: work thread T-…, conversation c-…", and he is told to say so in that
+line and then to answer what the owner wrote. One from this conversation reads as before.
+
+### 14.4 To install, and what is open
+
+Rebuild the portal. No database step and no new switch. Master Craftsman's container needs nothing: his tools and their descriptions
+are unchanged. **Rollback:** the earlier portal.
+
+- Not run on staging. 14.2 and 14.3 change what he is told; that he then calls the tool, and says "in another conversation", can only
+  be seen there. No test here judges his words.
+- `MINIMOI_THREAD_RECHECK` still switches the "Reply to …" route and works on staging only.
+- The line in 14.1 is a note by Master Craftsman and counts toward the twenty messages an hour.
+- Correct works only while the ask is open. After the answer he asks again.
+
+**Staging case T8**, run only when named: he asks, types "Did Claude Code get it?" while the ask is open, and the record must hold one
+ask, one request and one answer. If the agent was faster than his question it is a skip.
+
+**Tests.** `tests/mc_tools/test_ask_status.py`, `tests/mc_tools/test_thread_next_steps.py`, `tests/guild/test_handoff_status.py`,
+`tests/guild/shop_floor/test_agent_ask.py`, `tests/coordination_clarification.py`, `tests/test_uat_runner_offline.py`.

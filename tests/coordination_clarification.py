@@ -180,7 +180,7 @@ for index, (late, cap) in enumerate(((False, False), (True, False), (True, True)
         work=wt.find(cid)
         for i in range(19):
             store.post(work,"codex",wt.key("cap",cid,str(i)),"note",f"progress {i}")
-    ledger.result(root,rid,"codex",("Prior answer" + "x"*15988) if late else "Correct answer")
+    ledger.result(root,rid,"codex","Correct answer")
     for _ in range(2):
         wt.tick(root,send=True)
     store=wt.client()
@@ -190,47 +190,13 @@ for index, (late, cap) in enumerate(((False, False), (True, False), (True, True)
         print("Cap outcome",view["work"]["state"],view["messages"][-1]["kind"])
         assert view["work"]["state"]=="stopped"
         assert not store.pending("mc")
-        if not late:
-            assert sum(m["body"]=="Correct answer" for m in view["messages"])==1
-            store.resume(work,"owner",wt.key("resume",cid))
-    if cap and late:
-        assert sum("Prior answer" in m["body"] for m in view["messages"])==1
-        try:
-            store.conclude(work,"owner",wt.key("held",cid),yes=True,words="Premature")
-        except threads.Refused as exc:
-            assert exc.code=="invalid"
-        else:
-            raise AssertionError("closed during cap recovery")
+        assert sum(m["body"]=="Correct answer" for m in view["messages"])==1
         store.resume(work,"owner",wt.key("resume",cid))
-        for i in range(19):
-            store.post(work,"codex",wt.key("second",cid,str(i)),"note",f"progress {i}")
-        wt.tick(root,send=True)
-        assert store.read(work,"owner")["work"]["state"]=="stopped"
-        store.resume(work,"owner",wt.key("resume-again",cid))
-        wt.tick(root,send=True)
-        wt.tick(root,send=True)
-    if late:
-        (pending,)=store.pending("mc")
-        assert pending["work"]==str(work)
-        try:
-            store.conclude(work,"owner",wt.key("early",cid),yes=True,words="Premature")
-        except threads.Refused as exc:
-            assert exc.code=="invalid"
-        else:
-            raise AssertionError("closed on stale answer")
-        follow=wt.request_id(str(work),pending["no"],"codex")
-        assert follow!=rid and ledger.load(root,follow)
-        text=ledger.read_attachment(root,follow)
-        assert text.count(note)==1 and first in text and "Outdated answer" in text
-        ledger.receipt(root,follow,"codex")
-        ledger.result(root,follow,"codex","Correct answer")
-        wt.tick(root,send=True)
-        wt.tick(root,send=True)
     assert not store.pending("mc")
     messages=store.read(work,"owner")["messages"]
-    assert sum(m["kind"]=="ask" for m in messages)==1+int(late)
-    if late:
-        assert sum("Prior answer" in m["body"] for m in messages)==1
+    assert sum(m["kind"]=="ask" for m in messages)==1
+    # Words typed after pickup are named on the record, once; nobody is asked again for them.
+    assert sum(m["author"]=="mc" and m["body"].startswith(wt.LATER) for m in messages)==int(late)
     assert sum(m["body"]=="Correct answer" for m in messages)==1
     store.conclude(work,"owner",wt.key("done",cid),yes=True,words="Verified")
     print("PASS", "after" if late else "before", "pickup, linked answer and conclusion")

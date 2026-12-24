@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 import sys
 import unittest
-import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -27,8 +26,8 @@ def stamp(**ago):
     return (datetime.now(timezone.utc) - timedelta(**ago)).isoformat()
 
 
-@unittest.skipUnless(W.DSN, "requires disposable MC_BINDING_TEST_DSN")
-class ChatAsk(C.InTheChat, unittest.TestCase):
+class InTheChatSent(C.InTheChat):
+    """The same with both agents connected and passes of the Mac's sync."""
     def setUp(self):
         super().setUp()
         for who in ("claude-code", "codex"):
@@ -50,6 +49,9 @@ class ChatAsk(C.InTheChat, unittest.TestCase):
         for _ in range(n):
             wt.tick(str(self.root), send=True)
 
+
+@unittest.skipUnless(W.DSN, "requires disposable MC_BINDING_TEST_DSN")
+class ChatAsk(InTheChatSent, unittest.TestCase):
     def test_an_ask_in_the_message_that_marks_the_thread_is_sent_once_with_the_rules(self):
         self.since(stamp(days=1))
         self.his_ask(START, to="claude-code")
@@ -153,10 +155,9 @@ class ChatAsk(C.InTheChat, unittest.TestCase):
         read = self.read(thread=self.ref)
         self.assertIn(work_delegation.NOT_HANDED, read["message"])
         self.assertIs(read["data"]["asks"][0]["handed_over"], False)
-        self.assertIn(work_delegation.NOT_HANDED, self.guided())
         self.passes()
         read = self.read(thread=self.ref)
-        self.assertNotIn(work_delegation.NOT_HANDED, read["message"] + self.guided())
+        self.assertNotIn(work_delegation.NOT_HANDED, read["message"])
         self.assertIs(read["data"]["asks"][0]["handed_over"], True)
 
     def test_without_a_usable_start_nothing_is_recorded_and_he_is_told(self):
@@ -165,17 +166,6 @@ class ChatAsk(C.InTheChat, unittest.TestCase):
             (made,) = self.svc.ask({"id": self.CID}, {"text": "Ask Codex to add up 2 and 3."}, "note-1", ["codex"])
             self.assertEqual((made["ok"], self.thread()), (False, None))
             self.assertIn("Nothing was recorded", self.svc.words([made]))
-
-    def test_a_corrected_report_that_is_asked_for_goes_out_too(self):
-        self.since(stamp(days=1))
-        self.his_ask("Ask Codex to add up 2 and 3.")
-        self.passes()
-        first = self.requests()[0]
-        with mock.patch.dict(os.environ, {"MINIMOI_ENV": "staging", "MINIMOI_THREAD_RECHECK": "1"}):
-            self.db.post(self.thread()["work"]["id"], "owner", uuid.uuid4(), "note", "Use 2 and 4.")
-            self.answered(first)
-            self.passes()
-        self.assertEqual(len(self.requests()), 2)
 
     def test_it_is_sent_on_a_record_without_step_18_too(self):
         from native_coordination import threads as T

@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import secrets
+from datetime import datetime, timezone
 
 from flask import jsonify
 
@@ -1015,6 +1016,7 @@ class AskService:
             return self._join(reminder, limits)
         code = secrets.token_hex(6)
         head, news, included = [], [], []
+        now = datetime.now(timezone.utc).strftime("%H:%M:%S")
         open_docs = [d for d in reversed(docs) if d["closed"] is None][:OPEN_MAX]
         for d in open_docs:
             r, to = d["request"], d["request"]["to"]
@@ -1022,7 +1024,10 @@ class AskService:
             age = ar.armed_age(self.root, to)
             listener = f"a listener was seen {int(age)} s ago" if age is not None and age <= LISTENING_S else "no listener seen just now"
             state = {"queued": "no receipt yet (not picked up)", "acknowledged": "picked up", "working": "working"}[d["stage"]]
-            head.append(f"- {r['request_id']} · to {name} · asked {r['created_at']} · {state} · {listener}" + (" · it has asked the owner a question" if d["needs_you"] else ""))
+            # On a thread the record is one call away, and MC answers later than this is read: no state that may be old by then.
+            stands = (f"on work thread {r['thread']}: call minimoi_work_threads with thread {r['thread']} before you say where it stands"
+                      if r.get("thread") else f"{state} · {listener}, as read at {now} UTC")
+            head.append(f"- {r['request_id']} · to {name} · asked {r['created_at']} · {stands}" + (" · it has asked the owner a question" if d["needs_you"] else ""))
         for d in docs:
             r, name = d["request"], NAMES.get(d["request"]["to"], d["request"]["to"])
             for e in d["events"]:

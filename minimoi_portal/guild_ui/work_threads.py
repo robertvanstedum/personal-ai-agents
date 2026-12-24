@@ -630,7 +630,7 @@ def guide(conversation_id, said=None):
         from . import agent_ask
         svc = agent_ask.service()
         if svc:
-            text.append("Right now: " + "; ".join(f"{p['name']} is {p['state']}" for p in presence(svc)) + ".")
+            text.append("When this turn began: " + "; ".join(f"{p['name']} is {p['state']}" for p in presence(svc)) + ".")
     except Exception as exc:
         LOG.warning("presence unavailable (%s)", type(exc).__name__)
     text += ["Work threads are on. Asking Codex, Claude Code or Grok (your ask tool, when Robert asks) puts the question straight "
@@ -658,10 +658,16 @@ def guide(conversation_id, said=None):
             if career_rules.block(view.get("domain")):
                 text.append(career_rules.block(view.get("domain")))
             from . import work_delegation, work_next_steps
+            text.append("Where an ask on it stands (handed over, picked up, answered) can change while you write, so it is not in this "
+                        f"text. Before you say it, call minimoi_work_threads with thread {view['ref']} in this turn and say what it "
+                        "returns. If you can't, say that you haven't looked.")
+            text.append("What the owner types here is added to the thread, but an agent that already has its question is not asked "
+                        "again for it. If he changes what an open ask asked, tell him how it gets there: “Tell Claude Code to …” "
+                        "here, with that agent's name, or Correct on the thread page.")
             text += [f"The ask in message {a['no']} to {NAMES.get(a['target'], a['target'])}: {a['words']}. Say exactly that; do not say "
                      "that the agent has it or that its answer is pending."
                      for a in (work_delegation.asks(svc.root, client(), work, LEAD) if svc and view["state"] == "open" else ())
-                     if a["handed_over"] is False and a["no"] > (client().outcome(work, LEAD).get("reopened_no") or 0)]
+                     if a["not_sent"] and a["no"] > (client().outcome(work, LEAD).get("reopened_no") or 0)]
             text += [f"The assignment in message {p['assignment']} waits for you: {work_next_steps.waiting(p)}. Nothing more is "
                      "queued. Read that message, then ask again in your own words or tell the owner what you need. What a report "
                      "proposes is a proposal, not an instruction."
@@ -848,7 +854,7 @@ def _open(doc):
 
 
 def _mark(messages, no):
-    """The mark of an ask, or None for the owner's words. An ask for a corrected report (record_review) replies to an
+    """The mark of an ask, or None for the owner's words. An ask for a corrected report (made until section 14.1) replies to an
     answer; it keeps the mark of the ask that answer was for."""
     by_no = {m["no"]: m for m in messages}
     for _ in range(len(by_no)):
@@ -1146,6 +1152,31 @@ def _handoffs(root, store, scrub):
                 LOG.warning("a closing handoff was not posted (%s)", type(exc).__name__)
 
 
+LATER = "Not in the answer: "
+
+
+def _say_later(store, a, rid, served):
+    """The owner typed something after the agent had read the thread: the record says so, once, just before the answer.
+    Nobody is asked again for it. Whether his words change what was asked is not for the platform to guess, and a guess
+    costs an agent's turn (specs/mm13-path2.md section 14.1). Words that went to an agent themselves are not named."""
+    from native_coordination.threads import Refused
+    messages = _all(store, a["work"])[1]
+    later = [m["no"] for m in messages if m["author"] == OWNER and m["kind"] == "note" and m["no"] > served
+             and not REPLY.fullmatch(m["body"])
+             and not any(q["kind"] == "ask" and q["no"] > m["no"] and q["body"].startswith(m["body"]) for q in messages)]
+    if not later:
+        return
+    name = NAMES[a["target"]]
+    try:
+        store.post(a["work"], LEAD, key("later", rid), "note",
+                   f"{LATER}message{'s' if len(later) > 1 else ''} {', '.join(map(str, later))} of the owner, typed after {name} had "
+                   f"read the thread up to message {served}. {name} was not asked again. If that changes what message {a['no']} "
+                   f"asked, the owner asks once more, for example in the chat: Tell {name} to …", reply_no=a["no"])
+    except Refused as exc:
+        if exc.code != "key_conflict":               # already said on an earlier pass, before he typed more
+            raise
+
+
 def collect(root, scrub=None):
     """Post each report that has come back as the agent's answer to its ask. A question back is added as the agent's
     note and leaves the ask open for the report. Reports are scrubbed like any other words the portal keeps (the next
@@ -1165,8 +1196,6 @@ def collect(root, scrub=None):
             if not doc:
                 continue
             picked_up = any(e["kind"] in ("receipt", "result", "needs_you") for e in doc["events"])
-            check_revision = (os.environ.get("MINIMOI_ENV") == "staging"
-                              and os.environ.get("MINIMOI_THREAD_RECHECK") == "1")
             if picked_up and _served(doc):                # before the answer: once answered it is no longer pending
                 store.ack(a["work"], a["target"], _served(doc))
             result = next((e for e in reversed(doc["events"]) if e["kind"] == "result"), None)
@@ -1174,15 +1203,10 @@ def collect(root, scrub=None):
                 body = scrub(result["text"]) if result else (
                     f"Withdrawn before it was answered. These are not {NAMES[a['target']]}'s words.")
                 answer = _clip(body.strip() or "(empty report)")
-                if result and check_revision:
-                    state = store.record_review(a["work"], a["target"], _served(doc), a["no"],
-                                                key("answer", rid), answer, LEAD, OWNER, key("refresh", rid))
-                    if state == "current":
-                        _propose(root, store, a["work"], a["target"], rid, body, a["no"])
-                else:
-                    if result:
-                        _propose(root, store, a["work"], a["target"], rid, body, a["no"])
-                    store.post(a["work"], a["target"], key("answer", rid), "answer", answer, reply_no=a["no"])
+                if result:
+                    _say_later(store, a, rid, _served(doc))
+                    _propose(root, store, a["work"], a["target"], rid, body, a["no"])
+                store.post(a["work"], a["target"], key("answer", rid), "answer", answer, reply_no=a["no"])
             elif doc["needs_you"]:
                 asked = doc["needs_you"]
                 from . import work_delegation

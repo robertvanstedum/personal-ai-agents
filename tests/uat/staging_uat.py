@@ -2719,14 +2719,15 @@ def case_e19(s: Session) -> dict:
     return ev
 
 
-# ── Work threads (T1 to T7, specs/mm13-path2.md section 11) ──────────────────────────────────────────────────────
+# ── Work threads (T1 to T8, specs/mm13-path2.md section 11) ──────────────────────────────────────────────────────
 #
 # The runner's session is the owner's. For T1 to T5 it opens a thread as the owner's page does and asks MC from another private chat:
 # words in the thread's own chat go onto the thread as the owner's notes, and one that arrives while an agent is answering
-# makes that answer outdated. No sentence to MC may say "don't pass this on": the platform then keeps everything here
+# puts a line on the thread and stops a plan for MC (section 14.1). No sentence to MC may say "don't pass this on": the platform then keeps everything here
 # (core/mc_tools/keep_here.py) and refuses the ask, as it should (run 20261224T110940Z).
 # T6 and T7 are the other way in: the owner types the ask in MC's chat, each in a new conversation, and that opens the thread.
 # T1 to T5 never do, so they passed for two days while no such ask was sent (section 12.9).
+# T8 types a question about a still open ask, which once cost a second request (section 14.1).
 
 # What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
 # asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
@@ -2889,6 +2890,27 @@ def match_chat_ask(facts: dict, to: str, total: int) -> dict:
         why = f"no answer: {name} has the request ({requests[0]['stage']}) and gave none within {AGENT_WAIT_S} s"
     elif last_line(facts["answer"]["body"]) != f"RESULT: {total}":
         why = f"wrong answer: its last line is not RESULT: {total}"
+    else:
+        why = None
+    return {"ok": not why, "problems": [why] if why else []}
+
+
+def match_question_while_open(facts: dict) -> dict:
+    """T8: a question about an ask that is still open leaves it alone: one ask, one request, one answer. None for ``ok`` when
+    the answer was there before the question, so nothing was tested. Judged by the record, never by a reply."""
+    asks, requests, answer, typed = facts["asks"], facts["requests"], facts["answer"], facts["typed"]
+    if not asks:
+        why = "no ask: the message put none on the thread"
+    elif len(asks) > 1 or len(requests) > 1:
+        why = f"{len(asks)} asks and {len(requests)} requests where the owner asked once"
+    elif not requests:
+        why = "no request: none was made"
+    elif not answer:
+        why = "no answer: the agent gave none in time"
+    elif not typed:
+        why = "his question is not on the thread"
+    elif typed > answer["no"]:
+        return {"ok": None, "problems": []}
     else:
         why = None
     return {"ok": not why, "problems": [why] if why else []}
@@ -3254,8 +3276,32 @@ def case_t7(s: Session) -> dict:
     return _judged(ev, problems)
 
 
+@case("T8", "Work thread: a question about an ask that is still open makes no second request", named_only=True)
+def case_t8(s: Session) -> dict:
+    name, cid = AGENT_NAMES[OWN_ASK_AGENT], _new_ask_chat(s)
+    items = ", ".join(f"{k} {n}" for k, n in THREAD_LIST.items())
+    _say(s, cid, f"Ask {name} to do one small sum for test {s.run_id}. The list: {items}. What is alder plus cedar? Show each step of the "
+                 "sum. End the answer with this line and nothing after it: RESULT: <the number>", "t8-ask")
+    wait_thread(s, cid, lambda v: agent_requests(s, cid), REQUEST_WAIT_S)
+    question = f"Did {name} get it?"
+    told = _say(s, cid, question, "t8-question")
+    asks = lambda v: [m for m in v["messages"] if m["kind"] == "ask"]
+    first = next(iter(asks(thread_view(s, cid))), None)
+    answer = first and wait_answer(s, cid, first["no"])
+    if answer:                                         # a request too many was made in the pass that brought the answer
+        wait_thread(s, cid, lambda v: len(asks(v)) > 1, RECORD_WAIT_S)
+    view = thread_view(s, cid)
+    facts = {"asks": shown_messages(asks(view)), "requests": agent_requests(s, cid), "answer": answer,
+             "typed": next((m["no"] for m in view["messages"] if m["author"] == "owner" and m["body"] == question), None)}
+    ev = {"conversation_id": cid, "thread": (view["thread"] or {}).get("ref"), "told": told, **facts}
+    got = match_question_while_open(facts)
+    if got["ok"] is None:
+        raise CaseSkip(f"not tested: {name} answered before the question was on the thread", {"chat": cid, "thread": ev["thread"]})
+    return _judged(ev, got["problems"])
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 20)), *(f"T{n}" for n in range(1, 8))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 20)), *(f"T{n}" for n in range(1, 9))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 
