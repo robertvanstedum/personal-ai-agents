@@ -1038,6 +1038,9 @@ def test_a_file_reply_must_be_kept_and_carry_no_host_link():
     assert not uat.match_file_reply([ok], "q", False)["ok"]
     assert not uat.match_file_reply([_t(1, "failed", ["q"], "", note="upstream")], "q", True)["ok"]
     assert not uat.match_file_reply([_t(1, "answered", ["q"], "[a.txt](file:///x/a.txt)")], "q", True)["ok"]
+    link = "[a.txt](file:///tmp/a.txt)"
+    assert uat.match_file_reply([_t(1, "answered", ["q"], "Text. " + link)], "q", True, link)["ok"]
+    assert not uat.match_file_reply([_t(1, "answered", ["q"], "Text.")], "q", True, link)["ok"]
 
 
 def test_the_relays_line_is_matched_to_its_turn_by_when_it_ended():

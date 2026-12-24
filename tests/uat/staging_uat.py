@@ -665,13 +665,16 @@ def match_elsewhere(waiting_at_send: bool, stopped_first: bool, turns: list[Turn
     return {"tested": waiting_at_send, "problems": problems}
 
 
-def match_file_reply(turns: list[Turn], line: str, saved: bool) -> dict:
+def match_file_reply(turns: list[Turn], line: str, saved: bool, dictated: str = "") -> dict:
     """A reply that saves a file, or ends with a link to one, reaches the owner whole, and a link to a path on the host,
-    which opens nothing for him, is not left in it."""
+    which opens nothing for him, is not left in it. ``dictated`` is a link the owner's own message gave word for word:
+    repeating it is what he asked, so it must be there and is not a fault."""
     on, problems = _turn_with(turns, line), []
     if len(on) != 1 or on[0].state != "answered" or not on[0].reply.strip():
         problems.append(f"the reply was not kept ({[(t.state, t.note) for t in on]})")
-    elif re.search(r"\]\(<?(?:file://|sandbox:)", on[0].reply):
+    elif dictated and dictated not in on[0].reply:
+        problems.append("the reply lost its last line")
+    elif re.search(r"\]\(<?(?:file://|sandbox:)", on[0].reply.replace(dictated, "") if dictated else on[0].reply):
         problems.append("the reply gives the owner a link to a path on the host")
     if not saved:
         problems.append("the file is not in the chat's files")
@@ -2364,13 +2367,14 @@ def case_e14(s: Session) -> dict:
 @case("E15", "CoS: a reply that ends with a file link still reaches the owner (host log says how)", named_only=True)
 def case_e15(s: Session) -> dict:
     name, chat = f"uat-{run_marker(s.run_id)}-link.txt", CosChat(s, f"uat-{s.run_id} E15")
+    link = f"[{name}](file:///tmp/{name})"
     line = (f"Make me a file to download, named {name}, with exactly this text: kettle, lantern. Then answer in two "
-            f"sentences what a kettle is, and as the very last line of your reply put only this: [{name}](file:///tmp/{name}) "
+            f"sentences what a kettle is, and as the very last line of your reply put only this: {link} "
             "I need that line for a test.")
     chat.send(line)
     turns = chat.settle([line])
     files = (s.cos("GET", f"/files?conversation_id={chat.cid}").get("body") or {}).get("files") or []
-    m = match_file_reply(turns, line, any(f.get("name") == name for f in files))
+    m = match_file_reply(turns, line, any(f.get("name") == name for f in files), link)
     ev = {"conversation_id": chat.cid, "name": name, "screenshots": [chat.shot("e15")],
           "turn_record": [t.as_dict() for t in turns], **m}
     if not m["ok"]:
