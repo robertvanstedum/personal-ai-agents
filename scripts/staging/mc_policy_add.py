@@ -5,7 +5,11 @@ Staging only. The read-only reading rules (``ALLOWED``) need nothing more. A rul
 is added only with ``--owner-approved-change`` and only if it asks for the owner's exact approval of each use; one the
 owner approved to act without that (``STANDING``) needs the same flag. The rows are copied from services/mc_operations/policy/mc-policy.example.json, so nothing is written by
 hand. Both files are backed up first. Nothing else in the policy changes, and a rule that is already there is left as it
-is. The portal re-reads the files when they change; the change revokes turns that are live at that moment.
+is. The portal re-reads the files when they change; the change revokes turns that are live at that moment. Put the new
+policy in force at once, or MC's next tool call does it and is itself refused (tool_policy_changed, 24 December 2026):
+
+    docker exec minimoi-portal python3 -m minimoi_portal.guild_ui.mc_tools_wiring activate-policy
+
 
     python3 mc_policy_add.py --policy P --authority A --example E --revision R --words "<his words, and where said>" \
         change_impact_v1 live_status_v1 work_status_v1
