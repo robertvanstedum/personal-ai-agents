@@ -191,6 +191,14 @@ class OnAStandIn(unittest.TestCase):
         self.assertIn("superseded; replaced by message 4", words)
         self.assertIn("follow-ups sent: 3; left for the owner", words)
         self.assertEqual([a["open"] for a in data["asks"]], [True, False, True])
+        self.assertIn("the ask in message 4, which Codex did not pick up", words)
+        self.record.add("T-cccccccc", asks=[ask(2, "not_picked_up", attempt=2, follow_ups=3, needs_owner=True),
+                                            ask(3, "picked_up", attempt=2, follow_ups=3, needs_owner=True)])
+        words, data = W.thread(self.record, "T-cccccccc")
+        self.assertIn("message 2, Master Craftsman to Codex: picked up before, then nothing more was heard; offered again "
+                      "(attempt 2): not_picked_up", words)
+        self.assertIn("the ask in message 2, which Codex picked up and then went quiet on", words)
+        self.assertEqual([a["needs_owner"] for a in data["asks"]], [True, False])       # it is back on the second one
         self.record.add("T-bbbbbbbb", state="concluded", asks=[ask(2)])
         words, data = W.thread(self.record, "T-bbbbbbbb")
         self.assertIn("never answered", words)
@@ -371,6 +379,88 @@ class OnTheRecord(RecordBase, unittest.TestCase):
         row = self.read(state="stopped")["data"]["threads"][0]
         self.assertEqual([a["message"] for a in row["open_asks"]], [second])
         self.assertIn("its pickup is not tracked", self.read(thread=made["ref"])["message"])
+
+    def late(self, work, *, quiet=False):
+        """The clock passes the pickup limit, or the picked-up agent's limit, of every ask on this work."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("UPDATE work_threads.ask_track SET next_follow_up = NULL, due_at = clock_timestamp() - interval '1 s', "
+                        "lease_until = CASE WHEN %s THEN clock_timestamp() - interval '1 s' ELSE lease_until END "
+                        "WHERE work_id = %s", (quiet, str(work)))
+
+    def left_for_the_owner(self, key, *, quiet=False):
+        """A brief to Codex that went through its three follow-ups. ``quiet``: Codex had it, and stopped before the last."""
+        new, made = uuid.uuid4, self.open(key, f"Old work {key[-4:]}")
+        work = made["work"]
+        self.db.member(work, "mc", new(), "join", "codex")
+        self.db.brief(work, "mc", new(), "Is the retry safe?", ["codex"])
+        no = self.db.asks(work, "mc")[0]["no"]
+        for turn in range(3):
+            if quiet and turn == 2:
+                self.db.pickup(work, "codex", no)
+            self.late(work, quiet=quiet)
+            last = self.db.follow_up(work, "mc", new(), no)
+        self.assertTrue(last["needs_owner"], last)
+        return work, made["ref"], no
+
+    def owner_page(self, **kw):
+        from minimoi_portal.guild_ui import work_threads
+        work_threads._WAITING.update(at=0.0, n=None)
+        page = work_threads.page_of(root=str(self.root), **kw)
+        work_threads._WAITING.update(at=0.0, n=None)
+        self.assertEqual(work_threads.waiting_count(root=str(self.root)), page["counts"]["waiting"])
+        self.assertEqual([w["ref"] for w in work_threads.listing() if w["needs_owner"]], [w["ref"] for w in page["waiting"]])
+        return page
+
+    def test_an_ask_left_for_the_owner_is_counted_and_first_whatever_its_age(self):
+        """Codex's review: with 15 newer threads it was on page two only, and both pages said that nothing waits."""
+        work, ref, no = self.left_for_the_owner("c-0000000000aa")
+        for n in range(16):
+            self.open(f"c-{n:012x}", f"Newer {n}")
+        one, two = self.read(), self.read(start=16)
+        self.assertEqual([p["data"]["counts"]["waiting"] for p in (one, two)], [1, 1])
+        self.assertEqual((one["data"]["total"], one["data"]["threads"][0]["thread"]), (17, ref))
+        self.assertIn("1 wait for the owner", one["message"])
+        rows = one["data"]["threads"] + two["data"]["threads"]
+        self.assertEqual([t["thread"] for t in rows if t["waits_for_owner"]], [ref])
+        self.assertEqual(len({t["thread"] for t in rows}), 17)                             # each thread once
+        self.assertEqual(self.read(text="no such words")["data"]["threads"][0]["thread"], ref)   # a filter does not hide it
+        self.assertIn(f"the ask in message {no}, which Codex did not pick up", self.read(thread=ref)["message"])
+        page = self.owner_page(size=15)
+        self.assertEqual(([w["ref"] for w in page["waiting"]], page["counts"]["waiting"]), ([ref], 1))
+        self.assertEqual([w["ref"] for w in self.owner_page(page=2, size=15)["waiting"]], [ref])
+
+        self.next_turn("note-later")                                                       # eight readings in one turn
+        self.db.pickup(work, "codex", no)                                                  # Codex is back: nobody waits
+        self.assertEqual(self.read()["data"]["counts"]["waiting"], 0)
+        self.assertEqual(self.owner_page()["waiting"], [])
+        self.assertEqual(self.read(thread=ref)["data"]["waits_for_owner"], [])
+        self.late(work, quiet=True)                                                        # quiet again: it waits again
+        self.assertEqual(self.read()["data"]["threads"][0]["thread"], ref)
+        self.db.post(work, "codex", uuid.uuid4(), "answer", "Yes.", None, no)              # and the answer ends it
+        self.assertEqual((self.read()["data"]["counts"]["waiting"], self.owner_page()["counts"]["waiting"]), (0, 0))
+
+    def test_every_way_an_ask_stops_waiting_for_the_owner(self):
+        new = uuid.uuid4
+        ends = {"cancelled": lambda w, n: self.db.cancel(w, "mc", new(), n, "not needed"),
+                "corrected": lambda w, n: self.db.correct(w, "mc", new(), n, "Is the second retry safe?"),
+                "left": lambda w, n: self.db.member(w, "owner", new(), "leave", "codex"),
+                "stopped": lambda w, n: self.db.stop(w, "owner", new())}
+        for i, (name, end) in enumerate(ends.items()):
+            with self.subTest(name):
+                self.next_turn(f"note-{name}")
+                work, ref, no = self.left_for_the_owner(f"c-00000000000{i}")
+                self.assertEqual(self.read()["data"]["counts"]["waiting"], 1)
+                end(work, no)
+                self.assertEqual(self.read()["data"]["counts"]["waiting"], 0)
+                self.assertEqual(self.read(thread=ref)["data"]["waits_for_owner"], [])
+
+    def test_an_agent_that_picked_up_and_went_quiet_is_not_called_not_picked_up(self):
+        _work, ref, no = self.left_for_the_owner("c-0000000000aa", quiet=True)
+        listed, got = self.read(), self.read(thread=ref)
+        self.assertEqual(listed["data"]["counts"]["waiting"], 1)                           # at once, before the new limit passes
+        self.assertIn("picked up before, then nothing more was heard; offered again (attempt 2)", listed["message"])
+        self.assertIn(f"the ask in message {no}, which Codex picked up and then went quiet on", got["message"])
+        self.assertNotIn("did not pick up", got["message"])
 
     def test_a_thread_he_is_not_on_is_neither_listed_nor_read(self):
         self.db._call("SELECT work_threads.open_v1(%s,%s,%s,%s,%s,%s,%s,%s,%s)",

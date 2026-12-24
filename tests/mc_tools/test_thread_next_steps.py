@@ -290,9 +290,32 @@ class OnTheRecord(A.W.RecordBase, unittest.TestCase):
         self.assertEqual(got["code"], "next_steps_off")
         self.assertEqual(self.call(A.TOOL, {"thread": self.ref, "to": ["codex"], "text": "And now?"})["status"], "done")
 
+    def test_a_plan_that_waits_for_him_is_counted_and_first_whatever_its_age(self):
+        self.give()
+        self.tick("codex")
+        self.report("codex", "I disagree.\nOUTCOME: blocked")
+        self.tick()
+        for n in range(16):
+            self.open(f"c-{n:012x}", f"Newer {n}")
+        one, two = self.read(), self.read(start=16)
+        self.assertEqual([(p["data"]["counts"]["waiting"], p["data"]["counts"]["for_lead"]) for p in (one, two)], [(0, 1)] * 2)
+        self.assertEqual(one["data"]["threads"][0]["thread"], self.ref)
+        self.assertIn("0 wait for the owner and 1 for you, Master Craftsman", one["message"])
+        rows = one["data"]["threads"] + two["data"]["threads"]
+        self.assertEqual(([t["thread"] for t in rows if t["waits_for_master_craftsman"]], len({t["thread"] for t in rows})),
+                         ([self.ref], 17))
+        owners = self.wt.page_of(root=str(self.root), size=15)
+        self.assertEqual((owners["counts"]["for_lead"], owners["rows"][0]["ref"] == self.ref), (0, False))   # not the owner's
+        with mock.patch.dict(os.environ, {"MINIMOI_THREAD_NEXT_STEPS": "0"}):
+            self.assertNotIn("for you, Master Craftsman", self.read()["message"])
+        self.assertEqual(self.call(A.TOOL, {"thread": self.ref, "to": ["codex"], "text": "Why?"})["status"], "done")
+        self.assertEqual(self.read()["data"]["counts"]["for_lead"], 0)                         # his next ask settles it
+
     def test_switched_on_before_the_record_has_it_the_asks_still_go(self):
+        from importlib.resources import files
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("DROP FUNCTION work_threads.plans_v1, work_threads.steps_due_v1")
+            cur.execute(files("native_coordination").joinpath("threads_step9.sql").read_text())    # the lists of that record
         self.assertEqual(self.call(A.TOOL, {"thread": self.ref, "to": ["codex"], "text": "Safe?"})["status"], "done")
         self.tick("codex")
         self.assertIn("codex", self.requests())

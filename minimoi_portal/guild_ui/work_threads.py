@@ -1304,8 +1304,12 @@ class ThreadReader:
         return enabled()
 
     def page(self, *, text=None, state=None, agent=None, limit=PAGE_SIZE, offset=0, questions=()):
-        return client().works_page(LEAD, q=text or "", state=state or "", agent=agent or "", limit=limit, offset=offset,
-                                   questions=questions)
+        from . import work_next_steps
+        found = client().works_page(LEAD, q=text or "", state=state or "", agent=agent or "", limit=limit, offset=offset,
+                                    questions=questions)
+        if not work_next_steps.on():
+            found["counts"]["for_lead"] = 0                # as ``plans``: with the switch off no plan waits for him
+        return found
 
     def questions(self):
         """The threads where an agent's question waits for the owner, and whether some could not be checked. The ids only

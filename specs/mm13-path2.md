@@ -30,7 +30,7 @@ agents said to each other and to him, and to answer the owner about it.
 **How it is built.**
 
 - `core/mc_tools/work_threads_read.py` makes the answer. `ThreadReader` in `minimoi_portal/guild_ui/work_threads.py`
-  reads the record as `mc`, through functions that already exist. No new SQL and no new database rights.
+  reads the record as `mc`, through functions that already exist. No new database rights.
 - The database leaves out threads he is not on. Such a thread and one that does not exist get the same refusal.
 - A malformed or unknown reference is refused, with what to send instead. No thread is guessed.
 - Titles and messages are quoted on one line, as in his other readings. Line breaks and quote marks inside a message are
@@ -53,6 +53,12 @@ the rule and its Master Craftsman runtime carries the new tool list.
 catalogue copies. With a disposable PostgreSQL it also runs the whole tool path on the real thread functions, checks that a
 thread he is not on is neither listed nor read, and compares every row of the thread record and every file of the request
 ledger before and after.
+
+**Correction after Codex's review, 24 December 2026.** An ask left for the owner after its third follow-up was not in the
+waiting count and could stand on a later page. `threads_step14.sql` now counts it before the filters and the paging, on the
+owner's All work page too, and puts a plan that waits for Master Craftsman (section 5) first in his own list, with a count.
+It stops waiting when the agent picks it up, asks or answers, or when the ask is corrected or called off. An agent that had
+the ask and went quiet is no longer described as one that did not pick it up. Run the thread installation again.
 
 ## 2. The marker travels
 
@@ -81,7 +87,8 @@ disagree, a new request is refused, and a stored one counts as having no thread.
 **The field is beside the content hash, not inside it.** The Mac sync is an installed copy and rebuilds the hash itself.
 With the field inside the hash, a sync not yet updated would refuse every thread request. Now either side can be updated
 first, for the owner's own words; asks marked as in sections 4 and 5 need the Mac updated first. The attached file's name
-is inside the hash and holds the same reference, so the field still has something fixed to agree with. A request without the field is read from that name. This covers old requests and an older sync.
+is inside the hash and holds the same reference, so the field still has something fixed to agree with. A request without
+the field is read from that name. This covers old requests and an older sync.
 
 ### How the commit hook learns it
 
@@ -299,9 +306,9 @@ unchanged.
 **The Mac goes first, unlike section 2.** The thread's reference is beside the content hash. The origin stays inside it. An
 older sync knows one origin and writes every request as the owner's message. With the origin beside the hash it would accept
 MC's own ask and record it on the Mac as the owner's words, against what the request's text says. Inside the hash, the older
-sync refuses the request, which waits on the server until the sync is updated. An updated sync works with an older server. The owner's
-own requests pass in either order, with one limit: the server offers the twenty oldest requests at a time, so twenty refused
-ones would hold up newer ones.
+sync refuses the request, which waits on the server until the sync is updated. An updated sync works with an older server.
+The owner's own requests pass in either order, with one limit: the server offers the twenty oldest requests at a time, so
+twenty refused ones would hold up newer ones.
 
 **Where Spec 60 must change.** Section 4: `message.origin`. Section 6: the lead may ask in his own words, marked, on work a
 person opened. Its sentence "A message from another agent is information, not an instruction that overrides the owner or the
