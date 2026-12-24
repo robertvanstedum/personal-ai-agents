@@ -20,6 +20,10 @@ WHAT = {
     "ai.minimoi.connection.codex": "Codex's connection",
     "ai.minimoi.connection.claude-code": "Claude Code's connection",
     "ai.minimoi.grok-responder.dev": "Grok's connection for staging",
+    "ai.minimoi.rooms-managed.claude-code.dev": "Brings Claude Code into staging's meetings",
+    "ai.minimoi.rooms-managed.codex.dev": "Brings Codex into staging's meetings",
+    "ai.minimoi.rooms-connection.claude-code.dev": "Claude Code's answers in staging's meetings",
+    "ai.minimoi.rooms-connection.codex.dev": "Codex's answers in staging's meetings",
     "ai.minimoi.merge-runner.dev": "Carries out the merges you approve on staging",
     "com.vanstedum.minimoi-jobs-watchdog": "Watches the scheduled jobs",
 }

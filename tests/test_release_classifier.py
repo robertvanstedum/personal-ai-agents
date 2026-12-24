@@ -1484,6 +1484,7 @@ def test_mc_agent_cli_mode(tmp_path):
 
 def test_production_connector_is_a_workstation_operator_not_a_service():
     assert classify(["scripts/rooms/production_connector.py"]) == ("documents", ())
+    assert classify(["scripts/rooms/staging_connectors.py", "scripts/staging/meeting_connectors_host.py"]) == ("documents", ())
 
 def test_area_spec_layout_does_not_trigger_service_or_host_deploys():
     paths = [

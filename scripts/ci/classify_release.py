@@ -429,7 +429,9 @@ GUILD_BACKEND_PREFIXES = ("core/agent_requests/",)
 # portal image (it copies the repository); nothing else imports them.
 GUILD_BACKEND_FILES = frozenset({"core/limits.py", "core/github_awareness.py", "scripts/mc/github_awareness.py"})
 GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_requests.py",
-                               "scripts/rooms/production_connector.py"})
+                               "scripts/rooms/production_connector.py",
+                               # The same for staging's meetings (specs/mm13-path2.md section 15).
+                               "scripts/rooms/staging_connectors.py"})
 # The part of core/agent_requests/ that only the Mac's agent connections run (scripts/agent_connection.py, from its own
 # installed copy): it starts, resumes and ends the agents' own programs. The portal image holds these files, as it holds the
 # whole repository, and no service imports them, so a change releases nothing; the operator reinstalls the connection.

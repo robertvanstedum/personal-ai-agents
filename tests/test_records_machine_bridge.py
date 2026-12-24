@@ -149,3 +149,21 @@ def test_production_locator_normalized_overlap_rejected():
  from services.rooms_worker.transport_profile import admit_runtime
  env={'ROOMS_RECORDS_PROFILE':'production','ROOMS_RECORDS_PRODUCTION':'1','RECORDS_URL':'https://minimoi.ai/internal/records','ROOMS_CONNECTOR_SECRETS':'/private/prod/state','ROOMS_CONNECTOR_STATE':'/private/prod/./state'}
  with pytest.raises(ValueError,match='overlap'):admit_runtime(env,kind='connector')
+
+
+# Staging's door: the same door, for the workshop agents' connectors on the Mac (specs/mm13-path2.md section 15).
+STAGING={'MINIMOI_ROLE':'standby','MINIMOI_RECORDS_MACHINE_BRIDGE':'1','RECORDS_BACKEND':'http://minimoi-records:18880'}
+DEV_BASE='https://dev.minimoi.ai'
+def staging(env=None):
+ t=Transport();app=Flask(__name__);on=B.install_configured(app,base_url=DEV_BASE,environ=STAGING if env is None else env,transport=t);return app.test_client(use_cookies=False),t,on
+def knock(client,path='/api/v1/turns/claim',method='POST',base=DEV_BASE,headers=None):
+ return client.open(B.PREFIX+path,base_url=base,method=method,headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json','Idempotency-Key':'op',**(headers or{})},data=b'{}'if method=='POST'else None)
+@pytest.mark.parametrize('missing',list(STAGING))
+def test_staging_door_needs_every_setting(missing):
+ client,t,on=staging({k:v for k,v in STAGING.items()if k!=missing});assert not on;assert knock(client).status_code==404;assert not t.calls
+def test_staging_door_forwards_a_key_and_nothing_else():
+ client,t,on=staging();assert on;assert knock(client).status_code==200
+ args,kw=t.calls[0];assert args==('POST','http://minimoi-records:18880/api/v1/turns/claim');assert kw['headers']['Authorization']=='Bearer '+TOKEN
+@pytest.mark.parametrize('kwargs,status',[({'base':BASE},404),({'headers':{'Cookie':'portal=owner'}},403),({'headers':{'X-Portal-Identity':'owner'}},403),({'headers':{'Authorization':''}},401),({'path':'/api/v1/approved-agents/codex'},403),({'path':'/api/v1/agent-installer/codex/issue'},403),({'path':'/api/v1/rooms'},403)])
+def test_staging_door_refuses_what_production_s_refuses(kwargs,status):
+ client,t,_=staging();assert knock(client,**kwargs).status_code==status;assert not t.calls

@@ -1223,3 +1223,117 @@ section 6 was tested with other folders only.
 
 A change to `runner.py` or `commands.py` reaches the connections only when an operator reinstalls them. Nothing says that an
 installed copy is behind.
+
+## 15. Claude Code and Codex in staging's meetings
+
+24 December 2026. Author: Claude Code builder. Status: built and tested in the repository. Not installed, not deployed.
+
+**Why.** On staging a Guildhall meeting has only Master Craftsman and Chief of Staff in it, so cases E17, E18 and E19 have never
+run with an agent in the room, and nor have the rules of section 3. The owner, asked about the workshop agents on staging: "so they
+always have staging access. Yes, it's dev. they should by definition" (note n-20261224T165454Z-b5d89f).
+
+**How we will know it worked.** E17 to E19 run on staging and `agents_joined` names both agents.
+
+### 15.1 Why no agent could join
+
+An agent joins when a connector on the Mac polls that installation's Records. Section 10.4 found that no connector polls staging's,
+and there was **no route** for one: Records publishes no port on the staging host, the connector's list of addresses had no
+staging one, and the portal's machine door for Records opened only on production.
+
+| | Address | Keys |
+|---|---|---|
+| Production | `https://minimoi.ai/internal/records`: the portal's machine door, which passes a short list of routes to Records | Files in production's own folder |
+| The Mac's own Records | `http://127.0.0.1:18881` | Files under `minimoi-staging` |
+| Staging, from now | `https://dev.minimoi.ai/internal/records`: the same door on staging's portal | The Mac's Keychain, service `minimoi_rooms_staging` |
+
+### 15.2 What is there
+
+**The door** (`minimoi_portal/records_machine_bridge.py`). Production's door, with its routes and refusals, may now also open on
+staging's portal. It is off until `MINIMOI_RECORDS_MACHINE_BRIDGE=1` is set there. It opens no port: it is a path on the HTTPS
+address the Mac's other staging jobs use already. Without a Records key it answers 401. A browser session, a signed-in owner's
+identity and every route that approves or issues are refused.
+
+**Four jobs on the Mac** (`scripts/rooms/staging_connectors.py`), two for each agent:
+
+| Label | Does |
+|---|---|
+| `ai.minimoi.rooms-managed.<agent>.dev` | Accepts invitations, takes the agent's turns from staging's Records and posts the answers |
+| `ai.minimoi.rooms-connection.<agent>.dev` | Runs the agent: one new session for each turn, not kept |
+
+They run a copy of the committed code in `~/minimoi-runtime/rooms-staging/release-<commit>`, with their own ledger, state,
+workspaces and logs beside it. The agents' rights are those of production's meeting seats: Claude Code has Read, Grep and Glob,
+Codex his workspace sandbox. Work requests are off. A problem on staging is recorded and not sent to the owner's phone.
+
+**The keys.** The installer makes two for each agent and keeps them in the Keychain. Records gets their SHA-256 only
+(`install-agent-keys` in `domains/records/manage.py`), so no key is shown, sent or written to a file. It approves nobody: the
+owner's switch on staging's page must be on. Staging's older keys for that agent stop working.
+
+**The host's side** (`scripts/staging/meeting_connectors_host.py`): door on and off, Records on the new image, the keys, status.
+
+### 15.3 Choices
+
+- **Connection jobs of their own, not the two that exist.** Claude Code's ledger already has a room worker, and takes one for each
+  agent. Codex's staging connection hands over only what staging's sync relayed, so a meeting turn would wait there for ever.
+- **Not the plain meeting runners of section 6.** They give an agent no files, and Codex's needs a clean home with its own
+  sign-in. A connection without a standing session gives the fresh session the owner asked for (issue 973) and keeps file copies.
+- **Not an SSM tunnel.** It would need an AWS sign-in that stays valid on the Mac, and a container address that changes with every swap.
+- **Not a connector on the staging host.** It would need the owner's Claude and Codex sign-ins there.
+
+### 15.4 What holds staging and production apart
+
+| Rule | Test |
+|---|---|
+| The staging profile accepts staging's exact address and no other; no other profile accepts it | `test_the_connector_itself_refuses_anything_but_staging`, `test_no_other_profile_reaches_staging_or_uses_its_keys` |
+| The installer refuses any other address before it changes anything | `test_the_command_refuses_a_production_address_and_changes_nothing` |
+| The installer touches its four labels and no other job | `test_no_other_job_can_be_touched`, `test_the_other_jobs_on_the_mac_stay_as_they_are` |
+| The rights are production's | `test_the_agents_rights_are_those_of_production_s_meeting_seats` |
+| The host script refuses a host whose portal is not staging's | `test_a_host_that_is_not_staging_s_is_refused_for_every_command` |
+| Staging's door needs every setting and refuses what production's refuses | `test_staging_door_needs_every_setting`, `test_staging_door_refuses_what_production_s_refuses` |
+| No key appears in output, a file or a command line | `test_keys_stay_in_the_keychain_and_only_their_hashes_are_shown` |
+| A second install changes nothing; removal puts back what was there | `test_install_starts_the_jobs_and_a_second_one_changes_nothing`, `test_remove_puts_back_what_was_there_before_and_nothing_else` |
+
+`test_an_agent_joins_and_answers_through_the_door_with_keys_records_never_saw` runs the real worker through the real door to a real
+Records. `test_the_real_connection_accepts_the_job_and_is_ready_for_a_meeting` runs the real connection program. Both use a
+stand-in for the agent.
+
+### 15.5 To install
+
+Host commands run as root on the staging host, from the promoted checkout (`/opt/minimoi-staging/operators/promote-src`). Mac
+commands run from a clean checkout of the same commit, with a Python that has `requests`. Without `--apply` every command only
+says what it would do.
+
+1. Host: promote the commit, with the door on in the same swap:
+   `PROMOTE_COMMIT=<sha> PROMOTE_BRANCH=<branch> PORTAL_SET="MINIMOI_RECORDS_MACHINE_BRIDGE=1" bash scripts/staging/promote_candidate.sh`
+2. Host: `python3 -B scripts/staging/meeting_connectors_host.py records --src "$PWD" --apply`
+3. Host: `python3 -B scripts/staging/meeting_connectors_host.py status`. The door answers 401.
+4. Mac: `python scripts/rooms/staging_connectors.py plan`, then `python scripts/rooms/staging_connectors.py install --apply`. It
+   ends by printing one `keys` command for each agent.
+5. Host: run those two `keys` commands.
+6. Mac: `python scripts/rooms/staging_connectors.py status`. Exit 0 means both agents are ready and staging's Records knows them.
+7. Host: `UAT_CASES=E17,E18,E19 scripts/uat/run_staging_uat.sh`. Read `agents_joined` in E19: a skip there is not a pass.
+
+If `keys` says the owner has not switched the agent on, he does that on staging's Guildhall page. If a member shows "not yet
+proven", he presses Prove once; both were proven on 2 October. If it says the keys were used before, run
+`install --new-keys --apply` and the two new commands.
+
+A later commit is installed the same way, step 4 alone; the keys stay. The Mac asleep: the agents are away, and come back by
+themselves.
+
+### 15.6 To remove
+
+- Mac: `python scripts/rooms/staging_connectors.py remove --apply`. Add `--forget-keys` to delete the keys. The folder is kept.
+- Host: `python3 -B scripts/staging/meeting_connectors_host.py door-off --apply`.
+- To end the keys on staging, the owner switches the agent off on the page.
+- `door-on`, `door-off` and `records` keep the container they replace as `NAME-prev`, and so replace the one kept by the promotion.
+
+### 15.7 Not done
+
+- **Nothing was run against staging, the Mac's launch agents or its Keychain.** That the staging address passes this path is
+  inferred from the other Mac jobs, which use `/internal/` paths on it.
+- **An agent joining while a partner is answering is not covered by E17 to E19.** They wait until everybody has joined. That rule
+  of section 3.2 needs a case of its own, or one try by hand, once these jobs run.
+- The jobs do not raise an alarm when they stop; `status` and `scripts/mc_host/workshop_status.py` show it.
+- Section 6 names the plain runners for fresh meeting seats, and section 10.4 a connector on the staging host. For staging this
+  section replaces both. Production's seats are not changed.
+- `services/rooms_worker/transport_profile.py` is also in production's meeting worker image, so a release with this change rebuilds
+  that image. The workers there refuse the staging profile.

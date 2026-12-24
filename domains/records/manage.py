@@ -121,7 +121,10 @@ def provision_rooms(store,teammate,label,out,days=90,worker="rooms-worker",card=
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["init","seed","backup","verify","publish-transcript","recover-transcripts","publish-cycle","watch-transcripts","cleanup-transcripts","provision-rooms"])
+    parser.add_argument("command",choices=["init","seed","backup","verify","publish-transcript","recover-transcripts","publish-cycle","watch-transcripts","cleanup-transcripts","provision-rooms","install-agent-keys"])
+    parser.add_argument("--agent",choices=["claude-code","codex"])
+    parser.add_argument("--member-sha256")
+    parser.add_argument("--worker-sha256")
     parser.add_argument("--teammate",default="mc")
     parser.add_argument("--label",default="Master Craftsman")
     parser.add_argument("--out")
@@ -143,6 +146,12 @@ def main():
         if not args.out: parser.error("--out is required")
         print(json.dumps(provision_rooms(store,args.teammate,args.label,args.out,args.days,worker=args.worker_principal,
             card=json.loads(args.card) if args.card else None,revoke_legacy=args.revoke_legacy,manual=args.manual),indent=2))
+    elif args.command=="install-agent-keys":
+        # The Mac makes and keeps the keys; only their hashes come here (specs/mm13-path2.md section 15).
+        from domains.records.platform_access import AccessError
+        if not (args.agent and args.member_sha256 and args.worker_sha256): parser.error("--agent, --member-sha256 and --worker-sha256 are required")
+        try: print(json.dumps(store.approved_agents.install_hashes(args.agent,args.member_sha256,args.worker_sha256)))
+        except AccessError as error: raise SystemExit("refused: "+error.message)
     elif args.command=="backup": print(json.dumps(store.backup("robert"),indent=2))
     elif args.command=="publish-transcript":
         if not args.session_id: parser.error("--session-id is required")

@@ -57,10 +57,15 @@ def build(env=os.environ):
         runner.fingerprint()
     except Exception:
         pass
-    teammate_records = Records(url, lambda: read_secret(secrets / f"{teammate}.token"), profile=profile)
+    if env.get("ROOMS_CONNECTOR_KEYCHAIN"):                    # staging only (admit_runtime): no key is ever in a file
+        from services.rooms_connector.keychain import MEMBER, WORKER, reader
+        member_key, work_key = (reader(env["ROOMS_CONNECTOR_KEYCHAIN"], f"{teammate}.{part}") for part in (MEMBER, WORKER))
+    else:
+        member_key, work_key = (lambda: read_secret(secrets / f"{teammate}.token")), (lambda: read_secret(secrets / work_token))
+    teammate_records = Records(url, member_key, profile=profile)
     if hasattr(runner, "bind_files"):
         runner.bind_files(teammate_records.get_bytes)          # the teammate fetches a room's shared files with ITS OWN credential, so membership is checked again by Records
-    worker = Worker(Records(url, lambda: read_secret(secrets / work_token), profile=profile),
+    worker = Worker(Records(url, work_key, profile=profile),
                     teammate_records,
                     runner, TurnJournal(state / "journal"), teammate=teammate,
                     agent_id=teammate, runtime=f"{runtime_name} {runner.version or 'unknown'}")

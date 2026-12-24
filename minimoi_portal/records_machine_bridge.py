@@ -1,4 +1,7 @@
-"""Default-off production machine ingress for existing Records credentials.
+"""Default-off machine ingress for existing Records credentials: production, and staging for the owner's workshop agents.
+
+Staging's door (specs/mm13-path2.md section 15) is the same door: the same switch, routes and refusals. The owner decided it on
+24 December 2026, so that Claude Code and Codex can join staging's meetings from the Mac.
 This proxy mints no assertion/credential. Records remains the authority for work,
 membership, revocation, idempotency and receipts. Browser identity never passes.
 """
@@ -7,7 +10,7 @@ import json,re,time
 from urllib.parse import parse_qs,quote,urlencode
 import requests
 from flask import Response,request
-from .transport_profiles import PRODUCTION,select_records_profile
+from .transport_profiles import DEV,PRODUCTION,select_records_profile
 PREFIX='/internal/records'
 FLAG='MINIMOI_RECORDS_MACHINE_BRIDGE'
 MAX_BODY=1_000_000
@@ -34,10 +37,19 @@ def target(method,path,query):
   return path+'?'+urlencode({'destination':values['destination'][0]})
  return path if not query else None
 
-def install_configured(portal,*,base_url,environ,transport=None,clock=time.monotonic):
+def door_profile(base_url,environ):
+ """The profile this portal opens the door for, or None. Staging counts only when the portal says it is a standby, so an
+ unlabelled copy that merely has staging's address does not open one."""
  profile=select_records_profile(base_url,environ)
- if (profile is not PRODUCTION or environ.get(FLAG)!='1'
-     or environ.get('RECORDS_BACKEND')!=PRODUCTION.backend):return False
+ if profile is PRODUCTION:return profile
+ return DEV if profile is DEV and environ.get('MINIMOI_ROLE')=='standby'else None
+
+def install_configured(portal,*,base_url,environ,transport=None,clock=time.monotonic):
+ profile=door_profile(base_url,environ)
+ # Both hosts name their own Records container the same way; the address never comes from a request.
+ backend=PRODUCTION.backend
+ if (profile is None or environ.get(FLAG)!='1'
+     or environ.get('RECORDS_BACKEND')!=backend):return False
  def forward(path):
   if request.host!=profile.host:return refuse(404,'unavailable')
   # Both browser and assertion channels are separate. No trusted identity can
@@ -68,7 +80,7 @@ def install_configured(portal,*,base_url,environ,transport=None,clock=time.monot
   if transport is None:session.trust_env=False
   try:
    start=clock()
-   with session.request(request.method,profile.backend+quote(canonical.split('?',1)[0],safe='/')+('?' + canonical.split('?',1)[1]if'?'in canonical else''),
+   with session.request(request.method,backend+quote(canonical.split('?',1)[0],safe='/')+('?' + canonical.split('?',1)[1]if'?'in canonical else''),
        headers=headers,data=body,timeout=(2,8),allow_redirects=False,stream=True)as upstream:
     if upstream.status_code not in {200,201,202,204,400,401,403,404,409,410,413,415,422,429,500,502,503}:return refuse(502,'records_unavailable')
     content=bytearray()

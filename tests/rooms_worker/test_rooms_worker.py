@@ -279,8 +279,13 @@ def test_journal_class_is_the_records_class_unchanged():
 
 
 def test_worker_has_no_portal_dependency():
-    """A standing rule (ROOMS_R1.md §3.8): no portal import, URL or port."""
+    """A standing rule (ROOMS_R1.md §3.8): no portal import, URL or port. One exact address is allowed in the list of
+    destinations: the door a laptop connector uses for staging (specs/mm13-path2.md section 15), which no worker may select."""
     import ast
+    from services.rooms_worker.transport_profile import STAGING_ENDPOINT, admit_runtime
+    for kind in ("worker", "cos_worker"):
+        with pytest.raises(ValueError):
+            admit_runtime({"ROOMS_RECORDS_PROFILE": "staging", "RECORDS_URL": STAGING_ENDPOINT}, kind=kind)
     package = ROOT / "services" / "rooms_worker"
     for path in package.glob("*.py"):
         tree = ast.parse(path.read_text())
@@ -290,6 +295,8 @@ def test_worker_has_no_portal_dependency():
             if isinstance(node, ast.ImportFrom):
                 assert (node.module or "").split(".")[0] != "minimoi_portal", path.name
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node is not getattr(tree.body[0], "value", None):
+                if path.name == "transport_profile.py" and node.value == STAGING_ENDPOINT:
+                    continue
                 assert not any(x in node.value for x in (":5001", "minimoi-portal", "dev.minimoi.ai")), path.name
 
 

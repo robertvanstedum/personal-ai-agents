@@ -5,6 +5,7 @@ Unmanaged installations remain explicitly legacy until the owner adopts them.
 """
 import hashlib
 import json
+import re
 import secrets
 from uuid import uuid4
 from domains.records.platform_access import PlatformAccess, AccessError, hashed, stamp
@@ -209,22 +210,56 @@ class ApprovedAgents:
             if not row or row['state']!='pending' or row['generation']!=generation:
                 raise AccessError('Setup generation is no longer pending',409)
             self.revoke_all(db,agent)
-            work_principal='approved-worker-'+agent
-            db.execute('INSERT OR IGNORE INTO principals VALUES(?,?,?,?,?)',(work_principal,work_principal,'service',hashed(secrets.token_urlsafe(40)),stamp()))
-            pair={}
-            for scope,principal,operations in [('membership',agent,OPERATIONS),('work',work_principal,['work'])]:
-                installation='approved:'+agent+':'+scope
-                db.execute('INSERT OR IGNORE INTO client_installations VALUES(?,?,?,?)',(installation,principal,'Approved '+agent+' '+scope,stamp()))
-                if scope=='work':
-                    db.execute('INSERT OR IGNORE INTO hosted_teammates VALUES(?,?,?)',(installation,agent,stamp()))
-                token=secrets.token_urlsafe(36); cid=str(uuid4())
-                db.execute('INSERT INTO client_credentials VALUES(?,?,?,?,NULL,NULL,NULL,0)',(cid,installation,hashed(token),stamp()))
-                db.execute('INSERT INTO credential_scopes VALUES(?,?,?)',(cid,scope,json.dumps(operations)))
-                db.execute('INSERT INTO agent_credential_generations VALUES(?,?,?)',(cid,agent,generation))
-                pair[scope]={'credential_id':cid,'token':token}
-            db.execute('UPDATE agent_approvals SET member_id=?,worker_id=? WHERE agent=?',(pair['membership']['credential_id'],pair['work']['credential_id'],agent))
+            tokens={scope:secrets.token_urlsafe(36) for scope in ('membership','work')}
+            ids=self.new_pair(db,agent,generation,{scope:hashed(token) for scope,token in tokens.items()})
+            pair={scope:{'credential_id':ids[scope],'token':tokens[scope]} for scope in tokens}
             self.audit(db,agent,generation,'issued','local-installer')
             return {'agent':agent,'generation':generation,'credentials':pair,'brief':row['brief'],'brief_hash':row['brief_hash']}
+
+    @staticmethod
+    def new_pair(db, agent, generation, hashes):
+        """The approval's two credentials, from their hashes. The caller holds the transaction and has revoked the old pair."""
+        work_principal='approved-worker-'+agent
+        db.execute('INSERT OR IGNORE INTO principals VALUES(?,?,?,?,?)',(work_principal,work_principal,'service',hashed(secrets.token_urlsafe(40)),stamp()))
+        ids={}
+        for scope,principal,operations in [('membership',agent,OPERATIONS),('work',work_principal,['work'])]:
+            installation='approved:'+agent+':'+scope
+            db.execute('INSERT OR IGNORE INTO client_installations VALUES(?,?,?,?)',(installation,principal,'Approved '+agent+' '+scope,stamp()))
+            if scope=='work':
+                db.execute('INSERT OR IGNORE INTO hosted_teammates VALUES(?,?,?)',(installation,agent,stamp()))
+            cid=str(uuid4())
+            db.execute('INSERT INTO client_credentials VALUES(?,?,?,?,NULL,NULL,NULL,0)',(cid,installation,hashes[scope],stamp()))
+            db.execute('INSERT INTO credential_scopes VALUES(?,?,?)',(cid,scope,json.dumps(operations)))
+            db.execute('INSERT INTO agent_credential_generations VALUES(?,?,?)',(cid,agent,generation))
+            ids[scope]=cid
+        db.execute('UPDATE agent_approvals SET member_id=?,worker_id=? WHERE agent=?',(ids['membership'],ids['work'],agent))
+        return ids
+
+    def install_hashes(self, agent, member, work):
+        """Give an approved agent the keys its holder made, by their SHA-256 alone: the keys never leave the holder's machine.
+
+        For an operator on Records' own host (manage.py install-agent-keys). It approves nobody: an agent the owner has not
+        switched on is refused. The approval and its standing brief stay; the old pair stops working and open turns end.
+        The same two hashes again change nothing.
+        """
+        self.validate(agent)
+        if not all(isinstance(h,str) and re.fullmatch('[0-9a-f]{64}',h) for h in (member,work)) or member==work:
+            raise AccessError('Give two different SHA-256 values',422)
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row=approval(db,agent)
+            if not row or row['state'] not in ('pending','active'):
+                raise AccessError('The owner has not switched this agent on',409)
+            held=[db.execute('SELECT token_hash,revoked FROM client_credentials WHERE id=?',(row[k],)).fetchone() for k in ('member_id','worker_id')]
+            if row['state']=='active' and all(held) and [(h['token_hash'],h['revoked']) for h in held]==[(member,None),(work,None)]:
+                return {'agent':agent,'state':'active','changed':False}
+            if db.execute('SELECT 1 FROM client_credentials WHERE token_hash IN (?,?)',(member,work)).fetchone():
+                raise AccessError('These keys were used before; make new ones',409)
+            self.revoke_all(db,agent)
+            self.new_pair(db,agent,row['generation'],{'membership':member,'work':work})
+            db.execute("UPDATE agent_approvals SET state='active',installed_at=? WHERE agent=?",(stamp(),agent))
+            self.audit(db,agent,row['generation'],'keys_installed','host-operator')
+            return {'agent':agent,'state':'active','changed':True}
 
     def acknowledge(self, agent, payload):
         self.validate(agent)
