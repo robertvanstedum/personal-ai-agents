@@ -88,3 +88,26 @@ def test_interrupted_publish_never_claims_saved(tmp_path, monkeypatch):
     result = save(store(tmp_path))
     assert result['committed'] is False and result['status'] != 'saved'
     assert store(tmp_path).find('Trip')['items'] == []
+
+
+@pytest.mark.parametrize('made_up', ['wa-' + '0' * 32, 'wa-8f3e2c1d4b5a6e7f8c9d0e1f2a3b4c5d'])
+@pytest.mark.parametrize('revision', [0, 1])
+def test_an_invented_id_is_refused_and_never_becomes_a_document(tmp_path, made_up, revision):
+    s = store(tmp_path)
+    out = save(s, artifact_id=made_up, expected_revision=revision)
+    assert (out['status'], out['reason'], out['committed']) == ('policy_refused', 'artifact_id_unknown', False)
+    assert s.read(made_up)['status'] == 'not_found' and s.find('Trip')['items'] == []
+
+
+@pytest.mark.parametrize('revision', [0, 2])
+def test_the_wrong_revision_of_a_real_document_is_still_a_conflict(tmp_path, revision):
+    s = store(tmp_path)
+    real = save(s)['artifact_id']
+    out = save(s, artifact_id=real, expected_revision=revision, operation_id='two', content='Other')
+    assert out['reason'] == 'artifact_revision_conflict' and out['evidence']['current_revision'] == 1
+    assert s.read(real)['content'] == 'Version one'
+
+
+def test_a_revision_without_an_id_is_refused_by_name(tmp_path):
+    out = save(store(tmp_path), expected_revision=3)
+    assert (out['reason'], out['committed']) == ('artifact_id_missing', False)

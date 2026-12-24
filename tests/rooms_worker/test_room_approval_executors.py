@@ -190,6 +190,18 @@ def test_a_refused_step_adds_a_platform_line_under_the_reply():
     assert refusal_lines({"steps": {"v": 1, "items": [broke]}}) == ["Platform: in this reply, MC's step \"Searched the Vault\" did not work: timed out."]
 
 
+def test_a_refused_step_done_on_a_later_try_does_not_deny_the_save():
+    from minimoi_portal.guild_ui.mc_rooms_bridge import refusal_lines
+    refused = {"tool": "minimoi_work_save", "label": "Saved a working document (refused)", "ok": False, "outcome": "refused"}
+    done = {"tool": "minimoi_work_save", "label": "Saved a working document", "ok": True}
+    said = refusal_lines({"steps": {"v": 1, "items": [refused, done]}})
+    assert said == ["Platform: in this reply, MC's step \"Saved a working document\" was refused and that try did nothing; "
+                    "a later try with the same tool was done."]
+    other = {"tool": "minimoi_work_read", "label": "Read a working document", "ok": True}
+    for items in ([done, refused], [refused, other]):
+        assert refusal_lines({"steps": {"v": 1, "items": items}})[-1].endswith("was refused, so nothing was done.")
+
+
 def test_the_collector_keeps_the_runs_steps_for_the_room():
     from minimoi_portal.guild_ui.mc.internal_stream import collect
     from minimoi_portal.guild_ui.mc.stream import Delta, Finish, RunStarted, Step

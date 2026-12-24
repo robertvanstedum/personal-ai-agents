@@ -368,7 +368,8 @@ class TasksAdapter:
         return answer
 
     def work_save(self, host, args, caller):
-        from services.partnership_tasks.work_artifact_source import prepare_source
+        from services.partnership_tasks.work_artifact_source import prepare_source, save_refusal, without_new
+        args = without_new(args)
         if self.platform is None:
             return refused("tool_unavailable")
         with host._tx() as conn:
@@ -423,6 +424,10 @@ class TasksAdapter:
             answer["data"] = {"title": args["title"], "source_event_id": sid,
                               "expected_revision": args["expected_revision"],
                               "artifact_id": args.get("artifact_id")}
+        if answer.get("status") == "refused":
+            # The generic words end the matter; a wrong id or revision is for the model to correct now.
+            answer["message"] = save_refusal(saved, expected_revision=args["expected_revision"],
+                                             save="minimoi_work_save", read="minimoi_work_read") or answer["message"]
         if saved.get("inspection") and not saved["inspection"]["exact_fields"]:
             answer["message"] = "Private revision retained after redaction. Report the retained text digest and changes."
         if saved.get("inspection",{}).get("exact_fields") and __import__('os').environ.get("MINIMOI_HANDOFF_13")=="1":

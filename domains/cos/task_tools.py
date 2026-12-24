@@ -198,9 +198,9 @@ class CosTaskTools:
     def _work(self, binding, op, args):
         if binding.scope != "owner" or binding.origin != "owner":
             return _refuse(403, "private_owner_conversation_required")
-        from services.partnership_tasks.work_artifact_source import prepare_source
+        from services.partnership_tasks.work_artifact_source import prepare_source, save_refusal, without_new
         try:
-            outgoing = dict(args)
+            outgoing = without_new(args) if op == "work_save" else dict(args)
             if op == "work_save":
                 ref = binding.source_ref
                 if not isinstance(ref, dict):
@@ -217,6 +217,10 @@ class CosTaskTools:
             data = self.cos.work_artifacts(op.removeprefix("work_"), outgoing, scope=self.scope)
             good = op != "work_save" or data.get("status") == "saved"
             if not good:
+                words = save_refusal(data, expected_revision=args["expected_revision"], save="work_save",
+                                     read="work_find or work_read")
+                if words:
+                    data = {**data, "message": words}
                 return {"status": 409, "body": {"error": data.get("reason") or data.get("status", "not_verified"), **data}}
             return {"status": 200, "body": {"message": "Private canonical working document. Draft, not action approval; indexing freshness is separate.", **data}}
         except TaskServiceRefused as exc:

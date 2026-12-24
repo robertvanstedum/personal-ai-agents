@@ -155,6 +155,8 @@ SHAPE_HINTS = {
     "minimoi_agent_request": "When the owner's own words name exactly one pull request, MiniMoi attaches its diff by itself: "
                              "never paste code, diffs or commits into analysis. To pass his words on as they are, use "
                              "minimoi_agent_ask.",
+    "minimoi_work_save": 'For a new document leave artifact_id out (or send "new") with expected_revision 0; never make an '
+                         "id up.",
 }
 
 

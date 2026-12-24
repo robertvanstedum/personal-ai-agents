@@ -290,3 +290,19 @@ def test_bound_cos_committed_unverified_save_is_unknown(rig, monkeypatch):
                       'expected_revision':0,'unresolved':[]})
     assert r['status']=='unknown',r
     assert r['data']['committed'] is True and r['data']['artifact_id'].startswith('wa-')
+
+
+def test_work_save_new_invented_and_stale_ids(rig, advertised):
+    tasks, history, bindings, client = rig
+    owner_turn(history, bindings, 'Save the draft, then correct it.')
+    args = {'operation': 'work_save', 'title': 'Draft', 'content': 'Kept', 'expected_revision': 0, 'unresolved': []}
+    made_up = {**args, 'artifact_id': 'wa-' + '0' * 32}
+    assert schema_allows(advertised, made_up) and schema_allows(advertised, {**args, 'artifact_id': 'new'})
+    refused = call(client, made_up, call_id='a')
+    assert (refused['status'], refused['code']) == ('refused', 'artifact_id_unknown'), refused
+    assert 'call work_save again now' in refused['message'] and 'artifact_id left out' in refused['message']
+    saved = call(client, {**args, 'artifact_id': 'new'}, call_id='b')
+    assert saved['status'] == 'done', saved
+    stale = call(client, {**args, 'artifact_id': saved['data']['artifact_id'], 'expected_revision': 3,
+                          'content': 'Other'}, call_id='c')
+    assert stale['code'] == 'artifact_revision_conflict' and 'now at revision 1, not 3' in stale['message']
