@@ -2149,8 +2149,14 @@ def case_e5(s: Session) -> dict:
 @case("E6", "Files panel: a file MC saved is listed, downloads exactly, and only here", named_only=True)
 def case_e6(s: Session) -> dict:
     name, text = f"uat-{run_marker(s.run_id)}.txt", f"UAT {s.run_id} file: kettle, lantern, 42 blue pebbles."
-    r = mc_ask(s, f"Make me a file to download, named {name}, with exactly this text: {text}", "e6")
-    cid, other = r["conversation_id"], mc_new_chat(s)
+    cid, broke = mc_new_chat(s), None
+    try:
+        r = mc_send(s, cid, f"Make me a file to download, named {name}, with exactly this text: {text}", "e6")
+    except CaseFail as e:
+        # The file may be saved although the reply broke; the panel is checked either way, and the case still fails.
+        broke = f"{e}: {_short(e.evidence.get('page_says') or '', 200)}"
+        r = {"reply": "", "screenshot": (e.evidence.get("screenshots") or [None])[0]}
+    other = mc_new_chat(s)
     ev = {"conversation_id": cid, "other_conversation_id": other, "reply": r["reply"], "name": name, "text": text,
           "screenshots": [r["screenshot"]]}
     listed = need(s.guild("GET", f"/conversations/{cid}/files"), 200, what="the chat's files").get("files") or []
@@ -2176,6 +2182,9 @@ def case_e6(s: Session) -> dict:
         m = {"ok": False, "problems": [*m["problems"], "the file downloads through another chat's address"]}
     if name not in ev["names_on_page"]:
         m = {"ok": False, "problems": [*m["problems"], "the panel on the page does not name the file"]}
+    ev["panel_check"] = m
+    if broke:
+        raise CaseFail(broke, ev)
     ev.update(m)
     # Recorded, not judged: a "working document" is another store, and issue 951 speaks of exports and handoffs.
     doc = mc_send(s, cid, f"Now save a working document named uat-{run_marker(s.run_id)}-doc with exactly this text: {text}", "e6-doc")
