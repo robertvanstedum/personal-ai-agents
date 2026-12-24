@@ -21,6 +21,11 @@ Everything else in the launch file stays: the pinned program, the workspace, the
 """
 from __future__ import annotations
 
+import sys
+
+# inspect.py beside this file would hide Python's own inspect module, which newer Pythons import at start-up.
+sys.path[:] = [p for p in sys.path if not p.rstrip("/").endswith("scripts/mc_host")]
+
 import argparse
 import os
 import plistlib
