@@ -1399,3 +1399,119 @@ earlier container. Then try again.
 
 `tests/mc_persona/test_persona_0138.py`: only the role differs from 0.1.36; the container lays the card out read-only; both size limits;
 the card names no tool and the release none that production's policy lacks; the pin moves everywhere and back to the same bytes.
+
+## 17. Master Craftsman reads the agents' notes
+
+24 December 2026. Author: Claude Code builder. Built and tested here, not deployed.
+
+**Why.** Since 12 November the agents leave Master Craftsman a note when the owner settles something with them, and since today
+after every staging deploy. In his chat he could not read one. The owner: this is for now, not later. We will know it worked when he
+answers "what did the agents tell you?" from the notes, with who wrote each and when.
+
+**What was there.** The register is a set of files on the owner's Mac, one for each month, only ever added to
+(`core/mc_notes/register.py`). Nothing carried them to staging or production. Only the voice walk read notes in the code, and on a
+host it looked in a folder that does not exist there and said "There is no current note".
+
+### 17.1 What is there now
+
+One tool, `minimoi_agent_notes`. It only reads.
+
+| Call | Answer |
+|---|---|
+| no arguments | The newest 20: who wrote it, on whose word, when, what it is for, its topic, up to 500 characters, and which later note replaces it |
+| `topic`, `for`, `by`, `since`, `start` | The same list, narrowed, or from a later position. `since` is a date or time in UTC |
+| `note` | One note, whole, with what it replaces and points to |
+
+- **Every answer says how current it is:** when the copy was last compared with the Mac's register. Older than 15 minutes, unfinished,
+  or no longer matching is said, and named under "could not see".
+- **A register that is not on the host is "unknown, not nothing".** Never an empty list.
+- Texts are quoted on one line, and the turn is marked as having read text written by others, as in his other readings.
+- The rule is `agent_notes_read_v1`, tier 1, five calls a turn. A spoken lookup and a meeting may use it.
+
+`core/mc_tools/agent_notes_read.py` makes the answer.
+
+### 17.2 The route
+
+The Mac's supervision sync already carries the agents' exchanges to both hosts, over HTTPS to one path with its own token. It now
+carries the notes too, as one more kind of call (`notes_up` in `scripts/mc_host/supervision_sync.py`). No new channel, port, token
+or job.
+
+- **The Mac's file is the record.** The host's copy is in `mc-notes`, beside the request ledger in the Guild folder, readable by
+  the portal only (`core/mc_notes/mirror.py`).
+- **Only whole lines that follow.** Each line of the register names the hash of the one before it. The host adds a line only if it
+  fits its last one. If the Mac's past was changed, the copy stops and says so. It is never written over.
+- **When.** A new note goes up at the next pass: 10 seconds on staging, 30 on production. With nothing new the sync still compares
+  every five minutes, so the time in the answer means something. An older portal refuses the call; it is then asked every five minutes.
+- **Private.** The notes go from the owner's Mac to his own portal and nowhere else. The tests use invented ones.
+
+**The voice walk** now reads the same folder and says "unknown" where nothing arrived. A note it writes goes to a file under the
+host's own name: a line added to the copy of the Mac's file would have ended the copy.
+
+### 17.3 Found on the way: production's sync had stopped
+
+Every pass of production's sync has failed since 02:04 (Chicago) on 24 December. An agent had asked Claude Chat something.
+The ledger knows that party since December; production's record of exchanges does not, and refuses a whole report for one unknown
+name. The pass ends there, so production's asks, answers and decisions did not travel either. Now such an exchange stays on the Mac, and
+the notes go first and apart, so that a refused report does not hold them. To show those exchanges on production needs a change to its
+table; not done.
+
+### 17.4 Decided
+
+- **Nothing in the guidance of each turn.** A line there with the number of new notes would name a tool that he lacks until his
+  container and the policy follow the portal, and "new" needs a record of what he read. The tool's description says when to use it.
+  If staging shows that he does not look by himself, the line, a count with its time, is the next step.
+- **Chief of Staff does not have it yet.** Her tools are another plugin, another listener and another policy, and her container does
+  not share the portal's folder. It would be a signed route in the portal and a tool in her container: its own small build. She may
+  read the notes on this instance; nothing here stands against it.
+
+### 17.5 To install
+
+The Mac may go first or last. The portal goes before the policy: an older portal does not know the rule, and would refuse the whole policy.
+
+**Staging:**
+
+1. Promote the portal. Rebuild Master Craftsman's container (section 16.3, step 2) for the new tool list.
+2. Add the rule to the installed policy and put it in force:
+
+```bash
+python3 scripts/staging/mc_policy_add.py --policy <installed policy> --authority <its record> \
+  --example services/mc_operations/policy/mc-policy.example.json --revision <new staging revision> \
+  --words "<the owner's words, and where said>" agent_notes_read_v1
+docker exec minimoi-portal python3 -m minimoi_portal.guild_ui.mc_tools_wiring activate-policy
+```
+
+3. On the Mac, from a checkout of this commit: `bash scripts/mc_host/install_supervision_sync_dev.sh`.
+4. In a new conversation: "What have the agents noted since yesterday?" The answer names notes and the time of the copy.
+
+**Production**, on the owner's word. The rule is in `mc-policy.prod.json`, revision `mc-prod-20261224-agent-notes`:
+
+1. The release deploys the portal.
+2. The tag `mc-agent-v…` deploys his container and puts the new policy file on the host. **From then until step 3 his tools are all
+   refused**, because the approval on the host is for the earlier file. Do step 3 at once.
+3. As root on the host, with the owner's exact words:
+
+```bash
+/opt/minimoi/scripts/deploy_mc_container_ec2.sh approve-policy "<the owner's words>"
+docker exec minimoi-portal python3 -m minimoi_portal.guild_ui.mc_tools_wiring activate-policy
+```
+
+4. On the Mac, from the released checkout: `bash scripts/mc_host/install_supervision_sync.sh`. This also ends 17.3, and needs none of the
+   steps before it.
+
+**Back.** The earlier portal and container. In production also the earlier policy file, approved again. The Mac's sync may stay. The
+copy on the host may be deleted: the next pass brings it again.
+
+### 17.6 What is not done
+
+- Not run on a host. That he uses the tool by himself is not tested.
+- **Notes written on a host stay there.** A note from a voice walk in production is read by him there, and is not in the Mac's
+  register, so `scripts/mc_notes.py list` does not show it.
+- He cannot mark a note as read or done, nor add one from the chat.
+- With the Mac asleep nothing new arrives. The answer then says how old the copy is.
+- `AGENTS.md` still says that he cannot read these notes in his chat. To be changed when this is live.
+
+### 17.7 Tests
+
+`tests/mc_tools/test_agent_notes_tool.py`: order, filters, pages, bounds, quoting, replaced notes, a missing, old, unfinished or broken
+copy, the policy, the admitted call on a disposable PostgreSQL, every list of his tools, and the route with the real sync against the portal's real door.
+`tests/supervision/test_supervision.py`: the exchange that stays on the Mac.

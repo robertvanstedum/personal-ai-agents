@@ -950,6 +950,7 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
     """INIT-2026-0029 block 3's readings: GitHub through MC's own read switch, the owner-waiting view and the agent
     request ledger where this host keeps them."""
     from core.mc_tools.readings import Readings
+    from core.mc_notes import mirror
     from .work_threads import ThreadReader
     from . import owner_waiting
     waiting = None
@@ -965,7 +966,9 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
         queue = LiveBuildQueue(store)
     return Readings(reader if reader is not None else github_api_reader(cfg),
                     facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue,
-                    threads=ThreadReader(asks) if asks is not None else None)
+                    threads=ThreadReader(asks) if asks is not None else None,
+                    # The register stands beside the request ledger in the Guild folder, as on the Mac.
+                    notes=mirror.folder(os.path.dirname(str(ledger_root)) if ledger_root else None, environ))
 
 
 def open_agent_requests(root):

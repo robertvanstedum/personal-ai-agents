@@ -223,7 +223,7 @@ def create_app(service, *, token_sha256: str, handoff=None, handoff_token_sha256
                                            "minimoi_shared_lookup",
                                            "minimoi_change_impact", "minimoi_live_status", "minimoi_work_status",
                                            "minimoi_build_log_view", "minimoi_build_log_item",
-                                           "minimoi_work_threads") or name in HOST_TOOLS else
+                                           "minimoi_work_threads", "minimoi_agent_notes") or name in HOST_TOOLS else
                                   "MiniMoi could not confirm what happened. Do not repeat it; tell Robert."), "data": {}}
         _log.info("mc tool %s -> %s/%s", name[:64], answer["status"], answer["code"])
         encoded = json.dumps(answer, ensure_ascii=False, separators=(",", ":"), default=str)

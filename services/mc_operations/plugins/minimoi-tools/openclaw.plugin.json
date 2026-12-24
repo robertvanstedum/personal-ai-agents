@@ -78,6 +78,7 @@
       "minimoi_work_status",
       "minimoi_build_log_view",
       "minimoi_build_log_item",
+      "minimoi_agent_notes",
       "minimoi_work_threads"
     ]
   },
@@ -104,7 +105,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 75,
+        "maxItems": 76,
         "items": {
           "type": "string"
         }

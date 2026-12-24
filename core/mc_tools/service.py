@@ -787,6 +787,17 @@ class ToolService:
         except work_threads_read.Refused as exc:
             return result("refused", exc.code, str(exc))
 
+    def _agent_notes(self, args, caller, observation):
+        """specs/mm13-path2.md section 17. A register that cannot be reached is an answer that says so, not a refusal."""
+        from . import agent_notes_read
+        if getattr(self.readings, "notes", None) is None:
+            return refused("tool_unavailable")
+        try:
+            asked = agent_notes_read.check(args)
+            return self._reading(caller, lambda: self.readings.agent_notes(**asked))
+        except agent_notes_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+
     def _reading(self, caller, read):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
         the conversation are marked before it is read, as for a GitHub read."""

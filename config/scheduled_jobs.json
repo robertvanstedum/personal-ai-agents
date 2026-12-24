@@ -454,7 +454,7 @@
         "kind": "none",
         "why": "its log is written only when something moves; no run record yet"
       },
-      "healthy": "production sees the Mac's sync within minutes",
+      "healthy": "production sees the Mac's sync within minutes, and its copy of the agents' notes was compared in the last 15",
       "owner": "robert",
       "runbook": "scripts/mc_host/install_supervision_sync.sh",
       "defined_in": [
@@ -478,7 +478,7 @@
         "kind": "none",
         "why": "its log is written only when something moves; no run record yet"
       },
-      "healthy": "Dev sees the Mac's relay within minutes",
+      "healthy": "Dev sees the Mac's relay within minutes, and its copy of the agents' notes was compared in the last 15",
       "owner": "robert",
       "runbook": "scripts/mc_host/install_supervision_sync_dev.sh",
       "defined_in": [

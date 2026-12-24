@@ -259,8 +259,18 @@ def _bootstrap_walk(principal, guard, device):
 
 
 def _notes_add(**kwargs):
+    """Written under this host's own name: the Mac's files here are a copy, and a line added to one would end it."""
     from core.mc_notes import register
-    return register.add(os.environ.get("MINIMOI_MC_NOTES_DIR") or None, **kwargs)
+    host = os.environ.get("MINIMOI_MC_NOTES_HOST") or {"staging": "staging", "prod": "prod"}.get(
+        os.environ.get("MINIMOI_ENV"), "portal")
+    return register.add(_notes_root(), host=host, **kwargs)
+
+
+def _notes_root():
+    """The register's folder, the one minimoi_agent_notes reads (core/mc_notes/mirror.py). None: the register's default."""
+    from core.mc_notes import mirror
+    found = mirror.folder(getattr(getattr(cfg().get("services"), "store", None), "folder", None))
+    return str(found) if found else None
 
 
 def walk_hold():
@@ -555,10 +565,12 @@ def _walk_readers():
     """Reads that say when they have nothing. They do not invent a fact."""
     def notes(_query):
         from core.mc_notes import register
-        root = os.environ.get("MINIMOI_MC_NOTES_DIR") or None
+        from core.mc_notes import mirror
+        root = _notes_root()
         rows = register.current(register.all_notes(root))
         if not rows:
-            return {"found": False, "text": "There is no current note."}
+            return {"found": False, "text": "There is no current note." if mirror.arrived(register.root_dir(root)) else
+                    "The agents' notes cannot be read on this host: whether there are any is unknown."}
         last = rows[-3:]
         return {"found": True, "text": "\n".join(n.get("text", "")[:400] for n in last)}
 

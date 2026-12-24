@@ -3,7 +3,8 @@
 * ``attach``: the Mac sync's one path on the public port, ``/internal/supervision/v1/worker``, authenticated by its
   own token (only its SHA-256 is configured: MINIMOI_SUPERVISION_WORKER_TOKEN_SHA256). It can report stop lines and
   ask decisions; it can never answer one. While MC's front door is on it also relays Robert's requests to the agents
-  down and their replies up (core/supervision/relay.py); it can never create a request here.
+  down and their replies up (core/supervision/relay.py); it can never create a request here. It also brings the copy of
+  the agents' notes to Master Craftsman (core/mc_notes/mirror.py; specs/mm13-path2.md section 17).
 * ``owner_decision_command``: Robert's own Guild turn "approve D-12" / "no D-12" answers that decision. Only his kept
   owner note counts (never MC's text); the receipt names the conversation and note and quotes him.
 * ``context_block``: what MC is told on each of Robert's Guild turns: decisions waiting on him and the last check-in,
@@ -106,6 +107,8 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
     from .connection_alerts import poster
     post = poster(environ, services)
     relay = None
+    from core.mc_notes import mirror
+    notes = mirror.folder(os.path.dirname(str(ledger_root)) if ledger_root else None, environ)
     if ledger_root:
         from core.supervision.relay import Relay
         from . import work_threads
@@ -148,6 +151,10 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
         if relay is not None and phase in ("effect_claim", "effect_lookup", "effect_start", "effect_result"):
             return effects(body, phase)         # the merge runner's calls; nothing else of the worker is touched
+        if phase == "notes":                    # the agents' notes for Master Craftsman: files only, no database (section 17)
+            if notes is None or set(body) != {"phase", "files"}:
+                raise Refused("request_invalid")
+            return {"notes": mirror.receive(notes, body["files"])}
         s = store_factory()
         if post is not None and phase == "pull":
             post(s)

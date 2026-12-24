@@ -22,6 +22,23 @@ Logs: `~/.minimoi/supervision-dev/sync.log`, `~/minimoi-runtime/grok-dev/grok.lo
 
 Nothing sends an alert when the Mac sleeps or the sync stops. The thread page is where it shows.
 
+## The agents' notes on the hosts
+
+Notes left with `scripts/mc_notes.py` are files on this Mac. The staging sync and production's sync
+(`ai.minimoi.supervision-sync`, every 30s) each carry a copy to their host, where Master Craftsman reads it. After a change to
+`scripts/mc_host/supervision_sync.py`, from a current checkout:
+
+```bash
+bash scripts/mc_host/install_supervision_sync_dev.sh     # staging
+bash scripts/mc_host/install_supervision_sync.sh         # production
+```
+
+Both keep their token. Check: `notes-sent.json` in `~/.minimoi/supervision-dev` or `~/.minimoi/supervision` shows `"ok": true`
+and, for each file, its size. `notes up failed: HTTPError 400` in the log means that host's portal is older than this change; it is
+asked again every five minutes. "does not follow this register" means that a line of the register was changed or removed:
+run `scripts/mc_notes.py verify`, and do not delete the host's copy before a person has looked. How it works:
+`specs/mm13-path2.md`, section 17.
+
 ## Commits that say which work thread they serve
 
 Run once for each repository on this Mac, from a current checkout. One install covers all its worktrees:

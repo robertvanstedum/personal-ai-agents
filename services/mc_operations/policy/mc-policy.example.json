@@ -1317,6 +1317,24 @@
       "max_operations_per_turn": 8
     },
     {
+      "capability": "notes.agents.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "agent_notes_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
       "capability": "agent.ask.own_words",
       "version": 1,
       "actors": [
