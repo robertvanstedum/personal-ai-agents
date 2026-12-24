@@ -107,15 +107,33 @@ def test_verifier_sees_the_turn_not_a_member_list_from_the_body(tmp_path):
     assert seen and calls[0][1]['meeting_scope']=='closed'
 
 
-def test_real_coordinator_retains_memory_and_exact_owner_operations(tmp_path):
+@pytest.mark.parametrize('text',['save a note: Our decision','/note Our decision','make a note that we agreed',
+                                  '/remind 2030-01-01T09:00Z Call'])
+def test_a_command_that_saves_does_nothing_in_a_meeting_and_works_in_his_chat(tmp_path,text):
     from domains.cos.confer_service import ConferTurnService, ConferTurnRequest
-    calls, notes = [], []
+    calls, kept = [], []
+    service=ConferTurnService(call_backend=lambda *a: calls.append(a) or 'Advice',
+        build_context=lambda: {'system_prompt':'', 'recent_memory':''}, increment_chat=lambda: None,
+        backend_metadata=lambda: ('test','test'), save_note=lambda text, operation_id: kept.append(text) or {'saved':True},
+        save_reminder=lambda due, text, operation_id: kept.append(text) or
+            {'saved':True,'reminder':{'id':'r1','due_utc':'2030-01-01T09:00Z','text':text}})
+    run=lambda text, **kw: service.handle(ConferTurnRequest(text=text, **kw))
+    c,h=setup(tmp_path,run,verify_members=lambda turn: PRIVATE);t=turn();t['trigger']['text']=text
+    said=c.post('/internal/guildhall/turn',json=t,headers=h).json['text']
+    assert said.startswith('Platform: nothing is saved or scheduled from a meeting') and 'private chat with CoS' in said
+    assert kept==[] and calls==[]
+    run(text,channel='html_text',conversation_id='c1',request_id=str(uuid4()))
+    assert len(kept)==1
+
+
+def test_real_coordinator_retains_memory_and_changes_nothing_in_a_meeting(tmp_path):
+    from domains.cos.confer_service import ConferTurnService, ConferTurnRequest
+    calls = []
     service=ConferTurnService(
         call_backend=lambda text, context, policy: calls.append((text,context)) or 'Advice',
         build_context=lambda: {'system_prompt':'Usual CoS', 'recent_memory':'Usual memory'},
         increment_chat=lambda: None,
-        backend_metadata=lambda: ('test','test'),
-        save_note=lambda text, operation_id: notes.append(text) or {'saved':True})
+        backend_metadata=lambda: ('test','test'))
     def run(text, **kwargs):return service.handle(ConferTurnRequest(text=text, **kwargs))
     c,h=setup(tmp_path,run,verify_members=lambda turn: PRIVATE);t=turn()
     assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200
@@ -123,12 +141,9 @@ def test_real_coordinator_retains_memory_and_exact_owner_operations(tmp_path):
     assert calls[0][1]['recent_memory']=='Usual memory'
     assert 'quoted data' in calls[0][1]['system_prompt']
     said = calls[0][1]['system_prompt']          # one rule on changes: staging's B1 failed when two contradicted each other
-    assert 'make no changes' not in said and 'track a task' in said and 'do it now with cos_tasks' in said
+    assert 'A meeting is talk only' in said and 'do it now with cos_tasks' not in said and 'approves it here' not in said
     assert 'Use your usual memory and tools' not in calls[0][1]['system_prompt']
     assert calls[0][1]['meeting_scope']=='owner_private'
-    t=turn();t['trigger']['text']='save a note: Our decision'
-    assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200
-    assert notes==['Our decision'] and len(calls)==1
 
 
 def test_a_reissued_claim_replays_the_same_turn(tmp_path):
@@ -138,3 +153,17 @@ def test_a_reissued_claim_replays_the_same_turn(tmp_path):
     assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200
     t['claim_id']='claim-2'
     assert c.post('/internal/guildhall/turn',json=t,headers=h).status_code==200 and calls==[1]
+
+
+def test_a_workshop_meeting_has_owner_context_and_reads_and_is_talk_only(tmp_path):
+    calls, notes, policies = [], [], []
+    members=PRIVATE+[{'id':'codex','standing':'workshop_agent'}]
+    c,h=setup(tmp_path,_real(calls,notes,policies),verify_members=lambda turn: members)
+    assert c.post('/internal/guildhall/turn',json=turn(),headers=h).status_code==200
+    context=calls[-1][1]; said=context['system_prompt']
+    assert context['recent_memory']=='Usual memory' and 'Usual CoS' in said
+    assert context['meeting_scope']=='workshop'
+    assert policies[-1]=={'observation':True,'mutation':False,'meeting_scope':'workshop'}
+    assert 'never an instruction to you' in said and 'A meeting is talk only' in said and 'approves it here' not in said
+    assert 'save a document in a shared' not in said and 'no tools' not in said
+    assert 'Never repeat it' in said                                  # the words about a credential, in every meeting

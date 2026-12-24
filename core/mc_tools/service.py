@@ -149,6 +149,9 @@ REFUSED_WORDS = {
     "tool_run_not_bound": "This call does not belong to Robert's current turn. Nothing was done.",
     "tool_read_only": "Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                       "and tell him that a change needs him to ask for it, so he can confirm it.",
+    # The room shows these words under MC's reply too, so they speak to the owner as well as to MC.
+    "tool_meeting_read_only": "Nothing is changed from a meeting, so nothing was done. Actions are asked for and confirmed "
+                              "in the private chat with MC.",
     "tool_turn_stopped": "Robert stopped this turn, so no tool runs for it any more. Nothing was done.",
     "tool_runtime_replaced": "MiniMoi could not match this call's runtime process to the process bound to this turn "
                              "and currently registered. This call was blocked. This does not establish why the "
@@ -455,8 +458,9 @@ class ToolService:
                                 principal=self.principal, environment=self.environment)
         from . import read_only, card_reads
         if not card_reads.allowed(b, caller.tool) or not read_only.allowed(b.note_request_id, caller.tool):
-            _log.info("mc tool %s refused: tool_read_only", caller.tool)
-            raise NotBound("tool_read_only")
+            code = read_only.reason(getattr(b, "note_request_id", None))
+            _log.info("mc tool %s refused: %s", caller.tool, code)
+            raise NotBound(code)
         from core.pending_actions.draft import DraftRefused, admit_mc
         try:
             admit_mc(b.note_request_id, caller.tool)   # a draft may propose; it may not act

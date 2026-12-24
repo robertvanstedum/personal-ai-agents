@@ -1103,8 +1103,6 @@ def attach(app, blueprint_name, services):
                      craft_prefix=app.extensions[blueprint_name].get("url_prefix", ""))
     from .cos_delivery import attach as attach_cos_delivery
     attach_cos_delivery(listener, app, app.extensions[blueprint_name], services, environ, cfg)   # off unless MINIMOI_COS_TO_MC is on
-    from .cos_room_approvals import attach as attach_cos_room_approvals
-    attach_cos_room_approvals(listener, environ)          # off unless MINIMOI_COS_ROOM_APPROVALS is on
     from .owner_waiting import attach as attach_owner_waiting      # #788: CoS reads the same waiting view; off unless MINIMOI_OWNER_WAITING
     attach_owner_waiting(listener, environ, prefix=app.extensions[blueprint_name].get("url_prefix", ""),
                          ledger_root=(os.path.join(services.store.folder, "agent_requests")

@@ -109,7 +109,7 @@ def test_meeting_turn_reads_but_cannot_write(rig):
                 session="agent:cos-meeting:openai-user:" + USER)["status"] == "done"
     out = tool(client, {"operation": "open", "title": "peer asked"}, run=5, agent="cos-meeting",
                session="agent:cos-meeting:openai-user:" + USER)
-    assert out["status"] == "refused" and out["code"] == "scope_read_only"
+    assert out["status"] == "refused" and out["code"] == "read_only" and "private chat with you" in out["message"]
     assert writer.docs("cos.in_flight") == []
 
 

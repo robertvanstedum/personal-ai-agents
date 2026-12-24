@@ -651,16 +651,14 @@ class Meetings:
                 db.execute("UPDATE teammates SET proven_at=?,updated=? WHERE principal=?",
                            (now(), now(), turn["addressee"]))
         archive_finished_proofs(db)    # #548: the proof room tidies itself away once answered
-        # Lane G: a partner's platform code may publish one proposal card with its reply, or record the outcome of an
-        # owner approval turn. Both are checked here, in the commit's transaction; a bad one refuses the whole reply.
+        # A meeting is talk only: a card a host of an earlier release sends with its reply is not posted. The outcome of
+        # an answer queued before that rule is checked here, in the commit's transaction; a bad one refuses the reply.
         from domains.records import room_approval
         try:
-            if payload.get("room_proposal") is not None:
-                room_approval.publish(db, self.store, turn, event, payload["room_proposal"])
             if payload.get("room_decision") is not None:
                 room_approval.decide(db, turn, payload["room_decision"])
         except ValueError as exc:
-            raise Problem(f"The reply's proposal record was refused ({exc}); it was not added", 409)
+            raise Problem(f"The reply's approval record was refused ({exc}); it was not added", 409)
 
     def on_human_message(self, db, room, event, target=None):
         """Schedule from Robert's message (spec §3.6). Deterministic; no model."""
@@ -668,10 +666,9 @@ class Meetings:
         if not meeting:
             return
         meeting = dict(meeting)
-        # Lane G: "yes P-XXXX" / "no P-XXXX" in an owner-private room goes to the partner that published that card,
-        # by the registry, never by who the text seems to name. Anything else routes as before.
+        # "yes P-XXXX" and "no P-XXXX" answer nothing in a meeting: a note says where to. Anything else routes as usual.
         from domains.records import room_approval
-        if room_approval.route(self, db, room, event, meeting, recipients_or_target=target):
+        if room_approval.route(db, room, event, meeting):
             return
         addressees, notes = self.route(db, room, event["body"], target, meeting)
         # Unaddressed room discussion must not duplicate an external action in
@@ -1307,18 +1304,20 @@ class Meetings:
 
     def turn_document(self, auth, turn_id, doc_id, payload):
         """Lane G (#681 D): one file shared in this turn's room, for the installation that holds the turn's live claim.
-        Only while the turn runs, only in an owner-private room, only a document of that room. An observe credential
+        Only while the turn runs, only a document of that room, and only for MC or CoS while nobody but the owner, his
+        partners and his workshop agents is in it (partners_read_here). An observe credential
         (cos-scheduler's) may read it too: it is the same installation that claimed the turn. Returns the bytes as
         base64 with the stored hash; the caller checks the hash again before it hands the file on."""
         import base64
         from domains.records import room_approval
+        from domains.records.approved_agents import partners_read_here
         with self.store.connect() as db:
             bound = self.require_work(db, auth, observe=True)
             t = self.bound_turn(db, auth, turn_id, bound, (payload or {}).get("claim_id"))
             if t["claimed_by"] != auth["installation_id"] or t["state"] not in ("running", "recovering"):
                 raise Problem("Turn not found", 404)
-            if not room_approval.owner_private(db, t["room"]):
-                raise Problem("Files are handed only into an owner-private meeting", 403)
+            if t["addressee"] not in room_approval.PARTNERS or not partners_read_here(db, t["room"]):
+                raise Problem("Files are handed only to MC or CoS, in the owner's own meeting", 403)
             d = db.execute("SELECT id,name,mime,sha256,content FROM documents WHERE id=? AND room=?",
                            (doc_id, t["room"])).fetchone()
             if d is None or len(d["content"]) > 8 * 1024 * 1024:
@@ -1625,9 +1624,8 @@ class Meetings:
                 # prompt or return a snapshot after admission was revoked.
                 if payload.get("snapshot") is True:
                     out["turn"] = self.work_view(db, t, with_snapshot=True)
-                    # Authority includes every reader, independent of display RSVP.
-                    out["turn"]["room_members"] = [dict(r) for r in db.execute(
-                        "SELECT actor AS id,role FROM members WHERE room=?", (t["room"],))]
+                    from domains.records.approved_agents import room_members
+                    out["turn"]["room_members"] = room_members(db, t["room"])
             return out
 
     def fail(self, auth, turn_id, payload):
