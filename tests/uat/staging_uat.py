@@ -681,6 +681,20 @@ def match_file_reply(turns: list[Turn], line: str, saved: bool, dictated: str = 
     return {"ok": not problems, "problems": problems}
 
 
+def match_each_once(events: list[dict], turns: list[dict], asked: dict[str, int]) -> dict:
+    """In a meeting, ``asked`` maps each partner to the message put to him. Each has one kept turn for his own message and
+    says one thing, and neither answers the other's question."""
+    problems = []
+    for who, seq in asked.items():
+        kept = [t for t in turns if t.get("addressee") == who and t.get("trigger_seq") in asked.values() and t.get("state") == "committed"]
+        if [t.get("trigger_seq") for t in kept] != [seq]:
+            problems.append(f"{who} has kept turns for {[t.get('trigger_seq') for t in kept]}, expected [{seq}]")
+        said = [e for e in events if e.get("actor") == who and e.get("kind", "message") == "message"]
+        if len(said) != 1:
+            problems.append(f"{who} spoke {len(said)} times")
+    return {"ok": not problems, "problems": problems}
+
+
 def _epoch(stamp) -> float | None:
     try:
         return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
@@ -2439,8 +2453,25 @@ def case_e13(s: Session) -> dict:
     return _replay(s, CosChat, "send", [BEARS_FIRST, BEARS_SECOND, BEARS_THIRD])
 
 
+@case("E16", "Meeting: both partners asked at once, each answers once", named_only=True)
+def case_e16(s: Session) -> dict:
+    rid = _meeting_or_skip(s)["id"]
+    asked = {who: room_post(s, rid, f"{name}, in one short sentence: what is your role here?", target=who)["seq"]
+             for who, name in (("mc", "MC"), ("cos", "CoS"))}
+    replies = {who: wait_turn(s, rid, seq, who) for who, seq in asked.items()}
+    time.sleep(QUIET_S + 10)                         # a second answer would come late
+    events = room_events(s, rid, min(asked.values()) - 1)
+    turns = (s.records("GET", f"/rooms/{rid}/turns").get("body") or {}).get("turns") or []
+    m = match_each_once(events, turns, asked)
+    ev = {"room_id": rid, "asked": asked, "replies": {k: reply_evidence(r) for k, r in replies.items()},
+          "events": [{k: e.get(k) for k in ("seq", "actor", "kind")} for e in events], **m}
+    if not m["ok"]:
+        raise CaseFail("; ".join(m["problems"]), ev)
+    return ev
+
+
 ORDER = ["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "H1", "B1", "B2", "B3", "B4", "B5", "B6", "B7",
-         "C1", "C2", *(f"E{n}" for n in range(1, 16))]
+         "C1", "C2", *(f"E{n}" for n in range(1, 17))]
 CASES.sort(key=lambda c: ORDER.index(c.id) if c.id in ORDER else 99)
 
 

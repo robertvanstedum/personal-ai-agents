@@ -860,7 +860,7 @@ def _t(n, state, lines, reply="", started=0.0, ended=None, **kw):
 
 
 def test_the_13_cases_run_only_when_named(capsys):
-    ids = [f"E{n}" for n in range(1, 16)]
+    ids = [f"E{n}" for n in range(1, 17)]
     assert uat.case_ids(named_only=True) == ids
     assert not [c for c in uat.select_cases(None) if c.id.startswith("E")]
     assert [c.id for c in uat.select_cases("e13,A1,E2")] == ["A1", "E2", "E13"]
@@ -1049,3 +1049,13 @@ def test_the_relays_line_is_matched_to_its_turn_by_when_it_ended():
     row = {"at": at, "event": "stream", "outcome": "done", "recovered": True, "ms": 5}
     assert host.relay_end({"ended": uat._epoch(at) + 1}, [row])["recovered"] is True
     assert host.relay_end({"ended": uat._epoch(at) + 60}, [row]) is None and host.relay_end({"ended": 1.0}, []) is None
+
+
+def test_each_partner_answers_his_own_question_once():
+    turns = [{"addressee": "mc", "trigger_seq": 5, "state": "committed"}, {"addressee": "cos", "trigger_seq": 6, "state": "committed"}]
+    said = [{"actor": "robert", "seq": 5}, {"actor": "mc", "seq": 7}, {"actor": "cos", "seq": 8}]
+    asked = {"mc": 5, "cos": 6}
+    assert uat.match_each_once(said, turns, asked)["ok"]
+    assert "mc spoke 2 times" in uat.match_each_once([*said, {"actor": "mc", "seq": 9}], turns, asked)["problems"]
+    assert not uat.match_each_once(said, turns[:1], asked)["ok"]
+    assert not uat.match_each_once(said, [*turns, {"addressee": "mc", "trigger_seq": 6, "state": "committed"}], asked)["ok"]
