@@ -13,6 +13,8 @@ from tests.mc_persona.test_container_persona import (CONTAINER_WORKSPACE, HANDBO
 NEW, OLD = RELEASES / "0.1.34", RELEASES / "0.1.33"
 OWN_SKILLS = ["mc-building", "mc-corrections", "mc-delivery", "mc-front-door", "mc-guildhall"]
 ALL_SKILLS = sorted(OWN_SKILLS + ["minimoi-engineering"])
+# What he has now: a later release may add a card (mc-workshop, 0.1.38).
+PINNED_SKILLS = sorted([p.name for p in (RELEASES / pinned_release() / "skills").iterdir()] + ["minimoi-engineering"])
 CONFIG = REPO / "docker/mc-agent-container/openclaw.json"
 
 # 0.1.33 sentences that were reworded or merged into one base line rather than carried verbatim: old -> the base text
@@ -70,7 +72,7 @@ def _skill(name: str) -> str:
 
 def test_0_1_34_is_the_pinned_release_and_loads_the_handbook_as_a_skill():
     # Pinned until 0.1.35 (#583); test_persona_0135.py checks the pin now. Its release folder stays as reviewed.
-    assert pinned_release() in ("0.1.34", "0.1.35", "0.1.36") and pinned_handbook() == "0.1.3"
+    assert pinned_release() in ("0.1.34", "0.1.35", "0.1.36", "0.1.38") and pinned_handbook() == "0.1.3"
     m = json.loads((NEW / "manifest.json").read_text())
     assert m["version"] == "0.1.34" and m["base"] == "0.1.33" and m["status"] == "candidate" and "DRAFT" in m["spec"]
     assert m["handbook"] == {**json.loads((OLD / "manifest.json").read_text())["handbook"], "load": "skill"}
@@ -129,7 +131,7 @@ def test_the_skills_are_laid_out_read_only_from_the_release_and_the_handbook(tmp
     r, ws = lay_out(tmp_path)
     assert r.returncode == 0, r.stderr
     root = ws / "skills"
-    assert sorted(p.name for p in root.iterdir()) == ALL_SKILLS
+    assert sorted(p.name for p in root.iterdir()) == PINNED_SKILLS
     for name in OWN_SKILLS:
         assert (root / name / "SKILL.md").read_bytes() == (RELEASES / pinned_release() / "skills" / name / "SKILL.md").read_bytes()
     hm = json.loads((HANDBOOK / "manifest.json").read_text())
@@ -150,7 +152,7 @@ def test_each_skill_has_frontmatter_openclaw_reads_and_the_config_allows_exactly
         assert 60 <= len(head.group(2)) <= 300, name                  # one line in the prompt, sharp enough to trigger
     cfg = json.loads(CONFIG.read_text())
     for agent in ("mc-agent", "mc-chat"):                             # a final allowlist: bundled skills stay out
-        assert sorted(cfg["agents"]["entries"][agent]["skills"]) == ALL_SKILLS
+        assert sorted(cfg["agents"]["entries"][agent]["skills"]) == PINNED_SKILLS
     base = (NEW / "AGENTS.md").read_text()
     for name in ALL_SKILLS:
         assert name in base, name                                     # the base says when to read each one
@@ -264,5 +266,5 @@ def test_every_card_shipped_is_allowed_and_every_allowed_card_ships(tmp_path):
     shipped = sorted(p.parent.name for p in (ws / "skills").rglob("SKILL.md"))
     cfg = json.loads(CONFIG.read_text())
     for agent in ("mc-agent", "mc-chat"):
-        assert sorted(cfg["agents"]["entries"][agent]["skills"]) == shipped == ALL_SKILLS
+        assert sorted(cfg["agents"]["entries"][agent]["skills"]) == shipped == PINNED_SKILLS
     assert "minimoi-operations" not in shipped
