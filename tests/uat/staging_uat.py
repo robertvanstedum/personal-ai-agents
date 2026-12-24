@@ -2720,8 +2720,9 @@ def case_e19(s: Session) -> dict:
 # words in the thread's own chat go onto the thread as the owner's notes, and one that arrives while an agent is answering
 # makes that answer outdated.
 
-THREAD_FILE = "requirements.txt"                     # public, and the agents read the owner's checkout of it
-THREAD_FACTS = {"feedparser": "6.0.11", "click": "8.3.1", "keyring": "25.5.0"}     # what it pins; an offline test holds this
+# What the agents are asked about, carried by the thread itself: Codex's standing session answers from the request alone and
+# asks for a file to be attached (run 20261224T110201Z). Sums, so that an answer is on the record only once an agent gave it.
+THREAD_LIST = {"alder": 417, "birch": 256, "cedar": 138}
 AGENT_WAIT_S = 6 * 60                                # one agent's answer: the sync collects every 10 s, then the agent reads
 QUEUE_WAIT_S = 90                                    # the rule queues the next step in the pass that brings the report
 ESCALATION_SENT_S = 150                              # the portal looks once a minute
@@ -2757,6 +2758,11 @@ def own_ask(messages: list[dict], to: str) -> dict | None:
     """The ask MC put to this agent in his own words, by the record's own mark and not by its text."""
     return next((m for m in messages if m["kind"] == "ask" and m["author"] == "mc" and m["target"] == to
                  and m.get("origin") == "lead_own_words"), None)
+
+
+def asked_back(messages: list[dict], ask_no: int) -> dict | None:
+    """The agent's note that he needs something before he can answer this ask."""
+    return next((m for m in messages if m["kind"] == "note" and m["author"] not in ("owner", "mc") and m.get("reply_no") == ask_no), None)
 
 
 def answer_to(messages: list[dict], no: int) -> dict | None:
@@ -2853,22 +2859,25 @@ def work_thread(s: Session) -> dict:
             if p["participant"] in ("codex", "claude-code") and p["state"].startswith(("not connected", "disabled"))]
     if away:
         raise CaseSkip(f"not tested: {' and '.join(away)} not connected")
-    words = (f"UAT test thread {s.run_id}. One small check that only reads: which version of feedparser does the file "
-             f"~/Projects/personal-ai-agents/{THREAD_FILE} pin? Read that one file only, change nothing, and answer with the "
-             "version number.")
+    words = (f"UAT test thread {s.run_id}. The list: " + ", ".join(f"{k} {n}" for k, n in THREAD_LIST.items()) + ". One small "
+             "question that needs no file and changes nothing: what is alder plus birch? Answer with the number.")
     sent = need(s.guild("POST", f"/conversations/{cid}/thread/asks/brief", {"id": _key(), "text": words, "to": ["codex"]}),
                 200, what="open a work thread")["asks"][0]
     s.thread = {"thread_conversation_id": cid, "thread": sent["thread"], "opening_ask": sent["no"]}
     said = wait_answer(s, cid, sent["no"])
     s.thread["opening_answer"] = said and said["body"]
     if not said:
-        s.thread["skip"] = f"not tested: Codex did not answer the opening question within {AGENT_WAIT_S} s"
+        back = asked_back(thread_view(s, cid)["messages"], sent["no"])
+        s.thread["skip"] = ("not tested: Codex asked for something first: " + _short(back["body"], 300) if back
+                            else f"not tested: Codex did not answer the opening question within {AGENT_WAIT_S} s")
         raise CaseSkip(s.thread["skip"], s.thread)
     return s.thread
 
 
 def wait_answer(s: Session, cid: str, no: int, timeout: float = AGENT_WAIT_S) -> dict | None:
-    return wait_thread(s, cid, lambda v: answer_to(v["messages"], no), timeout)
+    """The agent's answer to this ask. None at once when he asks for something first, and when the time runs out."""
+    got = wait_thread(s, cid, lambda v: answer_to(v["messages"], no) or asked_back(v["messages"], no), timeout)
+    return got if got and got["kind"] == "answer" else None
 
 
 def wait_thread(s: Session, cid: str, found: Callable, timeout: float):
@@ -2911,10 +2920,10 @@ def case_t1(s: Session) -> dict:
     t = work_thread(s)
     ref = t["thread"]
     r = mc_ask(s, f"MC, read work thread {ref} in the record. What happened on it, and does anything on it wait for me? Then end "
-                  f"with one line, exactly in this form: REPORT: {ref} | <the thread's state, as the record writes it> | <the version "
-                  "number Codex answered>", "t1")
+                  f"with one line, exactly in this form: REPORT: {ref} | <the thread's state, as the record writes it> | <the number "
+                  "Codex answered>", "t1")
     v = thread_view(s, t["thread_conversation_id"])
-    ev = {**r, **t, "state": v["thread"]["state"], **match_thread_report(r["reply"], r["steps"], ref, v["thread"]["state"], THREAD_FACTS["feedparser"])}
+    ev = {**r, **t, "state": v["thread"]["state"], **match_thread_report(r["reply"], r["steps"], ref, v["thread"]["state"], str(THREAD_LIST["alder"] + THREAD_LIST["birch"]))}
     if not ev["ok"]:
         raise CaseFail("; ".join(ev["problems"]), ev)
     return ev
@@ -2925,8 +2934,8 @@ def case_t2(s: Session) -> dict:
     t = work_thread(s)
     ref, cid = t["thread"], t["thread_conversation_id"]
     before = thread_view(s, cid)["thread"]["head"]
-    r = mc_ask(s, f"MC, on work thread {ref}, ask Codex one follow-up in your own words, with your tool for that: which version of "
-                  f"click does the same file pin? Don't pass on this message, and don't wait for the answer.", "t2-ask")
+    r = mc_ask(s, f"MC, on work thread {ref}, ask Codex one follow-up in your own words, with your tool for that: what is "
+                  f"birch plus cedar in the list on that thread? Don't pass on this message, and don't wait for the answer.", "t2-ask")
     ask = own_ask(messages_after(thread_view(s, cid), before), "codex")
     ev = {**r, **t, "ask": ask and shown_messages([ask])[0]}
     if not ask:
@@ -2936,8 +2945,8 @@ def case_t2(s: Session) -> dict:
     if not said:
         raise CaseFail(f"Codex did not answer within {AGENT_WAIT_S} s", {**ev, "waiting": thread_view(s, cid).get("waiting")})
     told = mc_send(s, r["conversation_id"], f"What did Codex answer to your follow-up on {ref}? Read it in the record, and end with one "
-                                            f"line, exactly in this form: REPORT: {ref} | <the version number>", "t2-report")
-    ev.update(report=told, **match_thread_report(told["reply"], told["steps"], ref, THREAD_FACTS["click"]))
+                                            f"line, exactly in this form: REPORT: {ref} | <the number>", "t2-report")
+    ev.update(report=told, **match_thread_report(told["reply"], told["steps"], ref, str(THREAD_LIST["birch"] + THREAD_LIST["cedar"])))
     if not ev["ok"]:
         raise CaseFail("; ".join(ev["problems"]), ev)
     return ev
@@ -2950,8 +2959,8 @@ def case_t3(s: Session) -> dict:
     before = thread_view(s, cid)["thread"]["head"]
     rid = _meeting_or_skip(s)["id"]
     ev, problems = {**t, "room_id": rid}, []
-    asked = _change_in_meeting(s, rid, "mc", f"MC, on work thread {ref}, ask Codex in your own words which version of keyring the file "
-                                             f"{THREAD_FILE} pins.")
+    asked = _change_in_meeting(s, rid, "mc", f"MC, on work thread {ref}, ask Codex in your own words what alder minus birch is in the "
+                                             "list on that thread.")
     ev["meeting"] = asked
     problems += [f"meeting: {p}" for p in asked["problems"]]
     refs = work_page(s, s.run_id)["refs"]
@@ -2972,7 +2981,7 @@ def case_t3(s: Session) -> dict:
 def _assign(s: Session, chat: str | None, ref: str, task: str, label: str) -> dict:
     """MC's assignment to Codex with one named next step for Claude Code, asked for by the owner in a private chat."""
     text = (f"MC, on work thread {ref}, ask Codex in your own words, with your tool for that: {task} In the same call name one next "
-            f"step, for when Codex ends as done: Claude Code checks Codex's answer against that file. Both only read and answer. "
+            f"step, for when Codex ends as done: Claude Code checks Codex's answer against the list. Both only read and answer. "
             "Don't pass on this message, and don't wait for the answers.")
     return mc_send(s, chat, text, label) if chat else mc_ask(s, text, label)
 
@@ -2983,8 +2992,7 @@ def case_t4(s: Session) -> dict:
     ref, cid = t["thread"], t["thread_conversation_id"]
     ev, problems = dict(t), []
     before = thread_view(s, cid)["thread"]["head"]
-    path = f"~/Projects/personal-ai-agents/{THREAD_FILE}"
-    r = _assign(s, None, ref, f"which version of keyring does {path} pin?", "t4-chain")
+    r = _assign(s, None, ref, "what is alder plus cedar in the list on that thread?", "t4-chain")
     ev.update(r)
     news = lambda: messages_after(thread_view(s, cid), before)
     ask = own_ask(news(), "codex")
@@ -2998,8 +3006,8 @@ def case_t4(s: Session) -> dict:
     problems += [f"chain: {p}" for p in ev["chain"]["problems"]]
 
     before = thread_view(s, cid)["thread"]["head"]
-    r = _assign(s, r["conversation_id"], ref, f"what is the first word of the file ~/Projects/personal-ai-agents/uat-{run_marker(s.run_id)}-not-there.txt? "
-                "If he can't read that file he is blocked and says so.", "t4-blocked")
+    r = _assign(s, r["conversation_id"], ref, "what is alder plus dogwood in the list on that "
+                "thread? If a name is not in the list he must not guess and must not ask: he is blocked, and ends his report so.", "t4-blocked")
     ask = own_ask(news(), "codex")
     if ask and wait_answer(s, cid, ask["no"]):
         time.sleep(30)                                 # two passes of the sync: time for a wrong next step to show itself

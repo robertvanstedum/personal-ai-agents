@@ -1228,9 +1228,18 @@ def test_the_thread_cases_run_only_when_named():
     assert not [i for i in uat.case_ids() if i.startswith("T")]
 
 
-def test_the_facts_the_agents_look_up_are_in_the_file():
-    pins = (ROOT / uat.THREAD_FILE).read_text().splitlines()
-    assert all(f"{name}=={version}" in pins for name, version in uat.THREAD_FACTS.items())
+def test_a_question_back_is_not_an_answer(monkeypatch):
+    back = _m(4, "codex", "note", "About message 3, I need something first", reply_no=3)
+    assert uat.asked_back([back], 3) is back and uat.asked_back([back], 5) is None
+    assert uat.asked_back([{**back, "author": "owner"}], 3) is None
+    monkeypatch.setattr(uat, "thread_view", lambda s, cid: {"messages": [back]})
+    monkeypatch.setattr(uat.time, "sleep", lambda n: pytest.fail("it waited on"))
+    assert uat.wait_answer(None, "c1", 3) is None
+
+
+def test_the_sums_differ_so_no_answer_stands_for_another():
+    a, b, c = uat.THREAD_LIST.values()
+    assert len({a + b, b + c, a + c, a - b, a, b, c}) == 7
 
 
 def test_the_step_names_are_the_ones_the_page_shows():
