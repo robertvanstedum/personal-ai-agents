@@ -1308,7 +1308,8 @@ earlier container. Then try again.
 - **Voice.** The voice card does not mention the job; in a call he may not know it.
 - **Recording a gap.** His tool for that takes only a capability that a domain already lists, and only the owner's words. So
   the card tells him to propose an issue, which the owner approves.
-- The matching duty of the worker agents, a paragraph in the protected `AGENTS.md`.
+- **The note an agent leaves him.** The worker agents' matching duty is in `AGENTS.md`, with a note through `scripts/mc_notes.py`.
+  In the chat he has no tool that reads those notes. So the card says that an agent "tells" him, and he asks.
 - No model has read the card yet: whether he acts on it is not tested.
 
 ### 16.5 Tests
