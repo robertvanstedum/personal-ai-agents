@@ -41,11 +41,12 @@ class FileMissing(Exception):
     """No such file for this owner in this chat (one answer for wrong owner, wrong chat and unknown id)."""
 
 
-def _query(sql, args):
+def _query(sql, args, environ=None):
     """Rows from the artifact table, or None when Master Craftsman's tools are off here (then he cannot have saved
-    any). Tools switched on but not fully configured is unknown, not off."""
+    any). Tools switched on but not fully configured is unknown, not off. ``environ``: the settings a stream worker took
+    with it, since it has no request to read them from."""
     from .mc_tools_wiring import FLAG, _connect, settings
-    environ = feature_environ()
+    environ = feature_environ() if environ is None else environ
     cfg = settings(environ)
     if cfg is None:
         if environ.get(FLAG) == "1":
@@ -79,6 +80,38 @@ def _saved(principal, cid):
                 for row in rows or [] for i, f in enumerate(row["expected"])]
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise FilesUnavailable("artifact_record") from exc
+
+
+def saved_in_chat(environ, principal, cid, ledger_id=None):
+    """[(operation id, file name)] of the verified saves in this chat, newest first; with ``ledger_id``, only what that
+    turn saved. For a stream worker. Raises FilesUnavailable: a caller must never read that as "nothing was saved"."""
+    this_turn = """ AND EXISTS (SELECT 1 FROM guild.mc_host_artifact_challenges c
+        WHERE c.operation_id=mc_host_artifacts.operation_id AND c.ledger_id=%(ledger)s
+        AND c.tool IN ('minimoi_working_write','minimoi_conversation_export'))""" if ledger_id else ""
+    rows = _query(f"SELECT operation_id::text AS operation_id, expected, created_at {_SCOPE}{this_turn} "
+                  "ORDER BY created_at DESC, operation_id LIMIT %(limit)s",
+                  {"principal": principal, "cid": cid, "limit": LIMIT, "ledger": ledger_id}, environ)
+    try:
+        return [(row["operation_id"], f["name"]) for row in rows or [] for f in row["expected"]]
+    except (KeyError, TypeError) as exc:
+        raise FilesUnavailable("artifact_record") from exc
+
+
+_HOST_LINK = re.compile(r"\[[^\]\n]*\]\(<?(?:file://|sandbox:)?/[^)\s>]*/mc-artifacts/"
+                        r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/([^)\s/>]+)>?\)")
+
+
+def name_saved_files(text, environ, principal, cid):
+    """The reply with each link to a saved file's path on the host replaced by the file's name and where to get it. Such
+    a link opens nothing in a browser. Only for a file this chat really holds: any other link, and a store that cannot
+    be read, leaves the reply as he wrote it."""
+    if not _HOST_LINK.search(text):
+        return text
+    try:
+        saved = set(saved_in_chat(environ, principal, cid))
+    except FilesUnavailable:
+        return text
+    return _HOST_LINK.sub(lambda m: f"{m[2]} (under Files in this chat)" if (m[1], m[2]) in saved else m[0], text)
 
 
 def _packages(conversations, principal, cid):

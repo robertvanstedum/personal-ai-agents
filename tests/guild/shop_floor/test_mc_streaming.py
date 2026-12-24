@@ -1073,3 +1073,39 @@ def test_a_streamed_reply_that_asks_for_a_yes_with_no_card_is_kept_with_the_plat
     done = _events(_stream(client, token, note["request_id"]))[-1]
     assert done["status"] == "answered" and done["reply_note"]["text"] == f"{claim}\n\n{CARD_NOTICE}"
     _wait_idle()
+
+
+# ── a file was saved, then the reply broke: the owner is told the file exists (staging, 24 Dec 2026) ──
+
+@pytest.mark.parametrize("saved,said", [
+    (lambda: ["a.txt"], "This file was saved and checked: a.txt. Use the Files button in this chat to download."),
+    (lambda: ["a.txt", "b.md"], "These files were saved and checked: a.txt, b.md."),
+    (lambda: [], None), (lambda: 1 / 0, None)])
+def test_a_broken_reply_names_the_files_this_turn_saved(saved, said):
+    from types import SimpleNamespace
+    from minimoi_portal.guild_ui.mc.stream import Delta, Failure
+    from minimoi_portal.guild_ui.mc.streaming import MESSAGES, StreamContext, StreamRun
+    ctx = StreamContext(turn_id="f" * 32, principal="test", floor=None, reply_key="k", context={}, release=lambda: None,
+                        events=iter([Delta("Created "), Failure("upstream")]), saved_files=saved,
+                        backend=SimpleNamespace(kind="openclaw", settle=lambda _r: None))
+    run = StreamRun(ctx, record_usage=lambda **kw: None)
+    run.start()
+    assert run.join(3)
+    message = run.outcome["message"]
+    assert message.startswith(MESSAGES["upstream"]) and (said in message if said else message == MESSAGES["upstream"])
+
+
+def test_a_streamed_turn_looks_for_the_files_of_its_own_ledger_turn(streaming, monkeypatch):
+    from minimoi_portal.guild_ui import mc_files_panel
+    from test_mc_turn_ledger_routes import FakeLedger, _ledger_on
+    ledger, asked = FakeLedger(), []
+    _ledger_on(streaming, ledger)
+    monkeypatch.setattr(mc_files_panel, "saved_in_chat", lambda _env, _principal, cid, ledger_id=None:
+                        asked.append((cid, ledger_id)) or [("op", "a.txt")])
+    streaming.extra["runtime"].script = [nd({"t": "delta", "text": "Created "}), nd({"t": "error", "class": "upstream"})]
+    client = streaming.owner()
+    token = streaming.csrf(client)
+    note = _keep(client, token, "Make me a file")
+    end = _events(_stream(client, token, note["request_id"], request_id="req-" + "f" * 20))[-1]
+    assert end["t"] == "error" and "saved and checked: a.txt." in end["message"]
+    assert len(asked) == 1 and asked[0][0] and asked[0][1] == 1               # the claim's own ledger id

@@ -15,7 +15,7 @@ import pytest
 
 from floor_helpers import load_portal, write_headers  # noqa: F401  (pytest fixture)
 from floor_db_helpers import floor_db, floored, keyed  # noqa: F401  (pytest fixtures)
-from minimoi_portal.guild_ui import mc_deliveries, mc_tools_wiring
+from minimoi_portal.guild_ui import mc_deliveries, mc_files_panel, mc_tools_wiring
 from minimoi_portal.guild_ui.conversations import conversations_of
 from minimoi_portal.guild_ui.mc_artifact_bundle import prepare
 from minimoi_portal.guild_ui.mc_files_panel import CAPABILITIES, LIMIT
@@ -252,3 +252,31 @@ def test_the_page_has_the_panel_hidden_until_there_are_files(chat):
     assert "hidden" in section[:section.index(">")]
     assert "Files from Master Craftsman</h2>" in page and "data-rail-close>Close</button>" in page
     assert 'data-rail-toggle aria-expanded="true" aria-controls="main" data-count="0">Files</button>' in page
+
+
+# ── his reply names a saved file, never its path on the host (staging, 24 Dec 2026) ──
+
+def _link(row, name="a.txt", scheme="file://"):
+    return f"[Download {name}]({scheme}/opt/minimoi/mc/artifacts/mc-artifacts/{row['operation_id']}/{name})"
+
+
+def test_a_link_to_a_saved_files_host_path_becomes_its_name_and_place(chat):
+    mine, elsewhere = _record(chat.principal, chat.cid, [("a.txt", "a")]), _record(chat.principal, chat.other, [("a.txt", "a")])
+    for row in (mine, elsewhere):
+        chat.store.add(row)
+    named = lambda text: mc_files_panel.name_saved_files(text, chat.env, chat.principal, chat.cid)  # noqa: E731
+    for scheme in ("file://", "sandbox:", ""):
+        assert named("Done.\n\n" + _link(mine, scheme=scheme)) == "Done.\n\na.txt (under Files in this chat)"
+    kept = [_link(elsewhere), _link(mine, name="b.txt"), "[site](https://example.com/mc-artifacts/x)"]     # not a file of this chat
+    assert [named(t) for t in kept] == kept
+    chat.store.down = True
+    assert named(_link(mine)) == _link(mine)                 # a store that did not answer proves nothing: his words stand
+
+
+def test_what_a_turn_saved_is_read_with_the_workers_own_settings(chat):
+    row = _record(chat.principal, chat.cid, [("a.txt", "a")])
+    chat.store.add(row)
+    assert mc_files_panel.saved_in_chat(chat.env, chat.principal, chat.cid) == [(row["operation_id"], "a.txt")]
+    chat.store.down = True
+    with pytest.raises(mc_files_panel.FilesUnavailable):
+        mc_files_panel.saved_in_chat(chat.env, chat.principal, chat.cid)

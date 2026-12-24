@@ -45,6 +45,25 @@ def answer_text(streamed: str, answer: str | None) -> str:
     return streamed
 
 
+# OpenClaw's stream check refuses a finished reply whose final text no longer starts with what it streamed. A line that is
+# only a [name](file:///path) link or a MEDIA: line is taken out of the final text as an attachment, so a complete answer
+# ending with one arrives whole and is then followed by this error (seen on MC, 24 Dec 2026; the same runtime serves CoS).
+_APPEND_ONLY = "Assistant output cannot be represented as an append-only response stream."
+_LOG_WORD = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def failure_detail(error) -> str:
+    """What the log may say of a runtime error: its type, code and first 300 characters, credentials masked. Never reply
+    text: an incomplete_turn error carries the reply's words as its message, so that message is left out. The twin of
+    failureDetail in docker/mc-agent/relay_v2.mjs."""
+    error = error if isinstance(error, dict) else {"message": error}
+    words = {k: str(error[k]) for k in ("type", "code") if error.get(k) and _LOG_WORD.fullmatch(str(error[k]))}
+    if error.get("code") != "incomplete_turn":
+        text = re.sub(r"(?i)bearer\s+\S+", "Bearer [masked]", str(error.get("message") or ""))
+        words["message"] = re.sub(r"[A-Za-z0-9_-]{24,}", "[masked]", text)[:300]
+    return json.dumps(words)
+
+
 _TOOL_REPORT_GRACE_S = 0.5    # the plugin's reports are fire and forget: they get this long to land before they are read
 turn_timeout_seconds = contextvars.ContextVar("cos_turn_timeout_seconds", default=_TURN_TIMEOUT_SECONDS)
 _EMPTY_OUTPUT_NOTICE = (
@@ -339,6 +358,8 @@ class OpenClawBackend:
         self.last_used = time.monotonic()
         if on_run is not None:
             result = self._read_stream(response, on_run)
+            if result.pop("append_only_error", False):
+                self._require_recorded_answer(result)
             self.last_used = time.monotonic()
             return result
         try:
@@ -350,9 +371,10 @@ class OpenClawBackend:
     def _read_stream(response, on_run) -> dict:
         """Assemble an OpenAI-style SSE stream into the non-streaming payload shape the callers already check. The
         run id is taken from the first chunk and handed to ``on_run`` at once. A tool-call delta is kept as a
-        tool_calls marker, so callers refuse it exactly as before."""
+        tool_calls marker, so callers refuse it exactly as before. OpenClaw's append-only error after some text marks the
+        payload ``append_only_error``: no answer yet, until the run's own record proves the text whole."""
         run_id = model = usage = None
-        parts, finish, tool_calls, refusal, role = [], None, False, False, None
+        parts, finish, tool_calls, refusal, role, append_only = [], None, False, False, None, False
         # Review S4: the read timeout is per chunk once streaming; the turn as a whole gets the same limit the
         # non-streaming read had.
         import time as _time
@@ -368,10 +390,16 @@ class OpenClawBackend:
                     break
                 chunk = json.loads(data)
                 error = chunk.get("error") if isinstance(chunk, dict) else None
+                if error:
+                    log.warning("CoS stream error chunk, run %s: %s", run_id, failure_detail(error))
                 if plan_signal(error):
                     raise PlanUnavailable(plan_signal(error), saw_text=any(parts))
                 if isinstance(error, dict) and "budget" in str(error.get("message") or "").lower():
                     raise _RuntimeRefused("COS Agent A's gateway key reached its cap.", saw_text=any(parts))
+                if (isinstance(error, dict) and error.get("type") == "api_error" and error.get("message") == _APPEND_ONLY
+                        and finish is None and "".join(parts).strip()):
+                    append_only = True
+                    break
                 if not isinstance(chunk, dict) or chunk.get("object") != "chat.completion.chunk":
                     raise ValueError("not a completion chunk")
                 if run_id is None:
@@ -396,6 +424,8 @@ class OpenClawBackend:
         except (ValueError, TypeError, AttributeError) as exc:
             raise AgentRuntimeError("COS Agent A returned an invalid response.") from exc
         except requests.exceptions.RequestException as exc:
+            log.warning("CoS stream read failed, run %s: %s %s", run_id, type(exc).__name__,
+                        failure_detail({"message": str(exc)}))
             raise AgentRuntimeError("COS Agent A stopped responding mid-reply.") from exc
         finally:
             close = getattr(response, "close", None)
@@ -409,7 +439,19 @@ class OpenClawBackend:
         if refusal:
             message["refusal"] = True
         return {"id": run_id, "object": "chat.completion", "model": model, "usage": usage,
-                "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
+                "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+                **({"append_only_error": True} if append_only else {})}
+
+    def _require_recorded_answer(self, result) -> None:
+        """After OpenClaw's append-only error: the reply stands, as ended normally, only when the plugin reported this exact
+        run's final step (it reports only a step that ended with "stop") and the stream already ended with those words.
+        Otherwise the turn fails as before."""
+        choice = result["choices"][0]
+        answer = self._run_answer(result.get("id"))
+        if not answer or not answer.strip() or not choice["message"]["content"].rstrip().endswith(answer.strip()):
+            raise AgentRuntimeError("COS Agent A returned an invalid response.")
+        log.warning("CoS run %s: the answer was complete and recorded; the runtime's closing error is set aside", result.get("id"))
+        choice["finish_reason"] = "stop"
 
     def healthy(self) -> bool:
         """Whether the agent's gateway answers."""
