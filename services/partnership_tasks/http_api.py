@@ -62,6 +62,8 @@ def _json(value, status=200):
 
 OWNER_AUDIENCE = "partnership-owner"
 OWNER_HEADER = "X-Portal-Owner-Assertion"
+CONTEXT_AUDIENCE, CONTEXT_HEADER = "action-log-context", "X-Portal-Context-Assertion"
+CONTEXT_SUBJECT = "portal:conversation-context"
 
 
 def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None, owner_subject: str | None = None,
@@ -165,6 +167,20 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
             return False
         return subject == owner_subject
 
+    def context_vouched() -> bool:
+        """The portal signed this exact request as carrying its own conversation context (the Action Log's
+        ``thread_ref``). Same key, another audience: an owner assertion is not accepted here, nor this one there."""
+        header = request.headers.get(CONTEXT_HEADER)
+        if not header or owner_key is None or not owner_env or spend is None:
+            return False
+        try:
+            subject = PA.verify(header, owner_key, audience=CONTEXT_AUDIENCE, env=owner_env, method=request.method,
+                                target=PA.canonical_target(request.path, request.query_string),
+                                body=lambda: request.get_data(cache=True), spend=spend)
+        except PA.Refused:
+            return False
+        return subject == CONTEXT_SUBJECT
+
     def body():
         if request.mimetype != "application/json":
             return None
@@ -198,7 +214,7 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
             return jsonify(error="action_log_disabled"), 503
         from services.partnership_tasks import action_log as AL
         try:
-            return _json(AL.execute(svc, t, action_log, body()))
+            return _json(AL.execute(svc, t, action_log, body(), vouched=context_vouched()))
         except PermissionError:
             return jsonify(error="action_log_unavailable"), 403
         except ValueError:

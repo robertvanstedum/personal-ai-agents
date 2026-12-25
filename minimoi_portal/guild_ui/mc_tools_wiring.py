@@ -815,7 +815,7 @@ def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, sho
     if lessons_root and os.path.isabs(lessons_root) and lessons_env in ("dev", "prod"):
         from core.mc_lessons.ledger import LessonLedger
         lessons = LessonLedger(lessons_root, principal=cfg["principal"], environment=lessons_env)
-    return ToolService(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
+    tools = ToolService(_connect(cfg["dsn"]), principal=cfg["principal"], environment=cfg["environment"],
                        allowed_agents=cfg["agents"], lessons=lessons, delegation=cfg["delegation"],
                        build_jobs=cfg["build_jobs"],
                        invites=cfg["invites"] if invites is None else invites,
@@ -835,11 +835,25 @@ def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, sho
                        actions=_actions_client(os.environ),
                        activity_update=activity_config.writer_from_environ(
                            domain="guild-build", part="update", metric="build_update", service="minimoi-portal"))
+    # An action MC saves carries the work thread of the conversation it was saved in. The portal looks the thread up
+    # from the turn's own conversation and signs the save; the model never names a thread.
+    from core.mc_tools import actions
+    tools.action_thread, tools.action_context = _action_thread, actions.context_from_environ(os.environ)
+    return tools
 
 
 def _actions_client(environ):
     from core.mc_tools import actions
     return actions.client_from_environ(environ)
+
+
+def _action_thread(conversation_id):
+    """The reference of the work thread opened from this conversation, or None. Off while work threads are off."""
+    from . import work_threads
+    if not work_threads.installation():
+        return None
+    work = work_threads.find(conversation_id)
+    return "T-" + str(work).replace("-", "")[:8].lower() if work else None
 
 
 def artifact_root(environ):

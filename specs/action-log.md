@@ -245,13 +245,22 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - If the door or the service cannot be reached, the reminder stays pending and the next pass tries again. Nothing is reported as sent that was not.
 - Not built: withdrawing CoS's own old reminders at the real move, so that a moved row is not announced by both. Until then her due-date job and this one must not both run for the same rows.
 
+**Step 5, the thread reference.** An action MC saves in a conversation carries the reference of that conversation's work thread, if it has one.
+
+- The portal looks the thread up from the turn's own conversation. The model cannot send a reference: the tool has no such field.
+- The portal signs that exact request as carrying its own conversation context. The task service accepts `thread_ref` only with that signature. Without it the answer is `thread_ref_is_set_by_the_platform`, for an agent's seat and for the owner's page alike, so nobody types one and nobody attaches a thread of their choosing.
+- The signature uses the portal's existing key with an audience of its own. An owner signature is not accepted in its place, and it does not make anyone the owner.
+- The link grants nothing. It is a reference on the record; reading the thread is decided by the thread store as before.
+- If the thread store is away, or the portal has no signing key, the action is saved without the link. A retry made after the conversation got its thread is still the same request and returns the first result.
+- An action from the owner's page or from CoS has no conversation thread behind it today, so it has no reference.
+
 **Not built yet:**
 
 - CoS's tool calling the service. Her existing list is untouched and works as before.
 - Master Craftsman's tools are built but off: they need `MINIMOI_ACTION_LOG`, his seat's permission, and two policy rules that only the example policy carries. Production's policy and his runtime tool list are unchanged.
 - The owner's page on Chief of Staff's side. The page exists on the Guild side only (`/guild/actions`, tab after Board). It is plain: a list with All and Daily views, an agent filter, a type filter, search, a form to add, and one panel to change, comment, close, reopen and set who can see and work on an action. It is off unless `MINIMOI_ACTION_LOG` is on.
 - Work cards waiting for the owner are not on this page. They stay where they are today.
-- The thread reference being filled in by the platform. The field exists and is checked; nothing sets it yet.
+- The thread reference for an action saved by CoS or from the owner's page. It is set for an action MC saves in a conversation (below).
 - Reminder delivery on a host. It is built and tested offline (below); the worker's seat has the `deliver` permission nowhere yet.
 - The real move of CoS's rows. The tool and its rehearsal are built (below); it has run only on made-up rows on the Mac. Withdrawing her old reminders and switching her tool belong to the real move and are not built.
 - Any host change: the folder, the settings, and the `action_log` permission on each seat's binding.
@@ -289,7 +298,7 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 3. How the reminder is delivered to the owner once it no longer passes through CoS's store.
 4. Whether the service's release should be separated from the CoS scheduler's image.
 5. When CoS's tool starts writing to the Action Log. **Decided by the owner, 25 December 2026:** at the move, not before. Until then her tool keeps writing to her existing list, so she never has two lists. The proof with new actions for both partners (step 8) is made on staging with her seat calling the service directly, not through her model. Her tool is pointed at the service in the same step that moves her rows. Codex still checks the step when it is built.
-6. How the platform reads a conversation's work thread reference for `thread_ref`. The field accepts a reference; the lookup in the thread store, and the proof that it is taken from platform context only, are not built. Codex's pre-save review: today a caller can pass any well-formed reference, so the field is not to be used on a host until a test proves a caller cannot name a thread that is not their conversation's.
+6. Settled: how the platform sets `thread_ref`. See step 5 under "What is built". Codex's point, that a caller must not be able to name an unrelated thread, is covered by tests at the store, at the door and in MC's tool.
 
 ## Cross review
 
@@ -302,4 +311,5 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | A made-up marker action on staging, on a side copy of the service at commit `0fc069861`, under the test lock | Passed. Save, retry and conflicting retry; 404 for a permitted seat not on the action and 403 for a seat without the permission, each identical for a real and a made-up id; sharing with a helper and taking it off; no copy of the marker outside the Action Log's folder or in any log; the record back after a restart. Everything was removed afterwards | Not proved: the live service itself, a save with a partner off, backup and restore, reminder delivery. The detail is in the private review folder |
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | The move rehearsed on the Mac with made-up rows built by CoS's own store, tool, due-date job and reminder file | Passed: 7 tests. Ids, revisions, receipts and reminders are kept on every relation; a run stopped twice ends the same with no second id; two identical comments stay two; a moved reminder and a delivered one keep their ids and are not sent again; her store is byte-for-byte unchanged | The schema gains the history operation `move` and the reminder state `uncertain`. No real row has been moved |
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | Reminder delivery, offline: the store's three delivery operations, the seat rule and the worker's pass | Passed: 6 tests. One notice at the hour, no title, no partner involved; nothing twice after a stopped pass; a closed or moved action takes its notice back; the deliverer's seat can read nothing but ids and dates | The reminder record gains `notice`; history gains `reminder_cleared`; marking a reminder sent no longer adds a revision. Not run on a host |
+| Claude Code (own check, for Codex to verify) | 25 December 2026 | The thread reference, offline | Passed: 3 tests. No seat and no page can attach a thread without the portal's signature over that exact request; a signature for another thread, another key or the owner's audience is refused; MC's tool takes the thread from the turn's conversation and has no field for the model to name one | `thread_ref` is left out of the retry comparison, so a retry after the thread appears is the same request |
 | Codex | Not yet | The built feature on staging against its acceptance cases. The move of CoS's rows, rehearsed twice with an interruption, two identical comments and a rescheduled reminder. The thread reference taken from platform context only | | |

@@ -382,7 +382,9 @@ class ActionLog:
         if not isinstance(operation_id, str) or not OPERATION_ID.fullmatch(operation_id):
             raise Refused("operation_id_invalid")
         key = _operation_key(actor, operation_id)
-        request_digest = _digest({"operation": operation, "arguments": args})
+        # ``thread_ref`` is where the request came from, set by the portal, not part of what was asked: a retry made
+        # after the conversation got its thread is still the same request.
+        request_digest = _digest({"operation": operation, "arguments": {k: v for k, v in args.items() if k != "thread_ref"}})
         with self._locked(exclusive=True):
             first = self._operations.get(key)
             if first is not None:
@@ -613,7 +615,7 @@ class ActionLog:
         return action, [dict(reminder, notice=None, updated_at=now)], {"notice": {"from": reminder["notice"], "to": None}}
 
 
-def execute(svc, token, log: ActionLog, payload):
+def execute(svc, token, log: ActionLog, payload, *, vouched: bool = False):
     """One request from the HTTP door. Raises PermissionError (no permission), ValueError (malformed request),
     Refused (a coded refusal) or Damaged."""
     if not isinstance(payload, dict) or not {"operation", "arguments"} <= set(payload) \
@@ -640,6 +642,10 @@ def execute(svc, token, log: ActionLog, payload):
     if actor == OWNER and not binding.is_owner:
         raise PermissionError("the owner's name is not a seat")
     allowed = READS[operation] if operation in READS else WRITES[operation]
+    if "thread_ref" in args and not vouched:
+        # ``vouched``: the portal signed this exact request (http_api). Only the portal knows which work thread a
+        # conversation has, so nobody else can attach one, and nobody can attach a thread of their choosing.
+        raise Refused("thread_ref_is_set_by_the_platform", 403)
     if set(args) - allowed or REQUIRED.get(operation, set()) - set(args):
         raise ValueError("invalid action log arguments")
     if operation in READS:

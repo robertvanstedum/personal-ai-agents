@@ -37,6 +37,7 @@ _WRITE_FIELDS = {
 _REQUIRED = {"open": {"title"}, "update": {"id", "revision"}, "comment": {"id", "revision", "text"},
              "close": {"id", "revision"}}
 _SOURCE = re.compile(r"^[A-Za-z0-9_.:@/-]{1,200}$")
+_THREAD = re.compile(r"^T-[0-9a-f]{8}$")
 _NOT_YOURS = "That is the owner's to decide, or the action is not yours to change. You may comment on it. Nothing was changed."
 _REFUSALS = {
     "not_found": ("actions_not_found", "No such action on your list. List the actions and use an id from the list."),
@@ -64,6 +65,36 @@ def client_from_environ(environ):
         return None
     from services.partnership_tasks.client import TaskClient, read_token
     return TaskClient(url, lambda: read_token(token_file))
+
+
+def context_from_environ(environ):
+    """The portal's signature that a save carries the portal's own conversation context (the work thread reference),
+    or None where the portal has no signing key. Without it no thread reference is sent."""
+    from core import portal_assertion as PA
+    from services.partnership_tasks.http_api import CONTEXT_AUDIENCE, CONTEXT_HEADER, CONTEXT_SUBJECT
+    key = PA.load_key(environ.get("PORTAL_PARTNERSHIP_OWNER_KEY_FILE"))
+    env = str(environ.get("PORTAL_PARTNERSHIP_OWNER_ENV", "") or "").strip()
+    if not key or not env:
+        return None
+
+    def sign(method, path, body):
+        p, _, q = path.partition("?")
+        return {CONTEXT_HEADER: PA.sign(key, audience=CONTEXT_AUDIENCE, subject=CONTEXT_SUBJECT, method=method,
+                                        target=PA.canonical_target(p, q), body=body, env=env)}
+    return sign
+
+
+def _thread_of(service, conversation_id):
+    """The work thread of this turn's conversation, as the record spells it, or None. Looked up by the portal from the
+    turn's own binding: the model never names a thread, so it cannot name another conversation's."""
+    find = getattr(service, "action_thread", None)
+    if find is None or not conversation_id:
+        return None
+    try:
+        ref = find(conversation_id)
+    except Exception:                     # the thread store is away: the action is saved without the link
+        return None
+    return ref if isinstance(ref, str) and _THREAD.fullmatch(ref) else None
 
 
 def _brief(action: dict) -> dict:
@@ -135,12 +166,16 @@ def write(service, args, caller):
                       "Nothing was changed.", {"arguments": {"unknown": unknown, "missing": missing}})
     with service._tx() as conn:
         b = service._bind(conn, caller)
-    canonical = {"op": op, "args": fields}
+    canonical, context = {"op": op, "args": fields}, None
     operation = service._operation_id(b, WRITE_CAPABILITY, canonical)
     if op == "open":                      # where it came from, set here and never by the model
         source = f"mc:{getattr(b, 'conversation_id', '')}:{getattr(b, 'note_request_id', '')}"
         if _SOURCE.fullmatch(source) and not source.endswith("::"):
             fields = dict(fields, source_ref=source)
+        signer = getattr(service, "action_context", None)
+        thread = _thread_of(service, getattr(b, "conversation_id", "")) if signer is not None else None
+        if thread:
+            fields, context = dict(fields, thread_ref=thread), signer
     effect = lease = None
     with service._tx() as conn:
         b = service._bind_again(conn, caller, b)
@@ -153,7 +188,7 @@ def write(service, args, caller):
     # Sent on every attempt: the service answers a repeated operation id with the first result and writes nothing.
     refusal = action = None
     try:
-        action = client.action_log(op, fields, operation_id=operation)["action"]
+        action = client.action_log(op, fields, operation_id=operation, context=context)["action"]
     except TaskServiceRefused as exc:
         refusal = exc.code
     except (TaskServiceUnavailable, KeyError, TypeError):

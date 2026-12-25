@@ -417,6 +417,9 @@ class ToolService:
         # actions: MC's seat client for the partnership task service (services.partnership_tasks.client.TaskClient),
         # used for the Action Log (specs/action-log.md), or None while the Action Log is off for MC.
         self.actions = actions
+        # Set by the portal's wiring (mc_tools_wiring): ``action_thread(conversation_id) -> "T-…" or None`` and
+        # ``action_context``, the portal's signature for a save that carries it. Unset: no thread reference is sent.
+        self.action_thread = self.action_context = None
         # delegation_jobs(conversation_id, job_id | None) -> the portal's record of one delegated job of that
         # conversation and this owner (minimoi_portal JobManager.report), or None when there is none. Set by the
         # portal's wiring; None keeps minimoi_delegate_result off (#693).

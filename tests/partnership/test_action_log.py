@@ -27,11 +27,11 @@ def env(tmp_path):
     log = AL.ActionLog(root, environment="synthetic", installation="home", clock=svc._clock)
     n = iter(range(1, 10_000))
 
-    def call(token, operation, args=None, op=None):
+    def call(token, operation, args=None, op=None, vouched=False):
         payload = {"operation": operation, "arguments": args or {}}
         if operation in AL.WRITES:
             payload["operation_id"] = op or f"op-{next(n):06d}"
-        return AL.execute(svc, token, log, payload)
+        return AL.execute(svc, token, log, payload, vouched=vouched)
 
     def refused(token, operation, args=None, op=None):
         with pytest.raises(AL.Refused) as e:
@@ -180,11 +180,58 @@ def test_a_sent_reminder_is_not_sent_again_until_the_date_changes(env):
 
 def test_notes_and_the_thread_reference(env):
     note = env(MC, "open", {"type": "note", "title": "The staging host restarts at 04:40",
-                            "thread_ref": "T-0a1b2c3d", "source_ref": "mc-floor:c-123:note-9"})["action"]
+                            "thread_ref": "T-0a1b2c3d", "source_ref": "mc-floor:c-123:note-9"}, vouched=True)["action"]
     assert (note["type"], note["kind"], note["thread_ref"], note["source_ref"]) == \
         ("note", None, "T-0a1b2c3d", "mc-floor:c-123:note-9")
     assert env(OWNER, "list", {"type": "note"})["total"] == 1 and env(OWNER, "list", {"type": "action"})["total"] == 0
-    assert env.refused(MC, "open", {"title": "x", "thread_ref": "see thread 12"}) == ("thread_ref_invalid", 400)
+    with pytest.raises(AL.Refused) as bad:
+        env(MC, "open", {"title": "x", "thread_ref": "see thread 12"}, vouched=True)
+    assert (bad.value.code, bad.value.status) == ("thread_ref_invalid", 400)
+
+
+def test_nobody_names_a_work_thread_but_the_portal(env):
+    """Codex's pre-save review: a caller cannot attach a thread of its choosing. Only a request the portal signed as
+    carrying its own conversation context may hold ``thread_ref``."""
+    for token in (MC, COS, OWNER):
+        args = {"title": "x", "thread_ref": "T-0a1b2c3d", **({"party": "mc"} if token == OWNER else {})}
+        assert env.refused(token, "open", args) == ("thread_ref_is_set_by_the_platform", 403)
+    assert env(OWNER, "list", {"open_only": False})["total"] == 0
+    first = env(MC, "open", {"title": "Saved before the thread existed"}, op="thread-retry-0001")
+    again = env(MC, "open", {"title": "Saved before the thread existed", "thread_ref": "T-0a1b2c3d"},
+                op="thread-retry-0001", vouched=True)                       # the same request, retried later
+    assert again["replayed"] and again["action"]["id"] == first["action"]["id"] and again["action"]["thread_ref"] is None
+
+
+def test_the_door_takes_a_thread_reference_only_with_the_portals_signature_over_that_request(env):
+    import json as _json
+    from core import portal_assertion as PA
+    from services.partnership_tasks.http_api import CONTEXT_AUDIENCE, CONTEXT_HEADER, CONTEXT_SUBJECT, OWNER_AUDIENCE, OWNER_HEADER
+    key, used = ("k1", b"s" * 40), set()
+    spend = lambda nonce, expires: not (nonce in used or used.add(nonce))
+    app = create_app(env.svc, action_log=env.log, owner_key=key, owner_env="test", owner_subject="owner:1", spend=spend).test_client()
+
+    def signed(body, *, audience=CONTEXT_AUDIENCE, subject=CONTEXT_SUBJECT, with_key=key):
+        raw = _json.dumps(body).encode()
+        return raw, PA.sign(with_key, audience=audience, subject=subject, method="POST", target="/v1/action-log", body=raw, env="test")
+
+    def post(body, header=None, name=CONTEXT_HEADER, token=MC, sent=None):
+        raw = sent if sent is not None else _json.dumps(body).encode()
+        headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json", **({name: header} if header else {})}
+        return app.post("/v1/action-log", data=raw, headers=headers)
+    body = lambda n, ref="T-0a1b2c3d": {"operation": "open", "arguments": {"title": "From a conversation", "thread_ref": ref},
+                                        "operation_id": f"thread-http-{n:04d}"}
+    assert post(body(1)).json == {"error": "thread_ref_is_set_by_the_platform"}             # no signature
+    raw, header = signed(body(2))
+    made = post(body(2), header, sent=raw)
+    assert made.status_code == 200 and made.json["action"]["thread_ref"] == "T-0a1b2c3d"
+    _, other = signed(body(3, "T-ffffffff"))                                                 # signed for another thread
+    assert post(body(3), other).json == {"error": "thread_ref_is_set_by_the_platform"}
+    assert post(body(4), signed(body(4), with_key=("k1", b"x" * 40))[1]).status_code == 403  # not the portal's key
+    assert post(body(5), signed(body(5), audience=OWNER_AUDIENCE, subject="owner:1")[1]).status_code == 403   # an owner signature is not this
+    raw, header = signed({"operation": "list", "arguments": {}})                             # and this is not an owner signature
+    assert app.post("/v1/action-log", data=raw, headers={"Authorization": "Bearer " + OWNER, "Content-Type": "application/json",
+                                                           OWNER_HEADER: header}).status_code == 401
+    assert env(OWNER, "list", {"open_only": False})["total"] == 1
 
 
 def test_who_may_call_at_all(env):

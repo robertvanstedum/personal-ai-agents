@@ -53,7 +53,7 @@ def tasks(tmp_path):
     (tmp_path / "action-log").mkdir()
     log = AL.ActionLog(tmp_path / "action-log", environment="synthetic", installation="home", clock=svc._clock)
     session = Session(create_app(svc, action_log=log))
-    return types.SimpleNamespace(log=log, session=session,
+    return types.SimpleNamespace(log=log, session=session, log_service=svc,
                                  client=lambda token: TaskClient("http://partnership-tasks:8772", token, session=session))
 
 
@@ -190,3 +190,36 @@ def test_the_catalogue_checks_the_arguments_shape():
             catalogue.validate("minimoi_actions_write", bad)
     with pytest.raises(Exception):
         catalogue.validate("minimoi_actions_read", {"view": "everything"})
+
+
+def test_a_saved_action_carries_the_thread_of_its_own_conversation_and_no_other(service, tasks, tmp_path):
+    """The portal looks the thread up from the turn's conversation and signs the save. The model cannot name one."""
+    from core import portal_assertion as PA
+    from services.partnership_tasks.http_api import create_app as app_with_key
+    keyfile = tmp_path / "owner.key"
+    keyfile.write_text("k1:" + "s" * 40)
+    used = set()
+    tasks.session.web = app_with_key(
+        tasks.log_service, action_log=tasks.log, owner_key=PA.load_key(str(keyfile)), owner_env="test",
+        owner_subject="owner:1", spend=lambda nonce, expires: not (nonce in used or used.add(nonce))).test_client()
+    asked = []
+    service.action_thread = lambda conversation: asked.append(conversation) or {"c1": "T-0a1b2c3d"}.get(conversation)
+    service.action_context = actions.context_from_environ(
+        {"PORTAL_PARTNERSHIP_OWNER_KEY_FILE": str(keyfile), "PORTAL_PARTNERSHIP_OWNER_ENV": "test"})
+    named = service._actions_write(dict(PLAN, thread_ref="T-ffffffff"), CALLER, None)       # the model tries to name one
+    assert named["code"] == "tool_arguments_invalid" and tasks.log.read("owner", "list", {})["total"] == 0
+    saved = service._actions_write(PLAN, CALLER, None)
+    assert saved["code"] == "actions_saved" and asked == ["c1"]                              # this turn's conversation
+    assert tasks.log.read("owner", "list", {})["items"][0]["thread_ref"] == "T-0a1b2c3d"
+
+    def away(conversation):
+        raise RuntimeError("thread store away")
+    service.action_thread = away
+    plain = service._actions_write(dict(PLAN, title="Saved while the thread store was away"), CALLER, None)
+    assert plain["code"] == "actions_saved"
+    assert [a["thread_ref"] for a in tasks.log.read("owner", "list", {})["items"]].count(None) == 1
+    service.action_thread, service.action_context = (lambda c: "T-0a1b2c3d"), None           # no signing key: no link sent
+    bare = service._actions_write(dict(PLAN, title="Saved without a signing key"), CALLER, None)
+    assert bare["code"] == "actions_saved" and tasks.log.read("owner", "list", {})["total"] == 3
+    assert actions.context_from_environ({}) is None
+
