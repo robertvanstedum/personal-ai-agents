@@ -70,14 +70,20 @@ if [ -d "$WORKSPACE/skills" ]; then log "skills: $(ls "$WORKSPACE/skills" | tr '
 #    The file is rewritten only when the merge changes it: OpenClaw refuses to start if its config changes mid-start,
 #    and replacing it wholesale on every start erased sign-in entries and caused exactly that loop (25 Oct).
 mkdir -p "$STATE"
-[ -f "$STATE/openclaw.json" ] || cp "$IMAGE_DIR/openclaw.json" "$STATE/openclaw.json"
+# A new volume gets the image's config without the Skill Workshop's entry; the patch below adds it. OpenClaw ignores, and later
+# deletes, an entry that was in the file before it recorded its own migration (firstConfig in model-access.cjs says how).
+[ -f "$STATE/openclaw.json" ] || node -e '
+const fs=require("fs"),[img,live,policy]=process.argv.slice(1);
+fs.writeFileSync(live+".new",JSON.stringify(require(policy).firstConfig(JSON.parse(fs.readFileSync(img))),null,2)+"\n");
+fs.renameSync(live+".new",live);
+' "$IMAGE_DIR/openclaw.json" "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs" || die "the first config could not be written"
 # 3a. First take out the settings an earlier image left there and this OpenClaw no longer accepts (the list, and why, are in
 #     model-access.cjs; specs/mm13-path2.md section 20). It has to be a direct write: every `openclaw config` command refuses
 #     to load such a file, the ones that would remove the setting included. It has to be here, with the gateway not yet
 #     started: a running gateway takes an outside write for an accidental clobber and restores its own copy (seen 25 Oct).
-#     The order matters for skills.workshop, which held the owner's "no background learning". 3a only removes it. The policy
-#     merged next puts the same meaning in its new place (plugins.deny and plugins.entries.skill-workshop), and validate
-#     refuses the start if it is not there. The gateway never runs in between.
+#     The order matters for skills.workshop, which said whether MC may learn in the background. 3a only removes it. The policy
+#     merged next sets it in its new place (plugins.entries.skill-workshop: propose, the owner's word of 25 December, where the
+#     old setting said off), and the checks refuse the start if it is not there. The gateway never runs in between.
 gone=$(node -e '
 try { console.log(require(process.argv[2]).retireSettings(process.argv[1]).join(", ")); }
 catch (e) { console.error(e.message); process.exit(1); }
@@ -86,7 +92,7 @@ catch (e) { console.error(e.message); process.exit(1); }
 node -e '
 const fs=require("fs"),[img,live,policyFile]=process.argv.slice(1);
 const policy=require(policyFile);
-const PLUGINS_PERMITTED=new Set(["memory-core","anthropic","xai","openai","codex","minimoi-tools","mc-bounded-search"]);
+const PLUGINS_PERMITTED=new Set(["memory-core","anthropic","xai","openai","codex","minimoi-tools","mc-bounded-search","skill-workshop"]);
 const base=JSON.parse(fs.readFileSync(img)),L=JSON.parse(fs.readFileSync(live));
 const isObj=v=>v&&typeof v==="object"&&!Array.isArray(v);
 const merge=(i,l)=>{if(!isObj(i)||!isObj(l))return i;const o={...l};for(const k of Object.keys(i))o[k]=merge(i[k],l[k]);return o;};
@@ -94,18 +100,19 @@ const I=merge(policy.overlay(process.env),base);
 if (process.env.MINIMOI_DEPTH_PROOF === "1") {
   I.plugins.entries["minimoi-tools"].hooks = {...I.plugins.entries["minimoi-tools"].hooks, allowConversationAccess: true};
 }
+policy.refuseUnrecordedWorkshop(L);
 const retired=policy.retire(L,process.env);
 const out=merge(I,L);
-const {allow,deny}=policy.pluginLists(I,L);
-Object.assign(out.plugins,{allow,deny});
+const lists=policy.pluginLists(I,L);
+Object.assign(out.plugins,lists);
 policy.validate(out,process.env);
-const bad=allow.filter(p=>!PLUGINS_PERMITTED.has(p));
+const bad=lists.allow.filter(p=>!PLUGINS_PERMITTED.has(p));
 if(bad.length){console.error("plugins not permitted: "+bad.join(","));process.exit(1);}
 // Compare ignoring OpenClaw-owned bookkeeping (meta). The policy goes in through OpenClaw itself: emit a patch for
 // `openclaw config patch`. Only step 3a writes the file directly, for what that command cannot load.
 const strip=o=>{const c={...o};delete c.meta;return c;};
 const changed=Boolean(retired)||JSON.stringify(strip(out))!==JSON.stringify(strip(L));
-const patch={...(retired?merge(I,retired):I),plugins:{...I.plugins,allow,deny}};
+const patch={...(retired?merge(I,retired):I),plugins:{...I.plugins,...lists}};
 fs.writeFileSync("/tmp/mc-config.patch.json",JSON.stringify(patch));
 console.error(changed?"config differs from image policy: patching":"config unchanged");
 process.exit(changed?10:0);
@@ -119,6 +126,11 @@ case "$rc" in
 esac
 node -e 'require(process.argv[2]).validate(JSON.parse(require("fs").readFileSync(process.argv[1])),process.env)' \
   "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs" || die "installed model access policy refused"
+workshop=$(node -e '
+try { console.log(require(process.argv[2]).workshopState(JSON.parse(require("fs").readFileSync(process.argv[1])))); }
+catch (e) { console.error(e.message); process.exit(1); }
+' "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs") || die "Skill Workshop policy would not hold"
+log "Skill Workshop: $workshop"
 # Claude's own tools off, before anything can start a Claude turn. Refuse rather than start without it.
 node -e '
 const fs=require("fs"),s=require(process.argv[1]).claudeSettings(process.env);

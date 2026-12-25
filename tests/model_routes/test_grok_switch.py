@@ -340,6 +340,7 @@ class TestMcRuntime:
     def test_nothing_to_retire_means_no_patch(self, env):
         assert _node(MC_LOAD + "console.log(JSON.stringify({r:p.retire({models:{},agents:{}},process.env)}))", env=env)["r"] is None
 
+    # An installed config carries OpenClaw's own marker; without it the Skill Workshop's policy would not hold (mm13-path2.md section 20).
     def _start_merge(self, live, env):
         """The start script's own merge step, on a live config. Returns its exit status and the patch it wrote."""
         script = (ROOT / "docker/mc-agent-container/start.sh").read_text()
@@ -354,7 +355,7 @@ class TestMcRuntime:
 
     def test_the_start_merge_writes_the_removal_when_grok_was_on_and_is_now_off(self, tmp_path):
         live = tmp_path / "live.json"
-        live.write_text(json.dumps(_node(MC_LOAD + "console.log(JSON.stringify(merge(p.overlay(process.env),base)))", env=MC_ON)))
+        live.write_text(json.dumps(_node(MC_LOAD + "console.log(JSON.stringify({...merge(p.overlay(process.env),base),meta:{migrations:{skillWorkshopPlugin:true}}}))", env=MC_ON)))
         status, patch, stderr = self._start_merge(live, MC_PLAN_ENV)
         assert status == 10, stderr
         assert patch["models"]["providers"]["minimoi-gateway"] is None
@@ -363,7 +364,7 @@ class TestMcRuntime:
 
     def test_the_start_merge_writes_no_removal_when_grok_was_never_on(self, tmp_path):
         live = tmp_path / "live.json"
-        live.write_text(json.dumps(_node(MC_LOAD + "console.log(JSON.stringify(merge(p.overlay(process.env),base)))", env=MC_PLAN_ENV)))
+        live.write_text(json.dumps(_node(MC_LOAD + "console.log(JSON.stringify({...merge(p.overlay(process.env),base),meta:{migrations:{skillWorkshopPlugin:true}}}))", env=MC_PLAN_ENV)))
         status, patch, stderr = self._start_merge(live, MC_PLAN_ENV)
         assert status in (0, 10), stderr
         assert "providers" not in patch.get("models", {}) and "minimoi-xai" not in json.dumps(patch)

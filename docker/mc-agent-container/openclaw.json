@@ -33,9 +33,7 @@
       "xai",
       "openai",
       "minimoi-tools",
-      "mc-bounded-search"
-    ],
-    "deny": [
+      "mc-bounded-search",
       "skill-workshop"
     ],
     "entries": {
@@ -153,7 +151,13 @@
         "enabled": true
       },
       "skill-workshop": {
-        "enabled": false
+        "enabled": true,
+        "config": {
+          "autonomous": {
+            "mode": "propose",
+            "channelNotices": false
+          }
+        }
       }
     },
     "load": {
@@ -312,6 +316,7 @@
             "web_search",
             "view_image",
             "session_status",
+            "skill_workshop",
             "minimoi_agent_ask",
             "minimoi_thread_ask",
             "minimoi_escalate",

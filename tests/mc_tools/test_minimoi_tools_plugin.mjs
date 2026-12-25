@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync, chmodSync, realpathSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
+import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, workshopGate, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
 
 const TOKEN = 'k'.repeat(40);
 const SESSION = 'agent:mc-chat:openai-user:guild-mc:' + 'a'.repeat(32);
@@ -344,6 +344,29 @@ test('the hook seals our tools with the host ids, replaces any model seal, and b
   const viaEvent = hook({toolName: 'minimoi_guest_requests', params: {}, runId: RUN, toolCallId: 'call_8'},
                         {agentId: 'mc-chat', sessionKey: SESSION});
   assert.ok(sealer.open(viaEvent.params, {toolCallId: 'call_8', agentId: 'mc-chat', sessionKey: SESSION}));
+});
+
+test('skill_workshop may list, view and draft for any agent; every action that changes a skill or drops a draft is refused', () => {
+  const marks = [];
+  const hook = sealHook({sealer: runSealer(), tools: ['minimoi_guest_requests'], agents: ['mc-chat'], mark: r => marks.push(r)});
+  for (const agentId of ['mc-chat', 'mc-agent']) for (const gate of [hook, workshopGate]) {
+    const call = params => gate({toolName: 'skill_workshop', params}, {agentId, sessionKey: SESSION, runId: 'review-1'});
+    for (const action of ['list', 'view', 'draft']) assert.equal(call({action, name: 'x'}), undefined);
+    for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', 'Draft', 'new', undefined]) {
+      assert.equal(call({action, name: 'x'}).block, true);
+      assert.match(call({action, name: 'x'}).blockReason, /action=draft/);
+    }
+    assert.equal(call(undefined).block, true);
+    assert.equal(gate({toolName: 'read', params: {action: 'create'}}, {agentId}), undefined);
+  }
+  assert.ok(marks.length);                                                                  // still marked first, like any tool
+});
+
+test('the skill gate is there even when the MiniMoi credential is missing', () => {
+  const hooks = [];
+  plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: '/nonexistent/token'},
+                   on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
+  assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
 });
 
 test('registering wires the sealing hook together with the tools', () => {

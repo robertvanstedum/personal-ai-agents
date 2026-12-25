@@ -48,8 +48,10 @@ def test_the_conversation_lane_keeps_its_safety_limits():
     assert CONFIG["agents"]["entries"]["mc-chat"]["memory"]["search"]["enabled"] is False
 
 
-BUILT_INS_KEPT = ["read", "ls", "web_search", "view_image", "session_status"]
-BUILT_INS_DROPPED = ["write", "edit", "apply_patch", "skill_workshop", "sessions", "sessions_list", "sessions_history",
+# skill_workshop is back since 25 December, on the owner's word that MC proposes skills: OpenClaw reviews only a conversation that
+# has the tool. The minimoi-tools plugin lets it list, view and draft, nothing else (specs/mm13-path2.md section 20).
+BUILT_INS_KEPT = ["read", "ls", "web_search", "view_image", "session_status", "skill_workshop"]
+BUILT_INS_DROPPED = ["write", "edit", "apply_patch", "sessions", "sessions_list", "sessions_history",
                      "sessions_search", "sessions_yield", "agents_wait", "conversations_list", "conversations_send",
                      "conversations_turn", "progress_card", "create_goal", "get_goal", "update_goal", "intent", "ask_user",
                      "tts", "github_identity_status"]

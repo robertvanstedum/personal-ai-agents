@@ -2,7 +2,7 @@
 // - which models he may reach: the plan routes, the optional metered and failover tiers, and the dev-only gateway mode (a
 //   virtual key is not a provider credential). overlay() builds that policy and validate() refuses any config outside it.
 // - which plugins may load: pluginLists() merges the allow and deny lists, and validate() refuses a config in which the
-//   Skill Workshop could load.
+//   Skill Workshop could change skills on its own.
 // - the start-up helper retireSettings(), the only code here that writes his live config: it takes out settings his OpenClaw
 //   no longer accepts, and changes nothing else in the file (specs/mm13-path2.md section 20).
 const fs = require('node:fs');
@@ -130,27 +130,54 @@ function overlay(env) {
     agents: {defaults: {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}, entries: Object.fromEntries(['mc-agent','mc-chat'].map(id => [id, {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}]))}
   };
 }
-// The Skill Workshop is OpenClaw's bundled plugin that writes and archives skills on its own after a turn; its default is on.
-// The owner wants no background learning, so MC never loads it (openclaw.json denies and disables it). Its own mode "off" is
-// not accepted instead: a gateway without the marker meta.migrations.skillWorkshopPlugin deletes that setting when it starts,
-// and a fresh volume has no marker (specs/mm13-path2.md section 20).
+// The Skill Workshop is OpenClaw's bundled plugin that learns skills in the background after a turn. Its default, "auto", writes
+// and archives them by itself. The owner's decision of 25 December: MC proposes, the owner decides. "propose" only saves
+// drafts. WORKSHOP_MODE is the one mode MC may start in; openclaw.json sets the same word (a test holds the two together).
+// Changing it is an owner's decision. "auto" also needs the gate in the minimoi-tools plugin lifted (WORKSHOP_ACTIONS there).
 const WORKSHOP = 'skill-workshop';
-function workshopCanLoad(config) {
-  const {deny, entries} = config.plugins || {};
-  return !(Array.isArray(deny) && deny.includes(WORKSHOP)) && entries?.[WORKSHOP]?.enabled !== false;
+const WORKSHOP_MODE = 'propose';
+const denied = plugins => Array.isArray(plugins?.deny) && plugins.deny.includes(WORKSHOP);
+function workshopApproved(config) {
+  const entry = config.plugins?.entries?.[WORKSHOP];
+  return denied(config.plugins) || entry?.enabled === false || entry?.config?.autonomous?.mode === WORKSHOP_MODE;
+}
+// OpenClaw 2026.12.16 obeys plugins.deny and plugins.entries for this plugin only when the file also carries its own marker,
+// meta.migrations.skillWorkshopPlugin. Without it, it ignores both, deletes them when the gateway starts, and learns in "auto"
+// (src/config/skill-workshop-plugin-migration.ts at v2026.12.16). It writes the marker itself on any `openclaw config` write,
+// but only if the file held neither before that write, and it refuses to have the marker set by hand. So on a file without
+// the marker the policy must arrive through `config patch`, never be there already. The three functions below hold that.
+const workshopRecorded = config => config.meta?.migrations?.skillWorkshopPlugin === true;
+// The config a new volume starts from: the image's, without the Skill Workshop's entry, which the first patch then adds.
+function firstConfig(image) {
+  const {[WORKSHOP]: _patched, ...entries} = image.plugins.entries;
+  return {...image, plugins: {...image.plugins, entries}};
+}
+// Before the merge: a file whose Skill Workshop policy OpenClaw would throw away. `config patch` refuses it as well.
+function refuseUnrecordedWorkshop(live) {
+  if (!workshopRecorded(live) && (denied(live.plugins) || live.plugins?.entries?.[WORKSHOP]))
+    throw Error('OpenClaw would ignore the Skill Workshop policy in this file, because meta.migrations.skillWorkshopPlugin is not there: '
+      + 'with the gateway stopped, take skill-workshop out of plugins.deny and plugins.entries; the start puts the policy in itself');
+}
+// After the patch, on the installed file: what the Skill Workshop will do, for the log. Throws if OpenClaw would not obey it.
+function workshopState(config) {
+  if (!workshopRecorded(config)) throw Error('Skill Workshop policy is not recorded by OpenClaw: meta.migrations.skillWorkshopPlugin is missing, so it would learn on its own');
+  if (!workshopApproved(config)) throw Error('Skill Workshop is not in its approved mode');
+  if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
+  return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
 }
 // The two plugin lists of the merged config, from the image's policy and the live config. Both are unions, so what a sign-in
-// allowed and what someone denied by hand stay. What the image denies is taken out of allow: a gateway adds skill-workshop
-// there by itself, and start.sh refuses an allowed plugin it does not know. It does not check that list; start.sh does.
+// allowed and what someone denied by hand stay: a host's deny beats the image's allow. What the image denies is taken out of
+// allow. It does not check that list; start.sh does. No deny anywhere: no deny key, so an unchanged config stays unchanged.
 function pluginLists(image, live) {
   const union = key => [...new Set([...(image.plugins?.[key] || []), ...(live.plugins?.[key] || [])])];
-  const denied = image.plugins?.deny || [];
-  return {allow: union('allow').filter(p => !denied.includes(p)), deny: union('deny')};
+  const imageDenies = image.plugins?.deny || [], deny = union('deny');
+  return {allow: union('allow').filter(p => !imageDenies.includes(p)), ...(deny.length ? {deny} : {})};
 }
 // Throws, with names and never values, on a config outside MC's policy. The Skill Workshop check comes first because it
 // holds in every mode, the legacy plan included, where the model checks return early.
 function validate(config, env) {
-  if (workshopCanLoad(config)) throw Error('Skill Workshop could learn in the background: plugins.deny must name skill-workshop, or plugins.entries.skill-workshop.enabled must be false');
+  if (!workshopApproved(config)) throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be '
+    + WORKSHOP_MODE + ', or plugins.deny must name skill-workshop');
   if (mode(env) === 'plan') {
     if (!env.MC_PLAN_MODEL) return; // preserve legacy plan behavior until explicitly selected
     const wanted = overlay(env);
@@ -204,7 +231,7 @@ function retire(live, env) {
 // (specs/mm13-path2.md section 20). One of them is enough for `openclaw config patch`, `config unset` and `config validate`
 // to refuse the whole file, so MC cannot start. '*' stands for every key at that level. Add a path here in the same change
 // that drops it from openclaw.json; a path the image still sets must never be listed. If OpenClaw moved the setting, put its
-// meaning in the new place in that same change: skills.workshop (off) is now the plugin policy above. The list lives in this
+// meaning in the new place in that same change: skills.workshop is now the plugin policy above. The list lives in this
 // file, not a module of its own, because every way MC's files reach a host already carries this one.
 const RETIRED_SETTINGS = [
   ['agents', 'defaults', 'compaction', 'mode'],
@@ -290,7 +317,7 @@ function retireSettings(file) {
   }
   return removed;
 }
-module.exports = {pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
+module.exports = {WORKSHOP_MODE, firstConfig, refuseUnrecordedWorkshop, workshopState, pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
 if (require.main === module) {
   try { mode(process.env); } catch (e) { console.error(e.message); process.exit(78); }
 }

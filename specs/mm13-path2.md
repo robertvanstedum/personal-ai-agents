@@ -1706,30 +1706,101 @@ was not in the repository.
 There was a second fault. The gateway had added `skill-workshop` to `plugins.allow` by itself. The start refuses an allowed plugin that is
 not on its own list, so the next start on that config would have stopped with "plugins not permitted: skill-workshop".
 
-**What the image says now.** `openclaw.json` denies the plugin (`plugins.deny`) and disables it (`plugins.entries.skill-workshop.enabled: false`).
-That is what staging ran with. The merge keeps what was denied by hand on a host, and takes what the image denies out of `plugins.allow`.
+**The first answer: deny.** The next version (commit 63b24c4c9) denied and disabled the plugin. The owner then decided otherwise.
 
-- **Why not the plugin's own mode "off".** A gateway deletes that setting at its first start, unless the marker
-  `meta.migrations.skillWorkshopPlugin` is there. A fresh volume has no marker. A plugin that isn't loaded can't learn, whatever its mode.
-- **Why both, deny and disabled.** Each is enough alone, and deny wins over allow (OpenClaw's plugin documentation). If one is ever lost, the
-  other holds.
-- **The check.** The start is refused if neither is in the config, before the patch and again on the installed file. The message names the two
-  settings, never a value. Mode "off" alone is also refused, for the reason above. The check runs before the gateway starts; it doesn't
-  watch what the gateway changes later.
+**Master Craftsman proposes, the owner decides (25 December).** The owner's words: "we can't really have an agent that learns if it doesn't
+have it's own way to get better. Why wouldn't we use propose and then save these. we can ignore them or analyze and approve, but either way
+we know what it would have wanted to do." This replaces his earlier "off" for Master Craftsman, on purpose.
 
-| The live config at the start | Before this change | Now |
+- **What happens.** After a stretch of work (10 model calls in one conversation, then 30 seconds of quiet) OpenClaw looks back at the
+  conversation once. If something is worth keeping, it saves a draft: a full proposed skill, with a reason. Most reviews save nothing.
+  No skill changes, and no draft is used until someone applies it.
+- **What the image sets.** `plugins.entries.skill-workshop`: enabled, mode "propose", no notices in the chat. The plugin is on the allowed
+  list. The conversation agent gets its tool, `skill_workshop`: OpenClaw only reviews a conversation that has it. The tool was taken out on
+  12 November to keep the list short. Claude's own tool limits need no change, because the tool reaches Claude as one of OpenClaw's.
+- **The check.** The start is refused unless the mode is exactly "propose", or the plugin is denied or disabled. No mode at all counts as
+  "auto" and is refused; so is "off", to keep one approved answer. The approved mode is one constant, `WORKSHOP_MODE` in
+  `docker/mc-agent-container/model-access.cjs`. `openclaw.json` has the same word, and a test holds the two together.
+
+**Where the facts come from.** OpenClaw's public source at its tag v2026.12.16, the version in the image. It was read, not run. Production
+and staging showed the same behaviour for `plugins.allow` and the deleted mode.
+
+**Propose mode alone was not enough.** It binds only the background reviews. In a conversation the same tool can create, change, archive or
+restore a skill at once, in every mode. So the MiniMoi tools plugin now refuses every action of that tool except `list`, `view` and `draft`, for
+both of Master Craftsman's agents. `discard` is refused too, so no proposal disappears unread. The tool itself writes only inside the agent's own
+`workshop-skills` folder, and has no command, network or sending ability; a review gets no other tool. **Limit:** the job agent `mc-agent`
+also has a shell, as before. The gate covers the tool, not files written with that shell.
+
+**A new volume: when OpenClaw obeys the setting.** OpenClaw keeps a marker in the config, `meta.migrations.skillWorkshopPlugin`. Without it, it
+ignores the mode, the entry **and the deny**, deletes them when the gateway starts, and learns on its own. It refuses to have the marker
+set by hand. It writes the marker itself on any `openclaw config` write, but only if the file held no policy for this plugin before that write.
+
+So the start does it in that order, and nobody edits `meta`:
+
+1. A new volume starts from the image's config without the Skill Workshop's entry.
+2. `openclaw config patch` adds the entry. That same write records the marker.
+3. The start reads the installed file. Marker missing, or mode not "propose": refused. The gateway never runs in "auto".
+4. The log says which: `Skill Workshop: mode propose`, or `Skill Workshop: denied on this host (plugins.deny); no drafts`.
+
+If a config without the marker already holds a policy for this plugin, the start is refused before anything is changed. OpenClaw would ignore
+that policy, and its patch command refuses such a file. The message names what to take out.
+
+**This also means that the deny of 63b24c4c9 does not hold on a new volume.** It copies the deny into a file without the marker. By the source,
+the first gateway start deletes it, and Master Craftsman learns on his own until the next start. On production and staging, where the marker
+is there, the deny holds.
+
+**A deny on a host wins.** `plugins.deny` in the live config stays and beats the image, so an operator can switch the Skill Workshop off on one
+host. `enabled: false` alone does not stay: the image sets it back. An image with 63b24c4c9 writes the same deny into the config, and
+nobody can tell it from a hand's. Once such an image has run on a host, someone has to lift the deny there:
+
+- `config unset plugins.deny` with OpenClaw's own command in the container, or `config set` with the other names if more are denied. Then
+  restart. The start puts the rest right.
+
+| The live config at the start | Before | Now |
 |---|---|---|
-| Still has the old `skills.workshop`, off | Taken out, the Workshop learns | Taken out, the Workshop is denied and disabled |
-| Never had it, or a fresh volume | The Workshop learns | Denied and disabled |
-| Production now: the gateway allowed the plugin, with an empty config | The start is refused | Taken out of `plugins.allow`, denied and disabled |
+| Still has the old `skills.workshop`, off | Taken out, the Workshop learns | Taken out, proposes (the deliberate change from "off") |
+| Never had it | The Workshop learns | Proposes |
+| Production now: allowed by the gateway, with an empty entry | The start is refused | Proposes |
+| Staging now: denied by hand | Denied | Stays denied until the deny is lifted, then proposes |
+| A new volume | The Workshop learns | Proposes |
+| Mode "auto" in the file | The start is refused | Patched to propose |
+
+**Where the drafts are.** Files in his state volume: `/home/node/.openclaw/agents/mc-chat/workshop-skills/.drafts/<skill>-<8 characters>/`, with
+`SKILL.md` (the proposal) and `.reason` (one line). The same under `agents/mc-agent` for the job agent. OpenClaw keeps at most 50 per agent. At 50
+it saves no new ones, so nobody looking for long means proposals are lost. OpenClaw's own ways to look are the files, `/learn drafts` in a conversation, and its
+web page, which is switched off here. `/learn drafts` can show the drafts, but the gate stops it from applying them. An operator applies or
+discards one with the gateway methods `skills.workshop.applyDraft` and `skills.workshop.discardDraft`, which need the administrator's right.
+
+**Proposed next step, not built: MiniMoi keeps the drafts.** MiniMoi owns the memory, as files, so the drafts must not live only in OpenClaw.
+
+- **Copy.** A small job on the host reads the drafts folders, read-only, and copies each new draft into MiniMoi's own private records: the text, the
+  reason, the date, the agent, a checksum. A copy is never changed or deleted. Never in the public repository: a draft can quote a
+  conversation.
+- **Show.** A list for the owner: proposed, applied or left. Master Craftsman can read it and argue for one.
+- **Decide.** On the owner's yes, the skill enters the reviewed persona release, like every other skill he has, or an operator applies the
+  draft. The first is better: it is versioned and survives a new volume.
+- **Make room.** A copied draft may then be discarded in OpenClaw, so the 50 never fill up.
+
+**What it costs.** A review is an extra run and can make several model requests, each with the conversation in it. It uses the same model,
+sign-in and key as the conversation it looks back on. The plugin has no setting for a cheaper model, and none was added.
+
+- On a Grok tier (`MC_PRIMARY_ROUTE`, `MC_METERED_ROUTES`) it is paid from Master Craftsman's own capped gateway key, `MC_MODEL_GATEWAY_KEY`. The
+  cap bounds it, and a review takes from the same cap as his answers.
+- On a plan route it uses the subscription's allowance.
+- OpenClaw runs one review at a time, none for scheduled or helper work, and waits 15 minutes or more after a rate limit.
+- **Side effect.** A review that saves a draft while an answer is running can make that answer's plan look as if a tool had begun, so MiniMoi
+  would not switch it to the paid route by itself. Reviews wait until nothing else runs, so this should be rare.
 
 **The rule for later.** Retiring a setting must carry its meaning to the new place in the same change. Whoever drops a setting from the
 image's `openclaw.json` because OpenClaw no longer knows it adds it to the list, finds out what it was there for, and sets that where OpenClaw
 now keeps it, with a test.
 
-**Going back.** An older image sets its own settings again when it starts, so nothing is lost for a rollback.
+**Going back.** An image with 63b24c4c9 takes the plugin out of `plugins.allow` and denies it. The image released on 25 December does not know
+`skill-workshop` and refuses to start while it is in `plugins.allow`. The gateway put it there on production already, so going back to that
+image needs one step first: take it out of `plugins.allow` with OpenClaw's own command. Drafts stay in the volume.
 
-**Chief of Staff: not changed.** This fault can't reach her: each start replaces her live config with the image's, so nothing old stays in it.
+**Chief of Staff: not changed.** Her image still says "off" for the Skill Workshop, in the old place. Whether she should also propose is open:
+that is the owner's decision. It needs its own change, because her start works differently. This fault can't reach her: each start replaces her live config with the image's, so nothing old stays in it.
 But the image's own file still has two of the three settings, `heartbeat` for her three agents and `skills.workshop`. She started with
 them on production. Her start runs none of OpenClaw's config commands, only the gateway. That the gateway repairs its config by itself is a
 hypothesis: OpenClaw 2026.9.4 has such a step, and 2026.12.16 was not read. Before the two are dropped, it has to be checked what turns her
@@ -1738,17 +1809,35 @@ heartbeat off then.
 **To prove on staging.** Stop his container, put the three settings into the live config, start the new image. Expect: healthy, the line in
 the log, the settings gone, `config validate` passes. A second start does not log the line.
 
-For the Skill Workshop, on two volumes: a copy with production's present shape (`skill-workshop` in `plugins.allow`, its entry
-`{"config": {}}`, no `plugins.deny`), and a new, empty one. On each, start twice and expect after both starts:
+For the Skill Workshop, on three volumes, never the live ones. Start each twice, with the gateway healthy in between.
 
-- The gateway's start line lists its plugins without `skill-workshop`: 6 on production's shape, where it was 7.
-- `config get plugins.deny` gives `["skill-workshop"]`, and `config get plugins.entries.skill-workshop` has `enabled: false`.
-- `plugins list` shows `skill-workshop` as not loaded.
-- `config validate` passes. A warning about a disabled plugin with a config is acceptable; an error is not.
+| Volume | Prepare | Expect in the log, both times |
+|---|---|---|
+| A. Production's shape | Marker there, `skill-workshop` in `plugins.allow`, entry `{"config": {}}`, no `plugins.deny` | `Skill Workshop: mode propose` |
+| B. Staging's shape | Marker there, `plugins.deny` names it, entry `{"enabled": false}` | `Skill Workshop: denied on this host` |
+| C. New | Empty | `Skill Workshop: mode propose` |
 
-On the new volume, also look at the config after the first start: whether the gateway's own migration left the deny and the disabled entry
-alone. That can't be seen without the real 2026.12.16. If it put the plugin back in `plugins.allow`, the second start takes it out.
+After **each** start, with the gateway up:
+
+1. `config get plugins.entries.skill-workshop` gives enabled, mode "propose", notices off. On C this is the proof that matters: the gateway left
+   the entry alone. `config get meta.migrations.skillWorkshopPlugin` gives true.
+2. On A and C the gateway's start line lists `skill-workshop` among its plugins. On B it does not.
+3. `config validate` passes, without the warning that a policy "is ignored". The second start does not log "patching".
+4. On B, lift the deny, restart, and see "mode propose".
+
+Then on A, once on a Grok tier and once on each plan route in use, with `MINIMOI_DEPTH_PROOF` not set (that test mode refuses tool calls
+from a run it does not know, and a review is one):
+
+5. A conversation of 10 or more model calls with a lesson in it, then a minute of quiet. Expect a new folder in `.drafts`, and nothing else in
+   `workshop-skills`. A review may rightly save nothing, so try up to three times before calling it a fault. OpenClaw's debug log says why it skipped one.
+6. Ask him to create a skill directly. Expect a refusal that names `action=draft`, and no skill.
+7. The gateway key's spend before and after step 5, for the cost of one review.
+
+**Not proved without the real program:** steps 1 to 7. In particular, whether a review runs on the Claude plan route at all: OpenClaw leaves out runs
+that don't report their model.
 
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
 row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.
-The same step is run from each starting state of the Skill Workshop, and the check from each config it must refuse.
+The same step is run from each starting state of the Skill Workshop, followed by what the source says the gateway does to the file, and the
+check from each config it must refuse. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
+`tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through.

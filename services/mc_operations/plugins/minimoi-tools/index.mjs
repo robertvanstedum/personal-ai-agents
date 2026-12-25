@@ -666,6 +666,7 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
     announce = announcer({url: endpointUrl(config.endpoint), token});
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'minimoi-tools: not registered (credential or configuration unavailable)');
+    api.on?.('before_tool_call', workshopGate);    // holds without the credential too: it is about OpenClaw's tool, not ours
     return;
   }
   const state = process.env.OPENCLAW_STATE_DIR;
@@ -712,6 +713,15 @@ export function toolStartMarker(dir, {now = Date.now} = {}) {
   };
 }
 
+/** MC proposes skills, the owner decides (25 December; specs/mm13-path2.md section 20). OpenClaw's "propose" mode binds only its
+ *  background reviews: in a conversation its skill_workshop tool can still publish, change, archive or restore a skill at once,
+ *  and discard a draft nobody has read. So these are the only actions any agent here gets; an action not named is refused. */
+const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
+export function workshopGate(event) {
+  if (event?.toolName !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action)) return undefined;
+  return {block: true, blockReason: 'Skills are proposed here, never changed directly: use action=draft. The owner decides which drafts become skills.'};
+}
+
 /** The before_tool_call hook: seal the host's run and call ids into one of our tools' params, or block the call
  *  when the host gave no complete identity. Other tools and agents pass untouched, marked first (any tool may act). */
 export function sealHook({sealer, tools, agents, mark = () => {}}) {
@@ -719,7 +729,7 @@ export function sealHook({sealer, tools, agents, mark = () => {}}) {
   return (event, ctx) => {
     mark(ctx?.runId ?? event?.runId);
     const name = event?.toolName;
-    if (!ours.has(name)) return;
+    if (!ours.has(name)) return workshopGate(event);
     const agentId = ctx?.agentId;
     if (!allowed.has(agentId)) return {block: true, blockReason: 'MiniMoi tools are not available to this agent'};
     const params = sealer.seal(event.params, {runId: ctx?.runId ?? event?.runId, toolCallId: ctx?.toolCallId ?? event?.toolCallId,
