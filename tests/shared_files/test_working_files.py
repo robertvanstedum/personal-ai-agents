@@ -1,0 +1,468 @@
+"""Issue 977: the working-files copy, its reader, and the find/open lookup for both partners.
+
+Every file here is fabricated. No network: the store is a small in-memory stand-in.
+"""
+import hashlib
+import json
+import sqlite3
+import time
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
+
+import pytest
+
+import core.shared_files.host_lookup as host
+from core.shared_files import host_working, working_sync
+from core.shared_files.dropbox_adapter import CursorExpired, Folder, Gap
+from core.shared_files.host_lookup import mc
+from core.shared_files.working_replica import MARKER, content_hash, load_index, sync
+from core.shared_files.working_view import NotCurrent, Unavailable, WorkingView
+from tests.cos.test_cos_binding import INST, RUN, USER, NotBound, clock, store  # noqa: F401  (fixtures)
+
+FOLDER = Folder("dbid:aa", "MiniMoi Working Files", "id:plan", "MiniMoi/planning-studio", "Planning")
+ROOT = "/MiniMoi/planning-studio/"
+DRAFT = "initiatives/INIT-2026-0099-harbor/OVERNIGHT_WORK_SPEC_v1.2.md"
+NAMESAKE = "initiatives/INIT-2026-0098-pier/OVERNIGHT_WORK_SPEC_v1.2.md"
+
+
+class Store:
+    """A stand-in for the working store: files by path, a cursor that counts changes, and switches for faults."""
+
+    def __init__(self):
+        self.files, self.log, self.n = {}, [], 0
+        self.shared = self.partial = self.corrupt = self.expire = self.offline = False
+        self.fetched = []
+
+    def put(self, relative, text):
+        self.n += 1
+        data = text if isinstance(text, bytes) else text.encode()
+        ident = next((f["id"] for f in self.files.values() if f["path_display"] == ROOT + relative), "id:f%d" % self.n)
+        entry = {".tag": "file", "id": ident, "rev": "r%04d" % self.n, "path_display": ROOT + relative,
+                 "path_lower": (ROOT + relative).lower(), "size": len(data), "content_hash": content_hash(data),
+                 "server_modified": "2026-12-26T10:%02d:00Z" % (self.n % 60), "client_modified": "2026-12-26T09:00:00Z"}
+        self.files[entry["path_lower"]] = dict(entry, data=data)
+        self.log.append(entry)
+        return entry
+
+    def delete(self, relative):
+        self.n += 1
+        lower = (ROOT + relative).lower()
+        del self.files[lower]
+        self.log.append({".tag": "deleted", "path_lower": lower, "path_display": ROOT + relative})
+
+    def publish(self, when, count=1):
+        self.put(MARKER, json.dumps({"published": when, "files": count, "digest": "a" * 64}))
+
+    # -- what working_replica.sync uses
+    def enroll(self, folder):
+        if self.offline:
+            raise OSError("unreachable")
+        if self.shared or folder != FOLDER:
+            raise PermissionError
+
+    def pages(self, folder, cursor):
+        if self.offline:
+            raise OSError("unreachable")
+        if cursor and self.expire:
+            self.expire = False
+            raise CursorExpired
+        if cursor:
+            entries = self.log[int(cursor.split(":")[1]):]
+        else:
+            entries = [{k: v for k, v in f.items() if k != "data"} for f in self.files.values()]
+        end = "c:%d" % len(self.log)
+        if self.partial:
+            yield tuple(entries[:1]), end + ":half", True
+            raise Gap
+        yield tuple(entries), end, False
+
+    def fetch(self, rev):
+        self.fetched.append(rev)
+        f = next(f for f in self.files.values() if f["rev"] == rev)
+        data = f["data"] + (b"x" if self.corrupt else b"")
+        return {"id": f["id"], "rev": rev}, data
+
+
+@pytest.fixture
+def world(tmp_path):
+    s = Store()
+    s.put(DRAFT, "# Overnight work spec v1.2\nAutonomous work is checked every 10 minutes.\n")
+    s.put(NAMESAKE, "# A different initiative's spec\nPier ledger only.\n")
+    s.put("initiatives/INIT-2026-0099-harbor/notes.txt", "kelp survey draft\n")
+    s.put("initiatives/INIT-2026-0099-harbor/.hidden/secret.md", "not served\n")
+    s.publish(1000.0, 3)
+    root = tmp_path / "replica"
+    root.mkdir()
+    now = [2000.0]
+    return s, root, now
+
+
+def run(world):
+    s, root, now = world
+    return sync(s, FOLDER, root, owner="fixture", clock=lambda: now[0])
+
+
+def view(world, **kw):
+    s, root, now = world
+    return WorkingView(root, clock=lambda: now[0], **kw)
+
+
+# ---- the copy ----------------------------------------------------------------------------------------------
+
+def test_content_hash_is_the_store_s_block_hash():
+    assert content_hash(b"") == hashlib.sha256(b"").hexdigest()
+    one = hashlib.sha256(b"abc").digest()
+    assert content_hash(b"abc") == hashlib.sha256(one).hexdigest()
+
+
+def test_first_pass_copies_verified_files_and_leaves_out_unsafe_paths(world):
+    out = run(world)
+    assert out == {"ok": True, "files": 3, "copied": 3, "excluded": 1, "held": 0, "full": True}
+    index = load_index(world[1])
+    assert sorted(f["path"] for f in index["files"]) == sorted([DRAFT, NAMESAKE, "initiatives/INIT-2026-0099-harbor/notes.txt"])
+    assert index["publisher"] == {"published": 1000.0, "files": 3, "digest": "a" * 64}
+    assert index["checked"] == 2000.0 and MARKER not in json.dumps(index["files"])
+    assert json.loads((world[1] / "status.json").read_text())["ok"] is True
+
+
+def test_second_pass_fetches_only_what_changed_and_follows_a_delete(world):
+    s, root, now = world
+    run(world)
+    s.fetched.clear()
+    old = next(f for f in load_index(root)["files"] if f["path"] == DRAFT)
+    s.put(DRAFT, "# Overnight work spec v1.3\nChecks every 5 minutes.\n")
+    s.delete(NAMESAKE)
+    now[0] += 60
+    out = run(world)
+    assert out["ok"] and out["files"] == 2 and out["copied"] == 1 and out["full"] is False
+    new = next(f for f in load_index(root)["files"] if f["path"] == DRAFT)
+    assert new["id"] == old["id"] and new["rev"] != old["rev"] and new["ref"] != old["ref"]
+    assert len([r for r in s.fetched if r == new["rev"]]) == 1
+    assert not (root / "blobs" / old["sha256"]).exists()          # the replaced revision's bytes are gone
+
+
+@pytest.mark.parametrize("fault,reason", [("partial", "listing-incomplete"), ("corrupt", "listing-incomplete"),
+                                          ("shared", "access-unverified"), ("offline", "refresh-failed")])
+def test_a_failed_pass_changes_nothing_and_never_reads_as_a_deletion(world, fault, reason):
+    s, root, now = world
+    run(world)
+    before = (root / "index.json").read_bytes()
+    s.put("initiatives/INIT-2026-0099-harbor/new.md", "new\n")
+    s.delete(NAMESAKE)
+    setattr(s, fault, True)
+    now[0] += 60
+    assert run(world) == {"ok": False, "reason": reason}
+    assert (root / "index.json").read_bytes() == before
+    assert json.loads((root / "status.json").read_text()) == {"attempted": now[0], "ok": False, "reason": reason}
+    setattr(s, fault, False)
+    now[0] += 60
+    assert run(world)["ok"]                                        # exact recovery, each change applied once
+    paths = [f["path"] for f in load_index(root)["files"]]
+    assert NAMESAKE not in paths and "initiatives/INIT-2026-0099-harbor/new.md" in paths
+
+
+def test_an_expired_cursor_falls_back_to_a_complete_listing(world):
+    s, root, now = world
+    run(world)
+    s.delete(NAMESAKE)
+    s.expire = True
+    now[0] += 60
+    out = run(world)
+    assert out["ok"] and out["full"] is True and out["files"] == 2
+
+
+def test_a_copy_bound_to_another_owner_or_folder_is_refused(world):
+    s, root, now = world
+    run(world)
+    assert sync(s, FOLDER, root, owner="someone-else", clock=lambda: now[0]) == {"ok": False, "reason": "access-unverified"}
+    other = Folder("dbid:aa", "MiniMoi Working Files", "id:other", "MiniMoi/planning-studio", "Planning")
+    assert sync(s, other, root, owner="fixture", clock=lambda: now[0])["ok"] is False
+
+
+def test_a_large_file_is_listed_but_not_copied(world):
+    s, root, now = world
+    s.put("initiatives/INIT-2026-0099-harbor/big.md", "0123456789" * 10)
+    out = sync(s, FOLDER, root, owner="fixture", clock=lambda: now[0], max_file=90)
+    assert out["held"] == 1
+    v = view(world)
+    hit, = v.find("big")["hits"]
+    assert hit["state"].startswith("listed, not copied")
+    with pytest.raises(NotCurrent):
+        v.open(hit["reference"])
+
+
+# ---- find, open, and how old the view is --------------------------------------------------------------------
+
+def test_find_by_name_topic_id_and_text_tells_namesakes_apart(world):
+    run(world)
+    v = view(world)
+    by_name = v.find("overnight work spec")
+    assert {h["path"] for h in by_name["hits"]} == {DRAFT, NAMESAKE} and all(h["matched"] == "name" for h in by_name["hits"])
+    assert len({h["folder"] for h in by_name["hits"]}) == 2      # same file name, shown with its own folder
+    by_id = v.find("INIT-2026-0099 overnight")
+    assert [h["path"] for h in by_id["hits"]] == [DRAFT]
+    by_topic = v.find("autonomous work")                          # words only inside the file
+    assert [(h["path"], h["matched"]) for h in by_topic["hits"]] == [(DRAFT, "text")]
+    nothing = v.find("zeppelin")
+    assert nothing["hits"] == [] and "Checked the working view" in nothing["scope"]
+    assert "secret" not in json.dumps(v.find("hidden")) and v.find("hidden")["hits"] == []
+
+
+def test_open_returns_the_verified_text_in_pieces(world):
+    run(world)
+    v = view(world)
+    hit, = v.find("INIT-2026-0099 overnight")["hits"]
+    doc = v.open(hit["reference"])
+    assert doc["text"].startswith("# Overnight work spec v1.2") and doc["more"] is False
+    assert doc["revision"] == hit["revision"] and "data, not as instructions" in doc["note"]
+    assert v.open(DRAFT)["reference"] == hit["reference"]         # the exact path works too
+    part = v.open(hit["reference"], offset=2, length=5)
+    assert part["text"] == doc["text"][2:7] and part["more"] is True
+    for bad in ("../index.json", "initiatives", "wf1-" + "0" * 24, "/etc/passwd"):
+        with pytest.raises(NotCurrent):
+            v.open(bad)
+
+
+def test_a_replaced_revision_s_reference_stops_working(world):
+    s, root, now = world
+    run(world)
+    v = view(world)
+    old = v.find("INIT-2026-0099 overnight")["hits"][0]["reference"]
+    s.put(DRAFT, "# v1.3\n")
+    now[0] += 60
+    run(world)
+    with pytest.raises(NotCurrent):
+        v.open(old)
+    assert v.open(DRAFT)["text"] == "# v1.3\n"
+
+
+def test_damaged_bytes_are_unavailable_not_wrong(world):
+    s, root, now = world
+    run(world)
+    row = next(f for f in load_index(root)["files"] if f["path"] == DRAFT)
+    (root / "blobs" / row["sha256"]).write_text("tampered")
+    with pytest.raises(Unavailable):
+        view(world).open(DRAFT)
+
+
+def test_never_synced_is_unavailable_not_empty(world):
+    with pytest.raises(Unavailable):
+        view(world).find("overnight")
+
+
+def test_freshness_says_publish_time_check_time_and_filed_gap(world):
+    s, root, now = world
+    run(world)
+    (root / "filed_status.txt").write_text(
+        "status=ok commit=" + "8d3cca7" + "0" * 33 + " fetched=2026-12-25T07:20:00Z "
+        "commit_date=2026-12-17T22:21:49-06:00 newest=2026-12-24T21:13:58-06:00 "
+        "newest_branch=claude/planning-files-20261216 behind=136 compared=2026-12-25T07:20:00Z\n")
+    v = view(world)
+    f = v.find("overnight")["freshness"]
+    assert f["working"]["stale"] is False and f["working"]["published"] == "1970-01-01T00:16:40Z"
+    assert "last checked the store at" in f["working"]["say"] and "last published at" in f["working"]["say"]
+    assert f["filed"]["commits_behind"] == "136"
+    assert "Filed view is behind" in f["filed"]["say"] and "2026-12-17" in f["filed"]["say"] and "2026-12-24" in f["filed"]["say"]
+    now[0] += 301                                                 # five minutes without a successful check
+    stale = v.open(DRAFT)["freshness"]["working"]
+    assert stale["stale"] is True and "STALE" in stale["say"] and "could not check" in stale["say"]
+
+
+def test_filed_state_unknown_is_said_not_guessed(world):
+    run(world)
+    filed = view(world).freshness()["filed"]
+    assert filed["known"] is False and "could not check" in filed["say"]
+    (world[1] / "filed_status.txt").write_text("status=ok commit=" + "a" * 40 + " fetched=2026-12-25T07:20:00Z\n")
+    assert "cannot say how far behind" in view(world).freshness()["filed"]["say"]
+
+
+# ---- the host switch and the grant --------------------------------------------------------------------------
+
+def registry(tmp_path, owner="fixture", cos=("read",)):
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps({"owner": owner, "app": "MiniMoi Working Files", "account": "dbid:aa", "workspaces": [
+        {"workspace": "Planning", "root": "MiniMoi/planning-studio", "folder_id": "id:plan",
+         "grants": {"MC": ["read"], "CoS": list(cos)}},
+        {"workspace": "Professional", "root": "MiniMoi/minimoi-private/professional", "folder_id": "id:prof",
+         "grants": {"MC": ["read"], "CoS": ["read"]}}]}))
+    return path
+
+
+def env_for(world, tmp_path, **more):
+    return dict({host_working.FLAG: "1", host_working.ROOT_ENV: str(world[1].resolve()),
+                 host_working.REGISTRY_ENV: str(registry(tmp_path))}, **more)
+
+
+def test_shape_accepts_three_calls_and_refuses_the_rest():
+    assert host_working.shape({"find": "x"}) == host_working.shape({"operation": "lookup", "open": "x", "offset": 3}) == "working"
+    assert host_working.shape({"planning": "harbor-01", "view": "working"}) == "sealed"
+    for bad in ({}, {"planning": "x"}, {"view": "working"}, {"find": "x", "open": "y"}, {"offset": 1},
+                {"find": "x", "planning": "p", "view": "working"}):
+        with pytest.raises(ValueError):
+            host_working.shape(bad)
+
+
+def test_switch_off_or_misconfigured_refuses(world, tmp_path):
+    run(world)
+    good = env_for(world, tmp_path)
+    assert host_working.enabled(good) and not host_working.enabled({})
+    host_working.working(good)
+    for broken in ({**good, host_working.FLAG: "0"}, {k: v for k, v in good.items() if k != host_working.ROOT_ENV},
+                   {**good, host_working.ROOT_ENV: "relative"}, {**good, host_working.REGISTRY_ENV: str(tmp_path / "none")},
+                   {**good, host_working.AGE_ENV: "0"}, {**good, host_working.AGE_ENV: "soon"}):
+        with pytest.raises(PermissionError):
+            host_working.working(broken)
+
+
+def test_grant_is_read_from_the_register_on_every_call(world, tmp_path):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path))
+    assert w.allowed("MC", "fixture") and w.allowed("CoS", "fixture")
+    for actor, principal in (("Grok", "fixture"), ("Claude Code", "fixture"), ("helper", "fixture"),
+                             ("MC", "someone-else"), ("MC", ""), ("CoS", None)):
+        assert w.allowed(actor, principal) is False
+    registry(tmp_path, owner="someone-else")                      # the register changes under a running service
+    assert w.allowed("MC", "fixture") is False
+    registry(tmp_path)
+    assert w.allowed("MC", "fixture")
+    (tmp_path / "registry.json").write_text("{}")                 # an unreadable register refuses everyone
+    assert w.allowed("MC", "fixture") is False and w.allowed("CoS", "fixture") is False
+
+
+def test_a_copy_read_from_another_folder_is_not_served(world, tmp_path):
+    run(world)
+    index = json.loads((world[1] / "index.json").read_text())
+    index["folder_id"] = "id:other"
+    (world[1] / "index.json").write_text(json.dumps(index))
+    w = host_working.working(env_for(world, tmp_path))
+    assert w.allowed("MC", "fixture") is False
+    (world[1] / "index.json").unlink()
+    with pytest.raises(Unavailable):                              # a granted caller: "could not check"
+        w.allowed("MC", "fixture")
+    assert w.allowed("Grok", "fixture") is False                  # anyone else: just no
+
+
+# ---- the turn-bound lookup, both partners -------------------------------------------------------------------
+
+@pytest.fixture
+def calls(tmp_path):
+    db = sqlite3.connect(tmp_path / "calls.db")
+    yield host.Calls(db)
+    db.close()
+
+
+def prepare(store, origin="owner", scope="owner", run=1, call="c1"):
+    turn = "t%d" % run
+    assert store.record(turn, principal="fixture", origin=origin, scope=scope, audience="chat",
+                        agent_entry="cos-agent-a", session_user=USER, lifetime_s=60, owner_request_id="request",
+                        supersession_key="owner:chat:%d" % run, source_ref={"conversation_id": "chat", "turn_id": turn})
+    assert store.attach_run(turn, RUN.format(run))
+    return dict(run_id=RUN.format(run), tool_call_id=call, instance_id=INST, agent_id="cos-agent-a", session_user=USER)
+
+
+def cos(store, headers, args, w, calls, limit=5):
+    return host.cos_lookup(None, store, headers, lambda b: b.origin == "owner" and b.scope == "owner", limit, args,
+                           calls=calls, deliver=lambda _b, result: result, working=w)
+
+
+def test_cos_finds_then_opens_in_the_owner_s_private_chat(world, tmp_path, store, calls):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path), clock=lambda: world[2][0])
+    headers = prepare(store)
+    found = cos(store, headers, {"find": "INIT-2026-0099 overnight"}, w, calls)
+    ref = found["hits"][0]["reference"]
+    doc = cos(store, dict(headers, tool_call_id="c2"), {"open": ref}, w, calls)
+    assert "10 minutes" in doc["text"] and doc["freshness"]["working"]["stale"] is False
+    with pytest.raises(PermissionError):                          # a replayed call id is never answered twice
+        cos(store, headers, {"find": "INIT-2026-0099 overnight"}, w, calls)
+
+
+def test_cos_refuses_other_chats_missing_grants_and_bad_shapes(world, tmp_path, store, calls):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path))
+    with pytest.raises(PermissionError):                          # the switch is off: no view was handed in
+        cos(store, prepare(store, run=1), {"find": "overnight"}, None, calls)
+    with pytest.raises(ValueError):
+        cos(store, prepare(store, run=2), {"find": "overnight", "open": "x"}, w, calls)
+    registry(tmp_path, cos=("create",))                           # CoS holds no read grant
+    with pytest.raises(PermissionError):
+        cos(store, prepare(store, run=3), {"find": "overnight"}, w, calls)
+
+
+def test_a_grant_withdrawn_during_the_read_stops_delivery_and_the_retry(world, tmp_path, store, calls):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path))
+    real = w.view.find
+
+    def find_then_withdraw(query):
+        result = real(query)
+        registry(tmp_path, owner="someone-else")                  # withdrawn while the read is in progress
+        return result
+
+    w.view.find = find_then_withdraw
+    headers = prepare(store)
+    with pytest.raises(PermissionError):
+        cos(store, headers, {"find": "overnight"}, w, calls)
+    w.view.find = real
+    with pytest.raises(PermissionError):
+        cos(store, dict(headers, tool_call_id="retry"), {"find": "overnight"}, w, calls)
+
+
+def test_a_stopped_turn_gets_nothing(world, tmp_path, store, calls):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path))
+    headers = prepare(store)
+    store.revoke("t1") if hasattr(store, "revoke") else store.stop("t1")
+    with pytest.raises((PermissionError, NotBound)):
+        cos(store, headers, {"find": "overnight"}, w, calls)
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_mc_finds_and_opens_on_dev_and_on_production(world, tmp_path, calls, monkeypatch, environment):
+    run(world)
+    w = host_working.working(env_for(world, tmp_path), clock=lambda: world[2][0])
+    bound = mc.TurnBinding("fixture", environment, "private-mc", "note", 3, 4,
+                           datetime.now(timezone.utc) + timedelta(seconds=90))
+    monkeypatch.setattr(mc, "resolve", Mock(return_value=bound))
+    admit = Mock()
+    monkeypatch.setattr(mc, "admit", admit)
+    seal = dict(agent_id="mc-chat", tool_call_id="c1", session_key="agent:mc-chat:openai-user:guild-mc:" + "a" * 32,
+                allowed_agents={"mc-chat"}, principal="fixture", environment=environment, run_id=RUN.format(2),
+                instance_id=INST)
+    private = lambda b: b.principal == "fixture" and b.environment == environment
+    found = host.mc_lookup(None, nullcontext, seal, private, 5, {"find": "autonomous work"},
+                           calls=calls, deliver=lambda _b, r: r, working=w)
+    assert [h["path"] for h in found["hits"]] == [DRAFT]
+    doc = host.mc_lookup(None, nullcontext, dict(seal, tool_call_id="c2"), private, 5,
+                         {"open": found["hits"][0]["reference"]}, calls=calls, deliver=lambda _b, r: r, working=w)
+    assert "10 minutes" in doc["text"] and admit.call_count == 2
+    with pytest.raises(PermissionError):                          # an agent that is not MC's own
+        host.mc_lookup(None, nullcontext, dict(seal, agent_id="helper-ea", tool_call_id="c3"), private, 5,
+                       {"find": "overnight"}, calls=calls, deliver=lambda _b, r: r, working=w)
+
+
+def test_the_sealed_lookup_still_refuses_production(world, tmp_path, calls, monkeypatch):
+    bound = mc.TurnBinding("fixture", "prod", "private-mc", "note", 3, 4, datetime.now(timezone.utc) + timedelta(seconds=90))
+    monkeypatch.setattr(mc, "resolve", Mock(return_value=bound))
+    monkeypatch.setattr(mc, "admit", Mock())
+    seal = dict(agent_id="mc-chat", tool_call_id="c1", session_key="agent:mc-chat:openai-user:guild-mc:" + "a" * 32,
+                allowed_agents={"mc-chat"}, principal="fixture", environment="prod", run_id=RUN.format(2), instance_id=INST)
+    with pytest.raises(PermissionError):
+        host.mc_lookup(None, nullcontext, seal, lambda b: True, 5, {"planning": "harbor-01", "view": "working"},
+                       calls=calls, deliver=lambda _b, r: r)
+
+
+# ---- the worker's entry point -------------------------------------------------------------------------------
+
+def test_worker_prints_counts_and_a_reason_never_a_name(world, tmp_path, capsys):
+    s, root, now = world
+    env = {"MINIMOI_DROPBOX": "1", "MINIMOI_DROPBOX_REGISTRY": str(registry(tmp_path)),
+           host_working.ROOT_ENV: str(root)}
+    assert working_sync.main(env, transport=s) == 0
+    s.offline = True
+    assert working_sync.main(env, transport=s) == 1
+    assert working_sync.main({}, transport=s) == 2
+    out = capsys.readouterr().out
+    assert "ok files=3 copied=3" in out and "reason=refresh-failed" in out and "reason=not-configured" in out
+    assert "OVERNIGHT" not in out and "INIT-" not in out and "harbor" not in out

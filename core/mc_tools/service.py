@@ -857,14 +857,25 @@ class ToolService:
         return result("done" if state == "ok" else "refused", "vault_read" if state == "ok" else state, message, data)
 
     def _shared_lookup(self, args, caller, observation):
-        """T12: sealed Harbor Planning snapshots via host_inject. Read-only, synthetic, no live git."""
+        """T12: sealed Harbor Planning snapshots via host_inject (synthetic, dev only), and, for issue 977, the
+        owner's working files (find, open) from the server's verified copy. Read-only either way."""
         from core.shared_files.host_inject import adapter as planning_adapter
         from core.shared_files.host_inject import enabled as planning_enabled
         from core.shared_files.host_inject import journal as planning_journal
         from core.shared_files.host_inject import kwargs as planning_kwargs
         from core.shared_files.host_lookup import mc_lookup
-        if not planning_enabled():
+        from core.shared_files.host_working import enabled as working_enabled, working as working_files
+        from core.shared_files.working_view import NotCurrent, Unavailable
+        # Issue 977: "find" and "open" read the owner's working files; "planning" + "view" stay the sealed lookup.
+        from core.shared_files.host_working import shape as lookup_shape
+        try:
+            wants_working = lookup_shape(args) == "working"
+        except ValueError:
+            return result("refused", "arguments_invalid",
+                          "Give find, or open (with offset), or a planning id and view, so nothing was read.", {})
+        if not (working_enabled() if wants_working else planning_enabled()):
             return refused("tool_unavailable")
+        sealed_on = not wants_working
         with self._tx() as conn:
             self._bind(conn, caller)
         sealed = dict(
@@ -874,23 +885,36 @@ class ToolService:
         )
         try:
             hits = mc_lookup(
-                planning_adapter(self.principal), self._tx, sealed,
+                planning_adapter(self.principal) if sealed_on else None, self._tx, sealed,
                 lambda b: b.principal == self.principal and b.environment == self.environment,
                 caller.rule.max_operations_per_turn,
-                {key: args[key] for key in ("planning", "view") if key in args},
-                calls=planning_journal(), deliver=lambda _binding, result: result, **planning_kwargs(),
+                {key: args[key] for key in ("planning", "view", "find", "open", "offset") if key in args},
+                calls=planning_journal(), deliver=lambda _binding, result: result,
+                working=working_files() if wants_working else None,
+                **(planning_kwargs() if sealed_on else {}),
             )
         except PermissionError:
-            return result("refused", "lookup_denied", "Planning lookup was refused, so nothing was read.", {})
+            return result("refused", "lookup_denied", "The lookup was refused, so nothing was read.", {})
+        except NotCurrent:
+            return result("refused", "not_a_current_file",
+                          "That is not a current working file in the copy I checked. Find it again; "
+                          "it may have changed or may not be a readable format.", {})
+        except Unavailable:
+            return result("refused", "lookup_unavailable",
+                          "I could not check the working files: no verified copy is available here. "
+                          "This does not mean the file does not exist.", {})
         except LookupError:
             return result("refused", "lookup_unavailable", "That Planning view is not available.", {})
         except ValueError:
-            return result("refused", "arguments_invalid", "Name the planning id and view, so nothing was read.", {})
+            return result("refused", "arguments_invalid",
+                          "Give find, or open (with offset), or a planning id and view, so nothing was read.", {})
         except Exception:
             _log.exception("mc tool minimoi_shared_lookup: outcome unconfirmed")
             return result("unknown", "tool_outcome_unconfirmed",
                           "Read could not be confirmed. No mutation was requested. You may retry this read; do not infer its result.",
                           {})
+        if wants_working:
+            return result("done", "ok", "Working files lookup complete.", hits)
         rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision,
                  "checked": hit.checked, "topic": hit.topic}
                 for hit in hits]
