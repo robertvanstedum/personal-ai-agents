@@ -455,6 +455,9 @@ no turn, or when its first turn never finished. The two limits are options (`--m
 python3 scripts/agent_connection.py <the connection's own options> cut --thread T-xxxxxxxx --by owner --reason superseded
 ```
 
+The connection's own options are written in full; a shortened one is refused. Without that rule, Python before 3.12 took
+`--thread` and `--work` here for shortened forms of `--thread-id`, `--thread-sessions` and the `--work-…` options, and refused them.
+
 The running manager does it when the agent is free. The old record goes to `archive/` beside it with the reason. Nothing
 is deleted. The next request starts a new session.
 

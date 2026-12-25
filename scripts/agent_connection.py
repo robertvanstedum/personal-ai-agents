@@ -55,7 +55,10 @@ LAUNCH_LABEL = {"claude-code": "ai.minimoi.connection.claude-code", "codex": "ai
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    """The command line. Options are written in full: a shortened one is refused, never guessed at. The subcommands' own options may still be shortened."""
+    # Before Python 3.12 this parser also checks a subcommand's options against its own shortened ones, so `cut --thread` was refused as "ambiguous"
+    # (--thread-id, --thread-sessions), and `cut --work` likewise (the --work-... options). Without allow_abbrev=False both break again there.
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("--root", required=True, help="the ledger folder (absolute); a managed session never falls back to a default ledger")
     p.add_argument("--agent", required=True, choices=["claude-code", "codex"])
     p.add_argument("--provider", required=True, choices=["claude-stream", "codex-app-server"])
