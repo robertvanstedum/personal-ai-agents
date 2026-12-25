@@ -1526,10 +1526,64 @@
         "scripts/rooms/production_connector.py::StartInterval"
       ],
       "active_from": "2026-12-01T04:00:00Z"
+    },
+    {
+      "id": "working-files-sync-dev",
+      "name": "Working-files copy for the partners (issue 977) on Dev",
+      "host": "dev",
+      "schedule": {
+        "text": "every minute (systemd timer minimoi-working-files.timer)",
+        "kind": "interval",
+        "every_s": 60
+      },
+      "expected_every_s": 60,
+      "missed_after_s": 300,
+      "stuck_after_s": 300,
+      "grace_s": 240,
+      "evidence": {
+        "kind": "mtime",
+        "path": "/opt/minimoi-staging/working-files/replica/status.json",
+        "fail_marker": "\"ok\": false"
+      },
+      "healthy": "a pass in the last 5 min and its status says ok; after 5 min without one the partners call the working view stale",
+      "owner": "robert",
+      "runbook": "docs/runbooks/working_files.md",
+      "defined_in": [
+        "scripts/operations/working_files_worker.sh::OnCalendar=*:0/1",
+        "scripts/operations/working_files_worker.sh::OnBootSec=2min"
+      ],
+      "active_from": "2026-12-27T00:00:00Z"
+    },
+    {
+      "id": "working-files-publish",
+      "name": "Publish the owner's approved working folders to the working store (issue 977)",
+      "host": "mac",
+      "schedule": {
+        "text": "every minute while awake (launchd StartInterval, RunAtLoad)",
+        "kind": "interval",
+        "every_s": 60
+      },
+      "expected_every_s": 60,
+      "missed_after_s": 86400,
+      "stuck_after_s": 600,
+      "grace_s": 3600,
+      "evidence": {
+        "kind": "none",
+        "why": "not installed until the owner approves the first manifest of real folders; its own status file is ~/minimoi-runtime/working-files/status.json and the partners report its last publish time on every answer"
+      },
+      "healthy": "published within a few minutes while the workstation is awake; asleep is not a fault, the partners say when it last published",
+      "owner": "robert",
+      "runbook": "docs/runbooks/working_files.md",
+      "defined_in": [
+        "scripts/operations/working_files_publish_install.sh::StartInterval"
+      ]
     }
   ],
   "not_jobs": [
-    {"defined_in": "scripts/mc_host/workshop_status.py", "why": "reads the Mac's launchd definitions to report which programs are up; it schedules nothing"},
+    {
+      "defined_in": "scripts/mc_host/workshop_status.py",
+      "why": "reads the Mac's launchd definitions to report which programs are up; it schedules nothing"
+    },
     {
       "defined_in": "docker-compose.records-production.yml::restart:",
       "why": "minimoi-records is a long-running service (healthcheck), default off; restart \"no\" because scripts/rooms/deployment.py requires it (#656 tried unless-stopped on 17 Nov and the Guildhall gate refused it), not a one-shot job"

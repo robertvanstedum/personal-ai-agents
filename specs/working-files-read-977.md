@@ -1,0 +1,121 @@
+```
+Initiative:   INIT-2026-0026 · MiniMoi 1.3
+Serves:       SHARED_WORKING_FILES_v0.6_2026-12-20.md (v0.6), as narrowed by PLAN_CLAUDE_CODE_FAST_FOLLOW_FILE_ACCESS_2026-12-25.md
+Purpose:      What was built so both partners can find, open and read the owner's current working files, and how it was checked; issue 977
+Departs:      Read only, one workspace, from copies, current versions only (the owner approved the narrowed first delivery on 25 December 2026). Section 6 lists each departure.
+Supersedes:   None
+Status:       built by Claude Code, 25 December 2026; not yet reviewed by Codex; not on any host
+```
+
+# Working files the partners can read
+
+**Intent.** On 25 December the owner asked Chief of Staff on production to review four working documents and she
+could not read them: production serves only the filed view, which was a week old, and the working view of the design
+was never switched on. The goal is that the owner can ask either partner for a working file by name, topic or
+initiative id and get the current version, read only. It worked when both partners do that on staging with synthetic
+files, then with the approved real set, then on production.
+
+## 1. What the owner gets
+
+Asked in the owner's private chat, either partner finds a working file, opens it and reads it. Each answer says which
+revision it is, when it changed, when the workstation last published, when MiniMoi last checked, and how far the filed
+view is behind. Neither partner can change, move or delete a file.
+
+## 2. The parts
+
+| Part | Where | What it does |
+|---|---|---|
+| Publisher | `scripts/operations/working_files_publish.py`, installer `working_files_publish_install.sh` | On the workstation, copies the approved folders one way into the store's desktop folder and writes a small marker with the publish time. The manifest of real folders is kept outside this repository. |
+| Worker | `core/shared_files/working_replica.py`, `working_sync.py`, host script `scripts/operations/working_files_worker.sh` | On the host, once a minute, lists the store, verifies each changed file (identity, revision, size, content hash) and publishes a private copy. All or nothing per pass. |
+| Reader | `core/shared_files/working_view.py` | Find by name, topic words, initiative id or text inside text files; open the text of one exact revision; report how old each view is. |
+| Switch and grant | `core/shared_files/host_working.py` | Off unless the host sets the switch. Reads the owner's register on every call. |
+| Lookup | `core/shared_files/host_lookup.py`, `domains/cos/tool_listener.py`, `core/mc_tools/service.py` | The existing lookup tool of each partner takes two new calls, find and open, with the existing turn checks. |
+| Filed-view gap | `scripts/operations/planning_mirror.sh` | The mirror also records the newest commit on any branch and how many commits it is behind. |
+| Runbook | `docs/runbooks/working_files.md` | Setup, faults, the way back. |
+
+Store client additions: `DropboxLive.pages` and `DropboxLive.fetch` (full metadata listing, exact-revision download);
+`READ_SCOPES` and `--read-only` for a consent without write scopes.
+
+## 3. Decisions made in the build, and why
+
+1. **The existing tool, not a new one.** `minimoi_shared_lookup` and `cos_shared_lookup` gain `find` and `open`
+   (with `offset`). A new tool would need a new policy rule on each host; this needs none, and the two partners
+   stay twins: one description, one behaviour. The old synthetic call (`planning` + `view`) is unchanged and still
+   refuses production.
+2. **Find and open run on production; the synthetic lookup still does not.** The host's switch is the permission to
+   exist. The turn checks are the same as before: the owner's own private chat, one answer per call id, a live
+   binding before the read and again while the turn is held for delivery.
+3. **The grant is read from the register on every call**, before the read and again at delivery, so a withdrawn
+   grant stops a read already in progress and its retry. Only a caller who holds the grant is told "could not
+   check"; anyone else is simply refused.
+4. **The worker is its own short-lived container.** It alone holds the store's consent. The partners' tool services
+   get the copy read-only; no agent container mounts the copy or the secrets.
+5. **A pass publishes everything or nothing.** A partial page, a wrong size or hash, an unreachable store or a
+   changed access state leaves the previous copy in place and records a reason code. A failed scan can never read
+   as a deletion.
+6. **References name one exact revision.** When a file changes, its old reference stops working and the partner is
+   told to find it again, so a partner never quotes an old revision as current.
+7. **Staleness is data in every answer**, with a plain sentence for each view. After five minutes without a good
+   pass the working view is marked stale and offered only as the last confirmed copy. The filed view's gap comes
+   from the mirror, which until now reported "ok" while standing still.
+8. **No file names in logs, job output or refusals.** The worker and the publisher print counts and reason codes.
+9. **Owner's documents do not taint a Master Craftsman turn.** They are the owner's own planning material, as the
+   filed view is; the text is still labelled as data, not instructions.
+10. **The owner's alert uses the schedule that exists.** The worker is registered in `config/scheduled_jobs.json`
+    with a five-minute limit, so a missed or failing pass shows on Operations like any other job. No new notifier.
+
+## 4. Settings (names only)
+
+`MINIMOI_WORKING_VIEW`, `MINIMOI_WORKING_VIEW_ROOT`, `MINIMOI_WORKING_VIEW_MAX_AGE` (optional),
+`MINIMOI_DROPBOX_REGISTRY`, `MINIMOI_PLANNING_JOURNAL` in the two tool services. The worker's own container gets
+`MINIMOI_DROPBOX`, `MINIMOI_DROPBOX_REGISTRY`, `MINIMOI_DROPBOX_OAUTH_STORE`, `MINIMOI_DROPBOX_APP_KEY_FILE`,
+`MINIMOI_WORKING_VIEW_ROOT` from the host script. All off by default.
+
+## 5. How it was checked
+
+Local, fabricated files, no network:
+
+- `tests/shared_files/test_working_files.py`: the copy (first pass, change, delete, four kinds of failed pass and
+  exact recovery, expired cursor, wrong owner or folder, large file), find and open (namesakes, topic words, text
+  search, pieces, replaced revision, damaged bytes, never read), freshness (publish time, check time, stale after
+  five minutes, filed gap, unknown said as unknown), the switch, the grant, and the turn-bound lookup for both
+  partners on dev and production bindings (replay, other chat, withdrawn grant during a read, stopped turn).
+- `tests/cos/test_working_files_tool.py`: Chief of Staff's tool end to end on a production binding.
+- `tests/test_working_files_publish.py`: only approved ordinary files are copied; nothing is deleted unasked; a
+  manifest that reaches outside is refused; output carries no file name.
+- `tests/test_planning_mirror.py`: the mirror records the newest branch and the gap, and its old status line is
+  unchanged for the readers that parse it.
+
+Staging and production results are recorded in the planning folder with the acceptance checks of the plan, each with
+its build, identity, time and Codex as the independent reviewer. A local pass is not a staging pass.
+
+## 6. Departures from v0.6, and what is not built
+
+- **Current versions only.** The copy keeps the newest revision of each file. Retained history, the receipts journal
+  and the independent backup are untouched and still required before the store becomes the original.
+- **Copies, one way.** The workstation holds the originals. Nothing flows back.
+- **Planning workspace only.** The professional workspace is registered but not copied or served.
+- **Read only.** No create, revise or new artifacts.
+- **No Files panel.** Chat only.
+- **Filed copies are not searched by this tool.** The partners read them with the planning read they already have;
+  this tool reports the filed view's state.
+- **Word and PDF are found by name and opened as text; other formats are found by name only.**
+- **A file removed on the workstation stays in the store** until the owner prunes it.
+- **The production schedule entry and the production host-script entry** are added with the production step, so
+  production's schedule does not show a job that is not installed.
+- **Withdrawing one partner's grant alone** is not possible with the present register format (it requires both
+  partners on both workspaces); an invalid register refuses both.
+
+## 7. Before production
+
+The owner's approvals from the plan: the first manifest of real folders, the read-only consent for production, the
+grants, real files on staging, then production itself, with issue 977 as the ticket. The staging consent made for the
+earlier probes carries write scopes; a read-only consent replaces it before real files are used.
+
+## 8. Staging swap tool: a read-only mount in the same swap (added 25 December)
+
+The two tool services need the copy mounted read-only, and the hand-promotion swap (`scripts/staging/clone_container.py`)
+could only copy the mounts a container already had. It now takes `--mount-ro /host/path:/container/path`, and
+`promote_candidate.sh` passes `PORTAL_MOUNT_RO` and `SCHEDULER_MOUNT_RO` to it. It adds a read-only view only: a
+relative path, a missing source, or a destination already mounted is refused before anything stops. There is no way
+to add a writable mount. Checked by `tests/staging/test_clone_container.py`. Not yet used on a host.

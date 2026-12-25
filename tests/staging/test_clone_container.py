@@ -154,3 +154,20 @@ def test_the_wait_covers_the_first_health_check(monkeypatch):
     ok, waited = _waits(monkeypatch, {"Interval": 180 * second, "StartPeriod": 30 * second}, 10_000)
     assert not ok and 270 <= waited <= 280
     assert _waits(monkeypatch, {}, 10_000)[1] == 162                    # never shorter than before
+
+
+def test_a_read_only_mount_can_be_added_and_nothing_wider():
+    from scripts.staging.clone_container import Refused, read_only_mounts
+    import pytest
+    portal = _portal()
+    extra = read_only_mounts(["/host/copy:/app/runtime/working-files"], portal, exists=lambda p: True)
+    assert extra == ["-v", "/host/copy:/app/runtime/working-files:ro"]
+    cmd, _ = run_command("minimoi-portal", portal, "sha256:new", "/tmp/e.env", None, extra)
+    assert "/host/copy:/app/runtime/working-files:ro" in cmd
+    taken = (portal.get("Mounts") or [{"Destination": "/x"}])[0]["Destination"]
+    portal.setdefault("Mounts", []).append({"Destination": "/x", "Type": "bind", "Source": "/s"})
+    for bad in ("/host/copy:" + taken, "relative:/a", "/a:relative", "/a:/b:rw", "/a/../b:/c", "/a"):
+        with pytest.raises(Refused):
+            read_only_mounts([bad], portal, exists=lambda p: True)
+    with pytest.raises(Refused):
+        read_only_mounts(["/missing:/a"], portal, exists=lambda p: False)
