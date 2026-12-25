@@ -89,7 +89,7 @@ def test_master_key_is_withheld_once_cos_has_its_own():
     assert line.startswith("MINIMOI_MODEL_GATEWAY_KEY=${COS_AGENT_MASTER_KEY-${MINIMOI_MODEL_GATEWAY_KEY:?")
 
 
-def _apply(tmp_path, key_text, master):
+def _apply(tmp_path, key_text, master, **extra):
     script = (REPO / "docker/cos-agent-a/apply-config.sh").read_text()
     shutil.copy(REPO / "docker/cos-agent-a/openclaw.json", tmp_path)
     (tmp_path / "AGENTS.md").write_text("# policy")
@@ -101,7 +101,7 @@ def _apply(tmp_path, key_text, master):
     if key_text is not None:
         keyfile.write_text(key_text)
     env = {"PATH": os.environ["PATH"], "OPENCLAW_CONFIG_PATH": str(tmp_path / "state/openclaw.json"),
-           "COS_GATEWAY_KEY_FILE": str(keyfile)}
+           "COS_GATEWAY_KEY_FILE": str(keyfile), **extra}
     if master is not None:
         env["MINIMOI_MODEL_GATEWAY_KEY"] = master
     return subprocess.run(["sh", str(tmp_path / "apply.sh"), "sh", "-c", 'printf %s "$MINIMOI_MODEL_GATEWAY_KEY"'],
@@ -119,6 +119,21 @@ def test_apply_config_falls_back_to_master_and_refuses_bad_or_no_key(tmp_path):
     assert got.returncode == 0 and got.stdout == "sk-mastermaster0123456" and "master" in got.stderr
     assert _apply(tmp_path, "not-a-key", "sk-mastermaster0123456").returncode == 1
     assert _apply(tmp_path, None, "").returncode == 1
+
+
+@pytest.mark.parametrize("key_file,env_key,capped,said", [
+    ("sk-cosownkey0123456789\n", "sk-mastermaster0123456", None, "CoS's own capped key (key file)"),
+    ("sk-cosownkey0123456789\n", "sk-otherownkey01234567", "1", "CoS's own capped key (key file)"),
+    ("sk-mastermaster0123456\n", "sk-mastermaster0123456", None, "master (the CoS key file holds the same key)"),
+    (None, "sk-cosownkey0123456789", "1", "CoS's own capped key (setting COS_MODEL_GATEWAY_KEY)"),
+    (None, "sk-mastermaster0123456", None, "master (no CoS key file, no COS_MODEL_GATEWAY_KEY)"),
+    (None, "sk-mastermaster0123456", "0", "master (no CoS key file, no COS_MODEL_GATEWAY_KEY)"),
+])
+def test_the_start_log_names_where_her_key_comes_from_and_never_the_key(tmp_path, key_file, env_key, capped, said):
+    got = _apply(tmp_path, key_file, env_key, **({} if capped is None else {"COS_GATEWAY_KEY_CAPPED": capped}))
+    assert got.returncode == 0 and got.stdout == (key_file or env_key).strip()
+    assert [line for line in got.stderr.splitlines() if "gateway key" in line] == [f"cos-agent-a: gateway key: {said}"]
+    assert "sk-" not in got.stderr
 
 
 def test_cos_prod_script_parses_and_never_prints_the_key():

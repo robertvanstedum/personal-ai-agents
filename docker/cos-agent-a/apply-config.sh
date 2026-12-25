@@ -85,16 +85,24 @@ COS_KEY_FILE="${COS_GATEWAY_KEY_FILE:-/run/cos-key/key}"
 if [ -r "$COS_KEY_FILE" ]; then
   cos_key=$(head -n 1 "$COS_KEY_FILE" | tr -d '[:space:]')
   if printf '%s' "$cos_key" | grep -Eq '^sk-[A-Za-z0-9_-]{16,200}$'; then
+    if [ "$cos_key" = "${MINIMOI_MODEL_GATEWAY_KEY:-}" ] && [ "${COS_GATEWAY_KEY_CAPPED:-}" != 1 ]; then
+      echo "cos-agent-a: gateway key: master (the CoS key file holds the same key)" >&2
+    else
+      echo "cos-agent-a: gateway key: CoS's own capped key (key file)" >&2
+    fi
     MINIMOI_MODEL_GATEWAY_KEY="$cos_key"
     export MINIMOI_MODEL_GATEWAY_KEY
-    echo "cos-agent-a: gateway key: CoS's own capped key" >&2
   else
     echo "cos-agent-a: gateway key file is not a gateway virtual key; refusing to start" >&2
     exit 1
   fi
   cos_key=""
+elif [ -n "${MINIMOI_MODEL_GATEWAY_KEY:-}" ] && [ "${COS_GATEWAY_KEY_CAPPED:-}" = 1 ]; then
+  # A host may pass her own key by environment instead: docker-compose.staging-cos-key.yml puts COS_MODEL_GATEWAY_KEY in
+  # MINIMOI_MODEL_GATEWAY_KEY and sets this mark. From in here only the mark tells it from the master key.
+  echo "cos-agent-a: gateway key: CoS's own capped key (setting COS_MODEL_GATEWAY_KEY)" >&2
 elif [ -n "${MINIMOI_MODEL_GATEWAY_KEY:-}" ]; then
-  echo "cos-agent-a: gateway key: master (no CoS key file)" >&2
+  echo "cos-agent-a: gateway key: master (no CoS key file, no COS_MODEL_GATEWAY_KEY)" >&2
 else
   echo "cos-agent-a: no gateway key at all (no CoS key file and no master key); refusing to start" >&2
   exit 1

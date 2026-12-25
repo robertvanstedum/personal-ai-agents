@@ -2036,6 +2036,10 @@ conversation's last turn. It can make several requests, each with the conversati
 - On a plan route it uses the subscription's allowance.
 - On a host without her own key, the start falls back to the gateway's master key, as before. Reviews would then have no cap of hers. Check that the
   log says `gateway key: CoS's own capped key`.
+- **That line was wrong on staging.** It said `master (no CoS key file)` although she had her own key, because it looked only at the key file. Staging passes the
+  key by environment: `docker-compose.staging-cos-key.yml` puts `COS_MODEL_GATEWAY_KEY` in `MINIMOI_MODEL_GATEWAY_KEY` and sets the mark `COS_GATEWAY_KEY_CAPPED=1`. The line now names
+  the source: `CoS's own capped key (key file)`, `CoS's own capped key (setting COS_MODEL_GATEWAY_KEY)`, or `master (…)` with the reason. A key file that holds the master key is
+  called master too. In the container only the mark tells her own key from the master key, so the line is as true as the mark. Which key is used has not changed.
 
 **Where the drafts are.** `/home/node/.openclaw/agents/cos-agent-a/agent/workshop-skills/.drafts/<skill>-<8 characters>/`, with `SKILL.md` and `.reason`.
 The folder has one `agent` more than Master Craftsman's, because his config sets the folder and hers doesn't. At most 50 wait per agent. At 50 nothing new
@@ -2048,15 +2052,26 @@ her image has no Claude program, and `plan-access.cjs` accepts only OpenAI model
 | Route | Names | Drafts |
 |---|---|---|
 | Grok tiers | `minimoi-xai-strong` (production's default), `-strong-deep`, `-strong-light`, `-mid`, `-low` | Yes, by the source |
-| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | Yes, by the source |
+| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none today, refused at code mode's `exec` (below). With it off: yes, by the source |
 | Her gateway role, on a host without a plan | `minimoi-cos-agent` | Expected: called the same way as the Grok tiers |
 | Paid routes a turn can switch to | `minimoi-openai-strong`, `-mid`, `-low`; `minimoi-anthropic-strong`, `-mid`, `-low` | Expected: called the same way as the Grok tiers |
 | Claude plan | `plan-anthropic-strong`, `plan-anthropic-mid` | None, and not hers today |
 
 **With depth proof on (`MINIMOI_DEPTH_PROOF`).** The rule of section 20 works for her as it is. It names no agent and no plugin: it takes the agent from the call
 and compares the run's name and session. Her image copies the same file, `core/model_routes/runtime_proof.cjs`, and `cos-bound` asks it first and
-its own gate second. So a review of `cos-agent-a` may save a draft and nothing else. The meeting agents stay refused, by `cos-bound`'s own list. As for Master Craftsman, the
-review's `list` and `view` are refused too, so she may propose something she already has.
+its own gate second. So a review of `cos-agent-a` may `list`, `view` and save a `draft`, and nothing else. The meeting agents stay refused, by `cos-bound`'s own list.
+Every refusal leaves one line in the container's log, `cos-bound: tool call refused {…}`, with the words of section 20. One more rule is hers: `meeting_tools`.
+
+**What staging showed (b8fb7403c, 25 December): no draft from four conversations.** Three were web chats on `openai/gpt-6-sol`, one was held by command line on a Grok tier. For
+the last web chat OpenClaw's debug log was on. A review started about 30 seconds after the answer and made two model requests. Its one tool call was refused
+(`before_tool_call block=true decided by cos-bound`), and it ended with nothing saved. The log names neither the tool nor the reason.
+
+- **On the OpenAI plan route the refused call was almost certainly code mode's `exec`,** not `skill_workshop` directly. By the source GPT-6 models get only `exec` and `wait`
+  (section 20). Staging's own count agrees: in the two web chats whose calls were counted, `gpt-6-sol` made 28 calls each, all named `exec`, while it read files one by one. The same work on the Grok tier was
+  counted as `read` and `ls`. What the program inside `exec` would have done is not known; OpenClaw's instructions say `list` first.
+- **So allowing `list` and `view` does not by itself give drafts on that route** while depth proof is on. It helps where `skill_workshop` is called directly, as on the Grok tiers.
+  Letting reviews through code mode is a decision that is still open (section 20).
+- **Why the Grok conversation gave no draft is not known.** No debug log was on. The review may not have run, may have been refused at `list`, or may have found nothing to save.
 
 One way to a host missed the file. The quick staging update (`beta_dev_deploy.py update`) copies only listed files into the running image, and this file was
 on neither partner's list. The new plugin would have run beside the old rules, and those refuse every draft. It is now listed for both. A
@@ -2111,11 +2126,15 @@ Then on B, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
 7. Before the draft test, compare the checksum of `/opt/minimoi/runtime-proof.cjs` in the container with `core/model_routes/runtime_proof.cjs` of the commit. An older file
    refuses every draft when depth proof is on.
 8. With `MINIMOI_DEPTH_PROOF` as the host sets it, not changed for the test: note the spend of her key, hold a conversation of 10 or more model calls with a lesson in it, then
-   wait a minute. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. A review may rightly save nothing: try up to three times. In the log,
-   `experience review skipped: reason=…` says why there was none, and `skill experience review failed` is a fault. No line at all means fewer than 10 model
-   calls, or not quiet yet. Then read the spend again: the difference includes the review. Do this on a Grok tier and on the OpenAI plan route.
-9. If the host has depth proof off, step 8 once more on a Grok tier with it on. With it on, a normal turn still gets its receipt. The review's `list` or `view` may be
-   refused, with a reason that names `action=draft`. "Runtime turn tracking is unavailable" for a review is a fault.
+   wait a minute. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. Then read the spend again: the difference includes the review. Do this on a Grok tier first,
+   then on the OpenAI plan route. **After every try without a draft, read the refusals before trying again:**
+   `docker logs <container> 2>&1 | grep 'tool call refused' | grep '"review":true'`. What each line means is in section 20, step 6. In short:
+   - `"tool":"exec","code_mode":true,"rule":"proof_review"`: stopped at code mode, expected on the OpenAI plan route with depth proof on. More tries give the same. If instead the line there
+     names `skill_workshop`, section 20 is wrong about code mode.
+   - `list`, `view` or `draft` with `proof_review`, or any `proof_untracked`: a fault.
+   - No line: nothing was refused. `experience review skipped: reason=…` in the debug log says why there was no review, and `skill experience review failed` is a fault. No line at all
+     there either means fewer than 10 model calls, or not quiet yet. A review may also rightly save nothing: try up to three times.
+9. If the host has depth proof off, step 8 once more on a Grok tier with it on. With it on, a normal turn still gets its receipt.
 10. Ask her to create a skill directly. Expect a refusal that names `action=draft`, and no skill.
 11. Call `skill_library` directly for each agent (the gateway's `tools.invoke`, action `list`). Expect a refusal, normally "Tool not available": the deny answers first.
 12. Hold a meeting of 10 or more model calls. Expect no draft and no `workshop-skills` folder under `cos-meeting`.
@@ -2128,5 +2147,6 @@ read-only where the conversation is, and it then only suggests in words.
 
 **Tests.** `tests/cos/test_cos_skill_workshop.py` runs the real start script from each starting state in each model mode, twice, with every config and job it
 must refuse. What the gateway does to the file is a stand-in written from OpenClaw's source. `tests/cos/cos_bound_plugin.test.mjs`: the gate, and, with
-depth proof on, that a review's draft passes for her conversation agent and nothing else does. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
+depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent and nothing else does, and that each refusal is one line without arguments.
+`tests/cos/test_cos_access_mounts.py`: the start log's line for each source of her gateway key. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
 `tests/cos/test_cos_agent_a_runtime_config.py`: the rule "no model turn unasked" now allows this one kind, and names what stays forbidden.

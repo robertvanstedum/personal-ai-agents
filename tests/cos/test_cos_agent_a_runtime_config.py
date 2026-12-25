@@ -325,7 +325,7 @@ def test_unchanged_or_fresh_volume_starts_without_a_replaced_copy(tmp_path):
     assert not (fresh / "openclaw.json.replaced-by-image").exists()
     # Only what she may do by herself and the key line (which key, never its value): no replaced-config notice.
     assert result.stderr == ("cos-agent-a: Skill Workshop: mode propose; no heartbeat, no scheduled jobs\n"
-                             "cos-agent-a: gateway key: master (no CoS key file)\n")
+                             "cos-agent-a: gateway key: master (no CoS key file, no COS_MODEL_GATEWAY_KEY)\n")
 
 
 COS_MODEL_ROUTES = ["minimoi-gateway/minimoi-cos-agent"]

@@ -17,6 +17,28 @@ export function backendCallId(toolCallId) {
   return BACKEND_CALL_ID.test(toolCallId) ? toolCallId : 'sha256:' + createHash('sha256').update(toolCallId).digest('hex');
 }
 
+// Every action of OpenClaw 2026.12.16's two skill tools. The action comes from the model, so only a word on this list is logged.
+const SKILL_ACTIONS = new Set(['list', 'view', 'create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'draft', 'discard',
+  'read', 'update', 'share', 'unshare', 'transfer', 'activate', 'remove', 'rollback']);
+/** One log line for each tool call a before_tool_call rule refuses: the tool, the action if it is a skill tool, the rule, and
+ *  whether the run is named as a Skill Workshop review (specs/mm13-path2.md section 20). Names only: never an argument, a text, an
+ *  id or a session key; a word that is no known action is logged as "other". code_mode tells the exec that runs the model's
+ *  own code, inside which the other tools are called, from the shell. Never throws. */
+export function refusalLog(plugin, write = line => console.warn(line)) {
+  return (rule, event, ctx) => {
+    try {
+      const tool = event?.toolName, run = ctx?.runId ?? event?.runId;
+      const line = {tool: typeof tool === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'unnamed'};
+      if (tool === 'skill_workshop' || tool === 'skill_library') {
+        const action = event.params?.action;
+        line.action = action === undefined ? 'none' : SKILL_ACTIONS.has(action) ? action : 'other';
+      }
+      if (event?.toolKind === 'code_mode_exec') line.code_mode = true;
+      write(`${plugin}: tool call refused ${JSON.stringify({...line, rule, review: typeof run === 'string' && run.startsWith('skill-workshop-review:')})}`);
+    } catch { /* a report never changes the refusal */ }
+  };
+}
+
 export function runSealer(key = randomBytes(32)) {
   if (!Buffer.isBuffer(key) || key.length < 32) throw new Error('MiniMoi run seal key invalid');
   const mac = (run, call, agent, session) =>

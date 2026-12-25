@@ -18,7 +18,7 @@ def _block(source: str, start: str) -> str:
 
 
 @pytest.mark.parametrize("start", ["export function runSealer", "export function tokenFromFile",
-                                   "async function boundedJson(response)"])
+                                   "async function boundedJson(response)", "// Every action of OpenClaw"])
 def test_shared_security_code_matches_mc(start):
     assert _block(COS.read_text(), start) == _block(MC.read_text(), start)
 

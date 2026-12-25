@@ -11,7 +11,7 @@
  * offered. cos-agent-a keeps native exec in owner turns (Q1), so its exec can read the credential: the recorded
  * residual. Its tools are offered only when the operator lists it in acceptCredentialReadableBy.
  */
-import {runBoundSealer, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
+import {runBoundSealer, refusalLog, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
 import {randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
 
@@ -28,6 +28,7 @@ const BINDINGS = Symbol.for('cos-bound/run-bindings/v1');
 globalThis[BINDINGS] ??= new Map();
 const PROCESS_SEALER = runBoundSealer({key: globalThis[STATE].sealKey, entries: globalThis[BINDINGS],
   onRefuse: detail => console.warn('cos-bound: seal refused ' + JSON.stringify(detail))});
+const refused = refusalLog('cos-bound');
 const UNKNOWN = 'CoS could not confirm what happened. Do not repeat it; tell Robert.';
 // Code mode hands the model's code a tool's details and never its content, so its words go in both.
 const text = (s, details) => ({content: [{type: 'text', text: s}], details: {message: s, ...details}});
@@ -244,9 +245,10 @@ export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, 
  *  change, archive or restore a skill at once, and discard a draft nobody has read. So these are the only actions any agent here
  *  gets; an action not named is refused. Its sister tool skill_library only publishes, so it is refused whole. */
 const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
-export function workshopGate(event) {
+export function workshopGate(event, ctx) {
   const name = event?.toolName;
   if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
+  refused('skill_gate', event, ctx);
   return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
 }
 
@@ -259,12 +261,19 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
     const agentId = ctx?.agentId, sessionKey = ctx?.sessionKey;
     const runId = ctx?.runId ?? event?.runId, toolCallId = ctx?.toolCallId ?? event?.toolCallId;
     if (Object.hasOwn(RESTRICTED, agentId) && !RESTRICTED[agentId].has(name)) {
+      refused('meeting_tools', event, ctx);
       return {block: true, blockReason: 'This tool is not available in this meeting'};
     }
     if (BOUND.has(name)) {
-      if (!allowed.has(agentId)) return {block: true, blockReason: 'CoS tools are not available to this agent'};
+      if (!allowed.has(agentId)) {
+        refused('agent_not_allowed', event, ctx);
+        return {block: true, blockReason: 'CoS tools are not available to this agent'};
+      }
       const params = sealer.seal(event.params, {runId, toolCallId, agentId, sessionKey, toolName: name});
-      if (!params) return {block: true, blockReason: 'CoS could not confirm which turn this call belongs to'};
+      if (!params) {
+        refused('turn_not_confirmed', event, ctx);       // the sealer's own line, "seal refused", says which check failed
+        return {block: true, blockReason: 'CoS could not confirm which turn this call belongs to'};
+      }
       return {params};
     }
     if (NATIVE.has(name) && allowed.has(agentId) && url) {
@@ -278,7 +287,7 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
         body: JSON.stringify({tool: name, target: target === null ? null : String(target).slice(0, 500)})})
         .then(r => r.body?.cancel().catch(() => {}), () => {});
     }
-    return workshopGate(event);                        // never blocks a native call (Q1), always a skill change
+    return workshopGate(event, ctx);                        // never blocks a native call (Q1), always a skill change
   };
 }
 
@@ -356,7 +365,7 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   const toolsHook = hook({agents, url, token});
   if (process.env.MINIMOI_DEPTH_PROOF === '1') {
     const {tracker} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
-    const proof = tracker({instance: INSTANCE, publish: async evidence => {
+    const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
       const response = await fetch(`${url.href}/terminal`, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: headers(token, {sessionKey: evidence.session, agentId: evidence.agent, run: evidence.run, toolCallId: '', instance: INSTANCE}),
         body: JSON.stringify(evidence)});

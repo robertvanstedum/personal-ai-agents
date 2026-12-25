@@ -250,7 +250,33 @@ test('the skill gate is there without the credential, and with this plugin switc
 });
 
 // specs/mm13-path2.md section 21: the plugin as it registers itself, with the depth-proof rules her image shares with MC's.
-test('with depth proof on, a review of her own conversations may save a draft, and nothing else gets through', async t => {
+const PRIVATE = 'PRIVATE-WORDS';
+/** Runs fn and gives back what it wrote with console.warn. */
+function warned(fn) {
+  const lines = [], real = console.warn;
+  console.warn = (...a) => lines.push(a.join(' '));
+  try { fn(); } finally { console.warn = real; }
+  return lines;
+}
+test('a refusal is one line with names only: tool, skill action, rule, review; never an argument, an id or a session', () => {
+  const h = hook({sealer: runSealer(Buffer.alloc(32, 7)), agents: ['cos-agent-a', 'cos-meeting'], url: endpointUrl(ENDPOINT), token: TOKEN, fetchImpl: fakeFetch()});
+  const ctx = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'call-secret'};
+  const params = {action: 'create', name: PRIVATE, content: PRIVATE, command: PRIVATE};
+  const cases = [
+    [{toolName: 'skill_workshop', params}, ctx, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params}, {...ctx, runId: 'skill-workshop-review:x'}, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":true}'],
+    [{toolName: 'skill_library', params: {action: 'share'}}, ctx, '{"tool":"skill_library","action":"share","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params: {action: PRIVATE}}, ctx, '{"tool":"skill_workshop","action":"other","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop'}, ctx, '{"tool":"skill_workshop","action":"none","rule":"skill_gate","review":false}'],
+    [{toolName: 'exec', params}, {...ctx, agentId: 'cos-meeting'}, '{"tool":"exec","rule":"meeting_tools","review":false}'],
+    [{toolName: 'cos_actions', params}, {...ctx, agentId: 'main'}, '{"tool":"cos_actions","rule":"agent_not_allowed","review":false}'],
+    [{toolName: 'cos_actions', params}, {...ctx, runId: 'run-1'}, '{"tool":"cos_actions","rule":"turn_not_confirmed","review":false}'],
+  ];
+  for (const [event, c, line] of cases) assert.deepEqual(warned(() => assert.equal(h(event, c).block, true)), ['cos-bound: tool call refused ' + line]);
+  assert.deepEqual(warned(() => { h({toolName: 'exec', params}, ctx); h({toolName: 'skill_workshop', params: {...params, action: 'draft'}}, ctx); }), []);
+});
+
+test('with depth proof on, a review of her own conversations may list, view and save a draft, and nothing else gets through', async t => {
   const dir = mkdtempSync(realpathSync(tmpdir()) + '/cos-bound-'), saved = {proof: process.env.MINIMOI_DEPTH_PROOF, module: process.env.MINIMOI_RUNTIME_PROOF_MODULE, fetch: globalThis.fetch};
   t.after(() => {
     rmSync(dir, {recursive: true});
@@ -271,13 +297,20 @@ test('with depth proof on, a review of her own conversations may save a draft, a
     // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
     sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
   const call = (toolName, params, ctx = reviewOf('cos-agent-a')) => hooks.before_tool_call[0]({toolName, params}, ctx);
-  assert.equal(call('skill_workshop', {action: 'draft', name: 'x'}), undefined);
-  for (const action of ['list', 'view', 'create', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
-  for (const tool of ['skill_library', 'exec', 'write', 'cos_actions', 'cos_send_telegram']) assert.equal(call(tool, {action: 'draft'}).block, true);
-  for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(call('skill_workshop', {action: 'draft'}, reviewOf(agentId)).blockReason, /not available in this meeting/);
+  for (const action of ['list', 'view', 'draft']) assert.equal(call('skill_workshop', {action, name: 'x'}), undefined);
+  for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
+  for (const tool of ['skill_library', 'exec', 'wait', 'write', 'cos_actions', 'cos_send_telegram'])
+    for (const action of ['list', 'view', 'draft']) assert.equal(call(tool, {action}).block, true);
+  // Each refusal is one line that names what was refused, and on a GPT-6 model that is code mode's exec.
+  const said = (event, ctx = reviewOf('cos-agent-a')) => warned(() => assert.equal(hooks.before_tool_call[0](event, ctx).block, true));
+  assert.deepEqual(said({toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}), ['cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}']);
+  assert.deepEqual(said({toolName: 'skill_workshop', params: {action: 'patch', name: PRIVATE}}), ['cos-bound: tool call refused {"tool":"skill_workshop","action":"patch","rule":"proof_review","review":true}']);
+  assert.deepEqual(said({toolName: 'skill_workshop', params: {action: 'list'}}, {...reviewOf('cos-agent-a'), sessionKey: SESSION}), ['cos-bound: tool call refused {"tool":"skill_workshop","action":"list","rule":"proof_untracked","review":true}']);
+  for (const agentId of ['cos-meeting', 'cos-closed']) for (const action of ['list', 'view', 'draft'])
+    assert.match(call('skill_workshop', {action}, reviewOf(agentId)).blockReason, /not available in this meeting/);
   // The session of her conversation, or another agent's review session, does not make a run a review.
-  for (const sessionKey of [SESSION, reviewOf('mc-chat').sessionKey])
-    assert.match(call('skill_workshop', {action: 'draft'}, {...reviewOf('cos-agent-a'), sessionKey}).blockReason, /tracking is unavailable/);
+  for (const sessionKey of [SESSION, reviewOf('mc-chat').sessionKey]) for (const action of ['list', 'view', 'draft'])
+    assert.match(call('skill_workshop', {action}, {...reviewOf('cos-agent-a'), sessionKey}).blockReason, /tracking is unavailable/);
   // A normal turn is proved as before, and the skill gate still holds in it.
   const turn = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'c1'};
   assert.match(call('skill_workshop', {action: 'draft'}, turn).blockReason, /tracking is unavailable/);
