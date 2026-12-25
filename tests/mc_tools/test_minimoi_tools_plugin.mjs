@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync, chmodSync, realpathSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, workshopGate, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
+import plugin, {toolFactory, checkArguments, checkBoardValue, endpointUrl, tokenFromFile, observeHost, runSealer, sealHook, workshopGate, refusalLog, SEAL, announcer} from '../../services/mc_operations/plugins/minimoi-tools/index.mjs';
 
 const TOKEN = 'k'.repeat(40);
 const SESSION = 'agent:mc-chat:openai-user:guild-mc:' + 'a'.repeat(32);
@@ -378,6 +378,82 @@ test('the skill gate is there even when the MiniMoi credential is missing', () =
   plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: '/nonexistent/token'},
                    on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
   assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+});
+
+/** Runs fn and gives back what it wrote with console.warn. */
+function warned(fn) {
+  const lines = [], real = console.warn;
+  console.warn = (...a) => lines.push(a.join(' '));
+  try { fn(); } finally { console.warn = real; }
+  return lines;
+}
+const PRIVATE = 'PRIVATE-WORDS';
+const REVIEW_RUN = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+// The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+const reviewOf = agentId => ({agentId, runId: REVIEW_RUN, toolCallId: 'r1',
+  sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
+
+test('a refusal is one line with names only: tool, skill action, rule, review; never an argument, an id or a session', () => {
+  const hook = sealHook({sealer: runSealer(), tools: ['minimoi_guest_requests'], agents: ['mc-chat']});
+  const ctx = {agentId: 'mc-chat', sessionKey: SESSION, runId: RUN, toolCallId: 'call-secret'};
+  const params = {action: 'create', name: PRIVATE, content: PRIVATE, reason: PRIVATE};
+  const cases = [
+    [{toolName: 'skill_workshop', params}, ctx, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params}, {...ctx, runId: REVIEW_RUN}, '{"tool":"skill_workshop","action":"create","rule":"skill_gate","review":true}'],
+    [{toolName: 'skill_library', params: {action: 'share', name: PRIVATE}}, ctx, '{"tool":"skill_library","action":"share","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params: {action: PRIVATE}}, ctx, '{"tool":"skill_workshop","action":"other","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop', params: {action: {deep: PRIVATE}}}, ctx, '{"tool":"skill_workshop","action":"other","rule":"skill_gate","review":false}'],
+    [{toolName: 'skill_workshop'}, ctx, '{"tool":"skill_workshop","action":"none","rule":"skill_gate","review":false}'],
+    [{toolName: 'minimoi_guest_requests', params}, {...ctx, agentId: 'main'}, '{"tool":"minimoi_guest_requests","rule":"agent_not_allowed","review":false}'],
+    [{toolName: 'minimoi_guest_requests', params}, {...ctx, runId: 'run-1'}, '{"tool":"minimoi_guest_requests","rule":"turn_not_confirmed","review":false}'],
+  ];
+  for (const [event, c, line] of cases) assert.deepEqual(warned(() => assert.equal(hook(event, c).block, true)), ['minimoi-tools: tool call refused ' + line]);
+  assert.deepEqual(warned(() => { hook({toolName: 'read', params}, ctx); hook({toolName: 'skill_workshop', params: {...params, action: 'draft'}}, ctx); }), []);
+  const lines = [], log = refusalLog('p', l => lines.push(l));
+  log('r', {toolName: `x ${PRIVATE}`, params}, ctx);                                       // not a tool's name
+  log('r', {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}, ctx);
+  assert.deepEqual(lines, ['p: tool call refused {"tool":"unnamed","rule":"r","review":false}', 'p: tool call refused {"tool":"exec","code_mode":true,"rule":"r","review":false}']);
+  assert.doesNotThrow(() => refusalLog('p', () => { throw Error('log is gone'); })('r', {}, ctx));
+});
+
+test('with depth proof on, a review may list, view and draft, and every other call is refused with one line', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mc-tools-'))), file = join(dir, 'token');
+  writeFileSync(file, 'q'.repeat(40) + '\n'); chmodSync(file, 0o600);
+  const names = ['MINIMOI_DEPTH_PROOF', 'MINIMOI_RUNTIME_PROOF_MODULE', 'OPENCLAW_STATE_DIR'], saved = names.map(n => process.env[n]), realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    names.forEach((n, i) => { if (saved[i] === undefined) delete process.env[n]; else process.env[n] = saved[i]; });
+  });
+  process.env.MINIMOI_DEPTH_PROOF = '1';
+  process.env.OPENCLAW_STATE_DIR = dir;
+  delete process.env.MINIMOI_RUNTIME_PROOF_MODULE;                   // the repository's file, the one his Dockerfile copies
+  globalThis.fetch = async () => json(200, {status: 'recorded'});
+  const hooks = {};
+  plugin.register({pluginConfig: {enabled: true, endpoint: 'http://127.0.0.1:5011/internal/mc/v1/tools', tokenFile: file, tools: ['minimoi_guest_requests']},
+                   on: (name, handler) => { (hooks[name] ??= []).push(handler); }, registerTool: () => {}});
+  assert.equal(hooks.before_tool_call.length, 1);
+  const refusal = (toolName, params, ctx) => {
+    let out;
+    const lines = warned(() => { out = hooks.before_tool_call[0]({toolName, params}, ctx); });
+    if (out === undefined) { assert.deepEqual(lines, []); return undefined; }
+    assert.equal(out.block, true);
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.doesNotMatch(lines[0], /PRIVATE|agent:|55555555/);
+    return JSON.parse(lines[0].replace('minimoi-tools: tool call refused ', ''));
+  };
+  for (const agentId of ['mc-chat', 'mc-agent']) {
+    const review = reviewOf(agentId);
+    for (const action of ['list', 'view', 'draft']) assert.equal(refusal('skill_workshop', {action, name: PRIVATE, content: PRIVATE}, review), undefined);
+    for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard'])
+      assert.deepEqual(refusal('skill_workshop', {action, name: PRIVATE}, review), {tool: 'skill_workshop', action, rule: 'proof_review', review: true});
+    assert.deepEqual(refusal('skill_library', {action: 'list'}, review), {tool: 'skill_library', action: 'list', rule: 'proof_review', review: true});
+    for (const tool of ['exec', 'wait', 'read', 'write', 'minimoi_guest_requests'])
+      assert.deepEqual(refusal(tool, {action: 'draft', command: PRIVATE}, review), {tool, rule: 'proof_review', review: true});
+  }
+  for (const action of ['list', 'view', 'draft']) {                  // a normal session, or another agent's review session, is no review's
+    for (const wrong of [{sessionKey: SESSION}, {sessionKey: reviewOf('mc-agent').sessionKey}, {agentId: 'mc-agent'}])
+      assert.deepEqual(refusal('skill_workshop', {action}, {...reviewOf('mc-chat'), ...wrong}), {tool: 'skill_workshop', action, rule: 'proof_untracked', review: true});
+  }
 });
 
 test('registering wires the sealing hook together with the tools', () => {
