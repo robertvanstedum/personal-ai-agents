@@ -2151,7 +2151,7 @@ her image has no Claude program, and `plan-access.cjs` accepts only OpenAI model
 | Route | Names | Drafts |
 |---|---|---|
 | Grok tiers | `minimoi-xai-strong` (production's default), `-strong-deep`, `-strong-light`, `-mid`, `-low` | Yes, by the source |
-| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none today, refused at code mode's `exec` (below). With it off: yes, by the source |
+| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none today, refused at code mode's `exec`, on purpose (below). With it off: yes, by the source |
 | Her gateway role, on a host without a plan | `minimoi-cos-agent` | Expected: called the same way as the Grok tiers |
 | Paid routes a turn can switch to | `minimoi-openai-strong`, `-mid`, `-low`; `minimoi-anthropic-strong`, `-mid`, `-low` | Expected: called the same way as the Grok tiers |
 | Claude plan | `plan-anthropic-strong`, `plan-anthropic-mid` | None, and not hers today |
@@ -2169,7 +2169,11 @@ the last web chat OpenClaw's debug log was on. A review started about 30 seconds
   (section 20). Staging's own count agrees: in the two web chats whose calls were counted, `gpt-6-sol` made 28 calls each, all named `exec`, while it read files one by one. The same work on the Grok tier was
   counted as `read` and `ls`. What the program inside `exec` would have done is not known; OpenClaw's instructions say `list` first.
 - **So allowing `list` and `view` does not by itself give drafts on that route** while depth proof is on. It helps where `skill_workshop` is called directly, as on the Grok tiers.
-  Letting reviews through code mode is a decision that is still open (section 20).
+  Staging's log has since named the refused call: `cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}`.
+- **Looked at and kept closed (25 December).** Author: Claude Code builder. Calls from inside code mode do meet her gate: staging refused a `skill_workshop` create and an `apply_patch` into a skills folder there,
+  each under its own name. But the program that makes the calls is not contained by the engine her image uses, and OpenClaw says so itself. So a review still may not call `exec` or `wait`, and no code changed.
+  Section 20, "Looked at and kept closed", has the reasons, the sources and the three ways on. It matters more for her where her chats run on GPT-6, as on staging: those give no draft while depth proof is on.
+  The recommended way is the isolated engine for `cos-agent-a`, with a check at her start.
 - **Why the Grok conversation gave no draft is not known.** No debug log was on. The review may not have run, may have been refused at `list`, or may have found nothing to save.
 
 One way to a host missed the file. The quick staging update (`beta_dev_deploy.py update`) copies only listed files into the running image, and this file was
