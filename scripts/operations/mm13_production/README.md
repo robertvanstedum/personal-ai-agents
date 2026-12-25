@@ -90,7 +90,8 @@ The order is fixed, whatever order is typed.
 | `switch` | `MINIMOI_WORK_THREADS`, `MINIMOI_HANDOFF_WORK_CONFIG`, `MINIMOI_THREAD_DELEGATION`, `MINIMOI_THREAD_DELEGATION_SINCE` in `.env` | |
 
 - **Never applied:** 011, 013, 014 and `chat_pair_trial`, a staging trial. 011 makes the database refuse production's portal. A database
-  that holds any part of the trial is refused. 024 is not applied either: Master Craftsman's own release applies it (`mc_prod_db_migrate.sh`).
+  that holds any part of the trial is refused. 024 is not applied either: 1.3 on production
+  does not grant the tool that needs it. It is in the list of `mc_prod_db_migrate.sh`, so it arrives if an operator runs that script.
 - **The password has its own file** because every service on the host reads `.env`. It is not printed and never sent to the database: the
   script sends PostgreSQL's own check value for it.
 - **What was done** stands in the table `minimoi_setup.step_log`. It stays when steps are taken back.
