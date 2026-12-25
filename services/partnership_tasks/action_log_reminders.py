@@ -4,10 +4,13 @@ Runs in the partnership worker, which neither partner's container owns, so a due
 when Chief of Staff or Master Craftsman is off. Each pass:
 
 1. asks the task service which reminders are waiting (ids and dates only; this seat can read no action);
-2. for each, raises one notice at the portal's notice door, keyed by the reminder and its day, then tells the
-   service it was sent. The service checks again at that moment that the reminder is still pending and its action
-   still open;
-3. withdraws the notice of any reminder whose action has closed or whose date has moved.
+2. withdraws the notice of any reminder whose action has closed or whose date has moved;
+3. for each waiting reminder: tells the service a notice is about to go out for that day, raises one notice at the
+   portal's notice door, keyed by the reminder and its day, then tells the service it was sent. Both marks name the
+   day, and the service refuses them if the reminder is no longer pending for that day on an open action.
+
+The service's record of the day comes before the notice, so a notice is never out without a record. If the action
+closes or moves at any point, or the worker stops, the next pass finds that record and withdraws the notice.
 
 A notice never carries a title. It says that an action is due and where to look; the owner reads it on his Actions
 page, signed in.
@@ -76,30 +79,37 @@ def one_pass(client, door) -> dict:
     except TaskServiceUnavailable:
         return report
 
-    def mark(operation, reminder, name):
+    def mark(operation, reminder, day_field):
+        """True: recorded. None: refused, because it changed in between (closed, moved, already marked). False: no answer."""
         stamp = "".join(ch for ch in reminder["updated_at"] if ch.isdigit())
+        day = reminder["due" if day_field == "due" else "notice"]
         try:
-            client.action_log(operation, {"reminder_id": reminder["id"]},
-                              operation_id=f"{name}.{reminder['id']}.{stamp}")
+            client.action_log(operation, {"reminder_id": reminder["id"], day_field: day},
+                              operation_id=f"{operation}.{reminder['id']}.{day}.{stamp}")
             return True
-        except TaskServiceRefused as refused:        # it changed in between (closed, moved, already marked): not ours now
-            _log.info("action log reminders: %s not recorded (%s)", name, refused.code)
+        except TaskServiceRefused as refused:
+            _log.info("action log reminders: %s not recorded (%s)", operation, refused.code)
             return None
         except TaskServiceUnavailable:
             return False
+    # Withdraw first: a reminder whose date moved cannot be sent while its old notice is still out.
+    for reminder in waiting.get("clear", []):
+        if door.resolve(notice_key(reminder["id"], reminder["notice"])) and mark("reminder_cleared", reminder, "notice") is True:
+            report["cleared"] += 1
     for reminder in waiting.get("send", []):
-        key = notice_key(reminder["id"], reminder["due"])
-        if not door.raise_notice(key, words(reminder["due"])):
+        # 1. the service records which day a notice is about to go out for, and refuses if that is no longer the day;
+        # 2. the notice; 3. the mark, checked again. A stop anywhere leaves a record the next pass acts on: the
+        # reminder is still waiting (sent again, to the same notice) or its notice is on the withdraw list.
+        started = mark("reminder_sending", reminder, "due")
+        if started is not True:
+            report["waiting"] += started is False
+            continue
+        if not door.raise_notice(notice_key(reminder["id"], reminder["due"]), words(reminder["due"])):
             report["waiting"] += 1
             continue
-        outcome = mark("reminder_sent", reminder, "sent")
+        outcome = mark("reminder_sent", reminder, "due")
         if outcome is True:
             report["sent"] += 1
-        elif outcome is None:                        # the action closed or moved while the notice went out: take it back
-            door.resolve(key)
-        else:
+        elif outcome is False:
             report["waiting"] += 1
-    for reminder in waiting.get("clear", []):
-        if door.resolve(notice_key(reminder["id"], reminder["notice"])) and mark("reminder_cleared", reminder, "cleared") is True:
-            report["cleared"] += 1
     return report

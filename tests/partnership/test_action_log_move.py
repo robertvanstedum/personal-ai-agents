@@ -83,7 +83,7 @@ def test_every_row_moves_with_the_ids_it_has_and_nothing_differs(hers, tmp_path)
     before, log = hers.fingerprint(), new_log(tmp_path)
     report = MOVE.move(log, hers.store, hers.reminders)
     assert report == {"rows": 5, "moved": 5, "already_moved": 0, "changed_since_move": [], "not_ready": {},
-                      "other_reminders_left": 1}
+                      "other_reminders_left": 1, "dated_without_reminder": []}
     result = MOVE.compare(log, hers.store, hers.reminders)
     assert result["differences"] == []
     assert result["counts"] == {"rows": 5, "comments": 3, "receipts": 10, "reminders": 3, "reminders_sent": 1,
@@ -224,3 +224,48 @@ def test_the_rehearsal_command_prints_ids_and_counts_only(hers, tmp_path, capsys
     assert "quarterly" not in printed and "licence" not in printed
     with pytest.raises(SystemExit):
         MOVE.main(["--store", "x", "--to", "y", "--environment", "prod", "--installation", "home"])
+
+
+def test_a_missing_misplaced_or_unreadable_source_stops_the_run_before_anything_is_written(hers, tmp_path):
+    """Codex's review of dc87796f1: a reminder folder that was not there moved five rows with no reminders and
+    reported no difference."""
+    log, root = new_log(tmp_path), tmp_path / "action-log"
+    before = sorted(p.name for p in root.rglob("*"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    garbled = tmp_path / "garbled"
+    garbled.mkdir()
+    (garbled / "reminders.json").write_text("{not json")
+    other = Hers(tmp_path / "other")
+    other.n = 100                                                                    # so its row has an id of its own
+    other.call("open", title="Somebody else's row", due="2026-12-29")
+    for store, source, why in ((hers.store, tmp_path / "nowhere", "reminder_source_missing"),
+                               (hers.store, empty, "reminder_source_missing"),
+                               (hers.store, garbled, "reminder_source_unreadable"),
+                               (hers.store, None, "reminder_source_not_named"),
+                               (hers.store, other.reminders, "reminders_of_another_store"),
+                               (hers.store, MOVE.NO_REMINDERS, "open_dated_rows_need_a_reminder_source"),
+                               (tmp_path / "no-store", hers.reminders, "store_has_no_row_folder")):
+        for run in (MOVE.move, MOVE.compare):
+            with pytest.raises(MOVE.SourceRefused, match=why):
+                run(log, store, source)
+    assert sorted(p.name for p in root.rglob("*")) == before and log.read(AL.OWNER, "list", {"open_only": False})["total"] == 0
+    assert MOVE.main(["--store", str(hers.store), "--reminders", str(tmp_path / "nowhere"), "--to", str(root),
+                      "--environment", "dev", "--installation", "home"]) == 2
+    report = MOVE.move(log, hers.store, hers.reminders)                                  # the right source, first try
+    assert (report["moved"], report["changed_since_move"], report["dated_without_reminder"]) == (5, [], [])
+    assert MOVE.compare(log, hers.store, hers.reminders)["differences"] == []
+
+
+def test_a_reminder_file_with_nothing_in_it_is_a_source_and_no_source_must_be_said(tmp_path):
+    plain = Hers(tmp_path / "plain")
+    done = plain.call("open", title="No date on this one")
+    (plain.reminders / "reminders.json").parent.mkdir(parents=True, exist_ok=True)
+    (plain.reminders / "reminders.json").write_text('{"reminders": []}')
+    log = new_log(tmp_path)
+    assert MOVE.move(log, plain.store, plain.reminders)["moved"] == 1
+    assert MOVE.move(new_log(tmp_path), plain.store, MOVE.NO_REMINDERS)["already_moved"] == 1
+    dated = plain.call("open", title="Dated, and her reminder file does not know it", due="2027-02-01")
+    (plain.reminders / "reminders.json").write_text('{"reminders": []}')
+    assert MOVE.move(new_log(tmp_path), plain.store, plain.reminders)["dated_without_reminder"] == [dated["item_id"]]
+    assert done["item_id"] != dated["item_id"]

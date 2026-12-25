@@ -73,14 +73,16 @@ WRITES = {
     "reopen": {"id", "revision"},
     "share": {"id", "revision", *LISTS},
     "pick": {"id", "revision", "picked"},
-    "reminder_sent": {"reminder_id"},
-    "reminder_cleared": {"reminder_id"},
+    "reminder_sending": {"reminder_id", "due"},
+    "reminder_sent": {"reminder_id", "due"},
+    "reminder_cleared": {"reminder_id", "notice"},
 }
-DELIVERY = ("reminders_waiting", "reminder_sent", "reminder_cleared")    # what a seat with ``deliver`` may call
+# What a seat with ``deliver`` may call, and nobody else: a party cannot mark a reminder sent.
+DELIVERY = ("reminders_waiting", "reminder_sending", "reminder_sent", "reminder_cleared")
 REQUIRED = {"open": {"title"}, "update": {"id", "revision"}, "comment": {"id", "revision", "text"},
             "close": {"id", "revision"}, "reopen": {"id", "revision"}, "share": {"id", "revision"},
-            "pick": {"id", "revision", "picked"}, "reminder_sent": {"reminder_id"},
-            "reminder_cleared": {"reminder_id"}, "get": {"id"}}
+            "pick": {"id", "revision", "picked"}, "reminder_sending": {"reminder_id", "due"},
+            "reminder_sent": {"reminder_id", "due"}, "reminder_cleared": {"reminder_id", "notice"}, "get": {"id"}}
 
 
 class Refused(Exception):
@@ -359,21 +361,33 @@ class ActionLog:
                and r["action_id"] in self._actions and self._sees(actor, self._actions[r["action_id"]])]
         return {"reminders": sorted(due, key=lambda r: (r["due"], r["id"]))}
 
+    def _holds(self, r: dict) -> bool:
+        """Whether the notice recorded on this reminder is still the right one: its action is open, this is the
+        action's reminder, and the notice is for the day the reminder is now for."""
+        action = self._actions.get(r["action_id"])
+        return (action is not None and action["status"] in OPEN_STATUSES and r["state"] in ("pending", "sent")
+                and self._reminder_by_action.get(r["action_id"]) is r and r["notice"] == r["due"])
+
+    def _hour_come(self, r: dict) -> bool:
+        return datetime.combine(date.fromisoformat(r["due"]), REMINDER_HOUR,
+                                ZoneInfo(r["due_timezone"])) <= datetime.fromisoformat(self._clock())
+
+    def _sendable(self, r: dict) -> bool:
+        action = self._actions.get(r["action_id"])
+        return (r["state"] == "pending" and action is not None and action["status"] in OPEN_STATUSES
+                and self._reminder_by_action.get(r["action_id"]) is r and self._hour_come(r))
+
     def _reminders_waiting(self, actor: str) -> dict:
-        """For the deliverer only. ``send``: pending reminders whose hour has come, on actions still open.
-        ``clear``: reminders with a notice out that no longer holds (the action closed or its date moved), with the
-        day that notice was for. Ids and dates only: a notice never carries a title."""
+        """For the deliverer only. ``clear``: reminders that carry a notice that no longer holds (the action closed
+        or its date moved), with the day that notice was for. ``send``: pending reminders whose hour has come, on
+        actions still open, that carry no such notice. Ids and dates only: a notice never carries a title."""
         if actor != PLATFORM:
             raise Refused("not_found", 404)
-        now = datetime.fromisoformat(self._clock())
         send, clear = [], []
         for r in sorted(self._reminders.values(), key=lambda r: (r["due"], r["id"])):
-            action = self._actions.get(r["action_id"])
-            if r["notice"] is not None and not (r["state"] == "sent" and r["due"] == r["notice"]):
+            if r["notice"] is not None and not self._holds(r):
                 clear.append({"id": r["id"], "notice": r["notice"], "updated_at": r["updated_at"]})
-            elif (r["state"] == "pending" and action is not None and action["status"] in OPEN_STATUSES
-                    and self._reminder_by_action.get(r["action_id"]) is r
-                    and datetime.combine(date.fromisoformat(r["due"]), REMINDER_HOUR, ZoneInfo(r["due_timezone"])) <= now):
+            elif self._sendable(r):
                 send.append({"id": r["id"], "due": r["due"], "updated_at": r["updated_at"]})
         return {"send": send, "clear": clear}
 
@@ -593,27 +607,38 @@ class ActionLog:
         after, changes = self._next(action, now, owner_picked=args["picked"])
         return after, [], changes
 
-    def _reminder_sent(self, actor, args, key, now):
-        reminder = self._reminders.get(args["reminder_id"]) if isinstance(args["reminder_id"], str) else None
-        action = self._actions.get(reminder["action_id"]) if reminder else None
-        if action is None or not (actor == PLATFORM or self._sees(actor, action)):
-            raise Refused("not_found", 404)
-        if reminder["state"] != "pending" or action["status"] not in OPEN_STATUSES:
-            raise Refused("reminder_not_pending", 409)      # checked again at the moment of delivery
-        sent = dict(reminder, state="sent", notice=reminder["due"] if actor == PLATFORM else reminder["notice"],
-                    updated_at=now)
-        return action, [sent], {"reminded": {"from": None, "to": reminder["due"]}}   # the action is not edited: no new revision
-
-    def _reminder_cleared(self, actor, args, key, now):
-        """The deliverer withdrew a notice that no longer held."""
+    def _delivery(self, actor, args):
+        """The reminder and its action for a deliverer's mark, or not_found. Only the deliverer marks."""
         reminder = self._reminders.get(args["reminder_id"]) if isinstance(args["reminder_id"], str) else None
         action = self._actions.get(reminder["action_id"]) if reminder else None
         if actor != PLATFORM or action is None:
             raise Refused("not_found", 404)
-        if reminder["notice"] is None or (reminder["state"] == "sent" and reminder["due"] == reminder["notice"]):
+        return reminder, action
+
+    def _reminder_sending(self, actor, args, key, now):
+        """Written before the notice is raised, so a notice is never out without a record that says for which day.
+        Refused unless the reminder is, at this moment, pending for exactly the day the deliverer was told."""
+        reminder, action = self._delivery(actor, args)
+        if not self._sendable(reminder) or reminder["due"] != args["due"]:
+            raise Refused("reminder_changed", 409)
+        if reminder["notice"] not in (None, reminder["due"]):
+            raise Refused("notice_outstanding", 409)         # an older notice is still to be withdrawn first
+        return action, [dict(reminder, notice=reminder["due"], updated_at=now)], {"notice": {"from": reminder["notice"], "to": reminder["due"]}}
+
+    def _reminder_sent(self, actor, args, key, now):
+        """After the notice was raised. Checked again under the lock: still pending, still open, still that day."""
+        reminder, action = self._delivery(actor, args)
+        if not self._sendable(reminder) or reminder["due"] != args["due"] or reminder["notice"] != args["due"]:
+            raise Refused("reminder_changed", 409)
+        sent = dict(reminder, state="sent", updated_at=now)
+        return action, [sent], {"reminded": {"from": None, "to": reminder["due"]}}   # the action is not edited: no new revision
+
+    def _reminder_cleared(self, actor, args, key, now):
+        """The deliverer withdrew the notice for that day, which no longer held."""
+        reminder, action = self._delivery(actor, args)
+        if reminder["notice"] is None or reminder["notice"] != args["notice"] or self._holds(reminder):
             raise Refused("notice_still_holds", 409)
         return action, [dict(reminder, notice=None, updated_at=now)], {"notice": {"from": reminder["notice"], "to": None}}
-
 
 def execute(svc, token, log: ActionLog, payload, *, vouched: bool = False):
     """One request from the HTTP door. Raises PermissionError (no permission), ValueError (malformed request),

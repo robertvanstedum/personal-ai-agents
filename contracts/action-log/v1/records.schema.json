@@ -327,6 +327,7 @@
             "reopen",
             "share",
             "pick",
+            "reminder_sending",
             "reminder_sent",
             "move",
             "reminder_cleared"

@@ -39,11 +39,11 @@ class Seat:
     """A caller of the service, as TaskClient presents it."""
 
     def __init__(self, env, token):
-        self.env, self.token, self.fail = env, token, 0
+        self.env, self.token, self.fail_on = env, token, None
 
     def action_log(self, operation, arguments, *, operation_id=None):
-        if self.fail and operation != "reminders_waiting":
-            self.fail -= 1
+        if operation == self.fail_on:                # one call gets no answer
+            self.fail_on = None
             raise TaskServiceUnavailable("no answer")
         payload = {"operation": operation, "arguments": arguments}
         if operation_id is not None:
@@ -87,12 +87,12 @@ def test_a_due_action_comes_back_once_at_its_hour_with_no_title_and_no_partner(e
     env.now = LATER
     assert DELIVER.one_pass(env.worker, env.door) == {"sent": 0, "cleared": 0, "waiting": 0, "off": False}
     assert len(env.door.raised) == 1
-    assert [h["actor"] for h in env.call(OWNER, "get", {"id": a["id"]})["history"]] == ["mc", "platform"]
+    assert [h["actor"] for h in env.call(OWNER, "get", {"id": a["id"]})["history"]] == ["mc", "platform", "platform"]
 
 
 def test_a_pass_that_stops_between_the_notice_and_the_mark_sends_nothing_twice(env):
     a = env.call(MC, "open", PLAN)["action"]
-    env.now, env.worker.fail = HOUR, 1
+    env.now, env.worker.fail_on = HOUR, "reminder_sent"
     assert DELIVER.one_pass(env.worker, env.door)["waiting"] == 1
     assert env.call(OWNER, "get", {"id": a["id"]})["reminder"]["state"] == "pending" and len(env.door.raised) == 1
     assert DELIVER.one_pass(env.worker, env.door)["sent"] == 1
@@ -128,7 +128,8 @@ def test_an_action_closed_while_its_notice_goes_out_gets_no_notice(env):
         return real(key, text)
     env.door.raise_notice = closes_meanwhile
     assert DELIVER.one_pass(env.worker, env.door) == {"sent": 0, "cleared": 0, "waiting": 0, "off": False}
-    assert env.door.open == {} and env.log._reminder_by_action[a["id"]]["state"] == "cancelled"
+    assert env.log._reminder_by_action[a["id"]]["state"] == "cancelled"               # never marked sent
+    assert DELIVER.one_pass(env.worker, env.door)["cleared"] == 1 and env.door.open == {}   # and the notice is taken back
 
 
 def test_the_deliverer_learns_ids_and_dates_and_nothing_else(env):
@@ -141,7 +142,17 @@ def test_the_deliverer_learns_ids_and_dates_and_nothing_else(env):
                             ("comment", {"id": a["id"], "revision": 1, "text": "x"})):
         with pytest.raises(PermissionError):
             env.call(WORKER, operation, args)
-    marked = env.call(WORKER, "reminder_sent", {"reminder_id": waiting["send"][0]["id"]})
+    mine = {"reminder_id": waiting["send"][0]["id"], "due": "2026-12-30"}
+    for agent in (MC, COS, OWNER):                                                    # only the deliverer marks
+        for operation in ("reminder_sending", "reminder_sent"):
+            with pytest.raises(AL.Refused) as no:
+                env.call(agent, operation, mine)
+            assert no.value.code == "not_found"
+    with pytest.raises(AL.Refused) as early:
+        env.call(WORKER, "reminder_sent", mine)                                       # no notice was recorded first
+    assert early.value.code == "reminder_changed"
+    env.call(WORKER, "reminder_sending", mine)
+    marked = env.call(WORKER, "reminder_sent", mine)
     assert set(marked) == {"receipt_id", "replayed"}                                  # no action, no title
     with pytest.raises(PermissionError):
         env.call(OTHER_PLATFORM, "reminders_waiting")                                 # a platform seat without the permission
@@ -150,7 +161,7 @@ def test_the_deliverer_learns_ids_and_dates_and_nothing_else(env):
             env.call(agent, "reminders_waiting")
         assert hidden.value.status == 404
         with pytest.raises(AL.Refused):
-            env.call(agent, "reminder_cleared", {"reminder_id": waiting["send"][0]["id"]})
+            env.call(agent, "reminder_cleared", {"reminder_id": waiting["send"][0]["id"], "notice": "2026-12-30"})
     assert DELIVER.one_pass(Seat(env, OTHER_PLATFORM), env.door)["off"] is True and env.door.raised == []
 
 
@@ -172,3 +183,48 @@ def _records():
         yield {"binding_id": f"bind-{token[4:]}", "token_sha256": token_sha256(token), "seat": seat,
                "principal": "principal", "environment": "synthetic", "origin": origin, "scopes": scopes,
                "read_scopes": read, "operations": sorted(set(ops))}
+
+
+def test_a_date_moved_while_the_notice_goes_out_is_not_marked_sent_and_comes_back_on_its_new_day(env):
+    """Codex's review of dc87796f1: the mark named the reminder alone, so the new date was recorded as sent."""
+    a = env.call(MC, "open", PLAN)["action"]
+    env.now = HOUR
+    real = env.door.raise_notice
+
+    def moves_meanwhile(key, text):
+        answer = real(key, text)
+        env.call(MC, "update", {"id": a["id"], "revision": 1, "due": "2027-01-04"})
+        return answer
+    env.door.raise_notice = moves_meanwhile
+    assert DELIVER.one_pass(env.worker, env.door)["sent"] == 0
+    env.door.raise_notice = real
+    moved = env.call(OWNER, "get", {"id": a["id"]})["reminder"]
+    assert (moved["state"], moved["due"], moved["notice"]) == ("pending", "2027-01-04", "2026-12-30")
+    assert DELIVER.one_pass(env.worker, env.door) == {"sent": 0, "cleared": 1, "waiting": 0, "off": False}
+    assert env.door.open == {}                                                        # the 30 December notice is gone
+    env.now = "2027-01-04T15:00:00+00:00"
+    assert DELIVER.one_pass(env.worker, env.door)["sent"] == 1
+    assert list(env.door.open) == [f"action-due:{moved['id']}:2027-01-04"]
+
+
+def test_a_notice_out_when_the_worker_stopped_is_withdrawn_if_the_action_closes(env):
+    """Codex's review: the mark never arrived, the action closed, and one notice stayed open with nothing to clear it."""
+    a = env.call(MC, "open", PLAN)["action"]
+    env.now = HOUR
+
+    env.worker.fail_on = "reminder_sent"
+    assert DELIVER.one_pass(env.worker, env.door)["waiting"] == 1 and len(env.door.open) == 1
+    env.call(MC, "close", {"id": a["id"], "revision": 1})
+    assert DELIVER.one_pass(env.worker, env.door) == {"sent": 0, "cleared": 1, "waiting": 0, "off": False}
+    assert env.door.open == {} and DELIVER.one_pass(env.worker, env.door)["cleared"] == 0
+
+
+def test_a_mark_for_another_day_or_before_the_hour_is_refused(env):
+    a = env.call(MC, "open", PLAN)["action"]
+    rid = env.call(OWNER, "get", {"id": a["id"]})["reminder"]["id"]
+    for now, due in ((BEFORE, "2026-12-30"), (HOUR, "2026-12-29"), (HOUR, "2027-01-04")):
+        env.now = now
+        with pytest.raises(AL.Refused) as no:
+            env.call(WORKER, "reminder_sending", {"reminder_id": rid, "due": due})
+        assert no.value.code == "reminder_changed"
+    assert env.call(OWNER, "get", {"id": a["id"]})["reminder"]["notice"] is None

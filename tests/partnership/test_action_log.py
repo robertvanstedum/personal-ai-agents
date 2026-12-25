@@ -166,16 +166,14 @@ def test_closing_cancels_the_reminder_and_only_the_owner_reopens(env):
     assert again["status"] == "open" and env(OWNER, "get", {"id": a["id"]})["reminder"]["state"] == "pending"
 
 
-def test_a_sent_reminder_is_not_sent_again_until_the_date_changes(env):
+def test_a_party_cannot_mark_a_reminder_sent(env):
+    """Marking is the deliverer's (tests/partnership/test_action_log_reminders.py). A party that could mark it
+    before its hour would silence it."""
     a = env(MC, "open", PLAN)["action"]
     (due,) = env(MC, "reminders_due", {"on": "2026-12-27"})["reminders"]
-    env(MC, "reminder_sent", {"reminder_id": due["id"]})
-    assert env(MC, "reminders_due", {"on": "2026-12-27"})["reminders"] == []
-    env(MC, "update", {"id": a["id"], "revision": 1, "priority": 1})       # sending is not an edit: no new revision
-    assert env(MC, "reminders_due", {"on": "2026-12-31"})["reminders"] == []
-    env(MC, "update", {"id": a["id"], "revision": 2, "due": "2026-12-30"})
-    (moved,) = env(MC, "reminders_due", {"on": "2026-12-31"})["reminders"]
-    assert moved["id"] == due["id"] and moved["due"] == "2026-12-30"
+    for who in (MC, OWNER):
+        assert env.refused(who, "reminder_sent", {"reminder_id": due["id"], "due": due["due"]}) == ("not_found", 404)
+    assert env(OWNER, "get", {"id": a["id"]})["reminder"]["state"] == "pending"
 
 
 def test_notes_and_the_thread_reference(env):
@@ -532,4 +530,3 @@ def test_every_receipt_reminder_and_history_entry_loads_into_tables_and_comes_ba
     assert [r[0] for r in db.execute("select state from reminder order by entry_no")] == ["pending", "pending", "cancelled"]
     assert db.execute("select count(*) from history h join receipt r on r.id = h.receipt_id "
                       "where r.action_id = h.action_id and r.revision = h.revision").fetchone()[0] == 6
-
