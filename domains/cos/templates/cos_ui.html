@@ -179,6 +179,8 @@
               <button type="button" data-fl-view="cancelled" aria-pressed="false">Cancelled</button>
             </span>
             <span class="fl-sp"></span>
+            {# One table, two desks (specs/guild-actions.md): this page opens on CoS's desk; MC's is the Guild's Actions page. #}
+            <label class="fl-filter">Desk <select data-fl-desk-filter aria-label="Whose desk to show"><option value="cos">CoS</option><option value="mc">MC</option><option value="">Both</option></select></label>
             <label class="fl-filter">Type <select data-fl-type aria-label="Filter by type"><option value="">All types</option><option value="action">Action</option><option value="briefing">Briefing</option><option value="follow-up">Follow-up</option><option value="research">Research</option><option value="decision">Decision</option><option value="risk">Risk</option></select></label>
             <label class="fl-filter">Priority <select data-fl-priority-filter aria-label="Filter by priority"><option value="">All priorities</option><option value="1">P1 · High</option><option value="2">P2 · Normal</option><option value="3">P3 · Low</option></select></label>
             <input type="search" data-fl-search placeholder="Search" aria-label="Search Actions" autocomplete="off">

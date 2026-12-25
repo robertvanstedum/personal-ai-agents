@@ -19,7 +19,11 @@ if (JUMP) {
   JUMP.addEventListener('click', () => { CHAT.scrollTop = CHAT.scrollHeight; JUMP.hidden = true; });
 }
 const BASE = location.pathname.replace(/\/ui(\/.*)?$/, '').replace(/\/$/, '');
-const API = BASE + '/work-cards';
+// The Guild's Actions page shows the same cards (specs/guild-actions.md): it names the route in data-wc-api, and has no
+// cosWriteHeaders of its own, so the token is read from the same meta tag here.
+const API = (PANEL && PANEL.dataset.wcApi) || BASE + '/work-cards';
+const writeToken = () => (typeof cosWriteHeaders === 'function' ? cosWriteHeaders()
+  : (() => { const t = document.querySelector('meta[name="minimoi-csrf-token"]')?.content; return t ? { 'X-CSRF-Token': t } : {}; })());
 const ROLE = { builder: 'Does the work', reviewer: 'Reviews it' };
 const CLASS = { build_only: 'Build', review: 'Review' };
 let busy = false;
@@ -37,7 +41,7 @@ function h(tag, attrs = {}, ...kids) {
 }
 
 function headers() {
-  return { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() };
+  return { 'Content-Type': 'application/json', Accept: 'application/json', ...writeToken() };
 }
 
 function say(text, warn, admission) {

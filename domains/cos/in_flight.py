@@ -35,6 +35,13 @@ _TZ = ZoneInfo("America/Chicago")
 _KINDS = ("action", "briefing", "follow-up", "research", "decision", "risk")
 _STATUSES = ("open", "doing", "waiting", "done")
 _WITH = ("robert", "cos", "mc")
+# Whose Actions page a row sits on (specs/guild-actions.md): CoS's, or Master Craftsman's in the Guild. A row that
+# carries no desk is CoS's, so every row written before the field existed stays where it was.
+_DESKS = ("cos", "mc")
+
+
+def desk_of(row: dict) -> str:
+    return row.get("desk") or "cos"
 _MESSAGES = {
     "transition_not_allowed": "That row has moved on (it is closed, or not on the table). Reload to see it as it is.",
     "command_id_reused": "This change was already sent with different words. Reload and try again.",
@@ -63,7 +70,7 @@ def _week_label(start: date, this_week: date) -> str:
 
 def _view(row: dict) -> dict:
     latest = row["comments"][-1] if row["comments"] else None
-    return dict(row, latest_comment=latest)
+    return dict(row, latest_comment=latest, desk=desk_of(row))
 
 
 def rows_payload(writer, now: datetime) -> dict:
@@ -123,6 +130,8 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
             return None, why
     if "guildhall" in body and (op not in ("open", "update") or type(body["guildhall"]) is not bool):
         return None, "Guildhall is yes or no. Nothing was changed."
+    if "desk" in body and (op not in ("open", "update") or body["desk"] not in _DESKS):
+        return None, "A row sits on CoS's desk or MC's. Nothing was changed."
     action = {"type": "cos.owner_ui", "id": op_id}
     event = {"schema": f"minimoi.cos.in_flight_{op}/1", "data_scope": "personal", "environment": environment,
              "item_id": item_id, "at": at, "provenance": "approved", "ref": action}
@@ -137,8 +146,10 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
         for key in ("due", "guildhall"):
             if body.get(key):
                 event[key] = body[key]
+        if body.get("desk") == "mc":           # cos is the default and is not written, as before the field existed
+            event["desk"] = "mc"
     elif op == "update":
-        for key in ("kind", "priority", "status", "with", "due", "guildhall"):
+        for key in ("kind", "priority", "status", "with", "due", "guildhall", "desk"):
             if key in body:
                 event[key] = body[key]
         if "title" in body:
@@ -146,7 +157,7 @@ def _event(op: str, body: dict, item_id: str, op_id: str, at: str, environment: 
             if not title:
                 return None, "A row needs a few words. Nothing was changed."
             event["title"] = title
-        if not any(k in event for k in ("title", "kind", "priority", "status", "with", "due", "guildhall")):
+        if not any(k in event for k in ("title", "kind", "priority", "status", "with", "due", "guildhall", "desk")):
             return None, "Nothing to change."
         event["by"] = "robert"
     elif op == "comment":

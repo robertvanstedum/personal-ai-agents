@@ -20,6 +20,11 @@ comes from the binding (`BoundCall`), never from the body:
   service, audience and scope, so every row traces to the turn that caused it without changing the frozen v1
   store-command contract.
 
+Master Craftsman is the second caller (specs/guild-actions.md): `serve(..., actor="mc")`, reached only through
+`domains/cos/mc_actions.py` after the portal's signed request. His rows are his drafts in the same way, written as actor
+and seat `mc`, on desk `mc`, with command ids under `cmd-mc-v2-`. Each partner may read and comment on every row, and
+may change or close only a row on its own desk; the owner's page may do both on either.
+
 Scopes: `owner` may read and write; `meeting` may read only (F2 D8: owner-private rooms, no writes); anything else is
 refused. Results are plain dicts with a status code, for the listener to send on.
 """
@@ -29,12 +34,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 from core.canonical_json import digest
-from domains.cos.in_flight import _ITEM_ID, _WITH, _event, rows_payload
+from domains.cos.in_flight import _DESKS, _ITEM_ID, _WITH, _event, desk_of, rows_payload
 from domains.cos.store.writer import StoreRefused
 
 SCHEMA = "minimoi.cos.actions_tool/2"
 ARGS = {
-    "list": {"offset", "open_only"},
+    "list": {"offset", "open_only", "desk"},
     "get": {"item_id"},
     "open": {"title", "kind", "priority", "status", "with", "due", "guildhall", "detail"},
     "update": {"item_id", "revision", "title", "kind", "priority", "status", "with", "due", "guildhall"},
@@ -45,7 +50,8 @@ READS = frozenset({"list", "get"})
 WRITES = frozenset(ARGS) - READS
 SCOPES = {"owner": READS | WRITES, "meeting": READS}
 _ROW_FIELDS = ("item_id", "revision", "title", "kind", "status", "priority", "with", "due", "guildhall", "closed_at",
-               "outcome")
+               "outcome", "desk")
+ACTORS = ("cos", "mc")
 DETAIL_MAX = 4000
 _PAGE = 50
 
@@ -67,13 +73,14 @@ def _refuse(status: int, error: str, **extra) -> dict:
     return {"status": status, "body": dict(error=error, **extra)}
 
 
-def serve(writer, call: BoundCall, op: str, args: dict, *, remind=None) -> dict:
-    """Serve one bound call. `args` is the tool's argument object exactly as the agent sent it.
+def serve(writer, call: BoundCall, op: str, args: dict, *, remind=None, actor: str = "cos") -> dict:
+    """Serve one bound call. `args` is the tool's argument object exactly as the agent sent it. `actor` is the partner
+    the caller authenticated (cos or mc), never taken from the arguments.
 
     ``remind`` (``domains.cos.follow_up_due.sync`` in cos-scheduler; None in tests that don't need it) keeps a dated
     item's one reminder in line after every accepted open, update or close (#664). Its outcome is added to the answer
     as ``reminder``; the row is saved either way."""
-    if not isinstance(call, BoundCall) or not call.call_id:
+    if actor not in ACTORS or not isinstance(call, BoundCall) or not call.call_id:
         return _refuse(403, "unbound")
     if not isinstance(call.at, datetime) or call.at.tzinfo is None:
         return _refuse(403, "unbound")
@@ -97,7 +104,7 @@ def serve(writer, call: BoundCall, op: str, args: dict, *, remind=None) -> dict:
         if not isinstance(detail, str) or not detail.strip() or len(detail) > DETAIL_MAX:
             return _refuse(422, "invalid", message=f"Detail must be text of at most {DETAIL_MAX} characters.")
         args = {k: v for k, v in args.items() if k != "detail"}
-    out = _write(writer, call, op, args)
+    out = _write(writer, call, op, args, actor)
     if out["status"] != 200:
         return out
     if detail:
@@ -105,7 +112,7 @@ def serve(writer, call: BoundCall, op: str, args: dict, *, remind=None) -> dict:
         # detail never fails the save. Keyed from the same bound call, so a replay replays both.
         row = out["body"]["row"]
         more = _write(writer, BoundCall(call.environment, call.scope, call.call_id + ":detail", call.at), "comment",
-                      {"item_id": row["item_id"], "revision": row["revision"], "text": detail})
+                      {"item_id": row["item_id"], "revision": row["revision"], "text": detail}, actor)
         if more["status"] == 200:
             out["body"]["row"] = more["body"]["row"]
             out["body"]["detail"] = {"state": "kept", "receipt_id": more["body"]["result"].get("receipt_id")}
@@ -129,14 +136,19 @@ def _list(writer, args: dict) -> dict:
     open_only = args.get("open_only", False)
     if type(open_only) is not bool:
         return _refuse(400, "invalid_open_only")
+    desk = args.get("desk")
+    if desk is not None and desk not in _DESKS:
+        return _refuse(400, "invalid_desk")
+    on_desk = lambda r: desk is None or desk_of(r) == desk
+    brief = lambda r: dict({k: r.get(k) for k in _ROW_FIELDS}, desk=desk_of(r))
     if open_only:
         # "What is open, and how many?" in one call (#841): the Actions page's own rows, order and count.
-        rows = rows_payload(writer, datetime.now(timezone.utc))["open"]
+        rows = [r for r in rows_payload(writer, datetime.now(timezone.utc))["open"] if on_desk(r)]
         return {"status": 200, "body": {"open": len(rows), "open_with": {w: sum(r["with"] == w for r in rows) for w in _WITH},
-                                        "items": [{k: r.get(k) for k in _ROW_FIELDS} for r in rows[offset:offset + _PAGE]],
+                                        "items": [brief(r) for r in rows[offset:offset + _PAGE]],
                                         "next_offset": offset + _PAGE if len(rows) > offset + _PAGE else None}}
-    rows = sorted(writer.docs("cos.in_flight"), key=lambda r: r["item_id"])
-    page = [{k: r.get(k) for k in _ROW_FIELDS} for r in rows[offset:offset + _PAGE]]
+    rows = sorted((r for r in writer.docs("cos.in_flight") if on_desk(r)), key=lambda r: r["item_id"])
+    page = [brief(r) for r in rows[offset:offset + _PAGE]]
     return {"status": 200, "body": {"items": page,
                                     "next_offset": offset + _PAGE if len(rows) > offset + _PAGE else None}}
 
@@ -149,7 +161,7 @@ def _get(writer, args: dict) -> dict:
     return {"status": 200, "body": {"row": row}} if row else _refuse(404, "not_found")
 
 
-def _write(writer, call: BoundCall, op: str, args: dict) -> dict:
+def _write(writer, call: BoundCall, op: str, args: dict, actor: str = "cos") -> dict:
     op_id = call.ref[3:43]
     item = "IF-" + op_id if op == "open" else args.get("item_id")
     revision = args.get("revision")
@@ -159,18 +171,24 @@ def _write(writer, call: BoundCall, op: str, args: dict) -> dict:
         return _refuse(422, "read_current_revision_first")
     if args.get("status") == "done":
         return _refuse(422, "use_close_for_completion")
-    body = dict({"kind": "action", "with": "cos"} if op == "open" else {}, **args)
+    if op in ("update", "close"):
+        # A partner changes or closes only what is on its own desk; it may still read and comment on the other's.
+        current = writer.get("cos.in_flight", item)
+        if current is not None and desk_of(current) != actor:
+            return _refuse(403, "other_desk", message="That row is on the other partner's desk. You may comment on it; "
+                                                      "only that partner or the owner changes it.")
+    body = dict({"kind": "action", "with": actor, "desk": actor} if op == "open" else {}, **args)
     at = call.at.astimezone(timezone.utc).isoformat(timespec="seconds")
     event, why = _event(op, body, item, op_id, at, writer.environment)
     if event is None:
         return _refuse(422, "invalid", message=why)
     event["provenance"] = "agent_draft"
     event.pop("ref", None)
-    event["author" if op == "comment" else "by"] = "cos"
-    command = {"schema": "minimoi.cos.store_command/1", "command_id": "cmd-cos-v2-" + op_id,
+    event["author" if op == "comment" else "by"] = actor
+    command = {"schema": "minimoi.cos.store_command/1", "command_id": f"cmd-{actor}-v2-" + op_id,
                "kind": "in_flight." + op, "target": {"type": "cos.in_flight", "id": item},
-               "expected_revision": None if op == "open" else revision, "actor": "cos", "seat": "cos",
-               "origin": "consultation", "basis_ref": {"type": "cos.tool_call", "id": call.ref},
+               "expected_revision": None if op == "open" else revision, "actor": actor, "seat": actor,
+               "origin": "consultation", "basis_ref": {"type": f"{actor}.tool_call", "id": call.ref},
                "payload": event, "payload_digest": digest(event),
                "data_scope": "personal", "environment": writer.environment}
     try:

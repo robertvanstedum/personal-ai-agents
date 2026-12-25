@@ -4,9 +4,16 @@
 // Sorted by priority, then last moved; a header sorts by its column. The last row adds one. Views: Open, Mine, Waiting.
 // A row opens on the right with its thread. Done moves it to Earlier (closed rows, folded by week). On a phone each row is
 // a card. Download for Excel saves what's shown as a .csv (UTF-8, which Excel opens).
+//
+// One script, two pages (specs/guild-actions.md): CoS's Actions tab and the Guild's Actions page, over the same table.
+// The Guild page says what differs in data attributes on the panel: data-fl-api (where the routes are, since it is not
+// under the CoS app's address) and data-fl-desk="mc" (its own desk). A row sits on one desk, cos or mc; each page opens
+// on its own desk, adds new rows there, and the Desk filter shows the other desk or both.
 const PANEL = document.getElementById('tab-flight');
 const BASE = location.pathname.replace(/\/ui(\/[^/]*)?\/?$/, '') + '/ui/';
-const API = BASE + 'api/in-flight';
+const API = PANEL.dataset.flApi || BASE + 'api/in-flight';
+const DESK = PANEL.dataset.flDesk === 'mc' ? 'mc' : 'cos';      // this page's own desk
+const PARTNER = { cos: 'CoS', mc: 'MC' }[DESK];
 const PHONE = window.matchMedia('(max-width: 639px)');
 const KIND = { action: 'Action', briefing: 'Briefing', 'follow-up': 'Follow-up', research: 'Research', decision: 'Decision', risk: 'Risk' };
 const WITH = { robert: 'you', cos: 'CoS', mc: 'MC' };
@@ -14,7 +21,7 @@ const WHO = { robert: 'You', cos: 'CoS', mc: 'MC' };
 const STATUS = { open: 'Open', doing: 'Working', waiting: 'Waiting', done: 'Completed' };
 const COLUMNS = [['priority', 'Priority'], ['title', 'Item'], ['kind', 'Type'], ['with', 'Assigned to'], ['status', 'Status'], ['moved', 'Updated'], ['comment', 'Latest comment']];
 
-const state = { loaded: false, data: null, view: 'all', type: '', priority: '', newType: 'action', q: '', sort: 'priority', dir: 1, open: null, busy: false, draft: '' };
+const state = { loaded: false, data: null, view: 'all', desk: DESK, type: '', priority: '', newType: 'action', q: '', sort: 'priority', dir: 1, open: null, busy: false, draft: '' };
 const $ = (sel, root = PANEL) => root.querySelector(sel);
 
 function h(tag, attrs = {}, ...kids) {
@@ -90,14 +97,15 @@ function say(text, kind = 'ok') {
 }
 
 // ── what's shown ───────────────────────────────────────────────────────────
-const openRows = () => (state.data && state.data.state === 'ok' ? state.data.open : []);
-const earlierRows = () => (state.data && state.data.state === 'ok' ? state.data.earlier.flatMap((w) => w.rows) : []);
+const onDesk = (r) => !state.desk || (r.desk || 'cos') === state.desk;      // a row with no desk is CoS's
+const openRows = () => (state.data && state.data.state === 'ok' ? state.data.open.filter(onDesk) : []);
+const earlierRows = () => (state.data && state.data.state === 'ok' ? state.data.earlier.flatMap((w) => w.rows).filter(onDesk) : []);
 const rowById = (id) => openRows().concat(earlierRows()).find((r) => r.item_id === id);
 
 function shown() {
   let rows = ['completed', 'cancelled'].includes(state.view) ? earlierRows().filter(r => r.outcome === (state.view === 'completed' ? 'done' : 'dropped')) : state.view === 'all' ? openRows().concat(earlierRows()) : openRows();
   if (state.view === 'doing') rows = rows.filter(r => r.status === 'doing');
-  if (state.view === 'mine') rows = rows.filter((r) => r.with === 'cos');
+  if (state.view === 'mine') rows = rows.filter((r) => r.with === DESK);
   if (state.view === 'waiting') rows = rows.filter((r) => r.status === 'waiting');
   if (state.view === 'open') rows = rows.filter(r => r.status === 'open');
   if (state.type) rows = rows.filter(r => r.kind === state.type);
@@ -160,14 +168,14 @@ function latest(row) {
 
 function newRowInput() {
   const input = h('input', { type: 'text', class: 'fl-new-input', 'data-fl-new': '', maxlength: '200', autocomplete: 'off',
-    placeholder: 'Add a record for CoS (press Enter)', 'aria-label': 'Add work for CoS: type what it is and press Enter' });
+    placeholder: `Add a record for ${PARTNER} (press Enter)`, 'aria-label': `Add work for ${PARTNER}: type what it is and press Enter` });
   input.value = state.draft;
   input.addEventListener('input', () => { state.draft = input.value; });
   input.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter' || e.isComposing || !input.value.trim() || state.busy) return;
     e.preventDefault();
     state.busy = true;
-    const answer = await send('open', { title: input.value.trim(), priority: 2, status: 'open', kind: state.newType, with: 'cos' });
+    const answer = await send('open', { title: input.value.trim(), priority: 2, status: 'open', kind: state.newType, with: DESK, ...(DESK === 'mc' ? { desk: 'mc' } : {}) });
     state.busy = false;
     if (answer.outcome === 'accepted') { state.draft = ''; render(); const again = $('[data-fl-new]'); if (again) again.focus(); }
   });
@@ -301,6 +309,8 @@ function bind() {
   $('[data-fl-search]').addEventListener('input', (e) => { state.q = e.target.value.trim(); render(); });
   $('[data-fl-type]').addEventListener('change', e => {state.type=e.target.value; render();});
   $('[data-fl-priority-filter]').addEventListener('change', e => {state.priority=e.target.value; render();});
+  const desk = $('[data-fl-desk-filter]');
+  if (desk) { desk.value = state.desk; desk.addEventListener('change', e => { state.desk = e.target.value; state.open = null; render(); }); }
   $('[data-fl-download]').addEventListener('click', csv);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.open && PANEL.classList.contains('active') && !e.target.closest('textarea, input, select')) closeRow();
