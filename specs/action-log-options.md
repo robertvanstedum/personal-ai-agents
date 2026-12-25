@@ -4,7 +4,7 @@ Serves:       Not named: the author could not read the initiative's design file 
 Purpose:      Set out the ways the owner and his agents could keep their shared actions, and record the path the owner picked after review.
 Departs:      Files first: the list is kept in PostgreSQL. The owner gave his word on 25 December 2026 that status and coordination are a real need for it.
 Supersedes:   Nothing. It puts the design in specs/guild-actions.md on hold until a path is picked.
-Status:       path picked by the owner on 25 December 2026: path A in PostgreSQL (A2). Not built. Codex checks the home against the code before any build   Claude Code   25 December 2026
+Status:       closed. The owner picked path A. The home changed after Codex's review, from PostgreSQL to the partnership task service on files. The design is now specs/action-log.md   Claude Code   25 December 2026
 ```
 
 # Action Log: which path
@@ -12,6 +12,9 @@ Status:       path picked by the owner on 25 December 2026: path A in PostgreSQL
 The owner asked on 25 December 2026 for a spec that Claude Chat and Codex review before a path is picked. Claude Chat reviewed it, and the owner picked. The pick is recorded first; the question and the paths follow as they were reviewed.
 
 ## The owner's pick
+
+**Changed later the same day.** After Codex reviewed the home against the code, the owner deferred the storage choice to an architectural opinion, and Claude Chat and Codex both advised files first inside the partnership task service (home A3 below). The current design is in [action-log.md](action-log.md). What follows is the pick as first recorded.
+
 
 **Path A, in PostgreSQL (home A2).** One Action Log for the whole installation. It belongs to no partner, and the other party to an action can be any agent.
 

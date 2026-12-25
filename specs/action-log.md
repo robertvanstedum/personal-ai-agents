@@ -1,0 +1,214 @@
+```
+Initiative:   INIT-2026-0026, MiniMoi 1.3 (a 1.3 follow-on that 1.4 inherits; the owner, 25 December 2026)
+Serves:       The handoff from Claude Chat with the owner's decisions, revision 1, 25 December 2026, in the planning folder under INIT-2026-0026, handoffs: HANDOFF_CLAUDE_CHAT_TO_CLAUDE_CODE_AND_CODEX_ACTION_LOG_PATH_2026-12-25.md
+Purpose:      One Action Log for the whole installation: the owner's list of actions and notes with any agent, kept by a service that no partner's container owns.
+Departs:      None from the handoff. Storage stays files first.
+Supersedes:   The pick recorded in specs/action-log-options.md (PostgreSQL), and the desk design in specs/guild-actions.md
+Status:       design for build; step 1 proved on staging; nothing else built; the record shape waits for Codex's check before any row exists   Claude Code   25 December 2026
+```
+
+# Action Log
+
+This is the intent and, as each step is built, the build spec. Today it holds the decisions, the proof for step 1 and the proposed record shape. The parts marked **proposed** are Claude Code's design for Codex to check. Everything else is decided.
+
+## Why
+
+The owner found an inconsistency on production on 25 December 2026. Chief of Staff (CoS) has an Actions list. Master Craftsman (MC) has none, so "save this for later" went to a private draft no page shows. The owner had no one place to see everything.
+
+**Goal:** one list of actions and notes between the owner and any agent, which he sees whole, and which works when any one partner is off.
+
+**We will know it worked when:**
+
+1. The owner says "save this for later" to MC or to CoS, is asked nothing, and the item is on his list a moment later.
+2. He does the same with the other partner's container stopped, and it still works.
+3. An action he keeps with one agent cannot be seen, counted or found by another.
+
+## Decisions
+
+| # | Decision | Whose |
+| --- | --- | --- |
+| 1 | Actions and notes are a platform feature, not a domain one. The other party can be any agent, named by its id | The owner |
+| 2 | One list for the whole installation (path A in `action-log-options.md`) | The owner, after three reviews |
+| 3 | It lives in the partnership task service, in files only that service reads | Codex's recommendation, adopted |
+| 4 | Files first. The records are shaped so they can be loaded into the database later | The owner's standing principle |
+| 5 | "Shared platform capabilities must remain available independently of any individual partner's runtime." | Adopted by the owner, in Codex's wording. It applies to all agents and all future builds |
+| 6 | Every thing on the record has one stable id. The platform makes it once. Nobody types it. It is never reused. Things point to each other by id | The owner, revision 1 |
+| 7 | Helpers can be a party from the start. In the owner's All view, every helper item shows. In his daily view, only helper items that need him or that he picked | The owner |
+| 8 | "Save this for later" stays one sentence. The defaults apply and the owner is asked nothing | The owner |
+| 9 | Naming an agent on an action sends no work and changes no other rule. CoS still reaches worker agents through MC | The handoff |
+| 10 | CoS's existing rows move second, after the new list is proved with new actions for both partners. Her list works until then | The owner |
+| 11 | Pull request 980 stays on hold. The desk design is not merged | The owner |
+
+**When to move the storage to PostgreSQL.** When one of these appears, and it will be said when it does: actions must be queried together with threads, tests and deployments; a second writer is needed; an edit, its receipt and its reminder cannot be kept together reliably in files.
+
+## Step 1: is the service independent? Proved on staging
+
+**It holds at run time.** On the staging host, 25 December 2026, about 10:00 to 10:10 UTC:
+
+| Case | Task service | Signed-in read from the seat still able to call |
+| --- | --- | --- |
+| Everything up | Healthy | MC's seat and CoS's seat both answered |
+| CoS scheduler off | Healthy | MC's seat answered |
+| CoS scheduler off, service restarted | Healthy again in about 33 seconds | MC's seat answered |
+| MC agent off | Healthy | CoS's seat and MC's seat both answered |
+| MC agent off, service restarted | Healthy again in about 33 seconds | Both answered |
+| Both off, service restarted | Healthy again in about 33 seconds | MC's seat answered |
+
+MC's seat is held by the portal, not by MC's own container. So MC's seat keeps working with his container off, though MC himself is not answering then.
+
+**Limits of the proof:**
+
+- Reads only. No save was made with a partner off. That is part of Codex's acceptance list below.
+- The portal was not restarted. Its compose definition declares a start-up dependency on the CoS scheduler, so a cold start of the portal with the scheduler off is not tested.
+- The service was restarted, not created from nothing by compose. Its compose label shows no dependencies.
+- Staging only.
+
+**Where its files and secrets sit.** The handoff asked what else shares the service's data folder and its secrets. That was checked on staging and reported to the owner and to Codex. The detail is kept in the private review folder, not in this public file.
+
+**Consequence for the build.** The Action Log gets a storage folder of its own, mounted by the task service and by nothing else, on staging and in the production compose file. Codex checks that as built.
+
+One release fact: the production compose file starts the service from the same image as the CoS scheduler. It runs independently but is released with that image.
+
+The evidence is in the private review folder as `STEP1_INDEPENDENCE_PROOF.md`.
+
+## The four questions on every action
+
+| Question | Field | Default |
+| --- | --- | --- |
+| Who can see it | `visible_to` | The owner and the agent it was made with |
+| Who is accountable | `accountable` | The agent it was made with, or the owner if he took it on himself |
+| Who can work on it | `workers` | The same as accountable |
+| Who can close it | `closers` | The owner and whoever is accountable |
+
+- Each is a list of agent ids. The owner is `owner`.
+- Only the owner changes these lists. That is what "sharing is the owner's" means.
+- An agent that is not in `visible_to` gets the same answer as for an action that does not exist. This holds for reading, searching, counting, comments, history, reminders and notifications.
+- Adding a new agent to the installation gives it no access to anything already on the list.
+
+## Proposed: the record shape
+
+For Codex to check against the standing principle before any row exists.
+
+**Five kinds of record, each with its own id made by the service:**
+
+| Kind | Id | One record is | Points to |
+| --- | --- | --- | --- |
+| Action or note | `act-` + 32 hex | One file | Its work thread, by the thread reference, when it has one |
+| Comment | `cmt-` + 32 hex | One appended line | Its action, by id |
+| History entry | `his-` + 32 hex | One appended line | Its action and its receipt, by id |
+| Reminder | `rem-` + 32 hex | One file | Its action, by id |
+| Receipt | `rcp-` + 32 hex | One appended line | Its action and the operation, by id |
+
+- An id is made from the caller's identity and the operation's own id, so a retry gives the same id and no duplicate.
+- An id holds nothing of the title or the content.
+- A row moved from CoS's list keeps its existing `IF-` id. Nothing that has an id is renumbered.
+
+**An action or note (`schema_version` 1):**
+
+| Field | Form |
+| --- | --- |
+| `schema_version` | Number |
+| `id` | Text, as above |
+| `installation` | Text: which installation it belongs to |
+| `environment` | Text: `prod`, `staging` or `dev` |
+| `type` | `action` or `note` |
+| `kind` | `action`, `follow-up`, `decision`, `research`, `briefing` or `risk`; empty for a note |
+| `title` | Text, up to 200 characters |
+| `status` | `open`, `doing`, `waiting`, `done` or `cancelled` |
+| `priority` | 1, 2 or 3 |
+| `due` | A date, or empty |
+| `next_move` | One agent id: who has the next move |
+| `made_by`, `made_with` | Agent ids |
+| `visible_to`, `accountable`, `workers`, `closers` | Lists of agent ids |
+| `owner_picked` | True or false: the owner put it in his daily view |
+| `thread_ref` | The work thread's reference, or empty. Set by the platform, never typed |
+| `source_ref` | An id for where it came from, such as the conversation turn, or empty |
+| `revision` | Number, plus one on every change |
+| `created_at`, `updated_at`, `closed_at` | UTC, ISO form |
+| `outcome` | `done` or `cancelled`, or empty |
+| `moved_from` | Empty, or the name of the old store for a row moved from CoS's list |
+
+**How this meets the standing principle:** one record per action with a stable id; flat named fields; other things referenced by id; the four questions as lists of ids; history, comments and receipts as separate append-only entries; times in UTC ISO form; a version number on the shape. Each kind maps to one table, and each list of ids to one joining table.
+
+**The long text** the owner gives with "save this for later" is the action's first comment, as on CoS's list today.
+
+## Proposed: how it is reached
+
+- One writer inside the task service, with the journal, as the service already does for its other records.
+- One way in for everyone: the portal for the owner's pages, each partner's tool, and any agent with a seat. Nothing reads the files except the service.
+- Who is calling comes from the caller's seat, never from what the caller sends.
+- An owner action carries the portal's signature over that exact request, as other owner actions do.
+- If the service cannot be reached, the caller is told the list is unavailable. A save that was not confirmed is never reported as saved.
+
+## Proposed: reminders
+
+Today a due-date reminder copies the action's title into CoS's store. That leaks a private title. It is fixed before any private action exists:
+
+- A reminder is its own record and holds ids and a date only.
+- When it is delivered, the title is looked up through the service as a party allowed to see it.
+- It is cancelled when the action closes.
+- A reminder that fails is reported separately from the save that made the action.
+
+## The owner's views
+
+| View | Shows |
+| --- | --- |
+| All | Everything, helper items included |
+| Daily | Items where he has the next move or is accountable, and items he picked. A helper item shows only if it needs him or he picked it |
+| By agent | The All view filtered to one agent |
+
+An agent's own view shows only what it may see.
+
+## Ids on today's records
+
+Read from the code on 25 December 2026, not from a host.
+
+| Kind | Own id today | What giving it one would take |
+| --- | --- | --- |
+| CoS's action rows | Yes, `IF-…`, made by the store | Nothing. Kept when the rows move |
+| Comments on an action | No. They sit inside the row with a time, an author and the text | An id is made for each when the rows move, from the row's id and the comment's place in the row |
+| Reminders | A derived key: the row's id, the day and a short digest of the title's words | Replaced by the reminder record above. The digest of the title goes away |
+| The agents' note register | Yes, `n-…` | Nothing |
+| Board notes | Yes, a number from the database | Nothing |
+| MC's working drafts | Yes, `wa-…`, made by the task service | Nothing |
+
+## The build order
+
+From the handoff. Each step is added to this file when it is built.
+
+1. Prove the service is independent. **Done on staging**, with the limits above.
+2. Build the Action Log in the service, in its own folder.
+3. The four questions on every action.
+4. Any agent as the other party, by id.
+5. The thread reference.
+6. The record shape, confirmed against the standing principle.
+7. Fix the reminder leak before any private action exists.
+8. Prove with new actions for both partners, then move CoS's rows.
+
+## Acceptance
+
+Codex's proofs, from its review of 25 December 2026, section "Proof before moving existing actions", are the acceptance for this work. In short:
+
+- A dated action private to the owner and MC is saved with CoS off, retried after a lost answer, and gives one id, one history entry, one pending reminder and a receipt the owner can see. The same in reverse. The owner can read, close and cancel with either partner off.
+- A second agent cannot learn a private title through search, totals, a direct id, a link or a notification.
+- Read-only access is granted, then permission to work. Two claims race, one party is removed, an old request is retried. There is one current revision, no answer to an agent without access, and no duplicate send. A third agent is exercised.
+- The move of CoS's rows is rehearsed with made-up rows. Ids, revisions, receipts, comments, closures and due dates are kept. Reminder counts are reconciled. An interrupted move recovers. A backup of the Action Log's folder is restored.
+
+## What is reused from pull request 980
+
+The Guild page and its tab, the shared table script, MC's two tools and their registration, the signed call from the portal, and the tests' structure. Dropped: the `desk` field, the changes to the CoS store, and the door on the CoS scheduler.
+
+## Not yet known
+
+1. Whether the production host can give the service a folder that nothing else mounts. Checked on staging only.
+2. Whether a helper's seat, as it exists today, can be given action permissions without widening what else it may do.
+3. How the reminder is delivered to the owner once it no longer passes through CoS's store.
+4. Whether the service's release should be separated from the CoS scheduler's image.
+
+## Cross review
+
+| Reviewer | Date | What was reviewed | Verdict | What changed here |
+| --- | --- | --- | --- | --- |
+| Claude Chat | 25 December 2026 | The options spec, in full | Path A | The handoff this file serves |
+| Codex | 25 December 2026 | The options spec and the desk design, against the code. No host | Path A, in the task service first, with one writer on a service-only path | The home, the independence test, the four questions, the reminder fix and the acceptance list |
+| Codex | Not yet | This file: the step 1 evidence and the record shape | | |
