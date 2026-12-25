@@ -1,4 +1,4 @@
-"""Optional jobs (Robert, 29 Nov 2026): the Dropbox tier is an extra copy, S3 is the main backup. An optional job's
+"""Optional jobs (Robert, 29 Nov 2026): a job that is an extra, such as the retired Dropbox copy. Its
 problems are visible as watch, never red, never escalated after 24 h, never paged."""
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ def _job(tmp_path, optional, failed=True):
     return registry.load(path).jobs[0]
 
 
-def test_the_dropbox_tier_is_optional_in_the_registry():
-    job = registry.load(REPO / "config" / "scheduled_jobs.json").get("backup-dropbox")
-    assert job.optional is True
-    others = [j.id for j in registry.load(REPO / "config" / "scheduled_jobs.json").jobs if j.optional]
-    assert others == ["backup-dropbox"]                 # S3 and local backups stay fully alerting
+def test_no_job_is_optional_so_every_backup_alerts():
+    jobs = registry.load(REPO / "config" / "scheduled_jobs.json")
+    assert jobs.get("backup-dropbox") is None           # retired: every recorded run failed, S3 is the offsite copy
+    assert [j.id for j in jobs.jobs if j.optional] == []
+    assert jobs.get("backup-local") and jobs.get("backup-s3")
 
 
 def test_a_failed_optional_job_is_yellow_not_red(tmp_path):
