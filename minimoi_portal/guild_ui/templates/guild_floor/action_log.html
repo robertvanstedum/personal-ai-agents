@@ -1,0 +1,33 @@
+{% extends 'guild_floor/_base.html' %}
+{# The owner's Actions page (specs/action-log.md). The rows are the task service's; js/action_log.js draws them. #}
+{% block title %}Actions · Guild{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/action_log.css') }}">{% endblock %}
+{% block main %}
+<section class="al" data-al>
+  <header class="al-heading"><div><h1 class="page-title">Actions</h1>
+    <p>Every action and note you keep with an agent. Private to you and that agent unless you share it.</p></div>
+    <button type="button" data-al-refresh>Refresh</button></header>
+  <div class="al-tool">
+    <span class="al-views" role="group" aria-label="Show">
+      <button type="button" data-al-view="all" aria-pressed="true">All</button>
+      <button type="button" data-al-view="daily" aria-pressed="false">Daily</button>
+    </span>
+    <label>Agent <select data-al-agent aria-label="Show one agent's actions"><option value="">All agents</option></select></label>
+    <label>Type <select data-al-type aria-label="Filter by type"><option value="">Actions and notes</option><option value="action">Actions</option><option value="note">Notes</option></select></label>
+    <label><input type="checkbox" data-al-closed> Show closed</label>
+    <input type="search" data-al-search placeholder="Search titles" aria-label="Search titles" autocomplete="off">
+  </div>
+  <form class="al-new" data-al-new autocomplete="off">
+    <input name="title" maxlength="200" required placeholder="New action or note" aria-label="Title">
+    <label>With <input name="party" list="al-agents" required pattern="[a-z][a-z0-9-]{1,40}" value="mc" aria-label="The agent it is with"></label>
+    <datalist id="al-agents"><option value="mc"><option value="cos"></datalist>
+    <label>Type <select name="type"><option value="action">Action</option><option value="note">Note</option></select></label>
+    <label>Due <input name="due" type="date"></label>
+    <button type="submit">Add</button>
+  </form>
+  <p role="status" aria-live="polite" data-al-status>Loading…</p>
+  <div class="al-list" data-al-list></div>
+  <button type="button" data-al-more hidden>Show more</button>
+  <section class="al-detail" data-al-detail aria-label="One action" hidden></section>
+</section>
+{% endblock %}
