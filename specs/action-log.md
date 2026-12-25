@@ -231,7 +231,7 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - Running the move again changes nothing. A row already moved is skipped. A row she changed after its move is reported and not overwritten. A reminder caught in the middle of a send holds its row back until it settles.
 - A run that stops part way leaves whole rows only, because a row and everything of it is one journal line. The next run moves the rest and makes no second id.
 - `compare` checks her list against the Action Log row by row: ids, revisions, titles, dates, closures, comments, receipts, reminders and the count of delivered reminders. The command prints ids and counts, never a title, and refuses production.
-- Not decided here: MC seeing a row that already names him is a proposal. Sharing is the owner's, so the owner confirms it before the real move.
+- Decided by the owner, 25 December 2026: after the move MC sees a row only where it already names him (it is with him, he opened it or commented on it, or it is marked for the three together). He sees none of her other rows. The owner can change who sees any row afterwards.
 
 **Not built yet:**
 
