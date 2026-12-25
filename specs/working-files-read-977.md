@@ -149,3 +149,11 @@ Codex has not tested or reviewed.
 
 Checks 2 to 4 were read in the tool services themselves, not through a partner's reply. One partner's grant can be
 withdrawn alone: the register accepts it, and section 6 said otherwise before this run.
+
+## 11. The consent's way to the host (added 25 December)
+
+`scripts/operations/working_files_consent_put.sh dev|ec2` (workstation) stores the owner's read-only consent file as
+one encrypted value in Parameter Store, read from the file by the AWS tool itself so it is never on a command line or
+in a command's history. `working_files_worker.sh consent dev|ec2` (host) writes it into the secrets folder, mode 0600,
+and keeps the old consent unless the new one is a complete record for the account and app the register names.
+Neither prints the value. Tests: `tests/test_working_files_consent.py`, with a stand-in for the AWS tool.

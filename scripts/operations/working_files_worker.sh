@@ -1,6 +1,6 @@
 #!/bin/bash
 # The working-files worker on a host (issue 977): once a minute, read the owner's working store and publish the
-# server's private copy. Usage: run | install dev|ec2 | remove dev|ec2 | status
+# server's private copy. Usage: run | install dev|ec2 | remove dev|ec2 | consent dev|ec2 | status
 # Build spec: specs/working-files-read-977.md. Runbook: docs/runbooks/working_files.md.
 #
 # Layout under $BASE/working-files (dev: /opt/minimoi-staging, ec2: /opt/minimoi):
@@ -17,7 +17,7 @@ BASE="${MINIMOI_WF_BASE:-$HERE}"
 WF="$BASE/working-files"; REPLICA="$WF/replica"; SECRETS="${MINIMOI_WF_SECRETS:-$WF/secrets}"
 MIRROR="${MINIMOI_PLANNING_ROOT:-$BASE/planning}/tree"
 FROM="${MINIMOI_WF_IMAGE_FROM:-minimoi-cos-scheduler}"
-ETC="${MINIMOI_ETC:-/etc}"; SCTL="${SYSTEMCTL:-systemctl}"; DOCKER="${DOCKER:-docker}"
+ETC="${MINIMOI_ETC:-/etc}"; SCTL="${SYSTEMCTL:-systemctl}"; DOCKER="${DOCKER:-docker}"; AWSCLI="${AWSCLI:-aws}"; PYTHON="${PYTHON:-python3}"
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 filed() {  # one line for the lookup: the mirror's own status plus how far it is behind. Missing stays missing.
@@ -64,10 +64,30 @@ remove_host() {
   echo "removed the working-files timer; the copy and the secrets are left in place"
 }
 
+consent() {  # $1 = dev | ec2. Takes the owner's read-only consent from Parameter Store into the secrets folder.
+  # Guarantees: the value goes from the AWS tool into a 0600 file and is never printed; the old consent is replaced
+  # only by a complete, valid record for the same store account as the register names. Refuses anything else.
+  local name="${MINIMOI_WF_CONSENT_PARAM:-/minimoi/production/working_files_consent}" region="${AWS_REGION:-us-east-1}"
+  [[ "$1" == dev ]] && name="${MINIMOI_WF_CONSENT_PARAM:-/minimoi/staging/working_files_consent}"
+  local tmp="$SECRETS/.oauth.json.new"
+  [[ -d "$SECRETS" && -f "$SECRETS/registry.json" ]] || { echo "consent: no secrets folder with a register here"; exit 2; }
+  ( umask 077; "$AWSCLI" ssm get-parameter --region "$region" --name "$name" --with-decryption \
+      --query Parameter.Value --output text > "$tmp" 2>/dev/null ) || { rm -f "$tmp"; echo "consent: could not read $name"; exit 1; }
+  "$PYTHON" - "$tmp" "$SECRETS/registry.json" <<'PY' || { rm -f "$tmp"; echo "consent: refused, the old consent stays"; exit 1; }
+import json, sys
+d, reg = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+ok = isinstance(d, dict) and all(isinstance(d.get(k), str) and d[k] for k in ("refresh_token", "account_id", "app"))
+sys.exit(0 if ok and d["account_id"] == reg.get("account") and d["app"] == reg.get("app") else 1)
+PY
+  chown --reference="$SECRETS/registry.json" "$tmp" 2>/dev/null || true
+  chmod 0600 "$tmp"; mv -f "$tmp" "$SECRETS/oauth.json"
+  echo "$(now) consent: installed from $name"
+}
 case "${1:-} ${2:-}" in
   "run "*) run ;;
   "install dev"|"install ec2") install_host "$2" ;;
   "remove dev"|"remove ec2") remove_host ;;
+  "consent dev"|"consent ec2") consent "$2" ;;
   "status "*) cat "$REPLICA/status.json" 2>/dev/null || echo "no pass recorded"; cat "$REPLICA/filed_status.txt" 2>/dev/null || true ;;
-  *) echo "usage: $0 run | install dev|ec2 | remove dev|ec2 | status" >&2; exit 2 ;;
+  *) echo "usage: $0 run | install dev|ec2 | remove dev|ec2 | consent dev|ec2 | status" >&2; exit 2 ;;
 esac
