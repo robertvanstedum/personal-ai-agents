@@ -1,0 +1,128 @@
+{
+ "scenario": "s9_escalate",
+ "clock": "14:17",
+ "events": {
+  "applied": 1,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [
+  {
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  }
+ ],
+ "cases": [
+  {
+   "case": 41,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Unacknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": null,
+   "acknowledged": null,
+   "exhausted": true,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0001",
+    "last": "E-0001"
+   }
+  }
+ ],
+ "intents": [
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "escalation",
+   "step": 1,
+   "recipient": "Lee",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "escalation",
+   "step": 2,
+   "recipient": "Ruiz",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  }
+ ],
+ "timers": [
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "fired"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "fired"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "pending"
+  }
+ ],
+ "actions": [],
+ "provider": [
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 41.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Lee",
+   "channel": "text",
+   "body": "M-17 \u00b7 Case 41 has not been acknowledged since 14:02. Acknowledge it. Escalation step 1.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Ruiz",
+   "channel": "text",
+   "body": "M-17 \u00b7 Case 41 has not been acknowledged since 14:02. Acknowledge or assign. Escalation step 2: escalation exhausted.",
+   "duplicate": false
+  }
+ ],
+ "work_orders": [],
+ "limits": [
+  {
+   "limit": "max_escalation_steps",
+   "case": 41,
+   "at": "14:17"
+  }
+ ],
+ "rejected": 0
+}

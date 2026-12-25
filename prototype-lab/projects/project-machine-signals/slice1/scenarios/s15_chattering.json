@@ -1,0 +1,95 @@
+{
+ "name": "s15_chattering",
+ "title": "A chattering alarm raises one work order, completed with a note",
+ "stories": [
+  "S15"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:06",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "16:40",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "16:44",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "19:15",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "19:19",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "21:00",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 44,
+   "as": "Dana",
+   "at": "21:02"
+  },
+  {
+   "do": "complete_work_order",
+   "work_order": 1,
+   "as": "Nolan",
+   "note": "thermostat replaced",
+   "at": "21:10"
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "name": "s17_cleared_and_returned",
+ "title": "Cleared and returned gives one message",
+ "stories": [
+  "S17"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:05"
+  },
+  {
+   "do": "emit",
+   "at": "14:20",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true,
+   "dispatch": "hold"
+  },
+  {
+   "do": "emit",
+   "at": "14:23",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true,
+   "dispatch": "hold"
+  },
+  {
+   "do": "release_dispatch"
+  }
+ ]
+}

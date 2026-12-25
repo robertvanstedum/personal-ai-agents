@@ -1,0 +1,181 @@
+{
+ "scenario": "s17_return_at_boundary",
+ "clock": "14:30",
+ "events": {
+  "applied": 3,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [
+  {
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Confirmed active"
+  }
+ ],
+ "cases": [
+  {
+   "case": 41,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Closed",
+   "candidate": "Dana",
+   "acknowledged_by": "Dana",
+   "acknowledged": "14:04",
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": "14:20",
+   "closed": "14:30",
+   "events": {
+    "count": 2,
+    "first": "E-0001",
+    "last": "E-0002"
+   }
+  },
+  {
+   "case": 42,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Unacknowledged",
+   "candidate": "Dana",
+   "acknowledged_by": null,
+   "acknowledged": null,
+   "exhausted": false,
+   "fleeting": false,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:30",
+   "cleared": null,
+   "closed": null,
+   "events": {
+    "count": 1,
+    "first": "E-0003",
+    "last": "E-0003"
+   }
+  }
+ ],
+ "intents": [
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "cleared",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Accepted",
+   "combined": false,
+   "outbox": "published"
+  }
+ ],
+ "timers": [
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "close_check",
+   "due": "14:30",
+   "status": "fired"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:35",
+   "status": "pending"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:45",
+   "status": "pending"
+  },
+  {
+   "case": 42,
+   "occ": 1,
+   "kind": "standing",
+   "due": "15:00",
+   "status": "pending"
+  }
+ ],
+ "actions": [
+  {
+   "case": 41,
+   "kind": "acknowledge",
+   "actor": "Dana",
+   "result": "done",
+   "at": "14:04",
+   "reason": null
+  }
+ ],
+ "provider": [
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17, North Pit \u00b7 Critical coolant fault confirmed 14:02. Contact the operator under site procedure. Acknowledge case 41.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17 \u00b7 Coolant fault no longer reported as of 14:20. Nothing further needed.",
+   "duplicate": false
+  },
+  {
+   "recipient": "Dana",
+   "channel": "text",
+   "body": "M-17, North Pit \u00b7 Critical coolant fault confirmed 14:30. Contact the operator under site procedure. Acknowledge case 42.",
+   "duplicate": false
+  }
+ ],
+ "work_orders": [],
+ "limits": [],
+ "rejected": 0
+}

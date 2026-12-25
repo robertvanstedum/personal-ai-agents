@@ -1,0 +1,57 @@
+{
+ "name": "rt_main",
+ "title": "Main story on the demo profile: escalate, acknowledge, clear, close",
+ "stories": [
+  "S1",
+  "S9",
+  "S2"
+ ],
+ "seed": 17,
+ "profile": "demo",
+ "clock": "real",
+ "same_as": "s12_full_trail",
+ "timing_seconds": {
+  "step1_after_decision": 30,
+  "step2_after_decision": 90,
+  "close_after_clear": 60,
+  "standing_after_confirm": 180,
+  "max_timer_lateness": 3
+ },
+ "max_run_seconds": 900,
+ "steps": [
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 32
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Lee"
+  },
+  {
+   "do": "wait",
+   "seconds": 4
+  },
+  {
+   "do": "emit",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "wait",
+   "seconds": 62
+  }
+ ]
+}

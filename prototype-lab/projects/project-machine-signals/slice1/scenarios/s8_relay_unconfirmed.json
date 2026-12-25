@@ -1,0 +1,36 @@
+{
+ "name": "s8_relay_unconfirmed",
+ "title": "A publication without broker confirmation is not recorded as published",
+ "stories": [
+  "S1"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "relay_fault",
+   "mode": "no_callback"
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "relay_fault",
+   "mode": "none"
+  },
+  {
+   "do": "release_dispatch"
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+# One Kafka broker for learning (KRaft, no ZooKeeper). Same line as the MSK default in infra/.
+name: machine-signals
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: machine-signals-kafka
+    ports:
+      - "127.0.0.1:9092:9092"

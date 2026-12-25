@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Machine Signals step 4, option B. MSK Serverless. Billed per cluster-hour while it exists.
+
+Resources:
+  Cluster:
+    Type: AWS::MSK::ServerlessCluster
+    Properties:
+      ClusterName: machine-signals
+      VpcConfigs:
+        - SubnetIds:
+            - !ImportValue machine-signals-subnet-a
+            - !ImportValue machine-signals-subnet-b
+          SecurityGroups: [!ImportValue machine-signals-broker-sg]
+      ClientAuthentication:
+        Sasl: { Iam: { Enabled: true } }
+      Tags: { project: machine-signals, owner: lab-owner, purpose: prototype }
+
+Outputs:
+  ClusterArn: { Value: !Ref Cluster, Export: { Name: machine-signals-cluster-arn } }

@@ -1,0 +1,50 @@
+{
+ "name": "s17_return_at_boundary",
+ "title": "A return at exactly ten minutes is a new case",
+ "stories": [
+  "S17"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:04"
+  },
+  {
+   "do": "emit",
+   "at": "14:20",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:30",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  }
+ ]
+}

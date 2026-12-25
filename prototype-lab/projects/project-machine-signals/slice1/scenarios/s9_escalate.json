@@ -1,0 +1,33 @@
+{
+ "name": "s9_escalate",
+ "title": "Nobody acknowledges and the case escalates",
+ "stories": [
+  "S9"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "by": "5m"
+  },
+  {
+   "do": "advance",
+   "by": "10m"
+  }
+ ]
+}

@@ -1,0 +1,137 @@
+{
+ "name": "s18_message_limit",
+ "title": "A recipient is not flooded: the seventh alarm is held and summarised",
+ "stories": [
+  "S18"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-22",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "L-0001",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "L-0002",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "L-0003",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "L-0004",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "L-0005",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "acknowledge",
+   "case": 42,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "acknowledge",
+   "case": 43,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "acknowledge",
+   "case": 44,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "acknowledge",
+   "case": 45,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "acknowledge",
+   "case": 46,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "advance",
+   "to": "14:12"
+  }
+ ]
+}

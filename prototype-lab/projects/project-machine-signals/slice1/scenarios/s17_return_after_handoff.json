@@ -1,0 +1,51 @@
+{
+ "name": "s17_return_after_handoff",
+ "title": "A clear already handed to the provider goes out; the new alert follows on its own",
+ "stories": [
+  "S2",
+  "S17"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "hold_response"
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:04",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:06",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "release_sends"
+  }
+ ]
+}

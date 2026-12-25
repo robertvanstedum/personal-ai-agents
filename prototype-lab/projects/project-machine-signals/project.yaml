@@ -1,0 +1,34 @@
+# Prototype Lab project manifest (spec 153 section 10 shape; schema not yet reviewed).
+schema_version: "0.1"
+id: project-machine-signals
+name: Machine Signals            # working name; the owner confirms
+status: paused
+paused_at: 2026-12-25
+paused_note: >-
+  Slice 1 is built and tested but not yet accepted by the owner. Later slices are not started.
+owner: the-owner
+decision_owner: the-owner
+created_at: 2026-12-17
+initiative: INIT-2026-0032
+
+purpose:
+  business_question: >-
+    Can a machine fault travel from a device stub through Kafka to one correct,
+    timely, traceable notification, and keep doing so when parts of the system fail?
+
+data_policy:
+  classification: synthetic
+  commit_safe_only: true
+  retain_raw_run_bodies: false
+  secrets_in_repository: false
+
+placement:
+  local: Docker on the owner's Mac, own Colima profile (machine-signals)
+  aws: the MiniMoi staging host (owner's choice, 17 Dec); own broker firewall and one disposable container; no production resource
+
+guards:
+  billable_resources: each one needs the owner's yes
+  teardown: every stack is deleted after a session unless the owner keeps it
+
+relationships:
+  later_source_of_machine_and_owner_data: project-iot-connect

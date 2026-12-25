@@ -1,0 +1,90 @@
+{
+ "scenario": "s2_clear_before_send",
+ "clock": "14:03",
+ "events": {
+  "applied": 2,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [
+  {
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Cleared"
+  }
+ ],
+ "cases": [
+  {
+   "case": 41,
+   "machine": "M-17",
+   "controller": "engine",
+   "fault": "110/0",
+   "status": "Returned to normal",
+   "candidate": "Dana",
+   "acknowledged_by": null,
+   "acknowledged": null,
+   "exhausted": false,
+   "fleeting": true,
+   "repeats": 0,
+   "occ": 1,
+   "decided": "14:02",
+   "cleared": "14:03",
+   "closed": null,
+   "events": {
+    "count": 2,
+    "first": "E-0001",
+    "last": "E-0002"
+   }
+  }
+ ],
+ "intents": [
+  {
+   "case": 41,
+   "occ": 1,
+   "purpose": "initial",
+   "step": 0,
+   "recipient": "Dana",
+   "status": "Cancelled",
+   "combined": false,
+   "outbox": "cancelled"
+  }
+ ],
+ "timers": [
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step1",
+   "due": "14:07",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "step2",
+   "due": "14:17",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "standing",
+   "due": "14:32",
+   "status": "cancelled"
+  },
+  {
+   "case": 41,
+   "occ": 1,
+   "kind": "close_check",
+   "due": "14:13",
+   "status": "pending"
+  }
+ ],
+ "actions": [],
+ "provider": [],
+ "work_orders": [],
+ "limits": [],
+ "rejected": 0
+}

@@ -1,0 +1,50 @@
+{
+ "name": "s9_command_id_reuse",
+ "title": "A reused command id with a different request is refused",
+ "stories": [
+  "S9"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:07"
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:08",
+   "command_id": "C-100"
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Lee",
+   "at": "14:09",
+   "command_id": "C-100"
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:10",
+   "command_id": "C-100"
+  }
+ ]
+}

@@ -1,0 +1,68 @@
+{
+ "name": "s18_open_case_limit",
+ "title": "At the open-case cap new alarms are recorded and paging is held, but maintenance still hears of a standing fault",
+ "stories": [
+  "S18"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "policy": {
+  "max_open_cases": 2
+ },
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:03",
+   "machine": "M-22",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:04",
+   "machine": "L-0001",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:05"
+  },
+  {
+   "do": "acknowledge",
+   "case": 42,
+   "as": "Dana",
+   "at": "14:05"
+  },
+  {
+   "do": "advance",
+   "to": "14:35"
+  }
+ ]
+}

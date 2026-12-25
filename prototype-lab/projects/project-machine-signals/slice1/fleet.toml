@@ -1,0 +1,40 @@
+# Fixed fixture. Invented names only. Site-local time is Central.
+timezone = "America/Chicago"
+installation_epoch = 1          # fixed in slice 1; rotation is later
+
+[sites.north-pit]
+name = "North Pit"
+supervisor = "Dana"             # on-shift candidate
+alternate = "Lee"
+duty_manager = "Ruiz"
+planner = "Nolan"                # maintenance planner; completes work orders
+
+# One device per machine, allowed to speak only for that machine.
+[machines.M-17]
+site = "north-pit"
+device = "D-17"
+
+[machines.M-22]
+site = "north-pit"
+device = "D-22"
+
+# Extra machines for the latency run: L-0001 .. L-1000, device DL-0001 .. DL-1000.
+[generated]
+prefix = "L-"
+device_prefix = "DL-"
+count = 1000
+site = "north-pit"
+
+# Illustrative fault codes in the shape of J1939 diagnostics (SPN, FMI).
+# Not checked against the licensed standard; see the event contract.
+[[faults]]
+spn = 110
+fmi = 0
+severity = "critical"
+label = "coolant fault"
+
+[[faults]]
+spn = 100
+fmi = 1
+severity = "critical"
+label = "low oil pressure"
