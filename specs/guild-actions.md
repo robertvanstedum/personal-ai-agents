@@ -4,7 +4,7 @@ Serves:       Not named: the author could not read the initiative's design file 
 Purpose:      Give the owner and Master Craftsman one shared list of actions, follow-ups and decisions on the Guild side, the twin of Chief of Staff's Actions page, so "save this for later" lands where the owner can see it.
 Departs:      Adds one optional field, desk, to the CoS store's in-flight record, which was described as frozen; the owner decided on 25 December 2026 ("Build as recommended").
 Supersedes:   The design proposal in this file at commit 4a3f1e215
-Status:       on hold. Built, not merged, not deployed. The owner reopened the design on 25 December 2026; see specs/action-log-options.md   Claude Code   25 December 2026
+Status:       not picked. Built, not merged, not deployed. On 25 December 2026 the owner picked one Action Log in PostgreSQL instead; see specs/action-log-options.md   Claude Code   25 December 2026
 ```
 
 # Guild Actions: a shared action list for the owner and Master Craftsman

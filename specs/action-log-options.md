@@ -1,15 +1,33 @@
 ```
 Initiative:   INIT-2026-0026, MiniMoi 1.3
 Serves:       Not named: the author could not read the initiative's design file and version from this checkout. A question for the owner or Master Craftsman.
-Purpose:      Set out the ways the owner and his partner agents could keep their shared actions, so Claude Chat and Codex can review them and the owner can pick one before more is built.
-Departs:      None. This file decides nothing.
+Purpose:      Set out the ways the owner and his agents could keep their shared actions, and record the path the owner picked after review.
+Departs:      Files first: the list is kept in PostgreSQL. The owner gave his word on 25 December 2026 that status and coordination are a real need for it.
 Supersedes:   Nothing. It puts the design in specs/guild-actions.md on hold until a path is picked.
-Status:       draft for review; Claude Chat reviewed a summary and favours path A; Codex has not reviewed; the owner has not picked   Claude Code   25 December 2026
+Status:       path picked by the owner on 25 December 2026: path A in PostgreSQL (A2). Not built. Codex checks the home against the code before any build   Claude Code   25 December 2026
 ```
 
 # Action Log: which path
 
-This file asks a question. It does not answer it. The owner asked on 25 December 2026 for a spec that Claude Chat and Codex review before a path is picked.
+The owner asked on 25 December 2026 for a spec that Claude Chat and Codex review before a path is picked. Claude Chat reviewed it, and the owner picked. The pick is recorded first; the question and the paths follow as they were reviewed.
+
+## The owner's pick
+
+**Path A, in PostgreSQL (home A2).** One Action Log for the whole installation. It belongs to no partner, and the other party to an action can be any agent.
+
+His words on PostgreSQL, 25 December 2026: "we have Postgres now as unmovable part of solution. for this status coordination it is necessary I think. For curator files and other subject matter domains we should avoid needing the db for everything but it remains for key parts now, user rights and others included".
+
+So the rule as he now states it: domain content, such as Curator's files, stays in files. The database is for the key shared parts: status, coordination and user rights.
+
+Three additions, taken from Claude Chat's review on the owner's word:
+
+1. **Carry the thread reference.** An action or note that belongs to a work thread carries that thread's reference, so it can be found from the thread. It is optional on the row and is never typed by hand.
+2. **Move Chief of Staff's rows second.** First build the new list and prove it with new actions for both partners. Then move her rows, with the due-date reminders tested. Her current Actions list keeps working until then.
+3. **Leave the helper question to use.** Start with actions the owner is a party to. Whether a helper's work for MC shows on the owner's list is decided later, from use.
+
+**Still open before any build:** Codex checks home A2 against the code (question 7 below).
+
+**Not picked:** paths B and C. Pull request 980 builds path C and is not merged. Its page, tool wiring and tests are reused for path A; its changes to the CoS store are dropped.
 
 ## The question
 
@@ -158,9 +176,7 @@ Asked for by the owner: Claude Chat and Codex.
 
 | Reviewer | Date | What was reviewed | Verdict | What changed here |
 | --- | --- | --- | --- | --- |
-| Claude Chat | 25 December 2026 | Claude Code's summary only. It could not open this file | Path A. Actions and notes are a platform feature, not a domain one. Two points: the list must take any agent as the other party; check whether it can sit in the database the work threads use | Need 11 added. Path A now names agents by id. The section "Where the list could sit under path A" added, with the check against the code. Unknowns 1 and 5 and question 7 revised |
-| Codex | Not yet | | | |
+| Claude Chat | 25 December 2026 | First a summary only, then this file in full at commit 4e7e56d3d. It read no code and not `guild-actions.md` | Path A in PostgreSQL (A2). It adds nothing new that must be up, makes a private action a real lock, and sits where the record of work already is. Three additions: carry the thread reference; move CoS's rows second; leave the helper question to use | After the first review: need 11, agents named by id, and the section on where the list could sit. After the second: the owner's pick and the three additions recorded above. The review is kept in the planning folder under INIT-2026-0026, handoffs, `REVIEW_CLAUDE_CHAT_ACTION_LOG_OPTIONS_2026-12-25.md` |
+| Codex | Not yet | To check: home A2 against the code | | |
 
 Claude Chat also proposed a rule for the owner to accept or change: shared data never lives inside one partner's container. It is recorded here as proposed, not adopted.
-
-Claude Chat's review should be repeated on the file itself, now that a local copy exists.
