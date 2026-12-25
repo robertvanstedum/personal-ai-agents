@@ -256,7 +256,7 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 2. Whether a helper's seat, as it exists today, can be given action permissions without widening what else it may do.
 3. How the reminder is delivered to the owner once it no longer passes through CoS's store.
 4. Whether the service's release should be separated from the CoS scheduler's image.
-5. When CoS's tool starts writing to the Action Log. **Proposed:** not before her rows move. Until then her tool keeps writing to her existing list, so she never has two lists. The proof with new actions for both partners (step 8) is made on staging with her seat calling the service directly, not through her model. Her tool is pointed at the service in the same step that moves her rows. This is for the owner and Codex to confirm.
+5. When CoS's tool starts writing to the Action Log. **Decided by the owner, 25 December 2026:** at the move, not before. Until then her tool keeps writing to her existing list, so she never has two lists. The proof with new actions for both partners (step 8) is made on staging with her seat calling the service directly, not through her model. Her tool is pointed at the service in the same step that moves her rows. Codex still checks the step when it is built.
 6. How the platform reads a conversation's work thread reference for `thread_ref`. The field accepts a reference; the lookup in the thread store, and the proof that it is taken from platform context only, are not built.
 
 ## Cross review
