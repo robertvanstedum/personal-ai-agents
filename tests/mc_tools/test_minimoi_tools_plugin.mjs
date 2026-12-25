@@ -357,9 +357,20 @@ test('skill_workshop may list, view and draft for any agent; every action that c
       assert.match(call({action, name: 'x'}).blockReason, /action=draft/);
     }
     assert.equal(call(undefined).block, true);
+    for (const params of [{action: 'list'}, {action: 'draft'}, {action: 'create', name: 'x'}, {}, undefined]) {   // only publishes: refused whole
+      assert.match(gate({toolName: 'skill_library', params}, {agentId, sessionKey: SESSION}).blockReason, /skill_workshop with action=draft/);
+    }
     assert.equal(gate({toolName: 'read', params: {action: 'create'}}, {agentId}), undefined);
   }
   assert.ok(marks.length);                                                                  // still marked first, like any tool
+});
+
+test('the skill gate is there even when the MiniMoi tools are switched off', () => {
+  for (const pluginConfig of [undefined, {}, {enabled: false}]) {
+    const hooks = [];
+    plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered')});
+    assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+  }
 });
 
 test('the skill gate is there even when the MiniMoi credential is missing', () => {

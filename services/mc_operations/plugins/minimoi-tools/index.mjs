@@ -647,7 +647,7 @@ const PROCESS_SEALER = runBoundSealer({key: globalThis[PROCESS_STATE].sealKey, e
 
 export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
   const config = api.pluginConfig || {};
-  if (config.enabled !== true) return;
+  if (config.enabled !== true) { api.on?.('before_tool_call', workshopGate); return; }   // about OpenClaw's tools, not ours
   // A missing or unsafe credential, or bad configuration, must never take the gateway down with it (Robert's
   // Telegram and WhatsApp run there): log one line without details and register nothing (review P2-5).
   let factory, tools, agents, announce;
@@ -715,11 +715,13 @@ export function toolStartMarker(dir, {now = Date.now} = {}) {
 
 /** MC proposes skills, the owner decides (25 December; specs/mm13-path2.md section 20). OpenClaw's "propose" mode binds only its
  *  background reviews: in a conversation its skill_workshop tool can still publish, change, archive or restore a skill at once,
- *  and discard a draft nobody has read. So these are the only actions any agent here gets; an action not named is refused. */
+ *  and discard a draft nobody has read. So these are the only actions any agent here gets; an action not named is refused. Its
+ *  sister tool skill_library only publishes, so it is refused whole. */
 const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
 export function workshopGate(event) {
-  if (event?.toolName !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action)) return undefined;
-  return {block: true, blockReason: 'Skills are proposed here, never changed directly: use action=draft. The owner decides which drafts become skills.'};
+  const name = event?.toolName;
+  if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
+  return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
 }
 
 /** The before_tool_call hook: seal the host's run and call ids into one of our tools' params, or block the call

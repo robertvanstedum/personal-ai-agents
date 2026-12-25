@@ -46,6 +46,8 @@ def test_the_conversation_lane_keeps_its_safety_limits():
     chat = CONFIG["agents"]["entries"]["mc-chat"]["tools"]
     assert "group:runtime" in chat["deny"] and chat["fs"]["workspaceOnly"] is True
     assert CONFIG["agents"]["entries"]["mc-chat"]["memory"]["search"]["enabled"] is False
+    for agent in CONFIG["agents"]["entries"].values():        # publishes a skill at once (specs/mm13-path2.md section 20)
+        assert "skill_library" in agent["tools"]["deny"]
 
 
 # skill_workshop is back since 25 December, on the owner's word that MC proposes skills: OpenClaw reviews only a conversation that

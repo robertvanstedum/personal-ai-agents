@@ -275,7 +275,8 @@
             "sessions_send",
             "subagents",
             "agents_list",
-            "web_fetch"
+            "web_fetch",
+            "skill_library"
           ],
           "elevated": {
             "enabled": false
@@ -403,7 +404,8 @@
             "sessions_send",
             "subagents",
             "agents_list",
-            "web_fetch"
+            "web_fetch",
+            "skill_library"
           ],
           "elevated": {
             "enabled": false

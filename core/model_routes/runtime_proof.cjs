@@ -15,6 +15,11 @@ const NATIVE_RUN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const KEY = Symbol.for('minimoi/depth-runtime-proof/v1');
 globalThis[KEY] ??= new Map();
 const crypto = require('node:crypto');
+// OpenClaw's Skill Workshop looks back at a finished conversation in a background run of its own, which has no turn to prove
+// (specs/mm13-path2.md section 20). OpenClaw 2026.12.16 names the run, and derives the session from the run's name.
+const REVIEW_RUN = /^skill-workshop-review:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const reviewSession = (agent, run) => `agent:${agent}:internal-session-effects:${run.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48)}-`
+  + crypto.createHash('sha256').update(run).digest('hex').slice(0, 16);
 const SIGNERS = Symbol.for('minimoi/depth-runtime-signers/v1');
 globalThis[SIGNERS] ??= new Map();
 // Longer than any gap OpenClaw leaves between attempts (exponential backoff caps at
@@ -84,6 +89,10 @@ function tracker({instance, publish, states = globalThis[KEY], limit = 4096, set
       // Native CLI runs cannot produce continuation receipts. Preserve their
       // existing tool policy; a missing/malformed/conflicting identity still fails closed.
       if (typeof run === 'string' && NATIVE_RUN.test(run)) return undefined;
+      // Such a review may save a draft and nothing else. It gets no row and no receipt, so it can prove nothing about a turn.
+      if (typeof run === 'string' && REVIEW_RUN.test(run) && ctx?.agentId && ctx.sessionKey === reviewSession(ctx.agentId, run))
+        return event?.toolName === 'skill_workshop' && event.params?.action === 'draft' ? undefined
+          : {block: true, blockReason: 'With depth proof on, a background review may only call skill_workshop with action=draft'};
       const row = find(event, ctx);
       if (!row || !row.valid) return {block: true, blockReason: 'Runtime turn tracking is unavailable'};
       if (row.terminal) return {block: true, blockReason: 'This runtime turn has finished'};

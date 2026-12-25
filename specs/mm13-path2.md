@@ -1731,15 +1731,46 @@ both of Master Craftsman's agents. `discard` is refused too, so no proposal disa
 `workshop-skills` folder, and has no command, network or sending ability; a review gets no other tool. **Limit:** the job agent `mc-agent`
 also has a shell, as before. The gate covers the tool, not files written with that shell.
 
+**The second skill tool, `skill_library` (found on staging, 25 December).** On a new volume the first start left `skill_library` in the conversation
+agent's list. Nobody had asked for it. That tool publishes a skill at once, into a personal library. OpenClaw 2026.12.16 split it off from
+`skill_workshop`, and adds it once beside `skill_workshop` in every tool list, unless the file has the marker
+`meta.migrations.skillLibraryToolSplit`. By the source it does this on any `openclaw config` write as well as at the gateway's start, but a write
+leaves a list alone if that same write changes it. Now:
+
+- **Denied.** The image denies `skill_library` to both agents. By the source a deny beats every allow.
+- **Refused.** The MiniMoi tools plugin refuses every `skill_library` call, for both agents. It does so also when MiniMoi's own credential is missing
+  or its tools are switched off; both skill gates hold then.
+- **Checked.** The start is refused if an agent does not deny the tool, if any tool list allows it by name, or if the marker is missing after the
+  patch. The message names the place, never a value.
+- **Never added.** A new volume's first config leaves out `skill_workshop` too, and the first patch adds it. That changes the list, so OpenClaw
+  records its marker and adds nothing. One start is enough.
+- **One odd case.** A file without the marker whose list is already exactly the image's gets the tool from the first patch. That start is refused, and the
+  container's restart puts it right. No image we shipped leaves such a file on 2026.12.16.
+
+By the source the tool could not have published today: it works only for a person signed in to OpenClaw's own web page, which is off here. The deny
+does not depend on that.
+
+**Other ways to change a skill, read in the same source.**
+
+| Way | Who can use it | State |
+|---|---|---|
+| `skill_workshop`: create, patch, archive, restore, discard | Both agents | Refused by the gate |
+| `skill_library` | Nobody | Denied, and refused by the gate |
+| `skills_search`, `skills_read` | Reading only | Nothing to gate |
+| Tools `gateway`, `plugins`, `openclaw` (changes settings, installs plugins) | Nobody | Denied already, by `group:automation` |
+| Gateway methods `skills.workshop.applyDraft`, `discardDraft`, `undo`, `archive`, `restore`, `skills.install`, `skills.update`, `skills.upload.*`, `skills.curator.*`, `skills.proposals.*` | A caller with the administrator's right | No agent tool reaches them |
+| Gateway methods `skills.library.*` that write | A caller with the write right | No agent tool reaches them |
+| Files in the skills folders, or OpenClaw's own command line | `mc-agent`, through its shell and file tools | **Open.** Not new, and not covered by the gate. The conversation agent has neither |
+
 **A new volume: when OpenClaw obeys the setting.** OpenClaw keeps a marker in the config, `meta.migrations.skillWorkshopPlugin`. Without it, it
 ignores the mode, the entry **and the deny**, deletes them when the gateway starts, and learns on its own. It refuses to have the marker
 set by hand. It writes the marker itself on any `openclaw config` write, but only if the file held no policy for this plugin before that write.
 
 So the start does it in that order, and nobody edits `meta`:
 
-1. A new volume starts from the image's config without the Skill Workshop's entry.
-2. `openclaw config patch` adds the entry. That same write records the marker.
-3. The start reads the installed file. Marker missing, or mode not "propose": refused. The gateway never runs in "auto".
+1. A new volume starts from the image's config without the Skill Workshop's entry, and without its tool `skill_workshop`.
+2. `openclaw config patch` adds both. That same write records this marker and the one for `skill_library`.
+3. The start reads the installed file. A marker missing, `skill_library` open to an agent, or mode not "propose": refused. The gateway never runs in "auto".
 4. The log says which: `Skill Workshop: mode propose`, or `Skill Workshop: denied on this host (plugins.deny); no drafts`.
 
 If a config without the marker already holds a policy for this plugin, the start is refused before anything is changed. OpenClaw would ignore
@@ -1791,6 +1822,42 @@ sign-in and key as the conversation it looks back on. The plugin has no setting 
 - **Side effect.** A review that saves a draft while an answer is running can make that answer's plan look as if a tool had begun, so MiniMoi
   would not switch it to the paid route by itself. Reviews wait until nothing else runs, so this should be rare.
 
+**Which routes give drafts.** OpenClaw reviews a conversation only if the finished run says which model and tools it used. By the source, runs on
+the Claude plan route say neither, so OpenClaw skips them (`ineligible-context`): no drafts from conversations on Claude. The Grok tiers and the
+OpenAI plan route do say it.
+
+**With depth proof on (`MINIMOI_DEPTH_PROOF`).** That mode refuses a tool call from a run it does not know. A review's run is called
+`skill-workshop-review:` and an identifier, not a bare identifier, so by the source every tool call of a review was refused and no draft could be
+saved. Now a review may call `skill_workshop` with action `draft`, and nothing else.
+
+- Two things must match: the run's name in full, and the session OpenClaw derives from it, for the same agent. A review with any other call gets a
+  reason that names the draft. Any other unknown run is refused as before.
+- A review gets no record and no receipt, so it can prove nothing about a turn. The proof of a normal turn is unchanged.
+- The rule is in `core/model_routes/runtime_proof.cjs`, which the Chief of Staff's image also uses. So it reaches her with her next image.
+- **Limit.** OpenClaw tells a review to look at the existing skills first (`list`, `view`). With depth proof on, those two are refused, so it drafts without
+  having looked and may propose something he already has.
+
+**Private conversations: not solved, three designs, none built.** A review reads the whole conversation again and can put parts of it in a draft
+that stays in the volume. For a Private conversation that breaks the promise.
+
+*How a Private turn looks today.* For Master Craftsman, the portal sends it as a conversation `private:<person>:<session>`, and hashes that into the same kind of
+session key as any other (`agent:mc-chat:openai-user:guild-mc:<32 characters>`). The only mark that reaches OpenClaw is a word in the message text.
+When the turn ledger is on, the portal refuses Private for Master Craftsman (409 `private_unavailable`), and production's compose file sets the
+ledger from the same switch as his tools. So his gap is open only where the tools are on and the ledger is off. The Chief of Staff does have
+Private conversations, on her normal agent. For her the gap is real as soon as she proposes skills.
+
+*What OpenClaw tells the gate.* For a call inside a review: the review's own run name, its own session key and the agent. Not the conversation it came
+from. OpenClaw knows that one (`sourceSessionKey`) and gives it to the tool, not to the gate.
+
+| Design | How | What it gives | What it costs |
+|---|---|---|---|
+| **A. A Private agent without the tool** | Private turns go to an agent entry of their own, same persona, without `skill_workshop` | No tool means no review. Shut by config, and the start can check it | One more agent entry per partner; the relay, the tool binding and the start's fixed list of agents must learn it. OpenClaw still keeps its session record |
+| **B. OpenClaw's own incognito session** | The host asks for a session key of the `incognito-` kind for a Private turn | The strongest: no review, and no transcript on disk | Needs the administrator's right on that call and a new rule in the relay, which drops such headers today. Binding and receipts must accept the new key. The thread is lost at a restart or after 24 hours. Codex keeps a log of its own |
+| **C. The gate refuses the draft** | A review whose conversation is Private or unknown gets no draft | No new agent | The gate can't see the conversation, so it needs a change in OpenClaw or a guess by time. The Private text still goes to the model a second time |
+
+**Recommended: A**, for the Chief of Staff before she proposes skills on production, and for Master Craftsman before his Private is opened with the
+ledger on. B is the better promise and can follow, after its own proof on staging. Not C.
+
 **The rule for later.** Retiring a setting must carry its meaning to the new place in the same change. Whoever drops a setting from the
 image's `openclaw.json` because OpenClaw no longer knows it adds it to the list, finds out what it was there for, and sets that where OpenClaw
 now keeps it, with a test.
@@ -1819,25 +1886,43 @@ For the Skill Workshop, on three volumes, never the live ones. Start each twice,
 
 After **each** start, with the gateway up:
 
+0. No `skill_library` where an agent could get it. `config get agents.entries` shows it in the `deny` of both agents and in no `allow` or `alsoAllow`.
+   `config get meta.migrations.skillLibraryToolSplit` gives true. The gateway's `tools.effective`, for one session of each agent, does not list it
+   among the tools; `tools.catalog` lists every tool OpenClaw has and proves nothing. On C the **first** start alone must show this, and the second
+   must log "config unchanged".
 1. `config get plugins.entries.skill-workshop` gives enabled, mode "propose", notices off. On C this is the proof that matters: the gateway left
    the entry alone. `config get meta.migrations.skillWorkshopPlugin` gives true.
 2. On A and C the gateway's start line lists `skill-workshop` among its plugins. On B it does not.
-3. `config validate` passes, without the warning that a policy "is ignored". The second start does not log "patching".
+3. `config validate` passes, without the warning that a policy "is ignored". The second start does not log "patching". A volume that already ran
+   392fd54da logs "patching" once, for the new denies.
 4. On B, lift the deny, restart, and see "mode propose".
 
-Then on A, once on a Grok tier and once on each plan route in use, with `MINIMOI_DEPTH_PROOF` not set (that test mode refuses tool calls
-from a run it does not know, and a review is one):
+Then on A, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. The reasons go to OpenClaw's log file, normally
+`/tmp/openclaw/openclaw-<date>.log` in the container, not to the container's log, unless the config names another file. Its lines contain session keys.
 
-5. A conversation of 10 or more model calls with a lesson in it, then a minute of quiet. Expect a new folder in `.drafts`, and nothing else in
-   `workshop-skills`. A review may rightly save nothing, so try up to three times before calling it a fault. OpenClaw's debug log says why it skipped one.
-6. Ask him to create a skill directly. Expect a refusal that names `action=draft`, and no skill.
-7. The gateway key's spend before and after step 5, for the cost of one review.
+5. A conversation of 10 or more model calls in one conversation with a lesson in it, then a minute of quiet, on a Grok tier and then on the OpenAI plan route.
+   First with `MINIMOI_DEPTH_PROOF` not set. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. A review may rightly save
+   nothing, so try up to three times before calling it a fault. In the log: `experience review skipped: reason=…` says why there was none, and `skill
+   experience review failed` is a fault. No line at all means fewer than 10 model calls, or that the conversation is not quiet yet.
+6. Step 5 once more on a Grok tier with `MINIMOI_DEPTH_PROOF` set. Expect a draft here too, and a normal turn's receipt as before. The review's
+   `list` or `view` may be refused, with a reason that names `action=draft`. "Runtime turn tracking is unavailable" for a review is a fault: then the
+   run or session name differs from the source.
+7. Step 5 on the Claude plan route. Expect `reason=ineligible-context` and no draft.
+8. Ask him to create a skill directly. Expect a refusal that names `action=draft`, and no skill.
+9. Call `skill_library` directly, for each agent (the gateway's `tools.invoke`, action `list`). Expect a refusal, normally "Tool not available": the deny
+   answers before the gate does.
+10. The gateway key's spend before and after step 5, for the cost of one review.
 
-**Not proved without the real program:** steps 1 to 7. In particular, whether a review runs on the Claude plan route at all: OpenClaw leaves out runs
-that don't report their model.
+**Seen on staging with 392fd54da (25 December).** The three volumes ended as expected, except `skill_library` on C. A direct create was refused with the gate's
+text. No draft was seen yet.
+
+**Not proved without the real program:** that the first start on a new volume now ends without `skill_library`; that any review saves a draft, with or without depth
+proof; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
+deny answers first.
 
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
 row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.
 The same step is run from each starting state of the Skill Workshop, followed by what the source says the gateway does to the file, and the
 check from each config it must refuse. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
-`tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through.
+`tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through, and that `skill_library` never is.
+`tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's draft passes, and every other call, session, agent or run name does not.

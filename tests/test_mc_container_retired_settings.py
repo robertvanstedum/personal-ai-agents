@@ -19,14 +19,22 @@ NAMES = ["agents.defaults.compaction.mode", "agents.entries.mc-agent.heartbeat",
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 
 
-MARK = "skillWorkshopPlugin"
+MARK, LIBRARY_MARK = "skillWorkshopPlugin", "skillLibraryToolSplit"
+MARKED = {MARK: True, LIBRARY_MARK: True}
 
 
 def before_this_policy():
-    """What the 1.3 image left in a volume: nothing about the Skill Workshop, and no marker of OpenClaw's."""
-    c = copy.deepcopy(SEED)
+    """What the 1.3 image left in a volume: nothing about the Skill Workshop or its tools, and no marker of OpenClaw's."""
+    c = without_the_tools(copy.deepcopy(SEED))
     c["plugins"]["allow"].remove("skill-workshop")
     del c["plugins"]["entries"]["skill-workshop"]
+    return c
+
+
+def without_the_tools(c):
+    for agent in c["agents"]["entries"].values():
+        agent["tools"]["deny"].remove("skill_library")
+    c["agents"]["entries"]["mc-chat"]["tools"]["alsoAllow"].remove("skill_workshop")
     return c
 
 
@@ -205,8 +213,9 @@ def test_the_image_sets_nothing_that_is_on_the_list():
 
 # ── start.sh, step 3 ──
 
-# Its handling of the Skill Workshop's policy and marker is written after OpenClaw's own source at v2026.12.16
-# (src/config/skill-workshop-plugin-migration.ts, src/cli/config-cli-runner.ts); the real program has not run these tests.
+# Its handling of the Skill Workshop's policy, of skill_library and of the two markers is written after OpenClaw's own source at
+# v2026.12.16 (src/config/skill-workshop-plugin-migration.ts, skill-library-tool-split-migration.ts, io.meta.ts and
+# src/cli/config-cli-runner.ts); the real program has not run these tests.
 OPENCLAW = r"""
 const fs=require('fs'),live=process.env.OPENCLAW_CONFIG_PATH,[,,area,verb,,patch]=process.argv;
 fs.appendFileSync(process.env.CALLS,verb+'\n');
@@ -224,14 +233,49 @@ if(verb==='patch'){
   const m=(l,p)=>{if(!isObj(p))return p;const o=isObj(l)?{...l}:{};for(const k in p)if(p[k]===null)delete o[k];else o[k]=m(o[k],p[k]);return o;};
   const n=m(c,p);
   if(!marked&&(n.plugins.allow.includes(W)||c.plugins.allow.includes(W)))n.meta={...n.meta,migrations:{...n.meta?.migrations,skillWorkshopPlugin:true}};
+  if(c.meta?.migrations?.skillLibraryToolSplit!==true){
+    const at=(o,t)=>t.reduce((v,k)=>v?.[k],o);
+    const walk=(o,t)=>{for(const k of Object.keys(o||{})){const v=o[k],here=[...t,k];
+      if(['allow','alsoAllow','toolsAllow','deny'].includes(k)&&Array.isArray(v)){
+        if(v.includes('skill_workshop')&&!v.includes('skill_library')&&JSON.stringify(at(c,here))===JSON.stringify(v))v.push('skill_library');}
+      else if(isObj(v))walk(v,here);}};
+    for(const root of ['tools','agents','channels','gateway'])walk(n[root],[root]);
+    n.meta={...n.meta,migrations:{...n.meta?.migrations,skillLibraryToolSplit:true}};
+  }
   fs.writeFileSync(live,JSON.stringify(n));
 }
 """
 
 
+def tool_lists(config):
+    """Every list of tool names in a config, as (kind, names)."""
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("allow", "alsoAllow", "toolsAllow", "deny") and isinstance(value, list):
+                    yield key, value
+                else:
+                    yield from walk(value)
+    for root in ("tools", "agents", "channels", "gateway"):
+        yield from walk(config.get(root))
+
+
+def library_is_shut(config):
+    """No list allows skill_library, and both agents deny it."""
+    return (not any("skill_library" in names for kind, names in tool_lists(config) if kind != "deny")
+            and all("skill_library" in a["tools"]["deny"] for a in config["agents"]["entries"].values()))
+
+
 def gateway_starts(path):
-    """What the gateway does to the file when it starts (materializeSkillWorkshopPlugin, same source): once, without the marker."""
+    """What the gateway does to the file when it starts (materializeSkillWorkshopPlugin and materializeSkillLibraryToolSplit, same
+    source): each once, without its marker."""
     c = json.loads(path.read_text())
+    if c.get("meta", {}).get("migrations", {}).get(LIBRARY_MARK) is not True:
+        for _, names in tool_lists(c):
+            if "skill_workshop" in names and "skill_library" not in names:
+                names.append("skill_library")
+        c.setdefault("meta", {}).setdefault("migrations", {})[LIBRARY_MARK] = True
+        path.write_text(json.dumps(c))
     if c.get("meta", {}).get("migrations", {}).get(MARK) is not True:
         plugins = c["plugins"]
         plugins["entries"].pop("skill-workshop", None)
@@ -279,7 +323,7 @@ def test_the_start_gets_past_an_older_image_s_config_and_says_what_it_removed(st
     assert "safeguard" not in r.stderr and "0m" not in r.stderr
     got = json.loads(start.live.read_text())
     assert got == without_retired(got) and got["update"]["checkOnStart"] is False
-    assert got["meta"] == {**old["meta"], "migrations": {MARK: True}} and got["gateway"]["controlUi"]["allowedOrigins"] == ["http://localhost:18789"]
+    assert got["meta"] == {**old["meta"], "migrations": MARKED} and got["gateway"]["controlUi"]["allowedOrigins"] == ["http://localhost:18789"]
     r, calls = start()                                    # the settings do not come back, and the next start has nothing to say
     assert r.returncode == 0 and "removed from the live config" not in r.stderr and calls == ["validate"]
 
@@ -298,7 +342,7 @@ def test_the_stand_in_refuses_the_older_config_without_the_step(start, tmp_path)
 def test_a_first_start_copies_the_image_s_config(start):
     r, calls = start()
     assert r.returncode == 0, r.stderr
-    assert json.loads(start.live.read_text()) == {**SEED, "meta": {"migrations": {MARK: True}}} and calls == ["patch", "validate"]
+    assert json.loads(start.live.read_text()) == {**SEED, "meta": {"migrations": MARKED}} and calls == ["patch", "validate"]
     assert [p.name for p in start.live.parent.iterdir()] == ["openclaw.json"]
 
 
@@ -322,7 +366,9 @@ def test_a_config_that_cannot_be_rewritten_without_loss_refuses_the_start(start)
 
 def test_a_number_no_program_can_hold_does_not_stop_the_start_and_is_kept(start):
     c = {**old_config(), "plugins": SEED["plugins"]}     # nothing else to patch, so only this step writes
-    c["meta"]["migrations"] = {MARK: True}
+    for name, agent in c["agents"]["entries"].items():
+        agent["tools"] = SEED["agents"]["entries"][name]["tools"]
+    c["meta"]["migrations"] = MARKED
     before = json.dumps(c).encode().replace(b'"2026.9.6"', b'"2026.9.6", "n": 9007199254740993')
     write(start.live, before)
     r, calls = start()
@@ -332,7 +378,7 @@ def test_a_number_no_program_can_hold_does_not_stop_the_start_and_is_kept(start)
 
 # ── The Skill Workshop only proposes (section 20) ──
 
-ADDED_BY_THE_GATEWAY = {"modelPolicyAllowlist": True, "skillLibraryToolSplit": True, MARK: True, "utilityModelSeparation": True}
+ADDED_BY_THE_GATEWAY = {**MARKED, "modelPolicyAllowlist": True, "utilityModelSeparation": True}
 ENTRY = {"enabled": True, "config": {"autonomous": {"mode": "propose", "channelNotices": False}}}
 
 
@@ -379,9 +425,37 @@ def test_every_starting_state_ends_proposing_or_denied_and_the_gateway_leaves_it
     settled = json.loads(start.live.read_text())
     assert settled["plugins"]["entries"]["skill-workshop"] == ENTRY and settled["plugins"].get("deny") == deny
     assert "skill-workshop" in settled["plugins"]["allow"] and "workshop" not in settled["skills"]
+    assert library_is_shut(settled) and "skill_workshop" in settled["agents"]["entries"]["mc-chat"]["tools"]["alsoAllow"]
     assert gateway_starts(start.live) == settled
     r, calls = start()                                    # settled: the next start has nothing to patch
     assert r.returncode == 0 and calls == ["validate"], r.stderr
+
+
+@pytest.mark.parametrize("by_the_gateway", [False, True], ids=["the-first-patch", "the-gateway"])
+def test_a_first_config_with_the_tool_in_it_would_get_skill_library(start, tmp_path, by_the_gateway):
+    """The fault staging showed on a new volume, and why the first config leaves skill_workshop out: whichever writes first adds
+    the tool. The start then refuses, and the next one is right again, because the marker is there by then."""
+    c = copy.deepcopy(SEED)
+    del c["plugins"]["entries"]["skill-workshop"]
+    write(start.live, c)
+    if by_the_gateway:
+        assert not library_is_shut(gateway_starts(start.live))
+    else:
+        r, calls = start()
+        assert r.returncode == 78 and calls == ["patch"]
+        assert "agents.entries.mc-chat.tools.alsoAllow" in r.stderr and "REFUSED: installed model access policy refused" in r.stderr
+        r, calls = start()
+        assert r.returncode == 0 and calls == ["patch", "validate"], r.stderr
+        assert library_is_shut(json.loads(start.live.read_text()))
+
+
+def test_a_tool_list_added_by_hand_that_allows_skill_library_refuses_the_start(start):
+    c = production_shape()
+    c["agents"]["entries"]["mc-agent"]["tools"]["alsoAllow"] = ["skill_library"]
+    before = write(start.live, c).read_bytes()
+    r, calls = start()
+    assert r.returncode == 78 and calls == [] and start.live.read_bytes() == before
+    assert "see agents.entries.mc-agent.tools.alsoAllow\n" in r.stderr
 
 
 def test_a_policy_copied_into_a_new_volume_would_be_thrown_away_by_the_gateway(tmp_path):
@@ -442,7 +516,9 @@ def validate(config, env):
 
 
 def with_workshop(deny, entry):
-    c = before_this_policy()
+    c = copy.deepcopy(SEED)
+    c["plugins"]["allow"].remove("skill-workshop")
+    del c["plugins"]["entries"]["skill-workshop"]
     if deny is not None:
         c["plugins"]["deny"] = deny
     if entry is not None:
@@ -474,6 +550,42 @@ def test_propose_or_not_loaded_is_accepted(config):
     assert validate(config, {}).returncode == 0
 
 
+def with_tools(change):
+    c = copy.deepcopy(SEED)
+    change(c)
+    return c
+
+
+def agent_tools(c, name):
+    return c["agents"]["entries"][name]["tools"]
+
+
+@pytest.mark.parametrize("change, place", [
+    (lambda c: agent_tools(c, "mc-chat")["deny"].remove("skill_library"), "agents.entries.mc-chat.tools.deny"),
+    (lambda c: agent_tools(c, "mc-agent")["deny"].remove("skill_library"), "agents.entries.mc-agent.tools.deny"),
+    (lambda c: agent_tools(c, "mc-agent").pop("deny"), "agents.entries.mc-agent.tools.deny"),
+    (lambda c: agent_tools(c, "mc-agent").update(deny="skill_library"), "agents.entries.mc-agent.tools.deny"),
+    (lambda c: c["agents"]["entries"].update(third={}), "agents.entries.third.tools.deny"),
+    (lambda c: c["agents"]["entries"].pop("mc-chat"), "agents.entries.mc-chat.tools.deny"),
+    (lambda c: agent_tools(c, "mc-chat")["alsoAllow"].append("skill_library"), "agents.entries.mc-chat.tools.alsoAllow"),
+    (lambda c: agent_tools(c, "mc-agent").update(allow=["Skill_Library "]), "agents.entries.mc-agent.tools.allow"),
+    (lambda c: c["tools"].update(alsoAllow=["skill_library"]), "tools.alsoAllow"),
+    (lambda c: c["tools"].update(byProvider={"xai": {"allow": ["skill_library"]}}), "tools.byProvider.xai.allow"),
+    (lambda c: c["gateway"].update(tools={"allow": ["skill_library"]}), "gateway.tools.allow"),
+], ids=["chat-not-denied", "agent-not-denied", "no-deny-list", "deny-is-text", "another-agent", "agent-missing", "chat-allowed", "agent-allowed",
+        "all-allowed", "per-provider", "gateway"])
+def test_a_config_where_an_agent_could_publish_skills_is_refused_by_name_only(change, place):
+    c = with_tools(change)
+    c["gateway"]["auth"] = {"token": "secret-value"}
+    r = validate(c, {})
+    assert r.returncode == 1 and "skill_library" in r.stderr and place in r.stderr
+    assert "secret-value" not in r.stderr
+
+
+def test_the_image_denies_skill_library_to_both_agents_and_allows_it_nowhere():
+    assert library_is_shut(SEED) and validate(SEED, {}).returncode == 0
+
+
 def test_the_image_sets_the_one_approved_mode():
     r = subprocess.run(["node", "-p", "require(process.argv[1]).WORKSHOP_MODE", str(ACCESS)], capture_output=True, text=True, check=True, timeout=20)
     assert r.stdout == "propose\n"
@@ -483,12 +595,15 @@ def test_the_image_sets_the_one_approved_mode():
 @pytest.mark.parametrize("fault, live, said", [
     ("if(verb==='patch'){process.exit(0);", production_shape, "Skill Workshop could change skills on its own"),
     ("if(verb==='patch'){c.meta=null;", before_this_policy, "meta.migrations.skillWorkshopPlugin is missing"),
-], ids=["patch-did-nothing", "marker-not-written"])
+    ("if(verb==='patch'){", before_this_policy, "meta.migrations.skillLibraryToolSplit is missing"),
+], ids=["patch-did-nothing", "marker-not-written", "library-marker-not-written"])
 def test_the_start_is_refused_if_the_policy_does_not_hold_in_the_installed_config(start, tmp_path, fault, live, said):
     write(start.live, live())
     text = OPENCLAW.replace("if(verb==='patch'){", fault)
     if "meta=null" in fault:
         text = text.replace("migrations:{...n.meta?.migrations,skillWorkshopPlugin:true}", "migrations:{}")
+    if "skillLibraryToolSplit" in said:
+        text = text.replace("migrations:{...n.meta?.migrations,skillLibraryToolSplit:true}", "migrations:{...n.meta?.migrations}")
     (tmp_path / "openclaw.cjs").write_text(text)
     r, calls = start()
     assert r.returncode == 78 and calls == ["patch"]
