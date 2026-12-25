@@ -730,6 +730,24 @@ def test_the_command_runs_thread_sessions_with_no_standing_one_and_cuts_on_reque
     assert refused.returncode == 2 and "restore-standing" in refused.stderr
 
 
+MAIN = ["--root", "/r", "--agent", "codex", "--provider", "codex-app-server", "--cwd", "/c"]
+
+
+@pytest.mark.parametrize("given, work", [(["--thread", "T-x"], False), (["--thread=T-x"], False), (["--thread", "T-x", "--work"], True)])
+def test_cut_takes_its_own_options_on_every_python(given, work):
+    """Before Python 3.12 these are refused as ambiguous (--thread-id, --thread-sessions; the --work-... options) unless the main parser takes no shortened ones."""
+    from scripts import agent_connection as C
+    a = C.build_parser().parse_args([*MAIN, "cut", *given])
+    assert (a.cmd, a.thread, a.work, a.thread_id, a.thread_sessions, a.work_root) == ("cut", "T-x", work, None, False, None)
+
+
+def test_a_shortened_main_option_is_refused_by_name(capsys):
+    from scripts import agent_connection as C
+    with pytest.raises(SystemExit) as stopped:
+        C.build_parser().parse_args([*MAIN, "--thread-s", "run"])                  # would otherwise be read as --thread-sessions
+    assert stopped.value.code == 2 and "unrecognized arguments: --thread-s" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("agent", ["claude-code", "codex"])
 def test_the_launch_file_decides_and_a_work_session_gets_only_its_worktree(box, work, monkeypatch, agent):
     from scripts import agent_connection as C
