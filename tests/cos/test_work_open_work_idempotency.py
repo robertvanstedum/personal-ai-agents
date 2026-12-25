@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import Crash, tree_snapshot
+from work_support import Crash, tree_snapshot
 from domains.cos.work import records, store
 from domains.cos.work.envelope import new_operation_id
 

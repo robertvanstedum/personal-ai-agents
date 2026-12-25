@@ -1,5 +1,5 @@
-"""#680 through CoS's bound tool: CoS files a parked professional initiative with a packet from Robert's own turn, in
-its conversation or an owner-private meeting, reads it back, and says plainly when nothing was filed. Real history,
+"""#680 through CoS's bound tool: CoS files a parked professional initiative with a packet from Robert's own turn in
+its conversation, never from a meeting, reads it back, and says plainly when nothing was filed. Real history,
 binding store, listener, inbox and task service over HTTP; synthetic tokens."""
 import hashlib
 from dataclasses import replace
@@ -34,7 +34,7 @@ def _rig(tmp_path, *, gate=True, cos=("read", "file")):
     files = CosFiles(tmp_path / "inbox", tmp_path / "outbox", "/minimoi/cos/inbox", "/minimoi/cos/outbox")
     tools = CosTaskTools(platform=TaskClient("http://tasks:8772", "tok-platform", session=session),
                          cos=TaskClient("http://tasks:8772", "tok-cos", session=session),
-                         history=history, environment="synthetic", bindings=bindings, files=files)
+                         history=history, environment="synthetic", files=files)
     app = listener_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"),
                        token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest(), wait_s=0, task_tools=tools)
     return tasks, history, bindings, files, app.test_client(), session
@@ -75,25 +75,27 @@ def test_cos_attaches_a_file_to_an_existing_initiative(rig):
     assert out["status"] == "done" and out["message"] == f"Added to {pid} (still parked).", out
 
 
-def test_an_owner_private_meeting_turn_can_file(rig):
-    tasks, history, bindings, files, client, _ = rig
+@pytest.mark.parametrize("scope", ["owner_private", "workshop"])
+@pytest.mark.parametrize("args", [
+    {"operation": "initiative_file", "title": "From the meeting", "summary": "Parked."},
+    {"operation": "propose", "outcome": "A review checklist.", "done_when": "MC accepts it."}])
+def test_a_meeting_turn_files_and_proposes_nothing(rig, scope, args):
+    """The same calls work in the owner's private chat: the tests around this one."""
+    tasks, history, bindings, files, client, session = rig
     assert TurnBinder(bindings).begin(turn_id="m1", session_user=USER, agent_entry="cos-meeting", conversation_id="r",
-                                      meeting_scope="owner_private",
+                                      meeting_scope=scope,
                                       binding={"origin": "meeting", "principal": "robert", "audience": "room-1",
                                                "claim_id": "c1", "room_generation": "g1",
                                                "owner_words": "CoS, file this as a parked initiative."})
     assert bindings.attach_run("m1", RUN.format(7))
     h = {"Authorization": "Bearer " + TOKEN, "X-CoS-Session": "agent:cos-meeting:openai-user:" + USER,
          "X-CoS-Agent": "cos-meeting", "X-CoS-Run": RUN.format(7), "X-CoS-Tool-Call": "m-1", "X-CoS-Instance": "a" * 32}
-    out = client.post("/internal/cos/v1/tools/cos_tasks", headers=h,
-                      json={"arguments": {"operation": "initiative_file", "title": "From the meeting",
-                                          "summary": "Parked."}}).json
-    assert out["status"] == "done", out
-    mc = TaskClient("http://tasks:8772", "tok-mc", session=rig[5])
-    kept = mc.initiatives("read", {"initiative_id": out["data"]["initiative_id"]}, scope="personal")["initiative"]
-    assert kept["source"]["store"] == "cos-meeting-owner" and kept["source"]["id"] == "guildhall:room-1:m1"
-    words = tasks.get("source_event", kept["source"]["source_event_id"], "tok-principal")
-    assert words["content"].startswith("CoS, file this as a parked initiative.")
+    out = client.post("/internal/cos/v1/tools/cos_tasks", headers=h, json={"arguments": args}).json
+    assert out["status"] == "refused" and out["code"] == "read_only" and "private chat with you" in out["message"]
+    mc = TaskClient("http://tasks:8772", "tok-mc", session=session)
+    assert mc.initiatives("list", {}, scope="personal")["initiatives"] == []
+    from services.partnership_tasks.reconstruct import pending_proposals
+    assert pending_proposals(tasks, "tok-principal") == []
 
 
 def test_a_telegram_or_mc_relayed_turn_cannot_file(rig):
@@ -120,27 +122,6 @@ def test_work_save_refused_by_a_disabled_service_says_nothing_was_saved(tmp_path
                         "unresolved": []})
     assert out["status"] == "refused" and out["code"] == "work_artifacts_disabled", out
     assert out["message"].startswith("Nothing was saved:")
-
-
-def test_a_private_meeting_proposal_gets_a_room_card_with_the_confirm_digest(rig):
-    from core.canonical_json import digest
-    tasks, history, bindings, files, client, _ = rig
-    assert TurnBinder(bindings).begin(turn_id="m2", session_user=USER, agent_entry="cos-meeting", conversation_id="r",
-                                      meeting_scope="owner_private",
-                                      binding={"origin": "meeting", "principal": "robert", "audience": "room-1",
-                                               "claim_id": "c2", "room_generation": "g1",
-                                               "owner_words": "CoS, track a review checklist."})
-    assert bindings.attach_run("m2", RUN.format(8))
-    h = {"Authorization": "Bearer " + TOKEN, "X-CoS-Session": "agent:cos-meeting:openai-user:" + USER,
-         "X-CoS-Agent": "cos-meeting", "X-CoS-Run": RUN.format(8), "X-CoS-Tool-Call": "m-1", "X-CoS-Instance": "a" * 32}
-    out = client.post("/internal/cos/v1/tools/cos_tasks", headers=h, json={"arguments": {
-        "operation": "propose", "outcome": "A review checklist.", "done_when": "MC accepts it."}}).json
-    assert out["status"] == "done", out
-    tools = client.application.view_functions  # the listener; the tools object is reachable through the rig
-    iid = out["data"]["interpretation_id"]
-    interp = tasks.get("interpretation", iid, "tok-principal")
-    src = tasks.get("source_event", interp["source_event_ids"][0], "tok-principal")
-    assert src["source"]["store"] == "cos-meeting-owner" and src["content"] == "CoS, track a review checklist."
 
 
 # ---- #692: CoS starts and keeps an initiative itself --------------------------------------------------------------

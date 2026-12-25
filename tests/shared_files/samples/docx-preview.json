@@ -1,0 +1,46 @@
+{
+  "v1": {
+    "file": "75b8ed81655b7cbeb822e27a",
+    "revision": "7f11c8afacac2cda04f3aea1",
+    "parent": "",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 36682,
+    "format": "docx",
+    "digest": "68514ba5c65cda3afb09359c852b3f853d7729961d43601779def241e4bf1c4f",
+    "kind": "Output",
+    "ref": "75b8ed81655b7cbeb822e27a.7f11c8afacac2cda04f3aea1"
+  },
+  "v2": {
+    "file": "75b8ed81655b7cbeb822e27a",
+    "revision": "0ba532a776893dc014fa30a5",
+    "parent": "75b8ed81655b7cbeb822e27a.7f11c8afacac2cda04f3aea1",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 36687,
+    "format": "docx",
+    "digest": "87be5f70465b99b273a639ba545619280212adf04437b2c6ce558a3a988560ee",
+    "kind": "Output",
+    "ref": "75b8ed81655b7cbeb822e27a.0ba532a776893dc014fa30a5"
+  },
+  "preview_v1": {
+    "reader": "python-docx",
+    "paragraphs": [
+      "MiniMoi briefing",
+      "Background",
+      "Planning source joined with a private professional source.",
+      "Decision",
+      "MiniMoi briefing"
+    ],
+    "headings": [
+      "Background",
+      "Decision"
+    ]
+  }
+}

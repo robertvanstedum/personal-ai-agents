@@ -19,14 +19,21 @@ import { applyConversation } from './conversations.js';
 import { takeTray, restoreTray, trayBusy, trayCount } from './attachments.js';
 import { initJobs } from './jobs.js';
 import { initAgentRequests } from './agent_requests.js';
-import { initQueue } from './mc_queue.js';
+import { initQueue, foldSendNow } from './mc_queue.js';
 import { interruptions } from './mc_interruption.js';
+import { createBinder } from './reconnect_candidate.js';
 
 let page, panel, thread, pill;
 let latestStreamRequest = null;
+const streamBind = createBinder();
 const interruptedRows = new Map();
 const interrupted = interruptions((id, state, text) => {
   let row = interruptedRows.get(id);
+  if (state === 'cancelled' && thread.querySelector(`[data-note-request="${CSS.escape(id)}"] [data-send-now-details]`)) {
+    row?.remove();
+    interruptedRows.delete(id);
+    return;
+  }
   if (state === 'recovered') {
     if (row) row.remove();
     interruptedRows.delete(id);
@@ -726,7 +733,8 @@ function askMasterCraftsman(note, files, opts, ctx, target) {
 // A waiting message's turn (mc_queue.js): only the server's ids are needed; the server sends exactly what was queued.
 // This tab's own snapshot, when it has one, is used for showing the files it reported; it is never sent again.
 const queuedHere = new Map();      // request id -> this tab's snapshot of a message it queued
-function dispatchQueued(entry, here) {
+function dispatchQueued(entry, here, rest = []) {
+  const together = rest.length ? { together: rest } : {};   // held lines offered with this one (mc_queue.js pump)
   const own = queuedHere.get(entry.request_id);
   const t = Object.freeze({ note: own ? own.note : { id: null, request_id: entry.note_request_id }, requestId: entry.request_id,
     files: own ? own.files : Object.freeze([]), ctx: own ? own.ctx : Object.freeze([]), conversationId: entry.conversation_id,
@@ -736,15 +744,15 @@ function dispatchQueued(entry, here) {
   const chip = row && row.querySelector('[data-queued-chip]');
   if (chip) chip.remove();                     // it is going out now; the answer (or what happened) appears below
   const path = `/mc/turns/queue/${entry.id}/dispatch`;
-  if (entry.conversation_id !== here) return dispatchElsewhere(path);
-  const done = withPlatformNotes(t, () => document.body.dataset.mcStream === 'true' ? streamMasterCraftsman(t, { path, body: { stream: true } })
-    : turnMasterCraftsman(t, null, { path, body: { stream: false } }));
+  if (entry.conversation_id !== here) return dispatchElsewhere(path, together);
+  const done = withPlatformNotes(t, () => document.body.dataset.mcStream === 'true' ? streamMasterCraftsman(t, { path, body: { stream: true, ...together } })
+    : turnMasterCraftsman(t, null, { path, body: { stream: false, ...together } }));
   return done.finally(() => queuedHere.delete(entry.request_id));
 }
 
 // The head belongs to another conversation: send it (the queue is one line for the whole owner) and say only where its answer is kept.
-async function dispatchElsewhere(path) {
-  const r = await apiPost(path, { stream: false });
+async function dispatchElsewhere(path, together = {}) {
+  const r = await apiPost(path, { stream: false, ...together });
   const body = r.body || {};
   if (r.ok && body.status === 'answered') {
     addPlatform('Guild platform', 'A waiting message from another conversation was sent and answered; its answer is kept in that conversation.');
@@ -754,7 +762,7 @@ async function dispatchElsewhere(path) {
   return { answered: false, error: body.error || (r.status === 0 ? 'network' : null) };
 }
 
-async function turnMasterCraftsman(t, holder, via) {
+async function turnMasterCraftsman(t, holder, via, acceptResponse) {
   const waiting = holder || waitingLine();
   let r;
   try {
@@ -762,9 +770,14 @@ async function turnMasterCraftsman(t, holder, via) {
   } finally {
     if (waiting.stopTicking) waiting.stopTicking();
   }
+  if (acceptResponse && !acceptResponse(r?.ok, r?.body)) {
+    waiting.remove();
+    return { answered: false, error: 'superseded' };
+  }
   if (r && r.body && r.body.job_command) { waiting.remove(); jobsUi.accepted(r.body); return { answered: true, error: null }; }     // a spoken job command: the server answered it
   if (r && r.body && r.body.files && t.note.id) showFiles(t.note.id, r.body.files);
   const out = showAnswer(waiting, r, t);
+  if (r?.body?.mirror_warning) addPlatform('Guild platform', r.body.mirror_warning);
   if (r && r.body && r.body.job) jobsUi.accepted({ job: r.body.job });
   return out;
 }
@@ -830,9 +843,18 @@ function endLine(li, state) {
 }
 
 async function streamMasterCraftsman(t, via) {
+  if (!streamBind.bind(t.note.request_id, t.conversationId)) return { answered: false, error: 'duplicate' };
   latestStreamRequest = t.note.request_id;
   const note = t.note;
+  const onScreen = () => page.chat_scope === t.chatScope && (t.conversationId == null
+    ? !page.conversation && streamBind.current()?.requestId === note.request_id
+    : streamBind.applies(note.request_id, page.conversation?.id));
   const li = streamLine();
+  const discard = () => {
+    li.stopTicking();
+    li.remove();
+    return { answered: false, error: 'superseded' };
+  };
   const controller = new AbortController();
   const onHide = () => controller.abort();          // harmless: the server finishes and keeps the answer
   window.addEventListener('pagehide', onHide);
@@ -842,6 +864,7 @@ async function streamMasterCraftsman(t, via) {
     res = await apiStream(via ? via.path : '/mc/turns/stream', via ? via.body : turnBody(t), controller.signal);
   } catch (e) {
     window.removeEventListener('pagehide', onHide);
+    if (!onScreen()) return discard();
     endLine(li, 'unknown');
     const text = 'Unknown · it may have run; nothing was retried. Your note is kept.';
     li.remove();
@@ -860,6 +883,17 @@ async function streamMasterCraftsman(t, via) {
     window.removeEventListener('pagehide', onHide);
     let data = {};
     try { data = await res.json(); } catch (e) { data = {}; }
+    const acceptResponse = (ok, body) => {
+      const visible = onScreen();
+      // Release only confirmed pre-dispatch refusals. A lost answer stays bound.
+      if (t.queued && ok === false && ['busy', 'not_next', 'paused', 'mc_turns_off',
+          'unavailable', 'mc_unavailable', 'ledger_unavailable', 'route_unavailable'].includes(body?.error)) {
+        streamBind.refusedBeforeDispatch(note.request_id);
+        if (latestStreamRequest === note.request_id) latestStreamRequest = null;
+      }
+      return visible;
+    };
+    if (!acceptResponse(res.ok, data)) return discard();
     if (data.job_command) { li.stopTicking(); li.remove(); jobsUi.accepted(data); return { answered: true, error: null }; }
     // Only an explicit, server-declared pre-dispatch refusal falls back to the
     // non-streaming path; nothing was sent, so this is not a second dispatch.
@@ -867,7 +901,7 @@ async function streamMasterCraftsman(t, via) {
     if (res.status === 404 || res.status === 405 || ['stream_off', 'stream_unsupported'].includes(data.error)) {
       li.stopTicking();
       li.remove();
-      return turnMasterCraftsman(t, null, via ? { path: via.path, body: { stream: false } } : undefined);
+      return turnMasterCraftsman(t, null, via ? { path: via.path, body: { stream: false } } : undefined, acceptResponse);
     }
     li.stopTicking();
     return showAnswer(li, { ok: res.ok, status: res.status, body: data }, t);
@@ -899,14 +933,20 @@ async function streamMasterCraftsman(t, via) {
     }
   });
   const handle = (ev) => {
+    // An early Stop belongs to this request even after its chat leaves the screen.
+    if (ev.t === 'ack' && typeof ev.turn_id === 'string' && ev.turn_id && !acked) {
+      if (li.stopPending) {
+        li.stopPending = false;
+        void apiStop(`/mc/turns/${encodeURIComponent(ev.turn_id)}/stop`);
+      }
+    }
+    if (!onScreen()) return;
+    if (ev.mirror_warning) addPlatform('Guild platform', ev.mirror_warning);
     if (ev.t === 'ack' && typeof ev.turn_id === 'string') {
       acked = true;
       li.turnId = ev.turn_id;
       // Receipt of this turn is confirmed; its intended scope comes from MC, not the transport.
-      if (li.stopPending) {
-        li.stopPending = false;
-        void apiStop(`/mc/turns/${encodeURIComponent(li.turnId)}/stop`);
-      } else setSlot(li, 'state', 'Received · starting');
+      if (li.dataset.stopping !== 'true') setSlot(li, 'state', 'Received · starting');
       if (Array.isArray(ev.files)) showFiles(note.id, ev.files);
       stop.hidden = false;
       follow();
@@ -967,8 +1007,18 @@ async function streamMasterCraftsman(t, via) {
       applyHeader(ev);
       const stopped = confirmedStop(ev);
       endLine(li, stopped ? 'Stopped · partial answer not saved' : '(interrupted)');
-      if (!deltas.length) li.remove();          // partial text, if any, stays shown once and is never kept
+      if (stopped && ev.stopped_note) {
+        if ($(`[data-note="${ev.stopped_note.id}"]`)) li.remove();
+        else li.replaceWith(noteLine(ev.stopped_note));
+      } else if (!deltas.length) li.remove();
       const text = ev.message || mcSay('Master Craftsman did not answer. Your message is kept.');
+      if (stopped && ev.stopped_note && foldSendNow(thread, note.request_id,
+          thread.querySelector(`[data-note="${ev.stopped_note.id}"]`), text)) {
+        answerStopped();
+        announce('Interrupted by Send now');
+        follow();
+        return;
+      }
       if (stopped) { const n = stoppedNotice(text); if (n) thread.append(n); }
       else thread.append(failureLine(text));
       announce(text);
@@ -1000,6 +1050,7 @@ async function streamMasterCraftsman(t, via) {
   } finally {
     window.removeEventListener('pagehide', onHide);
   }
+  if (!onScreen()) return discard();
   if (!ended) {
     endLine(li, acked ? '(interrupted)' : 'unknown');
     li.remove(); // the canonical saved answer is recovered; do not leave a duplicate partial bubble
@@ -1089,6 +1140,7 @@ function closeHistory() {
 // The caller (mc_voice.js) speaks the kept answer; nothing is spoken unless this says an answer was kept.
 export async function submitVoiceUtterance(text, requestId) {
   const say = (reason, message) => ({ ok: false, reason, message });
+  if (document.body.dataset.openingChat) return say('opening_chat', 'Wait for the new chat to open. Nothing was sent.');
   text = (text || '').trim();
   if (!text) return say('empty', 'Nothing was heard, so nothing was sent.');
   if (!live.known) return say('record_unknown', RECORD_UNKNOWN_TEXT);
@@ -1147,11 +1199,11 @@ function clearLength(input) {
 // and mc_queue.js sends waiting messages one at a time, in order. Only the note save and this record are one at a time per tab.
 // An answer that does not say what happened (the connection dropped, a gateway error page): the server may have recorded it.
 const UNCLEAR = (r) => r.status === 0 || ['network', 'unreadable'].includes((r.body || {}).error) || (r.status >= 500 && !(r.body || {}).error);
-async function queueTurn(note, files, ctx, target) {
+async function queueTurn(note, files, ctx, target, priority) {
   clearFailureLines();
   const t = snapshot(note, files, ctx, target);
   queuedHere.set(t.requestId, t);
-  const body = { ...turnBody(t), queue: true };
+  const body = { ...turnBody(t), queue: true, ...(priority ? { send_now: true } : {}) };
   let r = await apiPost('/mc/turns', body);
   // Unclear: ask again with the SAME ids. The server answers an exact repeat with the same waiting entry (or what became
   // of it), so this can never put the message in line twice; nothing is said to be "not sent" until the server says so.
@@ -1174,10 +1226,12 @@ async function queueTurn(note, files, ctx, target) {
   if (!['already_done', 'already_dispatched', 'already_queued'].includes(answer.error)) giveBack(t);     // refused: nothing was recorded, so files and items come back
   thread.append(failureLine(answer.message || 'This message could not be put in line. It is kept; nothing was sent.'));
   announce(answer.message || 'Not queued.');
+  if (answer.error === 'queue_full' || answer.paused) queue.pump();
   follow();
 }
 
-async function sendNote(input, send) {
+async function sendNote(input, send, priority = false) {
+  if (document.body.dataset.openingChat) return;
   const originalDraft = input.value;
   const originalDraftKey = draftKey();
   // An attachment with an empty box is a real message (#335). Nothing is invented to stand in for his words.
@@ -1240,9 +1294,10 @@ async function sendNote(input, send) {
     const r2 = $('[data-mc-refusal]');
     if (!live.off) { r2.hidden = true; r2.textContent = ''; }
     announce(body.message);
-    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text } }));
+    if (!body.repeated) document.dispatchEvent(new CustomEvent('guild:walk-note', { detail: { kind: 'typed', text: body.note.text || text,
+      sendNow: priority, conversationId: page.conversation?.id } }));
     if (body.repeated) { restoreTray(files); restoreTopicContext(ctx); }
-    else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target);
+    else if (queue && document.body.dataset.mcTurns === 'true') await queueTurn(body.note, files, ctx, target, priority);
     else await askMasterCraftsman(body.note, files, undefined, ctx, target);
   } else {
     restoreTray(files);
@@ -1444,9 +1499,22 @@ export function initConversation(p) {
   const form = $('[data-mc-composer]');
   const input = $('[data-mc-input]');
   const send = $('[data-mc-send]');
+  if (page.mc_send_now) {
+    const now = el('button', { type: 'button', class: 'btn-mini', 'data-mc-send-now': '',
+      title: 'Stop a typed reply and continue with this correction first. Calls and platform actions keep running.' }, 'Send now');
+    form.querySelector('.mc-tools').prepend(now);
+    now.addEventListener('click', () => {
+      if (!queue || !live.known || live.off || send.disabled || document.body.dataset.mcTurns !== 'true') return;
+      void sendNote(input, send, true);
+    });
+    const syncNow = () => { now.hidden = !live.known || live.off || document.body.dataset.mcTurns !== 'true'; };
+    syncNow();
+    onChange(syncNow);
+  }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const text = input.value.trim();
+    if (document.body.dataset.openingChat) return;
     if (text && pendingReply(text, input)) return;
     sendNote(input, send);
   });
@@ -1572,7 +1640,10 @@ export function initConversation(p) {
         follow();
       },
     });
-    queue = initQueue({ page, thread, dispatch: dispatchQueued, follow, onView: view => {
+    queue = initQueue({ page, thread, dispatch: dispatchQueued, follow, onRetry: id => {
+      streamBind.retryAccepted(id);
+      if (latestStreamRequest === id) latestStreamRequest = null;
+    }, onView: view => {
       // Reload has no stream object. Bind recovery only to the ledger's current run,
       // not an arbitrary older agent note encountered during history readback.
       if (!latestStreamRequest && view.running?.conversation_id === conversationId

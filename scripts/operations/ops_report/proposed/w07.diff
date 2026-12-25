@@ -1,0 +1,797 @@
+--- /dev/null
++++ b/attempt_adapter.py
+@@ -0,0 +1,192 @@
++"""Read-only adapter for a sanitized attempt export. An alias never fills served_model."""
++
++from __future__ import annotations
++
++from collections import defaultdict
++
++LEADS = {"mc", "cos"}
++CHANNELS = {"text", "voice"}
++BILLING = {"plan", "api", "unknown", "reservation", "settled"}
++OUTCOMES = {"ok", "failed", "late", "unresolved", "reserved", "exhausted"}
++
++
++class Rejected(ValueError):
++    pass
++
++
++def _token(value, name, required=True):
++    if value is None:
++        if required:
++            raise Rejected(f"missing {name}")
++        return None
++    if not isinstance(value, str) or not value or len(value) > 80:
++        raise Rejected(f"bad {name}")
++    return value
++
++
++def _money(value, name):
++    if value is None:
++        return None
++    if type(value) is not int or isinstance(value, bool) or value < 0:
++        raise Rejected(f"bad {name}")
++    return value
++
++
++def adapt_row(raw):
++    if not isinstance(raw, dict):
++        raise Rejected("row is not an object")
++    lead = raw.get("lead")
++    channel = raw.get("channel", "text")
++    billing = raw.get("billing", "unknown")
++    outcome = raw.get("outcome")
++    if lead not in LEADS:
++        raise Rejected("bad lead")
++    if channel not in CHANNELS:
++        raise Rejected("bad channel")
++    if billing not in BILLING:
++        raise Rejected("bad billing")
++    if outcome not in OUTCOMES:
++        raise Rejected("bad outcome")
++    requested = _token(raw.get("requested_model"), "requested_model")
++    served = _token(raw.get("served_model"), "served_model", required=False)
++    alias = _token(raw.get("alias"), "alias", required=False)
++    if served is None:
++        served_status = "unknown"
++    elif served != requested:
++        served_status = "differs"
++    else:
++        served_status = "matches_requested"
++    return {
++        "attempt": _token(raw.get("attempt"), "attempt"),
++        "delivery_id": _token(raw.get("delivery_id"), "delivery_id"),
++        "lead": lead,
++        "channel": channel,
++        "alias": alias,
++        "requested_model": requested,
++        "served_model": served,
++        "served_status": served_status,
++        "served_inferred_from_alias": False,
++        "billing": billing,
++        "outcome": outcome,
++        "reserved_micros": _money(raw.get("reserved_micros"), "reserved_micros"),
++        "confirmed_micros": _money(raw.get("confirmed_micros"), "confirmed_micros"),
++        "failed": outcome == "failed",
++        "late": outcome == "late",
++        "unresolved": outcome == "unresolved",
++    }
++
++
++def adapt(rows):
++    accepted = []
++    rejected = 0
++    for raw in rows:
++        try:
++            accepted.append(adapt_row(raw))
++        except Rejected:
++            rejected += 1
++    by_lead = defaultdict(lambda: {"text": 0, "voice": 0})
++    buckets = {name: 0 for name in BILLING}
++    known = {"plan": 0, "api": 0, "settled": 0}
++    reserved = 0
++    unknown_spend = []
++    failed = []
++    late = []
++    unresolved = []
++    seen = {}
++    unique = []
++    for row in accepted:
++        key = row["delivery_id"]
++        prior = seen.get(key)
++        if prior is None:
++            seen[key] = row
++            unique.append(row)
++            continue
++        if prior != row:
++            raise ValueError("conflicting delivery")
++    for row in unique:
++        by_lead[row["lead"]][row["channel"]] += 1
++        buckets[row["billing"]] += 1
++        if row["billing"] == "reservation":
++            reserved += row["reserved_micros"] or 0
++        elif row["billing"] in known and row["confirmed_micros"] is not None:
++            known[row["billing"]] += row["confirmed_micros"]
++        elif row["confirmed_micros"] is None and row["billing"] != "reservation":
++            unknown_spend.append(row["attempt"])
++        if row["failed"]:
++            failed.append(row["attempt"])
++        if row["late"]:
++            late.append(row["attempt"])
++        if row["unresolved"]:
++            unresolved.append(row["attempt"])
++    return {
++        "attempts": len(unique),
++        "rejected": rejected,
++        "by_lead_channel": dict(by_lead),
++        "billing_counts": buckets,
++        "known_micros": known,
++        "reserved_micros": reserved,
++        "unknown_spend_attempts": unknown_spend,
++        "failed_attempts": failed,
++        "late_attempts": late,
++        "unresolved_attempts": unresolved,
++        "rows": unique,
++        "served_never_taken_from_alias": True,
++        "enforces_caps": False,
++        "missing_evidence": MISSING_FOR_CODEX,
++    }
++
++
++def main(argv=None):
++    import json
++    import sys
++    from pathlib import Path
++    args = argv if argv is not None else sys.argv[1:]
++    if not args:
++        raise SystemExit("usage: attempt_adapter.py EXPORT.json")
++    rows = json.loads(Path(args[0]).read_text())
++    json.dump(adapt(rows), sys.stdout, indent=2, sort_keys=True)
++    sys.stdout.write("\n")
++
++
++MISSING_FOR_CODEX = [
++    {
++        "field": "served_model",
++        "why": "Must come from the gateway or provider response. An alias or route name is not evidence.",
++        "hosts": ["production OpenClaw MC", "production OpenClaw CoS", "staging gateway"],
++    },
++    {
++        "field": "requested_model",
++        "why": "The catalogue or caller request before routing.",
++        "hosts": ["MC conversation route", "CoS conversation route", "voice summary and intent"],
++    },
++    {
++        "field": "billing",
++        "why": "Plan, API, reservation or settled must be taken from the access path actually used.",
++        "hosts": ["xAI / OpenAI / Anthropic plan sign-in state", "gateway spend logs"],
++    },
++    {
++        "field": "confirmed_micros",
++        "why": "Provider usage on the attempt. Null stays unknown. Do not print $0.0000.",
++        "hosts": ["provider usage export", "gateway spend logs"],
++    },
++    {
++        "field": "channel",
++        "why": "text versus realtime voice, including voice summary and intent calls.",
++        "hosts": ["voice-summary keys", "voice-intent keys", "chat routes"],
++    },
++    {
++        "field": "outcome",
++        "why": "failed, late and unresolved attempts must remain visible.",
++        "hosts": ["worker attempt log", "restart queue"],
++    },
++    {
++        "field": "plan_sign_in",
++        "why": "Codex host read left plan sign-ins unverified.",
++        "hosts": ["production", "staging"],
++    },
++]
++
++
++if __name__ == "__main__":
++    main()
++
+--- /dev/null
++++ b/recon.py
+@@ -0,0 +1,74 @@
++"""Reconciliation for unresolved turns. Artificial rows only. No replay, cap or inferred usage."""
++
++from __future__ import annotations
++
++import sys
++from pathlib import Path
++
++sys.path.insert(0, str(Path(__file__).resolve().parent / "r2"))
++
++import accounting
++import restart_report
++import safeguards
++
++
++def reconcile(bundle):
++    """bundle keys: attempts, settlements, receipts, restart_events, heartbeats, as_of."""
++    missing = list(bundle.get("missing_sources") or [])
++    settlements = accounting.settle_late(bundle.get("settlements") or [])
++    restart = restart_report.restart_report(
++        bundle.get("restart_events") or [],
++        bundle.get("heartbeats") or [],
++        bundle.get("as_of", "2026-12-17T18:00:00Z"),
++        bundle.get("stale_after_s", 120),
++    )
++    unresolved = []
++    for row in bundle.get("attempts") or []:
++        if row.get("outcome") != "unresolved":
++            continue
++        unresolved.append({
++            "attempt": row.get("attempt"),
++            "status": "unresolved",
++            "usage_inferred": False,
++            "replayed": False,
++        })
++    receipt_conflicts = []
++    receipts = bundle.get("receipts") or []
++    try:
++        safeguards.render(receipts)
++    except ValueError as exc:
++        receipt_conflicts.append(str(exc))
++    return {
++        "unresolved": unresolved,
++        "unresolved_count": len(unresolved),
++        "settlements": settlements,
++        "restart": {
++            "last_heartbeat": restart["last_heartbeat"],
++            "stale": restart["stale"],
++            "stale_interval_s": restart["stale_interval_s"],
++            "recovery_at": restart["recovery_at"],
++            "queue_age_s": (restart.get("instances") or {}).get("i1", {}).get("queue_age_s"),
++            "rewrites_source": restart["rewrites_source"],
++        },
++        "receipt_conflicts": receipt_conflicts,
++        "missing_sources": missing,
++        "enforces_caps": False,
++        "inferred_usage": False,
++        "replayed": False,
++    }
++
++
++def main(argv=None):
++    import json
++    import sys
++    from pathlib import Path
++    args = argv if argv is not None else sys.argv[1:]
++    if not args:
++        raise SystemExit("usage: recon.py BUNDLE.json")
++    json.dump(reconcile(json.loads(Path(args[0]).read_text())), sys.stdout, indent=2, sort_keys=True)
++    sys.stdout.write("\n")
++
++
++if __name__ == "__main__":
++    main()
++
+--- /dev/null
++++ b/test_adapter.py
+@@ -0,0 +1,142 @@
++"""Adapter and reconciliation tests. Artificial unresolved rows only."""
++
++from __future__ import annotations
++
++import json
++import unittest
++
++import attempt_adapter
++import recon
++
++
++def attempt(**overrides):
++    row = {
++        "attempt": "t1",
++        "delivery_id": "d1",
++        "lead": "mc",
++        "channel": "text",
++        "alias": "minimoi-cos-agent-xai-fast",
++        "requested_model": "xai/grok-4.7",
++        "served_model": None,
++        "billing": "unknown",
++        "outcome": "ok",
++        "reserved_micros": None,
++        "confirmed_micros": None,
++    }
++    row.update(overrides)
++    return row
++
++
++class AdapterCases(unittest.TestCase):
++    def test_requested_and_served_stay_apart_including_voice(self):
++        view = attempt_adapter.adapt([
++            attempt(served_model=None),
++            attempt(
++                attempt="t2", delivery_id="d2", lead="cos", channel="voice",
++                alias="minimoi-voice-summary", requested_model="xai/grok-4.3",
++                served_model="xai/grok-4.3", billing="api", confirmed_micros=900, outcome="ok",
++            ),
++            attempt(
++                attempt="t3", delivery_id="d3", lead="mc", channel="text",
++                requested_model="openai/gpt-6-astra", served_model="xai/grok-4.7",
++                billing="api", confirmed_micros=400, outcome="late",
++            ),
++        ])
++        by_id = {row["delivery_id"]: row for row in view["rows"]}
++        self.assertIsNone(by_id["d1"]["served_model"])
++        self.assertEqual(by_id["d1"]["served_status"], "unknown")
++        self.assertFalse(by_id["d1"]["served_inferred_from_alias"])
++        self.assertEqual(by_id["d1"]["requested_model"], "xai/grok-4.7")
++        self.assertNotEqual(by_id["d1"]["served_model"], by_id["d1"]["alias"])
++        self.assertEqual(by_id["d2"]["channel"], "voice")
++        self.assertEqual(by_id["d2"]["served_status"], "matches_requested")
++        self.assertEqual(by_id["d3"]["served_status"], "differs")
++        self.assertEqual(view["by_lead_channel"]["cos"]["voice"], 1)
++        self.assertEqual(view["known_micros"]["api"], 1300)
++        self.assertEqual(view["late_attempts"], ["t3"])
++        self.assertIn("t1", view["unknown_spend_attempts"])
++        self.assertFalse(view["enforces_caps"])
++        self.assertTrue(view["missing_evidence"])
++
++    def test_plan_api_reservation_and_failed_attempt(self):
++        view = attempt_adapter.adapt([
++            attempt(billing="plan", confirmed_micros=100, outcome="ok"),
++            attempt(attempt="t2", delivery_id="d2", billing="api", confirmed_micros=50, outcome="failed"),
++            attempt(
++                attempt="t3", delivery_id="d3", billing="reservation",
++                reserved_micros=5000, confirmed_micros=None, outcome="reserved",
++            ),
++            attempt(attempt="t4", delivery_id="d4", billing="settled", confirmed_micros=75, outcome="ok"),
++            attempt(attempt="t2", delivery_id="d2", billing="api", confirmed_micros=50, outcome="failed"),
++        ])
++        self.assertEqual(view["known_micros"]["plan"], 100)
++        self.assertEqual(view["known_micros"]["api"], 50)
++        self.assertEqual(view["known_micros"]["settled"], 75)
++        self.assertEqual(view["reserved_micros"], 5000)
++        self.assertEqual(view["failed_attempts"], ["t2"])
++        self.assertEqual(view["attempts"], 4)
++
++    def test_alias_does_not_become_served_model(self):
++        view = attempt_adapter.adapt([attempt(alias="anthropic/claude-opus-5-5", served_model=None)])
++        row = view["rows"][0]
++        self.assertIsNone(row["served_model"])
++        self.assertNotEqual(row["served_model"], row["alias"])
++        self.assertFalse(row["served_inferred_from_alias"])
++
++
++class ReconCases(unittest.TestCase):
++    def test_unresolved_stays_unresolved_with_conflicts_and_restart(self):
++        bundle = {
++            "attempts": [
++                {"attempt": "u1", "outcome": "unresolved"},
++                {"attempt": "u2", "outcome": "ok"},
++            ],
++            "settlements": [
++                {"settlement_id": "s1", "delivery_id": "d1", "attempt": "t2", "spend_micros": 3200, "monitor": "down"},
++                {"settlement_id": "s1", "delivery_id": "d9", "attempt": "t2", "spend_micros": 3200, "monitor": "down"},
++            ],
++            "receipts": [
++                {"instance": "i1", "event": "e", "ask": "one", "spend_micros": 100},
++                {"instance": "i1", "event": "e", "ask": "two", "spend_micros": 100},
++            ],
++            "restart_events": [
++                {
++                    "instance": "i1", "event": "e1", "kind": "committed", "work": "w", "ask": "a",
++                    "source_at": "2026-12-17T17:00:00Z", "attempt": None, "spend_micros": None, "resolved": False,
++                }
++            ],
++            "heartbeats": [],
++            "as_of": "2026-12-17T18:00:00Z",
++            "missing_sources": ["provider usage", "served_model"],
++        }
++        view = recon.reconcile(bundle)
++        self.assertEqual(view["unresolved_count"], 1)
++        self.assertEqual(view["unresolved"][0]["status"], "unresolved")
++        self.assertFalse(view["unresolved"][0]["replayed"])
++        self.assertFalse(view["unresolved"][0]["usage_inferred"])
++        self.assertEqual(view["settlements"]["known_micros"], 3200)
++        self.assertEqual(view["settlements"]["source_settlements"], 1)
++        self.assertEqual(view["receipt_conflicts"], ["conflicting event id"])
++        self.assertEqual(view["restart"]["last_heartbeat"], None)
++        self.assertEqual(view["restart"]["queue_age_s"], 3600)
++        self.assertFalse(view["enforces_caps"])
++        self.assertFalse(view["inferred_usage"])
++        self.assertIn("served_model", view["missing_sources"])
++
++    def test_missing_cost_is_not_zero(self):
++        view = recon.reconcile({
++            "settlements": [
++                {"settlement_id": "s-blank", "delivery_id": "d3", "attempt": "t9", "spend_micros": None, "monitor": "up"},
++            ],
++            "attempts": [],
++            "receipts": [],
++            "restart_events": [],
++            "missing_sources": ["usage"],
++        })
++        self.assertEqual(view["settlements"]["display"], "unpriced")
++        self.assertIsNone(view["settlements"]["known_micros"])
++        self.assertNotIn("0.0000", json.dumps(view))
++
++
++if __name__ == "__main__":
++    unittest.main()
+--- /dev/null
++++ b/RETURN-W07.md
+@@ -0,0 +1,34 @@
++# RETURN · W07, T08, T09, T19 evidence adapter
++
++Second delivery. Same isolated directory `/tmp/grok-build-ops-b18-2026-12-21`. Artificial rows only. No host read, replay, cap, or inferred usage.
++
++## Commands
++
++```
++cd /tmp/grok-build-ops-b18-2026-12-21
++python3 attempt_adapter.py fixtures/adapter/attempts.json
++python3 recon.py fixtures/adapter/recon-bundle.json
++python3 -B -m unittest test_adapter.py
++```
++
++Samples: `samples/adapter/adapted.json` and `samples/adapter/recon.json`. Proposed diff: `proposed/w07.diff`.
++
++## Adapter
++
++Requested and served models are separate fields. `served_model` null stays unknown. The alias `minimoi-cos-agent-xai-fast` does not become the served model. Voice is a channel, not a text alias. Billing buckets are plan, API, unknown, reservation and settled. Failed and late attempts remain listed. Caps are not enforced.
++
++## Reconciliation
++
++Unresolved attempts stay unresolved and are not replayed. Duplicate settlement `s1` on two delivery ids counts once at 3200 micros. Conflicting receipts on the same instance and event with different asks raise `conflicting event id`. A restart without a heartbeat leaves last heartbeat empty and queue age 3600 s. Unpriced settlements display `unpriced`, not `$0.0000`.
++
++## Missing evidence for Codex to collect on the running hosts
++
++1. `served_model` from the gateway or provider response, never from an alias.
++2. `requested_model` from the catalogue or caller request (MC, CoS, voice summary, voice intent).
++3. `billing` from the access path actually used, including unverified plan sign-ins.
++4. `confirmed_micros` from provider usage. Null stays unknown.
++5. `channel` text versus realtime voice.
++6. `outcome` for failed, late and unresolved attempts.
++7. `plan_sign_in` on production and staging (still unverified from the earlier host read).
++
++These fixtures do not close live T08/T09, set ceilings, or settle unknown turns.
+--- /dev/null
++++ b/fixtures/adapter/attempts.json
+@@ -0,0 +1,67 @@
++[
++  {
++    "attempt": "t1",
++    "delivery_id": "d1",
++    "lead": "mc",
++    "channel": "text",
++    "alias": "minimoi-cos-agent-xai-fast",
++    "requested_model": "xai/grok-4.7",
++    "served_model": null,
++    "billing": "unknown",
++    "outcome": "unresolved",
++    "reserved_micros": null,
++    "confirmed_micros": null
++  },
++  {
++    "attempt": "t2",
++    "delivery_id": "d2",
++    "lead": "cos",
++    "channel": "voice",
++    "alias": "minimoi-voice-summary",
++    "requested_model": "xai/grok-4.3",
++    "served_model": "xai/grok-4.3",
++    "billing": "api",
++    "outcome": "ok",
++    "reserved_micros": null,
++    "confirmed_micros": 900
++  },
++  {
++    "attempt": "t3",
++    "delivery_id": "d3",
++    "lead": "mc",
++    "channel": "text",
++    "alias": "minimoi-mc-agent",
++    "requested_model": "openai/gpt-6-astra",
++    "served_model": "xai/grok-4.7",
++    "billing": "plan",
++    "outcome": "late",
++    "reserved_micros": null,
++    "confirmed_micros": 100
++  },
++  {
++    "attempt": "t4",
++    "delivery_id": "d4",
++    "lead": "mc",
++    "channel": "text",
++    "alias": "minimoi-mc-agent",
++    "requested_model": "xai/grok-4.7",
++    "served_model": "xai/grok-4.7",
++    "billing": "reservation",
++    "outcome": "reserved",
++    "reserved_micros": 5000,
++    "confirmed_micros": null
++  },
++  {
++    "attempt": "t5",
++    "delivery_id": "d5",
++    "lead": "cos",
++    "channel": "text",
++    "alias": "minimoi-cos-agent",
++    "requested_model": "xai/grok-4.7",
++    "served_model": null,
++    "billing": "api",
++    "outcome": "failed",
++    "reserved_micros": null,
++    "confirmed_micros": null
++  }
++]
+--- /dev/null
++++ b/fixtures/adapter/recon-bundle.json
+@@ -0,0 +1,31 @@
++{
++  "as_of": "2026-12-17T18:00:00Z",
++  "stale_after_s": 120,
++  "missing_sources": ["served_model", "plan_sign_in", "provider usage"],
++  "attempts": [
++    {"attempt": "u1", "outcome": "unresolved"},
++    {"attempt": "u2", "outcome": "ok"}
++  ],
++  "settlements": [
++    {"settlement_id": "s1", "delivery_id": "d1", "attempt": "t2", "spend_micros": 3200, "monitor": "down"},
++    {"settlement_id": "s1", "delivery_id": "d9", "attempt": "t2", "spend_micros": 3200, "monitor": "down"}
++  ],
++  "receipts": [
++    {"instance": "i1", "event": "e", "ask": "one", "spend_micros": 100},
++    {"instance": "i1", "event": "e", "ask": "two", "spend_micros": 100}
++  ],
++  "restart_events": [
++    {
++      "instance": "i1",
++      "event": "e1",
++      "kind": "committed",
++      "work": "w",
++      "ask": "a",
++      "source_at": "2026-12-17T17:00:00Z",
++      "attempt": null,
++      "spend_micros": null,
++      "resolved": false
++    }
++  ],
++  "heartbeats": []
++}
+--- /dev/null
++++ b/samples/adapter/adapted.json
+@@ -0,0 +1,195 @@
++{
++  "attempts": 5,
++  "billing_counts": {
++    "api": 2,
++    "plan": 1,
++    "reservation": 1,
++    "settled": 0,
++    "unknown": 1
++  },
++  "by_lead_channel": {
++    "cos": {
++      "text": 1,
++      "voice": 1
++    },
++    "mc": {
++      "text": 3,
++      "voice": 0
++    }
++  },
++  "enforces_caps": false,
++  "failed_attempts": [
++    "t5"
++  ],
++  "known_micros": {
++    "api": 900,
++    "plan": 100,
++    "settled": 0
++  },
++  "late_attempts": [
++    "t3"
++  ],
++  "missing_evidence": [
++    {
++      "field": "served_model",
++      "hosts": [
++        "production OpenClaw MC",
++        "production OpenClaw CoS",
++        "staging gateway"
++      ],
++      "why": "Must come from the gateway or provider response. An alias or route name is not evidence."
++    },
++    {
++      "field": "requested_model",
++      "hosts": [
++        "MC conversation route",
++        "CoS conversation route",
++        "voice summary and intent"
++      ],
++      "why": "The catalogue or caller request before routing."
++    },
++    {
++      "field": "billing",
++      "hosts": [
++        "xAI / OpenAI / Anthropic plan sign-in state",
++        "gateway spend logs"
++      ],
++      "why": "Plan, API, reservation or settled must be taken from the access path actually used."
++    },
++    {
++      "field": "confirmed_micros",
++      "hosts": [
++        "provider usage export",
++        "gateway spend logs"
++      ],
++      "why": "Provider usage on the attempt. Null stays unknown. Do not print $0.0000."
++    },
++    {
++      "field": "channel",
++      "hosts": [
++        "voice-summary keys",
++        "voice-intent keys",
++        "chat routes"
++      ],
++      "why": "text versus realtime voice, including voice summary and intent calls."
++    },
++    {
++      "field": "outcome",
++      "hosts": [
++        "worker attempt log",
++        "restart queue"
++      ],
++      "why": "failed, late and unresolved attempts must remain visible."
++    },
++    {
++      "field": "plan_sign_in",
++      "hosts": [
++        "production",
++        "staging"
++      ],
++      "why": "Codex host read left plan sign-ins unverified."
++    }
++  ],
++  "rejected": 0,
++  "reserved_micros": 5000,
++  "rows": [
++    {
++      "alias": "minimoi-cos-agent-xai-fast",
++      "attempt": "t1",
++      "billing": "unknown",
++      "channel": "text",
++      "confirmed_micros": null,
++      "delivery_id": "d1",
++      "failed": false,
++      "late": false,
++      "lead": "mc",
++      "outcome": "unresolved",
++      "requested_model": "xai/grok-4.7",
++      "reserved_micros": null,
++      "served_inferred_from_alias": false,
++      "served_model": null,
++      "served_status": "unknown",
++      "unresolved": true
++    },
++    {
++      "alias": "minimoi-voice-summary",
++      "attempt": "t2",
++      "billing": "api",
++      "channel": "voice",
++      "confirmed_micros": 900,
++      "delivery_id": "d2",
++      "failed": false,
++      "late": false,
++      "lead": "cos",
++      "outcome": "ok",
++      "requested_model": "xai/grok-4.3",
++      "reserved_micros": null,
++      "served_inferred_from_alias": false,
++      "served_model": "xai/grok-4.3",
++      "served_status": "matches_requested",
++      "unresolved": false
++    },
++    {
++      "alias": "minimoi-mc-agent",
++      "attempt": "t3",
++      "billing": "plan",
++      "channel": "text",
++      "confirmed_micros": 100,
++      "delivery_id": "d3",
++      "failed": false,
++      "late": true,
++      "lead": "mc",
++      "outcome": "late",
++      "requested_model": "openai/gpt-6-astra",
++      "reserved_micros": null,
++      "served_inferred_from_alias": false,
++      "served_model": "xai/grok-4.7",
++      "served_status": "differs",
++      "unresolved": false
++    },
++    {
++      "alias": "minimoi-mc-agent",
++      "attempt": "t4",
++      "billing": "reservation",
++      "channel": "text",
++      "confirmed_micros": null,
++      "delivery_id": "d4",
++      "failed": false,
++      "late": false,
++      "lead": "mc",
++      "outcome": "reserved",
++      "requested_model": "xai/grok-4.7",
++      "reserved_micros": 5000,
++      "served_inferred_from_alias": false,
++      "served_model": "xai/grok-4.7",
++      "served_status": "matches_requested",
++      "unresolved": false
++    },
++    {
++      "alias": "minimoi-cos-agent",
++      "attempt": "t5",
++      "billing": "api",
++      "channel": "text",
++      "confirmed_micros": null,
++      "delivery_id": "d5",
++      "failed": true,
++      "late": false,
++      "lead": "cos",
++      "outcome": "failed",
++      "requested_model": "xai/grok-4.7",
++      "reserved_micros": null,
++      "served_inferred_from_alias": false,
++      "served_model": null,
++      "served_status": "unknown",
++      "unresolved": false
++    }
++  ],
++  "served_never_taken_from_alias": true,
++  "unknown_spend_attempts": [
++    "t1",
++    "t5"
++  ],
++  "unresolved_attempts": [
++    "t1"
++  ]
++}
+--- /dev/null
++++ b/samples/adapter/recon.json
+@@ -0,0 +1,38 @@
++{
++  "enforces_caps": false,
++  "inferred_usage": false,
++  "missing_sources": [
++    "served_model",
++    "plan_sign_in",
++    "provider usage"
++  ],
++  "receipt_conflicts": [
++    "conflicting event id"
++  ],
++  "replayed": false,
++  "restart": {
++    "last_heartbeat": null,
++    "queue_age_s": 3600.0,
++    "recovery_at": null,
++    "rewrites_source": false,
++    "stale": false,
++    "stale_interval_s": "unknown"
++  },
++  "settlements": {
++    "coverage": "complete",
++    "display": "3200 micros",
++    "known_micros": 3200,
++    "observer_settlements": 0,
++    "source_settlements": 1,
++    "zero_is_priced": false
++  },
++  "unresolved": [
++    {
++      "attempt": "u1",
++      "replayed": false,
++      "status": "unresolved",
++      "usage_inferred": false
++    }
++  ],
++  "unresolved_count": 1
++}

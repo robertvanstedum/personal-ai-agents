@@ -106,7 +106,7 @@ class Journal:
     def init(self):
         with self.tx() as run:
             run("CREATE TABLE IF NOT EXISTS voice_control_owner (who TEXT PRIMARY KEY)")
-            run("CREATE TABLE IF NOT EXISTS voice_control_session (id TEXT PRIMARY KEY, who TEXT NOT NULL, conversation TEXT NOT NULL, state TEXT NOT NULL, allowance BIGINT NOT NULL, used BIGINT NOT NULL DEFAULT 0, surface TEXT, provider_call_id TEXT, end_receipt TEXT)")
+            run("CREATE TABLE IF NOT EXISTS voice_control_session (id TEXT PRIMARY KEY, who TEXT NOT NULL, conversation TEXT NOT NULL, state TEXT NOT NULL, model TEXT, allowance BIGINT NOT NULL, used BIGINT NOT NULL DEFAULT 0, surface TEXT, provider_call_id TEXT, end_receipt TEXT)")
             run("CREATE TABLE IF NOT EXISTS voice_control_call (session_id TEXT NOT NULL, call_id TEXT NOT NULL, operation_id TEXT NOT NULL, item_id TEXT NOT NULL, text_hash TEXT NOT NULL, state TEXT NOT NULL, receipt TEXT, PRIMARY KEY(session_id,call_id), UNIQUE(session_id,operation_id))")
             run("CREATE TABLE IF NOT EXISTS voice_control_usage (session_id TEXT NOT NULL, event_key TEXT NOT NULL, micro BIGINT NOT NULL, PRIMARY KEY(session_id,event_key))")
 

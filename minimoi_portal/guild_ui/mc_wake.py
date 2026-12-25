@@ -204,6 +204,8 @@ def request_items(root: str | None, now: float) -> list[Item]:
     from .handoff_status import _seen
     told = _seen(root)
     out = []
+    from .work_threads import chat_held
+    outcomes = {}
     for doc in ar.sent_by(root, "mc", changed_since=now - WINDOW_S):
         if doc.get("closed") != "result":
             continue
@@ -212,6 +214,8 @@ def request_items(root: str | None, now: float) -> list[Item]:
         if event is None or at is None or now - at > WINDOW_S or event["event_id"] in told:
             continue
         request = doc["request"]
+        if chat_held(doc["request"], outcomes):
+            continue
         out.append(Item(key=f"req:{request['request_id']}:{event['event_id']}", kind="request",
                         conversation_id=request.get("conversation_id") or "", at=at,
                         facts={"request": request, "event": event}))
@@ -406,6 +410,12 @@ class Waker:
                                      "the file is left as it is")
             return "unreadable"
         with self.app.app_context(), _worker_config(self.app, self.mount):
+            receiver = self.mount.get("cos_receiver")
+            if receiver is not None:
+                try:
+                    receiver.return_one()
+                except Exception as exc:
+                    _log.warning("CoS return deferred (%s)", type(exc).__name__)
             found = job_items(self.mount.get("jobs"), now)
             if self.mount.get("agent_asks") is not None:
                 found += request_items(self.root, now)
@@ -514,6 +524,9 @@ class Waker:
             self._record(item, now, counted=False)
             return "skipped"
         pr_files = self.pr_files(item)                 # read before the turn is admitted: GitHub can be slow
+        from .work_threads import chat_held
+        if item.kind == "request" and chat_held(item.facts["request"]):
+            return "skipped"  # Stop raced the scan. Leave this item eligible after Resume.
         principal = conv["principal"]
         note_id = note_id_for(item.key)
         request_id = "wakereq-" + note_id[len(NOTE_PREFIX):]

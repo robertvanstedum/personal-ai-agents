@@ -38,6 +38,7 @@ SOURCES = {
     "notices": "action notices (guest requests, password resets, supervision decisions, agent asks)",
     "agent_requests": "agent requests that need the owner",
     "send_cards": "send cards waiting for the owner's yes (Master Craftsman's chats)",
+    "escalations": "escalations that need the owner (work threads)",
 }
 
 _UNTRUSTED = re.compile(r"[\x00-\x1f\x7f\[\]]")

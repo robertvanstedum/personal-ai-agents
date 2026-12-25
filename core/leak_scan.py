@@ -163,10 +163,35 @@ def load_allowlist(private: Path) -> set[tuple[str, str]]:
     return out
 
 
-def _prose_files(private: Path) -> list[Path]:
+def load_settings(private: Path) -> tuple[frozenset[str], bool]:
+    """(top-level folders left out of this scan, whether the name check runs), from leak-scan/settings.json.
+
+    Owner decision, 24 December 2026: everything under the private tree is private, so a new folder is covered
+    without anyone adding it. A folder is left out only by name here, and that does not make it public. The name
+    check is on unless this file turns it off. A file that cannot be read is an error, never a silent default.
+    """
+    path = private / "leak-scan" / "settings.json"
+    if not path.is_file():
+        return frozenset(), True
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        exclude = data.get("exclude", [])
+        names = data.get("names", True)
+        if not isinstance(exclude, list) or not all(isinstance(x, str) and x and "/" not in x for x in exclude):
+            raise ValueError("exclude")
+        if not isinstance(names, bool):
+            raise ValueError("names")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ScanError("leak-scan/settings.json cannot be read. Nothing was scanned.") from exc
+    return frozenset(exclude), names
+
+
+def _prose_files(private: Path, exclude: frozenset[str] = frozenset()) -> list[Path]:
     found = []
     for dirpath, dirnames, filenames in os.walk(private):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        top = Path(dirpath) == private
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
+                       and not (top and d in exclude)]
         for name in filenames:
             if name in LOCK_NAMES:
                 continue
@@ -187,7 +212,8 @@ def _is_blob(repo: Path, oid: str) -> bool:
 def build_criteria(private: Path, public: Path) -> Criteria:
     counts: Counter[str] = Counter()
     names: Counter[str] = Counter()
-    for path in _prose_files(private):
+    exclude, names_on = load_settings(private)
+    for path in _prose_files(private, exclude):
         try:
             raw = path.read_bytes()
         except OSError:
@@ -209,7 +235,7 @@ def build_criteria(private: Path, public: Path) -> Criteria:
         if n >= BOILERPLATE_AT:
             boilerplate.update(_rotations(span))
     passages = {hashlib.sha256(span.encode()).digest() for span in counts if span not in boilerplate}
-    kept_names = {span for span, n in names.items() if n >= NAME_AT}
+    kept_names = {span for span, n in names.items() if n >= NAME_AT} if names_on else set()
     voice = load_voice(private)
     identifiers, loaded, rejected = load_identifiers(private)
     return Criteria(passages, kept_names, voice, identifiers, loaded, rejected, len(voice))

@@ -1,0 +1,20 @@
+{# Open escalations on the Work page (specs/mm13-path2.md section 9). It needs escalations (rows, [] or none when unreadable), csrf and url_for. #}
+{% if escalations is none %}
+  <p role="alert">The escalations could not be read just now. Reload to try again.</p>
+{% elif escalations %}
+<section id="escalations" data-csrf="{{ csrf }}" aria-labelledby="escalations-title">
+  <h2 class="h2" id="escalations-title">Escalations · {{ escalations | length }}</h2>
+  <ul class="wt-rows">{% for e in escalations %}
+    <li class="card wt-row{% if e.severity != 'S3' and e.state == 'open' %} needs{% endif %}">
+      <p class="wt-line"><span class="wt-title">{{ e.severity }} · {{ e.label }}{% if e.ref %} on {% if e.conversation %}<a href="{{ url_for('.work_thread', cid=e.conversation) }}">{{ e.ref }}</a>{% else %}{{ e.ref }}{% endif %}{% endif %}</span>
+        <span class="wt-state">{{ 'Seen' if e.state == 'acknowledged' else 'Open' }}</span></p>
+      <p>{{ e.line }}</p>
+      {% if e.words %}<p class="wt-body">{{ e.words }}</p>{% endif %}
+      <p class="meta">{{ e.reference }} · {{ e.meaning }} · raised {{ 'by rule' if e.raised_by == 'platform' else 'by Master Craftsman' }} {{ e.raised_at[:16] | replace('T', ' ') }} UTC{% if e.told == 'silenced' %} · not sent to your phone: that level is silenced{% elif e.told == 'given_up' %} · could not be sent to your phone{% elif e.told == 'unknown' %} · may have reached your phone{% elif not e.told or e.told == 'refused' %} · not sent to your phone yet{% endif %}{% if e.settles == 'rule' %} · ends by itself when its cause ends{% endif %}</p>
+      <p class="controls">{% if e.state == 'open' %}<button type="button" class="btn-quiet" data-escalation="{{ url_for('.api_escalation_change', no=e.no) }}" data-state="acknowledged" aria-label="Mark {{ e.reference }} as seen">Seen</button>{% endif %}
+        {% if e.settles == 'hand' %}<button type="button" class="btn-quiet" data-escalation="{{ url_for('.api_escalation_change', no=e.no) }}" data-state="resolved" aria-label="Close {{ e.reference }}">Close</button>{% endif %}</p>
+    </li>{% endfor %}
+  </ul>
+  <p id="escalations-said" class="small" role="status"></p>
+</section>
+{% endif %}

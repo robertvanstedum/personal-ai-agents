@@ -64,6 +64,15 @@
 <details class="floor-context" data-floor-context data-has-files="{{ 'true' if file_count else 'false' }}">
   <summary class="floor-context-sum">Files in this conversation</summary>
   <div class="fc-body">
+    {% if not embedded %}
+    {# The Files panel (issue 951), Chief of Staff's twin: what Master Craftsman saved here comes first (js/files_panel.js), then the owner's own files. #}
+    <header class="fc-head"><h2>Files</h2><button type="button" class="fc-close" data-rail-close>Close</button></header>
+    <section class="fc-sec" data-saved-files-sec aria-labelledby="fc-mc-files-h" hidden>
+      <h2 class="fc-h" id="fc-mc-files-h">Files from {{ state.mc.name if state.mc and state.mc.name else 'Master Craftsman' }}</h2>
+      <p class="fc-note" data-saved-files-note role="status" hidden></p>
+      <ul class="fc-files" data-saved-files></ul>
+    </section>
+    {% endif %}
     {# The artwork leads the rail, as Robert likes it (6 Oct); the files kept with this conversation sit under it. (Linked work was taken off the page on 11 Oct: "we have chat". The API stays.) #}
 
     {# Only when a read failed: the honest "unknown", never a generic status paragraph. #}

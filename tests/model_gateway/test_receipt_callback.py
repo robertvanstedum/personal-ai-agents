@@ -53,6 +53,7 @@ def test_build_receipt_correlates_actual_fallback_without_retaining_content():
         "response_cost": 0.0001,
     }
     response = {
+        "model": "anthropic/claude-sonnet-4-6",
         "usage": {
             "prompt_tokens": 10,
             "completion_tokens": 4,
@@ -69,6 +70,7 @@ def test_build_receipt_correlates_actual_fallback_without_retaining_content():
         "logical_model": "minimoi-cos-agent",
         "deployment_id": "cos-anthropic-secondary",
         "served_provider": "anthropic",
+        "requested_model": "anthropic/claude-sonnet-4-6",
         "served_model": "anthropic/claude-sonnet-4-6",
         "latency_ms": 250.0,
         "input_tokens": 10,
@@ -114,6 +116,7 @@ def test_build_receipt_accounts_for_bounded_search_without_retaining_content():
     }
     response = {
         "id": "resp_search_123",
+        "model": "xai/grok-4.3",
         "usage": {
             "input_tokens": 120,
             "output_tokens": 30,
@@ -158,5 +161,39 @@ def test_bounded_search_receipt_reads_provider_and_tokens_litellm_passes_outside
     receipt = callback.build_receipt(kwargs, {"id": "resp_1"}, moment, moment)
 
     assert receipt["served_provider"] == "xai"
-    assert receipt["served_model"] == "grok-4.3"
+    assert receipt["requested_model"] == "grok-4.3"
+    assert receipt["served_model"] == "unknown"
     assert (receipt["input_tokens"], receipt["output_tokens"], receipt["total_tokens"]) == (199, 200, 399)
+
+
+def test_build_receipt_records_the_model_the_provider_named_not_the_requested_route():
+    callback = _load_callback_module()
+    moment = datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc)
+    kwargs = {
+        "model": "xai/grok-4.7",
+        "messages": [{
+            "role": "system",
+            "content": "<!-- minimoi-routing-receipt:0f8fad5b-d9cb-469f-a165-70867728950e;logical-model:minimoi-cos-agent -->",
+        }],
+        "litellm_params": {"custom_llm_provider": "xai", "model_info": {"id": "cos-xai-primary"}},
+    }
+    receipt = callback.build_receipt(kwargs, {"id": "resp-1", "model": "grok-4.7-0915-other"}, moment, moment)
+    assert receipt["requested_model"] == "xai/grok-4.7"
+    assert receipt["served_model"] == "grok-4.7-0915-other"
+
+
+def test_build_receipt_says_unknown_for_unsafe_or_non_string_served_models():
+    callback = _load_callback_module()
+    moment = datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc)
+    kwargs = {
+        "model": "xai/grok-4.7",
+        "messages": [{
+            "role": "system",
+            "content": "<!-- minimoi-routing-receipt:0f8fad5b-d9cb-469f-a165-70867728950e;logical-model:minimoi-cos-agent -->",
+        }],
+        "litellm_params": {"custom_llm_provider": "xai", "model_info": {"id": "cos-xai-primary"}},
+    }
+    for served in ({"id": "nested"}, "bad\nmodel", "x" * 200, None):
+        receipt = callback.build_receipt(kwargs, {"id": "resp-1", "model": served}, moment, moment)
+        assert receipt["served_model"] == "unknown"
+        assert receipt["requested_model"] == "xai/grok-4.7"

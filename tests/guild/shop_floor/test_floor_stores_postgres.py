@@ -2,8 +2,8 @@
 unless GUILD_FLOOR_TEST_DATABASE_URL is set).
 
 Use a disposable test database with the current forward migrations 001–006
-applied in order. The current store uses Board metadata and size columns too;
-001 alone is no longer sufficient. Any staging use still requires Robert's
+applied in order; these tests apply 008 themselves, because the store's
+post-it writes name its semantic_revision column. Any staging use still requires Robert's
 approved setup. For example, from inside a test portal container:
 
     GUILD_FLOOR_TEST_DATABASE_URL="$DATABASE_URL" python3 -m pytest \\
@@ -18,6 +18,7 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,18 @@ URL = os.environ.get("GUILD_FLOOR_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="GUILD_FLOOR_TEST_DATABASE_URL is not set")
 ROBERT = Author("robert", "owner", "Robert")
 TABLES = ("floor_messages", "floor_postits", "floor_continue", "floor_requests", "floor_board_meta")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def board_operations_schema():
+    import psycopg2
+    sql = Path(__file__).resolve().parents[3] / "minimoi_portal" / "guild_ui" / "sql" / "008_board_operations.sql"
+    conn = psycopg2.connect(URL, connect_timeout=2)
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(sql.read_text())
+    finally:
+        conn.close()
 
 
 @pytest.fixture
@@ -98,7 +111,6 @@ def test_the_migration_runs_twice_on_postgres():
     """Review B1c #12: applying the migration again (or over an earlier draft)
     changes nothing and fails nothing."""
     import psycopg2
-    from pathlib import Path
     sql = (Path(__file__).resolve().parents[3] / "minimoi_portal" / "guild_ui" / "sql" / "001_floor_b1.sql").read_text()
     conn = psycopg2.connect(URL, connect_timeout=2)
     try:

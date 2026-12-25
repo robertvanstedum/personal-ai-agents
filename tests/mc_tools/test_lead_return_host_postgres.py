@@ -14,7 +14,8 @@ NOTE='note-return-owner-1'
 
 @unittest.skipUnless(DSN,'requires disposable MC_BINDING_TEST_DSN')
 class ReturnPublication(Base,unittest.TestCase):
-    migrations=BOARD_MIGRATIONS+MIGRATIONS+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',)
+    migrations=BOARD_MIGRATIONS+MIGRATIONS+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',
+                                            'minimoi_portal/guild_ui/sql/012_pause_per_chat.sql')
 
     def setUp(self):
         super().setUp()
@@ -33,12 +34,14 @@ class ReturnPublication(Base,unittest.TestCase):
             'id':'consult:OB-publish-'+'a'*40,'text':'Apprentice found build_log.html; MC reviewed the evidence.'}
 
     def test_canonical_write_readback_and_no_duplicate(self):
+        count=lambda:self.one('SELECT count(*) FROM guild.floor_messages WHERE request_id=%s',(self.packet['id'],))[0]
+        before=count()          # rows of earlier runs stay in a database that is used again
         with self.host.lane('op',self.packet) as lane:
             self.assertIsNotNone(lane)
             self.host.write(self.packet)
             self.host.write(self.packet)
             self.assertTrue(self.host.read(self.packet))
-        self.assertEqual(self.one('SELECT count(*) FROM guild.floor_messages WHERE request_id=%s',(self.packet['id'],))[0],1)
+        self.assertEqual(count()-before,1)
 
     def test_claim_takeover_after_admission_prevents_note_write(self):
         with self.host.lane('op',self.packet) as lane:

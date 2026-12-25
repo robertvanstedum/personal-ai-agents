@@ -602,3 +602,69 @@ def test_the_cut_mark_follows_the_text_as_shown():
     text = "«»" * 30 + "z" * mc_wake.RESULT_SHOWN_MAX                   # over the limit raw, not once fenced
     _, context = mc_wake.describe(item, result_text=text)
     assert "[cut here" not in context
+
+
+@pytest.mark.parametrize("sync_first", [True, False])
+def test_stopped_thread_holds_chat_until_resume(wake, monkeypatch, sync_first):
+    from minimoi_portal.guild_ui import work_threads as wt, handoff_status
+    cid = wake.conv["id"]
+    root = wake.asks.root
+    rid = "r-" + uuid.uuid4().hex[:20]
+    marker = "e22-private-report"
+    state = {"state": "open", "reopened_no": 0}
+    store = SimpleNamespace(outcome=lambda *args: state)
+    monkeypatch.setattr(wt, "client", lambda: store)
+    monkeypatch.setattr(wt, "find", lambda *args: {"ref": "T-12345678"})
+    ar.create_request(root, request_id=rid, frm="mc", to="codex", action="Review",
+                      conversation_id=cid, origin="owner_message_via_mc",
+                      attachment={"name": "thread-T-12345678-to-3.txt", "text": "Review this"})
+    ar.receipt(root, rid, "codex")
+    ar.result(root, rid, "codex", marker)
+    now = time.time()
+    item, = mc_wake.request_items(root, now)
+    client, _ = owner(wake.portal)
+    path = f"/guild-next/api/v1/conversations/{cid}/agent-requests/{rid}/report"
+    state["state"] = "stopped"
+    wake.asks.sync(wake.conv, wake.floor)
+    assert not wake.floor.get_note("reqres-" + rid)
+    assert client.get(path).status_code == 404
+    assert marker not in wake.asks.status_block(cid, teach=False)[0]
+    assert not handoff_status.line(root)[1]
+    assert not mc_wake.request_items(root, now)
+    assert _waker(wake, now)._wake(item, now) == "skipped"
+    assert _waker(wake, now).run_once() == "idle" and not wake.runtime.sent
+    state["state"] = "open"
+    assert marker in client.get(path).get_data(as_text=True)
+    assert marker in wake.asks.status_block(cid, teach=False)[0]
+    assert handoff_status.line(root)[1]
+    if sync_first:
+        for _ in range(2):
+            wake.asks.sync(wake.conv, wake.floor)
+        assert wake.floor.get_note("reqres-" + rid)
+        state["state"] = "stopped"
+        assert marker in client.get(path).get_data(as_text=True)
+        state["state"] = "open"
+    assert _waker(wake, now).run_once() == "woken"
+    if not sync_first:
+        assert not wake.floor.get_note("reqres-" + rid)
+    assert marker in _prompt(wake)
+    assert _waker(wake, now).run_once() == "idle" and len(wake.runtime.sent) == 1
+
+    state["state"] = "concluded"
+    assert marker in client.get(path).get_data(as_text=True)
+    state.update(state="open", reopened_no=5)
+    assert marker in client.get(path).get_data(as_text=True)
+
+
+def test_thread_state_unavailable_defers_only_thread_reports(monkeypatch):
+    from minimoi_portal.guild_ui import work_threads as wt
+    request = {"conversation_id": "c-123456789abc", "attachment": {"name": "thread-T-12345678-to-3.txt"}}
+    monkeypatch.setattr(wt, "client", lambda: SimpleNamespace(find=lambda *args: None))
+    assert wt.chat_held(request)
+
+    def offline():
+        raise ConnectionError
+
+    monkeypatch.setattr(wt, "client", offline)
+    assert wt.chat_held(request)
+    assert not wt.chat_held({"conversation_id": "c-123456789abc"})

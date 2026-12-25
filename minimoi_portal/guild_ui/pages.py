@@ -9,7 +9,7 @@ import os
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from flask import render_template, request, url_for, Response, redirect
+from flask import current_app, render_template, request, url_for, Response, redirect
 
 from . import cfg, floor_state, owner_page
 from .adapters import ACTIVE, STATUSES, build_log_views, by_recent
@@ -18,6 +18,7 @@ from .briefing import LABEL as RULES_LABEL
 from .security import OFF_RECORD_TEXT, csrf_token
 from . import doc_reader
 from .media import MAX_BYTES
+from .mc import send_now
 from .stores import NOTE_MAX, POSTIT_MAX
 from .conversations import public
 
@@ -210,15 +211,19 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
         "jobs": {"enabled": bool(c.get("jobs"))},
         "agent_requests": _agent_requests_state(c, conversation),
         "mc_queue": _mc_queue_on(c),
+        "mc_send_now": _mc_queue_on(c) and send_now.enabled(),
     }
     page.update(extra.pop("page_extra", {}))
+    from ..native_review import mc_page_link
+    native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
     page_open = extra.pop("page_open", False)
-    return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state,
+    from .work_threads_api import nav_state
+    return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state, work_nav=nav_state(),
                 page_open=page_open, postit_max=POSTIT_MAX, module_preloads=module_preloads(),
                 user=c["current_user"](), page_json=page, urls=urls, phone_numbers=phone_numbers,
                 filing_off=FILING_OFF, invite_off=INVITE_OFF, rules_label=RULES_LABEL,
                 hhmm=hhmm, age=age, badge=badge, statuses=STATUSES, conversation=conversation,
-                conv_notice=conv_notice, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
+                conv_notice=conv_notice, native_review_link=native_review_link, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
                 dictation_on=_dictation_on(), voice_calls=_saved_voice_calls(conversation), **extra)
 
 
@@ -265,9 +270,9 @@ def _mc_queue_on(c) -> bool:
 
 
 def _paused_conversation(c) -> str | None:
-    """The conversation holding the turn MC is paused on (#690), or None: no ledger here, nothing paused, or the
-    ledger cannot be read. One pause holds MC everywhere (Craft, voice and meetings), and its Continue is used in
-    that conversation. A link must never fail on this, so every error is None."""
+    """The conversation holding an MC pause (#690), or None: no ledger here, nothing paused, or the
+    ledger cannot be read. Pause is per chat; this names where Continue belongs. A link must never
+    fail on this, so every error is None."""
     if not _mc_queue_on(c):
         return None
     principal = (c["current_user"]() or {}).get("username") or "owner"
@@ -782,7 +787,14 @@ def experiment():
     """The Prototype Lab gallery: one card per catalog entry. Nothing here checks
     whether a demo is running; a hosted link is only a link."""
     from . import lab_catalog as lab
-    return render_template("guild_floor/prototype_lab.html", prototypes=lab.all_prototypes(),
+    from . import machine_signals
+    prototypes = lab.all_prototypes()
+    if machine_signals.enabled():
+        prototypes.insert(0, dict(slug="machine-signals", title="Machine Signals",
+                                  subtitle="Run a fault and trace each alert", kind="demo",
+                                  description="Kafka, machine faults and notifications", icon="M",
+                                  cover=None, hosted_url=url_for(".prototype_detail", slug="machine-signals")))
+    return render_template("guild_floor/prototype_lab.html", prototypes=prototypes,
                            **_context("experiment", "Prototype Lab", "Prototype Lab", page_open=True))
 
 
@@ -791,6 +803,10 @@ def prototype_detail(slug):
     """One prototype: look inside (real screenshots and documents) and Run it
     (its own run book). Reads only the catalog; starts nothing."""
     from . import lab_catalog as lab
+    from . import machine_signals
+    if slug == "machine-signals" and machine_signals.enabled():
+        return render_template("guild_floor/machine_signals.html", lab_token=csrf_token(),
+                               **_context("experiment", "Prototype Lab", "Machine Signals", page_open=True))
     entry = lab.get(slug)
     if entry is None:
         ctx = _context("experiment", "Prototype Lab", "Prototype not found", page_open=True)

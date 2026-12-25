@@ -144,7 +144,9 @@ def _stub(path, body):
 def _watcher(w, tmp_path):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    _stub(bin_ / "docker", 'case "$1" in ps) echo c1;; inspect) echo "/minimoi-portal sha256:abc";; esac\n')
+    # $UAT_TEST_EXTRA: one more running container, for the tests of what the fingerprint leaves out.
+    _stub(bin_ / "docker", 'case "$1" in ps) echo c1;; inspect) echo "/minimoi-portal sha256:abc"; '
+                           '[ -z "${UAT_TEST_EXTRA:-}" ] || echo "$UAT_TEST_EXTRA";; esac\n')
     # stand-ins where the Mac lacks the host's Linux tools
     if shutil.which("flock") is None:
         _stub(bin_ / "flock", 'shift 3; shift; exec "$@"\n')          # flock -n -E 75 LOCK cmd
@@ -159,7 +161,8 @@ def _watcher(w, tmp_path):
                   'cat "$UAT_REPO_DIR/tests/uat/staging_uat.py"\n')
     env = {**w["env"], "PATH": f"{bin_}:{os.environ['PATH']}", "UAT_STABLE_SECONDS": "0"}
     watch = w["self"] / "scripts" / "uat" / "uat_watch.sh"
-    return lambda: subprocess.run(["bash", str(watch)], env=env, check=True, capture_output=True, text=True).stdout
+    return lambda extra="": subprocess.run(["bash", str(watch)], env={**env, "UAT_TEST_EXTRA": extra}, check=True,
+                                           capture_output=True, text=True).stdout
 
 
 def test_the_watcher_runs_the_release_cases(world, tmp_path):
@@ -172,6 +175,19 @@ def test_the_watcher_runs_the_release_cases(world, tmp_path):
     assert '@case("C1", "release C1")' in out
     assert (w["tmp"] / "uatroot" / ".state" / "tested_hash").exists()
     assert tick() == ""                                          # tested: nothing more until the next deploy
+
+
+def test_the_vault_feeds_short_lived_container_is_no_deploy(world, tmp_path):
+    """Issue 856: the feed starts a container every five minutes. It must not start a run or mark one STALE."""
+    w = world
+    record(w["ops"], "slice-43cb6655-partners", w["release"], "claude/chain-staging-7", 2_000)
+    tick = _watcher(w, tmp_path)
+    tick()
+    assert "starting UAT run" in tick()
+    assert tick("/dev-memory-feed-20261207T2144 sha256:feed") == ""        # the feed is running: still tested
+    assert "starting UAT run" not in tick("/minimoi-uat-1 sha256:uat")      # the runner's own container, as before
+    tick("/minimoi-cos sha256:new")                                        # a real change: new set, it waits
+    assert "starting UAT run" in tick("/minimoi-cos sha256:new")
 
 
 def test_a_fallback_run_is_not_counted_as_tested_and_not_repeated(world, tmp_path):

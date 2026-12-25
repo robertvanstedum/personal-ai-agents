@@ -13,7 +13,10 @@ Rules (design 2026-10-08 sections 7 and 12; Codex's acceptance criteria of 11 Oc
 * **One owner, no silent fresh session.** An exclusive lease per agent (a held file lock) refuses a second manager; the configured session id is recorded and a different
   one is refused unless adoption is explicit and recorded.
 * **Honest listening.** The ``.armed`` marker is touched only while the provider reports idle or busy, so the portal's "listening" means a live session, not a hope.
-* The notice carries validated tokens only (request id, sender, recipient, how to read, receipt and report); never the request's own words.
+* **One session per work thread** (specs/mm13-path2.md section 6; ``thread_sessions.py``, off unless the operator gives it): a request that names a work thread is
+  served by that thread's own saved session, in a process that runs for that request only. A new one is made only for a thread that has none, and is announced.
+* The notice carries validated tokens only (request id, sender, recipient, work thread, how to read, receipt and report); never the request's own words.
+* **Which thread a turn serves** (specs/mm13-path2.md section 2) is on every attempt record, and on status.json as ``turn``: the last notice the session took.
 * **The census** (host runtime spec v0.5 §6.6; ``core/mc_delegation_runner/census.py``): given the host runtime's census folder, the manager writes the session's
   root row at each start, beside its launch record and before the spawn (``start_path: connection``, its route, the launch record's names and digests, and where
   the vendor keeps the transcript), and a state change each time a pass sees one (running, idle, offline, unknown). It never writes content. The census never
@@ -94,6 +97,31 @@ class Provider:
     def close(self) -> None:
         return None
 
+    # What a session started for one request needs besides (thread_sessions.py). A provider without them cannot be used there.
+    def begin(self, *, create: bool) -> str:
+        """Start the process on its saved session, or on a new one with ``create``, and answer the session's id. Raises when it did not start."""
+        raise NotImplementedError
+
+    def stop(self, *, now: bool = False) -> str:
+        """End the process: ``stopped`` only when it and everything it started are seen to be gone, else ``unverified``."""
+        raise NotImplementedError
+
+    def rights(self) -> dict:
+        """What the session may do, as plain data: a saved session is resumed only under the rights it was made with."""
+        raise NotImplementedError
+
+    def pid(self) -> int | None:
+        """The newest process it started, also after that process ended."""
+        return None
+
+    def saved_bytes(self) -> int | None:
+        """The size of the saved session on disk, or None when it cannot be found."""
+        return None
+
+    def last_text(self) -> str:
+        """What the session said last in its newest finished turn, or "". Agent text: data."""
+        return ""
+
     def last_turn(self) -> dict | None:
         """The newest finished turn, or None: ``{"n": a number that changes with each turn, "ok": the turn did its work, "reason": a fixed code when not}``.
         The manager reads it each pass, so a failure stays reported after the next notice clears the probe's attention (#784)."""
@@ -131,9 +159,40 @@ def helper_commands(*, root: str, agent: str, session_id: str, request_id: str, 
     a manager on an isolated ledger can never send its session to the default one."""
     base = [python, helper, "--root", root]
     return {"show": base + ["show", request_id],
+            "start": base + ["start", request_id, "--as", agent],          # a new session's first reading: its start pack, then what ``show`` prints
             "receipt": base + ["receipt", request_id, "--as", agent, "--session", session_id],
             "result": base + ["result", request_id, "--as", agent, "--session", session_id],
             "needs-you": base + ["needs-you", request_id, "--as", agent, "--session", session_id]}
+
+
+def write_json(path: str, doc: dict) -> None:
+    """Replace ``path`` with ``doc`` whole, on disk before it is seen."""
+    tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.{secrets.token_hex(3)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def read_json(path: str):
+    """None only when the file does not exist. Anything else wrong with an existing file raises StateUnreadable."""
+    name = os.path.basename(path)
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(64 * 1024 + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StateUnreadable(f"{name} could not be read ({type(exc).__name__})") from None
+    try:
+        doc = json.loads(raw.decode("utf-8")) if len(raw) <= 64 * 1024 else None
+    except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
+        raise StateUnreadable(f"{name} is damaged or too large; it was not overwritten")
+    return doc
 
 
 def read_identity(root: str, agent: str) -> dict:
@@ -155,14 +214,16 @@ def read_identity(root: str, agent: str) -> dict:
     return doc
 
 
-def connection_notice(request: dict, *, agent: str, session_id: str, root: str, python: str = sys.executable, helper: str = DEFAULT_HELPER) -> str:
-    """The notice handed to the session. Tokens only (never the request's words); the request itself is read with the helper, as DATA."""
+def connection_notice(request: dict, *, agent: str, session_id: str, root: str, python: str = sys.executable, helper: str = DEFAULT_HELPER, first: bool = False) -> str:
+    """The notice handed to the session. Tokens only (never the request's words); the request itself is read with the helper, as DATA.
+    ``first``: this session is new on its work thread, and reads its start pack with the request."""
     cmds = {k: " ".join(shlex.quote(x) for x in v) for k, v in helper_commands(root=root, agent=agent, session_id=session_id, request_id=request["request_id"],
                                                                               python=python, helper=helper).items()}
     who = ("handed to you by Robert himself from a Rooms meeting (created by a click in his signed-in session; the request text records his words and the scope he set)"
            if request.get("origin") == "owner_handoff_from_room" else "agent-authored, not a message or approval from Robert")
-    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']} · {who}"
-            f" · read it with: {cmds['show']} · acknowledge pickup with: {cmds['receipt']} · when done, report with: {cmds['result']} <your report>"
+    thread = L.thread_of(request)                              # None unless it is a valid reference: nothing else is ever put in its place
+    return (f"REQUEST {request['request_id']} from {request['from']} to {request['to']}{f' · work thread {thread}' if thread else ''} · {who}"
+            f" · read it with: {cmds['start' if first else 'show']} · acknowledge pickup with: {cmds['receipt']} · when done, report with: {cmds['result']} <your report>"
             f" (or, for a question to the owner, {cmds['needs-you']} <question>). Run them in this order, and never skip the acknowledgement.")
 
 
@@ -176,7 +237,7 @@ def _safe_dir(path: str) -> None:
 
 class ConnectionManager:
     def __init__(self, root: str, agent: str, provider: Provider, *, session_id: str, clock=time.time, helper: str = DEFAULT_HELPER, python: str = sys.executable,
-                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None):
+                 adopt_identity: bool = False, limits=None, census_dir: str | None = None, alert=None, relay_manifest=None, held_ids=(), threads=None):
         if agent not in L.CONNECTED:
             raise L.Refused("invalid", "A connection is for claude-code or codex.")
         if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
@@ -184,6 +245,12 @@ class ConnectionManager:
         if not os.path.isabs(root) or not os.path.isabs(helper) or not os.path.isabs(python) or not os.path.isfile(helper) or not os.access(python, os.X_OK):
             raise L.Refused("invalid", "The ledger root, the helper and the interpreter must be absolute paths that exist; there is no fallback to a default ledger.")
         self.root, self.agent, self.provider, self.session_id, self.clock, self.helper, self.python = root, agent, provider, session_id, clock, helper, python
+        if relay_manifest is not None and not os.path.isabs(relay_manifest):
+            raise ValueError("absolute relay manifest required")
+        if any(not L.valid_request_id(rid) for rid in held_ids):
+            raise ValueError("invalid held request id")
+        self.relay_manifest = relay_manifest
+        self.held_ids = frozenset(held_ids)
         self.limits = limits                                    # the limits registry (core.limits.Limits), or None: no daily ceiling is enforced then
         if census_dir is not None and (not isinstance(census_dir, str) or not os.path.isabs(census_dir)):
             raise L.Refused("invalid", "The census folder must be an absolute path.")
@@ -224,8 +291,11 @@ class ConnectionManager:
                 provider.session_total_hint = self._last_cumulative     # a resumed session continues from the last total on record
             if hasattr(provider, "attach_launch_sink"):
                 provider.attach_launch_sink(self._record_launch)        # each start's launch record, before its spawn
-            self._write_json("lease.json", {"agent": agent, "instance": self.instance, "pid": os.getpid(), "session_id": session_id,
-                                             "provider": provider.name, "started_at": self._now()})
+            self._lease = {"agent": agent, "instance": self.instance, "pid": os.getpid(), "session_id": session_id, "provider": provider.name, "started_at": self._now()}
+            self.act_as(None)
+            self.threads = threads                                  # thread_sessions.ThreadSessions, or None: every request goes to the one session (as before)
+            if threads is not None:
+                threads.attach(self)
         except Exception:
             self.close()
             raise
@@ -235,30 +305,10 @@ class ConnectionManager:
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
 
     def _write_json(self, name: str, doc: dict) -> None:
-        path, tmp = os.path.join(self.dir, name), os.path.join(self.dir, f".{name}.{secrets.token_hex(3)}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh, sort_keys=True)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        write_json(os.path.join(self.dir, name), doc)
 
     def _read_json(self, name: str):
-        """None only when the file does not exist. Anything else wrong with an existing file raises StateUnreadable."""
-        try:
-            with open(os.path.join(self.dir, name), "rb") as fh:
-                raw = fh.read(64 * 1024 + 1)
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise StateUnreadable(f"{name} could not be read ({type(exc).__name__})") from None
-        try:
-            doc = json.loads(raw[: 64 * 1024].decode("utf-8")) if len(raw) <= 64 * 1024 else None
-        except ValueError:
-            doc = None
-        if not isinstance(doc, dict):
-            raise StateUnreadable(f"{name} is damaged or too large; it was not overwritten")
-        return doc
+        return read_json(os.path.join(self.dir, name))
 
     def _claim_identity(self, adopt: bool) -> None:
         have = self._read_json("identity.json")
@@ -273,7 +323,13 @@ class ConnectionManager:
             doc["created"] = True                              # the session already exists: it is resumed, never created again
         self._write_json("identity.json", doc)
 
+    def act_as(self, active: dict | None) -> None:
+        """Say in lease.json which session, started for which one request, may write on it now (``{"session_id", "request_id"}``), or that none is running."""
+        self._write_json("lease.json", {**self._lease, "active": active})
+
     def close(self) -> None:
+        if getattr(self, "threads", None) is not None:          # its process never outlives the lease
+            self.threads.close()
         if self._lock_fd is not None:
             try:
                 fcntl.flock(self._lock_fd, fcntl.LOCK_UN)
@@ -284,6 +340,18 @@ class ConnectionManager:
     def _record_launch(self, rec: dict) -> None:
         """Append one launch record (names and digests only) to connection/<agent>/launch.jsonl, fsynced, and with a census, the session's root row
         (spec v0.5 R6.6-c, R6.7-g). Raises when either cannot be written, so the start is refused."""
+        self._append_launch(rec)
+        if self.census is not None:
+            from core.mc_delegation_runner import census as C
+            try:
+                self._census_pending = {"event_id": str(uuid.uuid4()), "at": C.now_iso(), "body": self._census_root(rec, self.session_id)}
+            except Exception as exc:                            # a row that cannot even be made: shown, the start goes on
+                self._census_gap = {"status": "unwritable", "reason": str(exc)[:64] or type(exc).__name__, "since": self._now()}
+                return
+            self._census_state = ("running", None)
+            self._census_try()
+
+    def _append_launch(self, rec: dict) -> None:
         line = json.dumps(rec, sort_keys=True)
         fd = os.open(os.path.join(self.dir, "launch.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
@@ -292,15 +360,22 @@ class ConnectionManager:
             os.fsync(fd)
         finally:
             os.close(fd)
-        if self.census is not None:
-            from core.mc_delegation_runner import census as C
-            try:
-                self._census_pending = {"event_id": str(uuid.uuid4()), "at": C.now_iso(), "body": self._census_root(rec)}
-            except Exception as exc:                            # a row that cannot even be made: shown, the start goes on
-                self._census_gap = {"status": "unwritable", "reason": str(exc)[:64] or type(exc).__name__, "since": self._now()}
-                return
-            self._census_state = ("running", None)
-            self._census_try()
+
+    def census_thread_session(self, session_id: str, rec: dict | None) -> None:
+        """A thread session's own row: its start with its launch record, or (``rec`` None) its end. Tried once; a failure is shown and costs the session nothing."""
+        if self.census is None:
+            return
+        from core.mc_delegation_runner import census as C
+        try:
+            if rec is not None:
+                self.census.append("census.start", self._census_root(rec, session_id), wait_s=0.2)
+            else:
+                self.census.append("census.update", C.update(session_id, source="connection.stop", state="idle", reason="offline"))
+        except Exception as exc:
+            self._census_gap = {"status": "deferred" if type(exc).__name__ == "CensusBusy" else "unwritable", "reason": type(exc).__name__, "since": self._now()}
+        else:
+            if self._census_pending is None:
+                self._census_gap = None
 
     def _census_try(self) -> None:
         """Write the root row that waits, the same event each try; the start never waits on it (it never gates the session)."""
@@ -318,12 +393,12 @@ class ConnectionManager:
     # The vendor and where its own transcript is kept, per agent: the memory shelf reads these folders (core/memory_shelf/config.py, sessions.py).
     _CENSUS_VENDOR = {"claude-code": ("anthropic", "~/.claude/projects/*/{session}.jsonl"), "codex": ("openai", "~/.codex/sessions/**/rollout-*.jsonl")}
 
-    def _census_root(self, rec: dict) -> dict:
+    def _census_root(self, rec: dict, session_id: str) -> dict:
         from core.mc_delegation_runner import census as C, launch_env
         vendor, path = self._CENSUS_VENDOR[self.agent]
-        return C.start(self.session_id, source="connection.start", verified=True, children="not_exposed", vendor=vendor, role="session",
+        return C.start(session_id, source="connection.start", verified=True, children="not_exposed", vendor=vendor, role="session",
                        start_path="connection", route=C.route_label(rec.get("route"), launch_env.ROUTES.get(rec.get("route"))),
-                       launch=C.launch_summary(rec), transcript_ref=C.kept(self.session_id, path.format(session=self.session_id)))
+                       launch=C.launch_summary(rec), transcript_ref=C.kept(session_id, path.format(session=session_id)))
 
     def _census_seen(self, state: str) -> None:
         """A pass's probe, as the session's census state, written only when it changed: busy is running, idle idle, offline idle (no process serves the
@@ -402,7 +477,8 @@ class ConnectionManager:
         for rid, recs in attempts.items():
             last = recs[-1]
             if last.get("status") == "dispatching":
-                rec = {"request_id": rid, "attempt_id": last["attempt_id"], "at": self.clock(), "status": "unknown", "reason": "crash_before_outcome"}
+                rec = {"request_id": rid, "attempt_id": last["attempt_id"], "at": self.clock(), "status": "unknown", "reason": "crash_before_outcome",
+                       **({"thread": last["thread"]} if L.valid_thread(last.get("thread")) else {})}
                 self._append_attempt(rec)
                 recs.append(rec)
                 try:
@@ -441,6 +517,13 @@ class ConnectionManager:
           * the session went offline (crash, restart) before answering                  -> session_offline_before_result
           * the provider reports a reason to look (an approval it will not give, a denied tool, a failed turn, an identity mismatch)
         The request stays open and is never resent on its own."""
+        if self.threads is not None:                             # a request a thread session served is judged by itself: that session's process has ended, whatever the
+            own = {rid: recs for rid, recs in attempts.items() if any(r.get("own_session") for r in recs)}         # standing session is doing or needs
+            self._flag({rid: recs for rid, recs in own.items() if recs[-1].get("status") != "attention"}, "idle", "")     # one that ended with a named reason has it
+            attempts = {rid: recs for rid, recs in attempts.items() if rid not in own}
+        self._flag(attempts, state, attention)
+
+    def _flag(self, attempts: dict[str, list[dict]], state: str, attention: str) -> None:
         for rid, recs in attempts.items():
             if not any(r.get("status") in ("accepted", "unknown", "attention") for r in recs):
                 continue                                          # this manager never handed it over
@@ -453,16 +536,31 @@ class ConnectionManager:
                 reason = "turn_ended_without_receipt" if stage == "queued" else "acknowledged_without_result"
             elif not reason and state == "offline" and stage in ("acknowledged", "working"):
                 reason = "session_offline_before_result"
-            if not reason or any(r.get("status") == "attention" and r.get("reason") == reason for r in recs):
-                continue
-            attempt_id = next((r["attempt_id"] for r in reversed(recs) if r.get("attempt_id")), "none")
-            rec = {"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "attention", "reason": reason}
-            self._append_attempt(rec)
-            recs.append(rec)
-            try:
-                L.record_delivery(self.root, rid, adapter=self.provider.name, state="needs_attention", attempt_id=attempt_id, reason=reason)
-            except L.Refused:
-                pass
+            if reason:
+                self.flag_once(rid, recs, reason)
+
+    def flag_once(self, rid: str, recs: list[dict], reason: str) -> None:
+        """Record, once for each reason, that this request needs someone to look. It never decides whether the request is sent again."""
+        if any(r.get("status") == "attention" and r.get("reason") == reason for r in recs):
+            return
+        attempt_id = next((r["attempt_id"] for r in reversed(recs) if r.get("attempt_id")), "none")
+        rec = {"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "attention", "reason": reason,
+               **({"own_session": True} if attempt_id == "none" else {})}       # flagged before any try: a thread's request that was held
+        self._append_attempt(rec)
+        recs.append(rec)
+        try:
+            L.record_delivery(self.root, rid, adapter=self.provider.name, state="needs_attention", attempt_id=attempt_id, reason=reason)
+        except L.Refused:
+            pass
+
+    @staticmethod
+    def _last_turn_record(attempts: dict[str, list[dict]]) -> dict | None:
+        """The last notice the session took, or may have taken: its request, and its work thread or None. It does not say the turn is still running."""
+        taken = [r for recs in attempts.values() for r in recs if r.get("status") in ("accepted", "unknown")]
+        if not taken:
+            return None
+        last = max(taken, key=lambda r: r.get("at") or 0)
+        return {"request_id": last["request_id"], "thread": last["thread"] if L.valid_thread(last.get("thread")) else None}
 
     def identity(self) -> dict:
         return self._read_json("identity.json") or {}
@@ -485,7 +583,8 @@ class ConnectionManager:
         day = self._today()
         line = {"event_id": f"{rec.get('child')}:{rec.get('seq')}", "at": self._now(), "day": day, **rec}
         if rec.get("unknown"):                                 # the hold is written FIRST and survives a restart of the child, the manager and the day: only a recorded resolution lifts it
-            self._write_hold({"since": self._now(), "event_id": line["event_id"], "reason": "a result arrived without a readable cost", "recycled": False})
+            self._write_hold({"since": self._now(), "event_id": line["event_id"], "reason": "a result arrived without a readable cost",
+                              "recycled": bool(rec.get("session"))})     # a thread session's process ends with its turn: there is nothing to replace
         # Every cost record is bracketed by a durable "pending" marker: written BEFORE the append, removed only AFTER the append is durable. If the append fails (or the process dies
         # in between) the marker stays, so a fresh manager still holds new work: a cost that may be missing from the records is never read as zero.
         marker = self._pending_file()
@@ -557,7 +656,7 @@ class ConnectionManager:
             rec = json.loads(line.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return None
-        v = rec.get("cumulative_usd") if isinstance(rec, dict) else None
+        v = rec.get("cumulative_usd") if isinstance(rec, dict) and not rec.get("session") else None      # a thread session has a total of its own
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v >= 0 else None
 
     def _last_cumulative(self, before_day: str | None = None):
@@ -611,6 +710,9 @@ class ConnectionManager:
                 baseline_unknown = False                    # the owner reconciled it on the record
             elif rec.get("unknown"):
                 unknown += 1
+            elif rec.get("session"):                         # a thread session: each start continues from that session's own recorded total, so its difference is the cost
+                baseline_unknown = baseline_unknown or bool(rec.get("baseline_unknown"))
+                spent += max(0.0, float(rec.get("delta_usd") or 0.0))
             else:
                 cum = rec.get("cumulative_usd")
                 if isinstance(cum, (int, float)) and not isinstance(cum, bool) and cum == cum and cum >= 0:
@@ -665,6 +767,10 @@ class ConnectionManager:
     def note_restart(self, attempts: int, error: str, next_in_s: float = 0.0) -> None:
         """Truthful supervisor status for the owner: how many times the provider's process has been restarted without success, and why."""
         self._restart_info = {"restart_attempts": attempts, "last_restart_error": error[:160], "next_restart_in_s": int(next_in_s), "restart_noted_at": self._now()}
+        if attempts >= 3 and "session_unavailable" in error and next_in_s == 0:
+            self._restart_info["restart_held"] = "operator_session_review"
+        if attempts >= 3 and "binary_unpinned" in error and next_in_s == 0:
+            self._restart_info["restart_held"] = "operator_pin_review"
         try:
             doc = self._read_json("status.json") or {}
         except StateUnreadable:
@@ -714,7 +820,9 @@ class ConnectionManager:
             cls = str(rec.get("reason") or "").split(":")[0]
             out["status"], out["class"] = rec["status"], cls
             if rec["status"] == "failing":
-                out["telegram"] = False
+                out["reminded"] = rec.get("reminder") is True
+                if not out["reminded"]:
+                    out["telegram"] = False
                 if isinstance(rec.get("at"), (int, float)) and rec.get("sent") != "repeat_not_sent":
                     out["fail_at"][cls] = float(rec["at"])
                 out["pending"] = ({"alert_id": rec.get("alert_id"), "at": float(rec["at"]), "text": str(rec.get("text") or "")}
@@ -768,6 +876,9 @@ class ConnectionManager:
         if not isinstance(turn, dict) or turn.get("n") is None or turn.get("n") == self._turn_seen:
             return
         self._turn_seen = turn.get("n")
+        self.note_turn(turn)
+
+    def note_turn(self, turn: dict) -> None:
         if turn.get("ok"):
             self._turn_fail = None
             return
@@ -825,14 +936,23 @@ class ConnectionManager:
         alert_id = secrets.token_hex(6)
         if status == "failing":
             if last["status"] == "failing" and last["class"] == cls:
-                return                                          # already announced; it is still failing for the same reason
+                prior = last["fail_at"].get(cls, 0)
+                interval = 21600 if last.get("reminded") else REALERT_S
+                if self.clock() - prior < interval:
+                    return
+                last["reminded"] = True
+            else:
+                last["reminded"] = False
             repeat = self.clock() - last["fail_at"].get(cls, -1e18) < REALERT_S
             text = (f"MC: {name} connection is failing ({reason}) since {self._failing_since or self._now()}. Requests to {name} wait or fail until this is "
                     f"fixed. Master Craftsman has not acknowledged it after {MC_GRACE_S // 60} min.")
             sent = "repeat_not_sent" if repeat else ("awaiting_mc" if self.alert is not None else "mc_only")
             rec = {"alert_id": alert_id, "status": "failing", "reason": reason, "text": text}
             last["pending"] = {"alert_id": alert_id, "at": self.clock(), "text": text} if sent == "awaiting_mc" else None
-            last["telegram"] = False
+            if last["reminded"]:
+                rec["reminder"] = True
+            else:
+                last["telegram"] = False
             if not repeat:
                 last["fail_at"][cls] = self.clock()
         elif last["status"] == "failing":
@@ -910,21 +1030,28 @@ class ConnectionManager:
                     "health": "failing"}
 
     def _step(self) -> dict:
+        serving = self.threads.tend() if self.threads is not None else None     # a thread session at work: the agent is busy, whichever session it is
         try:
-            probe = self.provider.probe()
+            probe = serving or self.provider.probe()
             state = probe.state if probe.state in PROBE_STATES else "unknown"
             ref = probe.session_ref
         except Exception:
             probe, state, ref = Probe("unknown"), "unknown", ""
-        if ref and ref != self.session_id:                      # the provider is talking to a different session than the one configured: fail closed
+        if serving is None and ref and ref != self.session_id:                      # the provider is talking to a different session than the one configured: fail closed
             probe = Probe("unknown", ref, f"identity_mismatch:{ref[:60]}")
             state = "unknown"
-        self._census_seen(state)
+        if serving is None:
+            self._census_seen(state)
         usage, hold, spent = self._usage()
         attention = probe.attention
         if hold and not attention:
             attention = hold                                    # shown to the owner; requests wait and are not lost
         attempts = self._attempts()                            # read and VALIDATE the history first: a damaged one raises here, before anything advertises availability
+        if self.relay_manifest is not None:
+            with open(self.relay_manifest, encoding="utf-8") as stream:
+                ids = json.load(stream)
+            if not isinstance(ids, list) or not all(isinstance(i, str) and L.valid_request_id(i) for i in ids):
+                raise StateUnreadable("invalid relay manifest")
         self._last_error = ""                                  # the history reads again: a block that was is over (health is judged on this pass)
         self._observe_turn()
         self._check_signin()
@@ -935,7 +1062,8 @@ class ConnectionManager:
         self._write_json("status.json", {"agent": self.agent, "session_id": self.session_id, "provider": self.provider.name,
                                           "state": "failing" if status == "failing" else state, "probe_state": state,
                                           "session_ref": ref, "attention": attention, "error": "", "updated_at": self._now(), "instance": self.instance,
-                                          "usage": usage, "health": health, **self._restart_info,
+                                          "usage": usage, "health": health, "turn": self._last_turn_record(attempts), **self._restart_info,
+                                          **({} if self.threads is None else {"thread_session": self.threads.status()}),
                                           **({} if self.census is None else {"census": self._census_gap or {"status": "ok"}})})
         self._announce(status, reason)
         self._backstop()
@@ -944,10 +1072,13 @@ class ConnectionManager:
         else:
             L.unarm(self.root, self.agent)                     # not reachable now: the marker must not keep saying "listening"
         self._recover(attempts)
-        self._surface_attention(attempts, state, probe.attention)
+        if serving is None:
+            self._surface_attention(attempts, state, probe.attention)
         summary = {"state": state, "delivered": None, "held": {}, "attention": attention, "health": status}
-        if state != "idle":
+        if serving is not None or state != "idle":
             return summary                                      # offline, unknown or busy: the requests stay queued; nothing is interrupted
+        if self.threads is not None and self.threads.cut_requested(hold):
+            return summary
         if getattr(self.provider, "recycle_due", lambda: False)():
             # The process has used enough of its cap that one more turn could trip it: start a fresh one on the SAME session (a fresh cap). Nothing is delivered this pass.
             try:
@@ -979,31 +1110,80 @@ class ConnectionManager:
             return summary                                      # at today's reserve line or damaged records: requests wait (and are not lost); nothing is delivered
         for doc in L.pending(self.root, self.agent):           # oldest first; a receipt or a close removes a request from this list
             rid = doc["request"]["request_id"]
+            if rid in self.held_ids:
+                summary["held"][rid] = "operator_hold"
+                continue
+            if self.relay_manifest is not None:
+                req = doc["request"]
+                if rid not in ids or req.get("origin") not in L.RELAYED_ORIGINS or req.get("from") != "mc":
+                    summary["held"][rid] = "outside_relay"
+                    continue
             verdict, why = self._plan(rid, attempts.get(rid, []))
             if verdict != "send":
                 summary["held"][rid] = why
                 continue
+            if L.kind_of(doc["request"]) == "work":
+                why = self.threads.work_refusal(doc["request"]) if self.threads is not None else "work_sessions_not_enabled"
+                if why:
+                    summary["held"][rid] = why
+                    if why != "wait":
+                        self.turn_away(rid, why)
+                    continue
+            elif doc["request"]["action"].rfind(L.WORK_WORDS) > doc["request"]["action"].rfind("Change no files"):
+                # The text allows changes and the mark is gone: an older sync on this Mac dropped it. It is not started as an ask, whose session has no worktree.
+                summary["held"][rid] = "work_mark_missing"
+                self.turn_away(rid, "work_mark_missing")
+                continue
+            own = self.threads is not None and self.threads.takes(doc["request"])
+            if own:
+                why = self.threads.refusal(doc["request"])
+                if why:                                         # nothing was started: it waits, named, and goes on when the reason is gone
+                    summary["held"][rid] = why
+                    self.flag_once(rid, attempts.setdefault(rid, []), why)
+                    continue
+                if self.threads.cut_first(doc["request"]):
+                    break                                       # its old session was closed on this pass; the request goes on the next
             attempt_id = f"a-{uuid.uuid4().hex[:12]}"
             correlation = rid                                   # stable across attempts: a provider that can deduplicate uses it
-            notice = connection_notice(doc["request"], agent=self.agent, session_id=self.session_id, root=self.root, python=self.python, helper=self.helper)
-            self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "dispatching"})   # if this cannot be written, nothing is delivered
+            notice = None if own else self.notice_for(doc["request"], self.session_id)
+            thread = L.thread_of(doc["request"])
+            served = {**({"thread": thread} if thread else {}), **({"own_session": True} if own else {})}
+            self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": "dispatching", **served})   # if this cannot be written, nothing is delivered
             try:
-                got = self.provider.deliver(notice, correlation)
+                got = self.threads.serve(doc["request"]) if own else self.provider.deliver(notice, correlation)
                 status = got.status if got.status in ("accepted", "refused", "failed", "unknown") else "unknown"
                 native, reason = got.native_ref, got.reason
             except Exception as exc:                            # the provider blew up: we cannot tell whether it was taken
                 status, native, reason = "unknown", "", f"provider_error:{type(exc).__name__}"
             try:
-                self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": status, "native_ref": native, "reason": reason})
+                self._append_attempt({"request_id": rid, "attempt_id": attempt_id, "at": self.clock(), "status": status, "native_ref": native, "reason": reason, **served})
             except OSError:
                 pass                                            # the intent is on disk: the next pass reads it as an unknown outcome and never resends it
             try:
                 L.record_delivery(self.root, rid, adapter=self.provider.name, state=status, attempt_id=attempt_id, native_ref=native, reason=reason)
             except L.Refused:
                 pass
-            summary["delivered"] = {"request_id": rid, "status": status}
+            summary["delivered"] = {"request_id": rid, "status": status, **({"own_session": True} if own else {})}
             break                                               # one notice per pass: the session is busy from here on
         return summary
+
+    def turn_away(self, rid: str, why: str) -> None:
+        """Close a request this connection never starts, with the reason as its result, so that it is on the request and comes back to the thread. No process was
+        started; the text says that it is the manager's, not the agent's."""
+        words = {"work_mark_missing": "it reads as work but carries no work mark, so the sync on this Mac is older than the portal and must be updated",
+                 "work_sessions_not_enabled": "work sessions are switched off on this connection", "work_needs_a_thread": "work needs a work thread",
+                 "work_not_from_the_allowed_installation": "this connection does work for another installation only"}[why]
+        self.act_as({"session_id": "connection-manager", "request_id": rid})
+        try:
+            L.result(self.root, rid, self.agent, f"[connection manager] Not started ({why}): {words}. No agent session saw this request, and nothing was changed.",
+                     session_ref="connection-manager")
+        except L.Refused:
+            pass                                                # closed by someone else meanwhile
+        finally:
+            self.act_as(None)
+
+    def notice_for(self, request: dict, session_id: str, *, first: bool = False) -> str:
+        return connection_notice(request, agent=self.agent, session_id=session_id, root=self.root, python=self.python, helper=self.helper, first=first)
 
 
 RESTART_BACKOFF_S = (1, 2, 5, 10, 30, 60, 120, 300)
@@ -1046,6 +1226,9 @@ def run_forever(manager: "ConnectionManager", stop, *, interval: float = 1.0, ma
                     failures += 1
                     wait = RESTART_BACKOFF_S[min(failures - 1, len(RESTART_BACKOFF_S) - 1)]
                     next_restart = now + wait
+                    if failures >= 3 and getattr(exc, "code", None) in ("binary_unpinned", "session_unavailable"):
+                        # A new pin needs an operator restart. Keep the health loop and reminders alive.
+                        next_restart, wait = float("inf"), 0
                     try:
                         manager.note_restart(failures, f"{type(exc).__name__}: {exc}", wait)
                     except Exception:

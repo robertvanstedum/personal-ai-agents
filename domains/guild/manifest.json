@@ -96,6 +96,41 @@
       "status": "implemented"
     },
     {
+      "id": "work.threads.read",
+      "kind": "read",
+      "label": "Read the work threads Master Craftsman is on",
+      "mc_tool": "minimoi_work_threads",
+      "status": "implemented"
+    },
+    {
+      "id": "notes.agents.read",
+      "kind": "read",
+      "label": "Read the notes the worker agents leave for Master Craftsman",
+      "mc_tool": "minimoi_agent_notes",
+      "status": "implemented"
+    },
+    {
+      "id": "work.threads.ask",
+      "kind": "action",
+      "label": "Ask agents on a work thread in Master Craftsman's own words",
+      "mc_tool": "minimoi_thread_ask",
+      "status": "implemented"
+    },
+    {
+      "id": "owner.escalate",
+      "kind": "action",
+      "label": "Escalate to the owner with a severity",
+      "mc_tool": "minimoi_escalate",
+      "status": "implemented"
+    },
+    {
+      "id": "guild.build_log.set_status",
+      "kind": "action",
+      "label": "Cancel, supersede or defer a Build Log item (with Robert's yes)",
+      "mc_tool": "minimoi_build_log_set_status",
+      "status": "implemented"
+    },
+    {
       "id": "web.page.read",
       "kind": "read",
       "label": "Read a public web page",
@@ -114,6 +149,13 @@
       "kind": "read",
       "label": "Search the Vault",
       "mc_tool": "minimoi_vault_search",
+      "status": "implemented"
+    },
+    {
+      "id": "planning.harbor.lookup",
+      "kind": "read",
+      "label": "Look up sealed Planning",
+      "mc_tool": "minimoi_shared_lookup",
       "status": "implemented"
     },
     {

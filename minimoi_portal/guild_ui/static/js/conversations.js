@@ -134,8 +134,12 @@ export function applyConversation(conv) {
   }
 }
 
-async function write(path, body) {
-  const r = await apiPost(path, { idempotency_key: newKey(), record_mode: recordMode(), ...body });
+async function write(path, body, signal) {
+  const r = await apiPost(path, { idempotency_key: newKey(), record_mode: recordMode(), ...body }, signal);
+  if (signal?.aborted) {
+    notice('New chat timed out. Check your chat list before trying again.');
+    return { ok: false };
+  }
   if (!r.ok) notice((r.body && r.body.message) || 'Nothing was changed.');
   return r;
 }
@@ -261,13 +265,39 @@ export function initConversations(p) {
   }
   for (const b of $$('[data-conv-new]')) {
     b.addEventListener('click', async () => {
-      const about = b.dataset.aboutItem ? Number(b.dataset.aboutItem) : undefined;
-      const body = about ? { about_item: about } : {};
-      if (page.chat_scope) body.scope = page.chat_scope;
-      const r = await write('/conversations', body);
-      if (r.ok && r.body && r.body.conversation) {
-        window.location.assign(floorUrl(r.body.conversation.id));
+      // Navigation waits for the new ID. Until then all sends would still target the old chat.
+      if (document.body.dataset.openingChat) return;
+      const send = $('[data-mc-send]');
+      const input = $('[data-mc-input]');
+      const wasReadOnly = input?.readOnly;
+      const wasInert = send?.inert;
+      document.body.dataset.openingChat = 'true';
+      if (input) input.readOnly = true;
+      if (send) send.inert = true;
+      const restore = () => {
+        delete document.body.dataset.openingChat;
+        if (input) input.readOnly = wasReadOnly;
+        if (send) send.inert = wasInert;
+        window.removeEventListener('pageshow', restore);
+      };
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 12000);
+      try {
+        const about = b.dataset.aboutItem ? Number(b.dataset.aboutItem) : undefined;
+        const body = about ? { about_item: about } : {};
+        if (page.chat_scope) body.scope = page.chat_scope;
+        const r = await write('/conversations', body, controller.signal);
+        if (r.ok && r.body?.conversation?.id) {
+          window.addEventListener('pageshow', restore);
+          window.location.assign(floorUrl(r.body.conversation.id));
+          return;
+        }
+      } catch {
+        notice('Unable to open the new chat. Your draft is still here.');
+      } finally {
+        window.clearTimeout(timeout);
       }
+      restore();
     });
   }
   relabelTimes();

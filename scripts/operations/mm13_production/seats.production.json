@@ -1,0 +1,21 @@
+{
+  "format": "mm13-seats/1",
+  "about": "Who takes part in work threads on production, and what goes into the portal's configuration file. No secret: setup.py adds the password, read from its own file on the host. Why each line is as it is: README.md beside this file.",
+  "installation": "production",
+  "login": "coordwork_lead",
+  "database": {"host": "postgres", "port": 5432, "name": "personal_agents"},
+  "seats": {
+    "lead": "login",
+    "approver": "not used",
+    "coordinator": "not used",
+    "verifier": "not used"
+  },
+  "participants": {
+    "owner": {"label": "Owner", "kind": "person", "available": true},
+    "mc": {"label": "Master Craftsman", "kind": "agent", "available": true},
+    "claude-code": {"label": "Claude Code", "kind": "agent", "available": true},
+    "codex": {"label": "Codex", "kind": "agent", "available": false, "why": "The production seat is held. An ask to it is refused at once and nothing is sent; asks to Claude Code are not affected."},
+    "grok": {"label": "Grok", "kind": "agent", "available": false, "why": "No Grok connection serves production, so an ask on a thread would never be handed over. Refused at once is clearer than waiting for ever."},
+    "merger": {"label": "Merge runner", "kind": "program", "available": false, "why": "Merging from a thread is not in the switch plan of this release, and staging has it switched off as well."}
+  }
+}

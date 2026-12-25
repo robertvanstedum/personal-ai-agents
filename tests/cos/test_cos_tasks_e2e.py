@@ -143,19 +143,17 @@ def test_bad_or_identity_bearing_arguments_are_refused(rig, args, code):
     assert call(client, args)["code"] == code
 
 
-def test_a_meeting_turn_proposes_only_from_robert_s_verified_words(rig):
-    # Lane G: an owner-private meeting turn may propose, citing the verified trigger text the binding store keeps.
-    # A meeting binding without those words cannot.
+def test_a_meeting_turn_reads_a_task_and_proposes_none(rig):
     tasks, history, bindings, client = rig
     assert TurnBinder(bindings).begin(turn_id="m1", session_user=USER, agent_entry="cos-meeting", conversation_id="r",
                                       meeting_scope="owner_private",
                                       binding={"origin": "meeting", "principal": "robert", "audience": "room-1",
-                                               "claim_id": "c1", "room_generation": "g1"})
+                                               "claim_id": "c1", "room_generation": "g1", "owner_words": "Track a test task."})
     assert bindings.attach_run("m1", RUN.format(7))
     h = {"Authorization": "Bearer " + TOKEN, "X-CoS-Session": "agent:cos-meeting:openai-user:" + USER,
          "X-CoS-Agent": "cos-meeting", "X-CoS-Run": RUN.format(7), "X-CoS-Tool-Call": "m-1", "X-CoS-Instance": "a" * 32}
     out = client.post("/internal/cos/v1/tools/cos_tasks", json={"arguments": PROPOSAL}, headers=h).json
-    assert out["code"] == "propose_needs_an_owner_conversation_turn"   # no verified words here: refused
+    assert out["code"] == "read_only" and "private chat with you" in out["message"]
     h["X-CoS-Tool-Call"] = "m-2"
     out = client.post("/internal/cos/v1/tools/cos_tasks", json={"arguments": {"operation": "status",
                                                                                "task_id": "TK-none-0001"}}, headers=h).json
@@ -290,3 +288,19 @@ def test_bound_cos_committed_unverified_save_is_unknown(rig, monkeypatch):
                       'expected_revision':0,'unresolved':[]})
     assert r['status']=='unknown',r
     assert r['data']['committed'] is True and r['data']['artifact_id'].startswith('wa-')
+
+
+def test_work_save_new_invented_and_stale_ids(rig, advertised):
+    tasks, history, bindings, client = rig
+    owner_turn(history, bindings, 'Save the draft, then correct it.')
+    args = {'operation': 'work_save', 'title': 'Draft', 'content': 'Kept', 'expected_revision': 0, 'unresolved': []}
+    made_up = {**args, 'artifact_id': 'wa-' + '0' * 32}
+    assert schema_allows(advertised, made_up) and schema_allows(advertised, {**args, 'artifact_id': 'new'})
+    refused = call(client, made_up, call_id='a')
+    assert (refused['status'], refused['code']) == ('refused', 'artifact_id_unknown'), refused
+    assert 'call work_save again now' in refused['message'] and 'artifact_id left out' in refused['message']
+    saved = call(client, {**args, 'artifact_id': 'new'}, call_id='b')
+    assert saved['status'] == 'done', saved
+    stale = call(client, {**args, 'artifact_id': saved['data']['artifact_id'], 'expected_revision': 3,
+                          'content': 'Other'}, call_id='c')
+    assert stale['code'] == 'artifact_revision_conflict' and 'now at revision 1, not 3' in stale['message']

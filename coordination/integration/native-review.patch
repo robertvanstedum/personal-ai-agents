@@ -1,0 +1,1627 @@
+diff --git a/core/native_review_wire.py b/core/native_review_wire.py
+new file mode 100644
+index 0000000..3da6e8f
+--- /dev/null
++++ b/core/native_review_wire.py
+@@ -0,0 +1,26 @@
++"""Wire contract for the Dev portal's narrow CoS history bridge."""
++from urllib.parse import urlsplit
++
++FLAG = "MINIMOI_NATIVE_REVIEW"
++AUDIENCE = "cos-native-review"
++HEADER = "X-Native-Review-Assertion"
++ACCESS_PATH = "/internal/cos/v1/native-review/access"
++RETURN_PATH = "/internal/cos/v1/native-review/return"
++KEY_ENV = "MINIMOI_NATIVE_REVIEW_KEY_FILE"
++OWNER_ENV = "MINIMOI_NATIVE_REVIEW_OWNER_ID"
++THREAD_ENV = "MINIMOI_NATIVE_REVIEW_COS_THREAD"
++MAX_BODY = 54000
++
++
++def enabled(environ):
++    return environ.get(FLAG) == "1" and environ.get("MINIMOI_ENV") == "dev"
++
++
++def cos_origin(value):
++    """Deployment pins a transport origin; requests never supply it."""
++    parts = urlsplit(value)
++    if (parts.scheme not in {"http", "https"} or not parts.hostname
++            or parts.username or parts.password or parts.path not in {"", "/"}
++            or parts.query or parts.fragment):
++        raise ValueError("Expected a fixed CoS origin")
++    return value.rstrip("/")
+diff --git a/domains/cos/chief_of_staff.py b/domains/cos/chief_of_staff.py
+index ef6d0ea..f652313 100644
+--- a/domains/cos/chief_of_staff.py
++++ b/domains/cos/chief_of_staff.py
+@@ -1717,6 +1717,10 @@ def _signed_writes_only():
+     return jsonify({"error": "not_allowed", "message": "This needs the owner's signed request through mini-moi."}), 403
+ 
+ 
++from domains.cos.native_review import install as _install_native_review
++_cos_native_review = _install_native_review(app, os.environ, lambda: _history)
++
++
+ from domains.cos.lead_return import install as _install_lead_return
+ _install_lead_return(app,_history,os.environ,lambda:_bindings)
+ 
+@@ -1931,7 +1935,9 @@ def ui():
+ def ui_tab(tab):
+     if tab not in _VALID_TABS:
+         return redirect("/ui")
+-    return render_template("cos_ui.html", initial_tab=tab, managed_realtime_ready=_cos_managed_realtime_ready)
++    return render_template("cos_ui.html", initial_tab=tab, managed_realtime_ready=_cos_managed_realtime_ready,
++                           native_review_thread=os.environ.get("MINIMOI_NATIVE_REVIEW_COS_THREAD")
++                           if _cos_native_review and tab == "confer" else None)
+ 
+ 
+ def _ui_turn(body: dict, binding: dict | None = None) -> tuple[dict, int]:
+diff --git a/domains/cos/native_review.py b/domains/cos/native_review.py
+new file mode 100644
+index 0000000..6e26105
+--- /dev/null
++++ b/domains/cos/native_review.py
+@@ -0,0 +1,77 @@
++"""Authorize the portal's exact fixture thread and keep one verified return."""
++import hashlib
++import re
++import sqlite3
++
++from flask import jsonify, request
++
++from core import native_review_wire as wire, portal_assertion as assertion
++from domains.cos.history import HistoryRefused
++
++_THREAD = re.compile(r"cosc-[0-9a-f]{12,32}")
++_NOTE = re.compile(r"consult:native-review-[0-9a-f]{32}")
++
++
++def install(app, environ, history):
++    if not wire.enabled(environ):
++        return False
++    owner = environ.get(wire.OWNER_ENV)
++    thread = environ.get(wire.THREAD_ENV)
++    nonce_path = environ.get("MINIMOI_NATIVE_REVIEW_COS_NONCE_FILE")
++
++    def handle(keep=False):
++        key = assertion.load_key(environ.get(wire.KEY_ENV))
++        if not key or not owner or not nonce_path or not thread or history() is None:
++            return jsonify(error="unavailable"), 503
++        length = request.content_length
++        if not length or length > wire.MAX_BODY or request.query_string or not request.is_json:
++            return jsonify(error="invalid"), 422
++        try:
++            subject = assertion.verify(
++                request.headers.get(wire.HEADER), key, audience=wire.AUDIENCE, env="dev",
++                method="POST", target=request.path, body=lambda: request.get_data(cache=True),
++                spend=assertion.NonceFile(nonce_path),
++            )
++        except assertion.Refused:
++            return jsonify(error="unavailable"), 404
++        except (sqlite3.Error, OSError):
++            return jsonify(error="unavailable"), 503
++        body = request.get_json(silent=True)
++        expected = {"conversation", "note", "digest", "answer"} if keep else {"conversation"}
++        if not isinstance(body, dict) or set(body) != expected:
++            return jsonify(error="invalid"), 422
++        cid = body["conversation"]
++        if (subject != "owner:" + owner or cid != thread
++                or not isinstance(cid, str) or not _THREAD.fullmatch(cid)):
++            return jsonify(error="unavailable"), 404
++        store = history()
++        try:
++            row = store.conversation(cid)
++            if (not row or row.get("conversation_id") != cid or row.get("environment") != "dev"
++                    or row.get("private") is not False or row.get("read_only") is not False):
++                return jsonify(error="unavailable"), 404
++            if not keep:
++                return jsonify(eligible=True)
++            note, answer = body["note"], body["answer"]
++            if (not isinstance(answer, str) or not answer.strip() or len(answer) > 4000
++                    or hashlib.sha256(answer.encode()).hexdigest() != body["digest"]
++                    or not isinstance(note, dict) or set(note) != {
++                        "schema", "note_id", "conversation_id", "kind", "created_at", "text"
++                    } or note["schema"] != "minimoi.cos.stream_note/1" or note["kind"] != "consult"
++                    or note["conversation_id"] != cid or not isinstance(note["note_id"], str)
++                    or not _NOTE.fullmatch(note["note_id"]) or not isinstance(note["text"], str)
++                    or not note["text"].endswith("\n\n" + answer)):
++                return jsonify(error="invalid"), 422
++            saved, replayed = store.add_note(note)
++            if saved != note:
++                return jsonify(error="unavailable"), 503
++            return jsonify(note_id=saved["note_id"], replayed=replayed)
++        except (HistoryRefused, UnicodeError):
++            return jsonify(error="unavailable"), 409
++        except (OSError, ValueError):
++            return jsonify(error="unavailable"), 503
++
++    app.add_url_rule(wire.ACCESS_PATH, "native_review_access", handle, methods=["POST"])
++    app.add_url_rule(wire.RETURN_PATH, "native_review_return", handle, methods=["POST"],
++                     defaults={"keep": True})
++    return True
+diff --git a/domains/cos/static/cos-history-ui.js b/domains/cos/static/cos-history-ui.js
+index f4ccabb..cc6ff72 100644
+--- a/domains/cos/static/cos-history-ui.js
++++ b/domains/cos/static/cos-history-ui.js
+@@ -8,6 +8,7 @@
+   greet(); setInterval(greet, 60000);   // a page left open across 12:00, 18:00 or 5:00 follows the clock
+   hero.remove();   // it comes back after the first read, and only if the chat is empty
+   const base = location.pathname.replace(/\/ui(?:\/[^/]*)?\/?$/, '') + '/ui/';
++  const reviewLink = document.querySelector('[data-native-review-thread]');
+   let voiceConversation = null, cid = null, conversation = null, before = null, next = null, busy = false, viewingEarlier = false, generation = 0, signature = '';
+   const storage = (key, value) => { try { if (value !== undefined) sessionStorage.setItem(key, value); return sessionStorage.getItem(key); } catch (_) { return null; } };
+   let device; try { device = localStorage.getItem('minimoi-device'); if (!device) { device = crypto.randomUUID(); localStorage.setItem('minimoi-device', device); } } catch (_) { device = 'browser'; }
+@@ -24,13 +25,13 @@
+   // Review 06: your turns on the right; CoS's on the left under its name and the time.
+   const clock = iso => { const d = new Date(iso || ''); if (isNaN(d)) return ''; const t = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+     return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], {day:'numeric', month:'short'}) + ', ' + t; };
+-  function row(label, text, id, at) {
++  function row(label, text, id, at, plain = false) {
+     const mine = label === 'You';
+     const item = document.createElement('div'); item.className = 'msg ' + (mine ? 'msg-user' : 'msg-cos'); item.dataset.turn = id || ''; if (at) item.dataset.at = at;
+-    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine ? label : 'Chief of Staff';
++    const who = document.createElement('div'); who.className = 'msg-label'; who.textContent = mine || plain ? label : 'Chief of Staff';
+     const time = clock(at); if (time) who.dataset.time = time;
+     const words = document.createElement('div'); words.className = 'msg-text'; words.textContent = text;
+-    if (!mine) window.MiniMoiMessageText?.render(words, text);
++    if (!mine && !plain) window.MiniMoiMessageText?.render(words, text);
+     item.append(who, words); return item;
+   }
+   function stopButton(conversationId, turnId) {
+@@ -70,7 +71,11 @@
+       if (p && turn.turn_id === 't-' + p.id.replaceAll('-', '')) { state.textContent = 'Saved'; if (turn.status !== 'pending') { if (input.value === JSON.parse(p.key)[0]) { input.value=''; persistDraft(); } const sentIds=new Set((p.files||[]).map(f=>f.file_id)); attached=attached.filter(f=>!sentIds.has(f.file_id));renderTray();window.MiniMoiNotices?.clear('cos-chat:' + cid + ':' + p.id);clearPending(); } }
+     }
+     if (!earlier) window.cosHistory.pendingTurn = d.items.some(t => t.status === 'pending');   // a turn still running (perhaps from before a reload)
+-    for (const note of d.notes || []) frag.append(row('CoS', note.text || note.body || 'Saved update'));
++    for (const note of d.notes || []) {
++      const review = note.note_id?.startsWith('consult:native-review-');
++      frag.append(row(review ? 'Verified review' : 'CoS', note.text || note.body || 'Saved update',
++        undefined, review ? note.created_at : undefined, review));
++    }
+     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+     if (earlier) { viewingEarlier = true; const h = log.scrollHeight; log.prepend(frag); log.scrollTop += log.scrollHeight - h; }
+     else {
+@@ -122,6 +127,12 @@
+     renderTray(); persistDraft();
+     state.textContent = pending() ? 'Checking…' : 'Saved';
+     window.cosHistory.conversationId = cid; showTitle(doc); markCurrent();
++    if (reviewLink) {
++      const allowed = !doc?.private && !doc?.read_only && cid === reviewLink.dataset.nativeReviewThread;
++      reviewLink.hidden = !allowed;
++      if (allowed) reviewLink.href = '/app/cos/native-reviews/' + encodeURIComponent(cid);
++      else reviewLink.removeAttribute('href');
++    }
+     // Direct voice binds its transport and records to this selected, non-private conversation.
+     document.body.dataset.historyPrivate = String(Boolean(doc?.private));
+     const voice = document.getElementById('btn-voice'); window.cosVoiceConversationId = cid === voiceConversation ? 'owner' : cid;
+diff --git a/domains/cos/templates/cos_ui.html b/domains/cos/templates/cos_ui.html
+index 0c171ca..8a1c50a 100644
+--- a/domains/cos/templates/cos_ui.html
++++ b/domains/cos/templates/cos_ui.html
+@@ -83,6 +83,9 @@
+               <summary aria-label="More for this chat" title="More">⋯</summary>
+               <div class="conv-menu" data-conv-menu>
+                 <button id="history-open" type="button">History</button>
++                {% if native_review_thread %}
++                <a data-native-review-thread="{{ native_review_thread }}" hidden>Text reviews</a>
++                {% endif %}
+                 <div class="conv-menu-rule"></div>
+                 <button id="both-open" type="button" aria-pressed="false">Side by side with MC <kbd>Ctrl `</kbd></button>
+                 <button id="popout" type="button" aria-label="Open conversation in a window">Open in its own window</button>
+diff --git a/minimoi_portal/app.py b/minimoi_portal/app.py
+index eea1b7f..1988fcc 100644
+--- a/minimoi_portal/app.py
++++ b/minimoi_portal/app.py
+@@ -155,6 +155,7 @@ app.config["SESSION_COOKIE_HTTPONLY"] = True
+ from minimoi_portal import auth as _auth          # noqa: E402
+ from minimoi_portal import proxy as _proxy        # noqa: E402
+ from minimoi_portal import csrf as _csrf          # noqa: E402
++from minimoi_portal import native_review as _native_review  # noqa: E402
+ from minimoi_portal import guest_data as _gdata   # noqa: E402
+ from minimoi_portal import domain_auth as _dauth  # noqa: E402
+ from minimoi_portal.workspaces import (           # noqa: E402
+@@ -379,6 +380,7 @@ def login():
+                     )
+             if _auth.check_must_change_password(user["username"]):
+                 return redirect(url_for("account_password", forced=1))
++            _native_review.on_password_login(app, session["user"])
+             next_url = _safe_return_path(request.args.get("next")) or url_for("dashboard")
+             return redirect(next_url)
+ 
+@@ -421,7 +423,10 @@ def forgot_password():
+ 
+ @app.route("/logout")
+ def logout():
++    review_revoked = _native_review.on_logout(app)
+     session.clear()
++    if not review_revoked:
++        return _private((jsonify(error="Signed out in this browser. Review session revocation could not be confirmed."), 503))
+     return redirect(url_for("landing"))
+ 
+ 
+@@ -844,6 +849,8 @@ def cos_root():
+ @_require_owner
+ def cos_proxy(path):
+     user = _current_user()
++    if path.startswith("internal/cos/v1/native-review/"):
++        return _private((jsonify(error="not_found"), 404))
+     direct_voice = path.strip("/").startswith(COS_DIRECT_VOICE_PREFIX)
+     if request.method != "GET":
+         managed_voice = path.strip("/").startswith("api/realtime-voice/managed/")
+@@ -3218,6 +3225,11 @@ GUILD_MOUNTS = _guild_mounts.mount_all(
+     audit=lambda item_id, old, new, note: _queue_audit_insert(item_id, old, new, note),
+     database_url=lambda: os.environ.get("DATABASE_URL"),
+ )
++_native_review.install(
++    app, os.environ, current_user=_current_user, auth=_auth, cos_origin=_cfg.COS_BACKEND,
++    base_url=_cfg.BASE_URL, cos_csrf_key=COS_CSRF_SESSION_KEY,
++    mc_prefix=_guild_mounts.NEXT_PREFIX, mc_mount=_guild_mounts.NEXT_NAME,
++)
+ 
+ 
+ # ── Rooms (Records) at /app/records, dev only (Guild 1.1 slice 4, spec §6) ──
+diff --git a/minimoi_portal/guild_ui/pages.py b/minimoi_portal/guild_ui/pages.py
+index 1552fbe..223e7c6 100644
+--- a/minimoi_portal/guild_ui/pages.py
++++ b/minimoi_portal/guild_ui/pages.py
+@@ -9,7 +9,7 @@ import os
+ from datetime import datetime, timezone
+ from zoneinfo import ZoneInfo
+ 
+-from flask import render_template, request, url_for, Response, redirect
++from flask import current_app, render_template, request, url_for, Response, redirect
+ 
+ from . import cfg, floor_state, owner_page
+ from .adapters import ACTIVE, STATUSES, build_log_views, by_recent
+@@ -212,13 +212,15 @@ def _context(page_id: str, area: str, context_item: str, *, conversation_id=None
+         "mc_queue": _mc_queue_on(c),
+     }
+     page.update(extra.pop("page_extra", {}))
++    from ..native_review import mc_page_link
++    native_review_link = mc_page_link(current_app, conversation, c["url_prefix"])
+     page_open = extra.pop("page_open", False)
+     return dict(area=area, page_id=page_id, context_item=context_item, layout=layout, state=state,
+                 page_open=page_open, postit_max=POSTIT_MAX, module_preloads=module_preloads(),
+                 user=c["current_user"](), page_json=page, urls=urls, phone_numbers=phone_numbers,
+                 filing_off=FILING_OFF, invite_off=INVITE_OFF, rules_label=RULES_LABEL,
+                 hhmm=hhmm, age=age, badge=badge, statuses=STATUSES, conversation=conversation,
+-                conv_notice=conv_notice, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
++                conv_notice=conv_notice, native_review_link=native_review_link, mc_voice_on=_mc_voice_on(), mc_voice_direct_on=_mc_voice_direct_on(),
+                 dictation_on=_dictation_on(), voice_calls=_saved_voice_calls(conversation), **extra)
+ 
+ 
+diff --git a/minimoi_portal/guild_ui/templates/guild_floor/_mc_conversation.html b/minimoi_portal/guild_ui/templates/guild_floor/_mc_conversation.html
+index 8fd0c21..5de0fab 100644
+--- a/minimoi_portal/guild_ui/templates/guild_floor/_mc_conversation.html
++++ b/minimoi_portal/guild_ui/templates/guild_floor/_mc_conversation.html
+@@ -105,6 +105,7 @@
+         <button type="button" data-fb-rename>Rename</button>
+         {# FF-02: archives this chat in place (conversations.js), lands on the next chat or a new one, with Undo. Archived chats are under the list's own Archived link. #}
+         {% if fb_conv and not fb_conv.archived %}<button type="button" data-fb-archive>Archive this chat</button>{% endif %}
++        {% if native_review_link %}<a href="{{ native_review_link }}">Text reviews</a>{% endif %}
+         <a href="/app/cos/ui/confer">Chief of Staff ↗</a>
+       </div>
+     </details>{% endif %}
+diff --git a/minimoi_portal/native_review.py b/minimoi_portal/native_review.py
+new file mode 100644
+index 0000000..cbbf8e6
+--- /dev/null
++++ b/minimoi_portal/native_review.py
+@@ -0,0 +1,477 @@
++"""Dev-only native review host. The browser supplies intent; this host supplies authority."""
++from dataclasses import dataclass
++import hmac
++import json
++import logging
++from pathlib import Path
++import re
++import secrets
++import sqlite3
++import time
++from uuid import UUID, uuid5
++
++from flask import jsonify, render_template, request, session
++import requests
++
++from core import native_review_wire as wire, portal_assertion as assertion
++from . import csrf
++from .native_review_store import Capacity, Store, digest
++
++LOG = logging.getLogger(__name__)
++SESSION_KEY = "native_review_session"
++CSRF_KEY = "native_review_csrf"
++COS = "/app/cos/native-reviews"
++DESK = "/app/native-reviews"
++ACTIONS = {
++    "lead": {"request", "accept", "stop", "repair"},
++    "coordinator": {"assign", "offer"},
++    "approver": {"approve"},
++    "reviewer": {"claim", "return"},
++    "verifier": {"verify"},
++}
++FIELDS = {
++    "request": ("brief", 2000), "offer": ("reason", 1000),
++    "approve": ("confirmation", 32), "return": ("answer", 4000),
++    "verify": ("digest", 64), "accept": ("reason", 1000), "stop": ("reason", 1000),
++}
++COS_THREAD = re.compile(r"cosc-[0-9a-f]{12,32}")
++MC_THREAD = re.compile(r"c-[0-9a-f]{12}")
++
++
++class Refused(Exception):
++    def __init__(self, status=404):
++        self.status = status
++
++
++def canonical_uuid(value):
++    if not isinstance(value, str) or len(value) != 36:
++        raise Refused(422)
++    try:
++        parsed = UUID(value)
++    except ValueError:
++        raise Refused(422) from None
++    if str(parsed) != value:
++        raise Refused(422)
++    return parsed
++
++
++@dataclass(frozen=True)
++class Seat:
++    name: str
++    username: str
++    tier: str
++    login: str
++    label: str
++    client: object
++
++
++class CoS:
++    def __init__(self, environ, origin, owner):
++        self.environ, self.origin, self.subject = environ, wire.cos_origin(origin), "owner:" + owner
++
++    def call(self, path, **body):
++        key = assertion.load_key(self.environ.get(wire.KEY_ENV))
++        if key is None:
++            raise Refused(503)
++        raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
++        header = assertion.sign(key, audience=wire.AUDIENCE, env="dev", subject=self.subject,
++                                method="POST", target=path, body=raw)
++        try:
++            reply = requests.post(self.origin + path, data=raw, timeout=4, allow_redirects=False,
++                                  headers={wire.HEADER: header, "Content-Type": "application/json"})
++            if reply.status_code != 200:
++                raise Refused(404 if reply.status_code == 404 and path == wire.ACCESS_PATH else 503)
++            value = reply.json()
++        except (requests.RequestException, ValueError):
++            raise Refused(503) from None
++        if not isinstance(value, dict):
++            raise Refused(503)
++        return value
++
++
++class Host:
++    def __init__(self, environ, cos_origin, *, account):
++        # Deliberate single fixture pairing. Neither an assigned seat nor a request chooses a route.
++        from native_coordination import Client
++        from psycopg2 import Error
++        from psycopg2.extensions import parse_dsn
++        self.database_error = Error
++        with Path(environ["MINIMOI_NATIVE_REVIEW_CONFIG"]).open(encoding="utf-8") as file:
++            fixed = json.load(file)
++        if set(fixed) != {"route", "mc_owner", "mc_thread", "seats", "ttl", "delay", "session_seconds"}:
++            raise ValueError("Invalid review configuration fields")
++        self.route = canonical_uuid(fixed["route"])
++        self.cos_thread = environ[wire.THREAD_ENV]
++        self.cos_owner = environ[wire.OWNER_ENV]
++        self.mc_thread, self.mc_owner = fixed["mc_thread"], fixed["mc_owner"]
++        if not COS_THREAD.fullmatch(self.cos_thread) or not MC_THREAD.fullmatch(self.mc_thread):
++            raise ValueError("Invalid review conversations")
++        if not 1 <= len(self.cos_owner) <= 64 or not self.mc_owner:
++            raise ValueError("Missing installation owner")
++        self.ttl, self.delay, self.session_seconds = (fixed[key] for key in ("ttl", "delay", "session_seconds"))
++        if (not all(type(value) is int for value in (self.ttl, self.delay, self.session_seconds))
++                or not 0 <= self.delay < self.ttl <= 86400 or not 60 <= self.session_seconds <= 28800):
++            raise ValueError("Invalid review window")
++        if set(fixed["seats"]) != set(ACTIONS):
++            raise ValueError("Expected one identity per review seat")
++        seats = []
++        for name, value in fixed["seats"].items():
++            if set(value) != {"username", "tier", "dsn_env", "label"}:
++                raise ValueError("Invalid review seat fields")
++            dsn = environ[value["dsn_env"]]
++            login = parse_dsn(dsn).get("user")
++            tier, username, label = value["tier"], value["username"], value["label"]
++            if (not login or tier not in {"owner", "family", "guest"}
++                    or (tier == "owner") != (name == "approver")
++                    or not isinstance(username, str) or not username.strip()
++                    or not isinstance(label, str) or not label.strip() or len(label) > 80
++                    or not label.isprintable()):
++                raise ValueError("Invalid review seat")
++            seats.append(Seat(name, username, tier, login, label, Client(dsn)))
++        if (len({seat.username.casefold() for seat in seats}) != 5
++                or len({seat.login for seat in seats}) != 5):
++            raise ValueError("Review seats must be distinct")
++        self.seats = {seat.username: seat for seat in seats}
++        self.labels = {seat.login: seat.label for seat in seats}
++        self.expected_logins = {seat.name: seat.login for seat in seats}
++        self.cohort = digest(json.dumps([self.mc_thread, self.mc_owner, self.cos_owner,
++                                       sorted((s.name, s.username, s.tier, s.login) for s in seats)]))
++        self.session_scope = str(self.route) + ":" + self.cohort
++        self.account = account
++        self.store = Store(environ["MINIMOI_NATIVE_REVIEW_HOST_DB"])
++        self.cos = CoS(environ, cos_origin, self.cos_owner)
++
++    def identify(self, user):
++        if not isinstance(user, dict):
++            return None, None
++        seat = self.seats.get(user.get("username"))
++        if not seat or seat.tier != user.get("tier"):
++            return None, None
++        if seat.name == "approver" and (
++            str(user.get("auth_id") or user["username"]) != self.cos_owner
++            or user["username"] != self.mc_owner
++        ):
++            return None, None
++        active = self.account(seat.username, seat.tier)
++        if not active or active.get("must_change_password") or active.get("disabled"):
++            return None, None
++        password = active.get("password_hash")
++        return (seat, digest(password)) if isinstance(password, str) and password else (None, None)
++
++    def start_session(self, user):
++        seat, generation = self.identify(user)
++        if seat:
++            nonce = secrets.token_urlsafe(32)
++            self.store.start_session(nonce, self.session_scope, seat.username, generation,
++                                     int(time.time()) + self.session_seconds)
++            session[SESSION_KEY] = nonce
++
++    def logout(self):
++        nonce = session.get(SESSION_KEY)
++        if isinstance(nonce, str):
++            self.store.logout(nonce)
++
++    def authenticated(self, user):
++        seat, generation = self.identify(user)
++        nonce = session.get(SESSION_KEY)
++        if (not seat or not isinstance(nonce, str)
++                or not self.store.session_valid(nonce, self.session_scope, seat.username,
++                                                generation, int(time.time()))):
++            raise Refused(404)
++        return seat
++
++    def source(self, surface, thread, seat, mc_config):
++        allowed = {"cos": {"lead", "approver"}, "mc": {"coordinator", "approver"}, "desk": {"reviewer", "verifier"}}
++        if seat.name not in allowed[surface]:
++            raise Refused()
++        if surface == "mc":
++            from .guild_ui.conversations import ConversationNotFound, ConversationStoreUnavailable, conversations_of
++            if thread != self.mc_thread or not mc_config:
++                raise Refused()
++            try:
++                conv = conversations_of(mc_config["services"]).get(thread, self.mc_owner, migrate_legacy=False)
++            except ConversationNotFound:
++                raise Refused() from None
++            except ConversationStoreUnavailable:
++                raise Refused(503) from None
++            if conv.get("legacy") or conv.get("unfiled") or conv.get("archived") or conv.get("id") != thread:
++                raise Refused()
++        elif surface == "cos" and thread != self.cos_thread:
++            raise Refused()
++        if self.cos.call(wire.ACCESS_PATH, conversation=self.cos_thread).get("eligible") is not True:
++            raise Refused()
++
++    def case(self, public_id, *, create=False):
++        public_id = str(canonical_uuid(public_id))
++        fixed = (str(self.route), self.cos_thread, self.cos_owner, self.cohort)
++        record = (self.store.open_case(public_id, *fixed) if create else self.store.case(public_id))
++        if (record is None or record["revoked"] or
++                tuple(record[key] for key in ("route", "origin", "owner", "cohort")) != fixed):
++            raise Refused()
++        work = uuid5(self.route, "review-work:" + self.cos_thread + ":" + public_id)
++        return record, work
++
++    def view(self, seat, record, work):
++        from native_coordination.investigation import explain
++        value = seat.client.read(work)
++        if value is None and seat.name == "reviewer":
++            after = None
++            for _ in range(8):
++                entries = seat.client.inbox(after)
++                entry = next((entry for entry in entries if str(entry["id"]) == str(work)), None)
++                if entry:
++                    if entry["phase"] == "queued":
++                        value = {"phase": "queued", "revision": entry["revision"]}
++                    break
++                if len(entries) < 100:
++                    break
++                after = entries[-1]["id"]
++            else:
++                raise Refused(503)
++        if value is None:
++            return None
++        if seat.name in {"lead", "coordinator", "approver"} and (
++            value.get("conversation") != self.cos_thread or value.get("route") != str(self.route)
++            or any(value.get(name) != login for name, login in self.expected_logins.items())
++        ):
++            raise Refused()
++        phase = value["phase"]
++        view = {"id": record["id"], "phase": phase, "revision": value["revision"]}
++        if seat.name in {"lead", "coordinator", "approver"}:
++            trace = explain(value, self.labels)
++            view.update(performer=trace["performer"], decision=trace["decision"],
++                        evidence=trace["evidence"], blocked=bool(value.get("blocked")))
++            if seat.name == "lead":
++                request_event = next((item for item in value["history"] if item["action"] == "request"), None)
++                view["request_command"] = request_event.get("command_id") if request_event else None
++            if seat.name == "approver" and phase == "offered" and not view["blocked"]:
++                view["approval"] = value.get("approval")
++            view["brief"] = value.get("brief")
++            if seat.name == "lead" and phase == "verified":
++                view.update(answer=value["answer"], digest=value["digest"])
++            if phase == "accepted":
++                view["delivery"] = "kept" if record["delivered"] else "pending"
++        elif seat.name == "reviewer" and phase == "claimed":
++            view["brief"] = value["brief"]
++        elif seat.name == "verifier" and phase == "returned":
++            view.update(answer=value["answer"], digest=value["digest"])
++        return view
++
++    def list(self, seat):
++        result = []
++        for row in self.store.cases(str(self.route), self.cos_thread, self.cos_owner, self.cohort):
++            record, work = self.case(row["id"])
++            view = self.view(seat, record, work)
++            if view is not None:
++                result.append(view)
++            elif seat.name == "lead":
++                result.append({"id": record["id"], "phase": "request pending", "revision": 0})
++        return result
++
++    def mutate(self, seat, body):
++        if not isinstance(body, dict) or not isinstance(body.get("action"), str):
++            raise Refused(422)
++        action = body["action"]
++        if action not in ACTIONS[seat.name]:
++            raise Refused()
++        field = FIELDS.get(action)
++        expected = {"action", "command", "revision"}
++        if field:
++            expected.add(field[0])
++        if action != "request":
++            expected.add("case")
++        if set(body) != expected or type(body["revision"]) is not int or not 0 <= body["revision"] <= 32:
++            raise Refused(422)
++        command = canonical_uuid(body["command"])
++        public_id = (str(uuid5(self.route, "review-case:" + self.cos_thread + ":" + str(command)))
++                     if action == "request" else body["case"])
++        payload = {}
++        if field:
++            value = body[field[0]]
++            if not isinstance(value, str) or not value.strip() or len(value) > field[1] or "\0" in value:
++                raise Refused(422)
++            value.encode("utf-8")
++            payload[field[0]] = value
++        if action == "request":
++            if body["revision"] != 0:
++                raise Refused(422)
++            payload.update(route=str(self.route), conversation=self.cos_thread,
++                           ttl=str(self.ttl), delay=str(self.delay))
++        elif action == "offer":
++            payload["route"] = str(self.route)
++        record, work = self.case(public_id, create=(action == "request"))
++        if action == "verify":
++            supplied = payload["digest"]
++            prior = self.store.verification(str(command))
++            intent = (public_id, body["revision"], supplied)
++            if prior is None:
++                value = seat.client.read(work)
++                if not value or value["revision"] != body["revision"] or not re.fullmatch(r"[0-9a-f]{64}", supplied):
++                    raise Refused(409)
++                computed = digest(value["answer"])
++                if not (hmac.compare_digest(computed, supplied) and hmac.compare_digest(computed, value["digest"])
++                        and self.store.record_verification(str(command), *intent)):
++                    raise Refused(409)
++            elif prior != intent:
++                raise Refused(409)
++        revision = body["revision"]
++        if action == "repair":
++            return self.return_result(seat, record, work, revision)
++        try:
++            receipt = seat.client.apply(work, command, revision, action, **payload)
++        except self.database_error as error:
++            raise Refused(409 if error.pgcode == "P0001" else 503) from None
++        result = {"id": public_id, "phase": receipt["phase"], "revision": receipt["revision"],
++                  "replay": receipt["replay"]}
++        if action == "accept":
++            try:
++                result.update(self.return_result(seat, record, work, receipt["revision"]))
++            except (Refused, self.database_error, OSError, sqlite3.Error):
++                result["delivery"] = "pending"
++        return result
++
++    def return_result(self, seat, record, work, revision):
++        record, work = self.case(record["id"])
++        if self.cos.call(wire.ACCESS_PATH, conversation=self.cos_thread).get("eligible") is not True:
++            raise Refused()
++        value = seat.client.read(work)
++        if (value is None or value["phase"] != "accepted" or value["revision"] != revision
++                or value.get("conversation") != self.cos_thread or value.get("route") != str(self.route)
++                or value.get("blocked")
++                or any(value.get(name) != login for name, login in self.expected_logins.items())):
++            raise Refused(409)
++        event = next((item for item in value["history"] if item["revision"] == revision and item["action"] == "accept"), None)
++        answer = value.get("answer")
++        performer = next((item["actor"] for item in value["history"] if item["action"] == "return"), None)
++        if (not event or performer != self.expected_logins["reviewer"]
++                or not isinstance(answer, str) or digest(answer) != value.get("digest")):
++            raise Refused(503)
++        note_id = "consult:native-review-" + UUID(record["id"]).hex
++        note = {"schema": "minimoi.cos.stream_note/1", "note_id": note_id, "kind": "consult",
++                "conversation_id": self.cos_thread, "created_at": event["at"],
++                "text": f"Verified review from {self.labels[performer]}.\n\n{answer}"}
++        if not record["delivered"]:
++            returned = self.cos.call(wire.RETURN_PATH, conversation=self.cos_thread, note=note,
++                                     digest=value["digest"], answer=answer)
++            if returned.get("note_id") != note_id or not self.store.mark_delivered(record["id"]):
++                raise Refused(503)
++        return {"id": record["id"], "phase": "accepted", "revision": revision, "delivery": "kept"}
++
++
++def configured_account(auth, username, tier):
++    """Re-read the real password account on every request."""
++    for entry in auth.load_users():
++        if entry.get("username") == username and entry.get("tier") == tier:
++            if tier != "guest" or auth.is_guest_active(username):
++                return entry
++    if tier == "guest" and auth.is_guest_active(username):
++        return next((entry for entry in auth.load_guests()
++                     if entry.get("username") == username and entry.get("tier") == tier), None)
++    return None
++
++
++def on_password_login(app, user):
++    session.pop(SESSION_KEY, None)
++    host = app.extensions.get("native_review")
++    if host:
++        _session_update(host.start_session, user)
++
++
++def on_logout(app):
++    host = app.extensions.get("native_review")
++    if not host:
++        return SESSION_KEY not in session
++    return _session_update(host.logout)
++
++
++def _session_update(update, *args):
++    try:
++        update(*args)
++    except (OSError, sqlite3.Error):
++        LOG.error("Native review session store unavailable")
++        return False
++    return True
++
++
++def install(app, environ, *, current_user, auth, cos_origin, base_url, cos_csrf_key,
++            mc_prefix, mc_mount):
++    from .guild_mounts import is_staging_origin
++    if not wire.enabled(environ) or not is_staging_origin(base_url, environ):
++        return
++    from .guild_ui.security import CSRF_SESSION_KEY as guild_csrf_key, check_write
++
++    try:
++        if len(environ.get("PORTAL_SECRET_KEY") or "") < 32:
++            raise ValueError("A strong portal session signing key is required")
++        host = Host(environ, cos_origin, account=lambda name, tier: configured_account(auth, name, tier))
++    except (ImportError, OSError, sqlite3.Error, KeyError, TypeError, ValueError, Refused) as error:
++        LOG.error("Native review configuration unavailable (%s)", type(error).__name__)
++        host = None
++    app.extensions["native_review"] = host
++
++    def serve(surface, thread=None):
++        try:
++            if not host:
++                raise Refused(503)
++            seat = host.authenticated(current_user())
++            mc_config = app.extensions.get(mc_mount)
++            csrf_key = {"cos": cos_csrf_key, "mc": guild_csrf_key, "desk": CSRF_KEY}[surface]
++            if request.method == "POST":
++                if not request.content_length or request.content_length > wire.MAX_BODY:
++                    raise Refused(422)
++                if surface == "mc":
++                    denied = check_write(base_url)
++                    if denied is not None:
++                        return app.make_response(denied)
++                elif (csrf.refusal(csrf_key, base_url)
++                      or request.headers.get("X-Record-Mode") != "on_record"):
++                    raise Refused(403)
++            host.source(surface, thread, seat, mc_config)
++            if surface == "mc" and seat.name == "approver":
++                if request.method != "GET" or request.accept_mimetypes.best == "application/json":
++                    raise Refused()
++                return render_template("native_review.html", coordinator_sign_in=True)
++            if request.method == "POST":
++                return jsonify(host.mutate(seat, request.get_json(silent=True)))
++            rows = host.list(seat)
++            if request.accept_mimetypes.best == "application/json":
++                return jsonify(cases=rows)
++            return render_template("native_review.html", cases=rows, seat=seat.name,
++                                   token=csrf.token(csrf_key), surface=surface,
++                                   session_partition=digest(session[SESSION_KEY]), thread=thread,
++                                   action_url=request.path)
++        except Capacity:
++            return app.make_response((jsonify(error="The Dev fixture review limit has been reached."), 409))
++        except Refused as refused:
++            words = {
++                403: "This request could not be verified.",
++                404: "Review unavailable.",
++                409: "The action was refused. Refresh the review before trying again.",
++                422: "Check the review action and its inputs.",
++                503: "The review service could not confirm the outcome. Retry the same action.",
++            }
++            return app.make_response((jsonify(error=words[refused.status]), refused.status))
++        except (OSError, sqlite3.Error, host.database_error, ValueError, PermissionError) as error:
++            LOG.error("Native review unavailable (%s)", type(error).__name__)
++            return app.make_response((jsonify(error="The review service could not confirm the outcome."), 503))
++
++    def response(surface, thread=None):
++        result = app.make_response(serve(surface, thread))
++        result.headers["Cache-Control"] = "no-store, private"
++        return result
++
++    for surface, path in (("cos", COS + "/<thread>"), ("mc", mc_prefix + "/native-reviews/<thread>"),
++                          ("desk", DESK)):
++        # Do not reuse the owner-only route for the separately enrolled participant logins.
++        app.add_url_rule(path, "native_review_" + surface, response,
++                         defaults={"surface": surface}, methods=["GET", "POST"])
++
++
++def mc_page_link(app, conversation, mount):
++    """Only the paired canonical MC card advertises its scoped review entry."""
++    host = app.extensions.get("native_review")
++    if not host or not isinstance(conversation, dict) or conversation.get("id") != host.mc_thread:
++        return None
++    if conversation.get("legacy") or conversation.get("unfiled") or conversation.get("archived"):
++        return None
++    return f"{mount}/native-reviews/{host.mc_thread}"
+diff --git a/minimoi_portal/native_review_store.py b/minimoi_portal/native_review_store.py
+new file mode 100644
+index 0000000..89eb71a
+--- /dev/null
++++ b/minimoi_portal/native_review_store.py
+@@ -0,0 +1,149 @@
++"""Persistent, private host authority for the one Dev review route."""
++from contextlib import contextmanager
++import hashlib
++from pathlib import Path
++import sqlite3
++import time
++
++
++def digest(text):
++    return hashlib.sha256(text.encode("utf-8")).hexdigest()
++
++
++CASE_LIMIT = 24
++SESSIONS_PER_ACCOUNT = 4
++
++
++class Capacity(Exception):
++    pass
++
++
++class Store:
++    def __init__(self, path):
++        self.path = Path(path)
++        if not self.path.is_absolute() or not self.path.parent.is_dir():
++            raise ValueError("Review storage needs a provisioned private directory")
++        self.guard = self.path.with_name(self.path.name + ".guard")
++        for target in (self.path, self.guard):
++            if target.is_symlink():
++                raise ValueError("Session files cannot be symlinks")
++            target.touch(mode=0o600, exist_ok=True)
++        if self.guard.samefile(self.path):
++            raise ValueError("Session files must be distinct")
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                db.execute("""
++                CREATE TABLE IF NOT EXISTS session (
++                    hash TEXT PRIMARY KEY, route TEXT NOT NULL, account TEXT NOT NULL,
++                    generation TEXT NOT NULL, expires INTEGER NOT NULL
++                );
++                """)
++        with self.connect() as db:
++            db.executescript("""
++                CREATE TABLE IF NOT EXISTS native_case (
++                    id TEXT PRIMARY KEY, route TEXT NOT NULL, origin TEXT NOT NULL,
++                    owner TEXT NOT NULL, cohort TEXT NOT NULL,
++                    revoked INTEGER NOT NULL DEFAULT 0, delivered INTEGER NOT NULL DEFAULT 0
++                );
++                CREATE TABLE IF NOT EXISTS verification (
++                    command TEXT PRIMARY KEY, case_id TEXT NOT NULL, revision INTEGER NOT NULL,
++                    digest TEXT NOT NULL
++                );
++            """)
++
++    @contextmanager
++    def connect(self, target=None):
++        db = sqlite3.connect(target or self.path, timeout=0.25 if target else 5)
++        db.row_factory = sqlite3.Row
++        try:
++            with db:
++                yield db
++        finally:
++            db.close()
++
++    def start_session(self, nonce, route, account, generation, expires):
++        for target in (self.guard, self.path):
++            with self.connect(target) as db:
++                db.execute("BEGIN IMMEDIATE")
++                db.execute("DELETE FROM session WHERE expires <= ?", (int(time.time()),))
++                db.execute("INSERT INTO session VALUES(?,?,?,?,?)",
++                           (digest(nonce), route, account, generation, expires))
++                db.execute("""DELETE FROM session WHERE hash IN (
++                                SELECT hash FROM session WHERE account = ?
++                                ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
++                           (account, SESSIONS_PER_ACCOUNT))
++
++    def session_valid(self, nonce, route, account, generation, now):
++        for target in (self.guard, self.path):
++            with self.connect(target) as db:
++                row = db.execute("""SELECT 1 FROM session WHERE hash = ? AND route = ? AND account = ?
++                                    AND generation = ? AND expires > ?""",
++                                 (digest(nonce), route, account, generation, now)).fetchone()
++                if row is None:
++                    return False
++        return True
++
++    def logout(self, nonce):
++        # Both grants are required. One committed absence invalidates the session.
++        failures = 0
++        for target in (self.guard, self.path):
++            try:
++                with self.connect(target) as db:
++                    db.execute("DELETE FROM session WHERE hash = ?", (digest(nonce),))
++            except (OSError, sqlite3.Error):
++                failures += 1
++        if failures == 2:
++            raise sqlite3.OperationalError("Review logout unavailable")
++
++    def invalidate_sessions_offline(self):
++        """Run with portal workers stopped. Failure means stay offline and retry."""
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                db.execute("DELETE FROM session")
++        for target in (self.path, self.guard):
++            with self.connect(target) as db:
++                if db.execute("SELECT 1 FROM session LIMIT 1").fetchone():
++                    raise RuntimeError("Session purge incomplete")
++
++    def open_case(self, case, route, origin, owner, cohort):
++        with self.connect() as db:
++            db.execute("BEGIN IMMEDIATE")
++            prior = db.execute("SELECT * FROM native_case WHERE id = ?", (case,)).fetchone()
++            if prior is not None:
++                return prior
++            count = db.execute("SELECT count(*) FROM native_case WHERE route = ?", (route,)).fetchone()[0]
++            if count >= CASE_LIMIT:
++                raise Capacity()
++            db.execute("INSERT INTO native_case(id,route,origin,owner,cohort) VALUES(?,?,?,?,?)",
++                       (case, route, origin, owner, cohort))
++            return db.execute("SELECT * FROM native_case WHERE id = ?", (case,)).fetchone()
++
++    def case(self, case):
++        with self.connect() as db:
++            return db.execute("SELECT * FROM native_case WHERE id = ?", (case,)).fetchone()
++
++    def cases(self, route, origin, owner, cohort):
++        with self.connect() as db:
++            return db.execute("""SELECT id FROM native_case WHERE route = ? AND origin = ? AND owner = ?
++                                 AND cohort = ? AND revoked = 0 ORDER BY rowid DESC""",
++                              (route, origin, owner, cohort)).fetchall()
++
++    def revoke_case(self, case):
++        with self.connect() as db:
++            db.execute("UPDATE native_case SET revoked = 1 WHERE id = ?", (case,))
++
++    def mark_delivered(self, case):
++        with self.connect() as db:
++            result = db.execute("UPDATE native_case SET delivered = 1 WHERE id = ? AND revoked = 0", (case,))
++            return result.rowcount == 1
++
++    def verification(self, command):
++        with self.connect() as db:
++            row = db.execute("SELECT case_id, revision, digest FROM verification WHERE command = ?",
++                             (command,)).fetchone()
++        return tuple(row) if row else None
++
++    def record_verification(self, command, case, revision, sha):
++        with self.connect() as db:
++            db.execute("INSERT OR IGNORE INTO verification VALUES(?,?,?,?)", (command, case, revision, sha))
++        return self.verification(command) == (case, revision, sha)
+diff --git a/minimoi_portal/static/native-review.css b/minimoi_portal/static/native-review.css
+new file mode 100644
+index 0000000..b5dc7f2
+--- /dev/null
++++ b/minimoi_portal/static/native-review.css
+@@ -0,0 +1,10 @@
++:root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif; }
++body { margin: 0; }
++main { margin: 2rem auto; max-width: 44rem; padding: 0 1rem; }
++article { border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin: 1.5rem 0; padding-top: .75rem; }
++h2 { margin: 0 0 .5rem; }
++form { margin: .75rem 0; }
++input, textarea { display: block; box-sizing: border-box; font: inherit; margin: .25rem 0 .5rem; max-width: 100%; width: 32rem; }
++button { font: inherit; padding: .25rem .65rem; }
++.review-text { white-space: pre-wrap; overflow-wrap: anywhere; }
++code { overflow-wrap: anywhere; }
+diff --git a/minimoi_portal/static/native-review.js b/minimoi_portal/static/native-review.js
+new file mode 100644
+index 0000000..ef79da6
+--- /dev/null
++++ b/minimoi_portal/static/native-review.js
+@@ -0,0 +1,58 @@
++(() => {
++  const panel = document.querySelector('[data-native-review]');
++  if (!panel) return;
++  const status = panel.querySelector('[data-review-status]');
++  const prefix = ['native-review', panel.dataset.sessionPartition, panel.dataset.actionUrl].join(':');
++  const pending = (pendingKey) => {
++    try { return JSON.parse(sessionStorage.getItem(pendingKey)); }
++    catch (_) { return null; }
++  };
++  const requestKey = prefix + ':request';
++  const unresolved = pending(requestKey);
++  if (unresolved && [...panel.querySelectorAll('[data-request-command]')]
++    .some((row) => row.dataset.requestCommand === unresolved.command)) {
++    sessionStorage.removeItem(requestKey);
++  }
++  let submitting = false;
++  panel.addEventListener('submit', async (event) => {
++    event.preventDefault();
++    if (submitting) return;
++    const form = event.target;
++    const intent = {action: form.dataset.action, revision: Number(form.dataset.revision)};
++    if (form.dataset.case) intent.case = form.dataset.case;
++    new FormData(form).forEach((value, key) => { intent[key] = value; });
++    const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest(
++      'SHA-256', new TextEncoder().encode(JSON.stringify(intent)),
++    )), (byte) => byte.toString(16).padStart(2, '0')).join('');
++    if (submitting) return;
++    const pendingKey = intent.case
++      ? [prefix, intent.case, intent.action, intent.revision].join(':')
++      : requestKey;
++    const saved = pending(pendingKey);
++    if (saved && saved.fingerprint !== fingerprint) {
++      status.textContent = 'Retry the previous action with the same inputs before starting another.';
++      return;
++    }
++    const command = saved?.command || crypto.randomUUID();
++    sessionStorage.setItem(pendingKey, JSON.stringify({fingerprint, command}));
++    submitting = true;
++    event.submitter.disabled = true;
++    try {
++      const response = await fetch(panel.dataset.actionUrl, {
++        method: 'POST',
++        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': panel.dataset.csrf, 'X-Record-Mode': 'on_record'},
++        body: JSON.stringify({...intent, command}),
++      });
++      const result = await response.json();
++      if (response.status >= 500) throw new Error();
++      sessionStorage.removeItem(pendingKey);
++      if (response.ok) location.reload();
++      else status.textContent = result.error || 'The review could not be updated.';
++    } catch (_) {
++      status.textContent = 'The result is uncertain. Retry this action with the same inputs.';
++    } finally {
++      submitting = false;
++      event.submitter.disabled = false;
++    }
++  });
++})();
+diff --git a/minimoi_portal/templates/native_review.html b/minimoi_portal/templates/native_review.html
+new file mode 100644
+index 0000000..fc29ed2
+--- /dev/null
++++ b/minimoi_portal/templates/native_review.html
+@@ -0,0 +1,69 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>Text reviews · MiniMoi</title>
++  <link rel="stylesheet" href="/static/native-review.css">
++  <script defer src="/static/native-review.js"></script>
++</head>
++<body>
++  {% if coordinator_sign_in %}
++  <main><h1>Text reviews</h1><p>Open the coordinator workspace with the enrolled Master Craftsman account.</p>
++  <a href="/logout">Sign out</a></main>
++  {% else %}
++  <main data-native-review data-action-url="{{ action_url }}" data-csrf="{{ token }}" data-session-partition="{{ session_partition }}">
++    {% if surface == "cos" %}<a href="/app/cos/?c={{ thread }}">Back to Confer</a>
++    {% elif surface == "mc" %}<a href="/guild-next">Back to Master Craftsman</a>{% endif %}
++    <h1>Text reviews</h1>
++    <p role="status" data-review-status></p>
++    {% macro action(name, label, row=none, field=none, prompt=none, hidden=none) %}
++      <form method="post" data-action="{{ name }}" data-revision="{{ row.revision if row else 0 }}" {% if row %}data-case="{{ row.id }}"{% endif %}>
++        {% if field and hidden is not none %}
++          <input type="hidden" name="{{ field }}" value="{{ hidden }}">
++        {% elif field %}
++          <label>{{ prompt }}
++            {% if field == 'confirmation' %}<input name="{{ field }}" required maxlength="32" autocomplete="off">
++            {% else %}<textarea name="{{ field }}" required rows="3" maxlength="{{ 4000 if field == 'answer' else 2000 if field == 'brief' else 1000 }}"></textarea>{% endif %}
++          </label>
++        {% endif %}
++        <button type="submit">{{ label }}</button>
++      </form>
++    {% endmacro %}
++    {% if seat == "lead" %}{{ action("request", "Request review", field="brief", prompt="Review brief") }}{% endif %}
++    {% for row in cases %}
++      <article{% if row.request_command %} data-request-command="{{ row.request_command }}"{% endif %}>
++        <h2>{{ row.phase|capitalize }}</h2>
++        <small>Case {{ row.id }}</small>
++        {% if row.brief %}<p class="review-text">{{ row.brief }}</p>{% endif %}
++        {% if row.answer %}<p class="review-text">{{ row.answer }}</p><p>SHA-256 <code>{{ row.digest }}</code></p>{% endif %}
++        {% if row.delivery %}<p>{{ "Kept in Confer" if row.delivery == "kept" else "Accepted · return pending" }}</p>{% endif %}
++        {% if row.blocked %}<p>Route or work window closed</p>{% endif %}
++        {% if row.evidence %}
++          <details {% if seat == "approver" and row.phase == "offered" %}open{% endif %}><summary>Review history</summary>
++            <ol>{% for event in row.evidence %}<li>{{ event.actor }} · {{ event.action }}{% if event.recipient %} · {{ event.recipient }}{% endif %}{% if event.reason != "unknown" %} · {{ event.reason }}{% endif %} <small>{{ event.at }} · Audit reference {{ event.reference }}</small></li>{% endfor %}</ol>
++          </details>
++        {% endif %}
++        {% if seat == "lead" %}
++          {% if row.phase == "verified" and not row.blocked %}{{ action("accept", "Accept verified review", row, "reason", "Acceptance reason") }}{% endif %}
++          {% if row.phase == "accepted" and row.delivery == "pending" and not row.blocked %}{{ action("repair", "Retry return to Confer", row) }}{% endif %}
++          {% if row.phase in ("requested", "assigned", "offered", "queued", "claimed", "returned", "verified") %}{{ action("stop", "Stop review", row, "reason", "Stop reason") }}{% endif %}
++        {% elif seat == "coordinator" and not row.blocked %}
++          {% if row.phase == "requested" %}{{ action("assign", "Take responsibility", row) }}{% endif %}
++          {% if row.phase in ("assigned", "offered", "queued") %}{{ action("offer", "Record offer", row, "reason", "Why this reviewer") }}{% endif %}
++        {% elif seat == "approver" and row.approval %}
++          <p>Type <strong>Yes {{ row.approval }}</strong> to approve this offer at revision {{ row.revision }}.</p>
++          {{ action("approve", "Approve this offer", row, "confirmation", "Confirmation") }}
++        {% elif seat == "reviewer" and row.phase == "queued" %}
++          {{ action("claim", "Claim review", row) }}
++        {% elif seat == "reviewer" and row.phase == "claimed" %}
++          {{ action("return", "Return review", row, "answer", "Review answer") }}
++        {% elif seat == "verifier" and row.phase == "returned" %}
++          {{ action("verify", "Verify this answer", row, "digest", hidden=row.digest) }}
++        {% endif %}
++      </article>
++    {% else %}<p>No reviews here yet.</p>{% endfor %}
++  </main>
++  {% endif %}
++</body>
++</html>
+diff --git a/tests/native_review/test_host.py b/tests/native_review/test_host.py
+new file mode 100644
+index 0000000..b831808
+--- /dev/null
++++ b/tests/native_review/test_host.py
+@@ -0,0 +1,524 @@
++"""Synthetic real-app acceptance under a disposable native PostgreSQL cluster."""
++from contextlib import contextmanager
++from datetime import datetime, timedelta, timezone
++import importlib
++import json
++import secrets
++import sqlite3
++from threading import Thread
++from uuid import uuid4
++
++import psycopg2
++from psycopg2 import sql
++import pytest
++import requests
++from werkzeug.security import generate_password_hash
++from werkzeug.serving import make_server
++
++from core import native_review_wire as wire, portal_assertion
++from native_coordination import grant_route, install
++
++
++@contextmanager
++def server(app):
++    instance = make_server("127.0.0.1", 0, app, threaded=True)
++    worker = Thread(target=instance.serve_forever, daemon=True)
++    worker.start()
++    try:
++        yield "http://127.0.0.1:" + str(instance.server_port)
++    finally:
++        instance.shutdown()
++        worker.join()
++
++
++@pytest.fixture(scope="module")
++def real_development(tmp_path_factory):
++    import os
++    from domains.cos.history import History
++    from minimoi_portal import auth
++    from minimoi_portal.guild_ui.conversations import ConversationStore
++
++    pg = os.environ.get("NATIVE_REVIEW_TEST_DSN")
++    if not pg:
++        pytest.skip("Set NATIVE_REVIEW_TEST_DSN to a disposable empty PostgreSQL database")
++    root = tmp_path_factory.mktemp("real_native_review")
++    history_dir = root / "cos"
++    history_dir.mkdir()
++    records = History(history_dir, "dev")
++    origin = records.create("Synthetic catalogue review")["conversation_id"]
++    other = records.create("Unrelated fixture")["conversation_id"]
++    private = records.create("Private fixture", private=True)["conversation_id"]
++    queue = root / "build_queue.json"
++    queue.write_text('{"items": []}')
++    mc_store = ConversationStore(root, base_floor="shop")
++    mc = mc_store.create("fixture-owner", key="synthetic-first-review")[0]["id"]
++    mc_other = mc_store.create("fixture-owner", key="synthetic-unrelated")[0]["id"]
++    auth_dir = root / "auth"
++    auth_dir.mkdir()
++    password = secrets.token_urlsafe(24)
++    db_logins = {
++        "lead": "fixture_lead", "coordinator": "fixture_coordinator", "approver": "fixture_approver",
++        "reviewer": "fixture_reviewer", "verifier": "fixture_verifier",
++    }
++    users = {role: "fixture-" + role for role in db_logins}
++    users["approver"] = "fixture-owner"
++    tiers = {role: ("owner" if role == "approver" else "family") for role in users}
++    auth_users = [
++        {"username": user, "tier": tiers[role], "password_hash": generate_password_hash(password)}
++        for role, user in users.items()
++    ]
++    auth_users.append({"username": "fixture-unrelated", "tier": "family",
++                       "password_hash": generate_password_hash(password)})
++    (auth_dir / "users.json").write_text(json.dumps({"users": auth_users}))
++    route = uuid4()
++    with psycopg2.connect(pg) as db, db.cursor() as cur:
++        for login in db_logins.values():
++            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (login,))
++            if cur.fetchone() is None:
++                cur.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(login)))
++    install(pg)
++    grant_route(pg, route, "review-dev-fixture", "synthetic", *(db_logins[role] for role in
++                ("approver", "lead", "coordinator", "reviewer", "verifier")),
++                datetime.now(timezone.utc) + timedelta(hours=1))
++    key_path = root / "portal-signing-key"
++    key_path.write_text("fixture:" + secrets.token_hex(32))
++    config_path = root / "review-config.json"
++    config = {"route": str(route), "mc_owner": users["approver"], "mc_thread": mc, "ttl": 300,
++              "delay": 0, "session_seconds": 600, "seats": {}}
++    env = {
++        "MINIMOI_ENV": "dev", wire.FLAG: "1", wire.KEY_ENV: str(key_path), wire.OWNER_ENV: users["approver"],
++        wire.THREAD_ENV: origin, "MINIMOI_NATIVE_REVIEW_COS_NONCE_FILE": str(root / "cos-nonce.sqlite3"),
++        "MINIMOI_NATIVE_REVIEW_HOST_DB": str(root / "host.sqlite3"),
++        "MINIMOI_NATIVE_REVIEW_CONFIG": str(config_path), "COS_CONVERSATIONS_DIR": str(history_dir),
++        "COS_STORE_ENVIRONMENT": "dev", "COS_OWNER_ASSERTION_KEY_FILE": str(key_path),
++        "COS_OWNER_ASSERTION_ENV": "dev", "COS_OWNER_ASSERTION_NONCE_FILE": str(root / "cos-owner-nonce.sqlite3"),
++        "PORTAL_COS_OWNER_KEY_FILE": str(key_path), "PORTAL_COS_OWNER_ENV": "dev",
++        "DATABASE_URL": pg, "GUILD_QUEUE_PATH": str(queue), "MINIMOI_GUILD_NEXT": "1",
++        "PORTAL_SECRET_KEY": secrets.token_hex(32), "BASE_URL": "http://127.0.0.1",
++        "MINIMOI_COS_WRITE_GUARD": "1", "DISABLE_TELEGRAM_POLL": "1",
++    }
++    for role, login in db_logins.items():
++        dsn_env = ("NATIVE_FIXTURE_" + role).upper()
++        env[dsn_env] = psycopg2.extensions.make_dsn(pg, user=login)
++        config["seats"][role] = {"username": users[role], "tier": tiers[role],
++                                 "label": "Synthetic " + role, "dsn_env": dsn_env}
++    config_path.write_text(json.dumps(config))
++    with pytest.MonkeyPatch.context() as patch:
++        for name, value in env.items():
++            patch.setenv(name, value)
++        patch.setattr(auth, "AUTH_DIR", auth_dir)
++        from apscheduler.schedulers.background import BackgroundScheduler
++        patch.setattr(BackgroundScheduler, "start", lambda self, *a, **kw: None)
++        cos = importlib.import_module("domains.cos.chief_of_staff")
++        with server(cos.app) as cos_url:
++            patch.setenv("COS_BACKEND", cos_url)
++            portal = importlib.import_module("minimoi_portal.app")
++            assert portal.GUILD_MOUNTS["guild_next"] == "on"
++            assert portal.app.extensions["native_review"]
++            with server(portal.app) as portal_url:
++                yield locals()
++
++
++def test_portal_roles_and_original_return(real_development, monkeypatch):
++    fx = real_development
++    portal, cos = fx["portal"], fx["cos"]
++    native = portal.app.extensions["native_review"]
++    cos_route = "/app/cos/native-reviews/" + fx["origin"]
++    mc_route = "/guild-next/native-reviews/" + fx["mc"]
++    desk = "/app/native-reviews"
++    owners = {
++        "lead": cos_route, "approver": cos_route, "coordinator": mc_route,
++        "reviewer": desk, "verifier": desk,
++    }
++    clients, tokens = {}, {}
++    import re
++    for role, path in owners.items():
++        client = portal.app.test_client()
++        assert client.post("/login", data={"username": fx["users"][role], "password": fx["password"]}).status_code == 302
++        response = client.get(path)
++        assert response.status_code == 200, response.get_data(as_text=True)
++        token = re.search(r'data-csrf="([^"]+)"', response.get_data(as_text=True)).group(1)
++        clients[role], tokens[role] = client, token
++
++    def view(role):
++        response = clients[role].get(owners[role], headers={"Accept": "application/json"})
++        assert response.status_code == 200, response.json
++        return response.json["cases"]
++
++    def post(role, action, revision, cid=None, *, status=200, command=None, origin=None, **body):
++        payload = dict(action=action, revision=revision, command=command or str(uuid4()), **body)
++        if cid:
++            payload["case"] = cid
++        response = clients[role].post(owners[role], json=payload, headers={
++            "X-CSRF-Token": tokens[role], "X-Record-Mode": "on_record",
++            **({"Origin": origin} if origin else {}),
++        })
++        assert response.status_code == status, response.json
++        return response.json
++
++    assert portal.app.test_client().get(cos_route).status_code == 404
++    unrelated = portal.app.test_client()
++    unrelated.post("/login", data={"username": "fixture-unrelated", "password": fx["password"]})
++    assert unrelated.get(desk).status_code == 404
++    assert clients["approver"].get("/app/cos/native-reviews/" + fx["other"]).status_code == 404
++    assert clients["approver"].get("/app/cos/native-reviews/" + fx["private"]).status_code == 404
++    assert clients["coordinator"].get("/guild-next/native-reviews/" + fx["mc_other"]).status_code == 404
++    assert clients["coordinator"].get(cos_route).status_code == 404
++    assert clients["lead"].post(cos_route, json={"action": "request"}).status_code == 403
++    post("lead", "request", 0, brief="Synthetic catalogue access review", origin="https://other.invalid", status=403)
++    post("lead", "request", 0, brief="Synthetic catalogue access review", model="forged", status=422)
++    request_command = str(uuid4())
++    first = post("lead", "request", 0, command=request_command, brief="Synthetic catalogue access review")
++    case = first["id"]
++    duplicate = post("lead", "request", 0, command=request_command, brief="Synthetic catalogue access review")
++    assert duplicate["id"] == case and duplicate["replay"]
++    assert view("lead")[0]["request_command"] == request_command
++    post("coordinator", "assign", 1, case)
++    post("coordinator", "offer", 2, case, reason="Synthetic reviewer knows catalogue permissions")
++    first_code = view("approver")[0]["approval"]
++    assert first_code.startswith("K-")
++    for role in ("lead", "coordinator", "reviewer", "verifier"):
++        assert first_code not in json.dumps(view(role))
++    assert view("approver")[0]["brief"] == "Synthetic catalogue access review"
++    post("coordinator", "offer", 3, case, reason="Renewed offer for exact catalogue question")
++    current = view("approver")[0]
++    assert current["approval"] != first_code
++    post("approver", "approve", 3, case, confirmation="Yes " + first_code, status=409)
++    post("lead", "approve", 4, case, confirmation="Yes " + current["approval"], status=404)
++    post("approver", "approve", 4, case, confirmation="Yes " + current["approval"])
++    assert view("reviewer")[0]["phase"] == "queued"
++    post("reviewer", "claim", 5, case)
++    assert view("reviewer")[0]["brief"] == "Synthetic catalogue access review"
++    answer = "Read public catalogue metadata only.\nPreserve UTF-8 evidence: café."
++    post("reviewer", "return", 6, case, answer=answer)
++    received = view("verifier")[0]
++    assert received["answer"] == answer
++    assert "answer" not in view("coordinator")[0] and "answer" not in view("lead")[0]
++    post("verifier", "verify", 7, case, digest="f" * 64, status=409)
++    verify_command = str(uuid4())
++    post("verifier", "verify", 7, case, command=verify_command, digest=received["digest"])
++    assert post("verifier", "verify", 7, case, command=verify_command, digest=received["digest"])["replay"]
++    assert view("lead")[0]["answer"] == answer
++    assert "answer" not in view("coordinator")[0]
++    assert clients["lead"].get(cos_route).status_code == 200
++
++    actual_post = requests.post
++    lost = False
++    def post_then_drop(url, *args, **kwargs):
++        nonlocal lost
++        response = actual_post(url, *args, **kwargs)
++        if url.endswith(wire.RETURN_PATH) and not lost:
++            lost = True
++            assert response.status_code == 200
++            raise requests.ConnectionError("synthetic lost success")
++        return response
++
++    accept_command = str(uuid4())
++    with monkeypatch.context() as patch:
++        patch.setattr("minimoi_portal.native_review.requests.post", post_then_drop)
++        accepted = post("lead", "accept", 8, case, command=accept_command, reason="Addresses permissions")
++    assert accepted["phase"] == "accepted" and accepted["delivery"] == "pending"
++    assert view("lead")[0]["delivery"] == "pending"
++    assert post("lead", "repair", 9, case)["delivery"] == "kept"
++    assert post("lead", "accept", 8, case, command=accept_command, reason="Addresses permissions")["replay"]
++    notes = cos._history.turns(fx["origin"])["notes"]
++    assert len(notes) == 1 and notes[0]["text"] == "Verified review from Synthetic reviewer.\n\n" + answer
++    assert not cos._history.turns(fx["other"])["notes"]
++    assert "answer" not in view("coordinator")[0]
++    assert len(view("lead")[0]["evidence"]) == 9
++    assert "fixture_coordinator" not in json.dumps(view("lead"))
++    native.store.revoke_case(case)
++    assert view("lead") == []
++    post("lead", "repair", 9, case, status=404)
++
++    reviewer_cookie = clients["reviewer"].get_cookie("session")
++    clients["reviewer"].get("/logout")
++    clients["reviewer"].set_cookie("session", reviewer_cookie.value)
++    assert clients["reviewer"].get(desk).status_code == 404
++    with sqlite3.connect(native.store.path) as db:
++        db.execute("UPDATE session SET expires = 0")
++    assert clients["approver"].get(cos_route).status_code == 404
++
++
++def test_bridge_signature_and_disabled(real_development):
++    fx = real_development
++    from minimoi_portal.native_review import install as install_portal
++    from domains.cos.native_review import install as install_cos
++    from flask import Flask
++
++    off = Flask("disabled test")
++    install_portal(off, {}, current_user=lambda: None, auth=None, cos_origin="",
++                   base_url="", cos_csrf_key="", mc_prefix="/guild-next", mc_mount="guild_ui_next")
++    assert not install_cos(off, {}, lambda: None)
++    assert off.test_client().get("/app/native-reviews").status_code == 404
++    assert off.test_client().post(wire.ACCESS_PATH).status_code == 404
++    client = fx["cos"].app.test_client()
++    raw = json.dumps({"conversation": fx["origin"]}).encode()
++    assert client.post(wire.ACCESS_PATH, json={"conversation": fx["origin"]},
++                       headers={"X-Minimoi-User-Id": fx["users"]["approver"]}).status_code == 404
++    key = portal_assertion.load_key(fx["key_path"])
++    header = portal_assertion.sign(key, audience=wire.AUDIENCE, env="dev",
++                                   subject="owner:" + fx["users"]["approver"],
++                                   method="POST", target=wire.ACCESS_PATH, body=raw)
++    headers = {wire.HEADER: header, "Content-Type": "application/json"}
++    assert client.post(wire.ACCESS_PATH, data=raw, headers=headers).status_code == 200
++    assert client.post(wire.ACCESS_PATH, data=raw, headers=headers).status_code == 404
++
++
++def test_five_seat_browser_and_refresh_recovery(real_development):
++    import os
++    import re
++    from playwright.sync_api import expect, sync_playwright
++
++    if os.environ.get("NATIVE_REVIEW_BROWSER") != "1":
++        pytest.skip("Set NATIVE_REVIEW_BROWSER=1 with Playwright Chromium installed")
++    fx = real_development
++    base = fx["portal_url"]
++    cos_route = "/app/cos/native-reviews/" + fx["origin"]
++    mc_route = "/guild-next/native-reviews/" + fx["mc"]
++    fixture_workspace = "/app/native-reviews"
++    paths = dict(lead=cos_route, approver=cos_route, coordinator=mc_route,
++                 reviewer=fixture_workspace, verifier=fixture_workspace)
++    with sync_playwright() as playwright:
++        browser = playwright.chromium.launch(executable_path=os.environ.get("NATIVE_REVIEW_CHROMIUM"))
++        contexts = {}
++        pages = {}
++        for seat, path in paths.items():
++            context = browser.new_context()
++            page = context.new_page()
++            page.goto(base + "/login?next=" + path)
++            page.locator("#username").fill(fx["users"][seat])
++            page.locator("#password").fill(fx["password"])
++            page.locator("button[type=submit]").click()
++            page.wait_for_url(base + path)
++            expect(page.get_by_role("heading", name="Text reviews")).to_be_visible()
++            contexts[seat], pages[seat] = context, page
++
++        lead, mc, owner, reviewer, verifier = (pages[role] for role in
++                                                 ("lead", "coordinator", "approver", "reviewer", "verifier"))
++        lead.get_by_label("Review brief").fill("Browser fixture: catalogue access")
++        lost = False
++
++        def lose_first_success(route):
++            nonlocal lost
++            if route.request.method == "POST" and not lost:
++                response = route.fetch()
++                assert response.ok
++                lost = True
++                route.abort("failed")
++            else:
++                route.continue_()
++
++        lead.route("**/app/cos/native-reviews/*", lose_first_success)
++        lead.get_by_role("button", name="Request review").click()
++        expect(lead.get_by_role("status")).to_have_text(re.compile("result is uncertain"))
++        lead.reload()
++        expect(lead.get_by_text("Browser fixture: catalogue access")).to_be_visible()
++        assert lead.evaluate("Object.keys(sessionStorage).every(key => !key.endsWith(':request'))")
++
++        mc.reload()
++        mc.get_by_role("button", name="Take responsibility").click()
++        mc.get_by_label("Why this reviewer").fill("Browser fixture reviewer covers source permissions")
++        mc.get_by_role("button", name="Record offer").click()
++        expect(mc.get_by_role("heading", name="Offered")).to_be_visible()
++        owner.reload()
++        code = owner.locator("strong").inner_text()
++        assert re.fullmatch(r"Yes K-[A-F0-9]{12}", code)
++        for page in (lead, mc, reviewer, verifier):
++            page.reload()
++            assert code not in page.locator("main").inner_text()
++        owner.get_by_label("Confirmation").fill(code)
++        owner.get_by_role("button", name="Approve this offer").click()
++        expect(owner.get_by_role("heading", name="Queued")).to_be_visible()
++
++        reviewer.reload()
++        reviewer.get_by_role("button", name="Claim review").click()
++        answer = "Browser fixture result: keep private attachments separate."
++        reviewer.get_by_label("Review answer").fill(answer)
++        reviewer.get_by_role("button", name="Return review").click()
++        expect(reviewer.get_by_text("No reviews here yet.")).to_be_visible()
++        verifier.reload()
++        expect(verifier.get_by_text(answer, exact=True)).to_be_visible()
++        verifier.get_by_role("button", name="Verify this answer").click()
++        expect(verifier.get_by_text("No reviews here yet.")).to_be_visible()
++
++        lead.reload()
++        expect(lead.get_by_text(answer, exact=True)).to_be_visible()
++        lead.get_by_label("Acceptance reason").fill("Browser fixture addresses review scope")
++        lead.get_by_role("button", name="Accept verified review").click()
++        expect(lead.get_by_text("Kept in Confer")).to_be_visible()
++
++        owner.goto(base + "/app/cos/?c=" + fx["origin"])
++        expect(owner.locator("#chat-log").get_by_text(answer, exact=False)).to_be_visible()
++        owner.locator(".conv-more summary").click()
++        expect(owner.get_by_role("link", name="Text reviews")).to_have_attribute("href", cos_route)
++        owner.goto(base + "/app/cos/?c=" + fx["other"])
++        expect(owner.locator("[data-native-review-thread]")).to_be_hidden()
++        expect(owner.locator("#chat-log").get_by_text(answer, exact=False)).to_have_count(0)
++        mc.reload()
++        assert answer not in mc.locator("main").inner_text()
++        browser.close()
++
++
++@pytest.mark.parametrize("outage", ["path", "guard", "both"])
++def test_logout_under_write_lock(real_development, outage):
++    from contextlib import ExitStack, closing
++    fx = real_development
++    app = fx["portal"].app
++    store = app.extensions["native_review"].store
++    browser = app.test_client()
++    credentials = {"username": fx["users"]["lead"], "password": fx["password"]}
++    assert browser.post("/login", data=credentials).status_code == 302
++    path = "/app/cos/native-reviews/" + fx["origin"]
++    assert browser.get(path).status_code == 200
++    cookie = browser.get_cookie("session")
++    with browser.session_transaction() as current:
++        nonce = current["native_review_session"]
++    with ExitStack() as stack:
++        for key in (("path", "guard") if outage == "both" else (outage,)):
++            db = stack.enter_context(closing(sqlite3.connect(getattr(store, key))))
++            db.execute("BEGIN IMMEDIATE")
++        result = browser.get("/logout")
++        assert result.status_code == (503 if outage == "both" else 302)
++        assert browser.get_cookie("session") is None
++        if outage != "both":
++            previous = app.test_client()
++            previous.set_cookie("session", cookie.value)
++            assert previous.get(path).status_code == 404
++    browser.set_cookie("session", cookie.value)
++    if outage != "both":
++        assert browser.get(path).status_code == 404
++    else:
++        assert b"revocation could not be confirmed" in result.data
++    assert browser.get("/logout").status_code == 302
++    with store.connect(store.guard) as db:
++        from minimoi_portal.native_review_store import digest
++        assert db.execute("SELECT 1 FROM session WHERE hash=?", (digest(nonce),)).fetchone() is None
++
++
++@pytest.mark.parametrize("outage", ["path", "guard"])
++def test_review_outage_allows_portal_login(real_development, outage):
++    from contextlib import closing
++    fx = real_development
++    app = fx["portal"].app
++    store = app.extensions["native_review"].store
++    browser = app.test_client()
++    user = fx["users"]["lead"]
++    with closing(sqlite3.connect(getattr(store, outage))) as db:
++        db.execute("BEGIN IMMEDIATE")
++        assert browser.post("/login", data={"username": user, "password": fx["password"]}).status_code == 302
++        with browser.session_transaction() as current:
++            assert current["user"]["username"] == user
++            assert "native_review_session" not in current
++    assert browser.get("/app/cos/native-reviews/" + fx["origin"]).status_code == 404
++
++
++def test_session_guard_reopen_and_capacity(tmp_path):
++    import time
++    from contextlib import closing
++    from minimoi_portal.native_review_store import Store
++    store = Store(tmp_path / "private.sqlite")
++    now = int(time.time())
++    def issue(key, account="lead"):
++        store.start_session(key, "route", account, "generation", now + 600)
++    def valid(key, account="lead"):
++        return store.session_valid(key, "route", account, "generation", now)
++    issue("other", "coordinator")
++    for i in range(5):
++        issue(str(i))
++    store = Store(store.path)
++    assert not valid("0") and all(valid(str(i)) for i in range(1, 5))
++    assert valid("other", "coordinator") and not valid("other")
++    with closing(sqlite3.connect(store.path)) as db:
++        db.execute("BEGIN IMMEDIATE")
++        with pytest.raises(sqlite3.OperationalError):
++            issue("interrupted")
++    assert not valid("interrupted")
++    store.guard.unlink()
++    store = Store(store.path)
++    assert not valid("4") and not valid("other", "coordinator")
++
++
++def test_offline_recovery_preserves_review(tmp_path):
++    import time
++    from contextlib import closing
++    from minimoi_portal.native_review_store import Store
++    store = Store(tmp_path / "host.sqlite")
++    store.open_case("one", "route", "original", "owner", "cohort")
++    with store.connect() as db:
++        db.execute("UPDATE native_case SET delivered=1 WHERE id='one'")
++    store.start_session("test", "route", "lead", "generation", int(time.time()) + 600)
++    with closing(sqlite3.connect(store.guard)) as guard:
++        guard.execute("BEGIN IMMEDIATE")
++        with pytest.raises(sqlite3.OperationalError):
++            store.invalidate_sessions_offline()
++    store.invalidate_sessions_offline()
++    store.invalidate_sessions_offline()
++    for target in (store.path, store.guard):
++        with store.connect(target) as db:
++            assert db.execute("SELECT count(*) FROM session").fetchone()[0] == 0
++    assert store.case("one")["delivered"] == 1
++
++
++def test_native_revocation_and_account_removal(real_development):
++    import re
++    from native_coordination import revoke_route
++
++    fx = real_development
++    app = fx["portal"].app
++    path = "/app/cos/native-reviews/" + fx["origin"]
++    client = app.test_client()
++    client.post("/login", data={"username": fx["users"]["lead"], "password": fx["password"]})
++    token = re.search(r'data-csrf="([^"]+)"', client.get(path).get_data(as_text=True)).group(1)
++    headers = {"X-CSRF-Token": token, "X-Record-Mode": "on_record"}
++    payload = {"action": "request", "revision": 0, "command": str(uuid4()), "brief": "Synthetic revocation proof"}
++    assert client.post(path, headers=headers, json=payload).status_code == 200
++    assert revoke_route(fx["pg"], fx["route"])
++    replay = client.post(path, headers=headers, json=payload)
++    assert replay.status_code == 409, replay.json
++    oversight = client.get(path, headers={"Accept": "application/json"}).json["cases"]
++    assert any(item.get("blocked") for item in oversight)
++    users_file = fx["auth_dir"] / "users.json"
++    previous = users_file.read_text()
++    users_file.write_text(json.dumps({"users": [account for account in json.loads(previous)["users"]
++                                                if account["username"] != fx["users"]["lead"]]}))
++    try:
++        assert client.get(path).status_code == 404
++    finally:
++        users_file.write_text(previous)
++
++
++def test_switch_off_in_real_apps(real_development):
++    import os
++    import subprocess
++    import sys
++
++    fx = real_development
++    off = """
++import os
++from pathlib import Path
++from apscheduler.schedulers.background import BackgroundScheduler
++BackgroundScheduler.start = lambda self, *args, **kwargs: None
++from minimoi_portal import auth
++auth.AUTH_DIR = Path(os.environ["NATIVE_FIXTURE_AUTH"])
++from minimoi_portal.app import app
++from domains.cos.chief_of_staff import app as cos
++assert "native_review" not in app.extensions
++assert not any("native_review" in route.endpoint for route in app.url_map.iter_rules())
++assert not any("native_review" in route.endpoint for route in cos.url_map.iter_rules())
++response = cos.test_client().get("/ui/confer")
++assert response.status_code == 200 and "data-native-review-thread" not in response.get_data(as_text=True)
++client = app.test_client()
++assert client.post("/login", data={"username": "fixture-owner",
++                                   "password": os.environ["NATIVE_FIXTURE_PASSWORD"]}).status_code == 302
++assert client.get("/logout").status_code == 302
++with client.session_transaction() as old:
++    old["native_review_session"] = "previously-issued"
++assert client.get("/logout").status_code == 503
++assert client.get_cookie("session") is None
++"""
++    environ = os.environ.copy()
++    environ.update({wire.FLAG: "0", "MINIMOI_NATIVE_REVIEW_CONFIG": "/invalid/path",
++                    "NATIVE_FIXTURE_AUTH": str(fx["auth_dir"]), "NATIVE_FIXTURE_PASSWORD": fx["password"]})
++    run = subprocess.run([sys.executable, "-B", "-c", off], env=environ, capture_output=True, text=True, timeout=20)
++    assert run.returncode == 0, run.stdout + run.stderr

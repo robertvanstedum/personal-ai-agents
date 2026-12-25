@@ -194,3 +194,28 @@ def test_stdout_is_counts_only(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "passage=1" in out
     assert EIGHT not in out
+
+
+def test_settings_leave_a_named_folder_out_and_turn_the_name_check_off(tmp_path):
+    """Owner decision, 24 December 2026: the whole private tree counts, except folders named in the settings."""
+    public, private = tmp_path / "public", tmp_path / "private"
+    other = "plain moss ridge early glass window cedar field"
+    _repo(public)
+    _commit(public, {"notes.md": f"Intro {EIGHT} end. Then {other} too.\nMeet {NAME} once.\n"})
+    _private(private, {"left-out/note.md": f"{EIGHT}\n", "new-folder/deep/note.md": f"{other}\n" + "\n".join([NAME] * 3) + "\n"})
+    (private / "leak-scan" / "settings.json").write_text(json.dumps({"exclude": ["left-out"], "names": False}))
+    summary = scan.run(public, private, "baseline", github=False)
+    assert summary.by_check["passage"] == 1, "a new folder is covered; the named one is not"
+    assert summary.by_check["name"] == 0
+    report = summary.report.read_text()
+    assert other in report and EIGHT not in report
+
+
+def test_settings_that_cannot_be_read_stop_the_scan(tmp_path):
+    public, private = tmp_path / "public", tmp_path / "private"
+    _repo(public)
+    _commit(public, {"notes.md": "x\n"})
+    _private(private, {"note.md": f"{EIGHT}\n"})
+    (private / "leak-scan" / "settings.json").write_text('{"exclude": "left-out"}')
+    with pytest.raises(scan.ScanError):
+        scan.run(public, private, "baseline", github=False)

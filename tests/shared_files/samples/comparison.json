@@ -1,0 +1,66 @@
+[
+  {
+    "ref": "2bf098191f80f71243592f3f.156a1ae953683f0429b6e186",
+    "format": "pptx",
+    "author": "MC",
+    "digest": "3fe9f10fe232f6c667855984fac285cde568a71e5fea282b8a6eca5e9b7fed30",
+    "restored": "3fe9f10fe232f6c667855984fac285cde568a71e5fea282b8a6eca5e9b7fed30",
+    "match": true
+  },
+  {
+    "ref": "2bf098191f80f71243592f3f.b11fc4189100cd3d6a438820",
+    "format": "pptx",
+    "author": "CoS",
+    "digest": "aa7574676b72a0deed18e7e9e6a2bc4d6d98527cb00c5e5d69802fac026e2aca",
+    "restored": "aa7574676b72a0deed18e7e9e6a2bc4d6d98527cb00c5e5d69802fac026e2aca",
+    "match": true
+  },
+  {
+    "ref": "fab6499607a401fa86d110ac.977d7b98f41d0ea436390c12",
+    "format": "docx",
+    "author": "MC",
+    "digest": "5d590266834cf963f22b987696527c9dfa368da57ee0258c6ae301cb27e25dcf",
+    "restored": "5d590266834cf963f22b987696527c9dfa368da57ee0258c6ae301cb27e25dcf",
+    "match": true
+  },
+  {
+    "ref": "fab6499607a401fa86d110ac.ef6254456d492bb91357661c",
+    "format": "docx",
+    "author": "CoS",
+    "digest": "2f6c71d2c7826d5b0cc40834ae5df6b41c4788c2d67f2c1614461e04ad5a6c6d",
+    "restored": "2f6c71d2c7826d5b0cc40834ae5df6b41c4788c2d67f2c1614461e04ad5a6c6d",
+    "match": true
+  },
+  {
+    "ref": "83bc6541f462e04c0a271f62.f5995ee7b543594e96a07810",
+    "format": "xlsx",
+    "author": "MC",
+    "digest": "6da7293ab2282cccf15bb7b02b0fd9fd255b86711620ff1a04e9da4281575a63",
+    "restored": "6da7293ab2282cccf15bb7b02b0fd9fd255b86711620ff1a04e9da4281575a63",
+    "match": true
+  },
+  {
+    "ref": "83bc6541f462e04c0a271f62.ee925e994ebb5b0b676e8bd4",
+    "format": "xlsx",
+    "author": "CoS",
+    "digest": "4d04ff82cd921a27131aad2bdcd1906a6c86fb19a711cac52341ef91a4ec1ad9",
+    "restored": "4d04ff82cd921a27131aad2bdcd1906a6c86fb19a711cac52341ef91a4ec1ad9",
+    "match": true
+  },
+  {
+    "ref": "029c5bb00a78983b5cc3ad71.7292f012523b24a6620956ee",
+    "format": "pdf",
+    "author": "MC",
+    "digest": "011d9d27b63b692066620ee6e8b3baa85057ce8fcf7cc98952a6bb8eb3df82b2",
+    "restored": "011d9d27b63b692066620ee6e8b3baa85057ce8fcf7cc98952a6bb8eb3df82b2",
+    "match": true
+  },
+  {
+    "ref": "029c5bb00a78983b5cc3ad71.10422a6c73d3ecc30f28696c",
+    "format": "pdf",
+    "author": "CoS",
+    "digest": "08b5ef47d07db25d6f9b6d8be5b35608ede260d076aaf3fc1e11ed0f4c213ceb",
+    "restored": "08b5ef47d07db25d6f9b6d8be5b35608ede260d076aaf3fc1e11ed0f4c213ceb",
+    "match": true
+  }
+]

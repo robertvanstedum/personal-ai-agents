@@ -8,9 +8,16 @@ COPY docker/requirements.cos-agent.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY core/ core/
+COPY coordination/src/native_coordination/ /app/native_coordination/
+RUN python -B -c "from core.lead_wake.registration import ReviewAccess"
 COPY utils/ utils/
 COPY domains/guild/ domains/guild/
 COPY domains/cos/ domains/cos/
+# COS_TURN_OUTPUTS (F2): these four live at /app, imported by chief_of_staff and turn_files.
+COPY bound_outputs.py bound_outputs.py
+COPY output_sink.py output_sink.py
+COPY turn_delivery.py turn_delivery.py
+COPY turn_outputs.py turn_outputs.py
 # The frozen CoS contracts: the store writer validates every command against them at runtime.
 COPY contracts/cos/ contracts/cos/
 COPY services/model_gateway/ services/model_gateway/
@@ -23,6 +30,8 @@ COPY contracts/partnership/ contracts/partnership/
 # Helper seats: CoS leads the EA from this image, the task service loads the charters from it, and both helpers run it.
 COPY services/helper_seats/ services/helper_seats/
 COPY config/partnership/charters/ config/partnership/charters/
+COPY config/scheduled_jobs.json config/scheduled_jobs.json
+COPY config/services.json config/services.json
 # The dispatcher's store (core/mc_delegation_dispatcher) loads these two when it finishes a claim or parks a question. The
 # partnership worker runs this image. tests/staging/test_scheduler_image_imports.py keeps the list complete.
 COPY services/agent_provider_broker/ services/agent_provider_broker/

@@ -251,3 +251,45 @@ def test_frozen_evidence_copies_are_never_picked(tmp_path):
     repo = Repo(root=tmp_path, files=["core/thing.py", "tests/a/test_x.py", copy])
     assert repo.tests == ["tests/a/test_x.py"]
     assert copy not in select(["core/thing.py"], "domain", "pull_request", repo)["test_targets"]
+
+
+# --- F2 · coordination package harness -----------------------------------------------------------------------
+
+def test_coordination_source_triggers_package_harness():
+    """A change to the package source signals the harness to run."""
+    result = select(["coordination/src/native_coordination/__init__.py"], "domain")
+    assert result.get("coordination_harness") is True
+
+
+def test_coordination_tests_trigger_package_harness():
+    result = select(["coordination/tests/exercise.py"], "domain")
+    assert result.get("coordination_harness") is True
+
+
+def test_coordination_pyproject_triggers_package_harness():
+    result = select(["coordination/pyproject.toml"], "domain")
+    assert result.get("coordination_harness") is True
+
+
+def test_coordination_adapters_trigger_package_harness():
+    result = select(["coordination/adapters/minimoi.py"], "domain")
+    assert result.get("coordination_harness") is True
+
+
+def test_unrelated_change_does_not_trigger_coordination_harness():
+    result = select(["domains/german/html_server.py"], "domain")
+    assert not result.get("coordination_harness")
+
+
+def test_coordination_docs_do_not_trigger_harness():
+    """Documentation under coordination/ that is not source, tests or adapters."""
+    result = select(["coordination/OPERATING_GUIDE.md"], "documents")
+    assert not result.get("coordination_harness")
+    result = select(["coordination/integration/skills/SPEC.md"], "documents")
+    assert not result.get("coordination_harness")
+
+
+def test_coordination_harness_does_not_block_full_release():
+    """A full release from an unknown path still runs the whole suite; the harness flag is additive."""
+    result = select(["unexpected/runtime_file.py"], "full")
+    assert result["test_scope"] == "full"

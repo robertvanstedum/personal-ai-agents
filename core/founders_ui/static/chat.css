@@ -94,3 +94,6 @@ body.mm-chat .mm-sidebar-new:hover:not(:disabled){background:#fff}
 
 /* The old full-bleed welcome card must fit the shared chat column. */
 body.gu.mm-chat[data-page=floor] .mc-thread>.craft-hero{width:100%;max-width:100%;box-sizing:border-box}
+
+/* Activity stays outside the title used for search and renaming. */
+body.mm-chat [data-chat-activity]{display:block;font-size:12px;font-weight:600;line-height:1.4;color:var(--chat-ink,inherit)}

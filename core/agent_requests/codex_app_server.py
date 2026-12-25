@@ -18,6 +18,7 @@ import subprocess
 import threading
 from datetime import datetime, timezone
 
+from core.agent_requests import ledger as L, processes
 from core.agent_requests.connection import Delivery, Probe, Provider
 from core.mc_delegation_runner import launch, launch_env
 
@@ -37,7 +38,12 @@ class CodexAppServerProvider(Provider):
 
     def __init__(self, *, codex_bin: str, cwd: str, ledger_root: str, thread_id: str | None = None, approval_policy: str = "on-request", sandbox: str = "workspace-write",
                  writable_roots: list[str] | None = None, request_timeout: float = 30.0, popen=subprocess.Popen, binary_sha256: str | None = None,
-                 run=subprocess.run):
+                 run=subprocess.run, thread: str | None = None, own_group: bool = False):
+        if thread is not None and not L.valid_thread(thread):
+            raise ValueError("thread must be a work thread's reference")
+        self._pid = None                                   # the newest process this provider started, kept after it ends
+        self._stopped = "stopped"                          # what the last stop() found; a failed start keeps it for the caller
+        self.thread, self.own_group = thread, own_group    # the one work thread this process serves (not Codex's own thread id); its own process group, for stop()
         if not os.path.isabs(codex_bin) or not os.access(codex_bin, os.X_OK):
             raise ValueError("codex_bin must be an absolute path to an executable")
         if not os.path.isabs(cwd) or not os.path.isdir(cwd):
@@ -65,6 +71,7 @@ class CodexAppServerProvider(Provider):
         self._ready = False
         self._busy = False
         self._attention = ""
+        self._text = self._last_text = ""                 # the newest message of the turn under way, and of the newest finished turn: for a closing handoff, never logged
         self._turns, self._last_turn, self._run = 0, None, run                 # every finished turn (never reset), the newest one's outcome, the sign-in check's runner
         self._next_id = 10
         self._waiting: dict[int, queue.Queue] = {}
@@ -76,8 +83,8 @@ class CodexAppServerProvider(Provider):
     def child_env(self) -> dict:
         """The app-server's environment, from the one launch policy (``launch_env``), never the whole parent environment: a provider key or token in this
         process's environment could make Codex bill the API instead of the ChatGPT plan. Extras by exact name only (``launch_env.EXTRA_ALLOW``): the
-        child's own ledger and a UTF-8 ``LANG`` for the commands it runs."""
-        return launch_env.child_env({"MINIMOI_AGENT_REQUESTS_DIR": self.ledger_root, "LANG": "en_US.UTF-8"})
+        child's own ledger, a UTF-8 ``LANG`` for the commands it runs, and ``MINIMOI_THREAD`` for a process started for one work thread."""
+        return launch_env.child_env({"MINIMOI_AGENT_REQUESTS_DIR": self.ledger_root, "LANG": "en_US.UTF-8", **({"MINIMOI_THREAD": self.thread} if self.thread else {})})
 
     def launch_record(self, env: dict) -> dict:
         """The launch contract around the environment (``launch.connection_start``): the pinned binary, the ChatGPT sign-in, and the key-setting
@@ -99,8 +106,9 @@ class CodexAppServerProvider(Provider):
         with self._lock:
             self._ready, self._busy, self._attention, self._waiting = False, False, "", {}
             self._proc = self._popen(self.argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.cwd, text=True, bufsize=1,
-                                     env=env)
+                                     env=env, **({"start_new_session": True} if self.own_group else {}))
             proc = self._proc
+            self._pid = getattr(proc, "pid", None)
         threading.Thread(target=self._read, args=(proc,), daemon=True).start()
         try:
             self._call("initialize", {"clientInfo": {"name": "minimoi_connection", "title": "MiniMoi connection manager", "version": "0.1"}})
@@ -128,6 +136,12 @@ class CodexAppServerProvider(Provider):
             else:
                 self.close()
                 raise RuntimeError("no thread is configured; creating the first one needs an explicit create")
+        except _RpcError as exc:
+            self.close()
+            if self.thread_id and exc.code == -32600 and "no rollout found for thread id" in str(exc):
+                # A stale session must never trigger a new identity or a crash loop.
+                raise launch.LaunchRefused("session_unavailable", reason="operator_adoption_required") from None
+            raise launch.LaunchRefused("provider_start_refused", reason="rpc_error") from None
         except Exception:
             self.close()
             raise
@@ -224,9 +238,13 @@ class CodexAppServerProvider(Provider):
                     pass
                 return
             if method == "turn/started":
-                self._busy = True
+                self._busy, self._text = True, ""
+            elif method == "item/completed":
+                item = params.get("item")
+                if isinstance(item, dict) and item.get("type") == "agentMessage" and isinstance(item.get("text"), str):
+                    self._text = item["text"]
             elif method == "turn/completed":
-                self._busy = False
+                self._busy, self._last_text, self._text = False, self._text, ""
                 turn = params.get("turn")
                 if not isinstance(turn, dict):
                     self._attention = "malformed_event:turn/completed"                   # the turn ended but the answer is unreadable: the owner is told
@@ -242,6 +260,10 @@ class CodexAppServerProvider(Provider):
                 self._last_turn = {"n": self._turns, "ok": not failed, "reason": self._attention if failed else ""}
 
     # ── health (#784) ──
+    def last_text(self) -> str:
+        with self._lock:
+            return self._last_text
+
     def last_turn(self) -> dict | None:
         with self._lock:
             return None if self._last_turn is None else dict(self._last_turn)
@@ -306,7 +328,29 @@ class CodexAppServerProvider(Provider):
             return Delivery("unknown", reason="unconfirmed_turn")                        # an empty or odd answer is not an acceptance
         return Delivery("accepted", native_ref=turn["id"][:100])
 
+    def begin(self, *, create: bool) -> str:
+        return self.start(create=create)
+
+    def rights(self) -> dict:
+        return {"approval_policy": self.approval_policy, "sandbox": self.sandbox, "writable_roots": sorted(self.writable_roots)}
+
+    def pid(self) -> int | None:
+        return self._pid
+
+    def saved_bytes(self) -> int | None:
+        return processes.newest_size(f"~/.codex/sessions/*/*/*/rollout-*{self.thread_id}.jsonl*") if self.thread_id else None
+
+    def stop(self, *, now: bool = False) -> str:
+        with self._lock:
+            proc, self._proc, self._ready = self._proc, None, False
+        if proc is not None:
+            self._stopped = processes.stop_child(proc, now=now)
+        return self._stopped
+
     def close(self) -> None:
+        if self.own_group:
+            self.stop(now=True)
+            return
         with self._lock:
             proc, self._proc, self._ready = self._proc, None, False
         if proc is not None and proc.poll() is None:

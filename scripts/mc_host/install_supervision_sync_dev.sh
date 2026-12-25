@@ -19,6 +19,14 @@ if ! security find-generic-password -s minimoi_supervision -a sync_token_dev >/d
 fi
 install -d -m 0700 "$ROOT" "$ROOT/bin"
 install -m 0755 "$HERE/supervision_sync.py" "$ROOT/bin/supervision_sync.py"
+# Settings added to the job after it was first installed (Codex's own ledger on Dev, connection alerts) are kept:
+# writing the job afresh without them would send Dev's asks for Codex to the wrong folder.
+KEEP=(MINIMOI_DEV_CODEX_LEDGER MINIMOI_SUPERVISION_CONNECTIONS)
+KEPT=()
+for name in "${KEEP[@]}"; do
+  KEPT+=("$(plutil -extract "EnvironmentVariables.$name" raw -o - "$PLIST" 2>/dev/null || true)")
+done
+[[ -f "$PLIST" ]] && cp -p "$PLIST" "$ROOT/$LABEL.plist.before-reinstall"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -33,13 +41,22 @@ cat > "$PLIST" <<EOF
     <key>MINIMOI_AGENT_REQUESTS_DIR</key><string>$HOME/minimoi-staging/data/guild/agent_requests</string>
     <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
   </dict>
-  <key>StartInterval</key><integer>30</integer>
+  <key>StartInterval</key><integer>10</integer>
+  <key>ThrottleInterval</key><integer>10</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$ROOT/sync.log</string>
   <key>StandardErrorPath</key><string>$ROOT/sync.log</string>
 </dict></plist>
 EOF
+# Grok on staging has a ledger of its own (install_grok_responder_dev.sh). A reinstall here keeps it that way.
+GROK_LEDGER="$HOME/minimoi-runtime/grok-dev/ledger"
+if [[ -f "$GROK_LEDGER/.dev-grok-only" ]]; then
+  plutil -replace EnvironmentVariables.MINIMOI_DEV_GROK_LEDGER -string "$GROK_LEDGER" "$PLIST"
+fi
+for i in "${!KEEP[@]}"; do
+  if [[ -n "${KEPT[$i]}" ]]; then plutil -replace "EnvironmentVariables.${KEEP[$i]}" -string "${KEPT[$i]}" "$PLIST"; fi
+done
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "installed $LABEL (every 30 s; log $ROOT/sync.log)"
+echo "installed $LABEL (every 10 s; log $ROOT/sync.log)"
 security find-generic-password -s minimoi_supervision -a sync_token_dev -w | tr -d '\n' | shasum -a 256 | cut -d' ' -f1

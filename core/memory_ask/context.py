@@ -54,7 +54,7 @@ def clean(text):
 
 
 def _hit(value):
-    if not isinstance(value, dict):
+    if not isinstance(value, dict) or any(value.get(k, False) is not False for k in ("private", "revoked", "off_record")):
         return None
     name, lines, passage = value.get("file"), value.get("lines"), value.get("passage")
     if (not isinstance(name, str) or len(name) > 512 or not re.fullmatch(r"[\w./@+-]+\.md", name)

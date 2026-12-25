@@ -118,6 +118,9 @@ EXPECTED = {
     # Authenticated retained-voice export; not a write or model reconstruction.
     "/guild-next/api/v1/conversations/<cid>/voice-transcript",
     "/guild-next/api/v1/conversations/<cid>/deliveries/<delivery_id>",
+    # The Files panel (issue 951): owner-only reads of what Master Craftsman saved in this conversation.
+    "/guild-next/api/v1/conversations/<cid>/files",
+    "/guild-next/api/v1/conversations/<cid>/files/<file_id>",
     "/guild-next/api/v1/workshop",
     "/guild-next/api/v1/conversations/<cid>/rename",
     "/guild-next/api/v1/conversations/<cid>/route",
@@ -222,6 +225,22 @@ EXPECTED = {
     "/guild-next/api/v1/library/links",
     "/guild-next/api/v1/",
     "/guild-next/api/v1/<path:rest>",
+    # Work threads (Spec 60) and the send card; each route checks for the owner itself.
+    "/guild-next/guild/threads",
+    "/guild-next/guild/threads/<cid>",
+    "/guild-next/api/v1/conversations/<cid>/agent-requests/card",
+    "/guild-next/api/v1/mc/turns/queue/<int:ledger_id>/now",
+    "/guild-next/api/v1/conversations/<cid>/thread",
+    "/guild-next/api/v1/conversations/<cid>/thread/asks/brief",
+    "/guild-next/api/v1/conversations/<cid>/thread/asks/cancel",
+    "/guild-next/api/v1/conversations/<cid>/thread/asks/correct",
+    "/guild-next/api/v1/conversations/<cid>/thread/conclude",
+    "/guild-next/api/v1/conversations/<cid>/thread/decide",
+    "/guild-next/api/v1/conversations/<cid>/thread/reopen",
+    "/guild-next/api/v1/escalations/<int:no>",
+    "/guild-next/api/v1/conversations/<cid>/thread/resume",
+    "/guild-next/api/v1/conversations/<cid>/thread/seen",
+    "/guild-next/api/v1/conversations/<cid>/thread/stop",
 }
 
 

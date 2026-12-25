@@ -3,7 +3,8 @@
 * ``attach``: the Mac sync's one path on the public port, ``/internal/supervision/v1/worker``, authenticated by its
   own token (only its SHA-256 is configured: MINIMOI_SUPERVISION_WORKER_TOKEN_SHA256). It can report stop lines and
   ask decisions; it can never answer one. While MC's front door is on it also relays Robert's requests to the agents
-  down and their replies up (core/supervision/relay.py); it can never create a request here.
+  down and their replies up (core/supervision/relay.py); it can never create a request here. It also brings the copy of
+  the agents' notes to Master Craftsman (core/mc_notes/mirror.py; specs/mm13-path2.md section 17).
 * ``owner_decision_command``: Robert's own Guild turn "approve D-12" / "no D-12" answers that decision. Only his kept
   owner note counts (never MC's text); the receipt names the conversation and note and quotes him.
 * ``context_block``: what MC is told on each of Robert's Guild turns: decisions waiting on him and the last check-in,
@@ -26,6 +27,7 @@ import os
 import re
 import secrets
 import time
+import uuid
 
 PATH = "/internal/supervision/v1/worker"
 _log = logging.getLogger("supervision")
@@ -105,18 +107,69 @@ def attach(app, environ, *, store_factory=store, clock=time.monotonic, per_minut
     from .connection_alerts import poster
     post = poster(environ, services)
     relay = None
+    from core.mc_notes import mirror
+    notes = mirror.folder(os.path.dirname(str(ledger_root)) if ledger_root else None, environ)
     if ledger_root:
         from core.supervision.relay import Relay
-        relay = Relay(ledger_root)
+        from . import work_threads
+        relay = Relay(ledger_root, held=work_threads.held_back)
+
+    def effects(body, phase):
+        from . import work_threads
+        if not work_threads.enabled():
+            raise RuntimeError("work threads are off")   # 503: the runner keeps what it has to say and tries later
+        if phase == "effect_claim":
+            effect = work_threads.effect_claim(ledger_root)
+            return {"effect": effect, "lookup": None if effect else work_threads.lookup_next(ledger_root)}
+        if phase == "effect_lookup":
+            found = [body.get(k) for k in ("key", "commit", "branch", "detail")]
+            if not all(isinstance(x, str) for x in found):
+                raise Refused("request_invalid")
+            return {"ok": work_threads.lookup_result(ledger_root, *found)}
+        from native_coordination.threads import Refused as NotAllowed
+        number = body.get("no")
+        try:
+            work, run = str(uuid.UUID(str(body.get("work")))), str(uuid.UUID(str(body.get("execution"))))
+            if type(number) is not int:
+                raise ValueError
+            if phase == "effect_start":
+                approval, target = body.get("approval_no"), body.get("target")
+                if type(approval) is not int or not isinstance(target, str):
+                    raise ValueError
+                return {"ok": work_threads.effect_start(work, number, approval, run, target)}
+            outcome, detail = body.get("outcome"), body.get("detail", "")
+            if outcome not in ("done", "failed", "held") or not isinstance(detail, str):
+                raise ValueError
+            work_threads.effect_result(work, number, run, outcome, detail)
+        except (NotAllowed, ValueError):
+            raise Refused("request_invalid") from None
+        return {"ok": True}
 
     def work(body, **kw):
         """The store's answer; around it, the notes of reported alerts: posted after a report stored them, and any
         not kept yet tried again before a pull reads which alerts it may acknowledge (#778)."""
-        s = store_factory()
         phase = body.get("phase") if isinstance(body, dict) and kw.get("credential") in (None, "worker") else None
+        if relay is not None and phase in ("effect_claim", "effect_lookup", "effect_start", "effect_result"):
+            return effects(body, phase)         # the merge runner's calls; nothing else of the worker is touched
+        if phase == "notes":                    # the agents' notes for Master Craftsman: files only, no database (section 17)
+            if notes is None or set(body) != {"phase", "files"}:
+                raise Refused("request_invalid")
+            return {"notes": mirror.receive(notes, body["files"])}
+        s = store_factory()
         if post is not None and phase == "pull":
             post(s)
+        if relay is not None:
+            from . import work_threads
+            if phase is not None and work_threads.enabled():   # any call by the Mac's sync (the runner's own calls returned above)
+                work_threads.heard_from_sync(ledger_root)
+            if phase == "pull":                # waiting thread asks are composed now, just before the Mac collects them
+                work_threads.tick(ledger_root, send=True)
         out = s.worker(body, **kw)
+        if relay is not None:                  # what the sync just delivered reaches the work record with no page open
+            from . import escalations, handoff_work
+            escalations.refused_reports(ledger_root, body, out)      # S1 when an agent reported on another's request
+            handoff_work.catch_up_soon(ledger_root)
+            work_threads.tick(ledger_root, send=False)
         if post is not None and phase == "report" and out.get("connection_alerts"):
             post(s)
         return out

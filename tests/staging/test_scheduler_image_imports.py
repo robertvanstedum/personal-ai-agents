@@ -27,6 +27,7 @@ def image(tmp_path_factory):
     for source, dest in re.findall(r"^COPY (\S+) (\S+)$", (ROOT / "docker/Dockerfile.cos-scheduler").read_text(), re.M):
         if source.startswith("docker/"):
             continue
+        dest = dest.removeprefix("/app/")          # WORKDIR; as written, an absolute path would leave the temporary folder
         if (ROOT / source).is_dir():
             shutil.copytree(ROOT / source, app / dest, dirs_exist_ok=True, ignore=lambda folder, names: [
                 n for n in names if n == "__pycache__" or not (n.endswith(".py") or (pathlib.Path(folder) / n).is_dir())])
@@ -52,3 +53,17 @@ def test_what_the_worker_and_the_task_service_load_imports_there(image, module):
     done = subprocess.run([sys.executable, "-B", "-I", "-c", f"import sys; sys.path.insert(0, {str(image)!r}); import {module} as m; "
                            f"assert m.__file__.startswith({str(image)!r}), m.__file__"], cwd=image, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_health_helper_can_report_even_when_all_hosts_are_silent(image):
+    check = f"""
+import sys
+sys.path.insert(0, {str(image)!r})
+from types import SimpleNamespace
+from services.helper_seats.types import health_check
+note = health_check(SimpleNamespace(health_dir="absent", now=None, ask_model=None), {{}})
+assert note["hosts_reporting"] == []
+assert set(note["hosts_silent"]) >= {{"dev", "ec2", "mac"}}, note
+assert note["note_by"] == "deterministic" and "No report from:" in note["note"]
+"""
+    subprocess.run([sys.executable, "-B", "-I", "-c", check], cwd=image, check=True)

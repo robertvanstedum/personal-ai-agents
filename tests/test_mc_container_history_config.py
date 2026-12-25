@@ -1,22 +1,27 @@
-"""#553 step 1: MC's container config keeps history and the prompt lean, in the keys OpenClaw 2026.9.6 documents
-(gateway/config-agents/heartbeat-compaction-and-streaming.md, workspace-and-bootstrap.md, tools/skills.md)."""
+"""#553 step 1: MC's container config keeps history and the prompt lean, in the keys OpenClaw 2026.12.16 accepts
+(gateway/config-agents/heartbeat-compaction-and-streaming.md, workspace-and-bootstrap.md, tools/skills.md).
+OpenClaw 2026.12.16 rejects agents.defaults.compaction.mode; keepRecentTokens is the verbatim tail."""
 import json
 import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((REPO / "docker/mc-agent-container/openclaw.json").read_text())
+PIN = json.loads((REPO / "services/mc_operations/personas/mc-chat/pin.json").read_text())["release"]
 
 
 def test_compaction_is_on_so_a_long_chat_never_locks_mc_out():
     """15 Nov production: with threshold compaction off (#553), one MC conversation reached 116k tokens of a 131k window
     and its replies stopped after 1-142 tokens (stopReason=length), locking Robert out of MC in that chat. Robert: "I need
-    MC always available no matter what." Compaction is on again (OpenClaw compacts at the smaller of 75% of the window and
-    the window minus a 20k reserve, about 98k here), in safeguard mode with a 20k verbatim tail; MiniMoi keeps the whole
-    transcript and MC can search the Vault, so a summarised older part is recoverable. No memory flush: MiniMoi owns
-    MC's memory, not MEMORY.md."""
+    MC always available no matter what." Compaction is on again (OpenClaw 2026.12.16 keeps a 20k verbatim tail;
+    MiniMoi keeps the whole transcript and MC can search the Vault, so a summarised older part is recoverable).
+    No memory flush: MiniMoi owns MC's memory, not MEMORY.md."""
     d = CONFIG["agents"]["defaults"]
-    assert d["compaction"] == {"enabled": True, "mode": "safeguard", "keepRecentTokens": 20000, "memoryFlush": {"enabled": False}}
+    assert d["compaction"] == {"enabled": True, "keepRecentTokens": 20000, "memoryFlush": {"enabled": False}}
+    assert "mode" not in d["compaction"]
+    assert CONFIG.get("skills", {}).get("workshop") is None
+    for name in ("mc-agent", "mc-chat"):
+        assert "heartbeat" not in CONFIG["agents"]["entries"][name]
     # Pruning only soft-trims OLD tool results (over 4,000 chars: first and last 1,500 kept) after 30 min idle, in the
     # in-memory context sent to the model; conversation text, images and the transcript on disk are never touched, and
     # the hard-clear step that replaces whole results is off.
@@ -70,10 +75,21 @@ def test_the_conversation_lane_runs_cos_s_minimal_pattern_with_every_minimoi_too
     # 67: +morning_refresh: asks the host to run its read-only morning gather again.
     # 66: +build_log_view, +build_log_item (#913): read-only, tier 1.
     assert {"minimoi_build_log_view", "minimoi_build_log_item"} <= set(minimoi)
-    assert len(minimoi) == 67
+    assert "minimoi_shared_lookup" in minimoi
+    # 69: +build_log_set_status (GitHub issue 950): a proposal; the change is tier 3, made only on the owner's yes with the code.
+    assert "minimoi_build_log_set_status" in minimoi
+    # 70: +work_threads (specs/mm13-path2.md section 1): read-only, tier 1.
+    assert "minimoi_work_threads" in minimoi
+    # 71: +thread_ask (specs/mm13-path2.md section 4): a write, tier 2: MC's own words on a work thread the owner opened.
+    assert "minimoi_thread_ask" in minimoi
+    # 72: +escalate (specs/mm13-path2.md section 9): a write, tier 2: the record and one fixed line to the owner's own phone.
+    assert "minimoi_escalate" in minimoi
+    # 73: +agent_notes (specs/mm13-path2.md section 17): read-only, tier 1.
+    assert "minimoi_agent_notes" in minimoi
+    assert len(minimoi) == 73
     assert not set(BUILT_INS_DROPPED) & set(chat["alsoAllow"])
     # The cards, the persona and the handbook name no dropped tool.
-    texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases/0.1.36").rglob("*.md")]
+    texts = [p.read_text() for p in (REPO / "services/mc_operations/personas/mc-chat/releases" / PIN).rglob("*.md")]
     texts += [p.read_text() for p in (REPO / "services/mc_operations/handbook/v0.1.3").rglob("*.md")]
     for name in BUILT_INS_DROPPED:
         if name in ("write", "edit", "intent", "sessions"):        # ordinary English words; check them as tool names

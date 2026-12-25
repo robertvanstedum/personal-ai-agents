@@ -84,6 +84,7 @@ def _is_release_only(path: str) -> bool:
         or path in LOCAL_TOOL_FILES
         or ((path.startswith(VAULT_LOCAL_PREFIXES) or path in VAULT_LOCAL_FILES) and path not in VAULT_SERVER_FILES)
         or path in GUILD_LOCAL_TOOLS
+        or path in AGENT_CONNECTION_LOCAL_FILES
         or path in MC_RUNNER_LOCAL_FILES
         or path.startswith("services/agent_installer/")
         or path.startswith(PRIVATE_SERVER_PREFIXES)
@@ -111,7 +112,9 @@ PRIVATE_SERVER_PREFIXES = ("services/private_server/", "processes/", "scripts/pr
 # service deploy, which pushes it before running it. MC's host scripts ship in
 # MC's own image through deploy-mc-agent.yml (docker/mc-agent-container), never
 # through this pipeline.
-OPS_ONLY_PREFIXES = ("scripts/credentials/",)
+# scripts/operations/mm13_production/ is the one-time setup of the 1.3 release (specs/mm13-path2.md, section 19): an
+# operator brings it to the host as its own bundle, before the release, and no service reads it.
+OPS_ONLY_PREFIXES = ("scripts/credentials/", "scripts/operations/mm13_production/")
 OPS_ONLY_FILES = frozenset({"scripts/operations/deploy_mc_container_ec2.sh",
                             "scripts/operations/mc_prod_db_migrate.sh",
                             # Host runtime P1-a's production Compose layer: no workflow ships it; an operator copies the
@@ -167,7 +170,7 @@ VAULT_EMBEDDER_IMAGE_PREFIXES = ("docker/vault-embedder/",)
 # through this pipeline. tests/test_release_classifier.py fails if another production file starts reading them.
 MC_PERSONA_PREFIXES = ("services/mc_operations/personas/",)
 # The persona release tools: make_header_release.py writes a new release folder and project_agents.py projects one into
-# the native mc-chat workspace, both run by the operator on the laptop. The portal image copies them with the rest of the
+# the native mc-chat workspace, pin_release.py moves the pin in a checkout; all run by the operator on the laptop. The portal image copies them with the rest of the
 # repository (docker/Dockerfile.portal), but no service imports, names or starts them (the same test checks that no
 # service file names them), so a change to them deploys nothing.
 MC_PERSONA_TOOL_PREFIXES = ("scripts/mc_persona/",)
@@ -342,6 +345,8 @@ SHARED_SCRUB_FILES = frozenset({"utils/credential_scrub.py", "utils/payment_scru
 # (reminders). A change to one redeploys the portal too, so MC and CoS never run two grammars (A4 fix round, review N-8).
 # tests/test_release_classifier.py derives this set from the imports and fails when it drifts.
 PORTAL_COS_FILES = frozenset({
+    "domains/cos/in_flight.py", "domains/cos/work_files.py", "domains/cos/mc_send.py",
+    "domains/cos/flow_context.py", "domains/cos/files.py",
     # Helper return's CoS host (core/lead_wake/hosts.py) reads CoS history from the portal's process too (W3, 11 Nov 2026).
     "domains/cos/history.py",
     # Phone push (#787): History.answer's raise call; in the portal process it sends nothing (no raise URL there).
@@ -435,20 +440,30 @@ GUILD_BACKEND_PREFIXES = ("core/agent_requests/",)
 GUILD_BACKEND_FILES = frozenset({"core/limits.py", "core/github_awareness.py", "scripts/mc/github_awareness.py"})
 GUILD_LOCAL_TOOLS = frozenset({"scripts/agent_connection.py", "scripts/agent_requests.py",
                                "scripts/rooms/production_connector.py"})
+# The part of core/agent_requests/ that only the Mac's agent connections run (scripts/agent_connection.py, from its own
+# installed copy): it starts, resumes and ends the agents' own programs. The portal image holds these files, as it holds the
+# whole repository, and no service imports them, so a change releases nothing; the operator reinstalls the connection.
+# They alone in that folder may use the Mac runner's own modules (MC_RUNNER_LOCAL_FILES: how a process group is ended, the
+# builder's sandbox and command rules), so there is one copy of each. Exact files: anything else in core/agent_requests/
+# releases the portal. tests/test_release_classifier.py fails if a service, or any file but the two Mac tools above, starts
+# to import one (specs/mm13-path2.md section 13).
+AGENT_CONNECTION_LOCAL_FILES = frozenset({"core/agent_requests/claude_stream.py", "core/agent_requests/codex_app_server.py",
+                                          "core/agent_requests/connection.py", "core/agent_requests/processes.py",
+                                          "core/agent_requests/thread_sessions.py", "core/agent_requests/work_trees.py"})
 
 # The MC delegation runner (core/mc_delegation_runner/). Its production consumers are the portal image and, for the four
 # MC_RUNNER_SCHEDULER_FILES, the scheduler image. The portal reads it through:
 # - the delegation dispatcher the portal runs (core/mc_delegation_dispatcher: store.py reads envelope.py, door.py reads
 #   dispatcher_adapter.py), and
-# - the front-door connections' code in core/agent_requests/ (portal-owned above), which reads the launch contract:
+# - the host's witness (witness.py, started from the portal image by the runtime layer), which reads the launch contract:
 #   launch_policy.json (the one policy data file), launch_env.py (its reader) and launch.py (pins, checks, records);
 # - census.py, the agent census (spec v0.5 §6.6): the dispatcher applies and reads census events with it, and the
 #   connections and the Codex desktop queue write their root rows with it.
 # Importing any of them runs the package's __init__.py. The Mac runner and the Mac connections use them too, from their
-# own installed copies. The rest runs only in the Mac runner's own bundle (scripts/mc_host/install_delegation_runner.sh);
-# no service image imports it. Exact files: a new module here keeps the conservative core/ fallback, and
-# tests/test_release_classifier.py fails if another production consumer appears or the portal side reaches a
-# runner-only file.
+# own installed copies. The rest runs only on the Mac: in the runner's own bundle (scripts/mc_host/install_delegation_runner.sh)
+# and, for runner.py and commands.py, in the connections (AGENT_CONNECTION_LOCAL_FILES); no service image imports it.
+# Exact files: a new module here keeps the conservative core/ fallback, and tests/test_release_classifier.py fails if another
+# production consumer appears or the portal side reaches a runner-only file.
 MC_RUNNER_PORTAL_FILES = frozenset({"core/mc_delegation_runner/__init__.py", "core/mc_delegation_runner/envelope.py",
                                     "core/mc_delegation_runner/dispatcher_adapter.py", "core/mc_delegation_runner/launch_env.py",
                                     "core/mc_delegation_runner/launch.py", "core/mc_delegation_runner/launch_policy.json",
@@ -610,6 +625,16 @@ def classify(paths: list[str],
             continue
         if _is_release_only(path):
             continue
+        # Package 43 has a standalone installation and a portal binding.
+        # Keep unknown package paths on the same conservative fallback.
+        if path.startswith(("coordination/", "packages/coordination/", "platform/coordination/")):
+            relative = path.split("coordination/", 1)[1]
+            if relative.startswith("src/"):
+                services.add("portal")
+            elif not (relative.startswith(("tests/", "integration/", "demo/", "adapters/"))
+                      or relative.endswith((".md", ".txt")) or relative == "pyproject.toml"):
+                return "full", ALL_SERVICES
+            continue
         if path.startswith("domains/german/"):
             services.update(("german", "system-bot"))
         elif path.startswith("domains/portuguese/"):
@@ -671,7 +696,7 @@ def classify(paths: list[str],
         elif path.startswith(GUILD_BACKEND_PREFIXES) or path in GUILD_BACKEND_FILES:
             services.add("portal")
         elif path in MC_RUNNER_PORTAL_FILES:
-            services.add("portal")                                   # the portal's dispatcher and agent_requests read these
+            services.add("portal")                                   # the portal's dispatcher and its witness read these
             if path in MC_RUNNER_SCHEDULER_FILES:
                 services.add("cos-scheduler")                        # the task service and worker load these with the dispatcher
         elif path.startswith(("core/", "utils/")):

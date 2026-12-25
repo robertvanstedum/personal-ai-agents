@@ -141,6 +141,15 @@ def test_answering_twice_is_idempotent_and_a_different_answer_is_refused(hist):
     assert len(lines(hist.root / "turns" / f"{cid}.jsonl")) == 2
 
 
+def test_a_failed_turn_can_keep_the_visible_reason(hist):
+    cid = hist.ensure_default()["conversation_id"]
+    hist.begin(send(cid))
+    failed = hist.fail(cid, "t-0a1b2c3d4e5f6a", "backend_error",
+                       reply_text="COS Agent A spending allowance was refused.")
+    assert failed["status"] == "failed" and failed["failure_code"] == "backend_error"
+    assert failed["reply_text"] == "COS Agent A spending allowance was refused."
+
+
 def test_a_late_reply_to_a_failed_turn_is_recovered(hist):
     cid = hist.ensure_default()["conversation_id"]
     hist.begin(send(cid))

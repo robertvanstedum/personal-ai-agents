@@ -82,6 +82,8 @@ class RunnerDoor:
         self.connect, self.principal, self.environment = connect, principal, environment
         self.reader, self.seats, self.task_env, self.scope = reader, seats, task_environment, scope
 
+        self._settled = set()
+
     # -- harness reads ---------------------------------------------------------------------------------------------
     def _rows(self, sql, args):
         from psycopg2.extras import RealDictCursor
@@ -136,10 +138,24 @@ class RunnerDoor:
                        session_id=None, runtime=RUNTIME)
 
     def settle(self, op, built) -> list:
-        task = self.reader.get("task", op["task_id"])
-        if task is None or not op["_items"]:
+        # Only skip a known terminal or superseded admission. Reopening
+        # increments the task fence. A new admission or effective fence gets
+        # a fresh read. Keep the builder matching pass above complete.
+        key = (op.get("operation_id"), op.get("card_id"), op["task_id"], op.get("fence"))
+        if not op["_items"] or key in self._settled:
             return []
-        if op.get("fence") is None or op["fence"] < task["fence_generation"]:
+        task = self.reader.get("task", op["task_id"])
+        if task is None:
+            return []
+        if op.get("fence") is None:
+            return []
+        if (op["fence"] < task["fence_generation"] or
+                (op["fence"] == task["fence_generation"] and
+                 task["state"] in ("completed", "failed", "canceled", "rejected"))):
+            if key[0] and key[1]:
+                if len(self._settled) >= 8192:
+                    self._settled.clear()
+                self._settled.add(key)
             # Admitted under an older fence (a correction or cancel came after): its results never reach the task,
             # whatever the card did (review M1). Its stop is the worker's stale-card revoke.
             return []

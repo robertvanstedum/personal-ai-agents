@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from flask import Flask
 
-from test_worker import env, _load, BACKEND  # noqa: F401
+from test_rooms_worker import env, _load, BACKEND  # noqa: F401
 from worker_helpers import FakeRelay, Session
 from services.rooms_worker.clients import Records
 from services.rooms_worker.journal import TurnJournal
@@ -59,6 +59,21 @@ def test_admit_returns_verified_facts_from_records(rig):
     assert facts['claim_id'] == turn['claim_id'] and isinstance(facts['room_generation'], str)
     assert {m['id'] for m in facts['members']} >= {'robert', 'cos'}
     assert facts['binding']['origin'] == 'meeting' and facts['binding']['audience'] == turn['room']
+
+
+
+def test_the_owner_is_matched_by_the_member_id_and_bound_by_the_installations_principal(rig):
+    """Staging, 23 December 2026: the installation's principal became the portal's signed id ("2") while Records still
+    names the owner by the member id. Every meeting turn was then refused. The two are now told apart."""
+    turn = running_turn(rig)
+    signed = RecordsMeetingVerifier(BACKEND, rig.verifier._token, principal='2', session=rig.verifier.session)
+    assert signed.admit(payload(turn, 'anything')) is None                      # one value for both: refused
+    split = RecordsMeetingVerifier(BACKEND, rig.verifier._token, principal='2', member='robert',
+                                   session=rig.verifier.session)
+    facts = split.admit(payload(turn, 'anything'))
+    assert facts is not None and facts['owner_private'] is True
+    assert facts['binding']['principal'] == '2'                                 # tools check the installation's principal
+    assert split.still_admitted(turn['id'], turn['claim_id'], facts['room_generation']) is True
 
 
 def test_wrong_claim_room_or_missing_claim_is_not_admitted(rig):
@@ -112,15 +127,14 @@ def test_an_answer_stays_out_of_a_room_that_changed_while_it_was_written(rig, tm
             with rig.store.connect() as db:
                 db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,?)", (turn['room'], 'rooms-worker-cos', 'contributor'))
         return SimpleNamespace(reply='From your private records: indigo')
-    app, cards = Flask(__name__), []
+    app = Flask(__name__)
     install(app, token_file=token, data_dir=tmp_path / 'ledger', verifier=rig.verifier, stop_turn=lambda t, reason: None,
-            run_turn=run_turn, room_proposal=lambda room: cards.append(room) or {'code': 'P-TEST'})
+            run_turn=run_turn)
     c, h = app.test_client(), {'Authorization': 'Bearer ' + 'x' * 48}
     body = payload(turn, 'CoS, please help me plan tomorrow.')
     for _ in range(2):                                                                     # a replay gives the same
         answer = c.post('/internal/guildhall/turn', json=body, headers=h).json
         assert answer['text'] == (HELD_BACK if joins else 'From your private records: indigo')
-        assert ('room_proposal' in answer) is not joins
 
 
 def test_guildhall_runs_only_admitted_turns_with_the_snapshot_text_and_binding(rig, tmp_path):

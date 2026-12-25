@@ -1,10 +1,10 @@
 // Build step: keep OpenClaw's helper threads alive between turns.
 //
-// OpenClaw 2026.9.6 stops two helpers about a minute after a turn, and the next turn waits 4 to 5 seconds while they
-// start again. Both times are constants in its code, with no setting:
-//   - Its cloud worker housekeeping runs every minute and closes the session transcript helper each time. CoS uses no
-//     cloud workers, so once a day is enough.
-//   - The agent database helper closes after a minute idle. 30 minutes is what OpenClaw gives its other database handles.
+// OpenClaw 2026.12.16 (index digest 66683153…, revision 012a4574) minifies the
+// cloud-worker housekeeping interval without spaces. That helper still runs
+// every minute and closes the session transcript helper; CoS uses no cloud
+// workers, so once a day is enough. The 2026.9.6 agent-database idle constant
+// IDLE_EXECUTION_MS is gone from this dist (idle is function-based now).
 //
 // The image pins OpenClaw by digest. Each line must be in exactly one top-level file of the name given, once, or the build
 // stops. It does not look for copies elsewhere: after an OpenClaw update, measure again before changing or removing this.
@@ -13,9 +13,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const CHANGES = [
-  { file: /^server-worker-placement-startup-.*\.mjs$/, from: "const WORKER_PLACEMENT_RECONCILE_INTERVAL_MS = 6e4;",
-    to: "const WORKER_PLACEMENT_RECONCILE_INTERVAL_MS = 864e5;" },
-  { file: /^openclaw-agent-execution-.*\.mjs$/, from: "const IDLE_EXECUTION_MS = 6e4;", to: "const IDLE_EXECUTION_MS = 18e5;" },
+  { file: /^server-worker-placement-startup-.*\.mjs$/, from: "const WORKER_PLACEMENT_RECONCILE_INTERVAL_MS=6e4;",
+    to: "const WORKER_PLACEMENT_RECONCILE_INTERVAL_MS=864e5;" },
 ];
 
 export function apply(dist) {

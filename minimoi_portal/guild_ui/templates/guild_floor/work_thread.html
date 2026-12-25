@@ -1,0 +1,69 @@
+{% extends 'guild_floor/_base.html' %}
+{% block title %}Work thread · Guild{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('.asset', filename='css/work_thread.css') }}">
+<script type="module" src="{{ url_for('.asset', filename='js/work_thread.js') }}"></script>{% endblock %}
+{% block main %}
+<div class="wt" id="wt" data-api="{{ url_for('.api_work_thread', cid=thread_cid) }}" data-seen="{{ url_for('.api_work_thread_seen', cid=thread_cid) }}" data-stop="{{ url_for('.api_work_thread_stop', cid=thread_cid) }}" data-resume="{{ url_for('.api_work_thread_resume', cid=thread_cid) }}" data-decide="{{ url_for('.api_work_thread_decide', cid=thread_cid) }}" data-conclude="{{ url_for('.api_work_thread_conclude', cid=thread_cid) }}" data-reopen="{{ url_for('.api_work_thread_reopen', cid=thread_cid) }}" data-brief="{{ url_for('.api_work_thread_ask_brief', cid=thread_cid) }}" data-correct="{{ url_for('.api_work_thread_ask_correct', cid=thread_cid) }}" data-cancel="{{ url_for('.api_work_thread_ask_cancel', cid=thread_cid) }}" data-delegation="{{ '1' if delegation else '0' }}" data-csrf="{{ csrf }}">
+  <header class="wt-head sticky">
+    <p class="small"><a href="{{ url_for('.work_list') }}">← All work</a></p>
+    <h1 id="title">Work thread</h1>
+    <p id="career" class="small" hidden>Career thread: your standing career rules go with every request to an agent. To end that, say “Take the career mark off this thread.” to Master Craftsman or add it here.</p>
+    <p id="presence" class="small"></p>
+    <p class="controls">
+      <button type="button" class="btn" id="stop" hidden>Stop all agents</button>
+      <button type="button" class="btn" id="resume" hidden>Resume</button>
+      <button type="button" class="btn-quiet" id="latest" hidden>Jump to latest</button>
+      <span id="held" class="small" role="status"></span>
+    </p>
+    <p id="attention" class="wt-attention" role="status" hidden></p>
+  </header>
+  <p id="empty" class="small" hidden>No work thread yet. Ask Codex or Claude Code in the conversation and it starts here.</p>
+  <p id="loading" class="small" role="status">Reading the thread…</p>
+  <p class="controls"><button type="button" class="btn-quiet" id="earlier" hidden>Show earlier messages</button></p>
+  <ol id="messages" aria-live="polite"></ol>
+  <p class="controls"><button type="button" class="btn-quiet" id="collapse" hidden>Hide older messages</button></p>
+  <ul id="waiting"></ul>
+  <section id="proposals" class="card" hidden>
+    <h2 class="h2">Proposed actions</h2>
+    <ul></ul>
+    <p id="decided" role="status"></p>
+  </section>
+  <section id="outcome" class="card" hidden>
+    <h2 class="h2">Conclusion</h2>
+    <p id="outcome-said" class="wt-body"></p>
+    <p id="outcome-meta" class="meta"></p>
+    <p class="controls">
+      <button type="button" class="btn" id="confirm" hidden>Confirm</button>
+      <button type="button" class="btn-quiet" id="not-yet" hidden>Not yet</button>
+    </p>
+    <details id="own">
+      <summary>Conclude in your own words</summary>
+      <label for="words">What did this come to?</label>
+      <textarea id="words" rows="2" maxlength="2000"></textarea>
+      <button type="button" class="btn" id="conclude">Conclude</button>
+    </details>
+    <div id="again" hidden>
+      <label for="reason">Why reopen it?</label>
+      <textarea id="reason" rows="2" maxlength="500"></textarea>
+      <button type="button" class="btn" id="reopen">Reopen</button>
+    </div>
+    <p id="concluded" role="status"></p>
+  </section>
+  <p id="reached" class="small"></p>
+  <form id="add" hidden>
+    <label for="text">Add to the thread. Whoever is asked next reads it.</label>
+    <textarea id="text" rows="3" maxlength="16000"></textarea>
+    <p class="controls"><button type="submit" class="btn">Add note</button><span id="status" class="small" role="status"></span></p>
+  </form>
+  <form id="brief" hidden>
+    <label for="brief-text">Send the same brief to the agents you tick. This is a new ask, not a note.</label>
+    <textarea id="brief-text" rows="3" maxlength="16000"></textarea>
+    <p class="controls">
+      <label><input type="checkbox" name="to" value="codex"> Codex</label>
+      <label><input type="checkbox" name="to" value="claude-code"> Claude Code</label>
+      <button type="submit" class="btn">Send brief</button>
+      <span id="brief-status" class="small" role="status"></span>
+    </p>
+  </form>
+</div>
+{% endblock %}

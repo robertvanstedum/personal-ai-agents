@@ -1,0 +1,95 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review desk · Native coordination</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f5ee;color:#153b37;font:16px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;margin:0}
+header,main{width:min(1080px,92%);margin:auto}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding:24px 0;border-bottom:1px solid #cbd4c9}b{font-weight:625}.logo{display:inline-block;background:#155b4d;color:white;border-radius:9px;padding:4px 10px;margin-right:10px}
+small,.sub,time{font-size:13px;color:#45635b}.label{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:1.5px;text-transform:uppercase;color:#476359}
+h1,h2{font-family:Georgia,serif;font-weight:400;letter-spacing:-.03em;margin:0}h1{font-size:clamp(40px,6vw,62px)}h2{font-size:30px;line-height:1.25;margin:12px 0}
+main{padding:30px 0}.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:22px;margin:25px 0}
+section,aside{padding:clamp(18px,3vw,32px);border:1px solid #d5ddd2;border-radius:17px;background:#fff;overflow-wrap:anywhere}
+aside{background:#edf1e8}button,textarea,select{font:inherit;border-radius:9px;padding:11px 16px}button{cursor:pointer;background:#155b4d;color:#fff;border:none;font-weight:550}button:hover{background:#0c463a}
+button:disabled{opacity:.55}button.alt,select{background:transparent;color:#234e44;border:1px solid #becbbf;font-size:14px}select{max-width:100%}
+textarea{display:block;width:100%;min-height:106px;resize:vertical;background:#fafbf8;border:1px solid #a4b8ad;color:inherit;margin:18px 0}
+[hidden]{display:none!important}#stop{background:transparent;color:#963f27}#question,#answer{white-space:pre-wrap}
+#answer{border-left:3px solid #89aa92;padding-left:15px}#error{color:#a33412}#events{padding-left:21px}
+li{border-left:1px solid #bccdbc;padding:5px 0 14px 14px}li::marker{color:#116751;font:13px ui-monospace,monospace}
+time{display:block}#status{background:#d7eddb;border-radius:20px;padding:5px 13px;font-size:13px}
+#code{display:block;font:600 17px ui-monospace,monospace;color:#8e4618;user-select:all}
+@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding-top:18px}header{padding:14px 0}}
+</style>
+<header><b><span class="logo">↗</span>Native coordination</b><span class="label">v1.0 · Local exercise</span></header>
+<main><div class="bar"><h1>Review desk</h1><div><select id="recent" aria-label="Recent cases"></select> <button id="fresh" class="alt">New review</button></div></div>
+<div class="sub">You play each role. Use sample text only. All work stays in this local PostgreSQL lab.</div>
+<div class="grid"><section>
+<div class="bar"><span id="seat" class="label"></span><span id="status"></span></div>
+<p id="question"></p><p id="answer" hidden></p><h2 id="title"></h2><p id="hint"></p><span id="code"></span>
+<textarea id="entry" aria-label="Review input" maxlength="3500"></textarea>
+<p id="error" role="alert"></p><div class="bar"><button id="go"></button><button id="stop">Stop review</button></div>
+</section><aside><div class="bar"><b>Decision history</b><button id="reload" class="alt">Refresh</button></div><ol id="events"></ol><small id="ref"></small></aside></div>
+<div class="sub">The lead owns the outcome. The approver authorizes a single offer. The verifier checks the result digest, and the lead judges its substance.</div>
+</main>
+<script nonce="__NONCE__">
+const $=id=>document.getElementById(id), seats={chief_demo:'Lead',planner_demo:'Coordinator',owner_demo:'Approver',reviewer_demo:'Reviewer',checker_demo:'Python verifier'}
+const phases={
+new:['Lead','What needs a review?','Describe one question for an independent reviewer.','Can we index technology and policy research together?','request','Request review'],
+requested:['Coordinator','Take the assignment','The lead stays accountable for the outcome.',null,'assign','Accept assignment'],
+assigned:['Coordinator','Choose the deferred reviewer','Record why this is the right reviewer.','The preferred reviewer is offline. The deferred reviewer has access to this sample.','offer','Propose reviewer'],
+offered:['Approver','Authorize this handoff','Check the proposed reviewer and reason in the history. Type the full confirmation shown below.','','approve','Approve handoff'],
+queued:['Reviewer','Pick up the review','Only the designated reviewer can claim this assignment.',null,'claim','Claim review'],
+claimed:['Reviewer','Return your recommendation','The submitted answer is stored with its SHA-256 digest.','Use one catalogue with topic tags and separate source permissions.','return','Submit answer'],
+returned:['Python verifier','Check the returned text','An independent login recomputes the digest.',null,'verify','Verify integrity'],
+verified:['Lead','Accept the result','Explain why this recommendation answers the question.','The approach supports both categories and respects source permissions.','accept','Accept result'],
+accepted:['Lead','Review complete','The full history and result are available after restart.'],
+held:['Lead','On hold','Pickup already happened. Investigate before taking any further action.'],
+withdrawn:['Lead','Review withdrawn','The assignment is closed.']};
+let current=null,busy=false,work,cmd
+function recent(){
+ const ids=JSON.parse(localStorage.getItem('cases')||'[]')
+ $('recent').replaceChildren(new Option('Recent reviews',''),...ids.map(id=>new Option(id.slice(0,8),id)))
+ $('recent').value=current?work:''
+}
+function render(value){
+ current=value;work=value?.id||crypto.randomUUID();cmd=crypto.randomUUID()
+ const phase=value?.phase||'new', [role,title,hint,text,action,label]=phases[phase]
+ $('seat').textContent=role;$('title').textContent=title;$('hint').textContent=hint;$('status').textContent=phase
+ $('entry').hidden=text==null;$('entry').value=text||'';$('code').textContent=value?.approval?'Yes '+value.approval:''
+ $('question').textContent=value?.brief||'';$('answer').hidden=!value?.answer;$('answer').textContent=value?.answer||''
+ $('go').hidden=!action||!!value?.blocked;$('go').textContent=label||'';$('stop').hidden=!value||!action
+ $('ref').textContent=value?'Case '+work+' · revision '+value.revision:'Your first decision will appear here.'
+ $('events').replaceChildren()
+ for(const e of value?.history||[]){
+  const li=document.createElement('li'), t=document.createElement('time')
+  t.textContent=new Date(e.at).toLocaleString()
+  li.append(seats[e.actor]+' · '+e.phase,t)
+  if(e.reason)li.append(e.reason)
+  $('events').append(li)
+ }
+ $('error').textContent=value?.blocked?'The grant or review window is closed.':''
+ if(value){
+  localStorage.setItem('cases',JSON.stringify([work,...JSON.parse(localStorage.getItem('cases')||'[]').filter(id=>id!==work)].slice(0,100)))
+  location.hash=work
+ }else history.replaceState(null,'','/')
+ recent()
+}
+async function send(action,id=work){
+ if(busy)return
+ const rev=current?.revision||0
+ if(action==='stop'&&!confirm('Stop this review? Claimed work will be held for investigation.'))return
+ busy=true;document.querySelectorAll('button,select').forEach(b=>b.disabled=true)
+ try{
+ const response=await fetch('/case',{method:'POST',headers:{'Content-Type':'application/json','X-Lab':'__NONCE__'},
+ body:JSON.stringify({id,command:action==='stop'?crypto.randomUUID():cmd,read:action==='read',revision:rev,action,text:action==='stop'?'Lead requested a stop':$('entry').value})})
+ if(response.status===409){$('error').textContent='Request refused. Check the text or confirmation and refresh if the case changed.';return}
+ if(!response.ok)throw Error()
+ const data=await response.json()
+ if(!data)throw Error()
+ render(data)
+ }catch{$('error').textContent='Confirmation unavailable. Refresh this case before continuing. Case '+id}
+ finally{busy=false;document.querySelectorAll('button,select').forEach(b=>b.disabled=false)}
+}
+$('go').onclick=()=>send(phases[current?.phase||'new'][4]);$('fresh').onclick=()=>render(null)
+$('stop').onclick=()=>send('stop');$('reload').onclick=()=>send('read')
+$('recent').onchange=e=>e.target.value?send('read',e.target.value):render(null)
+const initial=location.hash.slice(1);render(null);if(initial)send('read',initial)
+</script></html>

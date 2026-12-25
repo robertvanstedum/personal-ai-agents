@@ -14,6 +14,7 @@
       "minimoi_web_fetch",
       "minimoi_open_card",
       "minimoi_vault_search",
+      "minimoi_shared_lookup",
       "minimoi_issue_comment",
       "minimoi_issue_create",
       "minimoi_issue_update",
@@ -42,11 +43,14 @@
       "minimoi_agent_status",
       "minimoi_agent_watch",
       "minimoi_agent_ask",
+      "minimoi_thread_ask",
+      "minimoi_escalate",
       "minimoi_agent_request",
       "minimoi_agent_request_withdraw",
       "minimoi_build_log_add",
       "minimoi_build_log_search",
       "minimoi_build_log_add_to",
+      "minimoi_build_log_set_status",
       "minimoi_career_trial",
       "minimoi_recall",
       "minimoi_publish_update",
@@ -73,7 +77,9 @@
       "minimoi_live_status",
       "minimoi_work_status",
       "minimoi_build_log_view",
-      "minimoi_build_log_item"
+      "minimoi_build_log_item",
+      "minimoi_agent_notes",
+      "minimoi_work_threads"
     ]
   },
   "configSchema": {
@@ -99,7 +105,7 @@
       },
       "tools": {
         "type": "array",
-        "maxItems": 70,
+        "maxItems": 76,
         "items": {
           "type": "string"
         }

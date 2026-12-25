@@ -18,6 +18,9 @@ proposed, and then the platform acts and verifies:
   access_invite      a Meu Português guest request is recorded and granted through guest_requests.grant;
                      the temporary password goes only to the invitee's approval email (and, if that
                      fails, the owner's Telegram notice, as on the Operate grant path), never to a reply
+  build_log_status   one Build Log item set to cancelled, superseded or deferred, with MC's note, exactly as the card
+                     showed (GitHub issue 950); only a yes that names the proposal's code changes it, an item that
+                     changed since the card changes nothing, and the new status is verified by read-back
 
 Effects outside the database commit their dispatched receipt first; uncertainty
 never permits blind retry. When exact local job readback is wired, approval and
@@ -44,10 +47,15 @@ _log = logging.getLogger("mc_tools")
 KINDS = {"lesson": "lessons.adopt", "guest_reject": "guest.reject_request", "issue_comment": "issue.comment",
          "issue_create": "issue.create", "issue_update": "issue.update",
          "data_repair": "issue.create_data_repair", "delegate_research": "delegate.start_research",
-         "access_invite": "access.invite_user", "delegate_build": "delegate.start_build"}
+         "access_invite": "access.invite_user", "delegate_build": "delegate.start_build",
+         "build_log_status": "guild.build_log.set_status"}
 # Kinds a plain "yes" never approves, whatever turn it comes in: the owner names the code (Robert, 27 Nov 2026, #693:
-# "a plain yes is easy to give by accident"). A build is public, paid work on a branch.
-NAMED_ONLY_KINDS = frozenset({"delegate_build"})
+# "a plain yes is easy to give by accident"). A build is public, paid work on a branch. A Build Log status change
+# (GitHub issue 950) takes an item out of the working views on an agent's proposal.
+NAMED_ONLY_KINDS = frozenset({"delegate_build", "build_log_status"})
+# What a plain yes to such a kind is answered with: (why the code is needed, what the yes with the code does).
+NAMED_ONLY_WORDS = {"delegate_build": ("A build starts only when you name its code.", "start"),
+                    "build_log_status": ("A Build Log status change is made only when you name its code.", "approve")}
 _YES = re.compile(r"^(?:yes|yes,?\s+please|ja|ja,?\s+bitte|yep|yeah|ok(?:ay)?|sure|go\s+ahead|do\s+it|please\s+do|confirm(?:ed)?|"
                   r"approve(?:d)?)(?:[,.!]?\s+(?:please|thanks|thank\s+you|do\s+it|go\s+ahead))?\s*[.!]?$", re.I)
 _NO = re.compile(r"^(?:no|nope|no,?\s+thanks|cancel|don['’]t|do\s+not|never\s*mind)\s*[.!]?$", re.I)
@@ -255,7 +263,7 @@ def _reply(text, state, **extra):
 class ToolProposals:
     def __init__(self, connect, *, principal: str, environment: str, start_research=None, invite=None, start_build=None, runner_away=None,
                  file_issue=None, comment_issue=None, update_issue=None, guest_rejects: bool = False, lessons=None,
-                 read_shown=None, lookup_job=None, job_blocked=None,
+                 read_shown=None, lookup_job=None, job_blocked=None, set_build_log_status=None,
                  display_tz: str = offers.DISPLAY_TZ, clock=None, policy=None, admission=None):
         """``file_issue(title, body) -> (state, number | None)`` and ``comment_issue(number, body) -> (state, id)``;
         state is created | refused | unknown. ``guest_rejects`` switches on the guest reject (a local effect).
@@ -273,6 +281,9 @@ class ToolProposals:
         self.comment_issue, self.guest_rejects, self.lessons = comment_issue, guest_rejects, lessons
         # update_issue(number, fields) -> (state, number | None): one PATCH of an issue; state as for file_issue.
         self.update_issue = update_issue
+        # set_build_log_status(proposal) -> (state, detail): core.mc_tools.build_log_status.applier over the live Build
+        # Log, or None where there is none (GitHub issue 950); state is set | refused | unknown.
+        self.set_build_log_status = set_build_log_status
         # read_shown(conversation_id, note_key) -> note | None: finishes a publication a crash interrupted (§9.1).
         self.read_shown, self.display_tz = read_shown, display_tz
         # clock(cur) -> the approval's "now": the database clock, injectable so the offer-expiry boundary can be tested
@@ -439,7 +450,8 @@ class ToolProposals:
                     cur.execute("SELECT * FROM guild.mc_tool_proposals WHERE proposal_id=%s", (p["proposal_id"],))
                     p = cur.fetchone()                 # reconciled just now: re-read its published time
                 if p is not None and code is None and p["kind"] in NAMED_ONLY_KINDS:
-                    return _reply(f"A build starts only when you name its code. Reply “yes {p['code']}” to start "
+                    why, verb = NAMED_ONLY_WORDS[p["kind"]]
+                    return _reply(f"{why} Reply “yes {p['code']}” to {verb} "
                                   f"proposal {p['code']} (it is shown above), or “no” to drop it. Nothing was done.",
                                   "needs_code", proposal=p["code"])
                 # A plain yes approves only what the platform showed in the turn just before, and never a
@@ -473,6 +485,7 @@ class ToolProposals:
                         "guest_reject_batch": self.guest_rejects or None, "issue_comment": self.comment_issue,
                         "issue_create": self.file_issue, "issue_update": self.update_issue,
                         "data_repair": self.file_issue, "delegate_research": self.start_research,
+                        "build_log_status": self.set_build_log_status,
                         "access_invite": self.invite, "delegate_build": self.start_build}
             if handlers[p["kind"]] is None:
                 if p["state"] == "pending":
@@ -556,6 +569,8 @@ class ToolProposals:
             return self._run_research(effect, proposal)
         if proposal["kind"] == "delegate_build":
             return self._run_build(effect, proposal)
+        if proposal["kind"] == "build_log_status":
+            return self._run_build_log_status(effect, proposal)
         return self._run_invite(effect, proposal)
 
     def _guest_reject(self, conn, cur, p, context, intent, turn_key):
@@ -790,6 +805,36 @@ class ToolProposals:
             return _reply(f"Issue #{number} was not changed." + github_refusal(state), "failed",
                           receipt_id=str(receipt["receipt_id"]))
         return _reply(f"Issue #{number} updated.", "verified", issue=number, receipt_id=str(receipt["receipt_id"]))
+
+    def _run_build_log_status(self, effect, p):
+        """GitHub issue 950: the approved status change, through the Build Log store and read back. The receipt ends
+        verified (the item has the new status), failed (refused: nothing changed) or unknown, and is never retried."""
+        from .build_log_status import REFUSALS
+        pay = p["payload"]
+        number, to = pay["item_id"], pay["status"]
+        try:
+            state, detail = self.set_build_log_status(p)
+        except Exception:
+            _log.exception("mc tool build log status: outcome unknown")
+            state, detail = "unknown", {}
+        if state == "unknown":
+            self._unknown(effect)
+            return _reply(f"I sent the status change for Build Log #{number} but cannot confirm it was made. Do not ask "
+                          "again yet; open the item on the Build Log first.", "unknown", item_id=number)
+        reason = detail.get("reason") if state != "set" else None
+        outcome = {"state": state, "item_id": number, "status": to,
+                   **{k: v for k, v in detail.items() if k in ("reason", "result", "note_kept", "store_receipt")}}
+        receipt = self._finish(effect, "build_log_status", outcome, state == "set")
+        if state != "set":
+            return _reply(f"Build Log #{number} was not changed: {REFUSALS.get(reason, REFUSALS['build_log_refused'])}. "
+                          "Nothing was saved. Ask me to propose it again if you still want it.", "failed",
+                          code=reason or "build_log_refused", item_id=number, receipt_id=str(receipt["receipt_id"]))
+        note = ("The note is on the item as a comment." if detail.get("note_kept") else
+                "The note could NOT be added to the item as a comment; it is on the card above, so add it by hand if "
+                "you want it kept there.")
+        return _reply(f"Build Log #{number} is now {to} (it was {pay.get('from_status') or 'none'}), verified by "
+                      f"read-back. {note}", "verified", item_id=number, status=to,
+                      note_kept=bool(detail.get("note_kept")), receipt_id=str(receipt["receipt_id"]))
 
     def _run_comment(self, effect, p):
         number = p["payload"]["number"]

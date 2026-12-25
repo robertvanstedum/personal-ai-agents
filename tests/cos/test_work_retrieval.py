@@ -145,6 +145,37 @@ def test_search_skips_unsupported_and_oversized_files(
     assert {hit.relative_path for hit in outcome.hits} == {"current-resume.md"}
 
 
+def test_read_source_renders_granted_docx_and_pdf(
+    career_accumulation: Accumulation, career_sources: Path
+):
+    """professional documents use the authorized renderer, not UTF-8 decode"""
+    from core.shared_files.artifacts import generate
+
+    docx = generate("docx", "Cedar and Pine product launches")
+    pdf = generate("pdf", "Cedar and Pine product launches")
+    (career_sources / "resumes" / "product.docx").write_bytes(docx)
+    (career_sources / "resumes" / "product.pdf").write_bytes(pdf)
+    word = career_accumulation.read_source("career", "resumes", "product.docx")
+    pages = career_accumulation.read_source("career", "resumes", "product.pdf")
+    assert "Cedar and Pine product launches" in word.content
+    assert "Cedar and Pine product launches" in pages.content
+    assert word.sha256 == sha256_file(career_sources / "resumes" / "product.docx")
+    assert pages.sha256 == sha256_file(career_sources / "resumes" / "product.pdf")
+    assert word.bytes == len(docx)
+    assert pages.bytes == len(pdf)
+
+
+def test_plain_text_reader_still_refuses_other_binaries(
+    career_accumulation: Accumulation, career_sources: Path
+):
+    """widening document read does not open the UTF-8 reader to arbitrary files"""
+    from domains.cos.work.confine import UnsupportedMedia
+
+    (career_sources / "resumes" / "scan.png").write_bytes(b"\x89PNG not a document")
+    with pytest.raises(UnsupportedMedia):
+        career_accumulation.read_source("career", "resumes", "scan.png")
+
+
 def test_read_source_returns_content_hash_and_size(
     career_accumulation: Accumulation, career_sources: Path
 ):

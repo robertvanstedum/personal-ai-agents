@@ -105,6 +105,8 @@ REFUSED_WORDS = {
     "tool_argument_invalid": "One of those tool arguments is not allowed. Nothing was done.",
     "host_observation_invalid": "The host measurement could not be checked, so I am not reporting it.",
     "tool_unavailable": "That tool is not switched on here. Nothing was done.",
+    "work_threads_off": "Work threads are off here. Nothing was read, and what is on any thread is unknown: say so, and do "
+                        "not answer as if there were none.",
     # Recall's own reasons (#881): the switch, and where it is set, so an off switch is never mistaken for a fault.
     "recall_off": "Recall is switched off on this host: the portal setting MINIMOI_MC_RECALL is not 1 (on production and "
                   "staging docker-compose.prod.yml sets it from MINIMOI_MC_TOOLS). Nothing was read; tell Robert, "
@@ -147,6 +149,9 @@ REFUSED_WORDS = {
     "tool_run_not_bound": "This call does not belong to Robert's current turn. Nothing was done.",
     "tool_read_only": "Robert asked by voice for a lookup only, so nothing was changed. Answer from what you can read, "
                       "and tell him that a change needs him to ask for it, so he can confirm it.",
+    # The room shows these words under MC's reply too, so they speak to the owner as well as to MC.
+    "tool_meeting_read_only": "Nothing is changed from a meeting, so nothing was done. Actions are asked for and confirmed "
+                              "in the private chat with MC.",
     "tool_turn_stopped": "Robert stopped this turn, so no tool runs for it any more. Nothing was done.",
     "tool_runtime_replaced": "MiniMoi could not match this call's runtime process to the process bound to this turn "
                              "and currently registered. This call was blocked. This does not establish why the "
@@ -326,6 +331,11 @@ def result(status, code, message, data=None) -> dict:
 
 
 CARD_MAX = 4000                   # guild.floor_messages keeps no longer platform note
+# The card's words for a kind that only a yes naming its code approves (proposals.NAMED_ONLY_KINDS): what that yes
+# does, and why a plain yes is not offered.
+NAMED_ONLY_CARD = {"delegate_build": ("start it", "A build always needs its code: a plain “yes” starts nothing."),
+                   "build_log_status": ("make this change", "A Build Log status change always needs its code: a plain "
+                                        "“yes” changes nothing.")}
 # On every card whose text MC wrote as fact. The platform checks who may post and where, never whether the text is true: on
 # 8 December an approved issue gave a cause nobody had looked up, and both partners later repeated it as the record.
 NOT_CHECKED = "Not checked against a record: the text below is Master Craftsman's own account."
@@ -398,6 +408,8 @@ class ToolService:
         # agent_ask(conversation_id, note_text, note_request_id, to) -> (made, words), with agent_ask.check(note_text,
         # to) -> None | (code, words): the front door (portal wiring, AgentAsker), or None while asking the agents is off.
         self.agent_ask = agent_ask
+        self.escalations = None      # MC's side of the escalation record (escalations.Escalator); set by the wiring
+        self.thread_ask = None                        # work_threads.ThreadAsker, set by the portal wiring; None: off
         self.build_log = build_log                    # domains.guild.queue_store.QueueStore (the Build Log), or None
         # activity_update: core.activity.writer.ActivityWriter for guild-build's update part (CoS 1.2 spec section 4.4),
         # or None while MC's build update is off.
@@ -446,10 +458,11 @@ class ToolService:
                                 instance_id=caller.instance_id,
                                 allowed_agents=self.allowed_agents,
                                 principal=self.principal, environment=self.environment)
-        from . import read_only
-        if not read_only.allowed(b.note_request_id, caller.tool):
-            _log.info("mc tool %s refused: tool_read_only", caller.tool)
-            raise NotBound("tool_read_only")
+        from . import read_only, card_reads
+        if not card_reads.allowed(b, caller.tool) or not read_only.allowed(b.note_request_id, caller.tool):
+            code = read_only.reason(getattr(b, "note_request_id", None))
+            _log.info("mc tool %s refused: %s", caller.tool, code)
+            raise NotBound(code)
         from core.pending_actions.draft import DraftRefused, admit_mc
         try:
             admit_mc(b.note_request_id, caller.tool)   # a draft may propose; it may not act
@@ -762,6 +775,29 @@ class ToolService:
             return refused("tool_unavailable")
         return self._reading(caller, lambda: self.readings.build_log_item(args["number"]))
 
+    def _work_threads(self, args, caller, observation):
+        """specs/mm13-path2.md section 1. Only threads MC is on; a refusal says what to send, and no thread is guessed."""
+        from . import work_threads_read
+        threads = getattr(self.readings, "threads", None)
+        if threads is None or not threads.on():
+            return refused("work_threads_off")
+        try:
+            asked = work_threads_read.check(args)
+            return self._reading(caller, lambda: self.readings.work_threads(**asked))
+        except work_threads_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+
+    def _agent_notes(self, args, caller, observation):
+        """specs/mm13-path2.md section 17. A register that cannot be reached is an answer that says so, not a refusal."""
+        from . import agent_notes_read
+        if getattr(self.readings, "notes", None) is None:
+            return refused("tool_unavailable")
+        try:
+            asked = agent_notes_read.check(args)
+            return self._reading(caller, lambda: self.readings.agent_notes(**asked))
+        except agent_notes_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+
     def _reading(self, caller, read):
         """INIT-2026-0029 block 3: one read-only reading. Titles and request words were written by others: the turn and
         the conversation are marked before it is read, as for a GitHub read."""
@@ -819,6 +855,46 @@ class ToolService:
                     (self.principal, self.environment, b.conversation_id))
         state, message, data = self.vault_search.search(args)
         return result("done" if state == "ok" else "refused", "vault_read" if state == "ok" else state, message, data)
+
+    def _shared_lookup(self, args, caller, observation):
+        """T12: sealed Harbor Planning snapshots via host_inject. Read-only, synthetic, no live git."""
+        from core.shared_files.host_inject import adapter as planning_adapter
+        from core.shared_files.host_inject import enabled as planning_enabled
+        from core.shared_files.host_inject import journal as planning_journal
+        from core.shared_files.host_inject import kwargs as planning_kwargs
+        from core.shared_files.host_lookup import mc_lookup
+        if not planning_enabled():
+            return refused("tool_unavailable")
+        with self._tx() as conn:
+            self._bind(conn, caller)
+        sealed = dict(
+            session_key=caller.session_key, agent_id=caller.agent_id,
+            allowed_agents=self.allowed_agents, principal=self.principal, environment=self.environment,
+            run_id=caller.run_id, tool_call_id=caller.tool_call_id, instance_id=caller.instance_id,
+        )
+        try:
+            hits = mc_lookup(
+                planning_adapter(self.principal), self._tx, sealed,
+                lambda b: b.principal == self.principal and b.environment == self.environment,
+                caller.rule.max_operations_per_turn,
+                {key: args[key] for key in ("planning", "view") if key in args},
+                calls=planning_journal(), deliver=lambda _binding, result: result, **planning_kwargs(),
+            )
+        except PermissionError:
+            return result("refused", "lookup_denied", "Planning lookup was refused, so nothing was read.", {})
+        except LookupError:
+            return result("refused", "lookup_unavailable", "That Planning view is not available.", {})
+        except ValueError:
+            return result("refused", "arguments_invalid", "Name the planning id and view, so nothing was read.", {})
+        except Exception:
+            _log.exception("mc tool minimoi_shared_lookup: outcome unconfirmed")
+            return result("unknown", "tool_outcome_unconfirmed",
+                          "Read could not be confirmed. No mutation was requested. You may retry this read; do not infer its result.",
+                          {})
+        rows = [{"source": hit.source, "version": hit.version, "revision": hit.revision,
+                 "checked": hit.checked, "topic": hit.topic}
+                for hit in hits]
+        return result("done", "ok", "Planning lookup complete.", {"hits": rows})
 
     def _open_card(self, args, caller, observation):
         """#553: one of MC's cards (its pinned persona's skills, the handbook's engineering skill), read-only, by name only.
@@ -939,6 +1015,40 @@ class ToolService:
             return self._pending_tool_proposal(conn, b, "issue_update", payload,
                                                effects.request("issue.propose_update", payload), words)
 
+    def _build_log_set_status(self, args, caller, observation):
+        """GitHub issue 950: propose one Build Log item's status as cancelled, superseded or deferred. It changes nothing:
+        the platform shows Robert the item's number, title, current status, the new status and the note, and only his yes
+        naming the proposal's code makes the change (core/mc_tools/proposals.py). It refuses an item that is missing,
+        that changed since MC read it, or that already has that status."""
+        if self.build_log is None:
+            return refused("tool_unavailable")
+        from domains.guild.queue_store import content_digest
+        from . import build_log_status
+        number = args["item_id"]
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+            try:
+                found = build_log_status.find(self.build_log, number)
+            except Exception:
+                _log.exception("mc tools: build log unreadable for a status proposal")
+                return result("refused", "build_log_unreadable", "The Build Log can't be read just now, so nothing was "
+                              "proposed. Tell Robert.")
+            if found is None:
+                return result("refused", "item_not_found", f"There is no Build Log item #{number}, so nothing was proposed.")
+            if content_digest(found) != args["revision"]:
+                return result("refused", "item_changed_since_read", f"Build Log #{number} changed after you read it, so "
+                              "nothing was proposed. Read the current item with minimoi_build_log_item, then propose again.")
+            if found.get("status") == args["status"]:
+                return result("refused", "already_that_status", f"Build Log #{number} is already {args['status']}, so "
+                              "nothing was proposed. Tell Robert.")
+            # The title and the status he is shown are the stored ones, never MC's; the apply step checks both again.
+            payload = {"item_id": number, "status": args["status"], "note": args["note"], "revision": args["revision"],
+                       "title": found.get("spec_title"), "from_status": found.get("status"),
+                       "environment": self.environment, "agent": caller.agent_id}
+            return self._pending_tool_proposal(conn, b, "build_log_status", payload,
+                                               effects.request("guild.build_log.propose_status", payload),
+                                               build_log_status.card_words(payload), named_only=True)
+
     def _data_repair_ticket(self, args, caller, observation):
         """Propose a public data-repair ticket naming guest requests by ref only (no names or emails)."""
         if not self.tickets:
@@ -1027,8 +1137,9 @@ class ToolService:
         pending offer is reported, never silently replaced. The offer is committed 'prepared', posted under its
         deterministic note key, read back, and only then 'published' (spec §9.1, A04).
 
-        ``named_only``: this kind is approved only by a yes that names its code (a build, #693), so the card never
-        offers a plain yes; core/mc_tools/proposals.py enforces the same rule from the proposal's kind.
+        ``named_only``: this kind is approved only by a yes that names its code (a build, #693; a Build Log status
+        change, GitHub issue 950), so the card never offers a plain yes; core/mc_tools/proposals.py enforces the same
+        rule from the proposal's kind. The kind must have its words in NAMED_ONLY_CARD.
 
         ``cant_start``: the runner is away. The card (whose ``words`` open with it) offers to queue or not now, and the
         model is told to say it first."""
@@ -1065,9 +1176,9 @@ class ToolService:
         until = offers.expiry_words(expires_at, self.display_tz)
 
         def card_for(code):
-            reason = ("A build always needs its code: a plain “yes” starts nothing." if named_only else
+            reason = (NAMED_ONLY_CARD[kind][1] if named_only else
                       _code_reason(code, isolated=self.isolated_runtime, tainted=tainted, untrusted_turn=untrusted_turn))
-            how = (f"Reply “yes {code}” to start it" if named_only else f"Reply “yes {code}” to approve" if untrusted
+            how = (f"Reply “yes {code}” to {NAMED_ONLY_CARD[kind][0]}" if named_only else f"Reply “yes {code}” to approve" if untrusted
                    else f"Reply “yes” as your next message (or “yes {code}”)")
             no = "or “no”"
             if cant_start:
@@ -1381,7 +1492,8 @@ class ToolService:
 
     def _register_effect(self, caller, b, op, capability, canonical, write, code):
         """Tier-2 file effect on MC's work register (§10.1): dispatched receipt first, the store's own request-id
-        idempotent save, read-back by that request id, then the receipt finished. A retry never saves twice."""
+        idempotent save, read-back by that request id, then the receipt finished. A retry never saves twice
+        and answers with the first save's reference and revision, however much later it comes."""
         from core.work_registers import RegisterRefused, RegisterUncertain
         req = effects.request(capability, canonical)
         effect = lease = None
@@ -1400,7 +1512,10 @@ class ToolService:
                 # The card may be on disk: that is "unknown" below, never a refusal that invites a second one.
                 if isinstance(exc, RegisterUncertain) or str(exc) == "register_prior_publication_uncertain":
                     raise
-                refusal = str(exc)
+                # ``op`` is made from the whole request, so a save already kept under it is this same request. Only the
+                # composed card differs (the second it was observed, the day it closed): the first save is the answer.
+                if str(exc) != "register_idempotency_conflict":
+                    refusal = str(exc)
         except Exception:
             _log.exception("mc tools: register %s outcome unknown", capability)
             if effect is not None:
@@ -1439,6 +1554,30 @@ class ToolService:
                                               "undo": {"reference": ref_id, "revision": revision} if code == "recorded"
                                               else None, "receipt_id": str(receipt["receipt_id"])})
 
+    def _work_ask(self, args, caller, bound, text, to, handoff_work):
+        """A handoff whose record is the coordinator: the model names a recipient and which work; the words are the
+        owner's. With the setting on and the record unusable nothing is sent, and the earlier route is not used."""
+        try:
+            with self._tx() as conn:
+                self._bind_again(conn, caller, bound)
+                made = handoff_work.propose(self.agent_ask.asks, self.principal, bound.conversation_id,
+                                            bound.note_request_id, text, to, args["title"])
+        except handoff_work.Refused as exc:
+            return result("refused", "handoff_clarify", str(exc) + " Nothing sent.")
+        except Exception as exc:
+            _log.warning("work handoff held %s", type(exc).__name__)
+            return result("refused", "handoff_clarify", "The work record could not be used. Nothing sent.")
+        if made["kind"] == "note":
+            return result("done", "work_note_added", "Added to " + made["work"] + ". Nothing sent. " +
+                          ("The owner must approve the updated card." if made["cards"] else
+                           "No offer is waiting; send it to a recipient when the owner asks."),
+                          {"work": made["work"], "cards": made["cards"]})
+        return result("done", "card_proposed",
+                      "Nothing sent. Open Handoff " + made["card"] + " for the full preview and owner approval. "
+                      "recorded_text is exactly what will be sent. Do not rewrite it. Chat cannot approve.",
+                      {"card": made["card"], "recipient": made["recipient"], "work": made["work"],
+                       "recorded_text": made["text"]})
+
     # ── tier 2: Robert's own message handed to his agents (the front door, OPS-2026-10-27) ───────────────────────
     def _agent_ask(self, args, caller, observation):
         """Robert's current kept note, word for word, as one request per named agent in the request ledger. The model
@@ -1458,19 +1597,66 @@ class ToolService:
         text, refusal = self._owner_words(b)
         if refusal:
             return refusal
+        from . import card_reads
+        on_threads = False                       # Spec 60: no send card; the ask goes on the work thread
+        if __import__('os').environ.get('MINIMOI_WORK_THREADS'):
+            try:
+                from minimoi_portal.guild_ui import work_threads
+                on_threads = work_threads.enabled()
+            except ImportError:
+                on_threads = False
+            if not on_threads:
+                return result("refused", "thread_unavailable",
+                              "The work thread is unavailable. Nothing was sent.")
+        if card_reads.enabled() and not on_threads and __import__('os').environ.get('MINIMOI_HANDOFF_13')=='1':
+            try:
+                from minimoi_portal.guild_ui import handoff_work, saved_handoff
+            except ImportError:
+                return result("refused", "handoff_unavailable",
+                              "The handoff panel is unavailable. Nothing was sent.")
+            if handoff_work.configured() and handoff_work.handled(
+                    self.agent_ask.asks.root, b.conversation_id, b.note_request_id, args["title"], text):
+                return self._work_ask(args, caller, b, text, to, handoff_work)
+            try:
+                with self._tx() as conn:
+                    self._bind_again(conn, caller, b)
+                    card=saved_handoff.proposal(self.agent_ask.asks,self.tasks,self.principal,
+                        b.conversation_id,b.note_request_id,text,to,args["title"], earlier=getattr(self.agent_ask,"earlier_notes",None))
+                return result("done","card_proposed",
+                    "Nothing sent. Open Handoff "+card["id"]+" for the full preview and owner approval. "
+                    "recorded_text is the preview. Do not rewrite it. Chat cannot approve.",
+                    {"card":card["id"],"recipient":card["to"],"purpose":card["binding"]["purpose"],
+                     "choose_question": bool(card["binding"].get("choices")),
+                     "recorded_text": card.get("text"),
+                     "context_omitted": bool(card["binding"].get("context_omitted"))})
+            except Exception as exc:
+                _log.warning("handoff proposal held %s",type(exc).__name__)
+                reason=str(exc) if type(exc) is ValueError and str(exc).startswith((
+                    "Which ","What ","Should ","Do you ","The open ","That recipient ")) else "Which recipient and saved revision should be used?"
+                return result("refused","handoff_clarify",reason+" Nothing sent.")
         # What is sent: his current note, or, when it only answers MC's "which agent?", the instruction it answers.
-        text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, text, to)
+        note = text
+        text, mismatch = self.agent_ask.admit(b.conversation_id, b.note_request_id, note, to)
         if mismatch:
             code, words = mismatch
-            return result("refused", code, f"{words} Do not try other agents. Tell Robert this plainly, in the language "
+            own = self._own_words_way(caller, b, note, to) if code == "owner_intent_mismatch" else ""
+            return result("refused", code, f"{own}{words} Do not try other agents. Tell Robert this plainly, in the language "
                           "he wrote in, with the example.", {"to": to})
         kept_here = self._kept_here(text, "nothing was sent to anyone")
         if kept_here:
             return kept_here
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        if work:
+            if not on_threads or not work_threads.work_on():
+                return result("refused", "work_requests_off", "Work requests are switched off here: an agent can only answer, not "
+                              "change files. Nothing was sent. Say so, or send his message as an ordinary ask if that helps him.")
+            if work_threads.REPLY.fullmatch(text) or work_threads.paired_checks(text):
+                return result("refused", "work_request_unsuitable", "A reply to an agent's question and a paired check are not work "
+                              "requests. Leave kind out. Nothing was sent.")
         b, pr_attachment, pr_words = self._pr_attachment(caller, b, text)   # read before the effect begins (finding 3)
         edition = hashlib.sha256(text.encode("utf-8")).hexdigest()
         canonical = {"to": to, "source": {"conversation": b.conversation_id, "note": b.note_request_id,
-                                          "edition": edition}}
+                                          "edition": edition}, **work}
         op = self._operation_id(b, "agent.ask.owner_note", canonical)
         effect = lease = None
         with self._tx() as conn:
@@ -1483,7 +1669,7 @@ class ToolService:
                                                        operation_id=op, worker=self.worker)
         try:
             made, words = self.agent_ask(b.conversation_id, text, b.note_request_id, to,
-                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}))
+                                         **({"pr_attachment": pr_attachment} if pr_attachment else {}), **work)
             words = self._pr_words(words, made, pr_attachment, pr_words)
         except Exception:
             _log.exception("mc tools: agent ask outcome unknown")
@@ -1515,6 +1701,181 @@ class ToolService:
                         else ("done", "asked_partly") if True in ok else ("refused", "agent_ask_not_recorded"))
         return result(status, code, f"{words}\n\nTell Robert this in a few words, and nothing more about delivery. "
                       "Their pickup and reports come back into this conversation on their own.", data)
+
+    # ── tier 2: MC asks in his own words (specs/mm13-path2.md section 4) ─────────────────────────────────────────
+    def _own_words_way(self, caller, b, note, to):
+        """What a refused agent_ask adds when the ask was MC's own follow-up (specs/mm13-path2.md section 18), or "". Without
+        it the refusal only told MC to put the ask back on the owner, and he stopped there. Words only: it sends nothing and
+        the refusal stands. Never named where the other tool would refuse too: not granted, not offered or switched off, he
+        said to keep it here, an agent it can't ask, or no open thread that MC leads. What can't be read counts as none."""
+        try:
+            if (self._availability(caller)["minimoi_thread_ask"]["state"] == "disabled"
+                    or self._kept_here(note, "nothing was sent to anyone")):
+                return ""
+            refs = self.thread_ask.askable(b.conversation_id, note, to)
+        except Exception:
+            _log.warning("mc tools: work thread not read for a refused ask")
+            return ""
+        if not refs:
+            return ""
+        return ("Nothing was sent: this tool passes on only the owner's own message, and only when that message clearly asks "
+                "these agents. If this was your own follow-up, or he asked you to ask in your own words, it goes through "
+                f"minimoi_thread_ask: call that in this same turn, with thread {' or '.join(refs)}, the same agents and your "
+                "words. It needs no new message from him, so do not hand it back to him. If he said not to ask, or wants his "
+                "own message passed on, do not use it; then this holds: ")
+
+    def _thread_ask(self, args, caller, observation):
+        """MC's own words to agents on one work thread the owner opened and MC leads. No message from the owner is needed
+        for the ask itself, and it carries no authority of his: the record marks it as MC's own, not these arguments.
+        Refused: inside a meeting (by ``_bind``, as every write is), when the owner said to keep it here, an unknown or foreign thread, one that is not
+        open, and an agent that can't be asked. One turn's repeat of the same ask is the same ask."""
+        from . import work_threads_read
+        if self.thread_ask is None or not self.thread_ask.on():
+            return result("refused", "work_threads_off", "Work threads are off here, so nothing was sent. Say so.")
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        steps, message = args.get("next_steps"), args.get("message")
+        if (not steps or {"to", "text", "kind"} & set(args)) if message is not None else (
+                not {"to", "text"} <= set(args) or (steps and len(args["to"]) != 1)):
+            return result("refused", "tool_arguments_invalid", "Give to and text for an ask, or message and next_steps to add "
+                          "steps to an ask that is still open. An ask with next_steps goes to one agent. Nothing was sent.")
+        try:
+            ref = work_threads_read.check({"thread": args["thread"]})["thread"]
+        except work_threads_read.Refused as exc:
+            return result("refused", exc.code, str(exc))
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        note, refusal = self._owner_words(b)             # unreadable: he may have said to keep it here, so nothing goes
+        refusal = refusal or self._kept_here(note, "nothing was sent to anyone")
+        if refusal:
+            return refusal
+        targets = [a for a in ASK_AGENTS if a in args.get("to", ())]
+        words = args.get("text", "")
+        work = {"request_kind": "work"} if args.get("kind") == "work" else {}
+        canonical = {"thread": ref, **work, "to": targets, "text": hashlib.sha256(words.encode("utf-8")).hexdigest(),
+                     **({"message": message} if message is not None else {}),
+                     **({"steps": hashlib.sha256(json.dumps(steps, sort_keys=True).encode("utf-8")).hexdigest()} if steps else {})}
+        op = self._operation_id(b, "agent.ask.own_words", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("agent.ask.own_words", canonical),
+                                                       operation_id=op, worker=self.worker)
+        try:
+            made = self.thread_ask.ask(ref, words, targets, op,             # op is its command: never a second ask
+                                       **({"message": message, "steps": steps} if steps else {}), **work)
+        except Exception:
+            _log.exception("mc tools: thread ask outcome unknown")
+            made = None
+        outcome = {"thread": ref, "asks": (made or {}).get("asks", [])}
+        with self._tx() as conn:
+            if made is None:
+                if effect is not None:
+                    effect.unknown(conn)
+                elif lease is not None:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+            elif effect is not None:
+                effect.finish(conn, "thread_ask", outcome, verified=made["ok"])
+            elif lease is not None:
+                evidence = effects.record_evidence(conn, b.context(), op, "thread_ask", outcome)
+                effects.RECEIPTS.finish(conn, lease, "verified" if made["ok"] else "failed", evidence_refs=(evidence,))
+        if made is None:
+            return result("unknown", "thread_ask_unconfirmed", "MiniMoi could not confirm whether the ask reached the thread. "
+                          f"Read {ref} with minimoi_work_threads before anything else; do not ask again first.", outcome)
+        if not made["ok"]:
+            return result("refused", made["code"], made["error"], outcome)
+        lines = [f"Message {a['message']} to {a['name']}: " + ("its connection is up, so it should collect this shortly."
+                 if a["listening"] else "its connection has not been seen just now; the ask waits until it is.") for a in made["asks"]]
+        if work:
+            lines.append("Marked as work: each agent may change files in its own worktree and branch, never main or production.")
+        if made["paused"]:
+            lines.append("The thread reached its message limit and is now paused: nothing goes out until the owner resumes it.")
+        if steps:
+            lines.append(f"Next steps fixed: {len(steps)}. Each is queued by rule when the step before it ends as named. Anything "
+                         "else stops the plan and waits for you.")
+        if message is not None:
+            return result("done", "steps_named", f"On work thread {ref}, added to the ask in message {message}.\n" + lines[-1],
+                          {**outcome, "paused": made["paused"]})
+        return result("done", "asked", f"On work thread {ref}, marked as your own words and not the owner's.\n" + "\n".join(lines) +
+                      "\nThis says it is on the thread, not that anyone read it. The answers come back on the thread and into the "
+                      "conversation it belongs to.", {**outcome, "paused": made["paused"]})
+
+    # ── tier 2: MC escalates to the owner (specs/mm13-path2.md section 9) ────────────────────────────────────────
+    def _escalate(self, args, caller, observation):
+        """Raise one matter with a level, or change one that is open. It writes the record; the portal's own program tells the
+        owner's phone, with a fixed line and never these words. Refused: in a meeting (by ``_bind``), when the owner said to
+        keep it here, a thread MC is not on, above the hourly limit, and closing what the platform raised. The caller must
+        not assume that the owner has read it."""
+        from . import work_threads_read
+        if self.escalations is None or not self.escalations.on():
+            return refused("escalations_off")
+        if not self._tier2(caller):
+            return refused("tool_unavailable")
+        given = set(args)
+        if not ({"severity", "kind", "text"} <= given and not given & {"escalation", "state"}
+                or "escalation" in given and given & {"state", "severity"} and not given & {"kind", "text", "thread"}):
+            return result("refused", "tool_arguments_invalid", "Give severity, kind and text to raise one, or escalation with state "
+                          "or severity to change one. Nothing was recorded.")
+        args = dict(args)
+        if "thread" in args:
+            try:
+                args["thread"] = work_threads_read.check({"thread": args["thread"]})["thread"]
+            except work_threads_read.Refused as exc:
+                return result("refused", exc.code, str(exc))
+        with self._tx() as conn:
+            b = self._bind(conn, caller)
+        note, refusal = self._owner_words(b)
+        refusal = refusal or self._kept_here(note, "nothing was escalated")
+        if refusal:
+            return refusal
+        canonical = {**args, **({"text": hashlib.sha256(args["text"].encode("utf-8")).hexdigest()} if "text" in args else {})}
+        op = self._operation_id(b, "owner.escalate", canonical)
+        effect = lease = None
+        with self._tx() as conn:
+            b = self._bind_again(conn, caller, b)
+            if effects.receipt_exists(conn, self.principal, self.environment, op):
+                lease = effects.reconcile_effect(conn, principal=self.principal, environment=self.environment,
+                                                 operation_id=op, worker=self.worker)
+            else:
+                effect = effects.begin_standing_effect(conn, b, effects.request("owner.escalate", canonical),
+                                                       operation_id=op, worker=self.worker)
+        try:
+            made = self.escalations.act(args)                 # a repeat finds the same open matter: never a second one
+        except Exception:
+            _log.exception("mc tools: escalation outcome unknown")
+            made = None
+        outcome = {k: made[k] for k in ("no", "severity", "state", "thread") if k in made} if made else {}
+        with self._tx() as conn:
+            if made is None:
+                if effect is not None:
+                    effect.unknown(conn)
+                elif lease is not None:
+                    effects.RECEIPTS.finish(conn, lease, "unknown")
+            elif effect is not None:
+                effect.finish(conn, "escalation", outcome, verified=made["ok"])
+            elif lease is not None:
+                evidence = effects.record_evidence(conn, b.context(), op, "escalation", outcome)
+                effects.RECEIPTS.finish(conn, lease, "verified" if made["ok"] else "failed", evidence_refs=(evidence,))
+        if made is None:
+            return result("unknown", "escalation_unconfirmed", "MiniMoi could not confirm whether it was recorded. The same call "
+                          "again is safe: an open matter is never raised twice.")
+        if not made["ok"]:
+            return result("refused", made["code"], made["error"] + " Nothing was changed.")
+        what = f"E-{made['no']}, {made['severity']}{', on ' + made['thread'] if made['thread'] else ''}"
+        if "escalation" in args:
+            return result("done", "escalation_changed" if made["changed"] else "escalation_unchanged",
+                          f"{what} is {made['state']}." + ("" if made["changed"] else " Nothing needed changing."), outcome)
+        if not made["changed"]:
+            return result("done", "escalation_already_raised", f"{what} was already raised and is {made['state']}. It was not raised "
+                          "or sent again.", outcome)
+        return result("done", "escalated", f"{'Raised as' if made['created'] else 'Level changed:'} {what}. The owner sees it in "
+                      "MiniMoi." + (" His phone gets one short line about it, without your words." if made["phone"] else
+                                    " That level is silenced on his phone, so it is only in MiniMoi.") +
+                      " This does not say that he has read it.", outcome)
 
     # ── tier 2: owner preferences (spec §10.1–10.2, M1.3) ────────────────────────────────────────────────────
     def _operation_id(self, b, capability, canonical) -> str:

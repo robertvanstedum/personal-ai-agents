@@ -7,6 +7,7 @@
         so MC on production can read them; each ledger entry is sent once. Then the relay (OPS-2026-10-27): the agents'
         replies to the requests Robert put to them through MC on production, each once, and which agents are listening.
         Then (#778, production's sync only) each connection manager's new alerts and its current health.
+        And, on both syncs, the copy of the agents' notes to Master Craftsman (notes_up; specs/mm13-path2.md section 17).
   down: Robert's answers to those decisions (with their receipts) and MC's fixed nudges, into each session's inbox,
         where a waiting `stop.py wait` picks them up and wakes its agent; and Robert's requests to the agents from
         production, each created in the shared ledger with the same id and content; and Master Craftsman's
@@ -42,9 +43,40 @@ RELAY_ONLY = os.environ.get("MINIMOI_SUPERVISION_RELAY_ONLY") == "1"
 CONNECTIONS = not RELAY_ONLY or os.environ.get("MINIMOI_SUPERVISION_CONNECTIONS") == "1"
 ROOT = Path(os.environ.get("MINIMOI_SUPERVISION_DIR") or Path.home() / ".minimoi" / "supervision")
 LEDGER = Path(os.environ.get("MINIMOI_AGENT_REQUESTS_DIR") or Path.home() / "minimoi-staging/data/guild/agent_requests")
+CODEX_LEDGER = os.environ.get("MINIMOI_DEV_CODEX_LEDGER")
+if CODEX_LEDGER:
+    split = Path(CODEX_LEDGER)
+    if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not split.is_absolute() or not split.is_dir()
+            or not (split / ".dev-codex-only").is_file() or split.resolve() != split or split == LEDGER.resolve() or not (split / "connection/codex/identity.json").is_file()):
+        raise ValueError("invalid Dev Codex ledger")
+
+
+# Staging's Grok has a ledger of its own too: production's sync reads the shared one and must not see Grok there.
+GROK_LEDGER = os.environ.get("MINIMOI_DEV_GROK_LEDGER")
+GROK_BROKEN = False
+if GROK_LEDGER:
+    own = Path(GROK_LEDGER)
+    if (not RELAY_ONLY or ENDPOINT != ALLOWED[1] or not own.is_absolute() or not own.is_dir()
+            or not (own / ".dev-grok-only").is_file() or own.resolve() != own or own == LEDGER.resolve()):
+        # Only Grok stops: the other agents' relay carries on, and Grok's requests wait on the server.
+        print("supervision sync: the Dev Grok ledger is not usable; Grok's requests are left waiting", file=sys.stderr)
+        GROK_LEDGER, GROK_BROKEN = None, True
+
+
+def agent_root(agent):
+    if agent == "codex" and CODEX_LEDGER:
+        return Path(CODEX_LEDGER)
+    return Path(GROK_LEDGER) if agent == "grok" and GROK_LEDGER else LEDGER
+
+
 # The MC worker's own ledger (core/agent_requests/direct_contact.Outbox): read for the mirror too.
 WORKER_LEDGER = Path(os.environ.get("MINIMOI_MC_WORKER_LEDGER_DIR")
                      or Path.home() / "minimoi-runtime/mc-prod-worker/outbox/direct-targets-v1")
+# The same list as core/agent_requests/ledger.RELAYED_ORIGINS: whose words a pulled request carries.
+RELAYED_ORIGINS = ("owner_message_via_mc", "mc_own_words", "mc_next_step")
+# Whom production's record of exchanges knows (core/supervision/store.EXCHANGE_ACTORS). It refuses a whole report for one
+# other name, and with it every later step of the pass, so an exchange with anyone else stays on this Mac.
+EXCHANGE_ACTORS = ("mc", "claude-code", "codex", "grok", "robert")
 REPLY_KINDS = ("receipt", "progress", "result", "needs_you", "cancel")
 WINDOW_S = 7 * 86400          # only requests touched in the last week are read
 MAX_EXCHANGES = 50
@@ -64,6 +96,9 @@ RELAY_BYTES = 196608          # one relay report stays well under production's 2
 _RID = re.compile(r"^r-[0-9a-f]{20,40}$")
 _CID = re.compile(r"^(shop-floor-thread|c-[0-9a-f]{8,32})$")
 _EID = re.compile(r"^[0-9a-f]{8,40}$")
+_THREAD = re.compile(r"T-[0-9a-f]{8}")       # a work thread's reference, as core/agent_requests/ledger.valid_thread
+KINDS = ("ask", "brief", "work")
+_THREAD_ATTACHMENT = re.compile(r"thread-(T-[0-9a-f]{8})-to-\d+\.txt")
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 # #778: the connection managers' alerts and health (core/agent_requests/connection.py), up to Master Craftsman on
 # production, which tells the owner first; its acknowledgement comes down into alerts-ack.jsonl, so the Mac's own
@@ -78,6 +113,13 @@ CONNECTION_WINDOW_S = 3600    # an alert older than this is not sent up: the Mac
 ALERTS_TAIL = 256 * 1024      # as the manager reads its own alerts.jsonl
 _ALERT_ID = re.compile(r"^[0-9a-f]{12}$")
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+# The note register (core/mc_notes/register.py) as this Mac writes it, and how it travels (core/mc_notes/mirror.py takes it).
+NOTES = Path(os.path.expanduser(os.environ.get("MINIMOI_MC_NOTES_DIR") or "~/minimoi-staging/data/guild/mc-notes"))
+_NOTES_NAME = re.compile(r"^notes-\d{4}-(0[1-9]|1[0-2])-mac\.jsonl$")
+NOTES_BYTES = 96 * 1024       # note lines in one call: escaped inside JSON they stay under production's 256 KiB body bound
+NOTES_EVERY_S = 300           # with nothing new, and after a failure: the copy's "last compared" time stays recent
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -130,7 +172,7 @@ def _epoch(stamp):
 def exchanges(sent_keys, now):
     """New ledger entries from both ledgers (the shared one, then the MC worker's), oldest first: each request's ask,
     then the recipient's replies; a request in both is read once. Never more than MAX_EXCHANGES per sync; a damaged
-    file is skipped, never guessed at."""
+    file is skipped, never guessed at. So is an exchange with a party production does not record."""
     found, seen = [], set()
     for ledger in (LEDGER, WORKER_LEDGER):
         folder = ledger / "requests"
@@ -145,11 +187,13 @@ def exchanges(sent_keys, now):
                 if rid in seen:
                     continue
                 seen.add(rid)
+                if frm not in EXCHANGE_ACTORS or to not in EXCHANGE_ACTORS:
+                    continue
                 if f"{rid}:ask" not in sent_keys:
                     found.append({"request_id": rid, "event_id": "ask", "kind": "ask", "actor": frm, "to": to,
                                   "at": _epoch(req["created_at"]), "text": (req.get("action") or "")[:600]})
                 for ev in _events(req_dir):
-                    if ev.get("kind") in REPLY_KINDS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
+                    if ev.get("kind") in REPLY_KINDS and ev.get("actor") in EXCHANGE_ACTORS and f"{rid}:{ev.get('event_id')}" not in sent_keys:
                         found.append({"request_id": rid, "event_id": ev["event_id"], "kind": ev["kind"],
                                       "actor": ev.get("actor"), "to": frm, "at": _epoch(ev["at"]),
                                       "text": (ev.get("text") or "")[:600]})
@@ -163,7 +207,7 @@ def _events(req_dir):
     path = req_dir / "events.jsonl"
     if path.is_symlink() or not path.exists():
         return out
-    for line in path.read_text().splitlines():
+    for line in path.read_text().split("\n"):    # not splitlines(): a reply may hold U+2028, which is not a line end
         try:
             ev = json.loads(line)
         except ValueError:
@@ -239,7 +283,7 @@ def _delivery():
 
 def create_relayed(root, r):
     """Create one request pulled from production in the ledger at ``root`` with the same id and content, exactly as
-    ``create_request(frm="mc", origin="owner_message_via_mc")`` writes it: the request file once, its first delivery
+    ``create_request(frm="mc")`` writes it, with the origin the pull names (none named: the owner's message): the request file once, its first delivery
     event, then the recipient's wake hint. True when it is there with that content (new or already); False when the
     pull does not check out (bad fields, or content that does not match production's hash) or the id holds another
     request. Raises OSError when the disk refuses, so it is neither acked nor remembered."""
@@ -253,8 +297,11 @@ def create_relayed(root, r):
             or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", action)
             or not (cid is None or (type(cid) is str and _CID.match(cid)))):
         return False
+    origin = r.get("origin", RELAYED_ORIGINS[0])
+    if origin not in RELAYED_ORIGINS:
+        return False
     body = {"v": 1, "request_id": rid, "from": "mc", "to": to, "action": action, "conversation_id": cid,
-            "topic_id": None, "pointer": None, "origin": "owner_message_via_mc"}
+            "topic_id": None, "pointer": None, "origin": origin}
     envelope = r.get("envelope")
     if envelope is not None:                                  # a typed request: review or analysis only, never a build
         if (type(envelope) is not dict or envelope.get("purpose") not in ("review", "analysis")
@@ -288,6 +335,18 @@ def create_relayed(root, r):
     except (TypeError, ValueError):
         created_at = _now()
     request = {**body, "created_at": created_at, "content_sha256": digest}
+    thread = r.get("thread")
+    if thread is not None:                                    # the work thread it comes from: beside the hash, as the ledger keeps it, so checked here
+        named = _THREAD_ATTACHMENT.fullmatch(meta["name"]) if meta is not None else None
+        if type(thread) is not str or not _THREAD.fullmatch(thread) or (named and named.group(1) != thread):
+            return False
+        request["thread"] = thread
+    kind = r.get("kind")
+    if kind is not None:                                      # what it asks for (core/agent_requests/ledger.KINDS): work belongs to a work thread
+        if type(kind) is not str or kind not in KINDS or (kind == "work" and thread is None):
+            return False
+        if kind != "ask":
+            request["kind"] = kind
     folder = root / "requests" / rid
     _dir(root / "requests")
     _dir(folder)
@@ -313,7 +372,8 @@ def create_relayed(root, r):
     _append(folder / "events.jsonl", _delivery())
     _dir(root / "pending")
     _append(root / "pending" / f"{to}.log",
-            f"REQUEST {rid} from mc to {to} · agent-authored, not a message or approval from Robert"
+            f"REQUEST {rid} from mc to {to}{f' · work thread {thread}' if thread else ''}"
+            " · agent-authored, not a message or approval from Robert"
             f" · read it with the helper: scripts/agent_requests.py show {rid}")
     return True
 
@@ -322,8 +382,10 @@ def listeners(now):
     """Seconds since each agent's watcher last said it was listening in the shared ledger, for those seen lately."""
     out = {}
     for agent in RECIPIENTS:
+        if agent == "grok" and GROK_BROKEN:
+            continue
         try:
-            age = max(0.0, now - (LEDGER / "pending" / f"{agent}.armed").stat().st_mtime)
+            age = max(0.0, now - (agent_root(agent) / "pending" / f"{agent}.armed").stat().st_mtime)
         except OSError:
             continue
         if age <= LISTENING_S:
@@ -336,7 +398,13 @@ def relay_events(relayed, sent):
     production would refuse whatever happens (too long, a damaged line) is returned in ``skip`` and never sent."""
     found, skip = [], set()
     for rid in sorted(relayed):
+        if not _RID.fullmatch(rid):
+            continue
         folder = LEDGER / "requests" / rid
+        if CODEX_LEDGER and (agent_root("codex") / "requests" / rid).is_dir():
+            folder = agent_root("codex") / "requests" / rid
+        if GROK_LEDGER and (agent_root("grok") / "requests" / rid).is_dir():
+            folder = agent_root("grok") / "requests" / rid
         if not _RID.match(rid) or folder.is_symlink() or not folder.is_dir():
             continue
         for ev in _events(folder):
@@ -352,6 +420,12 @@ def relay_events(relayed, sent):
                                                "actor": ev["actor"], **({"text": text} if text else {})}))
     found.sort(key=lambda x: x[0])
     return [e for _, e in found], skip
+
+
+def _failed(what, exc):
+    """One line for the log, with the time: a pull that waits on this Mac is traced to the call that failed."""
+    code = getattr(exc, "code", None)
+    print(f"{_now()} supervision sync{what} failed: {type(exc).__name__}" + (f" {code}" if code else ""), file=sys.stderr)
 
 
 def relay_up(secret, now):
@@ -394,7 +468,7 @@ def _count(value, top=999999):
 def waiting(agent, now):
     """Requests to ``agent`` in the shared ledger that it has not acknowledged and that are not closed (the ledger's
     own ``pending``), among those touched in the last week, as the exchanges mirror reads them."""
-    folder, n = LEDGER / "requests", 0
+    folder, n = agent_root(agent) / "requests", 0
     if not folder.is_dir():
         return 0
     for req_dir in folder.iterdir():
@@ -413,7 +487,7 @@ def waiting(agent, now):
 def connection_status(agent, now):
     """The agent's status.json, as much of it as production mirrors (its state, health, restarts) and how many
     requests wait for it; None when there is none or it cannot be read."""
-    path = LEDGER / "connection" / agent / "status.json"
+    path = agent_root(agent) / "connection" / agent / "status.json"
     try:
         if path.is_symlink():
             return None
@@ -442,7 +516,7 @@ def connection_status(agent, now):
 def connection_alerts(agent, sent, now):
     """The agent's alerts (a change to or from failing) not yet sent, from the end of its alerts.jsonl, within the last
     CONNECTION_WINDOW_S. A damaged line is skipped, never guessed at."""
-    path = LEDGER / "connection" / agent / "alerts.jsonl"
+    path = agent_root(agent) / "connection" / agent / "alerts.jsonl"
     try:
         if path.is_symlink():
             return []
@@ -477,7 +551,9 @@ def connection_up(secret, now):
     sent = _keys("connection-sent.json")
     alerts, status = [], {}
     for agent in CONNECTED:
-        folder = LEDGER / "connection" / agent
+        if CODEX_LEDGER and agent != "codex":
+            continue
+        folder = agent_root(agent) / "connection" / agent
         if folder.is_symlink() or not folder.is_dir():
             continue
         doc = connection_status(agent, now)
@@ -522,15 +598,56 @@ def connection_acks(items):
         if not (isinstance(a, dict) and a.get("agent") in CONNECTED and type(a.get("alert_id")) is str
                 and _ALERT_ID.match(a["alert_id"])):
             continue
+        if CODEX_LEDGER and a["agent"] != "codex":
+            continue
         key = f"{a['agent']}:{a['alert_id']}"
         if key not in pending and key not in done:
             try:
-                acknowledge_alert(LEDGER, a["agent"], a["alert_id"], by="mc")
+                acknowledge_alert(agent_root(a["agent"]), a["agent"], a["alert_id"], by="mc")
             except OSError:
                 continue                                   # not written, so not acked: production offers it again
         made.add(key)
     _remember("connection-ack-pending.json", pending, made, keep=2000)
-    return sorted((made | pending) - done)[:MAX_CONNECTION_ACKS]
+    return sorted(k for k in (made | pending) - done if not CODEX_LEDGER or k.startswith("codex:"))[:MAX_CONNECTION_ACKS]
+
+
+def notes_up(secret, now):
+    """The agents' notes to Master Craftsman, to this sync's host: every register file's size, and the whole lines the
+    host does not have yet. The register is only read. Called when a file grew, and at least every NOTES_EVERY_S; a call
+    that failed, or a file the host will not take, waits as long, so an older portal is not asked on every pass."""
+    try:
+        state = json.loads((ROOT / "notes-sent.json").read_text())
+        have = {k: v for k, v in state["have"].items() if type(v) is int and v >= 0}
+        at, ok = float(state["at"]), state["ok"] is True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        have, at, ok = {}, 0.0, True
+    files = [(p, p.stat().st_size) for p in sorted(NOTES.glob("notes-*.jsonl"))
+             if _NOTES_NAME.match(p.name) and not p.is_symlink()] if NOTES.is_dir() else []
+    grew = any(size != have.get(p.name, 0) for p, size in files)
+    if not files or (0 <= now - at < NOTES_EVERY_S and not (ok and grew)):
+        return {}
+    out, room = [], NOTES_BYTES
+    for path, size in files:
+        offset, chunk = have.get(path.name, 0), b""
+        if offset < size and room > 0:
+            with open(path, "rb") as fh:
+                fh.seek(offset)
+                chunk = fh.read(min(room, size - offset))
+            chunk = chunk[:chunk.rfind(b"\n") + 1]
+            room -= len(chunk)
+        out.append({"name": path.name, "size": size, "offset": offset, "text": chunk.decode("utf-8", "replace")})
+    try:
+        held = call({"phase": "notes", "files": out}, secret)["notes"]
+        have = {f["name"]: held[f["name"]]["have"] for f in out}
+        ok = not any(h["problem"] for h in held.values())
+    except Exception:
+        _publish(ROOT / "notes-sent.json", {"have": have, "at": now, "ok": False})
+        raise
+    _publish(ROOT / "notes-sent.json", {"have": have, "at": now, "ok": ok})
+    if not ok:
+        print(f"{_now()} supervision sync: the host's copy of the notes does not follow this register: "
+              + ", ".join(sorted(n for n, h in held.items() if h["problem"])), file=sys.stderr)
+    return {"notes": [f["name"] for f in out if f["text"]]} if any(f["text"] for f in out) else {}
 
 
 def up(secret, now=None):
@@ -555,11 +672,11 @@ def up(secret, now=None):
     try:
         answer.update(relay_up(secret, now))
     except Exception as exc:                           # e.g. a production without the relay yet: decisions still go down
-        print(f"supervision sync: relay up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": relay up", exc)
     try:
         answer.update(connection_up(secret, now))
     except Exception as exc:                           # e.g. a production without #778 yet: everything else still syncs
-        print(f"supervision sync: connection up failed: {type(exc).__name__}", file=sys.stderr)
+        _failed(": connection up", exc)
     return answer
 
 
@@ -576,7 +693,9 @@ def down(secret):
     made = []
     for r in (got.get("requests") or [])[:MAX_PULL]:
         try:
-            if isinstance(r, dict) and create_relayed(LEDGER, r):
+            if isinstance(r, dict) and r.get("to") == "grok" and GROK_BROKEN:
+                continue                               # not created, so not acked: the server offers it again
+            if isinstance(r, dict) and create_relayed(agent_root(r.get("to")), r):
                 made.append(r["request_id"])
         except OSError:
             continue                                   # not created, so not acked: production offers it again
@@ -605,7 +724,12 @@ def down(secret):
 
 def main():
     secret = token()
-    sent = up(secret)
+    try:                                               # first and apart: a report the host refuses must not hold the notes
+        notes = notes_up(secret, time.time())
+    except Exception as exc:                           # e.g. a portal without section 17 yet: everything else still syncs
+        notes = {}
+        _failed(": notes up", exc)
+    sent = dict(up(secret), **notes)
     got = down(secret)
     if any(v for k, v in sent.items() if k != "listeners") or any(got.values()):
         print(json.dumps({"up": {k: len(v) for k, v in sent.items()},
@@ -617,5 +741,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:
-        print(f"supervision sync failed: {type(exc).__name__}", file=sys.stderr)
+        _failed("", exc)
         sys.exit(1)

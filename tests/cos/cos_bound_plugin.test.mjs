@@ -20,10 +20,10 @@ function fakeFetch(answer = {status: 'done', code: 'ok', message: 'Done.', data:
   return f;
 }
 
-function rig({agent = 'cos-agent-a', accept = ['cos-agent-a'], ctx = {}} = {}) {
+function rig({outputEnabled = false, agent = 'cos-agent-a', accept = ['cos-agent-a'], ctx = {}} = {}) {
   const sealer = runSealer(Buffer.alloc(32, 7));
   const fetchImpl = fakeFetch();
-  const create = toolFactory({endpoint: ENDPOINT, token: TOKEN, tokenFile: '/run/secrets/cos-bound/token',
+  const create = toolFactory({outputEnabled, endpoint: ENDPOINT, token: TOKEN, tokenFile: '/run/secrets/cos-bound/token',
     agents: ['cos-agent-a', 'cos-meeting'], acceptCredentialReadableBy: accept, sealer, instance: 'a'.repeat(32), fetchImpl});
   const h = hook({sealer, agents: ['cos-agent-a', 'cos-meeting'], url: endpointUrl(ENDPOINT), token: TOKEN,
                   instance: 'a'.repeat(32), fetchImpl});
@@ -352,4 +352,28 @@ test('#841: the owner turn and the owner\'s own meeting are offered cos_vault, s
   for (const toolName of ['cos_vault', 'cos_github_issues']) {
     assert.equal(closed.h({toolName, params: {}}, {...closed.context, runId: RUN, toolCallId: 'v3'}).block, true);
   }
+});
+
+test('output requires explicit injection and a sealed call', async () => {
+  assert.equal(rig().tools.some(t => t.name === 'cos_output'), false);
+  const {tools, h, context, fetchImpl} = rig({outputEnabled:true});
+  const tool = tools.find(t => t.name === 'cos_output');
+  const params = {operation:'stage', name:'report.md', text:'typed'};
+  assert.equal((await tool.execute('call-1', params)).details.status, 'refused');
+  const sealed = h({toolName:'cos_output',params}, {...context,runId:RUN,toolCallId:'call-2'});
+  await tool.execute('call-2',sealed.params);
+  assert.ok(fetchImpl.calls.some(c => c.url.endsWith('/tools/cos_output')));
+});
+
+test('planning lookup is offered on owner agent and sealed', async () => {
+  const {tools, h, context, fetchImpl} = rig();
+  const tool = tools.find(t => t.name === 'cos_shared_lookup');
+  assert.ok(tool);
+  const params = {operation:'lookup', planning:'INIT-2026-0035', view:'working'};
+  assert.equal((await tool.execute('call-1', params)).details.status, 'refused');
+  const sealed = h({toolName:'cos_shared_lookup',params}, {...context,runId:RUN,toolCallId:'call-2'});
+  await tool.execute('call-2', sealed.params);
+  assert.ok(fetchImpl.calls.some(c => c.url.endsWith('/tools/cos_shared_lookup')));
+  const meeting = rig({agent: 'cos-meeting', accept: [], ctx: {fsPolicy: {workspaceOnly: true}, workspaceDir: '/home/node/cos-meeting'}});
+  assert.equal(meeting.tools.some(t => t.name === 'cos_shared_lookup'), false);
 });

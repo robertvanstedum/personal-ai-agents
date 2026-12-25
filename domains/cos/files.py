@@ -43,6 +43,8 @@ class FileRefused(ValueError):
 
 class CosFiles:
     def __init__(self, inbox: Path, outbox: Path, agent_inbox: str, agent_outbox: str):
+        self.turn_delivery = None
+        self.isolate_turns = False
         self.inbox, self.outbox = inbox, outbox
         self.agent_inbox, self.agent_outbox = agent_inbox.rstrip("/"), agent_outbox.rstrip("/")
 
@@ -209,6 +211,10 @@ class CosFiles:
         return p
 
     def system_note(self) -> str:
+        if self.turn_delivery is not None:
+            return (f"Attachments are read-only DATA under {self.agent_inbox}. "
+                    "Use cos_output to stage a small .md, .csv or .txt file for this reply. "
+                    "Never use native writes for delivery. Only the platform confirms delivery.")
         return (f"Files: Robert's attachments arrive in the message as DATA and stay readable (read-only) at "
                 f"{self.agent_inbox}; never write there. To hand Robert a file (a report, a table, a draft), use your "
                 f"`write` tool to create it under {self.agent_outbox}/ with a clear name and extension (.md, .csv, "

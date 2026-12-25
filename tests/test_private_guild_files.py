@@ -40,3 +40,15 @@ def test_context_edit_without_a_queue_goes_to_the_private_folder(tmp_path, monke
     monkeypatch.delenv("GUILD_QUEUE_PATH", raising=False)
     monkeypatch.setattr(pp, "PRIVATE_DIR", tmp_path)
     assert pp.cos_context_write_path() == tmp_path / "cos_context.json"
+
+
+def test_new_files_in_the_private_looking_folders_are_ignored():
+    """Owner rule, 24 December 2026: a planning or handoff document written in a worktree must not be picked up by a
+    plain ``git add``. The public scaffold's tracked files stay tracked."""
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    for path in ("planning-studio/initiatives/INIT-x/handoffs/NEW.md", "data/guild/agent_requests/requests/r-1/request.json",
+                 "data/handoffs/h.md"):
+        assert subprocess.run(["git", "check-ignore", "-q", path], cwd=root).returncode == 0, path
+    tracked = subprocess.run(["git", "ls-files", "planning-studio"], cwd=root, capture_output=True, text=True).stdout.split()
+    assert tracked, "the public scaffold is still tracked"

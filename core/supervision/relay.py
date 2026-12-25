@@ -1,7 +1,7 @@
 """The relay between production's request ledger and the Mac's (OPS-2026-10-27-mc-front-door-prod), carried by the
 supervision sync's worker token over outbound HTTPS from the Mac; nothing new is opened.
 
-* ``pull``: requests Robert put to an agent through MC on production (origin ``owner_message_via_mc``) that the Mac has
+* ``pull``: requests MC put to an agent on production (origin in ``L.RELAYED_ORIGINS``: the owner's words, or MC's own) that the Mac has
   not taken yet. The Mac creates each in its shared ledger with the same id and content, then acks it.
 * ``ack``: marks those requests relayed (a marker file in the request's folder, written once).
 * ``apply``: the agents' replies from the Mac (receipt, progress, result, needs-you, cancel), each applied with the
@@ -32,7 +32,7 @@ ACTORS = ("mc", "claude-code", "codex", "grok")          # never "robert": the w
 TEXT_KINDS = ("progress", "result", "needs_you")
 MARKER, APPLIED, LOCK = "relayed.json", "relay-events.log", ".relay-lock"
 EVENT_ID = re.compile(r"^[0-9a-f]{8,40}$")
-ORIGIN = "owner_message_via_mc"
+ORIGIN = "owner_message_via_mc"          # what a pulled request is when it names no origin
 
 
 class Refused(ValueError):
@@ -84,8 +84,10 @@ def clean_listeners(value):
 
 
 class Relay:
-    def __init__(self, root: str):
+    def __init__(self, root: str, held=None):
+        """``held(doc)`` true means: keep this request here for now (its work is stopped). It is offered again once not."""
         self.root = root
+        self.held = held
 
     def _folder(self, rid):
         return os.path.join(self.root, "requests", rid)
@@ -96,22 +98,30 @@ class Relay:
 
     def _eligible(self, doc) -> bool:
         r = doc["request"]
-        return (r.get("origin") == ORIGIN and r.get("from") == "mc" and r.get("to") in L.RECIPIENTS
+        return (r.get("origin") in L.RELAYED_ORIGINS and r.get("from") == "mc" and r.get("to") in L.RECIPIENTS
                 and r.get("topic_id") is None and r.get("pointer") is None)
 
     def pull(self) -> list[dict]:
         """Open requests for the Mac to take, oldest first, at most MAX_PULL."""
+        from core.agent_requests.release import refusal
         out = []
         for rid in L._all_ids(self.root):
             doc = L.load(self.root, rid)
-            if doc and self._eligible(doc) and doc["closed"] is None and not self.relayed(rid):
+            if (doc and self._eligible(doc) and not refusal(doc["request"]["to"]) and doc["closed"] is None and not self.relayed(rid)
+                    and not (self.held and self.held(doc))):
                 out.append(doc)
         out.sort(key=lambda d: L._order(self.root, d))
         pulled = []
         for d in out:
             r = d["request"]
             item = {"request_id": r["request_id"], "to": r["to"], "action": r["action"], "conversation_id": r["conversation_id"],
-                    "created_at": r["created_at"], "content_sha256": r["content_sha256"], **({"envelope": r["envelope"]} if r.get("envelope") else {})}
+                    "created_at": r["created_at"], "content_sha256": r["content_sha256"], **({"envelope": r["envelope"]} if r.get("envelope") else {}),
+                    # Named only when it is not the owner's words. A Mac without this change fails the hash check and leaves it here.
+                    **({"origin": r["origin"]} if r["origin"] != ORIGIN else {})}
+            if L.thread_of(r):
+                item["thread"] = L.thread_of(r)               # the work thread it comes from (specs/mm13-path2.md section 2); an older Mac sync ignores it
+            if L.kind_of(r) != "ask":
+                item["kind"] = r["kind"]                      # section 6; an older Mac sync ignores it too, and the request is then an ask
             if isinstance(r.get("attachment"), dict):
                 # #756: the attached text travels with its request, base64 so its size on the wire is fixed (at most ~87 KB: one always fits a pull).
                 # One that cannot be verified here is not sent at all: the Mac would refuse it, and an agent must never get a request without what it names.

@@ -4,6 +4,14 @@ from . import catalogue
 DESCRIBING_TOOLS = frozenset({"minimoi_describe_house", "minimoi_describe_domain", "minimoi_record_gap"})
 
 
+def _planning_on():
+    try:
+        from core.shared_files.host_inject import enabled
+    except ImportError:
+        return False
+    return enabled()
+
+
 def offered_list(value):
     """Host plugin metadata, outside model arguments. None means old/unverified plugin."""
     if value is None:
@@ -21,6 +29,11 @@ def _cards_readable() -> bool:
         return bool(cards.catalogue())
     except cards.Unavailable:
         return False
+
+
+def _threads_on(service) -> bool:
+    threads = getattr(getattr(service, "readings", None), "threads", None)
+    return threads is not None and threads.on()
 
 
 def snapshot(service, policy_tools, offered_tools):
@@ -45,8 +58,15 @@ def snapshot(service, policy_tools, offered_tools):
                                     "build_log_unavailable")],
         "minimoi_build_log_item": [(getattr(getattr(service, "readings", None), "queue", None) is not None,
                                     "build_log_unavailable")],
+        "minimoi_work_threads": [(_threads_on(service), "work_threads_off")],
+        "minimoi_agent_notes": [(getattr(getattr(service, "readings", None), "notes", None) is not None, "agent_notes_unavailable")],
+        "minimoi_thread_ask": [(getattr(service, "thread_ask", None) is not None and service.thread_ask.on(), "work_threads_off"),
+                               (service.read_owner_note is not None, "owner_note_reader_unavailable")],
+        "minimoi_escalate": [(getattr(service, "escalations", None) is not None and service.escalations.on(), "escalations_off"),
+                             (service.read_owner_note is not None, "owner_note_reader_unavailable")],
         "minimoi_open_card": [(_cards_readable(), "cards_unavailable")],
         "minimoi_vault_search": [(getattr(service, "vault_search", None) is not None, "vault_search_unavailable")],
+        "minimoi_shared_lookup": [(_planning_on(), "planning_lookup_unavailable")],
         "minimoi_issue_comment": [(service.comments, "issue_comments_unavailable")],
         "minimoi_data_repair_ticket": [(service.tickets, "issue_filer_unavailable")],
         "minimoi_issue_create": [(service.tickets, "issue_filer_unavailable")],
@@ -71,6 +91,8 @@ def snapshot(service, policy_tools, offered_tools):
         "minimoi_build_log_search": [(getattr(service, "build_log", None) is not None, "build_log_unavailable")],
         "minimoi_build_log_add_to": [(getattr(service, "build_log", None) is not None, "build_log_unavailable"),
                                      (service.read_owner_note is not None, "owner_note_reader_unavailable")],
+        # GitHub issue 950: offered only where the live Build Log is wired; the card needs the proposal gates added below.
+        "minimoi_build_log_set_status": [(getattr(service, "build_log", None) is not None, "build_log_unavailable")],
         "minimoi_agent_request_withdraw": [(callable(getattr(getattr(service, "agent_ask", None), "withdraw", None)), "agent_requests_unavailable")],
         "minimoi_agent_request": [(callable(getattr(getattr(service, "agent_ask", None), "typed", None)), "agent_requests_unavailable"),
                                   (service.read_owner_note is not None, "owner_note_reader_unavailable")],
@@ -86,7 +108,7 @@ def snapshot(service, policy_tools, offered_tools):
     gates["minimoi_clarify_action"] = [(getattr(service, "board", None) is not None, "board_adapter_unavailable"),
                                        (service.read_owner_note is not None, "owner_note_reader_unavailable")]
     proposals = ("guest_request_reject", "issue_comment", "issue_create", "issue_update", "data_repair_ticket", "lesson_propose",
-                 "delegate_research", "access_invite", "delegate_build")
+                 "delegate_research", "access_invite", "delegate_build", "build_log_set_status")
     for name in proposals:
         gates["minimoi_" + name].extend([(service.show is not None, "proposal_display_unavailable"),
                                       (service.read_shown is not None, "proposal_readback_unavailable")])

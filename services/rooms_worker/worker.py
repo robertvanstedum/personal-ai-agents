@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import threading
 import time
@@ -43,7 +44,7 @@ HOSTED_EVERY_S = 10
 # After a reply: the meeting's newest messages go to the partner's host, for the owner's next chat (core/recent_talk.py).
 TELL_ROWS, TELL_TRIES, TELL_AGAIN_S = 10, 12, 5          # twelve tries take about five and a half minutes
 TELL_LOOK_S, TELL_LOOK_FOR_S = 5, 3600                    # then: is there anything new in that meeting?
-TEAM_IDS = ("robert", "mc", "cos")                    # as core/room_scope: anyone else in the room is a guest
+TEAM_IDS = ("robert", "mc", "cos")                    # core/room_scope owner_private: only such a meeting goes on to his chats
 TELL_KINDS = ("message", "proposal", "decision", "task", "task_update", "checkpoint", "document")       # as in Records' snapshot
 
 
@@ -93,6 +94,61 @@ def journal_key(turn_id):
     return "rooms:" + turn_id
 
 
+# Durable cancel-ack refusals live beside the journal, not in TurnJournal.
+# Lines hold turn_id, claim_id, and HTTP status only: no credentials, no payloads.
+ACK_REFUSAL_FILE = "cancel_ack_refusal.jsonl"
+
+
+def _ack_refusal_path(journal):
+    return Path(journal.root) / ACK_REFUSAL_FILE
+
+
+def read_ack_refusals(journal):
+    """Set of (turn_id, claim_id) that Records refused with 401 or 403."""
+    path = _ack_refusal_path(journal)
+    refused = set()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return refused
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        raise RoomBridgeError("cancel-ack refusal file must be a private regular file.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        raw = os.read(fd, info.st_size).decode("utf-8")
+    finally:
+        os.close(fd)
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        turn_id, claim_id, status = row.get("turn_id"), row.get("claim_id"), row.get("status")
+        if not turn_id or not claim_id or status not in (401, 403):
+            raise RoomBridgeError("cancel-ack refusal line is incomplete.")
+        refused.add((turn_id, claim_id))
+    return refused
+
+
+def record_ack_refusal(journal, turn_id, claim_id, status):
+    """Append a 401/403 refusal for this claim. Never stores credentials or bodies."""
+    if status not in (401, 403) or not turn_id or not claim_id:
+        raise RoomBridgeError("cancel-ack refusal must name a claim and 401 or 403.")
+    path = _ack_refusal_path(journal)
+    line = json.dumps({"turn_id": turn_id, "claim_id": claim_id, "status": int(status)},
+                      sort_keys=True, separators=(",", ":")) + "\n"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or info.st_mode & 0o077:
+            raise RoomBridgeError("cancel-ack refusal file must be a private regular file.")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, line.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def fingerprint(turn):
     return hashlib.sha256(f"{turn['room']}:{turn['id']}:{turn['trigger_seq']}:{turn['attempt']}".encode()).hexdigest()
 
@@ -117,6 +173,18 @@ class Worker:
         self._lock = threading.Lock()
         self._housekeeper = None
         self._untold = {}                 # room -> the last posted reply there, and what the host was told since
+        # (turn_id, claim_id) refused 401/403. Loaded from journal.root so a restart
+        # does not retry the same claim. Unreadable store fail-closes ack (no POST).
+        if journal is None:
+            self._ack_revoked = set()
+            self._ack_refusals_unreadable = False
+        else:
+            try:
+                self._ack_revoked = read_ack_refusals(journal)
+                self._ack_refusals_unreadable = False
+            except (OSError, ValueError, RoomBridgeError):
+                self._ack_revoked = set()
+                self._ack_refusals_unreadable = True
         self.on_committed = None          # optional callback(turn) after Records accepted a reply
 
     def start_housekeeping(self, every=None):
@@ -297,12 +365,9 @@ class Worker:
             if result["outcome"] == "done" and result["text"].strip():
                 payload = adapter.reply_payload(turn, result["text"], correlation, result["usage"],
                                                 agent_id=self.agent_id, runtime=getattr(transport, "runtime", self.runtime))
-                # Lane G: the partner's platform code may hand Records a proposal card to publish, or the outcome of an
-                # owner approval turn. Journaled with the reply, so a recovery delivery sends exactly the same.
-                if not turn.get("discussion_reply"):
-                    for extra in ("room_proposal", "room_decision"):
-                        if isinstance(result.get(extra), dict):
-                            payload[extra] = result[extra]
+                # The outcome of an owner's answer to a card, journaled with the reply, so a recovery delivery sends the same.
+                if not turn.get("discussion_reply") and isinstance(result.get("room_decision"), dict):
+                    payload["room_decision"] = result["room_decision"]
                 self.journal.generated(journal_key(turn["id"]), payload)
                 return payload
             if result["outcome"] == "done":
@@ -383,11 +448,13 @@ class Worker:
             status, data = self.mc.call("GET", f"/rooms/{room}?after={waiting['after']}")
             fetched = data["events"] if status == 200 else []
             # A guest who was here and has left: nothing said before their last change of membership goes on to his chats.
-            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in TEAM_IDS), default=0)
+            # An invitation nobody accepted, to someone who never spoke here, changes nothing.
+            waiting_for = {m["id"] for m in data["members"] if m.get("joined") is False and not m.get("last_contribution")}
+            floor = max((e["seq"] for e in fetched if e["kind"] == "membership" and e.get("target") not in {*TEAM_IDS, *waiting_for}), default=0)
             events = [e for e in fetched if e["kind"] in TELL_KINDS and e["seq"] > floor][-TELL_ROWS:]
             if events and events[-1]["seq"] != waiting["last"]:
                 status = self.relay.said({"room": room, "turn_id": turn["id"], "claim_id": waiting["claim_id"], "title": data["title"],
-                                          "members": [{"id": m["id"]} for m in data["members"]], "rows": [told_row(e) for e in events]})
+                                          "members": [{"id": m["id"]} for m in data["members"] if m["id"] not in waiting_for], "rows": [told_row(e) for e in events]})
                 if status == 200:
                     waiting.update(last=events[-1]["seq"], until=self.clock.time() + TELL_LOOK_FOR_S)
                     if len(events) == TELL_ROWS:
@@ -441,9 +508,69 @@ class Worker:
         log(event="turn_failed", turn=turn["id"], outcome=outcome, reason=reason)
 
     def ack(self, turn, claim_id, late_output):
-        self.work.call("POST", f"/turns/{turn['id']}/cancel-ack", {"claim_id": claim_id, "late_output": late_output},
-                       key=str(uuid4()))
-        log(event="stop_acknowledged", turn=turn["id"], late_output=late_output)
+        turn_id = turn["id"]
+        key = (turn_id, claim_id)
+        if self.journal is None or self._ack_refusals_unreadable:
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+            return False
+        # Hold the refusal file across re-read and POST so a sibling worker
+        # already running sees this claim's 401/403 before it posts again.
+        path = _ack_refusal_path(self.journal)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+            return False
+        try:
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+                return False
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            info = os.fstat(fd)
+            if info.st_nlink != 1 or info.st_mode & 0o077:
+                log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+                return False
+            os.lseek(fd, 0, os.SEEK_SET)
+            raw = os.read(fd, info.st_size).decode("utf-8")
+            refused = set()
+            for line in raw.splitlines():
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                stored_turn, stored_claim, status = row.get("turn_id"), row.get("claim_id"), row.get("status")
+                if not stored_turn or not stored_claim or status not in (401, 403):
+                    raise RoomBridgeError("cancel-ack refusal line is incomplete.")
+                refused.add((stored_turn, stored_claim))
+            self._ack_revoked = refused
+            if key in refused:
+                log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+                return False
+            try:
+                status, _data = self.work.call("POST", f"/turns/{turn_id}/cancel-ack",
+                                               {"claim_id": claim_id, "late_output": late_output},
+                                               key=str(uuid4()))
+            except Unavailable:
+                log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output)
+                return False
+            if status in (401, 403):
+                line = json.dumps({"turn_id": turn_id, "claim_id": claim_id, "status": int(status)},
+                                  sort_keys=True, separators=(",", ":")) + "\n"
+                os.write(fd, line.encode("utf-8"))
+                os.fsync(fd)
+                self._ack_revoked.add(key)
+                log(event="stop_ack_revoked", turn=turn_id, late_output=late_output)
+                return False
+            if status in (200, 201, 204):
+                log(event="stop_acknowledged", turn=turn_id, late_output=late_output)
+                return True
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, status=status)
+            return False
+        except (OSError, ValueError, RoomBridgeError):
+            log(event="stop_ack_unconfirmed", turn=turn_id, late_output=late_output, detail="refusal_store")
+            return False
+        finally:
+            os.close(fd)
 
 
 class Watcher(threading.Thread):

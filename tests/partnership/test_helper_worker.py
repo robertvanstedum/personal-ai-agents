@@ -203,3 +203,15 @@ def test_idle_pass_uses_one_scoped_request_and_rechecks_candidates(rig):
     assert "/v1/records/task/" + done not in paths
     assert http.get(paths[0]).status_code == 401
     assert http.get(paths[0] + "&seat=mc", headers={"Authorization": "Bearer tok-worker"}).status_code == 404
+
+
+def test_rejected_helper_work_stops_polling_at_revision_budget():
+    from services.partnership_tasks.views import _eligible_helper
+    from types import SimpleNamespace
+    service = SimpleNamespace(charters=SimpleNamespace(chartered=lambda ref: (None, {'max_revisions': 1})))
+    current = dict(holder='helper', charter_ref=dict(seat='helper'), state='working',
+                   artifact_sets=[dict(digest='a')], reviews=[dict(reviewed_set_digest='a', verdict='changes_requested')])
+    assert _eligible_helper(service, current, 'helper')
+    current['artifact_sets'].append(dict(digest='b'))
+    current['reviews'].append(dict(reviewed_set_digest='b', verdict='changes_requested'))
+    assert not _eligible_helper(service, current, 'helper')

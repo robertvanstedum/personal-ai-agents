@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Handoff review · mini-moi</title>
+<link rel="stylesheet" href="/static/handoff.css">
+<script defer src="/static/handoff.js"></script>
+</head>
+<body>
+<header><nav><a href="/dashboard">← mini-moi</a><span>Staging · Synthetic review</span></nav></header>
+<main>
+<p class="overline">14 December 2026 &nbsp; / &nbsp; Recorded handoff</p>
+<h1>{{ record.brief }}</h1>
+<section class="result" aria-label="Delivered result">
+<div><strong>Delivered to CoS</strong><p>{{ record.answer }}</p></div>
+<small>1 note in Confer</small>
+</section>
+<h2>Who did what?</h2>
+<p class="intro">Follow the eight recorded steps. Selecting a step only changes this view.</p>
+<div class="history">
+<div class="steps" aria-label="Review steps">
+{% for event in record.events %}
+<a href="#step-{{ loop.index }}" data-index="{{ loop.index0 }}"><b>0{{ loop.index }}</b><span>{{ titles[loop.index0] }}</span><em>{{ actors[event.actor] }}</em></a>
+{% endfor %}
+</div>
+<div class="reader" aria-live="polite">
+{% for event in record.events %}
+<article id="step-{{ loop.index }}">
+<p class="overline">Step {{ loop.index }} of 8 &nbsp; / &nbsp; {{ actors[event.actor] }}</p>
+<h3>{{ titles[loop.index0] }}</h3>
+{% if event.recipient %}<p>Proposed recipient · {{ actors[event.recipient] }}</p>{% endif %}
+{% if event.action == 'claim' %}<p>The reviewer took the assignment. The answer appears at step 6.</p>{% endif %}
+{% if event.action == 'return' %}<p>{{ record.answer }}</p>{% endif %}
+{% if event.action == 'verify' %}<p>The verifier confirmed the exact answer returned by the reviewer.</p>{% endif %}
+<dl>
+<dt>Why</dt><dd>{{ event.reason if event.reason != 'unknown' else 'No reason recorded' }}</dd>
+<dt>Recorded by</dt><dd>{{ event.actor }}</dd>
+<dt>Time · UTC</dt><dd><time datetime="{{ event.at }}">{{ event.at[:10] }} &nbsp; {{ event.at[11:26] }}</time></dd>
+<dt>Audit reference</dt><dd><code>{{ event.reference }}</code></dd>
+</dl>
+</article>
+{% endfor %}
+<div class="controls" hidden><button type="button" id="prev">← Previous</button><button type="button" id="next">Next step →</button></div>
+</div>
+</div>
+<footer>MiniMoi case &nbsp; <code>{{ record.case }}</code><p>This snapshot uses five synthetic accounts. It contains no personal conversations or live agent activity.</p></footer>
+</main>
+</body></html>

@@ -1,0 +1,38 @@
+{
+  "v1": {
+    "file": "c24746505b8b2f734312b00e",
+    "revision": "7d757b1d8a97bca536c01f53",
+    "parent": "",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1413,
+    "format": "pdf",
+    "digest": "62ea3fadab2df7c184764392bf053e160dc4214d0a24a7f3b5c995a2b2ab5314",
+    "kind": "Output",
+    "ref": "c24746505b8b2f734312b00e.7d757b1d8a97bca536c01f53"
+  },
+  "v2": {
+    "file": "c24746505b8b2f734312b00e",
+    "revision": "53ea678b1bcbe09a997ecef0",
+    "parent": "c24746505b8b2f734312b00e.7d757b1d8a97bca536c01f53",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1420,
+    "format": "pdf",
+    "digest": "a0ca50219402ab691dcca513de8cc562d1976c2a7acf6b4866b41a88857abd6f",
+    "kind": "Output",
+    "ref": "c24746505b8b2f734312b00e.53ea678b1bcbe09a997ecef0"
+  },
+  "preview_v1": {
+    "reader": "pypdf",
+    "pages": [
+      "MiniMoi briefing\nIndependent readable page. No remote fonts."
+    ]
+  }
+}

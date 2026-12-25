@@ -42,6 +42,8 @@ LEDGER_DOWN_WORDS = "Turns cannot be recorded right now, so nothing was sent. Yo
 BUSY_WORDS = "Master Craftsman is still answering your previous note. Nothing new was sent."
 QUEUE_PENDING_WORDS = "You have messages waiting to be sent; this one goes after them. Nothing was sent."
 QUEUE_FULL_WORDS = "Five messages are already waiting. Your note is kept; nothing more was queued."
+QUEUE_FULL_PAUSED_WORDS = ("Five messages are already waiting, and sending is paused after an earlier message. "
+                           "Cancel waiting messages, then Continue. Your note is kept; nothing more was queued.")
 QUEUE_OFF_WORDS = "Waiting messages are not switched on here. Your note is kept; nothing was queued."
 NOT_NEXT_WORDS = "An earlier waiting message goes first. Nothing was sent."
 GONE_WORDS = "That message is no longer waiting (sent, cancelled or expired). Nothing was sent."
@@ -297,14 +299,14 @@ def gate(services, environ, *, principal, conversation_id, note_request_id, requ
 
 # ── the queue (issue #346 P2) ────────────────────────────────────────────────
 def enqueue(services, environ, *, principal, conversation_id, note_request_id, request_id,
-            attachment_ids=None, topic_refs=None) -> dict:
+            attachment_ids=None, topic_refs=None, send_now=False, first=False) -> dict:
     """Record a typed turn as waiting. Returns the 202 body; raises Refusal (nothing recorded).
     Waiting is a ledger feature: with the ledger off it is refused, never silently sent."""
     ledger = _ledger(services, environ)
     if ledger is None:
         raise Refusal("queue_off", QUEUE_OFF_WORDS, 409)
     try:
-        admission = ledger.enqueue(principal=principal, conversation_id=conversation_id,
+        admission = ledger.enqueue(**({"first": True} if first else {"send_now": True} if send_now else {}), principal=principal, conversation_id=conversation_id,
                                    note_request_id=note_request_id, turn_request_id=request_id,
                                    attachment_ids=list(attachment_ids or []), topic_refs=list(topic_refs or []))
     except LedgerUnavailable:
@@ -312,11 +314,15 @@ def enqueue(services, environ, *, principal, conversation_id, note_request_id, r
     except ValueError as exc:
         raise _invalid(exc) from None
     if admission.result == "queue_full":
-        raise Refusal("queue_full", QUEUE_FULL_WORDS, 409)
+        barrier = admission.barrier or None
+        extra = ({"paused": True,
+                  "pause": {"ledger_id": barrier.get("ledger_id"), "reason": barrier.get("reason")}}
+                 if barrier else {})
+        raise Refusal("queue_full", QUEUE_FULL_PAUSED_WORDS if barrier else QUEUE_FULL_WORDS, 409, **extra)
     entry = admission.entry or {}
     if admission.result == "queued":
         barrier = admission.barrier or None
-        return {"status": "queued", "ledger_id": entry.get("id"), "position": admission.position,
+        return {**({"_priority": entry} if send_now and not first else {}), "status": "queued", "ledger_id": entry.get("id"), "position": admission.position,
                 "request_id": entry.get("turn_request_id"), "note_request_id": entry.get("note_request_id"),
                 "paused": barrier is not None,
                 "pause": {"ledger_id": barrier.get("ledger_id"), "reason": barrier.get("reason")} if barrier else None}
@@ -327,13 +333,26 @@ def enqueue(services, environ, *, principal, conversation_id, note_request_id, r
                   ledger_id=entry.get("id"), state=entry.get("state"), outcome=entry.get("outcome") or {})
 
 
-def claim_queued(services, environ, *, principal, ledger_id):
-    """Claim the owner's next waiting turn for dispatch: a Turn, or Refusal (nothing sent)."""
+def waiting(services, environ, *, principal) -> list:
+    """The owner's waiting entries in order, for deciding which held lines may be answered together. Empty when the
+    ledger is off or cannot be read: joining is then skipped and the head is sent by itself. Never a refusal."""
+    ledger = _ledger(services, environ)
+    if ledger is None:
+        return []
+    try:
+        return list(ledger.status(principal).get("queued") or [])
+    except Exception:
+        return []
+
+
+def claim_queued(services, environ, *, principal, ledger_id, together=()):
+    """Claim the owner's next waiting turn for dispatch: a Turn, or Refusal (nothing sent). ``together``: the held
+    lines after it to answer in the same turn (turn_ledger.claim_queued takes only those still next in order)."""
     ledger = _ledger(services, environ)
     if ledger is None:
         raise Refusal("queue_off", QUEUE_OFF_WORDS, 409)
     try:
-        admission = ledger.claim_queued(principal, ledger_id)
+        admission = ledger.claim_queued(principal, ledger_id, **({"together": list(together)} if together else {}))
     except LedgerUnavailable:
         raise Refusal("ledger_unavailable", LEDGER_DOWN_WORDS, 503) from None
     except ValueError:

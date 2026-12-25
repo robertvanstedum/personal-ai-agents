@@ -101,6 +101,17 @@ KEY_REFUSED_MARKERS = ("401", "invalid api key", "authentication", "unauthorized
                        "no connected db", "no_db_connection")
 
 
+class _SpendBlocked:
+    """Synthetic relay refusal when TurnSpend blocks the attempt before HTTP."""
+
+    status_code = 402
+    text = "budget exceeded"
+    headers = {}
+
+    def close(self):
+        return None
+
+
 def parse_served(raw) -> dict | None:
     """The relay's X-MC-Served header (OpenClaw's own record of the run), checked as stream.parse_relay_line checks its event."""
     try:
@@ -168,6 +179,21 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         self._get, self._post = http_get, http_post
         self.clock, self.sleep = time.monotonic, time.sleep
         self._last = None          # the last completed turn on this process (for honest "live")
+
+    def _post_completion(self, url, *, work_ref, route_ref, **kwargs):
+        """POST a chat completion after an optional TurnSpend reservation."""
+        from services.helper_seats.turn_spend_host import SpendRefused, run_host_attempt
+        try:
+            _, response = run_host_attempt(
+                caller="MC",
+                work_ref=work_ref or "mc",
+                attempt_ref=str(uuid4()),
+                route_ref=route_ref or self.chat_model,
+                invoke=lambda: self._post(url, **kwargs),
+            )
+            return response
+        except SpendRefused:
+            return _SpendBlocked()
 
     @classmethod
     def from_env(cls, environ, *, http_get=None, http_post=None):
@@ -431,8 +457,12 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
         waited_until = self.clock() + IN_FLIGHT_WAIT_S
         while True:
             try:
-                response = self._post(f"{self.url}/chat/completions", data=payload, headers=headers, stream=True,
-                                       timeout=(CONNECT_TIMEOUT_S, STREAM_LIMITS.idle_s))
+                response = self._post_completion(
+                    f"{self.url}/chat/completions",
+                    work_ref=headers.get("X-MC-Correlation-Id") or "mc",
+                    route_ref=headers.get("X-MC-Route") or self.chat_model,
+                    data=payload, headers=headers, stream=True,
+                    timeout=(CONNECT_TIMEOUT_S, STREAM_LIMITS.idle_s))
             except Exception as exc:
                 name = type(exc).__name__
                 if "Timeout" in name and "Connect" not in name:
@@ -546,8 +576,12 @@ class OpenClawMasterCraftsman(MasterCraftsmanBackend):
             return payload
         headers = self._headers(req, route)
         try:
-            response = self._post(f"{self.url}/chat/completions", data=payload, headers=headers,
-                                  timeout=(CONNECT_TIMEOUT_S, TURN_DEADLINE_S))
+            response = self._post_completion(
+                f"{self.url}/chat/completions",
+                work_ref=req.conversation_id or req.correlation_id or "mc",
+                route_ref=(route or {}).get("route_id") or self.chat_model,
+                data=payload, headers=headers,
+                timeout=(CONNECT_TIMEOUT_S, TURN_DEADLINE_S))
         except Exception as exc:
             name = type(exc).__name__
             if "Timeout" in name and "Connect" not in name:

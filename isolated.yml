@@ -1,0 +1,17 @@
+# Local candidate layer only. No live activation.
+services:
+  cos-agent-a:
+    volumes:
+      - type: tmpfs
+        target: /minimoi/cos/outbox
+        read_only: true
+        tmpfs:
+          size: 65536
+          mode: 365
+  cos-scheduler:
+    volumes:
+      - type: bind
+        source: ${MINIMOI_ROOT:?}/cos/turn-output-store
+        target: /var/lib/minimoi/turn-output-store
+        bind:
+          create_host_path: false

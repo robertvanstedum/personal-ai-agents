@@ -644,7 +644,7 @@ class AgentAsker:
     ``check`` is the ASK line's own owner-intent check on Robert's kept note, run before anything is recorded: the
     agents MC names must be exactly the agents his own words ask, never inferred, quoted, negated or broadened.
     Calling it asks them: ``(conversation_id, note_text, note_request_id, to) -> (made, words)``.
-    ``earlier_notes`` is continuity_reader's ``read``: only ``admit`` uses it, and only for a note that is nothing but a name."""
+    ``earlier_notes`` is continuity_reader's ``read``: only ``admit`` uses it, for a recipient choice or an explicit thread follow-up."""
 
     def __init__(self, asks, earlier_notes=None, handoffs=None):
         self.asks = asks
@@ -654,6 +654,32 @@ class AgentAsker:
     def admit(self, conversation_id, note_request_id, note_text, to):
         """(the words to send, None) or (None, (code, plain words)). His note itself first; failing that, a note that only
         names an agent, answering MC's question, sends his instruction from just before it (agent_ask.answered_ask)."""
+        from . import handoff_continuity, work_threads
+        if work_threads.REPLY.fullmatch(note_text):
+            try:
+                work_threads.thread_reply(self.asks, self.earlier_notes, conversation_id, note_request_id,
+                                          note_text, to, record=False)
+                return note_text, None
+            except Exception:
+                return None, ("question_unavailable", "I could not bind this reply to one current question. Nothing was sent.")
+        follow = handoff_continuity.FOLLOWUP.fullmatch(note_text.strip())
+        if follow and handoff_continuity.enabled() and work_threads.enabled():
+            recipient = follow["agent"].lower()
+            try:
+                if list(to) == [recipient.replace(" ", "-")]:
+                    words = handoff_continuity.thread_question(
+                        self.earlier_notes, conversation_id, note_request_id, recipient, handoff_continuity.owner())
+                    if not self._already_asked(conversation_id, words, to):
+                        return words, None
+            except (ValueError, TypeError, OSError, KeyError):
+                pass
+            return None, ("question_unavailable", "I couldn't verify one question and recipient. Nothing was sent.")
+        pair = work_threads.paired_checks(note_text)
+        if pair:
+            if (not work_threads.enabled() or sorted(pair) != sorted(to)
+                    or self.asks.scrub(note_text) != note_text):
+                return None, ("owner_intent_mismatch", "Both named recipients must match the original instruction. Nothing sent.")
+            return note_text, None
         mismatch = self.check(note_text, to)
         if mismatch is None:
             return self._with_item(conversation_id, note_request_id, note_text)
@@ -716,7 +742,14 @@ class AgentAsker:
     def withdraw(self, conversation_id, request_id):
         return self.asks.withdraw_typed(conversation_id, request_id)
 
-    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None):
+    def __call__(self, conversation_id, note_text, note_request_id, to, pr_attachment=None, request_kind="ask"):
+        from . import work_threads
+        if work_threads.REPLY.fullmatch(note_text):
+            if pr_attachment:
+                raise ValueError("unexpected reply attachment")
+            made = work_threads.thread_reply(self.asks, self.earlier_notes, conversation_id, note_request_id,
+                                             note_text, to, record=True)
+            return [made], work_threads.words([made])
         attachment = None
         if self.handoffs is not None:
             from .agent_ask import HANDOFF_TRUNCATED
@@ -731,7 +764,14 @@ class AgentAsker:
                 return [{"request_id": None, "to": t, "ok": False, "error": words} for t in to], words
         if attachment is None and pr_attachment is not None:   # a pasted hand-off wins; else the named PR's diff (break 49)
             attachment = pr_attachment
-        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment)
+        pair = work_threads.paired_checks(note_text)
+        if pair:
+            if attachment is not None or sorted(pair) != sorted(to) or not work_threads.enabled():
+                raise ValueError("Paired check changed")
+            made = work_threads.ask(self.asks, {"id": conversation_id}, {"text": note_text}, note_request_id, to)
+            return made, self.asks.words(made)
+        made = self.asks.ask({"id": conversation_id}, {"text": note_text}, note_request_id, list(to), attachment=attachment,
+                              **({"request_kind": request_kind} if request_kind != "ask" else {}))
         if pr_attachment is not None and attachment is pr_attachment:     # what went, for MC's words (finding 1)
             name = pr_attachment.get("name")
             for m in made:
@@ -749,6 +789,16 @@ def build_log_store(environ):
         return None
     from domains.guild.queue_store import QueueStore
     return QueueStore(path)
+
+
+def build_log_status_setter(environ, cfg):
+    """``set_status(proposal) -> (state, detail)`` over the live Build Log for an approved status change (GitHub issue
+    950), or None where there is no live Build Log: the proposal handler then refuses the kind and changes nothing."""
+    store = build_log_store(environ)
+    if store is None:
+        return None
+    from core.mc_tools.build_log_status import applier
+    return applier(store, principal=cfg["principal"])
 
 
 def agent_asker(asks, earlier_notes=None, handoffs=None):
@@ -896,10 +946,12 @@ def host_facts(environ, base_url):
     return {"role": role, "commit": None, "commit_source": None}
 
 
-def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, reader=None):
+def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, reader=None, asks=None):
     """INIT-2026-0029 block 3's readings: GitHub through MC's own read switch, the owner-waiting view and the agent
     request ledger where this host keeps them."""
     from core.mc_tools.readings import Readings
+    from core.mc_notes import mirror
+    from .work_threads import ThreadReader
     from . import owner_waiting
     waiting = None
     if owner_waiting.enabled(environ):
@@ -913,7 +965,10 @@ def readings_for(environ, cfg, *, base_url="", prefix="", ledger_root=None, read
         from .adapters import LiveBuildQueue
         queue = LiveBuildQueue(store)
     return Readings(reader if reader is not None else github_api_reader(cfg),
-                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue)
+                    facts=host_facts(environ, base_url), waiting=waiting, requests=requests, queue=queue,
+                    threads=ThreadReader(asks) if asks is not None else None,
+                    # The register stands beside the request ledger in the Guild folder, as on the Mac.
+                    notes=mirror.folder(os.path.dirname(str(ledger_root)) if ledger_root else None, environ))
 
 
 def open_agent_requests(root):
@@ -975,9 +1030,15 @@ def attach(app, blueprint_name, services):
         service.readings = readings_for(environ, cfg, base_url=app.extensions[blueprint_name].get("base_url", ""),
                                         prefix=app.extensions[blueprint_name].get("url_prefix", ""),
                                         ledger_root=(os.path.join(services.store.folder, "agent_requests")
-                                                     if getattr(services.store, "folder", None) else None))
+                                                     if getattr(services.store, "folder", None) else None),
+                                        asks=app.extensions[blueprint_name].get("agent_asks"))
     except Exception as exc:                               # a bad setup turns off only these three tools
         _log.warning("mc tools: readings off (%s)", type(exc).__name__)
+    if app.extensions[blueprint_name].get("agent_asks") is not None:
+        from .work_threads import ThreadAsker
+        service.thread_ask = ThreadAsker(app.extensions[blueprint_name]["agent_asks"])
+        from .escalations import Escalator
+        service.escalations = Escalator(app.extensions[blueprint_name]["agent_asks"])
     from . import morning_brief
     service.morning_root = lambda: morning_brief.refresh_root(cfg["principal"], environ)
     agent_worker_sha = (environ.get('MINIMOI_MC_AGENT_WORKER_TOKEN_SHA256') or '').strip().lower()
@@ -1051,8 +1112,6 @@ def attach(app, blueprint_name, services):
                      craft_prefix=app.extensions[blueprint_name].get("url_prefix", ""))
     from .cos_delivery import attach as attach_cos_delivery
     attach_cos_delivery(listener, app, app.extensions[blueprint_name], services, environ, cfg)   # off unless MINIMOI_COS_TO_MC is on
-    from .cos_room_approvals import attach as attach_cos_room_approvals
-    attach_cos_room_approvals(listener, environ)          # off unless MINIMOI_COS_ROOM_APPROVALS is on
     from .owner_waiting import attach as attach_owner_waiting      # #788: CoS reads the same waiting view; off unless MINIMOI_OWNER_WAITING
     attach_owner_waiting(listener, environ, prefix=app.extensions[blueprint_name].get("url_prefix", ""),
                          ledger_root=(os.path.join(services.store.folder, "agent_requests")
@@ -1174,6 +1233,7 @@ def proposals(environ, *, start_research, delivery, lessons=None, read_shown=Non
                          start_build=start_build if cfg["delegation"] and cfg["build_jobs"] else None,
                          file_issue=issue_filer(cfg), comment_issue=issue_commenter(cfg),
                          update_issue=issue_updater(cfg),
+                         set_build_log_status=build_log_status_setter(environ, cfg),
                          guest_rejects=cfg["guest_rejects"], lessons=lessons, read_shown=read_shown,
                          policy=policy_source(cfg))
 

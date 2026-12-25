@@ -25,6 +25,7 @@ jobs:
       services: ${{ steps.changes.outputs.services }}
       test_scope: ${{ steps.changes.outputs.test_scope }}
       test_targets: ${{ steps.changes.outputs.test_targets }}
+      coordination_harness: ${{ steps.changes.outputs.coordination_harness }}
       # The stacks this release refreshes (#550): main (the services above), guildhall (Records and its two workers; see
       # classify_release.guildhall), and whether the workers' image must be built for it.
       stacks: ${{ steps.changes.outputs.stacks }}
@@ -62,6 +63,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "release_class=full" >> "$GITHUB_OUTPUT"
             echo "services=$ALL_SERVICES" >> "$GITHUB_OUTPUT"
+            echo "coordination_harness=true" >> "$GITHUB_OUTPUT"
             echo "test_scope=full" >> "$GITHUB_OUTPUT"
             echo "$FULL_STACKS" >> "$GITHUB_OUTPUT"
             exit 0
@@ -105,6 +107,7 @@ jobs:
           if [ "$rc" = 3 ]; then
             echo "release_class=full" >> "$GITHUB_OUTPUT"
             echo "services=$ALL_SERVICES" >> "$GITHUB_OUTPUT"
+            echo "coordination_harness=true" >> "$GITHUB_OUTPUT"
             echo "test_scope=full" >> "$GITHUB_OUTPUT"
             echo "$FULL_STACKS" >> "$GITHUB_OUTPUT"
             exit 0
@@ -221,6 +224,35 @@ jobs:
             --sha $SHA \
             --branch $BRANCH
 
+  coordination-test:
+    needs: classify
+    if: needs.classify.outputs.coordination_harness == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # The harness builds the wheel, starts a disposable PostgreSQL and
+      # runs the package's own exercise, oversight, recovery, upgrade
+      # and contract tests.  It needs only the system PostgreSQL tools.
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql postgresql-client
+
+      - name: Run wheel, PostgreSQL and consumer tests
+        env:
+          MINIMOI_CHECKOUT: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.test.txt 'setuptools>=68' wheel 'psycopg2-binary>=2.9.10,<3'
+          bash coordination/tests/run.sh | tee "$RUNNER_TEMP/native.log"
+          grep -E '^[0-9a-f]{64}  .*\.whl$' "$RUNNER_TEMP/native.log" >> "$GITHUB_STEP_SUMMARY"
+
   build-push:
     # Builds while the tests run; deploy waits for both.
     needs: [classify]
@@ -286,12 +318,13 @@ jobs:
     secrets: inherit
 
   deploy:
-    needs: [classify, test, build-push, build-worker]
-    # build-worker is skipped on most releases; a skipped need would otherwise skip this job, so each result is named.
+    needs: [classify, test, coordination-test, build-push, build-worker]
+    # build-worker and coordination-test are skipped on most releases; a skipped need would otherwise skip this job, so each result is named.
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
       && needs.classify.result == 'success' && needs.test.result == 'success' && needs.build-push.result == 'success'
       && (needs.build-worker.result == 'success' || needs.build-worker.result == 'skipped')
+      && (needs.coordination-test.result == 'success' || needs.coordination-test.result == 'skipped')
     runs-on: ubuntu-latest
     env:
       EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
@@ -679,8 +712,11 @@ jobs:
         run: python3 scripts/ci/release_summary.py >> "$GITHUB_STEP_SUMMARY"
 
   deploy-docs:
-    needs: [classify, test]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.classify.outputs.release_class == 'documents'
+    needs: [classify, test, coordination-test]
+    if: >-
+      !cancelled() && needs.classify.result == 'success' && needs.test.result == 'success'
+      && (needs.coordination-test.result == 'success' || needs.classify.outputs.coordination_harness != 'true')
+      && github.ref == 'refs/heads/main' && github.event_name == 'push' && needs.classify.outputs.release_class == 'documents'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

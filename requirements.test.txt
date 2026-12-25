@@ -26,3 +26,7 @@ watchdog>=4.0.0
 reportlab>=4.0
 jsonschema>=4,<5
 sqlite-vec==0.1.9
+# Pinned as in docker/requirements.cos-agent.txt: core/shared_files/artifacts.py reads and writes Word files with it.
+python-docx==1.2.0
+# Shared-file tests import it. It used to arrive only through keyring, on Linux.
+cryptography>=46

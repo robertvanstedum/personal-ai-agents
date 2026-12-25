@@ -37,6 +37,14 @@ def test_receipt_rejects_unknown_fields_so_prompts_cannot_be_persisted():
         validate_receipt(receipt)
 
 
+def test_receipt_keeps_requested_model_separate_from_served():
+    receipt = _receipt()
+    receipt["requested_model"] = "xai/grok-4.7"
+    receipt["served_model"] = "grok-4.7-0915-other"
+    assert validate_receipt(receipt)["requested_model"] == "xai/grok-4.7"
+    assert validate_receipt(receipt)["served_model"] == "grok-4.7-0915-other"
+
+
 def test_store_persists_only_normalized_receipt_and_wakes_waiter(tmp_path):
     store = RoutingReceiptStore(tmp_path / "receipts.jsonl")
     receipt = _receipt()

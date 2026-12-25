@@ -422,3 +422,20 @@ class AttachmentRelayTests(_Rig):
     def test_an_attachment_production_cannot_verify_is_not_offered(self):
         os.unlink(os.path.join(self.prod, "requests", self.rid, "attachment.txt"))
         self.assertNotIn(self.rid, [r["request_id"] for r in self.relay.pull()])
+
+
+class SplitTests(_Rig):
+    def test_only_codex_in_dev_ledger_and_single_reply(self):
+        with tempfile.TemporaryDirectory() as dev, mock.patch.object(sync,"CODEX_LEDGER",dev):
+            sync.down("t")
+            assert not ar.load(self.mac,self.codex) and not ar.load(dev,self.grok)
+            assert ar.load(self.mac,self.grok) and ar.load(dev,self.codex)
+            ar.arm(self.mac,"codex")
+            assert "codex" not in sync.listeners(time.time())
+            ar.arm(dev,"codex")
+            assert "codex" in sync.listeners(time.time())
+            ar.receipt(dev,self.codex,"codex")
+            ar.result(dev,self.codex,"codex","Dev check")
+            assert [o["state"] for o in sync.up("t")["relay_events"]]==["applied","applied"]
+            assert self.prod_doc(self.codex)["closed"]=="result"
+            assert not sync.up("t").get("relay_events")

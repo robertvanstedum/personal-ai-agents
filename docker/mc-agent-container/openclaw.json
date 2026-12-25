@@ -54,11 +54,14 @@
           ],
           "tools": [
             "minimoi_agent_ask",
+            "minimoi_thread_ask",
+            "minimoi_escalate",
             "minimoi_agent_request",
             "minimoi_agent_request_withdraw",
             "minimoi_build_log_add",
             "minimoi_build_log_search",
             "minimoi_build_log_add_to",
+            "minimoi_build_log_set_status",
             "minimoi_agent_contact",
             "minimoi_agent_status",
             "minimoi_agent_watch",
@@ -84,9 +87,12 @@
             "minimoi_work_status",
             "minimoi_build_log_view",
             "minimoi_build_log_item",
+            "minimoi_work_threads",
+            "minimoi_agent_notes",
             "minimoi_web_fetch",
             "minimoi_open_card",
             "minimoi_vault_search",
+            "minimoi_shared_lookup",
             "minimoi_guest_request_reject",
             "minimoi_guest_requests",
             "minimoi_host_health",
@@ -151,13 +157,7 @@
       ]
     }
   },
-  "skills": {
-    "workshop": {
-      "autonomous": {
-        "mode": "off"
-      }
-    }
-  },
+  "skills": {},
   "cron": {
     "enabled": false
   },
@@ -212,7 +212,6 @@
       "skipBootstrap": true,
       "compaction": {
         "enabled": true,
-        "mode": "safeguard",
         "keepRecentTokens": 20000,
         "memoryFlush": {
           "enabled": false
@@ -247,11 +246,9 @@
           "mc-delivery",
           "mc-guildhall",
           "mc-corrections",
+          "mc-workshop",
           "minimoi-engineering"
         ],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -295,11 +292,9 @@
           "mc-delivery",
           "mc-guildhall",
           "mc-corrections",
+          "mc-workshop",
           "minimoi-engineering"
         ],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -312,11 +307,14 @@
             "view_image",
             "session_status",
             "minimoi_agent_ask",
+            "minimoi_thread_ask",
+            "minimoi_escalate",
             "minimoi_agent_request",
             "minimoi_agent_request_withdraw",
             "minimoi_build_log_add",
             "minimoi_build_log_search",
             "minimoi_build_log_add_to",
+            "minimoi_build_log_set_status",
             "minimoi_agent_contact",
             "minimoi_agent_status",
             "minimoi_agent_watch",
@@ -342,9 +340,12 @@
             "minimoi_work_status",
             "minimoi_build_log_view",
             "minimoi_build_log_item",
+            "minimoi_work_threads",
+            "minimoi_agent_notes",
             "minimoi_web_fetch",
             "minimoi_open_card",
             "minimoi_vault_search",
+            "minimoi_shared_lookup",
             "minimoi_guest_request_reject",
             "minimoi_guest_requests",
             "minimoi_host_health",

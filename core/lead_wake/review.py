@@ -80,6 +80,10 @@ class GatewayReview:
             'answer is the concise reply to the user with helper attribution and limitations. '
             'If support is insufficient, use changes_requested and explain what is missing. '
             'Both text fields must be nonempty; reasons at most 4000 characters and answer at most 7000.')
+        if "resume" in context and "evidence_check" in context:
+            system += (" State the round, cite available sources and describe gaps. Distinguish findings from "
+                       "recommendations. Provenance alone does not prove accuracy. Do not infer absence from "
+                       "an empty search. If the prior round is unavailable, say the comparison is unknown.")
         body = {'model':self.route.model, 'reasoning_effort':self.route.effort,
                 'stream':False, 'max_tokens':MAX_OUTPUT_TOKENS,
                 'messages':[{'role':'system','content':system},{'role':'user','content':data}]}

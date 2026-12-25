@@ -107,4 +107,10 @@ def _turn_ledger(database_url, db_connect):
     import socket
     from .mc.turn_ledger import TurnLedger
     worker = f"{socket.gethostname()[:40]}/{os.getpid()}/{secrets.token_hex(4)}"
-    return TurnLedger(database_url, connect=db_connect, worker=worker)
+    from core.lead_wake.admission import configured_split
+    split = configured_split(os.environ, "mc")
+    pair = os.environ.get("MC_RELAY_CHAT_PAIR", "0")
+    if pair not in ("0", "1") or (pair == "1" and not split):
+        raise RuntimeError("MC chat pair requires staging standby split admission")
+    return TurnLedger(database_url, connect=db_connect, worker=worker,
+                      split=split, pair=pair == "1")

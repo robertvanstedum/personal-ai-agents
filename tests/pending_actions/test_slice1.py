@@ -452,7 +452,8 @@ def test_a_yes_with_nothing_waiting_is_not_consumed_and_a_card_code_still_parses
     page = (ROOT / "minimoi_portal/guild_ui/static/js/conversation.js").read_text()
     assert "body.handled !== false" in page
     cos_page = (ROOT / "domains/cos/templates/cos_ui.html").read_text()
-    assert "body.handled !== false" in cos_page
+    # Since 18 Dec the CoS page is stricter: a reply with no true/false "handled" is an error, and only a true one counts.
+    assert "typeof body?.handled !== 'boolean'" in cos_page and "if (!body.handled ||" in cos_page
 
 
 def test_the_server_decides_that_the_action_is_last(stores):
@@ -676,7 +677,7 @@ def test_spec_keeps_the_review_notes():
     assert "not saved until he approves" in text
     assert "title and an outline" in text
     assert "4,000 characters" in text
-    assert "Slice 3 is not built." in text
+    assert "Slice 3, Send now, is built (corrected 23 December 2026" in text
     assert "MINIMOI_MC_VOICE_PATH=direct" in text
     assert "not recognised" in text
     assert "does not cover native write, edit, or exec" in text
