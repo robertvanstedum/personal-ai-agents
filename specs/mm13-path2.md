@@ -1667,10 +1667,30 @@ with an unknown setting, also the commands that would remove it.
 
 - It takes out the settings on a short list, `RETIRED_SETTINGS` in `docker/mc-agent-container/model-access.cjs`: those three, the second for
   every agent. Nothing else is touched, `meta` and the `.bak` files included.
+- It cuts them out of the file's own text. Every other character stays as it was written, spacing included.
 - It replaces the file in one step and keeps its owner and mode. If none of the settings is there, it does not write.
 - It logs one line with the names, never the values:
   `removed from the live config, no longer accepted by this OpenClaw: agents.defaults.compaction.mode, …`
-- It refuses to start, and leaves the file as it was, if the file is not valid JSON or can't be replaced.
+- It refuses to start, and leaves the file as it was, if the file is not valid JSON, if it can't be replaced, or if a setting has to
+  come out of a file that is not valid UTF-8. The message says which, and never quotes the file.
+
+**Nothing else may change (added after review, 25 December).** The first version read the file and wrote it out again. That can change
+values without a word: 9007199254740993 became 9007199254740992, and a damaged byte became a replacement character.
+
+| In the file | A setting has to come out | Nothing to take out |
+|---|---|---|
+| A number a program can't hold exactly, or written in an unusual way (9007199254740993, 1.0, 1e3, -0, a very long fraction) | Kept as written | Not written |
+| The same key twice in one object, a key named `__proto__`, key order, spacing | Kept as written. If a listed setting is there twice, both go | Not written |
+| A byte that is not valid UTF-8 | Refused, file unchanged | Not written, and not refused |
+
+- **Why cut, and not refuse such numbers.** Refusing is also safe, but it stops Master Craftsman until someone edits his config by hand,
+  which is the fault this section removes, and for `1.0` nothing would even be wrong. Finding such numbers takes the same small
+  reader as cutting, so refusing is not simpler.
+- **The check before writing.** The settings are also removed a second way, from the parsed config. Both results must be equal, or the
+  start is refused and the file stays.
+- **Why a damaged byte is let through when nothing has to come out.** This step then has no reason to write, and such a file started before.
+- **Limit.** This holds for this step only. If the image's policy differs from the file, OpenClaw's own `config patch` writes the file
+  afterwards, in its own way.
 
 **Why a direct write is safe here.** On 25 October OpenClaw undid one, but its gateway was running then. With the gateway stopped the edit
 held, on staging and on production.
@@ -1691,5 +1711,5 @@ heartbeat off then.
 **To prove on staging.** Stop his container, put the three settings into the live config, start the new image. Expect: healthy, the line in
 the log, the settings gone, `config validate` passes. A second start does not log the line.
 
-**Tests.** `tests/test_mc_container_retired_settings.py`: the function, and the start script's own config step with a stand-in for OpenClaw that
-refuses such a file as the real one does.
+**Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
+row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.

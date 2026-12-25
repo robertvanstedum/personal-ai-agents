@@ -40,7 +40,7 @@ def without_retired(config):
 
 
 def write(path, config):
-    path.write_text(config if isinstance(config, str) else json.dumps(config))
+    path.write_bytes(config if isinstance(config, bytes) else (config if isinstance(config, str) else json.dumps(config)).encode())
     path.chmod(0o640)
     return path
 
@@ -104,6 +104,67 @@ def test_a_file_that_is_no_json_object_is_refused_untouched_and_not_quoted(tmp_p
     assert r.returncode == 1 and ("not valid JSON" in r.stderr or "not a JSON object" in r.stderr)
     assert "secret-value" not in r.stdout + r.stderr
     assert live.read_text() == text
+
+
+# Every other byte stays (specs/mm13-path2.md section 20, "Nothing else may change").
+
+WORKSHOP = b'"workshop": {"autonomous": {"mode": "off"}}'
+
+
+@pytest.mark.parametrize("value", [
+    b"9007199254740993", b"-9007199254740993", b"123456789012345678901234567890", b"1.0", b"1e3", b"1E+3", b"-0", b"-0.0", b"1e400", b"1e-400",
+    b"0.1000000000000000055511151231257827", b"[1.50, {\"n\": 9007199254740993}]",
+    b'{"twice": 1, "twice": 2}', b'{"__proto__": {"a": 1.0}}', b'{"10": 1, "2": 2, "b": 3, "a": 4}',
+    b'"\\u00e9 \\/ \\ud800 \\" } , ] \\\\"', "\"\u00e9 \U0001f600 \u2028\"".encode(), b'"workshop"', b'{"workshop": 1}', b"[ ]", b"{ }",
+], ids=lambda v: v.decode()[:24].encode("ascii", "backslashreplace").decode())
+def test_every_other_byte_stays_as_it_was_written(tmp_path, value):
+    """Around the setting on both sides, in the file's own odd spacing."""
+    before = b'\t{ "x" :' + value + b',\r\n  "skills": {"n":' + value + b' ,  ' + WORKSHOP + b' , "m": ' + value + b'}, "y":' + value + b" }\n\n"
+    after = before.replace(b" ,  " + WORKSHOP, b"")
+    live = write(tmp_path / "openclaw.json", before)
+    r = retire(live)
+    assert (r.returncode, r.stdout) == (0, '["skills.workshop"]\n'), r.stderr
+    assert live.read_bytes() == after
+    ino = live.stat().st_ino
+    r = retire(live)                                      # the same values with nothing to remove: not refused and not written
+    assert (r.returncode, r.stdout) == (0, "[]\n"), r.stderr
+    assert live.read_bytes() == after and live.stat().st_ino == ino
+
+
+@pytest.mark.parametrize("before, after", [
+    (b'{"skills":{%s}}', b'{"skills":{}}'),
+    (b'{"skills":{%s,"a":1}}', b'{"skills":{"a":1}}'),
+    (b'{"skills":{"a":1,%s}}', b'{"skills":{"a":1}}'),
+    (b'{"skills":{"a":1,%s,"b":2}}', b'{"skills":{"a":1,"b":2}}'),
+    (b'{"skills":{%s,"a":1,%s}}', b'{"skills":{"a":1}}'),
+    (b'{"skills":{"a":1,%s,%s}}', b'{"skills":{"a":1}}'),
+    (b'{"skills":{%s,"a":1.0},"skills":{"b":2,%s}}', b'{"skills":{"a":1.0},"skills":{"b":2}}'),
+    (b'{"skills":{"\\u0077orkshop":9007199254740993,"a":1}}', b'{"skills":{"a":1}}'),
+    (b'{\n  "skills": {\n    "a": 1,\n    %s\n  }\n}\n', b'{\n  "skills": {\n    "a": 1\n  }\n}\n'),
+], ids=["only", "first", "last", "middle", "twice-apart", "twice-together", "parent-twice", "escaped-key", "indented"])
+def test_the_cut_takes_the_setting_and_its_comma_wherever_it_stands(tmp_path, before, after):
+    live = write(tmp_path / "openclaw.json", before.replace(b"%s", WORKSHOP))
+    r = retire(live)
+    assert (r.returncode, r.stdout) == (0, '["skills.workshop"]\n'), r.stderr
+    assert live.read_bytes() == after
+
+
+def test_a_byte_that_is_not_utf8_refuses_the_rewrite_and_is_not_quoted(tmp_path):
+    before = b'{"token": "secret-value\xff", "skills": {' + WORKSHOP + b"}}"
+    live = write(tmp_path / "openclaw.json", before)
+    r = retire(live)
+    assert r.returncode == 1 and "not valid UTF-8" in r.stderr
+    assert "secret-value" not in r.stdout + r.stderr
+    assert live.read_bytes() == before and [p.name for p in tmp_path.iterdir()] == ["openclaw.json"]
+
+
+def test_a_byte_that_is_not_utf8_is_left_alone_when_nothing_has_to_go(tmp_path):
+    before = b'{"other": "\xff", "skills": {}}'
+    live = write(tmp_path / "openclaw.json", before)
+    ino = live.stat().st_ino
+    r = retire(live)
+    assert (r.returncode, r.stdout) == (0, "[]\n"), r.stderr
+    assert live.read_bytes() == before and live.stat().st_ino == ino
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the folder's mode")
@@ -212,3 +273,21 @@ def test_a_broken_live_config_refuses_the_start(start):
     assert r.returncode == 78 and calls == []
     assert "the live config is not valid JSON" in r.stderr and "REFUSED: retired settings" in r.stderr
     assert start.live.read_text() == "{broken"
+
+
+def test_a_config_that_cannot_be_rewritten_without_loss_refuses_the_start(start):
+    before = json.dumps(old_config()).encode().replace(b"http://localhost:18789", b"http://local\xffhost")
+    assert b"\xff" in before
+    write(start.live, before)
+    r, calls = start()
+    assert r.returncode == 78 and calls == []
+    assert "not valid UTF-8" in r.stderr and "REFUSED: retired settings" in r.stderr and "http://local" not in r.stderr
+    assert start.live.read_bytes() == before
+
+
+def test_a_number_no_program_can_hold_does_not_stop_the_start_and_is_kept(start):
+    before = json.dumps(old_config()).encode().replace(b'"2026.9.6"', b'"2026.9.6", "n": 9007199254740993')
+    write(start.live, before)
+    r, calls = start()
+    assert r.returncode == 0 and calls == ["validate"], r.stderr
+    assert b'"n": 9007199254740993' in start.live.read_bytes()

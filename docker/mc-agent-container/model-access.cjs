@@ -1,4 +1,8 @@
-// Explicit dev-only gateway mode. A virtual key is not a provider credential.
+// Master Craftsman's model access and start-up config, used by start.sh before the gateway runs:
+// - which models he may reach: the plan routes, the optional metered and failover tiers, and the dev-only gateway mode (a
+//   virtual key is not a provider credential). overlay() builds that policy and validate() refuses any config outside it.
+// - the start-up helper retireSettings(), the only code here that writes his live config: it takes out settings his OpenClaw
+//   no longer accepts, and changes nothing else in the file (specs/mm13-path2.md section 20).
 const fs = require('node:fs');
 const {isDeepStrictEqual} = require('node:util');
 const ROUTE = 'minimoi-gateway-mc/minimoi-mc-agent';
@@ -200,25 +204,58 @@ function removeRetired(config, paths = RETIRED_SETTINGS) {
   for (const path of paths) walk(config, path, []);
   return removed;
 }
+// The JSON `text` without the listed settings: their members are cut out, every other character stays as it was written.
+// Not JSON.stringify of the parsed config, which rewrites what it cannot hold: 9007199254740993 comes back as ...992, 1e400
+// as null, -0 as 0, and of a repeated key only the last is left. `text` must already have passed JSON.parse; this checks nothing.
+function cutRetired(text, paths = RETIRED_SETTINGS) {
+  let at = 0;
+  const take = re => { re.lastIndex = at; const [found] = re.exec(text); at = re.lastIndex; return found; };
+  const value = wanted => {
+    if (text[at] === '"') return take(/"[^"\\]*(?:\\.[^"\\]*)*"/y);
+    if (text[at] !== '{' && text[at] !== '[') return take(/[^\s,\]}]+/y);
+    const isObject = text[at] === '{';
+    let out = text[at++] + take(/\s*/y), gap = '', kept = 0;
+    while (text[at] !== '}' && text[at] !== ']') {
+      const from = at;
+      let rest = [];
+      if (isObject) {
+        const key = JSON.parse(value([]));       // decoded: a key may be written with escapes
+        rest = wanted.filter(p => p[0] === '*' || p[0] === key).map(p => p.slice(1));
+        take(/\s*:\s*/y);
+      }
+      const member = text.slice(from, at) + value(rest);
+      if (!rest.some(p => !p.length)) out += (kept++ ? gap : '') + member;
+      gap = take(/\s*,?\s*/y);                  // the comma before the next member, or the space before the closing bracket
+    }
+    return out + gap + text[at++];
+  };
+  return take(/\s*/y) + value(paths) + text.slice(at);
+}
 // The same on the live file. Only for a stopped gateway: a running one takes an outside write for an accident and puts its
 // own copy back. The file is replaced whole (temporary file beside it, then rename), with its owner and mode kept, and is
-// not written at all when nothing is there to remove. Throws, with the file as it was, if it is not a JSON object or cannot
-// be replaced. The parser's own message is withheld: it quotes the file, which may hold credentials.
+// not written at all when nothing is there to remove, whatever else it holds. Throws, with the file as it was, if it is not a
+// JSON object, would have to be rewritten but is not valid UTF-8 (decoding replaces the bad bytes, so they would be lost),
+// or cannot be replaced. The parser's own message is withheld: it quotes the file, which may hold credentials.
 function retireSettings(file) {
-  let config;
-  try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+  let bytes, text, config;
+  try { bytes = fs.readFileSync(file); text = bytes.toString('utf8'); config = JSON.parse(text); } catch (e) {
     throw Error(e instanceof SyntaxError ? 'the live config is not valid JSON' : 'the live config cannot be read (' + e.code + ')');
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('the live config is not a JSON object');
   const removed = removeRetired(config);
   if (!removed.length) return removed;
+  if (!Buffer.from(text, 'utf8').equals(bytes)) throw Error('the live config is not valid UTF-8, so it cannot be rewritten without loss');
+  const rewritten = cutRetired(text);
+  let same = false;                              // two independent removals must agree before anything is written
+  try { same = isDeepStrictEqual(JSON.parse(rewritten), config); } catch { /* refused below, without the parser's message */ }
+  if (!same) throw Error('the retired settings could not be cut out of the live config cleanly');
   const {uid, gid, mode: bits} = fs.statSync(file);
   const tmp = `${file}.retire.${process.pid}`;
   fs.rmSync(tmp, {force: true});                 // a start killed here leaves one, and a container's process ids repeat
   try {
     const fd = fs.openSync(tmp, 'wx', 0o600);
     try {
-      fs.writeFileSync(fd, JSON.stringify(config, null, 2) + '\n');
+      fs.writeFileSync(fd, rewritten);
       fs.fchownSync(fd, uid, gid);
       fs.fchmodSync(fd, bits & 0o7777);
       fs.fsyncSync(fd);
