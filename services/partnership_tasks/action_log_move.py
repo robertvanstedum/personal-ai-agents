@@ -12,6 +12,14 @@ Running it again is safe. A row already moved is skipped. A row whose source cha
 left alone. A run that stops part way leaves whole rows only; the next run moves the rest.
 
 Refuses: a row from another environment; a reminder caught mid-send (run again when it has settled).
+
+Refuses the whole run, before anything is written (``SourceRefused``): a store without its row folder or its journal;
+a reminder folder that is missing, has no reminder file or cannot be read; a due-date reminder for a row the store
+does not hold (the reminders of another store). A reminder file with nothing in it is a valid source. A caller with
+no reminder source says so (``NO_REMINDERS``), and that is refused while any open row has a due date, because her
+due-date job would have kept a reminder for it. Her store keeps no list of the reminders it should have, so the one
+further check is reported, not refused: ``dated_without_reminder`` names each open, dated row for whose day the
+reminder file has no record. The rehearsal command fails on it.
 """
 from __future__ import annotations
 
@@ -34,6 +42,13 @@ class NotReady(Exception):
     """The source cannot be moved as it stands. Nothing was written for that row."""
 
 
+class SourceRefused(Exception):
+    """The source as a whole is not what a move may read. Raised before anything is written."""
+
+
+NO_REMINDERS = object()                        # the caller states there is no reminder source to move
+
+
 def _utc(text: str) -> str:
     """The same instant in the service's own form. A change of spelling, never of time."""
     when = datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -50,7 +65,23 @@ def _lines(path: Path) -> list:
 def read_source(store: Path | str, reminders: Path | str | None) -> dict:
     """Everything that belongs to each row, by row id: the row, its committed commands, its reminders."""
     store = Path(store)
+    if not (store / "in_flight").is_dir():
+        raise SourceRefused("store_has_no_row_folder")
     rows = {}
+    if any((store / "in_flight").glob("*.json")) and not (store / "journal" / "journal.jsonl").is_file():
+        raise SourceRefused("store_has_rows_and_no_journal")
+    if reminders is None:
+        raise SourceRefused("reminder_source_not_named")     # absent is not "none": say NO_REMINDERS to mean none
+    records = []
+    if reminders is not NO_REMINDERS:
+        file = Path(reminders) / "reminders.json"
+        if not Path(reminders).is_dir() or not file.is_file():
+            raise SourceRefused("reminder_source_missing")
+        try:
+            records = json.loads(file.read_text("utf-8"))["reminders"]
+            assert isinstance(records, list) and all(isinstance(r, dict) for r in records)
+        except (ValueError, KeyError, TypeError, AssertionError):
+            raise SourceRefused("reminder_source_unreadable") from None
     for path in sorted((store / "in_flight").glob("*.json")):
         row = json.loads(path.read_text("utf-8"))
         rows[row["item_id"]] = {"row": row, "commands": [], "reminders": []}
@@ -65,19 +96,24 @@ def read_source(store: Path | str, reminders: Path | str | None) -> dict:
                 rows[target["id"]]["commands"].append({
                     "command_id": line["command_id"], "kind": intent["kind"], "revision": line["revision"],
                     "receipt_id": line["receipt_id"], "payload_digest": line["payload_digest"], "at": line["at"]})
-    other = 0
-    file = Path(reminders) / "reminders.json" if reminders else None
-    if file is not None and file.is_file():
-        for record in json.loads(file.read_text("utf-8"))["reminders"]:
-            key = str(record.get("operation_id") or "")
-            item = key[len(REMINDER_KEY):].split(":")[0] if key.startswith(REMINDER_KEY) else None
-            if item in rows:
-                rows[item]["reminders"].append(record)
-            else:
-                other += 1                     # a reminder the owner asked for in words: not an action, stays hers
+    other, days = 0, {}
+    for record in records:
+        key = str(record.get("operation_id") or "")
+        if not key.startswith(REMINDER_KEY):
+            other += 1                         # a reminder the owner asked for in words: not an action, stays hers
+            continue
+        item, _, rest = key[len(REMINDER_KEY):].partition(":")
+        if item not in rows:
+            raise SourceRefused("reminders_of_another_store")
+        rows[item]["reminders"].append(record)
+        days.setdefault(item, set()).add(rest.split(":")[0])
+    dated = sorted(item for item, one in rows.items() if one["row"].get("closed_at") is None and one["row"].get("due")
+                   and one["row"]["due"] not in days.get(item, ()))
+    if reminders is NO_REMINDERS and dated:
+        raise SourceRefused("open_dated_rows_need_a_reminder_source")
     for source in rows.values():
         source["commands"].sort(key=lambda c: c["revision"])
-    return {"rows": rows, "other_reminders": other}
+    return {"rows": rows, "other_reminders": other, "dated_without_reminder": dated}
 
 
 def bundle(source: dict, log: AL.ActionLog, *, timezone_name: str) -> dict:
@@ -152,7 +188,7 @@ def move(log: AL.ActionLog, store: Path | str, reminders: Path | str | None, *, 
     ``limit`` stops after that many rows (a rehearsal of an interrupted run)."""
     source = read_source(store, reminders)
     report = {"rows": len(source["rows"]), "moved": 0, "already_moved": 0, "changed_since_move": [], "not_ready": {},
-              "other_reminders_left": source["other_reminders"]}
+              "other_reminders_left": source["other_reminders"], "dated_without_reminder": source["dated_without_reminder"]}
     for done, (item, one) in enumerate(sorted(source["rows"].items())):
         if limit is not None and done >= limit:
             break
@@ -229,7 +265,8 @@ def main(argv=None) -> int:
     import argparse
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("--store", required=True)
-    parser.add_argument("--reminders")
+    parser.add_argument("--reminders", help="her reminder folder; required unless --no-reminders")
+    parser.add_argument("--no-reminders", action="store_true", help="state that she has no reminder source")
     parser.add_argument("--to", required=True)
     parser.add_argument("--environment", required=True, choices=("dev", "staging"))
     parser.add_argument("--installation", required=True)
@@ -238,11 +275,18 @@ def main(argv=None) -> int:
     clock = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
     log = AL.ActionLog(args.to, environment=args.environment, installation=args.installation, clock=clock,
                        due_timezone=args.timezone)
-    report = move(log, args.store, args.reminders, timezone_name=args.timezone)
-    result = compare(log, args.store, args.reminders)
+    if bool(args.reminders) == args.no_reminders:
+        parser.error("give --reminders FOLDER, or --no-reminders, one of them")
+    reminders = NO_REMINDERS if args.no_reminders else args.reminders
+    try:
+        report = move(log, args.store, reminders, timezone_name=args.timezone)
+        result = compare(log, args.store, reminders)
+    except SourceRefused as why:
+        print(json.dumps({"refused": str(why), "written": 0}))
+        return 2
     ids_only = [{"id": d["id"], "what": d["what"]} for d in result["differences"]]      # never a title on the screen
     print(json.dumps({"move": report, "counts": result["counts"], "differences": ids_only}, indent=1))
-    return 1 if ids_only or report["not_ready"] or report["changed_since_move"] else 0
+    return 1 if ids_only or report["not_ready"] or report["changed_since_move"] or report["dated_without_reminder"] else 0
 
 
 if __name__ == "__main__":

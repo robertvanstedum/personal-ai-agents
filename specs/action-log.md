@@ -195,7 +195,7 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 | Master Craftsman's two tools, calling the service with his seat | `core/mc_tools/actions.py`, both `tools.json` copies, the example policy |
 | Tests | `tests/partnership/test_action_log.py` |
 
-**Operations.** Reads: `list`, `get`, `reminders_due`. Writes: `open`, `update`, `comment`, `close`, `reopen`, `share`, `pick`, `reminder_sent`.
+**Operations.** Reads: `list`, `get`, `reminders_due`. Writes: `open`, `update`, `comment`, `close`, `reopen`, `share`, `pick`. The deliverer alone has `reminders_waiting`, `reminder_sending`, `reminder_sent` and `reminder_cleared`; a party cannot mark a reminder sent.
 
 **How the storage works.**
 
@@ -212,9 +212,11 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - There is one reminder per action. A changed date is the same reminder, pending again.
 - `reopen` exists and is the owner's only.
 
-**Step 7, the reminder leak.** A new action's reminder holds ids and a date and never passes through CoS's store, so it cannot leak a title. The old reminder that copies a title is still used by CoS's existing rows. It is retired when those rows move (step 8). Delivering a reminder to the owner from the new records is not built.
+**Step 7, the reminder leak.** A new action's reminder holds ids and a date and never passes through CoS's store, so it cannot leak a title. The old reminder that copies a title is still used by CoS's existing rows. It is retired when those rows move (step 8). Delivery from the new records is built ("Reminder delivery", below) and carries no title.
 
 **Step 8, the move of CoS's rows: the tool and its rehearsal.** `services/partnership_tasks/action_log_move.py` reads her list and her reminder file and writes only into the Action Log. It never writes to her store, so her list keeps working, and a rehearsal runs on copies.
+
+The whole run is refused before anything is written when the source is not what a move may read: no row folder, rows with no journal, a reminder folder that is missing, empty of its file or unreadable, or due-date reminders for rows the store does not hold. A reminder file with nothing in it is a valid source. A caller with no reminder source must say so, and that is refused while any open row has a date. Her store keeps no list of the reminders it should have; in its place the report names each open, dated row for whose day the reminder file has no record, and the rehearsal command fails on it. (Added after Codex's review of dc87796f1.)
 
 | Her record | In the Action Log |
 | --- | --- |
@@ -237,12 +239,15 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 
 - The worker's seat gets one permission, `deliver`, which only a platform seat may hold and which goes with no other Action Log permission. With it the seat can ask which reminders are waiting and mark them. It gets ids and dates. It can read no action, no title and no list, and an agent's seat cannot ask what is waiting.
 - A reminder waits from 09:00 of its day, in the calendar its date was kept in, while its action is open.
-- For each one the worker raises a notice at the portal's existing notice door, the one that already tells the owner something waits on him. The notice says an action on his list is due on that day and to open Actions. It never carries a title. Decided by the owner, 25 December 2026, after weighing the title against it: the waiting list is shown on MC's side and goes on to Telegram, so a title there would show an action private to the owner and CoS.
-- The worker then tells the service the reminder was sent. The service checks again at that moment that the reminder is still pending and the action still open. If the action closed meanwhile, the notice is taken back.
+- The notice goes to the portal's existing notice door, the one that already tells the owner something waits on him. It says an action on his list is due on that day and to open Actions. It never carries a title. Decided by the owner, 25 December 2026, after weighing the title against it: the waiting list is shown on MC's side and goes on to Telegram, so a title there would show an action private to the owner and CoS.
+- Three steps for each waiting reminder, in this order. First the worker tells the service that a notice is about to go out for that day (`reminder_sending`), and the service writes that day on the reminder (`notice`). Then the notice is raised. Then the worker tells the service it was sent (`reminder_sent`).
+- Both marks name the day. Under the store's lock the service checks that this is still the action's reminder, still pending, the action still open, the day still that day and its hour come. Otherwise it answers `reminder_changed` and writes nothing. So a date moved while the notice goes out is never recorded as sent for the new date.
+- The record comes before the notice, so no notice is out without a record of its day. Whenever that day no longer holds (the action closed, the date moved), the reminder is on the worker's withdraw list until the notice is withdrawn and the service is told (`reminder_cleared`). This holds across a stopped worker and a restart. A reminder with an old notice still out is not sent for its new day until the old notice is withdrawn.
+- Only the deliverer marks. An agent or the owner asking to mark a reminder gets `not_found`.
 - Delivery is not an edit: the action's revision does not change, so nobody's next save is refused because a reminder went out.
-- No second notice: the door answers the same reminder and day with the notice that is already open, so a pass that stopped between the notice and the mark raises nothing new. One case remains: the owner dismisses the notice in exactly that gap and then sees it once more.
-- When the action closes or its date moves, the worker withdraws the notice. The reminder record remembers the day its notice is out for (`notice`), so this needs no second store.
+- No second notice: the door answers the same reminder and day with the notice that is already open, so a pass that stopped part way raises nothing new. One case remains: the owner dismisses the notice between its raising and the mark, and then sees it once more.
 - If the door or the service cannot be reached, the reminder stays pending and the next pass tries again. Nothing is reported as sent that was not.
+- A notice the door refused after the service recorded its day leaves a record with no notice. Withdrawing a notice that is not there is accepted by the door, so the record clears like any other.
 - Not built: withdrawing CoS's own old reminders at the real move, so that a moved row is not announced by both. Until then her due-date job and this one must not both run for the same rows.
 
 **Step 5, the thread reference.** An action MC saves in a conversation carries the reference of that conversation's work thread, if it has one.
@@ -273,9 +278,9 @@ From the handoff. Each step is added to this file when it is built.
 2. Build the Action Log in the service, in its own folder. **Built, offline.**
 3. The four questions on every action. **Built, offline.**
 4. Any agent as the other party, by id. **Built, offline.**
-5. The thread reference. **The field is built; nothing fills it yet.**
+5. The thread reference. **Built for an action MC saves in a conversation, offline. Not for CoS or the owner's page.**
 6. The record shape, confirmed against the standing principle. **Built; waits for Codex.**
-7. Fix the reminder leak before any private action exists. **Done for new actions; the old reminder goes with step 8.**
+7. Fix the reminder leak before any private action exists. **Done for new actions, delivery included; the old reminder goes with step 8.**
 8. Prove with new actions for both partners, then move CoS's rows.
 
 ## Acceptance
@@ -312,4 +317,5 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | The move rehearsed on the Mac with made-up rows built by CoS's own store, tool, due-date job and reminder file | Passed: 7 tests. Ids, revisions, receipts and reminders are kept on every relation; a run stopped twice ends the same with no second id; two identical comments stay two; a moved reminder and a delivered one keep their ids and are not sent again; her store is byte-for-byte unchanged | The schema gains the history operation `move` and the reminder state `uncertain`. No real row has been moved |
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | Reminder delivery, offline: the store's three delivery operations, the seat rule and the worker's pass | Passed: 6 tests. One notice at the hour, no title, no partner involved; nothing twice after a stopped pass; a closed or moved action takes its notice back; the deliverer's seat can read nothing but ids and dates | The reminder record gains `notice`; history gains `reminder_cleared`; marking a reminder sent no longer adds a revision. Not run on a host |
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | The thread reference, offline | Passed: 3 tests. No seat and no page can attach a thread without the portal's signature over that exact request; a signature for another thread, another key or the owner's audience is refused; MC's tool takes the thread from the turn's conversation and has no field for the model to name one | `thread_ref` is left out of the retry comparison, so a retry after the thread appears is the same request |
+| Codex | 25 December 2026 | Pull request 984 at dc87796f1: five checks, offline, with two experiments of its own (`REVIEW_CODEX_PR_984_ACTION_LOG_dc87796f1_2026-12-25.md`, kept privately) | Passed: the legacy ids, the staging marker proof (limited to the side copy), the thread reference. Changes required: the move accepted a missing reminder folder and reported no difference; a date moved while a notice went out was marked sent for the new date; a notice stayed open when the worker stopped and the action then closed; an agent's seat could mark a reminder sent | The move refuses a missing, unreadable or foreign source before writing, and names open dated rows with no reminder. Delivery marks name the day and are checked under the lock; the day is recorded before the notice; only the deliverer marks. Four tests added from its reproductions. Steps 5 and 7 and question 6 reworded |
 | Codex | Not yet | The built feature on staging against its acceptance cases. The move of CoS's rows, rehearsed twice with an interruption, two identical comments and a rescheduled reminder. The thread reference taken from platform context only | | |

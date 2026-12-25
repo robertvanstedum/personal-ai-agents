@@ -222,4 +222,3 @@ def test_a_saved_action_carries_the_thread_of_its_own_conversation_and_no_other(
     bare = service._actions_write(dict(PLAN, title="Saved without a signing key"), CALLER, None)
     assert bare["code"] == "actions_saved" and tasks.log.read("owner", "list", {})["total"] == 3
     assert actions.context_from_environ({}) is None
-
