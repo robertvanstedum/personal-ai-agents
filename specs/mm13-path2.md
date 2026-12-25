@@ -1965,7 +1965,7 @@ covered the two skill tools only. A skill is also just a file in a folder, and t
 line was logged. OpenClaw did not use the file, only because her agent's own list of skills is empty. Master Craftsman's list is not empty: a changed file under one of his
 seven skills' names would have been used until the next start puts the shipped files back.
 
-*Refused now, for both partners and every agent.* A `write`, `edit` or `apply_patch` that aims at a skills folder. For a patch every target counts: added, changed, deleted, moved to. The answer
+*Refused now, for both of his agents.* The Chief of Staff gets the same rule with her own change (branch `claude/cos-skill-workshop-propose`). A `write`, `edit` or `apply_patch` that aims at a skills folder. For a patch every target counts: added, changed, deleted, moved to. The answer
 names what to do instead, `skill_workshop` with `action=draft`. The log has one line, without the path:
 
 `minimoi-tools: tool call refused {"tool":"apply_patch","rule":"skill_folder_write","review":false}`
