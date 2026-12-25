@@ -105,6 +105,29 @@ export function backendCallId(toolCallId) {
   return BACKEND_CALL_ID.test(toolCallId) ? toolCallId : 'sha256:' + createHash('sha256').update(toolCallId).digest('hex');
 }
 
+// Every action of OpenClaw 2026.12.16's two skill tools. The action comes from the model, so only a word on this list is logged.
+const SKILL_ACTIONS = new Set(['list', 'view', 'create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'draft', 'discard',
+  'read', 'update', 'share', 'unshare', 'transfer', 'activate', 'remove', 'rollback']);
+/** One log line for each tool call a before_tool_call rule refuses: the tool, the action if it is a skill tool, the rule, and
+ *  whether the run is named as a Skill Workshop review (specs/mm13-path2.md section 20). Names only: never an argument, a text, an
+ *  id or a session key; a word that is no known action is logged as "other". code_mode tells the exec that runs the model's
+ *  own code, inside which the other tools are called, from the shell. Never throws. */
+export function refusalLog(plugin, write = line => console.warn(line)) {
+  return (rule, event, ctx) => {
+    try {
+      const tool = event?.toolName, run = ctx?.runId ?? event?.runId;
+      const line = {tool: typeof tool === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(tool) ? tool : 'unnamed'};
+      if (tool === 'skill_workshop' || tool === 'skill_library') {
+        const action = event.params?.action;
+        line.action = action === undefined ? 'none' : SKILL_ACTIONS.has(action) ? action : 'other';
+      }
+      if (event?.toolKind === 'code_mode_exec') line.code_mode = true;
+      write(`${plugin}: tool call refused ${JSON.stringify({...line, rule, review: typeof run === 'string' && run.startsWith('skill-workshop-review:')})}`);
+    } catch { /* a report never changes the refusal */ }
+  };
+}
+const refused = refusalLog('minimoi-tools');
+
 export function runSealer(key = randomBytes(32)) {
   if (!Buffer.isBuffer(key) || key.length < 32) throw new Error('MiniMoi run seal key invalid');
   const mac = (run, call, agent, session) =>
@@ -677,7 +700,7 @@ export default {id: 'minimoi-tools', name: 'MiniMoi tools', register(api) {
     const dir = `${state}/mc-depth-proof`;
     mkdirSync(dir, {recursive: true});
     writeFileSync(`${dir}/instance`, INSTANCE);
-    const proof = tracker({instance: INSTANCE, publish: async evidence => {
+    const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
       const temp = `${dir}/${evidence.run}.tmp`;
       writeFileSync(temp, JSON.stringify(evidence), {mode: 0o644});
       renameSync(temp, `${dir}/${evidence.run}.json`);
@@ -718,9 +741,10 @@ export function toolStartMarker(dir, {now = Date.now} = {}) {
  *  and discard a draft nobody has read. So these are the only actions any agent here gets; an action not named is refused. Its
  *  sister tool skill_library only publishes, so it is refused whole. */
 const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
-export function workshopGate(event) {
+export function workshopGate(event, ctx) {
   const name = event?.toolName;
   if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
+  refused('skill_gate', event, ctx);
   return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
 }
 
@@ -731,12 +755,18 @@ export function sealHook({sealer, tools, agents, mark = () => {}}) {
   return (event, ctx) => {
     mark(ctx?.runId ?? event?.runId);
     const name = event?.toolName;
-    if (!ours.has(name)) return workshopGate(event);
+    if (!ours.has(name)) return workshopGate(event, ctx);
     const agentId = ctx?.agentId;
-    if (!allowed.has(agentId)) return {block: true, blockReason: 'MiniMoi tools are not available to this agent'};
+    if (!allowed.has(agentId)) {
+      refused('agent_not_allowed', event, ctx);
+      return {block: true, blockReason: 'MiniMoi tools are not available to this agent'};
+    }
     const params = sealer.seal(event.params, {runId: ctx?.runId ?? event?.runId, toolCallId: ctx?.toolCallId ?? event?.toolCallId,
                                               agentId, sessionKey: ctx?.sessionKey, toolName: name});
-    if (!params) return {block: true, blockReason: 'MiniMoi could not confirm which turn this call belongs to'};
+    if (!params) {
+      refused('turn_not_confirmed', event, ctx);         // the sealer's own line, "seal refused", says which check failed
+      return {block: true, blockReason: 'MiniMoi could not confirm which turn this call belongs to'};
+    }
     return {params};
   };
 }

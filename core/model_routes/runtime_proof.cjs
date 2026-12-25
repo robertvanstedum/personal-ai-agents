@@ -17,6 +17,8 @@ globalThis[KEY] ??= new Map();
 const crypto = require('node:crypto');
 // OpenClaw's Skill Workshop looks back at a finished conversation in a background run of its own, which has no turn to prove
 // (specs/mm13-path2.md section 20). OpenClaw 2026.12.16 names the run, and derives the session from the run's name.
+// What it may do: look, and save a draft. OpenClaw tells it to list and view the skills it has before it drafts.
+const REVIEW_ACTIONS = new Set(['list', 'view', 'draft']);
 const REVIEW_RUN = /^skill-workshop-review:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const reviewSession = (agent, run) => `agent:${agent}:internal-session-effects:${run.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 48)}-`
   + crypto.createHash('sha256').update(run).digest('hex').slice(0, 16);
@@ -38,7 +40,13 @@ function identity(instance) {
   return globalThis[SIGNERS].get(instance);
 }
 
-function tracker({instance, publish, states = globalThis[KEY], limit = 4096, settleMs = SETTLE_MS, timers = TIMERS}) {
+/** onRefuse(rule, event, ctx) is told of every tool call beforeTool refuses, with the name of the rule. The plugin that asked
+ *  writes the log line (refusalLog in minimoi-tools). A report never changes the refusal. */
+function tracker({instance, publish, states = globalThis[KEY], limit = 4096, settleMs = SETTLE_MS, timers = TIMERS, onRefuse = () => {}}) {
+  function refuse(rule, blockReason, event, ctx) {
+    try { onRefuse(rule, event, ctx); } catch { /* the refusal stands without its report */ }
+    return {block: true, blockReason};
+  }
   function runIdentity(event, ctx) {
     const run = ctx?.runId ?? event?.runId;
     const session = ctx?.sessionKey ?? event?.sessionKey;
@@ -84,19 +92,19 @@ function tracker({instance, publish, states = globalThis[KEY], limit = 4096, set
     },
     beforeTool(event, ctx) {
       if (ctx?.runId && event?.runId && ctx.runId !== event.runId)
-        return {block: true, blockReason: 'Runtime turn identity conflicts'};
+        return refuse('proof_identity_conflict', 'Runtime turn identity conflicts', event, ctx);
       const run = ctx?.runId ?? event?.runId;
       // Native CLI runs cannot produce continuation receipts. Preserve their
       // existing tool policy; a missing/malformed/conflicting identity still fails closed.
       if (typeof run === 'string' && NATIVE_RUN.test(run)) return undefined;
-      // Such a review may save a draft and nothing else. It gets no row and no receipt, so it can prove nothing about a turn.
+      // Such a review may look at the skills and save a draft, and nothing else. It gets no row and no receipt, so it can prove nothing about a turn.
       if (typeof run === 'string' && REVIEW_RUN.test(run) && ctx?.agentId && ctx.sessionKey === reviewSession(ctx.agentId, run))
-        return event?.toolName === 'skill_workshop' && event.params?.action === 'draft' ? undefined
-          : {block: true, blockReason: 'With depth proof on, a background review may only call skill_workshop with action=draft'};
+        return event?.toolName === 'skill_workshop' && REVIEW_ACTIONS.has(event.params?.action) ? undefined
+          : refuse('proof_review', 'With depth proof on, a background review may only call skill_workshop, with action=list, action=view or action=draft', event, ctx);
       const row = find(event, ctx);
-      if (!row || !row.valid) return {block: true, blockReason: 'Runtime turn tracking is unavailable'};
-      if (row.terminal) return {block: true, blockReason: 'This runtime turn has finished'};
-      if (row.between) return {block: true, blockReason: 'This runtime turn is between attempts'};
+      if (!row || !row.valid) return refuse('proof_untracked', 'Runtime turn tracking is unavailable', event, ctx);
+      if (row.terminal) return refuse('proof_finished', 'This runtime turn has finished', event, ctx);
+      if (row.between) return refuse('proof_between_attempts', 'This runtime turn is between attempts', event, ctx);
       const call = ctx?.toolCallId ?? event?.toolCallId;
       if (typeof call !== 'string') row.valid = false;
       else row.tools.add(call);

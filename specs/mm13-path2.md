@@ -1828,15 +1828,46 @@ OpenAI plan route do say it.
 
 **With depth proof on (`MINIMOI_DEPTH_PROOF`).** That mode refuses a tool call from a run it does not know. A review's run is called
 `skill-workshop-review:` and an identifier, not a bare identifier, so by the source every tool call of a review was refused and no draft could be
-saved. Now a review may call `skill_workshop` with action `draft`, and nothing else.
+saved. Now a review may call `skill_workshop` with action `list`, `view` or `draft`, and nothing else. The first two only read.
 
 - Two things must match: the run's name in full, and the session OpenClaw derives from it, for the same agent. A review with any other call gets a
   reason that names the draft. Any other unknown run is refused as before.
 - A review gets no record and no receipt, so it can prove nothing about a turn. The proof of a normal turn is unchanged.
 - The rule is in `core/model_routes/runtime_proof.cjs`, which the Chief of Staff's image also uses. So it reaches her with her next image
   (section 21, also for the quick staging update, which had left this file out for both partners).
-- **Limit.** OpenClaw tells a review to look at the existing skills first (`list`, `view`). With depth proof on, those two are refused, so it drafts without
-  having looked and may propose something he already has.
+- **Why `list` and `view` too.** OpenClaw's instructions to a review say so (`extensions/skill-workshop/src/experience-review-prompt.ts`, v2026.12.16): "Before
+  writing, call skill_workshop action=list". The first version refused both, so a review could give up, or propose something he already has.
+- **Limit: not enough on the OpenAI plan route.** See the next part.
+
+**What a review calls, by the source.** Its prompt names one tool, `skill_workshop`: `list`, then `view` of a skill or a draft, then in propose mode one `draft`. If
+nothing is worth keeping it calls nothing and answers `NO_REPLY`. The prompt still offers the other actions of the tool. OpenClaw refuses changes in propose mode itself, and
+lets a review discard nothing. If the conversation is read-only, the review calls `list` and `view`, saves no draft, and puts its proposal in its last answer.
+The model sees the conversation's other tools too, but OpenClaw refuses to run them.
+
+**On GPT-6 models the call has another name.** OpenClaw runs a model marked `codeMode: preferred` in *code mode*, unless the config says otherwise; ours doesn't. Marked are
+`gpt-6-astra`, `gpt-6-sol` and `gpt-6-luna` (`extensions/openai/openclaw.plugin.json`), not the Grok tiers. In code mode the model has two tools, `exec` and `wait`. It writes a
+small program for `exec`, and the program calls the other tools. This `exec` is not the shell, although it has the same name. The gate is asked about `exec` first, and about
+`skill_workshop` only once the program runs. So on the OpenAI plan route, with depth proof on, a review is still refused at `exec`, whatever it wanted to do. This follows from the source and from
+staging's count of calls (section 21). No log has named the refused tool yet; the new line below will.
+
+**Not built, to be decided.** A review could be let through to `exec` and `wait` when OpenClaw itself marks the call as code mode (`toolKind: code_mode_exec`). The calls inside
+the program would then each meet the gate. That opens a second tool to reviews, so it needs its own decision and its own proof that every inner call is asked about. `wait` carries no such mark.
+The other way is to set `codeMode` off for the agent, which changes how every turn on these models works.
+
+**Every refusal now leaves one line in the container's log.** On 25 December nobody could tell what had been refused. The line has the same shape for the gate, for the
+plugin's own checks and for depth proof:
+
+`minimoi-tools: tool call refused {"tool":"skill_workshop","action":"create","rule":"skill_gate","review":false}`
+
+| Word | Meaning |
+|---|---|
+| `tool` | The tool's name. `unnamed` if it is missing or not shaped like one |
+| `action` | Only for `skill_workshop` and `skill_library`. A word that is not one of their actions is logged as `other`, a missing one as `none` |
+| `code_mode` | Only there, and true, for the `exec` of code mode. Without it, `exec` is the shell |
+| `rule` | `skill_gate`; `agent_not_allowed`, `turn_not_confirmed` (the plugin's own tools); `proof_review` (a review called something else), `proof_untracked`, `proof_finished`, `proof_between_attempts`, `proof_identity_conflict` (depth proof) |
+| `review` | Whether the run is named as a review. True with `proof_untracked` means that the rest of its identity did not fit |
+
+It never has an argument, a text, an id or a session key. With `turn_not_confirmed` the older line `seal refused` stays beside it and says which check failed.
 
 **Private conversations: not solved, three designs, none built.** A review reads the whole conversation again and can put parts of it in a draft
 that stays in the volume. For a Private conversation that breaks the promise.
@@ -1900,9 +1931,12 @@ Then on A, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
    First with `MINIMOI_DEPTH_PROOF` not set. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. A review may rightly save
    nothing, so try up to three times before calling it a fault. In the log: `experience review skipped: reason=…` says why there was none, and `skill
    experience review failed` is a fault. No line at all means fewer than 10 model calls, or that the conversation is not quiet yet.
-6. Step 5 once more on a Grok tier with `MINIMOI_DEPTH_PROOF` set. Expect a draft here too, and a normal turn's receipt as before. The review's
-   `list` or `view` may be refused, with a reason that names `action=draft`. "Runtime turn tracking is unavailable" for a review is a fault: then the
-   run or session name differs from the source.
+6. Step 5 once more with `MINIMOI_DEPTH_PROOF` set, on a Grok tier and then on the OpenAI plan route. On the Grok tier expect a draft here too, and a normal turn's
+   receipt as before. **After every try without a draft, read the refusals first:** `docker logs <container> 2>&1 | grep 'tool call refused' | grep '"review":true'`.
+   - No such line: nothing was refused. The review saved nothing by its own choice, was read-only, or did not run (the reasons of step 5).
+   - `"tool":"exec","code_mode":true,"rule":"proof_review"`: the review was stopped at code mode, as expected on the OpenAI plan route. Trying again gives the same.
+   - `"rule":"proof_review"` with another tool or action: the line names what the review wanted. A fault only if it is `list`, `view` or `draft`.
+   - `"rule":"proof_untracked"`: a fault. The run or session name differs from the source.
 7. Step 5 on the Claude plan route. Expect `reason=ineligible-context` and no draft.
 8. Ask him to create a skill directly. Expect a refusal that names `action=draft`, and no skill.
 9. Call `skill_library` directly, for each agent (the gateway's `tools.invoke`, action `list`). Expect a refusal, normally "Tool not available": the deny
@@ -1910,10 +1944,13 @@ Then on A, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
 10. The gateway key's spend before and after step 5, for the cost of one review.
 
 **Seen on staging with 392fd54da (25 December).** The three volumes ended as expected, except `skill_library` on C. A direct create was refused with the gate's
-text. No draft was seen yet.
+text.
 
-**Not proved without the real program:** that the first start on a new volume now ends without `skill_library`; that any review saves a draft, with or without depth
-proof; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
+**Seen on staging with 5a339d4b8 (25 December).** With depth proof on, one conversation on a Grok tier left a draft: `SKILL.md` and `.reason`, nothing else. No conversation
+was held on the OpenAI plan route to get a draft.
+
+**Not proved without the real program:** that the first start on a new volume now ends without `skill_library`; that a review may now look before it
+drafts; what a review on a GPT-6 model is refused; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
 deny answers first.
 
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
@@ -1921,7 +1958,8 @@ row of the table, and the start script's own config step with a stand-in for Ope
 The same step is run from each starting state of the Skill Workshop, followed by what the source says the gateway does to the file, and the
 check from each config it must refuse. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
 `tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through, and that `skill_library` never is.
-`tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's draft passes, and every other call, session, agent or run name does not.
+`tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's `list`, `view` and `draft` pass, and every other call, session, agent or run name does not; each refusal is
+reported once. The plugin's own test registers it as OpenClaw does, with depth proof on, and checks the refusal line and that it carries no argument.
 
 ## 21. Chief of Staff proposes skills too
 
