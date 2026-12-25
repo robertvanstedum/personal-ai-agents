@@ -190,6 +190,9 @@ function workshopState(config) {
   if (!workshopRecorded(config)) throw Error('Skill Workshop policy is not recorded by OpenClaw: meta.migrations.skillWorkshopPlugin is missing, so it would learn on its own');
   if (config.meta.migrations.skillLibraryToolSplit !== true) throw Error('meta.migrations.skillLibraryToolSplit is missing, so OpenClaw would add skill_library to the tool lists itself');
   if (!workshopApproved(config)) throw Error('Skill Workshop is not in its approved mode');
+  // The second barrier behind the plugin's gate: without a list of its own, an agent loads every skill it finds, also one nobody shipped.
+  for (const [id, agent] of Object.entries(config.agents?.entries || {}))
+    if (!Array.isArray(agent?.skills)) throw Error(`agents.entries.${id}.skills is not a list, so this agent would load every skill it finds`);
   if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
   return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
 }

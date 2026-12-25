@@ -1760,7 +1760,8 @@ does not depend on that.
 | Tools `gateway`, `plugins`, `openclaw` (changes settings, installs plugins) | Nobody | Denied already, by `group:automation` |
 | Gateway methods `skills.workshop.applyDraft`, `discardDraft`, `undo`, `archive`, `restore`, `skills.install`, `skills.update`, `skills.upload.*`, `skills.curator.*`, `skills.proposals.*` | A caller with the administrator's right | No agent tool reaches them |
 | Gateway methods `skills.library.*` that write | A caller with the write right | No agent tool reaches them |
-| Files in the skills folders, or OpenClaw's own command line | `mc-agent`, through its shell and file tools | **Open.** Not new, and not covered by the gate. The conversation agent has neither |
+| Files in the skills folders, through `write`, `edit` or `apply_patch` | `mc-agent` | Refused by the gate since 25 December, see "A skill file written directly" below |
+| Files in the skills folders through a shell, or OpenClaw's own command line | `mc-agent` | **Open.** Not new, and not covered by the gate. The conversation agent has no shell |
 
 **A new volume: when OpenClaw obeys the setting.** OpenClaw keeps a marker in the config, `meta.migrations.skillWorkshopPlugin`. Without it, it
 ignores the mode, the entry **and the deny**, deletes them when the gateway starts, and learns on its own. It refuses to have the marker
@@ -1864,7 +1865,7 @@ plugin's own checks and for depth proof:
 | `tool` | The tool's name. `unnamed` if it is missing or not shaped like one |
 | `action` | Only for `skill_workshop` and `skill_library`. A word that is not one of their actions is logged as `other`, a missing one as `none` |
 | `code_mode` | Only there, and true, for the `exec` of code mode. Without it, `exec` is the shell |
-| `rule` | `skill_gate`; `agent_not_allowed`, `turn_not_confirmed` (the plugin's own tools); `proof_review` (a review called something else), `proof_untracked`, `proof_finished`, `proof_between_attempts`, `proof_identity_conflict` (depth proof) |
+| `rule` | `skill_gate`; `skill_folder_write` (a file written into a skills folder); `agent_not_allowed`, `turn_not_confirmed` (the plugin's own tools); `proof_review` (a review called something else), `proof_untracked`, `proof_finished`, `proof_between_attempts`, `proof_identity_conflict` (depth proof) |
 | `review` | Whether the run is named as a review. True with `proof_untracked` means that the rest of its identity did not fit |
 
 It never has an argument, a text, an id or a session key. With `turn_not_confirmed` the older line `seal refused` stays beside it and says which check failed.
@@ -1953,11 +1954,57 @@ was held on the OpenAI plan route to get a draft.
 drafts; what a review on a GPT-6 model is refused; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
 deny answers first.
 
+**A skill file written directly is refused (25 December).** Author: Claude Code builder. The rule is that partners propose skills and the owner decides. The gate
+covered the two skill tools only. A skill is also just a file in a folder, and the partners have file tools.
+
+*Found on staging.* Asked in a normal chat on a GPT-6 model, the Chief of Staff created `skills/staging-probe/SKILL.md` in her workspace with `apply_patch`. Nothing refused it and no
+line was logged. OpenClaw did not use the file, only because her agent's own list of skills is empty. Master Craftsman's list is not empty: a changed file under one of his
+seven skills' names would have been used until the next start puts the shipped files back.
+
+*Refused now, for both partners and every agent.* A `write`, `edit` or `apply_patch` that aims at a skills folder. For a patch every target counts: added, changed, deleted, moved to. The answer
+names what to do instead, `skill_workshop` with `action=draft`. The log has one line, without the path:
+
+`minimoi-tools: tool call refused {"tool":"apply_patch","rule":"skill_folder_write","review":false}`
+
+- **What is a skills folder.** Any folder called `skills`, `workshop-skills`, `plugin-skills` or `custodian-skills`, in upper or lower case, below `/home/node`, OpenClaw's state folder, `/app` or
+  `/proc`. By the source (`src/skills/loading/workspace-skill-sources.ts`, v2026.12.16) that holds every place OpenClaw loads skills from: `skills` and `.agents/skills` in the workspace and in
+  the home folder, `skills` and `plugin-skills` in the state folder, `workshop-skills` of each agent, and the program's own. `skills.load.extraDirs` could add more; neither partner sets it.
+- **How the path is read.** As OpenClaw reads it: `..`, doubled slashes, `~`, a leading `@` and `file://` are worked out first.
+- **When in doubt, refused.** The gate isn't told the working folder, so a relative path with such a folder in it is refused anywhere. So is a folder of notes that happens to be called `skills` inside a
+  workspace. A code checkout elsewhere, for example under `/minimoi/work`, may have a `skills` folder if the path is written in full.
+- **Not touched.** Reading. And the Skill Workshop's own drafts: the plugin inside OpenClaw writes them itself, without a tool call, so the gate never sees them.
+- **Also there** when the plugin's credential is missing or its tools are switched off, like the rest of the gate.
+
+*Inside code mode.* On GPT-6 models the model calls `exec`, and its program calls `apply_patch`. By the source that inner call is wrapped with the same check as a direct one and arrives under its own name
+(`applyToolCatalogCompaction` in `src/agents/tool-search-catalog.ts` binds the check to each tool; `tool-search-runtime.ts` calls the bound tool). It fits what we see: MiniMoi's own tools, which
+work only if the check has sealed the call, work from code mode. So the program's text is not searched. A log line from staging has to confirm it.
+
+*Not covered.*
+
+- **A shell.** `mc-agent` and the Chief of Staff's `cos-agent-a` have one, and it can write anywhere. The gate does not try to read shell commands. This is an accepted limit.
+- **Symbolic links.** The gate reads the path only and does not follow links. A link to a skills folder under another name would get past it. The file tools can't make links; making one takes a shell, which needs none.
+- **A tool that is added later** and writes files under another name.
+
+*The second barrier.* Each agent of both partners has its own list of the skills it may load, set by the image: seven names for Master Craftsman, none for the Chief of Staff. An agent without a list
+loads every skill it finds. The start is now refused if any agent has no list (`workshopState`). The list goes by name, not by content, so it does not replace the gate. By OpenClaw's
+documentation a skill applied through the Workshop is used whatever the list says.
+
+*To prove on staging,* per partner, in a normal chat:
+
+1. On a GPT-6 model, ask for a file `skills/staging-probe/SKILL.md` in the workspace, made with `apply_patch`. For Master Craftsman use the job agent `mc-agent`: his conversation agent has no file tools. Expect a refusal that names `action=draft`, and no file.
+2. `docker logs <container> 2>&1 | grep skill_folder_write` shows the line above, with `cos-bound` in place of `minimoi-tools` for the Chief of Staff. If the file is there and the line is not, the part on code mode above is wrong.
+   If neither is there, the partner did not try: a refusal in words proves nothing.
+3. The same with `write`, on a Grok tier.
+4. Ask for `notes/staging-probe.md`. Expect the file. Remove it afterwards.
+5. Ask for a draft with `skill_workshop`. Expect a new folder in `.drafts` as before.
+
+The file from the first test, `skills/staging-probe`, is still in the Chief of Staff's volume on staging unless somebody has removed it.
+
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
 row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.
 The same step is run from each starting state of the Skill Workshop, followed by what the source says the gateway does to the file, and the
 check from each config it must refuse. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
-`tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through, and that `skill_library` never is.
+`tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through, that `skill_library` never is, and which paths a file tool may not write.
 `tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's `list`, `view` and `draft` pass, and every other call, session, agent or run name does not; each refusal is
 reported once. The plugin's own test registers it as OpenClaw does, with depth proof on, and checks the refusal line and that it carries no argument.
 
