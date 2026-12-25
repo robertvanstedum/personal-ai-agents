@@ -1149,7 +1149,8 @@ def test_the_outside_watcher_is_release_only():
 def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh", "scripts/credentials/credential_manager.py",
                  "scripts/credentials/ensure_model_gateway_key.py", "scripts/operations/deploy_mc_container_ec2.sh",
-                 "scripts/operations/mc_prod_db_migrate.sh"):
+                 "scripts/operations/mc_prod_db_migrate.sh", "scripts/operations/mm13_production/setup.py",
+                 "scripts/operations/mm13_production/seats.production.json"):
         assert classify([path]) == ("documents", ()), path
     # Neighbours keep the full fallback.
     for path in ("scripts/credentialsx/tool.sh", "scripts/operations/deploy_mc_container_ec2_extra.sh",
@@ -1173,7 +1174,7 @@ def test_no_service_image_runs_the_ops_only_scripts():
             importers.append(rel)
     assert importers == []
     markers = ("scripts/credentials", "credential_manager", "ensure_model_gateway_key", "ensure_cos_agent_a_token",
-               "deploy_mc_container_ec2", "mc_prod_db_migrate")
+               "deploy_mc_container_ec2", "mc_prod_db_migrate", "mm13_production")
     def code(path):
         return "\n".join(line for line in path.read_text(errors="ignore").splitlines() if not line.lstrip().startswith("#"))
     production = [root / "docker-compose.prod.yml", root / "scripts/operations/deploy_scoped_release.sh"]

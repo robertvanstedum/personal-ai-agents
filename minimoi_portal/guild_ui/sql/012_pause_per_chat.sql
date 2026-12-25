@@ -30,4 +30,7 @@ BEGIN
     END IF;
 END $$;
 
+-- Only a host that went through 012_pause_per_chat_before.sql has it; the key above now does its work.
+DROP INDEX IF EXISTS guild.mc_turn_barrier_chat;
+
 COMMIT;
