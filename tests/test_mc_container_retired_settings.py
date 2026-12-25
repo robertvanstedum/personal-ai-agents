@@ -608,3 +608,14 @@ def test_the_start_is_refused_if_the_policy_does_not_hold_in_the_installed_confi
     r, calls = start()
     assert r.returncode == 78 and calls == ["patch"]
     assert said in r.stderr and "REFUSED" in r.stderr
+
+
+@pytest.mark.parametrize("agent", ["mc-agent", "mc-chat"])
+def test_an_agent_without_its_own_list_of_skills_is_refused_by_name(agent):
+    """Without a list OpenClaw loads every skill it finds, one that a partner wrote included (section 20, the second barrier)."""
+    js = "try{console.log(require(process.argv[1]).workshopState(JSON.parse(process.argv[2])))}catch(e){console.log('refused: '+e.message)}"
+    state = lambda c: subprocess.run(["node", "-e", js, str(ACCESS), json.dumps(c)], capture_output=True, text=True, check=True, timeout=20).stdout
+    good = {**copy.deepcopy(SEED), "meta": {"migrations": {"skillWorkshopPlugin": True, "skillLibraryToolSplit": True}}}
+    assert state(good) == "mode propose\n"
+    del good["agents"]["entries"][agent]["skills"]
+    assert state(good).startswith(f"refused: agents.entries.{agent}.skills is not a list")
