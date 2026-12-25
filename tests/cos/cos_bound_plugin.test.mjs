@@ -1,5 +1,6 @@
 import {test} from 'node:test';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import plugin, {toolFactory, hook, endpointUrl, workshopGate} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
 import {runSealer} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
@@ -246,6 +247,45 @@ test('the skill gate is there without the credential, and with this plugin switc
     plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
     assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
   }
+});
+
+// specs/mm13-path2.md section 21: the plugin as it registers itself, with the depth-proof rules her image shares with MC's.
+test('with depth proof on, a review of her own conversations may save a draft, and nothing else gets through', async t => {
+  const dir = mkdtempSync(realpathSync(tmpdir()) + '/cos-bound-'), saved = {proof: process.env.MINIMOI_DEPTH_PROOF, module: process.env.MINIMOI_RUNTIME_PROOF_MODULE, fetch: globalThis.fetch};
+  t.after(() => {
+    rmSync(dir, {recursive: true});
+    globalThis.fetch = saved.fetch;
+    for (const [name, value] of [['MINIMOI_DEPTH_PROOF', saved.proof], ['MINIMOI_RUNTIME_PROOF_MODULE', saved.module]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  writeFileSync(dir + '/token', TOKEN, {mode: 0o600});
+  process.env.MINIMOI_DEPTH_PROOF = '1';
+  delete process.env.MINIMOI_RUNTIME_PROOF_MODULE;                       // the repository's file, the one her Dockerfile copies
+  globalThis.fetch = fakeFetch();
+  const hooks = {};
+  plugin.register({pluginConfig: {enabled: true, endpoint: ENDPOINT, tokenFile: dir + '/token'}, registerTool: () => {},
+                   on: (name, handler) => { (hooks[name] ??= []).push(handler); }, logger: {warn: m => assert.fail(m)}});
+  assert.equal(hooks.before_tool_call.length, 1);
+  const reviewOf = agentId => ({agentId, runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r1',
+    // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+    sessionKey: `agent:${agentId}:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c`});
+  const call = (toolName, params, ctx = reviewOf('cos-agent-a')) => hooks.before_tool_call[0]({toolName, params}, ctx);
+  assert.equal(call('skill_workshop', {action: 'draft', name: 'x'}), undefined);
+  for (const action of ['list', 'view', 'create', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
+  for (const tool of ['skill_library', 'exec', 'write', 'cos_actions', 'cos_send_telegram']) assert.equal(call(tool, {action: 'draft'}).block, true);
+  for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(call('skill_workshop', {action: 'draft'}, reviewOf(agentId)).blockReason, /not available in this meeting/);
+  // The session of her conversation, or another agent's review session, does not make a run a review.
+  for (const sessionKey of [SESSION, reviewOf('mc-chat').sessionKey])
+    assert.match(call('skill_workshop', {action: 'draft'}, {...reviewOf('cos-agent-a'), sessionKey}).blockReason, /tracking is unavailable/);
+  // A normal turn is proved as before, and the skill gate still holds in it.
+  const turn = {agentId: 'cos-agent-a', sessionKey: SESSION, runId: RUN, toolCallId: 'c1'};
+  assert.match(call('skill_workshop', {action: 'draft'}, turn).blockReason, /tracking is unavailable/);
+  hooks.model_call_started[0]({callId: 'm1'}, turn);
+  assert.equal(call('skill_workshop', {action: 'draft'}, turn), undefined);
+  assert.equal(call('skill_workshop', {action: 'create'}, turn).block, true);
+  for (const ended of hooks.agent_end) await ended({success: true, messages: []}, reviewOf('cos-agent-a'));
+  assert.deepEqual(globalThis.fetch.calls.filter(c => !c.url.endsWith('/instance')), []);             // a review reports nothing, so it proves nothing
 });
 
 test('hooks that read conversation content are registered only where the host grants that access', () => {

@@ -278,7 +278,7 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
         body: JSON.stringify({tool: name, target: target === null ? null : String(target).slice(0, 500)})})
         .then(r => r.body?.cancel().catch(() => {}), () => {});
     }
-    return workshopGate(event);                        // a native call (Q1) is never blocked, a skill change always
+    return workshopGate(event);                        // never blocks a native call (Q1), always a skill change
   };
 }
 
