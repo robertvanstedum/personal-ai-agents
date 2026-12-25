@@ -4,7 +4,7 @@ Serves:       Not named: the author could not read the initiative's design file 
 Purpose:      Set out the ways the owner and his partner agents could keep their shared actions, so Claude Chat and Codex can review them and the owner can pick one before more is built.
 Departs:      None. This file decides nothing.
 Supersedes:   Nothing. It puts the design in specs/guild-actions.md on hold until a path is picked.
-Status:       draft for review; no path picked   Claude Code   25 December 2026
+Status:       draft for review; Claude Chat reviewed a summary and favours path A; Codex has not reviewed; the owner has not picked   Claude Code   25 December 2026
 ```
 
 # Action Log: which path
@@ -40,6 +40,7 @@ In his words, 25 December 2026:
 | 8 | "Save this for later", said to a partner, lands where the owner sees it | The defect that started this work |
 | 9 | Data as files; PostgreSQL only on real need | Standing rule |
 | 10 | What one partner's surface gets, the other gets, or the difference is a conscious choice | Standing rule |
+| 11 | The other party to an action can be any agent, not only CoS and MC | Claude Chat's review, from need 7 |
 
 ## What exists today
 
@@ -57,7 +58,7 @@ One list for the whole installation, kept the way the Build Log is kept: a data 
 - Each action says who sees it (one partner, several, or all) and who is responsible (one partner, several, or the owner).
 - The owner has one page that shows everything, grouped by status or by date like the Build Log. Each partner's page is the same list filtered to that partner.
 - Each partner has a tool to read, add, update and close. The tool shows a partner only what it may see.
-- A new partner is a new name in the list of partners. No new list, page or store.
+- The other party is any agent, named by its id. A new partner or agent is a new name. No new list, page or store.
 - CoS's existing rows move into the Action Log, and her Actions page becomes a view of it.
 
 ### Path B: each domain keeps its own list, and the owner gets one view over all of them
@@ -92,15 +93,37 @@ What pull request 980 builds. The list stays in CoS's store. Each row has a desk
 | 8. "Save this for later" lands where the owner sees it | Yes | Yes | Yes |
 | 9. Files first | Yes | Yes | Yes |
 | 10. Same for both partners | Yes, by construction | Only if each list is built the same way | Mostly. CoS owns the store, MC is a guest |
+| 11. Any agent as the other party | Yes, if agents are named by id from the start | Only agents that have their own list | No. The record names a fixed set of three |
 | Work from here | Middle. New store and a move of CoS's rows. The page, tool wiring and tests in pull request 980 mostly carry over | Largest. A second store and tool, plus the owner's page over both | None. Built |
+
+## Where the list could sit under path A
+
+Claude Chat asked whether the list should sit in the database the work threads use, which both partners reach, instead of a data file only the portal has mounted. Checked against the code on 25 December 2026:
+
+- **The work-thread record is in PostgreSQL.** The portal reads and writes it, acting for the owner, MC and the builder agents. The database itself leaves out threads a reader is not on.
+- **CoS does not use work threads today.** By the owner's earlier decision she reaches the agents only through MC. So "both partners already reach it for work threads" is not exact.
+- **Both partners' containers do reach the same PostgreSQL server.** The production compose file makes the portal, the CoS bot and the CoS scheduler all depend on it, and the CoS app opens its own connection to it.
+- **There is also a third home.** The partnership task service runs in its own container. The portal and the CoS scheduler already call it over HTTP, each with its own seat token, and helper agents call it too. It keeps its records in files through one writer with a journal. MC's working drafts already live there.
+
+| | A1: a data file, as the Build Log | A2: a table in PostgreSQL, as work threads | A3: the partnership task service |
+| --- | --- | --- | --- |
+| Who can reach it today | The portal only. CoS needs a new mount or a call through the portal | The portal and both CoS containers | The portal, the CoS scheduler and the helpers |
+| What must be up | The portal | PostgreSQL, which the portal and CoS already need | The task service's container, plus the caller |
+| Belongs to a partner | No | No | No |
+| Private actions | Hidden by the tools and pages only | Can be enforced by the database, as it is for threads | Enforced by the service, by seat and scope |
+| Any agent as the other party | A name in the file | A name in a row; thread membership is the model | A seat; the model exists |
+| Files first | Yes | No. It needs the owner's word as a real need | Yes |
+| New work | A store like the Build Log's, and a way in for CoS | A table, its access rules and a migration | A new record type and its commands in an existing service |
+
+None of the three has been built or tried for this list. Which containers have which database rights was read from the compose files, not tested on a host.
 
 ## What is not known
 
-1. **How each partner's container reaches a platform data file.** Today only the portal mounts the Guild data folder. Under path A, CoS's tool would reach the Action Log either through the portal or through a new mount with the same file lock. Neither has been tried.
+1. **Which home path A uses** (A1, A2 or A3 above). Under A1, CoS's tool would reach the file through the portal or through a new mount with the same file lock, and neither has been tried. Under A2, the database role each partner's container uses, and what it may read, has not been checked on a host.
 2. **Whether the file lock holds across containers on the production host.** The Build Log's own notes say it holds on Linux and not across the virtual machine on the Mac.
 3. **What moving CoS's rows costs.** Her rows carry revisions, receipts and reminders tied to the CoS store. A move must keep the history and the due-date reminders working.
 4. **How much "private" should mean.** On this installation the partners are trusted and see the owner's material. A private action would be hidden by the tools and the pages. It would not be locked away from a container that can read the files. Whether that is enough is the owner's call.
-5. **Whether later partners are the same kind of thing as CoS and MC.** If a later partner is a helper that takes work from MC rather than a partner the owner works with directly, it may not need a place on this list at all.
+5. **Which agents the owner will keep actions with.** Claude Chat's review says the list should take any agent from the start. Whether a helper that takes work from MC, not from the owner, appears on the owner's list is still open.
 
 ## Questions for the reviewers
 
@@ -110,12 +133,15 @@ What pull request 980 builds. The list stays in CoS's store. Each row has a desk
 4. Is there a fourth path that keeps each domain's list and still gives a truly shared action?
 5. Which of the unknowns must be settled before the owner picks, and which can wait for the build?
 6. Is "private by filter, not by lock" acceptable for this installation, and does it stay acceptable when a second installation is linked?
+7. **For Codex:** of A1, A2 and A3, which home is right? Check the table above against the code, in particular what each partner's container can reach and with what rights, and whether a PostgreSQL table is a real need under the files-first rule.
 
 ## The author's view
 
 This is Claude Code's opinion, not a decision.
 
 Path A fits what the owner described: his list, one place, per-action choices of who sees and who works, and room for more partners. It also removes the dependency he objected to. The cost is redoing the storage part of pull request 980 and moving CoS's rows.
+
+Among the homes, A2 looks strongest. It adds no new thing that must be up, both partners' containers already reach it, and the database can enforce who sees a private action, which settles unknown 4. It departs from files first, so it needs the owner's word. A3 is the alternative if he wants to stay with files. A1 is the weakest, because CoS cannot reach the file today.
 
 Path B protects independence best and serves a shared scrum list worst. Path C is the cheapest and meets the fewest of the needs stated since it was built.
 
@@ -128,4 +154,13 @@ Path B protects independence best and serves a shared scrum list worst. Path C i
 
 ## Cross review
 
-None yet. Asked for by the owner: Claude Chat and Codex. Each review is recorded here with the reviewer, the verdict and what changed.
+Asked for by the owner: Claude Chat and Codex.
+
+| Reviewer | Date | What was reviewed | Verdict | What changed here |
+| --- | --- | --- | --- | --- |
+| Claude Chat | 25 December 2026 | Claude Code's summary only. It could not open this file | Path A. Actions and notes are a platform feature, not a domain one. Two points: the list must take any agent as the other party; check whether it can sit in the database the work threads use | Need 11 added. Path A now names agents by id. The section "Where the list could sit under path A" added, with the check against the code. Unknowns 1 and 5 and question 7 revised |
+| Codex | Not yet | | | |
+
+Claude Chat also proposed a rule for the owner to accept or change: shared data never lives inside one partner's container. It is recorded here as proposed, not adopted.
+
+Claude Chat's review should be repeated on the file itself, now that a local copy exists.
