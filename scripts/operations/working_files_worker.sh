@@ -10,7 +10,10 @@
 # and the partners' services never hold the store's consent. It prints counts and a reason code, never a file name.
 set -euo pipefail
 umask 022
-BASE="${MINIMOI_WF_BASE:-/opt/minimoi}"
+# The installed copy lives in <base>/scripts, so "status" by hand reads its own host's copy without a setting.
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -d "$HERE/working-files" ]] || HERE=/opt/minimoi
+BASE="${MINIMOI_WF_BASE:-$HERE}"
 WF="$BASE/working-files"; REPLICA="$WF/replica"; SECRETS="${MINIMOI_WF_SECRETS:-$WF/secrets}"
 MIRROR="${MINIMOI_PLANNING_ROOT:-$BASE/planning}/tree"
 FROM="${MINIMOI_WF_IMAGE_FROM:-minimoi-cos-scheduler}"

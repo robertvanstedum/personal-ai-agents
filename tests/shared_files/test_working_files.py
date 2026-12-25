@@ -466,3 +466,17 @@ def test_worker_prints_counts_and_a_reason_never_a_name(world, tmp_path, capsys)
     out = capsys.readouterr().out
     assert "ok files=3 copied=3" in out and "reason=refresh-failed" in out and "reason=not-configured" in out
     assert "OVERNIGHT" not in out and "INIT-" not in out and "harbor" not in out
+
+
+def test_a_host_may_name_the_owner_as_its_own_service_knows_them(world, tmp_path):
+    """Staging, 25 December: Chief of Staff's turns carry the portal's signed id; the register names the member."""
+    run(world)
+    w = host_working.working(env_for(world, tmp_path, **{host_working.PRINCIPAL_ENV: "signed-7"}))
+    assert w.allowed("CoS", "signed-7") and w.allowed("MC", "signed-7")
+    assert w.allowed("CoS", "fixture") is False and w.allowed("CoS", "someone-else") is False
+    assert w.allowed("Grok", "signed-7") is False                 # the setting names the owner; it grants no one
+    registry(tmp_path, cos=())                                    # ... and the register still decides the grant
+    assert w.allowed("CoS", "signed-7") is False
+    registry(tmp_path)
+    plain = host_working.working(env_for(world, tmp_path, **{host_working.PRINCIPAL_ENV: ""}))
+    assert plain.allowed("CoS", "fixture") and plain.allowed("CoS", "signed-7") is False
