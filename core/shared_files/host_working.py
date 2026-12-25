@@ -21,6 +21,7 @@ FLAG = "MINIMOI_WORKING_VIEW"
 ROOT_ENV = "MINIMOI_WORKING_VIEW_ROOT"
 AGE_ENV = "MINIMOI_WORKING_VIEW_MAX_AGE"
 REGISTRY_ENV = "MINIMOI_DROPBOX_REGISTRY"
+PRINCIPAL_ENV = "MINIMOI_WORKING_VIEW_PRINCIPAL"   # optional: this service's own name for the register's owner
 SERVED = "Planning"
 READERS = frozenset({"MC", "CoS"})
 
@@ -44,8 +45,10 @@ def enabled(environ=None):
 class Working:
     """What a lookup needs: the view, and whether this partner may read it for this owner right now."""
 
-    def __init__(self, view, registry_path):
-        self.view, self._registry = view, Path(registry_path)
+    def __init__(self, view, registry_path, principal=None):
+        # principal: the name this service's turns carry for the register's owner, where the two differ (a host whose
+        # installation principal is the portal's signed id while the register names the member). None: the same name.
+        self.view, self._registry, self._principal = view, Path(registry_path), principal
 
     def allowed(self, actor, principal) -> bool:
         """True only when the register, read now, grants this partner read on the served workspace for this
@@ -59,7 +62,8 @@ class Working:
         except (OSError, ValueError, PermissionError):
             return False
         folder = reg["approved"].get(SERVED)
-        if folder is None or reg["owner"] != principal or "read" not in reg["grants"].get((actor, SERVED), ()):
+        if (folder is None or (self._principal or reg["owner"]) != principal
+                or "read" not in reg["grants"].get((actor, SERVED), ())):
             return False
         # Only a caller who holds the grant learns that the copy is missing (Unavailable): "could not check".
         return self.view.binding() == {"owner": reg["owner"], "account": folder.account,
@@ -84,4 +88,4 @@ def working(environ=None, *, clock=time.time):
         raise PermissionError from None
     if not 0 < max_age <= 3600:
         raise PermissionError
-    return Working(WorkingView(root, clock=clock, max_age=max_age), registry)
+    return Working(WorkingView(root, clock=clock, max_age=max_age), registry, env.get(PRINCIPAL_ENV) or None)

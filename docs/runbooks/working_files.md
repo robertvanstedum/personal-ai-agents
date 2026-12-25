@@ -29,6 +29,7 @@ Setting names only; values live on the host and are never printed.
 | `MINIMOI_DROPBOX_REGISTRY` | both tool services | the owner's folder register: who may read what |
 | `MINIMOI_PLANNING_JOURNAL` | both tool services | a writable file; each tool call is answered once |
 | `MINIMOI_WORKING_VIEW_MAX_AGE` | both tool services, optional | seconds before the view is called stale; 300 when unset |
+| `MINIMOI_WORKING_VIEW_PRINCIPAL` | a tool service, optional | this service's own name for the register's owner, where the two differ (staging: Chief of Staff's scheduler carries the portal's signed id). Unset: the register's name |
 | `MINIMOI_PLANNING_LOOKUP` | staging only | the older synthetic lookup; leave unset on production |
 
 No agent container mounts the copy or the secrets folder.

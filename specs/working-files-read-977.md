@@ -119,3 +119,15 @@ could only copy the mounts a container already had. It now takes `--mount-ro /ho
 `promote_candidate.sh` passes `PORTAL_MOUNT_RO` and `SCHEDULER_MOUNT_RO` to it. It adds a read-only view only: a
 relative path, a missing source, or a destination already mounted is refused before anything stops. There is no way
 to add a writable mount. Checked by `tests/staging/test_clone_container.py`. Not yet used on a host.
+
+## 9. Found on staging, 25 December: one owner, two names
+
+Master Craftsman read the fabricated file (case E20). Chief of Staff was refused (case E21, `lookup_denied`). The
+host's records show why: the last five owner turns in her binding store carry the portal's signed id, and the register
+names the owner by the member id, which is also what `COS_MEETING_OWNER_MEMBER` holds there. The grant check compared
+the two. A tool service may now be told its own name for the register's owner: `MINIMOI_WORKING_VIEW_PRINCIPAL`.
+Unset, the register's name is used, as before. The setting names the owner only; the register still decides who is
+granted. Test: `test_a_host_may_name_the_owner_as_its_own_service_knows_them`.
+
+Also fixed: the worker script's `status`, run by hand from its installed place, read production's folder on staging.
+New staging cases E20 and E21 in `tests/uat/staging_uat.py` ask each partner for the fabricated file.
