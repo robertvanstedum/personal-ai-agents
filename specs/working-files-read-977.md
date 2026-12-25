@@ -144,7 +144,7 @@ Codex has not tested or reviewed.
 | 2. A replaced revision | A line added on the workstation, published, read in both tool services | New text served under a new reference; the old reference refused as not current. |
 | 3. Staleness | Timer removed, read after 328 seconds | Both services: stale, with the sentence "last checked ... has not managed since ... last confirmed copy"; fresh again 47 seconds after the timer was reinstalled. |
 | 4. A withdrawn grant | Chief of Staff's read grant removed from the staging register in place, then restored byte for byte | While withdrawn: Chief of Staff refused, Master Craftsman still allowed. After restore: both allowed. |
-| 5. No write scope | | **Not run.** The staging consent carries write scopes from the earlier probes; it needs the owner's read-only consent. |
+| 5. No write scope | The owner gave a read-only consent (the store's page listed view permissions only); sent with the two scripts of section 11; read and write tried with it from a throwaway container, 18:47 UTC | Listing the folder: 200. Creating a folder and deleting: both refused, `missing_scope`. The worker passes with it. The earlier, wider consent is no longer on the host; it stays valid at the store until the owner disconnects the app. |
 | 8. The way back | Timer removed and installed again | Works. Switching the two tool services off was not run on the host (it restarts them); the tests cover it. |
 
 Checks 2 to 4 were read in the tool services themselves, not through a partner's reply. One partner's grant can be
