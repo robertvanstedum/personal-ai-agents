@@ -95,7 +95,8 @@ def test_an_agent_not_named_on_an_action_learns_nothing(env):
     assert [r["action_id"] for r in env(MC, "reminders_due", {"on": "2027-01-01"})["reminders"]] == [a["id"]]
     # a reminder record holds ids and a date, never the title
     stored = json.loads(next((env.root / "reminders").iterdir()).read_text())
-    assert set(stored) == {"record", "schema_version", "id", "action_id", "due", "state", "created_at", "updated_at"}
+    assert set(stored) == {"record", "schema_version", "id", "action_id", "due", "due_timezone", "state", "created_at",
+                           "updated_at"}
 
 
 def test_the_owner_shares_in_steps_and_a_race_has_one_winner(env):
@@ -297,3 +298,120 @@ def test_the_compose_add_on_gives_the_folder_to_the_task_service_only():
     (mount,) = overlay["services"]["partnership-tasks"]["volumes"]
     assert mount["target"] == "/action-log" and "MINIMOI_ACTION_LOG_STATE:?" in mount["source"]
     assert overlay["services"]["partnership-tasks"]["environment"]["PARTNERSHIP_ACTION_LOG_ROOT"] == "/action-log"
+
+
+def test_ids_are_random_and_a_retry_still_returns_the_same_ones(env):
+    one = env(MC, "open", PLAN, op="same-words-1")["action"]["id"]
+    two = env(MC, "open", PLAN, op="same-words-2")["action"]["id"]       # the same words again: another id
+    assert one != two
+    env.log._actions.clear(); env.log._operations.clear(); env.log._offset = 0      # as after a restart
+    assert env(MC, "open", PLAN, op="same-words-1")["action"]["id"] == one
+    assert env(OWNER, "list")["total"] == 2
+
+
+def test_a_due_date_is_a_day_in_a_named_calendar(tmp_path):
+    svc = service(tmp_path / "tasks")
+    (tmp_path / "al").mkdir()
+    log = AL.ActionLog(tmp_path / "al", environment="synthetic", installation="home", clock=svc._clock,
+                       due_timezone="America/Chicago")
+    a = log.write("owner", "open", {"title": "Dated", "party": "mc", "due": "2026-12-27"}, "op-dated-01")["action"]
+    assert (a["due"], a["due_timezone"]) == ("2026-12-27", "America/Chicago")
+    assert log.read("owner", "get", {"id": a["id"]})["reminder"]["due_timezone"] == "America/Chicago"
+    cleared = log.write("owner", "update", {"id": a["id"], "revision": 1, "due": None}, "op-dated-02")["action"]
+    assert (cleared["due"], cleared["due_timezone"]) == (None, None)
+    with pytest.raises(ValueError):
+        AL.ActionLog(tmp_path / "al", environment="synthetic", installation="home", clock=svc._clock, due_timezone="Mars/Base")
+
+
+def test_a_note_can_point_to_an_action_the_caller_sees_and_the_link_gives_nothing(env):
+    plan = env(MC, "open", PLAN)["action"]
+    note = env(MC, "open", {"type": "note", "title": "Addenda are in the Vault", "about_id": plan["id"]})["action"]
+    assert note["about_id"] == plan["id"]
+    hers = env(COS, "open", {"title": "Hers"})["action"]
+    assert env.refused(MC, "open", {"type": "note", "title": "x", "about_id": hers["id"]}) == ("not_found", 404)
+    assert env.refused(MC, "open", {"title": "x", "about_id": plan["id"]}) == ("about_is_for_notes", 400)
+    env(OWNER, "share", {"id": note["id"], "revision": 1, "visible_to": ["owner", "mc", "cos"]})
+    assert env(COS, "get", {"id": note["id"]})["action"]["about_id"] == plan["id"]       # she sees the note
+    assert env.refused(COS, "get", {"id": plan["id"]}) == ("not_found", 404)             # and still not the action
+
+
+def test_helper_items_all_of_them_in_all_and_in_daily_only_what_needs_him_or_he_picked(env):
+    made = {name: env(HELPER, "open", {"title": name, **extra})["action"] for name, extra in (
+        ("neither", {}), ("needs owner", {"next_move": "owner"}), ("picked", {}), ("both", {"next_move": "owner"}))}
+    for name in ("picked", "both"):
+        made[name] = env(OWNER, "pick", {"id": made[name]["id"], "revision": 1, "picked": True})["action"]
+    daily = lambda: sorted(i["title"] for i in env(OWNER, "list", {"view": "daily"})["items"])
+    assert env(OWNER, "list")["total"] == 4 and daily() == ["both", "needs owner", "picked"]
+    env(OWNER, "pick", {"id": made["both"]["id"], "revision": 2, "picked": False})        # one condition cleared
+    assert daily() == ["both", "needs owner", "picked"]
+    env(HELPER, "update", {"id": made["both"]["id"], "revision": 3, "next_move": "worker-a"})   # the last one cleared
+    assert daily() == ["needs owner", "picked"]
+    assert env(OWNER, "list")["total"] == 4 and env(HELPER, "get", {"id": made["both"]["id"]})["action"]["status"] == "open"
+
+
+def test_every_stored_record_matches_the_versioned_shape(env):
+    import jsonschema
+    from pathlib import Path
+    schema = json.loads((Path(__file__).resolve().parents[2] / "contracts/action-log/v1/records.schema.json").read_text())
+    check = lambda kind, value: jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/" + kind, "$defs": schema["$defs"]}).validate(value)
+    a = env(MC, "open", PLAN)["action"]
+    env(MC, "comment", {"id": a["id"], "revision": 1, "text": "More."})
+    env(OWNER, "share", {"id": a["id"], "revision": 2, "visible_to": ["owner", "mc", "cos"]})
+    env(OWNER, "open", {"type": "note", "title": "A note", "party": "codex", "about_id": a["id"]})
+    env(OWNER, "close", {"id": a["id"], "revision": 3, "note": "Done."})
+    lines = [json.loads(l) for l in (env.root / "journal.jsonl").read_text().splitlines()]
+    assert len(lines) == 5
+    for line in lines:
+        check("journal_line", line)
+    for path in (env.root / "actions").iterdir():
+        check("action", json.loads(path.read_text()))
+    for path in (env.root / "reminders").iterdir():
+        check("reminder", json.loads(path.read_text()))
+
+
+def test_the_records_load_into_tables_and_come_back_the_same(env):
+    """Codex's check 3: the shape goes into relational tables and is rebuilt with no invented default and no parsing
+    of display text."""
+    import sqlite3
+    a = env(MC, "open", PLAN)["action"]
+    env(MC, "comment", {"id": a["id"], "revision": 1, "text": "More."})
+    env(OWNER, "share", {"id": a["id"], "revision": 2, "visible_to": ["owner", "mc", "cos"], "workers": ["mc", "cos"]})
+    env(OWNER, "open", {"type": "note", "title": "A note", "party": "codex", "about_id": a["id"]})
+    actions = [json.loads(p.read_text()) for p in sorted((env.root / "actions").iterdir())]
+    entries = [e for l in (env.root / "journal.jsonl").read_text().splitlines() for e in json.loads(l)["entries"]]
+    scalar = [k for k in actions[0] if k not in AL.LISTS]
+    db = sqlite3.connect(":memory:")
+    db.execute(f"create table actions ({', '.join(scalar)}, primary key (id))")
+    db.execute("create table action_agents (action_id, role, position, agent_id, primary key (action_id, role, position))")
+    db.execute("create table comments (id primary key, action_id, author, at, text, schema_version)")
+    db.execute("create table history (id primary key, action_id, revision, operation, actor, at, receipt_id, schema_version)")
+    db.execute("create table history_changes (history_id, field, value_from, value_to, primary key (history_id, field))")
+    for act in actions:
+        db.execute(f"insert into actions values ({', '.join('?' * len(scalar))})", [act[k] for k in scalar])
+        for role in AL.LISTS:
+            db.executemany("insert into action_agents values (?, ?, ?, ?)",
+                           [(act["id"], role, n, agent) for n, agent in enumerate(act[role])])
+    for e in entries:
+        if e["record"] == "comment":
+            db.execute("insert into comments values (?, ?, ?, ?, ?, ?)",
+                       [e[k] for k in ("id", "action_id", "author", "at", "text", "schema_version")])
+        elif e["record"] == "history":
+            db.execute("insert into history values (?, ?, ?, ?, ?, ?, ?, ?)", [e[k] for k in (
+                "id", "action_id", "revision", "operation", "actor", "at", "receipt_id", "schema_version")])
+            db.executemany("insert into history_changes values (?, ?, ?, ?)", [
+                (e["id"], f, json.dumps(c["from"]), json.dumps(c["to"])) for f, c in e["changes"].items()])
+    rebuilt = []
+    for row in db.execute(f"select {', '.join(scalar)} from actions order by id"):
+        act = dict(zip(scalar, row))
+        act["owner_picked"] = bool(act["owner_picked"])                      # the one type sqlite has no column for
+        for role in AL.LISTS:
+            act[role] = [r[0] for r in db.execute(
+                "select agent_id from action_agents where action_id = ? and role = ? order by position", (act["id"], role))]
+        rebuilt.append(act)
+    assert rebuilt == sorted(actions, key=lambda x: x["id"])
+    assert db.execute("select count(*) from comments").fetchone()[0] == 2
+    assert [r[0] for r in db.execute("select revision from history where action_id = ? order by revision", (a["id"],))] == [1, 2, 3]
+    joined = db.execute("select c.text from comments c join actions a on a.id = c.action_id where a.title = ?",
+                        (PLAN["title"],)).fetchall()
+    assert sorted(t for (t,) in joined) == ["More.", PLAN["detail"]]

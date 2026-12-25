@@ -87,7 +87,7 @@ The evidence is in the private review folder as `STEP1_INDEPENDENCE_PROOF.md`.
 
 ## Proposed: the record shape
 
-For Codex to check against the standing principle before any row exists.
+For Codex to check against the standing principle before any row exists. The shape is written down as a versioned schema in `contracts/action-log/v1/records.schema.json`. A test checks every stored record against it, and another loads the records into relational tables and rebuilds them unchanged.
 
 **Five kinds of record, each with its own id made by the service:**
 
@@ -99,8 +99,9 @@ For Codex to check against the standing principle before any row exists.
 | Reminder | `rem-` + 32 hex | One file | Its action, by id |
 | Receipt | `rcp-` + 32 hex | One appended line | Its action and the operation, by id |
 
-- An id is made from the caller's identity and the operation's own id, so a retry gives the same id and no duplicate.
-- An id holds nothing of the title or the content.
+- An id is a type prefix and randomness, made once by the service. It holds nothing of the title, the content or who made it.
+- The ids an operation made are saved with that operation in the same journal line. A retry of the operation is answered from that line: the same ids, no duplicate. The same operation sent again with different content is refused and overwrites nothing.
+- A retry is answered only if the caller may still see the action.
 - A row moved from CoS's list keeps its existing `IF-` id. Nothing that has an id is renumbered.
 
 **An action or note (`schema_version` 1):**
@@ -116,11 +117,13 @@ For Codex to check against the standing principle before any row exists.
 | `title` | Text, up to 200 characters |
 | `status` | `open`, `doing`, `waiting`, `done` or `cancelled` |
 | `priority` | 1, 2 or 3 |
-| `due` | A date, or empty |
+| `due` | A calendar day, or empty. It is a day, not an instant |
+| `due_timezone` | The timezone whose calendar the day falls in, or empty when there is no day. Set by the service from its setting `PARTNERSHIP_ACTION_LOG_TIMEZONE` |
 | `next_move` | One agent id: who has the next move |
-| `made_by`, `made_with` | Agent ids |
+| `made_by`, `party` | Agent ids: who opened it, and the agent on the other side from the owner |
 | `visible_to`, `accountable`, `workers`, `closers` | Lists of agent ids |
 | `owner_picked` | True or false: the owner put it in his daily view |
+| `about_id` | For a note: the action it is about, or empty. The caller must be able to see that action. The link gives no access to it |
 | `thread_ref` | The work thread's reference, or empty. Set by the platform, never typed |
 | `source_ref` | An id for where it came from, such as the conversation turn, or empty |
 | `revision` | Number, plus one on every change |
@@ -166,11 +169,14 @@ Read from the code on 25 December 2026, not from a host.
 | Kind | Own id today | What giving it one would take |
 | --- | --- | --- |
 | CoS's action rows | Yes, `IF-…`, made by the store | Nothing. Kept when the rows move |
-| Comments on an action | No. They sit inside the row with a time, an author and the text | An id is made for each when the rows move, from the row's id and the comment's place in the row |
-| Reminders | A derived key: the row's id, the day and a short digest of the title's words | Replaced by the reminder record above. The digest of the title goes away |
+| Comments on an action | No. They sit inside the row with a time, an author and the text | The service makes a random id for each when the rows move, and saves the mapping (the row's id and the comment's place in the row, to the new id) in the journal. A move that is interrupted and run again reads the mapping and makes no second id. Two comments with the same words stay two |
+| Reminders | Yes, a random `rem-…` id. Separately, the due-date job's retry key holds a short digest of the title's words | The reminder's id is kept when the rows move. The retry key with the digest stays private and is not carried into the new records |
+| History entries on CoS's rows | Where an entry has an id, it is kept | Where one has none, the move gives it one through the same saved mapping |
 | The agents' note register | Yes, `n-…` | Nothing |
 | Board notes | Yes, a number from the database | Nothing |
-| MC's working drafts | Yes, `wa-…`, made by the task service | Nothing |
+| MC's working drafts | Yes, `wa-…`, made by the task service | Nothing. Its way of making ids is not copied for new records |
+
+Codex corrected this table on 25 December 2026: the first version said reminders had no id of their own. They do.
 
 ## What is built
 
@@ -182,7 +188,9 @@ In the task service, tested offline. Nothing is deployed, and no page or tool ca
 | The door: `POST /v1/action-log`, with `operation`, `arguments` and, for a write, `operation_id` | `services/partnership_tasks/http_api.py` |
 | The client call | `services/partnership_tasks/client.py`, `TaskClient.action_log` |
 | The seat permission `action_log` (`read`, `write`) | `services/partnership_tasks/auth.py`, `contracts/partnership/v1/evidence.schema.json` |
+| The versioned shape of the records | `contracts/action-log/v1/records.schema.json` |
 | The opt-in compose add-on that gives the service the folder | `docker-compose.action-log.yml` |
+| Master Craftsman's two tools, calling the service with his seat | `core/mc_tools/actions.py`, both `tools.json` copies, the example policy |
 | Tests | `tests/partnership/test_action_log.py` |
 
 **Operations.** Reads: `list`, `get`, `reminders_due`. Writes: `open`, `update`, `comment`, `close`, `reopen`, `share`, `pick`, `reminder_sent`.
@@ -197,8 +205,8 @@ In the task service, tested offline. Nothing is deployed, and no page or tool ca
 
 **Differences from the proposal above, as built:**
 
-- The second party is the field `party`, not `made_with`.
 - Times are UTC in the service's own ISO form, ending `+00:00`.
+- A note can point to the action it is about (`about_id`).
 - There is one reminder per action. A changed date is the same reminder, pending again.
 - `reopen` exists and is the owner's only.
 
@@ -206,7 +214,8 @@ In the task service, tested offline. Nothing is deployed, and no page or tool ca
 
 **Not built yet:**
 
-- Master Craftsman's tools and CoS's tool calling the service.
+- CoS's tool calling the service. Her existing list is untouched and works as before.
+- Master Craftsman's tools are built but off: they need `MINIMOI_ACTION_LOG`, his seat's permission, and two policy rules that only the example policy carries. Production's policy and his runtime tool list are unchanged.
 - The owner's pages.
 - The thread reference being filled in by the platform. The field exists and is checked; nothing sets it yet.
 - Reminder delivery.
@@ -252,4 +261,5 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 | --- | --- | --- | --- | --- |
 | Claude Chat | 25 December 2026 | The options spec, in full | Path A | The handoff this file serves |
 | Codex | 25 December 2026 | The options spec and the desk design, against the code. No host | Path A, in the task service first, with one writer on a service-only path | The home, the independence test, the four questions, the reminder fix and the acceptance list |
-| Codex | Not yet | This file: the step 1 evidence and the record shape | | |
+| Codex | 25 December 2026 | The step 1 evidence, checked by Codex itself on staging during the run, and the id inventory | Pass for the service being available and answering signed-in reads with each partner off and both off, cold starts included. Not a verdict on writes, isolation, the record shape or the move | Ids are random and saved with their operation, not derived. The inventory is corrected: reminders have ids, history entries are listed. A due date names its calendar. A note can point to its action. The shape is a versioned schema with a load-into-tables test. The helper views have their own test |
+| Codex | Not yet | The versioned schema, the mount plan, and the built feature against its acceptance cases | | |

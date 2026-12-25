@@ -12,14 +12,17 @@ Storage, files first:
     <root>/actions/<id>.json      one flat record per action or note: the journal folded. Written after the line.
     <root>/reminders/<id>.json    one flat record per reminder. It holds ids and a date, never a title.
 
+A due date is a calendar day, not an instant. ``due_timezone`` says in which place's calendar it falls.
+
 The journal is the truth. The per-record files are rebuilt from it whenever they are behind (a crash between the
 line and the file), so they are safe to load into a database later: one record per file, flat named fields, other
 things by id, lists of agent ids, times in UTC ISO form, ``schema_version`` on every record.
 
 Guarantees:
 - Who is calling comes from the caller's seat binding, never from the request. The owner is ``owner``.
-- Every id is made here, from the caller and the operation's own id. A retry of the same operation returns the first
-  result and writes nothing. The same operation id with different content is refused. An id holds nothing of a title.
+- Every id is made here, at random, once. The ids an operation made are stored with it in the same journal line, so
+  a retry of that operation returns the first result and writes nothing. The same operation id with different
+  content is refused. An id holds nothing of a title or of who made it.
 - An agent sees an action only if it is in ``visible_to``. For everything else it gets the answer it would get for
   an action that does not exist: on read, list, search, counts, comments, history and reminders.
 - Only the owner changes who can see, who is accountable, who can work and who can close.
@@ -38,6 +41,7 @@ import re
 import uuid
 from datetime import date
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core import durable_files as files
 
@@ -53,13 +57,13 @@ OPEN_STATUSES = ("open", "doing", "waiting")
 OUTCOMES = ("done", "cancelled")
 LISTS = ("visible_to", "accountable", "workers", "closers")
 TITLE_MAX, TEXT_MAX, PAGE = 200, 4000, 100
-_NAMESPACE = uuid.UUID("6f0a4c1e-5b0e-4d55-9a53-2f8f6f1d7c10")     # fixed: ids must be the same on every retry
+_NAMESPACE = uuid.UUID("6f0a4c1e-5b0e-4d55-9a53-2f8f6f1d7c10")     # for the private operation key only
 
 READS = {"list": {"view", "agent", "type", "open_only", "query", "offset"}, "get": {"id"},
          "reminders_due": {"on"}}
 WRITES = {
     "open": {"type", "kind", "title", "detail", "priority", "status", "due", "next_move", "party", "accountable",
-             "thread_ref", "source_ref"},
+             "thread_ref", "source_ref", "about_id"},
     "update": {"id", "revision", "title", "kind", "priority", "status", "due", "next_move"},
     "comment": {"id", "revision", "text"},
     "close": {"id", "revision", "outcome", "note"},
@@ -89,8 +93,14 @@ def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
-def _made(prefix: str, *parts: str) -> str:
-    return prefix + uuid.uuid5(_NAMESPACE, "\x1f".join(parts)).hex
+def _operation_key(actor: str, operation_id: str) -> str:
+    """The private key a retry is recognised by. Never an id of a record, never shown to a caller."""
+    return "op-" + uuid.uuid5(_NAMESPACE, actor + "\x1f" + operation_id).hex
+
+
+def _new(prefix: str) -> str:
+    """A record's id: a type prefix and randomness. Made once, stored with the operation that made it."""
+    return prefix + uuid.uuid4().hex
 
 
 def _text(value, limit, code):
@@ -109,8 +119,13 @@ def _agents(value, code):
 class ActionLog:
     """The store. One instance per process; safe with other processes on the same folder (one lock, one journal)."""
 
-    def __init__(self, root: Path | str, *, environment: str, installation: str, clock):
+    def __init__(self, root: Path | str, *, environment: str, installation: str, clock, due_timezone: str = "UTC"):
         self.root, self.environment, self.installation, self._clock = Path(root), environment, installation, clock
+        try:
+            ZoneInfo(due_timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("due_timezone must be an IANA timezone name") from exc
+        self.due_timezone = due_timezone
         if not AGENT_ID.fullmatch(installation):
             raise ValueError("installation id must be a short lowercase name")
         if not self.root.is_dir():
@@ -120,6 +135,7 @@ class ActionLog:
         self._comments: dict[str, list] = {}
         self._history: dict[str, list] = {}
         self._reminders: dict[str, dict] = {}
+        self._reminder_by_action: dict[str, dict] = {}
         self._operations: dict[str, dict] = {}
 
     # ── the journal ───────────────────────────────────────────────────────────────────────────────────────────
@@ -149,7 +165,8 @@ class ActionLog:
             size = 0
         if size < self._offset:                      # replaced or cut short: start again from the top
             self._offset = 0
-            for store in (self._actions, self._comments, self._history, self._reminders, self._operations):
+            for store in (self._actions, self._comments, self._history, self._reminders, self._reminder_by_action,
+                          self._operations):
                 store.clear()
         if size == self._offset:
             return
@@ -181,6 +198,7 @@ class ActionLog:
                 self._comments.setdefault(entry["action_id"], []).append(entry)
             elif kind == "reminder":
                 self._reminders[entry["id"]] = entry
+                self._reminder_by_action[entry["action_id"]] = entry
             elif kind == "receipt":
                 self._operations[entry["operation_key"]] = entry
             else:
@@ -230,7 +248,7 @@ class ActionLog:
             return self._list(actor, args)
 
     def _reminder_of(self, action_id: str):
-        reminder = self._reminders.get(_made("rem-", action_id))
+        reminder = self._reminder_by_action.get(action_id)
         return reminder if reminder and reminder["state"] != "cancelled" else None
 
     def _list(self, actor: str, args: dict) -> dict:
@@ -280,7 +298,7 @@ class ActionLog:
     def write(self, actor: str, operation: str, args: dict, operation_id: str) -> dict:
         if not isinstance(operation_id, str) or not OPERATION_ID.fullmatch(operation_id):
             raise Refused("operation_id_invalid")
-        key = _made("op-", actor, operation_id)
+        key = _operation_key(actor, operation_id)
         request_digest = _digest({"operation": operation, "arguments": args})
         with self._locked(exclusive=True):
             first = self._operations.get(key)
@@ -294,10 +312,10 @@ class ActionLog:
             now = self._clock()
             action, entries, changes = getattr(self, "_" + operation)(actor, args, key, now)
             revision = action["revision"]
-            receipt = {"record": "receipt", "schema_version": SCHEMA_VERSION, "id": _made("rcp-", key),
+            receipt = {"record": "receipt", "schema_version": SCHEMA_VERSION, "id": _new("rcp-"),
                        "operation_key": key, "request_digest": request_digest, "action_id": action["id"],
                        "revision": revision, "operation": operation, "actor": actor, "at": now}
-            history = {"record": "history", "schema_version": SCHEMA_VERSION, "id": _made("his-", key),
+            history = {"record": "history", "schema_version": SCHEMA_VERSION, "id": _new("his-"),
                        "action_id": action["id"], "revision": revision, "operation": operation, "actor": actor,
                        "at": now, "changes": changes, "receipt_id": receipt["id"]}
             entries = [history, *entries, *self._reminder_change(action, key, now), receipt]
@@ -307,8 +325,7 @@ class ActionLog:
     def _reminder_change(self, action: dict, key: str, now: str) -> list:
         """One reminder per action, with a stable id. Pending while the action is open and dated; cancelled when
         it closes or loses its date. A changed date is the same reminder, pending again."""
-        rid = _made("rem-", action["id"])
-        current = self._reminders.get(rid)
+        current = self._reminder_by_action.get(action["id"])
         wanted = action["due"] if action["status"] in OPEN_STATUSES else None
         if wanted is None:
             if current is None or current["state"] == "cancelled":
@@ -316,9 +333,10 @@ class ActionLog:
             return [dict(current, state="cancelled", updated_at=now)]
         if current is not None and current["due"] == wanted and current["state"] != "cancelled":
             return []
-        return [{"record": "reminder", "schema_version": SCHEMA_VERSION, "id": rid, "action_id": action["id"],
-                 "due": wanted, "state": "pending", "created_at": (current or {}).get("created_at", now),
-                 "updated_at": now}]
+        return [{"record": "reminder", "schema_version": SCHEMA_VERSION,
+                 "id": current["id"] if current else _new("rem-"), "action_id": action["id"],
+                 "due": wanted, "due_timezone": action["due_timezone"], "state": "pending",
+                 "created_at": (current or {}).get("created_at", now), "updated_at": now}]
 
     def _current(self, actor: str, args: dict) -> dict:
         action = self._visible(actor, args["id"])
@@ -360,6 +378,7 @@ class ActionLog:
                 if len(args["due"]) != 10:
                     raise Refused("due_invalid")
             out["due"] = args["due"]
+            out["due_timezone"] = self.due_timezone if args["due"] is not None else None
         if "next_move" in args:
             if args["next_move"] not in visible:
                 raise Refused("next_move_cannot_see_it")
@@ -387,13 +406,19 @@ class ActionLog:
             pattern = THREAD_REF if name == "thread_ref" else SOURCE_REF
             if args.get(name) is not None and not (isinstance(args[name], str) and pattern.fullmatch(args[name])):
                 raise Refused(name + "_invalid")
+        about = args.get("about_id")
+        if about is not None:                          # a note about an action the caller can see; the link grants nothing
+            if kind_of != "note":
+                raise Refused("about_is_for_notes")
+            self._visible(actor, about)
         fields = self._fields(args, visible=visible)
         action = {
-            "schema_version": SCHEMA_VERSION, "id": _made("act-", key), "installation": self.installation,
+            "schema_version": SCHEMA_VERSION, "id": _new("act-"), "installation": self.installation,
             "environment": self.environment, "type": kind_of,
             "kind": None if kind_of == "note" else fields.get("kind", "action"),
             "title": fields["title"], "status": fields.get("status", "open"), "priority": fields.get("priority", 2),
-            "due": fields.get("due"), "next_move": fields.get("next_move", accountable[0]),
+            "due": fields.get("due"), "due_timezone": fields.get("due_timezone"),
+            "next_move": fields.get("next_move", accountable[0]), "about_id": about,
             "made_by": actor, "party": party, "visible_to": visible, "accountable": accountable,
             "workers": list(accountable), "closers": list(dict.fromkeys([OWNER, *accountable])),
             "owner_picked": False, "thread_ref": args.get("thread_ref"), "source_ref": args.get("source_ref"),
@@ -407,7 +432,7 @@ class ActionLog:
 
     @staticmethod
     def _comment_entry(action_id, key, actor, text, now):
-        return {"record": "comment", "schema_version": SCHEMA_VERSION, "id": _made("cmt-", key),
+        return {"record": "comment", "schema_version": SCHEMA_VERSION, "id": _new("cmt-"),
                 "action_id": action_id, "author": actor, "at": now, "text": text}
 
     def _update(self, actor, args, key, now):

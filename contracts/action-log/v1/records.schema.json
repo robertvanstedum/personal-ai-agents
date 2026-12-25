@@ -1,0 +1,519 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:minimoi:contract:action-log:records:1",
+  "title": "Action Log records, version 1",
+  "description": "The records the partnership task service keeps for the Action Log (specs/action-log.md). Shaped for loading into a database: one record per thing with a stable id, flat named fields, other things by id, lists of agent ids, UTC ISO times, and schema_version (the shape) kept apart from revision (the edit count). Each kind maps to one table; each list of agent ids to one joining table. Ids are a type prefix and randomness, made once by the service; they hold nothing of the content.",
+  "$defs": {
+    "action": {
+      "description": "One action or note. Written as one file, and carried whole in the journal line of each operation that changed it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "about_id",
+        "accountable",
+        "closed_at",
+        "closers",
+        "created_at",
+        "due",
+        "due_timezone",
+        "environment",
+        "id",
+        "installation",
+        "kind",
+        "made_by",
+        "moved_from",
+        "next_move",
+        "outcome",
+        "owner_picked",
+        "party",
+        "priority",
+        "revision",
+        "schema_version",
+        "source_ref",
+        "status",
+        "thread_ref",
+        "title",
+        "type",
+        "updated_at",
+        "visible_to",
+        "workers"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+          "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+        },
+        "installation": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "environment": {
+          "enum": [
+            "synthetic",
+            "dev",
+            "staging",
+            "prod"
+          ]
+        },
+        "type": {
+          "enum": [
+            "action",
+            "note"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "action",
+            "follow-up",
+            "decision",
+            "research",
+            "briefing",
+            "risk",
+            null
+          ],
+          "description": "null for a note."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "enum": [
+            "open",
+            "doing",
+            "waiting",
+            "done",
+            "cancelled"
+          ]
+        },
+        "priority": {
+          "enum": [
+            1,
+            2,
+            3
+          ]
+        },
+        "due": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "A calendar day, not an instant. See due_timezone."
+        },
+        "due_timezone": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The IANA timezone whose calendar the due day falls in; null when there is no due day."
+        },
+        "next_move": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "made_by": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "party": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$",
+          "description": "The agent on the other side from the owner."
+        },
+        "visible_to": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,40}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "accountable": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,40}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,40}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "closers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,40}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "owner_picked": {
+          "type": "boolean",
+          "description": "The owner put it in his daily view."
+        },
+        "about_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+              "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a note: the action it is about. A link, not access."
+        },
+        "thread_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[Tt]-[0-9a-fA-F]{8}$",
+          "description": "The work thread it belongs to. Set from platform context, never typed. A link, not access."
+        },
+        "source_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200,
+          "description": "Where it came from, such as a conversation turn. An id, never text."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        },
+        "updated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        },
+        "closed_at": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+              "description": "UTC, ISO 8601."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "done",
+            "cancelled",
+            null
+          ]
+        },
+        "moved_from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The store a moved row came from; null for a row made here."
+        }
+      }
+    },
+    "comment": {
+      "description": "One comment on an action. Append-only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "at",
+        "author",
+        "id",
+        "record",
+        "schema_version",
+        "text"
+      ],
+      "properties": {
+        "record": {
+          "const": "comment"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^cmt-[0-9a-f]{32}$"
+        },
+        "action_id": {
+          "type": "string",
+          "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+          "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+        },
+        "author": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      }
+    },
+    "history": {
+      "description": "One change to an action. Append-only; revision gives the order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "actor",
+        "at",
+        "changes",
+        "id",
+        "operation",
+        "receipt_id",
+        "record",
+        "revision",
+        "schema_version"
+      ],
+      "properties": {
+        "record": {
+          "const": "history"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^his-[0-9a-f]{32}$"
+        },
+        "action_id": {
+          "type": "string",
+          "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+          "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operation": {
+          "enum": [
+            "open",
+            "update",
+            "comment",
+            "close",
+            "reopen",
+            "share",
+            "pick",
+            "reminder_sent"
+          ]
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        },
+        "receipt_id": {
+          "type": "string",
+          "pattern": "^rcp-[0-9a-f]{32}$"
+        },
+        "changes": {
+          "type": "object",
+          "description": "Field name to {from, to}.",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {},
+              "to": {}
+            }
+          }
+        }
+      }
+    },
+    "reminder": {
+      "description": "The reminder of a dated open action. One per action; a changed day is the same reminder, pending again. It holds no title: whoever delivers it reads the action as a party allowed to see it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "created_at",
+        "due",
+        "due_timezone",
+        "id",
+        "record",
+        "schema_version",
+        "state",
+        "updated_at"
+      ],
+      "properties": {
+        "record": {
+          "const": "reminder"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^rem-[0-9a-f]{32}$"
+        },
+        "action_id": {
+          "type": "string",
+          "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+          "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+        },
+        "due": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "A calendar day, not an instant. See due_timezone."
+        },
+        "due_timezone": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "sent",
+            "cancelled"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        },
+        "updated_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        }
+      }
+    },
+    "receipt": {
+      "description": "Proof that one operation was committed, and the mapping a retry is answered from. operation_key is private to the service.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "actor",
+        "at",
+        "id",
+        "operation",
+        "operation_key",
+        "record",
+        "request_digest",
+        "revision",
+        "schema_version"
+      ],
+      "properties": {
+        "record": {
+          "const": "receipt"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^rcp-[0-9a-f]{32}$"
+        },
+        "operation_key": {
+          "type": "string",
+          "pattern": "^op-[0-9a-f]{32}$"
+        },
+        "request_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action_id": {
+          "type": "string",
+          "pattern": "^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$",
+          "description": "act-: made by the service. IF-: a row moved from Chief of Staff's list keeps its id."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operation": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,40}$"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
+          "description": "UTC, ISO 8601."
+        }
+      }
+    },
+    "journal_line": {
+      "description": "One committed operation: the action as it now stands, and the entries the operation made. Saved together or not at all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "action",
+        "entries"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "entries": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/comment"
+              },
+              {
+                "$ref": "#/$defs/history"
+              },
+              {
+                "$ref": "#/$defs/reminder"
+              },
+              {
+                "$ref": "#/$defs/receipt"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

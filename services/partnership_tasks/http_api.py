@@ -472,7 +472,8 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
 
 def _action_log(root, environment, svc):
     """The Action Log store, or None while it is off. On when PARTNERSHIP_ACTION_LOG_ROOT names its folder and
-    PARTNERSHIP_INSTALLATION names this installation. The folder must be the Action Log's own: start refuses one
+    PARTNERSHIP_INSTALLATION names this installation. PARTNERSHIP_ACTION_LOG_TIMEZONE is the calendar a due date
+    falls in (an IANA name; UTC if unset). The folder must be the Action Log's own: start refuses one
     inside the task store, because other containers can reach that (specs/action-log.md, step 1)."""
     import os
     from pathlib import Path
@@ -485,7 +486,7 @@ def _action_log(root, environment, svc):
             or path.parent == store.parent:
         raise SystemExit("PARTNERSHIP_ACTION_LOG_ROOT must be a folder of its own, outside the task store's folder")
     return ActionLog(path, environment=environment, installation=os.environ["PARTNERSHIP_INSTALLATION"],
-                     clock=svc._clock)
+                     clock=svc._clock, due_timezone=os.environ.get("PARTNERSHIP_ACTION_LOG_TIMEZONE", "").strip() or "UTC")
 
 
 def main(argv=None) -> int:
