@@ -254,6 +254,14 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - If the thread store is away, or the portal has no signing key, the action is saved without the link. A retry made after the conversation got its thread is still the same request and returns the first result.
 - An action from the owner's page or from CoS has no conversation thread behind it today, so it has no reference.
 
+**Switching it on on staging.** `scripts/staging/action_log_enable.sh`, by hand, as root on the staging host. The script's header is the runbook.
+
+1. Promote the commit with `promote_candidate.sh` and `PORTAL_SET=MINIMOI_ACTION_LOG=on`. That builds the scheduler's image, which is also the task service's and its worker's.
+2. From a checkout of the same commit: `AL_COMMIT=<full sha> AL_RELEASE=<name> bash scripts/staging/action_log_enable.sh`.
+3. To undo: `AL_RELEASE=<that name> bash scripts/staging/action_log_enable.sh rollback`. It restores the seat records first, because the older service refuses records that name the new permission. The Action Log's folder is kept.
+
+The folder is mounted with `clone_container.py --mount-own`, new with this step. It adds one writable folder for one container and refuses if any other container on the host, running or stopped, mounts that folder, one above it or one inside it. The step ends by saving, reading and closing one made-up action as MC and checking that CoS is refused alike for its id and for a made-up id.
+
 **Not built yet:**
 
 - CoS's tool calling the service. Her existing list is untouched and works as before.
