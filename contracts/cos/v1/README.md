@@ -138,6 +138,7 @@ Each change is additive, and comes with fixtures. Revise any of them with a chan
 | 31 Oct, contracts r1 | **S4, S7:** one token file per calling service; the API maps token to allowed actors; `commitment.open` stays actor `cos`. The matrix names the token and secret files, the scheduler's `raise_incident()` grant and the three database roles. | A caller can't claim to be Robert. |
 | 31 Oct, contracts r1 | **S1:** an episode closes only on MC's update record (`guild-build`/`update`); `record_key` carries all five key fields. **S2:** a memory-tool fact is always `agent_draft`; `approved` needs an explicit or imported note; never `domain_fact` or `robert_source`. **S3:** the authority-key rule applies at every depth (`no_authority`). **S5:** evidence and correction refs are typed; `local_date` has `format: date`. | The B0 review's should-fixes. |
 | 31 Oct, contracts r1 | **N3:** a recovered turn carries its reply; a pending one carries none; a note's id prefix matches its kind. | The B0 review's notes. |
+| 25 Dec, Guild Actions | `in_flight`, `in_flight_open` and `in_flight_update` gain optional `desk` (`cos` or `mc`; absent means `cos`). | The owner asked for an Actions page on the Guild side, the twin of CoS's. One table serves both; `desk` says whose page a row sits on. A row assigned to the owner looks the same on either side, so nothing else in the record tells them apart. Spec: `specs/guild-actions.md`. |
 
 ## The Room transition (MC joins the CoS conversation in place)
 

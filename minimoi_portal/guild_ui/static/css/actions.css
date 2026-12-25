@@ -1,0 +1,11 @@
+/* Guild Actions (specs/guild-actions.md). The table's rules live in the shared founders.css and CoS's calm-confer.css,
+   under the class CoS's whole page carries. Here that class sits on a wrapper inside a Guild page, so the parts of it
+   that size and clip a whole page are undone: the Guild page scrolls as every Guild page does. */
+.gu-actions.founders-cos{height:auto;min-height:0;overflow:visible;display:flex;flex-direction:row;align-items:flex-start;background:transparent}
+.gu-actions #tab-flight{display:flex;flex:1;min-width:0;align-items:flex-start}
+.gu-actions .fl-main{height:auto;min-width:0;overflow-x:auto;overflow-y:visible;background:transparent}
+.gu-actions .fl-panel{position:sticky;top:0;max-height:100vh;overflow:auto}
+.gu-actions .fl-panel[hidden]{display:none}
+@media(max-width:639px){.gu-actions #tab-flight{display:block}}
+/* With a row open beside it, the table keeps a readable width and scrolls sideways inside its column. */
+@media(min-width:640px){.gu-actions .fl-table{min-width:760px}.gu-actions .fl-table .ti{min-width:220px}}

@@ -119,6 +119,8 @@
 
 .show-cos-flight .fl-filter{display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
 .show-cos-flight .fl-filter select,.show-cos-flight .fl-add-record select,.show-cos-flight .fl-ctl select{font:inherit;border:1px solid #ccd4cc;background:#fff;border-radius:8px;padding:8px;color:#28322c}
+/* The side panel's status and assignee selects are 26px high (founders.css): the 8px padding above left no room for their words. */
+.show-cos-flight .fl-ctl select.fl-st,.show-cos-flight .fl-ctl select.fl-with{padding:0 6px}
 .show-cos-flight .fl-add-record{display:flex;gap:12px;align-items:center;padding:10px 0}
 .show-cos-flight .fl-add-record input{min-width:0;flex:1}
 .show-cos-flight .fl-tool{flex-wrap:wrap}

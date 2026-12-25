@@ -1,0 +1,57 @@
+{% extends 'guild_floor/_base.html' %}
+{#
+  Guild Actions (specs/guild-actions.md): the twin of CoS's Actions page, over the same table. The markup below is the
+  table's own (domains/cos/templates/cos_ui.html, #tab-flight) and the script is CoS's, loaded from her app, so the two
+  pages cannot drift apart. What differs is said in data attributes: where the routes are, and that this page's desk is
+  MC's. The wrapper carries the CoS style classes the table's rules hang on; css/actions.css undoes the parts of them
+  that are about CoS's whole page.
+#}
+{% block title %}Actions · Guild{% endblock %}
+{% block head %}
+<meta name="minimoi-csrf-token" content="{{ cos_csrf }}">
+<link rel="stylesheet" href="{{ cos_prefix }}/static/calm-confer.css?v={{ founders_ui_version }}">
+<link rel="stylesheet" href="{{ url_for('.asset', filename='css/actions.css') }}">
+{% endblock %}
+{% block main %}
+<div class="gu-actions founders-cos show-cos-flight">
+  <section id="tab-flight" class="active" aria-label="Actions" data-fl-mode="loading"
+           data-fl-api="{{ cos_prefix }}/ui/api/in-flight" data-fl-desk="mc" data-wc-api="{{ cos_prefix }}/work-cards">
+    <div class="fl-main">
+      <header class="underway-intro"><h1>Actions</h1><p>Work and records shared with MC. Filter by type, status or priority.</p></header>
+      <section class="wc" data-wc aria-label="Work cards waiting for you">
+        <h2>Work cards waiting for you <button type="button" class="fl-btn" data-wc-refresh>Refresh</button></h2>
+        <p class="fl-say" data-wc-say role="status" hidden></p>
+        <div data-wc-list><p>Loading work cards…</p></div>
+      </section>
+      <div class="underway-outline" data-fl-outline role="status">
+        <span class="underway-badge">In construction</span>
+        <p class="underway-limit">The shared work record is not connected yet.</p>
+        <button type="button" class="fl-btn" data-fl-retry>Check again</button>
+      </div>
+      <div class="fl-tool">
+        <span class="fl-views" role="group" aria-label="Show">
+          <button type="button" data-fl-view="all" aria-pressed="true">All</button>
+          <button type="button" data-fl-view="open" aria-pressed="false">Open</button>
+          <button type="button" data-fl-view="doing" aria-pressed="false">Working</button>
+          <button type="button" data-fl-view="waiting" aria-pressed="false">Waiting</button>
+          <button type="button" data-fl-view="completed" aria-pressed="false">Completed</button>
+          <button type="button" data-fl-view="cancelled" aria-pressed="false">Cancelled</button>
+        </span>
+        <span class="fl-sp"></span>
+        <label class="fl-filter">Desk <select data-fl-desk-filter aria-label="Whose desk to show"><option value="mc">MC</option><option value="cos">CoS</option><option value="">Both</option></select></label>
+        <label class="fl-filter">Type <select data-fl-type aria-label="Filter by type"><option value="">All types</option><option value="action">Action</option><option value="briefing">Briefing</option><option value="follow-up">Follow-up</option><option value="research">Research</option><option value="decision">Decision</option><option value="risk">Risk</option></select></label>
+        <label class="fl-filter">Priority <select data-fl-priority-filter aria-label="Filter by priority"><option value="">All priorities</option><option value="1">P1 · High</option><option value="2">P2 · Normal</option><option value="3">P3 · Low</option></select></label>
+        <input type="search" data-fl-search placeholder="Search" aria-label="Search Actions" autocomplete="off">
+        <button type="button" class="fl-btn" data-fl-download title="Saves what's shown as a .csv file, which Excel opens">Download for Excel</button>
+      </div>
+      <p class="fl-say" data-fl-say role="status" hidden></p>
+      <p class="fl-state" data-fl-state role="status" hidden></p>
+      <div class="fl-body" data-fl-body></div>
+      <section class="fl-earlier" aria-label="Earlier" hidden><h2 class="fl-earlier-h">Earlier</h2><div data-fl-weeks></div></section>
+    </div>
+    <aside class="fl-panel" data-fl-panel aria-label="An Actions item" hidden></aside>
+  </section>
+</div>
+<script type="module" src="{{ cos_prefix }}/static/cos-in-flight.js?v={{ founders_ui_version }}"></script>
+<script type="module" src="{{ cos_prefix }}/static/cos-work-cards.js?v={{ founders_ui_version }}"></script>
+{% endblock %}

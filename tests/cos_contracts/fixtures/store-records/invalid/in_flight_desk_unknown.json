@@ -1,0 +1,38 @@
+{
+  "schema": "minimoi.cos.in_flight/1",
+  "data_scope": "personal",
+  "environment": "prod",
+  "item_id": "IF-op-9f8e7d6c5b",
+  "revision": 3,
+  "kind": "research",
+  "title": "Morning work plan: job health notes first",
+  "title_provenance": "agent_draft",
+  "priority": 2,
+  "status": "doing",
+  "with": "robert",
+  "opened_at": "2026-10-29T15:02:11+00:00",
+  "last_moved_at": "2026-10-31T09:40:00+00:00",
+  "closed_at": null,
+  "outcome": null,
+  "source": null,
+  "comments": [
+    {
+      "at": "2026-10-30T18:00:00+00:00",
+      "author": "cos",
+      "text": "Three teams found; two charge per seat.",
+      "provenance": "agent_draft"
+    },
+    {
+      "at": "2026-10-31T09:40:00+00:00",
+      "author": "robert",
+      "text": "Look at the per-seat ones first.",
+      "provenance": "approved",
+      "ref": {
+        "type": "cos.owner_ui",
+        "id": "op-7f3a9c2e1b"
+      }
+    }
+  ],
+  "opened_by": "mc",
+  "desk": "guild"
+}

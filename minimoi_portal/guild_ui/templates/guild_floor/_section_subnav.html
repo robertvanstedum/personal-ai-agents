@@ -4,7 +4,11 @@
    (mobile-nav.js); every other page keeps its More menu. #}
 {% from 'founders_ui/components.html' import domain_header %}
 {% set primary = [] %}
-{% for id,label,href,ids in [('chat','Craft',urls.floor,('floor',)),('board','Board',urls.board,('board','bench','postits')),('build-log','Build Log',urls.build_log,('build_log','queue','item')),('rooms','Guildhall',urls.rooms,('rooms',))] %}
+{# Actions (specs/guild-actions.md) sits after Board, as it does in CoS's row; drawn only while the page is on. #}
+{% set tabs = [('chat','Craft',urls.floor,('floor',)),('board','Board',urls.board,('board','bench','postits'))]
+   + ([('actions','Actions',url_for('.actions'),('actions',))] if actions_nav and actions_nav.on else [])
+   + [('build-log','Build Log',urls.build_log,('build_log','queue','item')),('rooms','Guildhall',urls.rooms,('rooms',))] %}
+{% for id,label,href,ids in tabs %}
   {% set _ = primary.append({'label':label,'href':href,'active':page_id in ids,'classes':'subnav-link' ~ (' subnav-active' if page_id in ids else ''),'attrs':{'data-section':id}}) %}
 {% endfor %}
 {% set secondary = [] %}
@@ -21,7 +25,7 @@
   <a class="workshop-cos" href="/app/cos/ui/confer" title="Chief of Staff"><img src="/static/guild/cos-mark-96.webp" alt="" width="22" height="22"><span>CoS ↗</span></a>
   <details class="workshop-more" data-subnav-more>
     <summary>More</summary>
-    <div data-mobile-menu>{% if page_id == 'floor' %}<button type="button" class="mobile-only" data-history-toggle aria-expanded="false" aria-controls="floor-history">History</button><button type="button" class="mobile-only" data-mobile-files>Files</button>{% endif %}{% for id,label,href in [('operate','Operate',urls.operate),('improve','Improve',urls.improve),('experiment','Lab',urls.experiment)] %}<a href="{{ href }}"{% if section == id %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}{% if work_nav and work_nav.on %}<a href="{{ url_for('.work_list') }}"{% if page_id in ('work', 'work_thread') %} aria-current="page"{% endif %}>All work{% if work_nav.waiting %} ({{ work_nav.waiting }} waiting){% endif %}</a>{% endif %}</div>
+    <div data-mobile-menu>{% if page_id == 'floor' %}<button type="button" class="mobile-only" data-history-toggle aria-expanded="false" aria-controls="floor-history">History</button><button type="button" class="mobile-only" data-mobile-files>Files</button>{% endif %}{% for id,label,href in [('operate','Operate',urls.operate),('improve','Improve',urls.improve),('experiment','Lab',urls.experiment)] %}<a href="{{ href }}"{% if section == id %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}{% if actions_nav and actions_nav.on %}<a class="mobile-only" href="{{ url_for('.actions') }}"{% if page_id == 'actions' %} aria-current="page"{% endif %}>Actions</a>{% endif %}{% if work_nav and work_nav.on %}<a href="{{ url_for('.work_list') }}"{% if page_id in ('work', 'work_thread') %} aria-current="page"{% endif %}>All work{% if work_nav.waiting %} ({{ work_nav.waiting }} waiting){% endif %}</a>{% endif %}</div>
   </details>
 {% endif %}
 {% endcall %}

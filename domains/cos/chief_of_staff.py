@@ -1687,6 +1687,11 @@ app.register_blueprint(_in_flight_blueprint(
     is_owner=lambda: resolve_user_id(request) is not None and request.headers.get("X-Minimoi-User-Tier") == "owner",
     write_verified=lambda: (_verified_owner_write() is not None
                             and _verified_owner_write() == str(resolve_user_id(request)))))   # F3: signed, not a header
+# Master Craftsman's door to the same table (specs/guild-actions.md): signed by the portal as service:mc, nothing else.
+from domains.cos.mc_actions import create_blueprint as _mc_actions_blueprint
+from domains.cos.owner_assertion import verified_subject as _mc_actions_subject
+app.register_blueprint(_mc_actions_blueprint(lambda: _cos_store_writer, verified_subject=_mc_actions_subject,
+                                             remind=_due_reminders()))
 # F3 (partnership v1.1 B0-2; spec A02): every CoS write needs the portal's signed assertion, default deny. A forwarded
 # X-Minimoi-* header alone never makes a write anyone's: the CoS agent shares this network and could set one.
 #   - /internal/...: authenticated by their own service tokens (store, cos-actions, guildhall, gateway receipt);
