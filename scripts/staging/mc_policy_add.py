@@ -27,7 +27,8 @@ from pathlib import Path
 
 
 ALLOWED = ("change_impact_v1", "live_status_v1", "work_status_v1", "build_log_view_v1", "build_log_item_v1",
-           "morning_refresh_v1", "shared_lookup_v1", "work_threads_read_v1", "agent_notes_read_v1")
+           "morning_refresh_v1", "shared_lookup_v1", "work_threads_read_v1", "agent_notes_read_v1",
+           "actions_read_v1")
 # Rules that change something. Each is added only with --owner-approved-change, only if the example row asks for the
 # owner's exact approval of every single use (tier 3), and only because the owner approved that rule for staging by name.
 # build_log_status_v1: issue 950, approved for staging on 23 December 2026.
@@ -35,7 +36,9 @@ CHANGING = ("build_log_status_v1",)
 # Rules that act without a yes for each use (tier 2, standing). Added only with --owner-approved-change and only because the
 # owner decided it. thread_ask_v1: specs/mm13-path2.md section 4, his decision of 24 December 2026 that MC may ask.
 # escalate_v1: section 9, his decision of the same day that escalations have a severity and may reach him at any hour.
-STANDING = ("thread_ask_v1", "escalate_v1")
+# actions_write_v1: specs/action-log.md, his decision of 25 December 2026 that "save this for later" is one sentence and he
+# is asked nothing. It writes only to his Action Log, through the task service, which checks MC's seat again.
+STANDING = ("thread_ask_v1", "escalate_v1", "actions_write_v1")
 REF_MAX = 300
 
 
