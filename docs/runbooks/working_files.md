@@ -83,8 +83,11 @@ Only after the owner approves the first manifest of real folders.
    {"source": "/absolute/path/to/the/planning/folder",
     "destination": "/absolute/path/to/the/store/folder/Apps/MiniMoi Working Files/MiniMoi/planning-studio",
     "folders": ["initiatives/<the approved initiative folder>"],
+    "include": ["*.md", "*.txt", "*.docx", "*.pdf"],
     "exclude": []}
    ```
+   `include` is optional: with it, only file names that match are published (documents only). Without it,
+   every ordinary file in the approved folders is.
 2. Count what would be copied, without writing:
    ```bash
    python3 scripts/operations/working_files_publish.py --dry-run
