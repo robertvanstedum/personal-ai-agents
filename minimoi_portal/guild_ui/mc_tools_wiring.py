@@ -819,8 +819,16 @@ def build_service(cfg, *, lessons_root=None, lessons_env=None, invites=None, sho
                        artifact_root=artifact_root(os.environ), agent_ask=agent_ask, build_log=build_log,
                        # MC's build update (CoS 1.2 spec section 4.4): MINIMOI_ACTIVITY_DIR names the portal's
                        # data/activity/guild-build/ folder; off unless it and MINIMOI_ACTIVITY_ENVIRONMENT are set.
+                       # The Actions table (specs/guild-actions.md): off unless MINIMOI_GUILD_ACTIONS is on and the
+                       # portal can reach and sign for cos-scheduler (COS_BACKEND, PORTAL_COS_OWNER_KEY_FILE/ENV).
+                       actions=_actions_client(os.environ),
                        activity_update=activity_config.writer_from_environ(
                            domain="guild-build", part="update", metric="build_update", service="minimoi-portal"))
+
+
+def _actions_client(environ):
+    from core.mc_tools import actions
+    return actions.client_from_environ(environ)
 
 
 def artifact_root(environ):

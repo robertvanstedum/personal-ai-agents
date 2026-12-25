@@ -1903,7 +1903,7 @@
       "name": "minimoi_work_save",
       "label": "Save working revision",
       "capability": "work.artifact.save",
-      "description": "Save a working document: a named private draft, note or decision discussion Robert asks you to save or keep, never action approval. Read it back later, in any conversation, with minimoi_work_read. Supply title, content, unresolved questions and expected_revision: 0 for a new document (omit artifact_id), otherwise first read its artifact_id/current revision. Conflicts require reconciliation, never force overwrite. Unknown saves must be reconciled by reading canonical state before another write.",
+      "description": "Save a working document: a named private draft, note or decision discussion Robert asks you to save or keep, never action approval. Read it back later, in any conversation, with minimoi_work_read. No page shows a draft to Robert: when minimoi_actions_write is offered and he should see it later (a plan to come back to, a follow-up, a reminder, a decision), keep it there, or open a row there that names the draft. Supply title, content, unresolved questions and expected_revision: 0 for a new document (omit artifact_id), otherwise first read its artifact_id/current revision. Conflicts require reconciliation, never force overwrite. Unknown saves must be reconciled by reading canonical state before another write.",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
@@ -2359,6 +2359,137 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9999999
+          }
+        }
+      }
+    },
+    {
+      "name": "minimoi_actions_read",
+      "capability": "guild.actions.read",
+      "label": "Read the Actions list",
+      "description": "Read the Actions table Robert shares with you and with CoS: the follow-ups, decisions and actions shown on the Guild's Actions page. With no item_id it lists rows: your desk by default (desk mc), CoS's (desk cos) or both (desk all), open rows only unless open_only is false. With item_id it returns that row with its comments and its current revision, which you need before you update, comment on or close it. Use it when he asks what is open, what he owes you or you owe him, or about one action. Read-only. If it cannot be read, say so; never say nothing is open.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "pattern": "^IF-[A-Za-z0-9_-]{1,64}$"
+          },
+          "desk": {
+            "type": "string",
+            "enum": [
+              "mc",
+              "cos",
+              "all"
+            ]
+          },
+          "open_only": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          }
+        }
+      }
+    },
+    {
+      "name": "minimoi_actions_write",
+      "capability": "guild.actions.write",
+      "label": "Save to the Actions list",
+      "description": "Keep something on the Actions table Robert shares with you, where he sees it on the Guild's Actions page and can change it. When he says save this for later, remind me, follow up on this, we need to decide this, or gives you a work plan to come back to, call this with op open: title is one short line, and detail (up to 4000 characters) holds the whole plan or note as the row's first comment. kind is action, follow-up, decision, research, briefing or risk; with says who has the next move: robert when it waits on him, mc when it is yours. due is a day (YYYY-MM-DD) when it should come back. Longer than the detail allows: save it with minimoi_work_save and open a row whose title names that draft. op update changes a row (status open, doing or waiting; priority; with; due; title; kind), op comment adds a comment, op close completes it (outcome done) or drops it (outcome dropped): each needs the row's item_id and current revision from minimoi_actions_read. You may comment on a row on CoS's desk, not change or close it. A quick sticky stays a Board note, an idea for MiniMoi itself stays a Build Log item, and work for a builder goes to that builder. No approval is needed; say it is saved only from this tool's result, and tell him what you saved and where. Discussion alone is not a save request.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "op"
+        ],
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "open",
+              "update",
+              "comment",
+              "close"
+            ]
+          },
+          "item_id": {
+            "type": "string",
+            "pattern": "^IF-[A-Za-z0-9_-]{1,64}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "action",
+              "briefing",
+              "follow-up",
+              "research",
+              "decision",
+              "risk"
+            ]
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "doing",
+              "waiting"
+            ]
+          },
+          "with": {
+            "type": "string",
+            "enum": [
+              "robert",
+              "mc",
+              "cos"
+            ]
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "done",
+              "dropped"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
           }
         }
       }

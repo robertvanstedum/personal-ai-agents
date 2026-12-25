@@ -88,6 +88,9 @@ KNOWN_WRITES = {
     "/event": "OPEN: recorded follow-up (no caller identity yet)",
     "/internal/model-gateway/receipt": "own token",
     "/internal/cos/v1/mc-reply": "signed service:mc, this exact path, by the portal's key only (test_cos_send_to_mc.py)",
+    # specs/guild-actions.md: MC's door to the Actions table. Refused inside the route unless the portal signed
+    # this exact request as service:mc; the route, not the caller, says who wrote the row.
+    "/internal/cos/v1/mc-actions": "signed service:mc, this exact path, by the portal's key only (test_mc_actions.py)",
     "/api/realtime-voice/confer/bootstrap": "signed owner",
     "/ui/queue": "signed owner; a message waits for his page to send it, never sent by the server",
     "/ui/queue/cancel": "signed owner",

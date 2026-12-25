@@ -142,6 +142,11 @@ HANDLERS = {
     # #913: the Build Log as its page shows it (core/mc_tools/build_log_read.py): a view or one item, from the queue file.
     "build_log_view_v1": Handler("minimoi_build_log_view", "guild.build_log.view", frozenset({1}), None, "none"),
     "build_log_item_v1": Handler("minimoi_build_log_item", "guild.build_log.item", frozenset({1}), None, "none"),
+    # specs/guild-actions.md: the Actions table the owner shares with MC and CoS (core/mc_tools/actions.py). Private
+    # rows between partners, written by cos-scheduler as MC and read back from its answer; nothing leaves MiniMoi.
+    "actions_read_v1": Handler("minimoi_actions_read", "guild.actions.read", frozenset({1}), None, "none"),
+    "actions_write_v1": Handler("minimoi_actions_write", "guild.actions.write", frozenset({2}), "actions_readback_v1",
+                                "none"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }
