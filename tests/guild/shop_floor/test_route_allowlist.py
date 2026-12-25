@@ -34,6 +34,7 @@ EXPECTED = {
     "/guild-next/guild/build/log",
     "/guild-next/guild/rooms",
     # Guild 1.1 slice 3: the Board, the Media library, and owner-only image serving.
+    "/guild-next/guild/actions",   # specs/guild-actions.md: a page only; its rows are CoS routes, off unless switched on
     "/guild-next/guild/board",
     "/guild-next/guild/board/popout",
     "/guild-next/guild/media",

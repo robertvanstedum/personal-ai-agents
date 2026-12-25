@@ -359,7 +359,7 @@ class ToolService:
                  isolated_runtime: bool = False, worker: str = "mc-tools", guests_lookup=None, people=None,
                  standard_changes=None, display_tz: str = offers.DISPLAY_TZ, policy=None, read_owner_note=None,
                  domain_health=None, registers=None, board=None, tasks=None, export_conversation=None, artifact_root=None, agent_contact=None, recall_source=None,
-                 agent_ask=None, activity_update=None, build_log=None, build_jobs=True, issue_repo=None, web_fetch=None):
+                 agent_ask=None, activity_update=None, actions=None, build_log=None, build_jobs=True, issue_repo=None, web_fetch=None):
         """``connect()`` returns a new psycopg2 connection to the guild database (autocommit off).
         ``lessons`` is a LessonLedger (or None: lessons off). ``guests_lookup(email)`` returns an existing
         guest login with that email (or None); invites are refused while it is missing."""
@@ -414,6 +414,9 @@ class ToolService:
         # activity_update: core.activity.writer.ActivityWriter for guild-build's update part (CoS 1.2 spec section 4.4),
         # or None while MC's build update is off.
         self.activity_update = activity_update
+        # actions: core.mc_tools.actions.ActionsClient, MC's signed way to the Actions table in cos-scheduler
+        # (specs/guild-actions.md), or None while the Guild's Actions page is off.
+        self.actions = actions
         # delegation_jobs(conversation_id, job_id | None) -> the portal's record of one delegated job of that
         # conversation and this owner (minimoi_portal JobManager.report), or None when there is none. Set by the
         # portal's wiring; None keeps minimoi_delegate_result off (#693).
@@ -1432,6 +1435,15 @@ class ToolService:
         return result("done", "published", f"Build update published for {local_date} (revision {on_disk['seq']}). "
                       "CoS reads it; tell Robert in a few words what you reported.",
                       {"local_date": local_date, "seq": on_disk["seq"], "receipt_id": str(receipt["receipt_id"])})
+
+    # ── the Actions table, from MC's desk (specs/guild-actions.md; core/mc_tools/actions.py) ─────────────────────
+    def _actions_read(self, args, caller, observation):
+        from . import actions
+        return actions.read(self, args, caller)
+
+    def _actions_write(self, args, caller, observation):
+        from . import actions
+        return actions.write(self, args, caller)
 
     # ── tier 2: one Telegram to Robert himself, on his request in this note (#789; Chief of Staff's twin) ────────
     def _owner_telegram(self, args, caller, observation):

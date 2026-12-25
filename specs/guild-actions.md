@@ -1,13 +1,15 @@
 ```
-Initiative:   Not yet named. Proposed: INIT-2026-0026, MiniMoi 1.3 (question 1 below)
-Serves:       Not yet named: the author could not read the initiative's design file from this checkout (question 1)
+Initiative:   INIT-2026-0026, MiniMoi 1.3 (the owner accepted this recommendation on 25 December 2026)
+Serves:       Not named: the author could not read the initiative's design file and version from this checkout. A question for the owner or Master Craftsman, not a settled line.
 Purpose:      Give the owner and Master Craftsman one shared list of actions, follow-ups and decisions on the Guild side, the twin of Chief of Staff's Actions page, so "save this for later" lands where the owner can see it.
-Departs:      Nothing built yet. If accepted, it adds one optional field to the CoS store's in-flight record (question 2); the owner decides.
-Supersedes:   None
-Status:       draft, design proposal, not reviewed, nothing built   Claude Code   25 December 2026
+Departs:      Adds one optional field, desk, to the CoS store's in-flight record, which was described as frozen; the owner decided on 25 December 2026 ("Build as recommended").
+Supersedes:   The design proposal in this file at commit 4a3f1e215
+Status:       built, not deployed; design accepted by the owner on 25 December 2026; the build is not yet reviewed   Claude Code   25 December 2026
 ```
 
 # Guild Actions: a shared action list for the owner and Master Craftsman
+
+This is the intent and the build spec in one file. The first part says why and what was decided. The second part says what was built and how. It was written in the same change as the code.
 
 ## Why
 
@@ -17,17 +19,17 @@ On 25 December the owner asked Master Craftsman (MC) on production to save a mor
 
 **We will know it worked when** the owner says "save this for later" to MC, and the item is on the Guild Actions page a moment later, where he can change its status, comment on it and complete it.
 
-## What exists today (read from the code on 25 December)
+## What existed before this work
 
 **CoS Actions** (`/app/cos/ui/flight`):
 
 - The rows live in the CoS store, as one file per row (`cos.in_flight`), on the CoS scheduler. One writer saves every change with a receipt and a revision. Nothing is in PostgreSQL.
 - A row has a title, a type (action, briefing, follow-up, research, decision, risk), a priority (P1 to P3), a status (open, working, waiting, done), who it is with, an optional due date, a Guildhall mark and a thread of comments. Closing a row marks it done or dropped.
 - The owner's clicks go from the browser through the portal to the CoS app. The portal checks that he is the owner and signs each write.
-- CoS reads and writes rows with her `cos_actions` tool (list, get, open, update, comment, close). Each call is tied to the turn that caused it, and a repeated call never writes twice.
+- CoS reads and writes rows with her `cos_actions` tool. Each call is tied to the turn that caused it, and a repeated call never writes twice.
 - "Work cards waiting for you" is a separate block. It is read from the portal and shows work MC delegated that waits for the owner's approval.
 
-**The store was written for three partners.** The record contract already accepts `mc` as the one a row is with, as the one who opened or changed it, and as a comment's author. The store's internal door already lists the portal as a caller that may act as MC. No code uses this yet.
+**The store was written for three partners.** The record contract already accepted `mc` as the one a row is with, as the one who opened or changed it, and as a comment's author. No code used this.
 
 **The Guild side:**
 
@@ -35,98 +37,91 @@ On 25 December the owner asked Master Craftsman (MC) on production to save a mor
 | --- | --- | --- |
 | Work (`/guild-next/guild/threads`) | Threads between the owner and the agents | A thread is a conversation with a builder, not an item with a status and an owner |
 | Build Log, Tracked work | Build items and GitHub issues | About what gets built into MiniMoi, not what the two partners owe each other |
-| Board | Post-it notes, at most 280 characters, with a label and a done mark | No priority, assignee, status, comments or filters. Today it is the only shared place, as the owner said |
+| Board | Post-it notes, at most 280 characters, with a label and a done mark | No priority, assignee, status, comments or filters |
 | MC's working drafts (`minimoi_work_save`) | Named private documents, up to 6,000 characters | No page shows them. The owner cannot open one |
 
-MC has tools for Board notes, working drafts, Build Log items and issues. He has no tool for actions.
+The production Board on 25 December showed the result: of 13 active notes, five were MC's follow-ups and one was a decision, each cut to a sticky's length and mixed in with the owner's own quick notes. MC was using the Board as an action list because he had nothing else.
 
-The production Board on 25 December shows the result: of 13 active notes, five are MC's follow-ups and one is a decision, each cut to a sticky's length and mixed in with the owner's own quick notes. MC is using the Board as an action list because he has nothing else.
+## Decisions
 
-## The proposal
+The owner accepted all seven recommendations on 25 December 2026.
 
-### 1. One table, two desks
+1. **Initiative:** MiniMoi 1.3 (INIT-2026-0026).
+2. **One shared table with a `desk` field,** not a separate MC list.
+3. **The tab sits in the main row after Board.**
+4. **Each partner reads and comments on every row, and changes or closes only rows on its own desk.** The owner can do everything on both.
+5. **A page to open MC's working drafts** is the next piece of work, not part of this one.
+6. **MC needs no approval to open an action,** the same as a Board note.
+7. **MC's follow-up and decision notes already on the Board** are gone through by MC with the owner once the page is live. No job moves them.
 
-Extend the CoS store. Do not build a second one.
+## What was built
 
-- The store already has the record, the safe writer, the receipts, the page code and the tests, and its contract already names MC.
-- A second store would mean two record models to keep alike, and the twins rule would be paid for on every later change.
-- The cost is that the Guild Actions page needs the CoS scheduler to be running. When it is not, the page says so and shows no rows, as the CoS page does.
+### One table, two desks
 
-Each row gains one optional field, `desk`: `cos` or `mc`. A row without it is on CoS's desk, so every row that exists today stays where it is. The field is needed because a follow-up for the owner on the MC side is assigned to "you", exactly like one on the CoS side, and nothing else in the record tells the two apart.
+- A row may carry `desk`: `cos` or `mc`. A row without it is on CoS's desk, so every existing row stays where it is, and CoS's rows are still written without the field.
+- The contract change is in `contracts/cos/v1/store-records.schema.json`, with a line in that folder's change log and two fixtures.
+- The owner's page routes (`domains/cos/in_flight.py`) accept `desk` when a row is opened or updated, so he can also move a row from one desk to the other. Every row the page reads now says its desk.
 
-Both partners can read every row, in line with the standing decision that partners see everything on this installation. Each page opens on its own desk and has a switch to show both.
+### The Guild page
 
-### 2. The page
+- Address: `/guild-next/guild/actions`. Tab: Craft · Board · **Actions** · Build Log · Guildhall, and a link in the phone menu.
+- Off unless the portal has `MINIMOI_GUILD_ACTIONS=1`. Off, the address answers 404 and the tab is not drawn.
+- Owner only, by the same guard as every Guild page.
+- The page holds no rows and has no routes of its own for them. It loads CoS's own table script from the CoS app and points it at the routes that already existed: the rows at `/app/cos/ui/api/in-flight`, the work cards at `/app/cos/work-cards`. One script serves both pages, so they cannot drift apart.
+- It opens on MC's desk and adds new rows there. A Desk filter shows CoS's desk or both.
+- Files: `minimoi_portal/guild_ui/actions_page.py`, `templates/guild_floor/actions.html`, `static/css/actions.css`.
 
-- **Where:** a new tab, "Actions", after Board: Craft · Board · Actions · Build Log · Guildhall. This mirrors CoS's Confer · Board · Actions. The address is `/guild-next/guild/actions`.
-- **What it shows:** the same table as CoS Actions, built from the same script and markup, shared and not copied. The same tabs with counts, the Type and Priority filters, search, Download for Excel, the status dropdown, the comment thread and the add row.
-- **Wording:** "Actions. Work and records shared with MC. Filter by type, status or priority." The add row says "Add a record for MC (press Enter)".
-- **Work cards waiting for you:** shown here too. These are MC's own delegated work, and the block already reads from the portal.
-- **The owner's writes** use the route that exists: the browser calls the portal, which checks and signs, and the CoS app writes. No new write path for the browser.
+### The CoS page (the twin)
 
-### 3. How MC reads and writes
+- It gains the same Desk filter and opens on CoS's desk, so it looks as it did.
+- One fix to the shared styles that shows on both pages: the status and assignee dropdowns in a row's side panel were clipped and showed no words.
 
-One new MC tool, `minimoi_actions`, with the same six operations as CoS's `cos_actions`: list, get, open, update, comment, close.
+### MC's tools
 
-- MC's rows are saved as his drafts (by MC, never as the owner's own words), on desk `mc`.
-- The call goes from the portal's MC tool service to a door on the CoS scheduler. It is signed the way the portal and CoS already sign calls to each other. No new shared password.
-- A repeated call returns the first receipt and writes nothing twice. MC says "saved" only after the receipt.
-- No approval step for opening, updating or commenting, as for Board notes today: these are notes between partners, and every change is recorded with its turn.
+Two tools, not the one the proposal named, because MC's tool policy gives each tool one level of authority and reading is a lower level than writing.
 
-What MC is told, in the tool's description:
+| Tool | Level | What it does |
+| --- | --- | --- |
+| `minimoi_actions_read` | 1, read only | Lists rows on his desk, CoS's or both; or returns one row with its comments and current revision |
+| `minimoi_actions_write` | 2, no approval | Opens a row, updates one, comments on one, or closes one |
 
-- "Save this for later", "remind me", "follow up on", "we need to decide", "work plan for this morning": open an action. The title is a short line. The detail (up to 4,000 characters) goes in as the first comment, so the whole plan is on the page.
-- Longer than that: save a working draft as today, and open an action that names the draft, so the owner sees that it exists and what it is called.
-- A quick sticky stays a Board note. An idea for MiniMoi itself stays a Build Log item. Something to hand to a builder stays a Work thread.
+- The tools hold no rows and no key to the store. Each call goes from the portal's MC tool service to a new door on the CoS scheduler (`POST /internal/cos/v1/mc-actions`, `domains/cos/mc_actions.py`).
+- The portal signs each call as MC with the key it already uses for MC's calls to CoS. No new secret. CoS allows that key to sign as MC for this one new path.
+- The door writes every row as MC, on MC's desk, as his draft. The model cannot name another author or desk.
+- A write is one recorded effect with a receipt. Its operation id comes from the owner's note and the exact request, so a retry opens no second row.
+- MC says "saved" only when the door answered with the row. If the call could not be sent, a write is reported as unknown and a read as unreadable, never as "nothing is open".
+- The tool's description tells MC when to use it: "save this for later", "remind me", "follow up on", "we need to decide", a work plan to come back to. The detail (up to 4,000 characters) goes in as the row's first comment. Anything longer is saved as a working draft, with a row that names it.
+- The working-draft tool's description now says that no page shows a draft, and points to the actions tool.
+- A dated row opened by MC is handed to the same reminder as CoS's dated rows, so it comes back to the owner on its day.
+- Files: `core/mc_tools/actions.py`, and the registration of both tools in the catalogue, the plugin's tool list, the handler table and the example policy.
 
-### 4. How it sits beside Work, Board and Build Log
+### CoS's tool
 
-- **Work** is conversations with agents. An action may point to a thread, and never copies it.
-- **Build Log** is what gets built. An action is not a build item. When an action turns into build work, MC records a Build Log item and closes the action with a note that names the item.
-- **Board** keeps its quick stickies. From here on MC puts follow-ups and decisions in Actions, not on the Board. What happens to the follow-up and decision notes already there is question 7. A row can already cite a Board note as its source.
-- **CoS Actions** is the same table seen from CoS's desk.
+- `cos_actions` can now be served for a second actor, which is how MC's door uses it. For CoS nothing changes, except that each listed row says its desk, the list can be filtered by desk, and she is refused when she tries to change or close a row on MC's desk.
 
-### 5. What changes on the CoS side (the twin)
+## Not done in this change, and why
 
-- The CoS page gains the desk switch and nothing else. It opens on CoS's desk, so it looks as it does today.
-- `cos_actions` returns each row's desk. CoS may read MC's rows. Whether she may change them is question 4.
+These three things are needed before MC can use the tools on a live system. None is in this change.
+
+1. **MC's runtime tool list** (`docker/mc-agent-container/openclaw.json`) does not name the two new tools. Another session owns that folder and an open pull request on it. Until the two names are added there, the tools exist on the server and MC's agent is not offered them.
+2. **The production policy file** (`services/mc_operations/policy/mc-policy.prod.json`) is unchanged. A new production revision takes effect only with the owner's approval record on the host, and an unapproved revision would refuse every MC tool. The rules are in the example policy and are tested there. This follows how the Telegram tool was added.
+3. **The switch** `MINIMOI_GUILD_ACTIONS=1` in the host's `.env`, read by the portal. The page works with the switch alone. The tools also need items 1 and 2.
+
+## How it was checked
+
+- Tests, all passing: the desk field and both actors in the store (`tests/cos/test_mc_actions.py`), the contract fixtures, the Guild page and its tab (`tests/guild/shop_floor/test_guild_actions_page.py`), and MC's tools end to end offline with the real signature, the real door and the real store writer (`tests/mc_tools/test_mc_actions_tools.py`).
+- The Guild page was opened in a browser against the real page routes over a throwaway store: rows loaded, a record was added, a row's side panel opened, on a desktop and a phone width.
+- Not checked: the page on staging or production, MC calling the tools through his agent, and the tools against PostgreSQL (the receipt store was stubbed in the tests).
 
 ## Deliberately left out
 
-- **A page to open MC's working drafts.** This is a real gap, and a separate small piece of work (question 5).
-- **An automatic move of Board notes into Actions.** No migration job (see question 7 for the notes MC already wrote).
-- **New reminders.** A due date is stored, shown and sortable. The existing reminder for dated rows is not changed in this work. How it treats a row on MC's desk has to be read during the build and reported, not assumed.
-- **A notice in MC's chat** of open actions at the start of each turn. MC reads the list with his tool when asked. This can follow once the page is in use.
+- **A page to open MC's working drafts** (decision 5).
+- **A job that moves Board notes into Actions** (decision 7).
+- **A notice in MC's chat** of open actions at the start of each turn. MC reads the list with his tool when asked.
 - **Sub-tasks, attachments, recurring actions, and actions for anyone but the owner, CoS and MC.**
-- **Voice.** The tool is written so that voice can call it, and it is not wired into the voice routes in this work.
-
-## Open decisions for the owner
-
-1. **Which initiative does this serve?** Recommended: MiniMoi 1.3 (INIT-2026-0026), as a follow-up found in production use. The header's first two lines wait on this.
-2. **One shared table with a `desk` field, or a separate MC list?** Recommended: one table with the field. The contract is described as frozen, and optional fields have been added to it before (due date, Guildhall mark). This is the only design change in the proposal.
-3. **Where does the tab go?** Recommended: in the main row after Board. The alternative is at the right beside Work, which keeps the main row at four tabs and makes Actions easier to miss.
-4. **May each partner change rows on the other's desk?** Recommended: read and comment, yes; change status, reassign or close, only on their own desk. The owner can do everything on both.
-5. **Should the owner be able to open MC's working drafts from a page?** Recommended: yes, as the next piece of work after this one: a read-only view linked from the action row that names the draft.
-6. **Does MC need the owner's yes before he opens an action?** Recommended: no, the same as a Board note today. He acts when the owner asks him to save something, and says what he saved and where.
-7. **What happens to MC's follow-up and decision notes already on the Board?** Recommended: once the page is live, MC goes through them with the owner in one conversation, opens an action for each one still wanted (citing the note), and marks the note done. No job moves them, and the owner's own notes are not touched.
-
-## Size of the build
-
-About one pull request of 800 to 1,000 lines with tests, in three parts that can also ship one after another:
-
-| Part | What | Rough size |
-| --- | --- | --- |
-| A | The `desk` field in the contract, the fold and the page routes; the desk switch on the CoS page | Small |
-| B | The Guild page, the tab, and the page script and markup shared by both | Small to medium |
-| C | The `minimoi_actions` tool, the door on the CoS scheduler, and MC's instructions | Medium |
-
-It touches the portal, the CoS scheduler and MC's tool catalogue, so a release restarts those. It stays off behind a setting until the owner turns it on, on staging first.
-
-Two things to check before building, not yet confirmed:
-
-- Whether the store's internal door is switched on in production. The production compose file sets the store folder and the bound tool path, and no setting for that door was found in it. Part C is written so that it does not depend on the answer.
-- Whether adding a tool needs a change to MC's agent image. Another session owns `docker/mc-agent-container/` and pull request 976, and this work must not touch them.
+- **The Guildhall mark** from MC's tool. CoS's tool and the owner's page keep it.
+- **Voice.** The tools are not wired into the voice routes.
 
 ## Cross review
 
-None yet. Codex reviews this proposal before the build starts; the owner approves shipping.
+None yet. The owner said to build on 25 December before any Codex review of the design. Whether that stands as his exception to the review rule is his to say. Codex reviews the build against this file before it ships; the owner approves shipping.

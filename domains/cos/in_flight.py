@@ -3,6 +3,10 @@
     GET  /ui/api/in-flight          the open rows (folded), and the closed ones grouped by week (Earlier)
     POST /ui/api/in-flight/<op>     op = open, update, comment or close: one store command, in Robert's name
 
+One table, two desks (specs/guild-actions.md): a row may carry ``desk``, "cos" or "mc"; a row without it is CoS's.
+The CoS Actions page and the Guild's Actions page are both this table, each opened on its own partner's desk. Here the
+owner may set ``desk`` when he opens or updates a row, so he can move one between desks; the partners cannot.
+
 Owner only. A read needs the portal's owner identity; a write also needs the portal's verified-write marker, which the
 portal adds only after its owner and CSRF gates (minimoi_portal/app.py cos_proxy). No browser call reaches the store.
 
