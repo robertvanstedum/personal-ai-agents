@@ -1,0 +1,37 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Machine Signals step 8. Consumer lag dashboard and one alarm (provisioned cluster metrics).
+
+Parameters:
+  ClusterName: { Type: String, Default: machine-signals }
+  ConsumerGroup: { Type: String, Default: alerts }
+  TopicName: { Type: String, Default: machine-events }
+  LagThreshold: { Type: Number, Default: 100 }
+
+Resources:
+  LagAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: machine-signals-consumer-lag
+      Namespace: AWS/Kafka
+      MetricName: SumOffsetLag
+      Dimensions:
+        - { Name: Cluster Name, Value: !Ref ClusterName }
+        - { Name: Consumer Group, Value: !Ref ConsumerGroup }
+        - { Name: Topic, Value: !Ref TopicName }
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: !Ref LagThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: machine-signals
+      DashboardBody: !Sub |
+        {"widgets":[
+          {"type":"metric","width":12,"height":6,"properties":{"title":"Consumer lag (messages)","region":"${AWS::Region}","stat":"Maximum","period":60,
+            "metrics":[["AWS/Kafka","SumOffsetLag","Cluster Name","${ClusterName}","Consumer Group","${ConsumerGroup}","Topic","${TopicName}"]]}},
+          {"type":"metric","width":12,"height":6,"properties":{"title":"Estimated lag (seconds)","region":"${AWS::Region}","stat":"Maximum","period":60,
+            "metrics":[["AWS/Kafka","EstimatedMaxTimeLag","Consumer Group","${ConsumerGroup}","Cluster Name","${ClusterName}","Topic","${TopicName}"]]}}
+        ]}

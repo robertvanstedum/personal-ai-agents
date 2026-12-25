@@ -1,0 +1,39 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Machine Signals step 2. Adds Kafka data permissions to the staging host's existing role. Deleting the stack removes them.
+
+Parameters:
+  HostRoleName:
+    Type: String
+    Description: The staging host's IAM role.
+
+Resources:
+  KafkaPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: machine-signals-kafka-data
+      Roles: [!Ref HostRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - kafka-cluster:Connect
+              - kafka-cluster:DescribeCluster
+              - kafka-cluster:WriteDataIdempotently
+            Resource: !Sub arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:cluster/machine-signals*/*
+          - Effect: Allow
+            Action:
+              - kafka-cluster:CreateTopic
+              - kafka-cluster:DescribeTopic
+              - kafka-cluster:DescribeTopicDynamicConfiguration
+              - kafka-cluster:ReadData
+              - kafka-cluster:WriteData
+            Resource: !Sub arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:topic/machine-signals*/*/*
+          - Effect: Allow
+            Action:
+              - kafka-cluster:AlterGroup
+              - kafka-cluster:DescribeGroup
+            Resource: !Sub arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:group/machine-signals*/*/*
+
+Outputs:
+  RoleName: { Value: !Ref HostRoleName, Export: { Name: machine-signals-host-role } }

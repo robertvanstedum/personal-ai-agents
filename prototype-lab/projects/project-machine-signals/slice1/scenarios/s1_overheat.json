@@ -1,0 +1,25 @@
+{
+ "name": "s1_overheat",
+ "title": "Supervisor is told once when a machine overheats",
+ "stories": [
+  "S1"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  }
+ ]
+}

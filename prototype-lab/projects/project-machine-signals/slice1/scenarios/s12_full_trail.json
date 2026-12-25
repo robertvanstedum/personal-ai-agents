@@ -1,0 +1,46 @@
+{
+ "name": "s12_full_trail",
+ "title": "Full story for the case trail: escalate, acknowledge, clear, close",
+ "stories": [
+  "S12"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:07"
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Lee",
+   "at": "14:08"
+  },
+  {
+   "do": "emit",
+   "at": "14:20",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:31"
+  }
+ ]
+}

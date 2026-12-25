@@ -1,0 +1,36 @@
+{
+ "scenario": "s20_emulator_caps",
+ "clock": "14:00",
+ "events": {
+  "applied": 0,
+  "repeat": 0,
+  "stale": 0,
+  "duplicate": 0,
+  "replay_skipped": 0
+ },
+ "conditions": [],
+ "cases": [],
+ "intents": [],
+ "timers": [],
+ "actions": [],
+ "provider": [],
+ "work_orders": [],
+ "limits": [
+  {
+   "limit": "max_fleet_size",
+   "case": null,
+   "at": "14:00"
+  },
+  {
+   "limit": "max_event_rate",
+   "case": null,
+   "at": "14:00"
+  },
+  {
+   "limit": "max_run_time",
+   "case": null,
+   "at": "14:00"
+  }
+ ],
+ "rejected": 0
+}

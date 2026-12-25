@@ -31,7 +31,7 @@ FORBIDDEN_FILES = {
 }
 
 
-# The Machine Signals lab page: a staging-only simulator that labels itself so. The test below keeps it off elsewhere.
+# The Machine Signals lab page: a staging-only simulator that labels itself so. The test below keeps its controls off elsewhere.
 STAGING_LAB = {
     "machine_signals.py", "templates/guild_floor/machine_signals.html", "static/js/machine_signals.js",
 }
@@ -67,7 +67,7 @@ def test_no_package_file_mentions_sample_or_prototype_scenario_text():
     assert not offenders, "\n".join(offenders)
 
 
-def test_the_simulator_page_exists_only_on_staging(load_portal, monkeypatch):
+def test_the_simulator_runs_only_on_staging(load_portal, monkeypatch):
     page, api = "/guild-next/guild/experiment/machine-signals", "/guild-next/api/v1/experiment/machine-signals"
     for environment in (None, "production", "dev"):
         if environment is None:
@@ -75,9 +75,10 @@ def test_the_simulator_page_exists_only_on_staging(load_portal, monkeypatch):
         else:
             monkeypatch.setenv("MINIMOI_ENV", environment)
         client = load_portal().owner()
-        assert client.get(page).status_code == 404, environment
+        listing = client.get(page)                     # the paused Prototype Lab entry: a description, no controls
+        assert listing.status_code == 200, environment
+        assert b"Paused" in listing.data and b"data-endpoint" not in listing.data, environment
         assert client.get(api).status_code == 404, environment
-        assert "Machine Signals" not in client.get("/guild-next/guild/experiment").get_data(as_text=True), environment
 
 
 def test_no_sample_class_or_function_is_importable():

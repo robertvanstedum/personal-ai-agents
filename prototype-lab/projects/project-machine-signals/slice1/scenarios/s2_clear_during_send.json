@@ -1,0 +1,38 @@
+{
+ "name": "s2_clear_during_send",
+ "title": "A clear arrives while the alert is with the provider",
+ "stories": [
+  "S2"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "hold_response"
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:04",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "release_sends"
+  }
+ ]
+}

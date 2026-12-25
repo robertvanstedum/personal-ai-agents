@@ -1,0 +1,36 @@
+{
+ "name": "s2_clear_before_step",
+ "title": "A clear arrives before a queued escalation step",
+ "stories": [
+  "S2"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit",
+   "at": "14:04",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true
+  },
+  {
+   "do": "advance",
+   "to": "14:30"
+  }
+ ]
+}

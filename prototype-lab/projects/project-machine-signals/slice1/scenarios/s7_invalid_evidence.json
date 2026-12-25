@@ -1,0 +1,69 @@
+{
+ "name": "s7_invalid_evidence",
+ "title": "Invalid evidence is rejected and cannot clear a live fault",
+ "stories": [
+  "S7"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "emit_invalid",
+   "at": "14:03",
+   "machine": "M-17",
+   "set": {
+    "complete": "false"
+   }
+  },
+  {
+   "do": "emit_invalid",
+   "at": "14:03",
+   "machine": "M-17",
+   "set": {
+    "complete": null
+   }
+  },
+  {
+   "do": "emit_invalid",
+   "at": "14:04",
+   "machine": "M-17",
+   "remove": [
+    "complete"
+   ]
+  },
+  {
+   "do": "emit_invalid",
+   "at": "14:04",
+   "machine": "M-17",
+   "set": {
+    "faults": [
+     {
+      "code": "110",
+      "failure_mode": "0"
+     }
+    ]
+   }
+  },
+  {
+   "do": "emit",
+   "at": "14:05",
+   "machine": "M-17",
+   "faults": [],
+   "complete": false
+  }
+ ]
+}

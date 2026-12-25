@@ -1,0 +1,43 @@
+{
+ "name": "s9_ack_before_send_refused",
+ "title": "Acknowledgement is refused until the alert is confirmed as sent",
+ "stories": [
+  "S9"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "hold_before_call"
+  },
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "release_sends"
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:04"
+  }
+ ]
+}

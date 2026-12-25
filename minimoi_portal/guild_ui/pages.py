@@ -789,9 +789,10 @@ def experiment():
     from . import lab_catalog as lab
     from . import machine_signals
     prototypes = lab.all_prototypes()
-    if machine_signals.enabled():
+    if machine_signals.enabled():                      # the staging lab replaces the catalog's paused card
+        prototypes = [p for p in prototypes if p["slug"] != "machine-signals"]
         prototypes.insert(0, dict(slug="machine-signals", title="Machine Signals",
-                                  subtitle="Run a fault and trace each alert", kind="demo",
+                                  subtitle="Paused · Run a fault and trace each alert", kind="demo",
                                   description="Kafka, machine faults and notifications", icon="M",
                                   cover=None, hosted_url=url_for(".prototype_detail", slug="machine-signals")))
     return render_template("guild_floor/prototype_lab.html", prototypes=prototypes,

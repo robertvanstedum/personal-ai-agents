@@ -1,0 +1,46 @@
+{
+ "name": "s5_duplicate",
+ "title": "The same event twice gives one case and one message",
+ "stories": [
+  "S5"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true,
+   "event_id": "E-1",
+   "seq": 101
+  },
+  {
+   "do": "resend",
+   "event_id": "E-1"
+  },
+  {
+   "do": "restart_evaluator"
+  },
+  {
+   "do": "resend",
+   "event_id": "E-1",
+   "evaluator": "no_commit"
+  },
+  {
+   "do": "restart_evaluator"
+  },
+  {
+   "do": "resend",
+   "event_id": "E-1"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "name": "s2_clear_before_send",
+ "title": "A clear arrives before the first message is sent",
+ "stories": [
+  "S2"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true,
+   "dispatch": "hold"
+  },
+  {
+   "do": "emit",
+   "at": "14:03",
+   "machine": "M-17",
+   "faults": [],
+   "complete": true,
+   "dispatch": "hold"
+  },
+  {
+   "do": "release_dispatch"
+  }
+ ]
+}

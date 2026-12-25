@@ -1,0 +1,45 @@
+{
+ "name": "s3_repeats",
+ "title": "A repeating fault does not flood the supervisor",
+ "stories": [
+  "S3"
+ ],
+ "seed": 17,
+ "date": "2026-12-18",
+ "start": "14:00",
+ "profile": "realistic",
+ "steps": [
+  {
+   "do": "emit",
+   "at": "14:02",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true
+  },
+  {
+   "do": "acknowledge",
+   "case": 41,
+   "as": "Dana",
+   "at": "14:03"
+  },
+  {
+   "do": "emit",
+   "at": "14:03",
+   "machine": "M-17",
+   "faults": [
+    [
+     110,
+     0
+    ]
+   ],
+   "complete": true,
+   "repeat": 300,
+   "every": "2s"
+  }
+ ]
+}
