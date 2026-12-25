@@ -4,10 +4,12 @@ Serves:       Not named: the author could not read the initiative's design file 
 Purpose:      Give the owner and Master Craftsman one shared list of actions, follow-ups and decisions on the Guild side, the twin of Chief of Staff's Actions page, so "save this for later" lands where the owner can see it.
 Departs:      Adds one optional field, desk, to the CoS store's in-flight record, which was described as frozen; the owner decided on 25 December 2026 ("Build as recommended").
 Supersedes:   The design proposal in this file at commit 4a3f1e215
-Status:       built, not deployed; design accepted by the owner on 25 December 2026; the build is not yet reviewed   Claude Code   25 December 2026
+Status:       on hold. Built, not merged, not deployed. The owner reopened the design on 25 December 2026; see specs/action-log-options.md   Claude Code   25 December 2026
 ```
 
 # Guild Actions: a shared action list for the owner and Master Craftsman
+
+**On hold.** After this was built, the owner asked for more than it does: one place to see every action, actions private to one partner or worked by several, no dependence on one partner's container, and room for more partners. The paths are set out in [action-log-options.md](action-log-options.md) for review. This file describes path C there. Nothing in it is merged or deployed.
 
 This is the intent and the build spec in one file. The first part says why and what was decided. The second part says what was built and how. It was written in the same change as the code.
 
