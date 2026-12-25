@@ -214,6 +214,25 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 
 **Step 7, the reminder leak.** A new action's reminder holds ids and a date and never passes through CoS's store, so it cannot leak a title. The old reminder that copies a title is still used by CoS's existing rows. It is retired when those rows move (step 8). Delivering a reminder to the owner from the new records is not built.
 
+**Step 8, the move of CoS's rows: the tool and its rehearsal.** `services/partnership_tasks/action_log_move.py` reads her list and her reminder file and writes only into the Action Log. It never writes to her store, so her list keeps working, and a rehearsal runs on copies.
+
+| Her record | In the Action Log |
+| --- | --- |
+| The row's id `IF-…` and its revision | Kept as they are. The move itself adds no revision |
+| Each committed change in her journal | One history entry and one receipt. The receipt keeps its `rcpt-…` id. Her journal kept no field values, so the entry's list of changes is empty |
+| Each comment, and a closing note | A comment with a new random id, made once, in the same journal line as its row. Two comments with the same words stay two |
+| Each reminder her due-date job made for the row | A reminder with the same `rem-…` id. Pending stays pending; a failed one becomes pending; delivered becomes sent; withdrawn becomes cancelled; one that may have gone out becomes `uncertain` and is never sent. The reminder for the row's present date is the row's reminder from then on |
+| Open, doing, waiting; done; dropped | The same; dropped is called cancelled |
+| Who it is with, who opened it | Whose move it is, who made it. The owner and CoS can see it. MC can see it only where the row already names him or is marked for the three together |
+| What has no field (the three-together mark, where a title's words came from, a reminder's message id) | The original row, its journal lines and its reminders are kept whole in `moved/cos.in_flight/<id>.json` inside the Action Log's folder. The row's history holds that file's digest |
+
+- Her retry key, which holds a digest of the title's words, and the reminder's sentence are not carried into any new record. They exist only in the kept original, inside the Action Log's folder.
+- A reminder the owner asked for in words is not an action. It stays in her store and is counted in the report.
+- Running the move again changes nothing. A row already moved is skipped. A row she changed after its move is reported and not overwritten. A reminder caught in the middle of a send holds its row back until it settles.
+- A run that stops part way leaves whole rows only, because a row and everything of it is one journal line. The next run moves the rest and makes no second id.
+- `compare` checks her list against the Action Log row by row: ids, revisions, titles, dates, closures, comments, receipts, reminders and the count of delivered reminders. The command prints ids and counts, never a title, and refuses production.
+- Not decided here: MC seeing a row that already names him is a proposal. Sharing is the owner's, so the owner confirms it before the real move.
+
 **Not built yet:**
 
 - CoS's tool calling the service. Her existing list is untouched and works as before.
@@ -222,7 +241,7 @@ Tested offline. Nothing is deployed, and everything is off until switched on.
 - Work cards waiting for the owner are not on this page. They stay where they are today.
 - The thread reference being filled in by the platform. The field exists and is checked; nothing sets it yet.
 - Reminder delivery.
-- The move of CoS's rows.
+- The real move of CoS's rows. The tool and its rehearsal are built (below); it has run only on made-up rows on the Mac. Withdrawing her old reminders and switching her tool belong to the real move and are not built.
 - Any host change: the folder, the settings, and the `action_log` permission on each seat's binding.
 
 ## The build order
@@ -269,4 +288,5 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 | Codex | 25 December 2026 | The step 1 evidence, checked by Codex itself on staging during the run, and the id inventory | Pass for the service being available and answering signed-in reads with each partner off and both off, cold starts included. Not a verdict on writes, isolation, the record shape or the move | Ids are random and saved with their operation, not derived. The inventory is corrected: reminders have ids, history entries are listed. A due date names its calendar. A note can point to its action. The shape is a versioned schema with a load-into-tables test. The helper views have their own test |
 | Codex | 25 December 2026 | The versioned schema and the mount plan, before any action is saved on a host. The store and page tests, run by Codex | Read independence accepted. The mount design accepted for a proof with a made-up marker, after the real mounts are inspected. One defect: the schema refused the ids that CoS's reminders and receipts have today. No approval of the pull request, live data or production | The schema takes the existing reminder and receipt ids unchanged, with a test; new ids are made as before. The table round trip now covers receipts, reminders and the complete history. The proof expects 403 for a seat with no permission and 404 for a permitted seat that is not on the action, each the same for a real and a made-up id, and checks logs and notifications for the title |
 | Claude Code (own check, for Codex to verify) | 25 December 2026 | A made-up marker action on staging, on a side copy of the service at commit `0fc069861`, under the test lock | Passed. Save, retry and conflicting retry; 404 for a permitted seat not on the action and 403 for a seat without the permission, each identical for a real and a made-up id; sharing with a helper and taking it off; no copy of the marker outside the Action Log's folder or in any log; the record back after a restart. Everything was removed afterwards | Not proved: the live service itself, a save with a partner off, backup and restore, reminder delivery. The detail is in the private review folder |
+| Claude Code (own check, for Codex to verify) | 25 December 2026 | The move rehearsed on the Mac with made-up rows built by CoS's own store, tool, due-date job and reminder file | Passed: 7 tests. Ids, revisions, receipts and reminders are kept on every relation; a run stopped twice ends the same with no second id; two identical comments stay two; a moved reminder and a delivered one keep their ids and are not sent again; her store is byte-for-byte unchanged | The schema gains the history operation `move` and the reminder state `uncertain`. No real row has been moved |
 | Codex | Not yet | The built feature on staging against its acceptance cases. The move of CoS's rows, rehearsed twice with an interruption, two identical comments and a rescheduled reminder. The thread reference taken from platform context only | | |

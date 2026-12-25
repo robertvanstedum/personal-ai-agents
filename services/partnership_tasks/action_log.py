@@ -11,6 +11,7 @@ Storage, files first:
                                   an edit, its receipt and its reminder are committed together or not at all.
     <root>/actions/<id>.json      one flat record per action or note: the journal folded. Written after the line.
     <root>/reminders/<id>.json    one flat record per reminder. It holds ids and a date, never a title.
+    <root>/moved/<list>/<id>.json the original of a row moved in from an older list, kept whole. Never served.
 
 A due date is a calendar day, not an instant. ``due_timezone`` says in which place's calendar it falls.
 
@@ -223,6 +224,62 @@ class ActionLog:
         self._fold(line)
         self._offset = self._journal.stat().st_size
         self._write_files(line)
+
+    # ── rows moved in from an older list ──────────────────────────────────────────────────────────────────────
+    def move_in(self, bundle: dict) -> dict:
+        """One row from an older list, with its comments, history, receipts and reminders, in one journal line.
+
+        Not reachable through the door: only the move tool calls it (``action_log_move``). The row keeps the ids it
+        has. What the new record has no field for is kept whole in ``moved/<list>/<id>.json`` inside this folder, and
+        the line records that file's digest. Running the move again changes nothing: a row already moved from the
+        same source is skipped, and one whose source changed since is reported and left as it is.
+        """
+        action, entries, source = bundle["action"], bundle["entries"], bundle["source"]
+        digest, origin = _digest(source), action.get("moved_from")
+        if not isinstance(origin, str) or not AGENT_ID.fullmatch(origin.replace(".", "-").replace("_", "-")):
+            raise ValueError("a moved row names the list it came from")
+        key = "op-" + uuid.uuid5(_NAMESPACE, "moved\x1f" + origin + "\x1f" + action["id"]).hex
+        archive = self.root / "moved" / origin / (action["id"] + ".json")
+        with self._locked(exclusive=True):
+            first = self._operations.get(key)
+            if first is not None:
+                if first["request_digest"] != digest:
+                    return {"id": action["id"], "result": "changed_since_move"}
+                if files.read_doc(archive) != source:                # a crash between the line and nothing else
+                    files.write_doc(archive, source)
+                return {"id": action["id"], "result": "already_moved", "receipt_id": first["id"]}
+            if not ACTION_ID.fullmatch(action["id"]) or action["id"] in self._actions:
+                raise ValueError("a moved row needs an id of its own")
+            if action["environment"] != self.environment or action["installation"] != self.installation:
+                raise ValueError("a moved row belongs to this installation and environment")
+            if OWNER not in action["visible_to"] or OWNER not in action["closers"] \
+                    or action["next_move"] not in action["visible_to"] \
+                    or any(not set(action[name]) <= set(action["visible_to"]) for name in LISTS):
+                raise ValueError("a moved row keeps the rule: whoever acts on it can see it")
+            seen = set()
+            for entry in entries:
+                known = {"reminder": self._reminders, "receipt": {r["id"] for r in self._operations.values()},
+                         "history": {h["id"] for hs in self._history.values() for h in hs},
+                         "comment": {c["id"] for cs in self._comments.values() for c in cs}}[entry["record"]]
+                if entry["action_id"] != action["id"] or entry["id"] in known:
+                    raise ValueError("a moved entry belongs to its row and has an id nothing else has")
+                if entry["record"] != "reminder":                    # one reminder id may appear once per state
+                    if entry["id"] in seen:
+                        raise ValueError("a moved entry has an id nothing else has")
+                    seen.add(entry["id"])
+                if entry["record"] == "receipt" and entry["operation_key"] in self._operations:
+                    raise ValueError("a moved receipt is already known")
+            files.write_doc(archive, source)                         # before the line: harmless if the line never lands
+            now = self._clock()
+            receipt = {"record": "receipt", "schema_version": SCHEMA_VERSION, "id": _new("rcp-"),
+                       "operation_key": key, "request_digest": digest, "action_id": action["id"],
+                       "revision": action["revision"], "operation": "move", "actor": "platform", "at": now}
+            history = {"record": "history", "schema_version": SCHEMA_VERSION, "id": _new("his-"),
+                       "action_id": action["id"], "revision": action["revision"], "operation": "move",
+                       "actor": "platform", "at": now, "receipt_id": receipt["id"],
+                       "changes": {"moved": {"from": origin, "to": digest}}}
+            self._commit(action, [*entries, history, receipt])
+            return {"id": action["id"], "result": "moved", "receipt_id": receipt["id"]}
 
     # ── who may do what ───────────────────────────────────────────────────────────────────────────────────────
     @staticmethod

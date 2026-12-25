@@ -327,8 +327,10 @@
             "reopen",
             "share",
             "pick",
-            "reminder_sent"
-          ]
+            "reminder_sent",
+            "move"
+          ],
+          "description": "move: the row came from an older list; changes.moved holds that list's name and the digest of the kept original."
         },
         "actor": {
           "type": "string",
@@ -406,8 +408,10 @@
           "enum": [
             "pending",
             "sent",
-            "cancelled"
-          ]
+            "cancelled",
+            "uncertain"
+          ],
+          "description": "uncertain: a send on the older list may have gone out; it is never sent again."
         },
         "created_at": {
           "type": "string",
