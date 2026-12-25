@@ -4,7 +4,7 @@ Serves:       The handoff from Claude Chat with the owner's decisions, revision 
 Purpose:      One Action Log for the whole installation: the owner's list of actions and notes with any agent, kept by a service that no partner's container owns.
 Departs:      None from the handoff. Storage stays files first.
 Supersedes:   The pick recorded in specs/action-log-options.md (PostgreSQL), and the desk design of draft pull request 980 (branch claude/guild-actions)
-Status:       partly built, not deployed. Step 1 proved on staging. The store and its door in the task service are built and tested offline (steps 2 to 6). No page or tool uses it yet. The record shape waits for Codex's check before any row exists   Claude Code   25 December 2026
+Status:       partly built, not deployed. Step 1 proved on staging. The store and its door in the task service, Master Craftsman's tools and the owner's page on the Guild side are built and tested offline, and all are off until switched on. The record shape waits for Codex's check before any row exists   Claude Code   25 December 2026
 ```
 
 # Action Log
@@ -180,7 +180,7 @@ Codex corrected this table on 25 December 2026: the first version said reminders
 
 ## What is built
 
-In the task service, tested offline. Nothing is deployed, and no page or tool calls it yet.
+Tested offline. Nothing is deployed, and everything is off until switched on.
 
 | Piece | Where |
 | --- | --- |
@@ -190,6 +190,7 @@ In the task service, tested offline. Nothing is deployed, and no page or tool ca
 | The seat permission `action_log` (`read`, `write`) | `services/partnership_tasks/auth.py`, `contracts/partnership/v1/evidence.schema.json` |
 | The versioned shape of the records | `contracts/action-log/v1/records.schema.json` |
 | The opt-in compose add-on that gives the service the folder | `docker-compose.action-log.yml` |
+| The owner's Actions page and its routes, each call signed for the signed-in owner | `minimoi_portal/guild_ui/action_log_page.py`, `templates/guild_floor/action_log.html`, `static/js/action_log.js`, `static/css/action_log.css` |
 | Master Craftsman's two tools, calling the service with his seat | `core/mc_tools/actions.py`, both `tools.json` copies, the example policy |
 | Tests | `tests/partnership/test_action_log.py` |
 
@@ -216,7 +217,8 @@ In the task service, tested offline. Nothing is deployed, and no page or tool ca
 
 - CoS's tool calling the service. Her existing list is untouched and works as before.
 - Master Craftsman's tools are built but off: they need `MINIMOI_ACTION_LOG`, his seat's permission, and two policy rules that only the example policy carries. Production's policy and his runtime tool list are unchanged.
-- The owner's pages.
+- The owner's page on Chief of Staff's side. The page exists on the Guild side only (`/guild/actions`, tab after Board). It is plain: a list with All and Daily views, an agent filter, a type filter, search, a form to add, and one panel to change, comment, close, reopen and set who can see and work on an action. It is off unless `MINIMOI_ACTION_LOG` is on.
+- Work cards waiting for the owner are not on this page. They stay where they are today.
 - The thread reference being filled in by the platform. The field exists and is checked; nothing sets it yet.
 - Reminder delivery.
 - The move of CoS's rows.
@@ -254,6 +256,8 @@ The Guild page and its tab, the shared table script, MC's two tools and their re
 2. Whether a helper's seat, as it exists today, can be given action permissions without widening what else it may do.
 3. How the reminder is delivered to the owner once it no longer passes through CoS's store.
 4. Whether the service's release should be separated from the CoS scheduler's image.
+5. When CoS's tool starts writing to the Action Log. **Proposed:** not before her rows move. Until then her tool keeps writing to her existing list, so she never has two lists. The proof with new actions for both partners (step 8) is made on staging with her seat calling the service directly, not through her model. Her tool is pointed at the service in the same step that moves her rows. This is for the owner and Codex to confirm.
+6. How the platform reads a conversation's work thread reference for `thread_ref`. The field accepts a reference; the lookup in the thread store, and the proof that it is taken from platform context only, are not built.
 
 ## Cross review
 

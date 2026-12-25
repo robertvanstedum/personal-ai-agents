@@ -4037,6 +4037,10 @@ RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view
 from .tasks_owner_api import RULES as _TASK_OWNER_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_OWNER_RULES)
 
+# specs/action-log.md: the owner's Actions page. Owner-only; each call is signed for the signed-in owner.
+from .action_log_page import RULES as _ACTION_LOG_RULES
+RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _ACTION_LOG_RULES)
+
 from .task_view import RULES as _TASK_VIEW_RULES
 RULES.extend((rule, endpoint, owner_api(view), methods) for rule, endpoint, view, methods in _TASK_VIEW_RULES)
 

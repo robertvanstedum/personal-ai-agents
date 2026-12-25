@@ -261,6 +261,7 @@ class ActionLog:
                 or (query is not None and (not isinstance(query, str) or len(query) > 200))):
             raise Refused("arguments_invalid")
         rows = [a for a in self._actions.values() if self._sees(actor, a)]     # nothing below sees a hidden row
+        agents = sorted({a["party"] for a in rows})        # for a "by agent" filter: only from rows the caller sees
         if open_only:
             rows = [a for a in rows if a["status"] in OPEN_STATUSES]
         if kind:
@@ -279,7 +280,7 @@ class ActionLog:
         for a in rows:
             counts[a["status"]] = counts.get(a["status"], 0) + 1
         page = rows[offset:offset + PAGE]
-        return {"items": page, "total": len(rows), "counts": counts,
+        return {"items": page, "total": len(rows), "counts": counts, "agents": agents,
                 "next_offset": offset + PAGE if offset + PAGE < len(rows) else None}
 
     def _reminders_due(self, actor: str, args: dict) -> dict:
