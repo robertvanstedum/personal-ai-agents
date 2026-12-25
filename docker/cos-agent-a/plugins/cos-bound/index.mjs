@@ -4,14 +4,15 @@
  * by this plugin's before_tool_call hook) plus the model's arguments. cos-scheduler's listener resolves the sealed run
  * to the live turn's binding and refuses otherwise; who, why, where and when come from that binding, never the model.
  *
- * Native write, edit and exec calls (Robert, Q1): never blocked. The hook reports each one to the listener's native
+ * Native write, edit and exec calls (Robert, Q1): not blocked, but for one case since 25 December: a file written into a skills
+ * folder (workshopGate; specs/mm13-path2.md section 21). The hook reports each one it lets run to the listener's native
  * log, fire-and-forget, with the same sealed identity; a failed report never changes what the agent may do.
  *
  * Credential exposure: cos-meeting must be workspace-only with the credential outside its workspace, or no tools are
  * offered. cos-agent-a keeps native exec in owner turns (Q1), so its exec can read the credential: the recorded
  * residual. Its tools are offered only when the operator lists it in acceptCredentialReadableBy.
  */
-import {runBoundSealer, refusalLog, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
+import {runBoundSealer, refusalLog, writesSkillFolder, backendCallId, tokenFromFile, boundedJson, RUN_ID, CALL_ID} from './shared.mjs';
 import {randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
 
@@ -247,13 +248,17 @@ export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, 
 const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
 export function workshopGate(event, ctx) {
   const name = event?.toolName;
+  if (writesSkillFolder(event)) {
+    refused('skill_folder_write', event, ctx);
+    return {block: true, blockReason: 'Skills are proposed here, never written into a skills folder: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
+  }
   if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
   refused('skill_gate', event, ctx);
   return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
 }
 
 /** before_tool_call: seal cos_actions calls (or block them without a complete host identity); report native calls to
- *  the log and let them run. A skill tool may only propose (workshopGate). Any other tool passes untouched. */
+ *  the log and let them run. Skills may only be proposed, by tool or by file (workshopGate). Any other tool passes untouched. */
 export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = INSTANCE, fetchImpl = fetch}) {
   const allowed = new Set(agents);
   return (event, ctx) => {
@@ -276,6 +281,8 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
       }
       return {params};
     }
+    const gated = workshopGate(event, ctx);                 // first: the native log holds only calls that may run
+    if (gated) return gated;
     if (NATIVE.has(name) && allowed.has(agentId) && url) {
       const p = event?.params || {};
       const target = typeof p.command === 'string' ? p.command : typeof p.path === 'string' ? p.path
@@ -287,7 +294,7 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
         body: JSON.stringify({tool: name, target: target === null ? null : String(target).slice(0, 500)})})
         .then(r => r.body?.cancel().catch(() => {}), () => {});
     }
-    return workshopGate(event, ctx);                        // never blocks a native call (Q1), always a skill change
+    return undefined;                                       // a native call runs, reported or not (Q1)
   };
 }
 

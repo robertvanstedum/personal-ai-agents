@@ -2054,12 +2054,25 @@ first start and a restart, on a new state and on a copy of the 2026.9.6 state. T
 **The gate.** Mode "propose" binds only the reviews. In a conversation the tool could still create or change a skill at once. The `cos-bound` plugin
 now lets it `list`, `view` and `draft`, and refuses everything else, as `minimoi-tools` does for Master Craftsman. It refuses `skill_library` whole. The gate
 holds when the plugin's credential is missing. **Limit:** she has a shell and may write files, by the owner's earlier decision. The
-gate covers the tools, not a skill file or an OpenClaw command run from that shell. Each start puts the config back.
+gate covers the tools, not what a command in that shell does. A skill file written with her file tools is refused too (next part). Each start puts the config back.
+
+**A skill file written directly is refused (25 December).** Author: Claude Code builder. This was found on her. In a normal chat on staging, on a GPT-6 model, she created
+`skills/staging-probe/SKILL.md` in her workspace with `apply_patch`. Nothing refused it and no line was logged. The file was not used, only because her list of skills is empty.
+
+- **Now** the same rule as for Master Craftsman, the same code and the same words: section 20, "A skill file written directly is refused", says which folders count, how a path is read and what
+  is not covered. Her line is `cos-bound: tool call refused {"tool":"apply_patch","rule":"skill_folder_write","review":false}`.
+- **Who can write files.** `cos-agent-a` has `write` and `edit`, and with them `apply_patch` on OpenAI's models. The two meeting agents have none, and `cos-bound` refuses them first with `meeting_tools`.
+- **This changes one earlier decision a little.** Her own file and shell calls were never blocked, only recorded. They still aren't, but for this one case. A refused call is not in the record of her calls, because it did not run.
+- **Not covered:** her shell, and symbolic links, as in section 20.
+- **Second barrier.** Her three agents have an empty list of skills in the image, and her file is replaced whole at each start. The start is now refused if an agent has no list.
+- **To prove on staging:** the five steps in section 20, on `cos-agent-a`. First remove `skills/staging-probe` from her workspace, or its presence proves nothing.
+
 
 **The check at the start.** The last step on the finished config, after the plan and pay-per-use step (`plan-access.cjs background`, called by
 `apply-config.sh`). It refuses the start, with names and no values, unless all of this holds:
 
 - Both marks are there, and the mode is exactly "propose", or the plugin is denied or disabled. No mode, "off" and "auto" are refused.
+- Every agent has its own list of skills. Without one it would load every skill it finds.
 - No agent has a `heartbeat` setting. `cron.enabled` is false. The nightly memory turn is disabled.
 - OpenClaw's database has no enabled scheduled job. If the database can't be read, the start is refused.
 
