@@ -328,7 +328,8 @@
             "share",
             "pick",
             "reminder_sent",
-            "move"
+            "move",
+            "reminder_cleared"
           ],
           "description": "move: the row came from an older list; changes.moved holds that list's name and the digest of the kept original."
         },
@@ -377,7 +378,8 @@
         "record",
         "schema_version",
         "state",
-        "updated_at"
+        "updated_at",
+        "notice"
       ],
       "properties": {
         "record": {
@@ -422,6 +424,14 @@
           "type": "string",
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\+00:00|Z)$",
           "description": "UTC, ISO 8601."
+        },
+        "notice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The day a notice to the owner is out for, or null. Set when the deliverer marks the reminder sent; cleared when that notice is withdrawn because the action closed or its date moved."
         }
       }
     },

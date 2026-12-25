@@ -141,6 +141,7 @@ def bundle(source: dict, log: AL.ActionLog, *, timezone_name: str) -> dict:
         entries.append({"record": "reminder", "schema_version": AL.SCHEMA_VERSION, "id": record["id"],
                         "action_id": item, "due": record["operation_id"].split(":")[2],
                         "due_timezone": timezone_name, "state": REMINDER_STATES[record["state"]],
+                        "notice": None,          # her reminders went out as messages, not as notices to withdraw
                         "created_at": _utc(record["created_utc"]), "updated_at": _utc(moved_at)})
     return {"action": action, "entries": entries, "source": source}
 

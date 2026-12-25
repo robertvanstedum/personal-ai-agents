@@ -476,7 +476,7 @@
         "revoked_at": {
           "$ref": "urn:minimoi:contract:partnership:common#/$defs/nullable_timestamp"
         },
-        "action_log": {"description": "Action Log permissions (specs/action-log.md); absent grants none. Agent seats only: the owner's session needs none. read lists and reads what the seat may see; write opens, changes, comments and closes within the action's own rules. Never task authority, and never access to an action the seat is not named on.", "type": "array", "items": {"enum": ["read", "write"]}, "uniqueItems": true},
+        "action_log": {"description": "Action Log permissions (specs/action-log.md); absent grants none. Agent seats only: the owner's session needs none. read lists and reads what the seat may see; write opens, changes, comments and closes within the action's own rules. Never task authority, and never access to an action the seat is not named on. deliver is for one platform seat alone: it learns which reminders are due by id and date and marks them, and can read no action or title.", "type": "array", "items": {"enum": ["read", "write", "deliver"]}, "uniqueItems": true},
         "work_artifacts": {
           "description": "Explicit private working-document permissions; absent grants none. Does not grant task or action authority.",
           "type": "array",

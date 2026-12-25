@@ -95,7 +95,7 @@ def test_an_agent_not_named_on_an_action_learns_nothing(env):
     assert [r["action_id"] for r in env(MC, "reminders_due", {"on": "2027-01-01"})["reminders"]] == [a["id"]]
     # a reminder record holds ids and a date, never the title
     stored = json.loads(next((env.root / "reminders").iterdir()).read_text())
-    assert set(stored) == {"record", "schema_version", "id", "action_id", "due", "due_timezone", "state", "created_at",
+    assert set(stored) == {"record", "schema_version", "id", "action_id", "due", "due_timezone", "state", "notice", "created_at",
                            "updated_at"}
 
 
@@ -171,9 +171,9 @@ def test_a_sent_reminder_is_not_sent_again_until_the_date_changes(env):
     (due,) = env(MC, "reminders_due", {"on": "2026-12-27"})["reminders"]
     env(MC, "reminder_sent", {"reminder_id": due["id"]})
     assert env(MC, "reminders_due", {"on": "2026-12-27"})["reminders"] == []
-    env(MC, "update", {"id": a["id"], "revision": 2, "priority": 1})
+    env(MC, "update", {"id": a["id"], "revision": 1, "priority": 1})       # sending is not an edit: no new revision
     assert env(MC, "reminders_due", {"on": "2026-12-31"})["reminders"] == []
-    env(MC, "update", {"id": a["id"], "revision": 3, "due": "2026-12-30"})
+    env(MC, "update", {"id": a["id"], "revision": 2, "due": "2026-12-30"})
     (moved,) = env(MC, "reminders_due", {"on": "2026-12-31"})["reminders"]
     assert moved["id"] == due["id"] and moved["due"] == "2026-12-30"
 

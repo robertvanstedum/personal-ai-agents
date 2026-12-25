@@ -40,7 +40,7 @@ import json
 import os
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -48,6 +48,8 @@ from core import durable_files as files
 
 SCHEMA_VERSION = 1
 OWNER = "owner"
+PLATFORM = "platform"                                         # the deliverer of reminders: sees ids and dates only
+REMINDER_HOUR = time(9, 0)                                    # a reminder comes back at this hour of its day
 AGENT_ID = re.compile(r"^[a-z][a-z0-9-]{1,40}$")              # the seat registry's own form (contracts/partnership/v1)
 ACTION_ID = re.compile(r"^(act-[0-9a-f]{32}|IF-[A-Za-z0-9_-]{1,64})$")   # IF-: a row moved from CoS's list keeps its id
 OPERATION_ID = re.compile(r"^[A-Za-z0-9_.:-]{8,128}$")
@@ -61,7 +63,7 @@ TITLE_MAX, TEXT_MAX, PAGE = 200, 4000, 100
 _NAMESPACE = uuid.UUID("6f0a4c1e-5b0e-4d55-9a53-2f8f6f1d7c10")     # for the private operation key only
 
 READS = {"list": {"view", "agent", "type", "open_only", "query", "offset"}, "get": {"id"},
-         "reminders_due": {"on"}}
+         "reminders_due": {"on"}, "reminders_waiting": set()}
 WRITES = {
     "open": {"type", "kind", "title", "detail", "priority", "status", "due", "next_move", "party", "accountable",
              "thread_ref", "source_ref", "about_id"},
@@ -72,10 +74,13 @@ WRITES = {
     "share": {"id", "revision", *LISTS},
     "pick": {"id", "revision", "picked"},
     "reminder_sent": {"reminder_id"},
+    "reminder_cleared": {"reminder_id"},
 }
+DELIVERY = ("reminders_waiting", "reminder_sent", "reminder_cleared")    # what a seat with ``deliver`` may call
 REQUIRED = {"open": {"title"}, "update": {"id", "revision"}, "comment": {"id", "revision", "text"},
             "close": {"id", "revision"}, "reopen": {"id", "revision"}, "share": {"id", "revision"},
-            "pick": {"id", "revision", "picked"}, "reminder_sent": {"reminder_id"}, "get": {"id"}}
+            "pick": {"id", "revision", "picked"}, "reminder_sent": {"reminder_id"},
+            "reminder_cleared": {"reminder_id"}, "get": {"id"}}
 
 
 class Refused(Exception):
@@ -302,6 +307,8 @@ class ActionLog:
                         "reminder": self._reminder_of(action["id"])}
             if operation == "reminders_due":
                 return self._reminders_due(actor, args)
+            if operation == "reminders_waiting":
+                return self._reminders_waiting(actor)
             return self._list(actor, args)
 
     def _reminder_of(self, action_id: str):
@@ -352,6 +359,24 @@ class ActionLog:
                and r["action_id"] in self._actions and self._sees(actor, self._actions[r["action_id"]])]
         return {"reminders": sorted(due, key=lambda r: (r["due"], r["id"]))}
 
+    def _reminders_waiting(self, actor: str) -> dict:
+        """For the deliverer only. ``send``: pending reminders whose hour has come, on actions still open.
+        ``clear``: reminders with a notice out that no longer holds (the action closed or its date moved), with the
+        day that notice was for. Ids and dates only: a notice never carries a title."""
+        if actor != PLATFORM:
+            raise Refused("not_found", 404)
+        now = datetime.fromisoformat(self._clock())
+        send, clear = [], []
+        for r in sorted(self._reminders.values(), key=lambda r: (r["due"], r["id"])):
+            action = self._actions.get(r["action_id"])
+            if r["notice"] is not None and not (r["state"] == "sent" and r["due"] == r["notice"]):
+                clear.append({"id": r["id"], "notice": r["notice"], "updated_at": r["updated_at"]})
+            elif (r["state"] == "pending" and action is not None and action["status"] in OPEN_STATUSES
+                    and self._reminder_by_action.get(r["action_id"]) is r
+                    and datetime.combine(date.fromisoformat(r["due"]), REMINDER_HOUR, ZoneInfo(r["due_timezone"])) <= now):
+                send.append({"id": r["id"], "due": r["due"], "updated_at": r["updated_at"]})
+        return {"send": send, "clear": clear}
+
     # ── writes ────────────────────────────────────────────────────────────────────────────────────────────────
     def write(self, actor: str, operation: str, args: dict, operation_id: str) -> dict:
         if not isinstance(operation_id, str) or not OPERATION_ID.fullmatch(operation_id):
@@ -364,7 +389,7 @@ class ActionLog:
                 if first["request_digest"] != request_digest:
                     raise Refused("operation_id_reused", 409)
                 action = self._actions.get(first["action_id"])
-                if action is None or not self._sees(actor, action):
+                if action is None or not (actor == PLATFORM or self._sees(actor, action)):
                     raise Refused("not_found", 404)
                 return {"action": action, "receipt_id": first["id"], "replayed": True}
             now = self._clock()
@@ -394,6 +419,7 @@ class ActionLog:
         return [{"record": "reminder", "schema_version": SCHEMA_VERSION,
                  "id": current["id"] if current else _new("rem-"), "action_id": action["id"],
                  "due": wanted, "due_timezone": action["due_timezone"], "state": "pending",
+                 "notice": (current or {}).get("notice"),
                  "created_at": (current or {}).get("created_at", now), "updated_at": now}]
 
     def _current(self, actor: str, args: dict) -> dict:
@@ -568,12 +594,23 @@ class ActionLog:
     def _reminder_sent(self, actor, args, key, now):
         reminder = self._reminders.get(args["reminder_id"]) if isinstance(args["reminder_id"], str) else None
         action = self._actions.get(reminder["action_id"]) if reminder else None
-        if action is None or not self._sees(actor, action):
+        if action is None or not (actor == PLATFORM or self._sees(actor, action)):
             raise Refused("not_found", 404)
-        if reminder["state"] != "pending":
-            raise Refused("reminder_not_pending", 409)
-        after, _ = self._next(action, now)
-        return after, [dict(reminder, state="sent", updated_at=now)], {"reminded": {"from": None, "to": reminder["due"]}}
+        if reminder["state"] != "pending" or action["status"] not in OPEN_STATUSES:
+            raise Refused("reminder_not_pending", 409)      # checked again at the moment of delivery
+        sent = dict(reminder, state="sent", notice=reminder["due"] if actor == PLATFORM else reminder["notice"],
+                    updated_at=now)
+        return action, [sent], {"reminded": {"from": None, "to": reminder["due"]}}   # the action is not edited: no new revision
+
+    def _reminder_cleared(self, actor, args, key, now):
+        """The deliverer withdrew a notice that no longer held."""
+        reminder = self._reminders.get(args["reminder_id"]) if isinstance(args["reminder_id"], str) else None
+        action = self._actions.get(reminder["action_id"]) if reminder else None
+        if actor != PLATFORM or action is None:
+            raise Refused("not_found", 404)
+        if reminder["notice"] is None or (reminder["state"] == "sent" and reminder["due"] == reminder["notice"]):
+            raise Refused("notice_still_holds", 409)
+        return action, [dict(reminder, notice=None, updated_at=now)], {"notice": {"from": reminder["notice"], "to": None}}
 
 
 def execute(svc, token, log: ActionLog, payload):
@@ -587,17 +624,29 @@ def execute(svc, token, log: ActionLog, payload):
         raise ValueError("invalid action log operation")
     binding = svc.bindings.resolve(token, svc._clock())
     need = "read" if operation in READS else "write"
-    if binding is None or binding.environment != svc.environment or binding.origin not in ("owner_session", "agent") \
+    if binding is not None and binding.origin == "platform":
+        # The deliverer of reminders: a platform seat with ``deliver``. It may ask what is waiting and mark it; it
+        # can read no action, no title and no list.
+        if binding.environment != svc.environment or "deliver" not in binding.action_log or operation not in DELIVERY:
+            raise PermissionError("action log unavailable to this caller")
+        need = "deliver"
+    if binding is None or binding.environment != svc.environment \
+            or binding.origin not in ("owner_session", "agent", "platform") \
             or (not binding.is_owner and need not in binding.action_log):
         raise PermissionError("action log unavailable to this caller")
-    actor = OWNER if binding.is_owner else binding.seat
+    actor = OWNER if binding.is_owner else PLATFORM if binding.origin == "platform" else binding.seat
+    if actor == PLATFORM and binding.origin != "platform":
+        raise PermissionError("the platform's name is not a seat")
     if actor == OWNER and not binding.is_owner:
         raise PermissionError("the owner's name is not a seat")
-    allowed = READS.get(operation) or WRITES[operation]
+    allowed = READS[operation] if operation in READS else WRITES[operation]
     if set(args) - allowed or REQUIRED.get(operation, set()) - set(args):
         raise ValueError("invalid action log arguments")
     if operation in READS:
         if "operation_id" in payload:
             raise ValueError("a read has no operation id")
         return log.read(actor, operation, args)
-    return log.write(actor, operation, args, payload.get("operation_id"))
+    result = log.write(actor, operation, args, payload.get("operation_id"))
+    if actor == PLATFORM:                              # the deliverer learns that it was recorded, nothing of the action
+        return {"receipt_id": result["receipt_id"], "replayed": result["replayed"]}
+    return result

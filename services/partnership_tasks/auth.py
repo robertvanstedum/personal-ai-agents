@@ -37,7 +37,7 @@ class Binding:
     professional_initiatives: frozenset = frozenset()
     planning_initiatives: frozenset = frozenset()
     team_repositories: frozenset = frozenset()
-    action_log: frozenset = frozenset()      # specs/action-log.md: read, write; absent grants none
+    action_log: frozenset = frozenset()      # specs/action-log.md: read, write (agents); deliver (a platform seat)
 
     @property
     def is_owner(self) -> bool:
@@ -74,8 +74,11 @@ class Bindings:
             ps = set(rec.get("planning_initiatives", []))
             if ps and (rec["origin"] != "agent" or rec["seat"] not in ("mc", "cos")):
                 raise ValueError("Planning Studio permissions require an MC or CoS agent binding")
-            if rec.get("action_log") and rec["origin"] != "agent":
-                raise ValueError("Action Log permissions are for agent seats; the owner's session needs none")
+            al = set(rec.get("action_log", []))
+            if al and not ((rec["origin"] == "agent" and al <= {"read", "write"})
+                           or (rec["origin"] == "platform" and al == {"deliver"})):
+                raise ValueError("Action Log: read and write for agent seats, deliver alone for a platform seat; "
+                                 "the owner's session needs none")
             if rec["token_sha256"] in self._by_hash:
                 raise ValueError("two bindings share one token")
             self._by_hash[rec["token_sha256"]] = Binding(
