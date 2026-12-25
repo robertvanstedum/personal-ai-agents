@@ -158,6 +158,11 @@ HANDLERS = {
     "work_threads_read_v1": Handler("minimoi_work_threads", "work.threads.read", frozenset({1}), None, "none"),
     # section 17: the notes the agents leave for him (core/mc_tools/agent_notes_read.py), from the register's files.
     "agent_notes_read_v1": Handler("minimoi_agent_notes", "notes.agents.read", frozenset({1}), None, "none"),
+    # specs/action-log.md: the owner's list of actions and notes, kept by the partnership task service
+    # (core/mc_tools/actions.py). MC's own seat calls it; nothing leaves MiniMoi.
+    "actions_read_v1": Handler("minimoi_actions_read", "action_log.read", frozenset({1}), None, "none"),
+    "actions_write_v1": Handler("minimoi_actions_write", "action_log.write", frozenset({2}), "action_log_readback_v1",
+                                "none"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }

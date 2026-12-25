@@ -65,7 +65,7 @@ OWNER_HEADER = "X-Portal-Owner-Assertion"
 
 
 def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None, owner_subject: str | None = None,
-               spend=None, work_artifacts_root=None,
+               spend=None, work_artifacts_root=None, action_log=None,
                initiatives_root=None, planning_repository=None, team_repositories=None, agent_work_view=None, owner_controls=None, owner_questions=None) -> Flask:
     """``owner_key`` (kid, secret), ``owner_env``, ``owner_subject`` ("owner:<portal id>") and ``spend`` (a nonce
     store) configure the owner rule (B4 design v0.2 §2, v0.3 R-N1/R-N3): a request made with an owner_session
@@ -187,6 +187,26 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
             return jsonify(error="work_arguments_invalid"), 400
         except (JournalError, OSError, RuntimeError):
             return jsonify(error="work_store_unavailable"), 503
+
+    @app.post("/v1/action-log")
+    def action_log_door():
+        """The Action Log (specs/action-log.md): the one way in for the owner's pages, both partners and any agent."""
+        t = authenticated()
+        if t is None:
+            return jsonify(error="not_authenticated"), 401
+        if action_log is None:
+            return jsonify(error="action_log_disabled"), 503
+        from services.partnership_tasks import action_log as AL
+        try:
+            return _json(AL.execute(svc, t, action_log, body()))
+        except PermissionError:
+            return jsonify(error="action_log_unavailable"), 403
+        except ValueError:
+            return jsonify(error="action_log_arguments_invalid"), 400
+        except AL.Refused as refusal:
+            return jsonify(error=refusal.code), refusal.status
+        except (AL.Damaged, OSError):
+            return jsonify(error="action_log_store_unavailable"), 503
 
     @app.post("/v1/team-repositories")
     def repository_files():
@@ -450,6 +470,24 @@ def create_app(svc: TaskService, *, owner_key=None, owner_env: str | None = None
     return app
 
 
+def _action_log(root, environment, svc):
+    """The Action Log store, or None while it is off. On when PARTNERSHIP_ACTION_LOG_ROOT names its folder and
+    PARTNERSHIP_INSTALLATION names this installation. The folder must be the Action Log's own: start refuses one
+    inside the task store, because other containers can reach that (specs/action-log.md, step 1)."""
+    import os
+    from pathlib import Path
+    folder = os.environ.get("PARTNERSHIP_ACTION_LOG_ROOT", "").strip()
+    if not folder:
+        return None
+    from services.partnership_tasks.action_log import ActionLog
+    path, store = Path(folder).resolve(), Path(root).resolve()
+    if not Path(folder).is_absolute() or path == store or store in path.parents or path in store.parents \
+            or path.parent == store.parent:
+        raise SystemExit("PARTNERSHIP_ACTION_LOG_ROOT must be a folder of its own, outside the task store's folder")
+    return ActionLog(path, environment=environment, installation=os.environ["PARTNERSHIP_INSTALLATION"],
+                     clock=svc._clock)
+
+
 def main(argv=None) -> int:
     """``python -m services.partnership_tasks.http_api`` with PARTNERSHIP_ROOT, PARTNERSHIP_ENVIRONMENT,
     PARTNERSHIP_BINDINGS (seat bindings file) and optional PARTNERSHIP_GRANTS, PARTNERSHIP_HOST, PARTNERSHIP_PORT.
@@ -488,6 +526,7 @@ def main(argv=None) -> int:
                      owner_env=os.environ.get("PARTNERSHIP_OWNER_ENV"),
                      owner_subject=os.environ.get("PARTNERSHIP_OWNER_SUBJECT"),
                      spend=PA.NonceFile(nonce_file) if nonce_file else None,
+                     action_log=_action_log(root, environment, svc),
                      work_artifacts_root=(Path(root) / "private-work-artifacts")
                      if os.environ.get("PARTNERSHIP_WORK_ARTIFACTS") == "1" else None,
                      initiatives_root=(Path(root) / "professional-initiatives")

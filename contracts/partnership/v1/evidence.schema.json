@@ -476,6 +476,7 @@
         "revoked_at": {
           "$ref": "urn:minimoi:contract:partnership:common#/$defs/nullable_timestamp"
         },
+        "action_log": {"description": "Action Log permissions (specs/action-log.md); absent grants none. Agent seats only: the owner's session needs none. read lists and reads what the seat may see; write opens, changes, comments and closes within the action's own rules. Never task authority, and never access to an action the seat is not named on.", "type": "array", "items": {"enum": ["read", "write"]}, "uniqueItems": true},
         "work_artifacts": {
           "description": "Explicit private working-document permissions; absent grants none. Does not grant task or action authority.",
           "type": "array",

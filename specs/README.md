@@ -11,6 +11,7 @@ This table also defines the proposed path-to-spec map for advisory checks. Cover
 | [release-path](#release-path) | Test and promote the exact candidate safely | [Release path spec](release-path.md) | `.github/workflows/deploy.yml`, `.github/workflows/deploy-mc-agent.yml`, `.github/workflows/deploy-iotconnect.yml`, `.github/workflows/branch-guards.yml`, `.github/workflows/merge-note.yml`, `scripts/ci/`, `scripts/sync_docs.sh`, `scripts/operations/deploy_scoped_release.sh`, `scripts/operations/write_production_delivery_record.py`, `scripts/staging/beta_dev_deploy.py` | Starter |
 | [master-craftsman-tools](#master-craftsman-tools) | Expose approved tools and trustworthy build and release evidence | [Master Craftsman tools spec](../core/mc_tools/SPEC.md) | `core/mc_tools/`, `minimoi_portal/guild_ui/mc_tools_wiring.py`, `scripts/operations/write_production_delivery_record.py` | Starter |
 | [in-flight-notes](#in-flight-notes) | Show a line sent during a reply at once and answer it when the reply ends, on any runtime | [In-flight notes build spec](in-flight-notes.md) | `domains/cos/held_lines.py`, `domains/cos/history.py`, `domains/cos/templates/cos_ui.html`, `core/running_reply.py`, `minimoi_portal/guild_ui/static/js/mc_queue.js`, `minimoi_portal/guild_ui/static/js/mc_queue_words.js` | Draft, not yet reviewed |
+| [action-log](#action-log) | One list of actions and notes between the owner and any agent, kept by the partnership task service | [Action Log spec](action-log.md); how the path was chosen: [Action Log: which path](action-log-options.md) | `services/partnership_tasks/action_log.py`, `docker-compose.action-log.yml` | Partly built, not deployed |
 
 ### Release path
 
@@ -23,6 +24,10 @@ See the [Master Craftsman tools spec](../core/mc_tools/SPEC.md). This is the sta
 ### In-flight notes
 
 See the [in-flight notes build spec](in-flight-notes.md). Read it before changing how either lead holds, shows or sends a line typed during a reply, or before giving an adapter the ability to take a line mid-reply.
+
+### Action Log
+
+See the [Action Log spec](action-log.md). Start here before building any shared list of actions or notes, or anything that several agents read and change.
 
 ## Decisions and architecture
 

@@ -1,0 +1,18 @@
+# The Action Log (specs/action-log.md). Opt-in: apply with the environment's existing compose stack, after
+# making the folder on the host. Without this file the task service runs as before and answers
+# action_log_disabled.
+#
+# The folder is the Action Log's own. Only partnership-tasks receives it: never mount it, or a folder that
+# contains it, into the portal, a worker, a helper or an agent. The service refuses to start if the folder
+# sits inside or beside its task store.
+services:
+  partnership-tasks:
+    environment:
+      PARTNERSHIP_ACTION_LOG_ROOT: /action-log
+      PARTNERSHIP_INSTALLATION: ${MINIMOI_INSTALLATION:?a short name for this installation is required}
+    volumes:
+      - type: bind
+        source: ${MINIMOI_ACTION_LOG_STATE:?the Action Log's own folder is required}
+        target: /action-log
+        bind:
+          create_host_path: false

@@ -68,6 +68,7 @@ LABELS = {
     "minimoi_build_log_set_status": "Proposed a Build Log status change",
     "minimoi_career_trial": "Ran the Career Kit check", "minimoi_recall": "Looked through past conversations",
     "minimoi_publish_update": "Published a build update",
+    "minimoi_actions_read": "Read the Action Log", "minimoi_actions_write": "Saved to the Action Log",
     "minimoi_owner_telegram": "Sent you a Telegram", "minimoi_escalate": "Raised or changed an escalation",
     "minimoi_task_list": "Read the task list", "minimoi_task_delegate": "Handed off a task step",
     "minimoi_task_submit": "Submitted a task result", "minimoi_task_accept": "Accepted a task result",
