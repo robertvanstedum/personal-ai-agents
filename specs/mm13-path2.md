@@ -1649,3 +1649,47 @@ The installation is named `production`; no code fixed a name for it. The login i
 
 **Tests.** `tests/mm13_production/test_production_setup_postgres.py`. The start is the earlier release's own SQL from its own commit, and both
 releases' real ledger code runs against each form of the table.
+
+## 20. Master Craftsman starts on a config an older image wrote
+
+25 December 2026. Author: Claude Code builder. Built and tested here, not deployed.
+
+**Why.** During the 1.3 release on production, Master Craftsman's container did not start: "REFUSED: openclaw config patch failed", again
+and again. It took a hand edit of his config. The next upgrade of OpenClaw can do the same. We will know it worked when a config
+with the old settings in it starts on the new image, with one line in the log and no hand edit.
+
+**Cause.** His live config stays in the state volume, and each start merges the image's policy into it and keeps what else is there. The
+earlier image had set `agents.defaults.compaction.mode`, `heartbeat` for each agent, and `skills.workshop`. OpenClaw 2026.12.16 knows none
+of them. The new image no longer sets them, but nothing took them out of the live file. OpenClaw's own config commands refuse to load a file
+with an unknown setting, also the commands that would remove it.
+
+**What the start does now.** Before the merge, with the gateway not yet running:
+
+- It takes out the settings on a short list, `RETIRED_SETTINGS` in `docker/mc-agent-container/model-access.cjs`: those three, the second for
+  every agent. Nothing else is touched, `meta` and the `.bak` files included.
+- It replaces the file in one step and keeps its owner and mode. If none of the settings is there, it does not write.
+- It logs one line with the names, never the values:
+  `removed from the live config, no longer accepted by this OpenClaw: agents.defaults.compaction.mode, …`
+- It refuses to start, and leaves the file as it was, if the file is not valid JSON or can't be replaced.
+
+**Why a direct write is safe here.** On 25 October OpenClaw undid one, but its gateway was running then. With the gateway stopped the edit
+held, on staging and on production.
+
+**Why not `openclaw doctor --fix`.** It changes more than the config.
+
+**The rule for later.** Whoever drops a setting from the image's `openclaw.json` because OpenClaw no longer knows it adds it to the list in the
+same change.
+
+**Going back.** An older image sets its own settings again when it starts, so nothing is lost for a rollback.
+
+**Chief of Staff: not changed.** This fault can't reach her: each start replaces her live config with the image's, so nothing old stays in it.
+But the image's own file still has two of the three settings, `heartbeat` for her three agents and `skills.workshop`. She started with
+them on production. Her start runs none of OpenClaw's config commands, only the gateway. That the gateway repairs its config by itself is a
+hypothesis: OpenClaw 2026.9.4 has such a step, and 2026.12.16 was not read. Before the two are dropped, it has to be checked what turns her
+heartbeat off then.
+
+**To prove on staging.** Stop his container, put the three settings into the live config, start the new image. Expect: healthy, the line in
+the log, the settings gone, `config validate` passes. A second start does not log the line.
+
+**Tests.** `tests/test_mc_container_retired_settings.py`: the function, and the start script's own config step with a stand-in for OpenClaw that
+refuses such a file as the real one does.

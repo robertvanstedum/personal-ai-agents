@@ -70,6 +70,15 @@ if [ -d "$WORKSPACE/skills" ]; then log "skills: $(ls "$WORKSPACE/skills" | tr '
 #    and replacing it wholesale on every start erased sign-in entries and caused exactly that loop (25 Oct).
 mkdir -p "$STATE"
 [ -f "$STATE/openclaw.json" ] || cp "$IMAGE_DIR/openclaw.json" "$STATE/openclaw.json"
+# 3a. First take out the settings an earlier image left there and this OpenClaw no longer accepts (the list, and why, are in
+#     model-access.cjs; specs/mm13-path2.md section 20). It has to be a direct write: every `openclaw config` command refuses
+#     to load such a file, the ones that would remove the setting included. It has to be here, with the gateway not yet
+#     started: a running gateway takes an outside write for an accidental clobber and restores its own copy (seen 25 Oct).
+gone=$(node -e '
+try { console.log(require(process.argv[2]).retireSettings(process.argv[1]).join(", ")); }
+catch (e) { console.error(e.message); process.exit(1); }
+' "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs") || die "retired settings could not be taken out of the live config; it was left as it was"
+[ -z "$gone" ] || log "removed from the live config, no longer accepted by this OpenClaw: $gone"
 node -e '
 const fs=require("fs"),[img,live,policyFile]=process.argv.slice(1);
 const policy=require(policyFile);
@@ -88,8 +97,8 @@ const allow=[...new Set([...(I.plugins?.allow||[]),...(L.plugins?.allow||[])])];
 const bad=allow.filter(p=>!PLUGINS_PERMITTED.has(p));
 if(bad.length){console.error("plugins not permitted: "+bad.join(","));process.exit(1);}
 out.plugins.allow=allow;
-// Compare ignoring OpenClaw-owned bookkeeping (meta). Never write the file directly: OpenClaw treats an external write
-// as an accidental clobber and restores its own copy (seen 25 Oct). Emit a patch for `openclaw config patch` instead.
+// Compare ignoring OpenClaw-owned bookkeeping (meta). The policy goes in through OpenClaw itself: emit a patch for
+// `openclaw config patch`. Only step 3a writes the file directly, for what that command cannot load.
 const strip=o=>{const c={...o};delete c.meta;return c;};
 const changed=Boolean(retired)||JSON.stringify(strip(out))!==JSON.stringify(strip(L));
 const patch={...(retired?merge(I,retired):I),plugins:{...I.plugins,allow}};

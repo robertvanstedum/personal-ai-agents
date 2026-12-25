@@ -1,4 +1,5 @@
 // Explicit dev-only gateway mode. A virtual key is not a provider credential.
+const fs = require('node:fs');
 const {isDeepStrictEqual} = require('node:util');
 const ROUTE = 'minimoi-gateway-mc/minimoi-mc-agent';
 // Pay-per-use Grok tiers a host may let an owner choose per conversation (MC_METERED_ROUTES). Off unless named. They are
@@ -173,7 +174,63 @@ function retire(live, env) {
   for (const [name, a] of Object.entries(live.agents?.entries || {})) stale(a, (patch.agents.entries[name] = {models: {}}).models);
   return patch;
 }
-module.exports = {mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
+// Settings an earlier image put in the live config and this image's OpenClaw (the Dockerfile's pin) rejects as unrecognized
+// (specs/mm13-path2.md section 20). One of them is enough for `openclaw config patch`, `config unset` and `config validate`
+// to refuse the whole file, so MC cannot start. '*' stands for every key at that level. Add a path here in the same change
+// that drops it from openclaw.json; a path the image still sets must never be listed. It lives in this file, not a module
+// of its own, because every way MC's files reach a host already carries this one.
+const RETIRED_SETTINGS = [
+  ['agents', 'defaults', 'compaction', 'mode'],
+  ['agents', 'entries', '*', 'heartbeat'],
+  ['skills', 'workshop']
+];
+// Takes the listed settings out of `config` in place and returns their dotted names, never their values. Everything else
+// stays, the emptied parent included. Nothing listed is there: an empty list.
+function removeRetired(config, paths = RETIRED_SETTINGS) {
+  const removed = [];
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  const walk = (node, [key, ...rest], trail) => {
+    if (!isObj(node)) return;
+    for (const k of key === '*' ? Object.keys(node) : [key]) {
+      if (!Object.hasOwn(node, k)) continue;
+      if (rest.length) walk(node[k], rest, [...trail, k]);
+      else { delete node[k]; removed.push([...trail, k].join('.')); }
+    }
+  };
+  for (const path of paths) walk(config, path, []);
+  return removed;
+}
+// The same on the live file. Only for a stopped gateway: a running one takes an outside write for an accident and puts its
+// own copy back. The file is replaced whole (temporary file beside it, then rename), with its owner and mode kept, and is
+// not written at all when nothing is there to remove. Throws, with the file as it was, if it is not a JSON object or cannot
+// be replaced. The parser's own message is withheld: it quotes the file, which may hold credentials.
+function retireSettings(file) {
+  let config;
+  try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    throw Error(e instanceof SyntaxError ? 'the live config is not valid JSON' : 'the live config cannot be read (' + e.code + ')');
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('the live config is not a JSON object');
+  const removed = removeRetired(config);
+  if (!removed.length) return removed;
+  const {uid, gid, mode: bits} = fs.statSync(file);
+  const tmp = `${file}.retire.${process.pid}`;
+  fs.rmSync(tmp, {force: true});                 // a start killed here leaves one, and a container's process ids repeat
+  try {
+    const fd = fs.openSync(tmp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(config, null, 2) + '\n');
+      fs.fchownSync(fd, uid, gid);
+      fs.fchmodSync(fd, bits & 0o7777);
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, {force: true});
+    throw Error('the live config cannot be replaced (' + e.code + ')');
+  }
+  return removed;
+}
+module.exports = {RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
 if (require.main === module) {
   try { mode(process.env); } catch (e) { console.error(e.message); process.exit(78); }
 }
