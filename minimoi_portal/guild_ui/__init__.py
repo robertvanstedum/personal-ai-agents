@@ -23,6 +23,7 @@ import functools
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, has_request_context, request, send_from_directory
@@ -177,7 +178,7 @@ def _asset_url_defaults(endpoint, values):
 
 
 def _make_blueprint(name: str, routes) -> Blueprint:
-    from . import api, board_api, pages, task_view
+    from . import api, board_api, pages, task_view, work_threads_api
 
     bp = Blueprint(name, __name__, template_folder=str(PACKAGE / "templates"))
     bp.after_request(_headers)
@@ -190,7 +191,10 @@ def _make_blueprint(name: str, routes) -> Blueprint:
                   # The mount's own root is the Guild home, paired with Curator
                   # (Guild 1.1 slice 1); it used to redirect to the Shop floor.
                   ("/", "home", pages.home), ("/guild", "guild_home", pages.home),
-                  ("/guild/tasks", "tasks", task_view.page)],
+                  ("/guild/tasks", "tasks", task_view.page),
+                  # Spec 60: the live work thread of one conversation (404 while work threads are off).
+                  ("/guild/threads/<cid>", "work_thread", work_threads_api.page),
+                  ("/guild/threads", "work_list", work_threads_api.work_list)],
         "bench": [("/guild/build/bench", "bench", pages.bench)],
         "labs": [("/guild/labs", "labs", pages.labs)],
         "workshop": [("/guild/workshop", "workshop", pages.workshop)],
@@ -221,6 +225,10 @@ def _make_blueprint(name: str, routes) -> Blueprint:
     for route in routes:
         for rule, endpoint, view in page_rules.get(route, []):
             bp.add_url_rule(rule, endpoint, view, strict_slashes=False)
+    if "references" in routes and name == "guild_ui_next" and os.getenv("MINIMOI_ENV") == "staging":
+        from . import machine_signals
+        bp.add_url_rule("/api/v1/experiment/machine-signals", "machine_control",
+                        machine_signals.control, methods=["GET", "POST"])
     if "api" in routes:
         for rule, endpoint, view, methods in api.RULES:
             bp.add_url_rule(f"/api/v1{rule}", endpoint, view, methods=methods)
@@ -306,6 +314,8 @@ def register_guild_ui(app, *, owner_guard, current_user, url_prefix: str, bluepr
     attach_jobs(app, blueprint_name, services)         # Master Craftsman jobs: nothing happens unless MINIMOI_GUILD_JOBS is on
     from .agent_ask import attach as attach_agent_asks
     attach_agent_asks(app, blueprint_name, services)   # asking Claude Code / Codex through MC: nothing happens unless MINIMOI_GUILD_AGENT_REQUESTS is on
+    from .escalations import attach as attach_escalations
+    attach_escalations(app, blueprint_name)            # escalations with a severity: nothing happens unless MINIMOI_ESCALATIONS is on
     from .mc_wake import attach as attach_mc_wake
     attach_mc_wake(app, blueprint_name, services)      # MC speaks up when handed-off work ends: nothing happens unless MINIMOI_MC_WAKE is on
     from .mc_managed_realtime import install as attach_mc_realtime

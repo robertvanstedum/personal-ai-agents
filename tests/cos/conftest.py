@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from work_support import Crash, tree_snapshot
+
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "work"
 
 
@@ -528,37 +530,10 @@ def memo_flow(work_service):
     return Flow(work_service, subject="decision-memo", conversation_id="memo-owner")
 
 
-def tree_snapshot(root):
-    """Every name, mode, size and digest under ``root``, for equality checks."""
-    import hashlib
-    import os as _os
-
-    entries = {}
-    for directory, dirnames, filenames in _os.walk(root):
-        dirnames.sort()
-        for name in sorted(filenames):
-            path = Path(directory) / name
-            relative = str(path.relative_to(root))
-            raw = path.read_bytes()
-            entries[relative] = (
-                _os.stat(path).st_mode,
-                len(raw),
-                hashlib.sha256(raw).hexdigest(),
-            )
-        for name in sorted(dirnames):
-            path = Path(directory) / name
-            entries[str(path.relative_to(root)) + "/"] = ("dir",)
-    return entries
-
-
 @pytest.fixture
 def snapshot_tree():
     """Compare a whole subject tree before and after an operation."""
     return tree_snapshot
-
-
-class Crash(RuntimeError):
-    """A failure injected at one exact step of a transaction."""
 
 
 @pytest.fixture
@@ -599,9 +574,6 @@ def uninjected(monkeypatch):
 
 
 # ── F3 (partnership v1.1 B0-2): CoS owner writes need the portal's signed assertion (see owner_signing.py) ──────
-from owner_signing import OWNER_SIGNING_KEY  # noqa: E402,F401  (re-exported for tests)
-
-
 @pytest.fixture(autouse=True)
 def portal_signs_owner_writes(monkeypatch, tmp_path_factory):
     from owner_signing import install

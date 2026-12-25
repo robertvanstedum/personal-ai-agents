@@ -1721,10 +1721,9 @@ class WorkService:
         if entry is None:
             raise WorkError("not_found", "there is no such captured source")
         snap = self._snapshot_entry(call, entry.path, entry.sha256)
-        try:
-            content = snap.raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise confine.UnsupportedMedia(entry.path) from exc
+        from .documents import source_text
+
+        content = source_text(entry.path, snap.raw)
         result = {
             "content": content,
             "sha256": snap.sha256,

@@ -83,6 +83,9 @@
               <summary aria-label="More for this chat" title="More">⋯</summary>
               <div class="conv-menu" data-conv-menu>
                 <button id="history-open" type="button">History</button>
+                {% if native_review_thread %}
+                <a data-native-review-thread="{{ native_review_thread }}" hidden>Text reviews</a>
+                {% endif %}
                 <div class="conv-menu-rule"></div>
                 <button id="both-open" type="button" aria-pressed="false">Side by side with MC <kbd>Ctrl `</kbd></button>
                 <button id="popout" type="button" aria-label="Open conversation in a window">Open in its own window</button>
@@ -93,7 +96,8 @@
         <div class="confer-workspace"><div class="confer-chat">
         <div id="chat-log" aria-live="polite"><div id="cos-greeting" class="cos-hero"><div class="cos-hero-copy"><div class="cos-eyebrow">Chief of Staff</div><h1 data-greeting>Hello, Robert.</h1><p>Your conversations, kept here.</p></div></div></div>
         <button id="history-earlier" type="button" hidden>Earlier messages</button>
-        {# Messages sent while CoS works wait here, above the box, until they are sent in order (Robert, 11 Nov: as MC, shown like Claude's queued messages). #}
+        {# A line sent while CoS writes shows in the thread at once, as his message, and is answered when the reply ends
+           (in-flight notes build spec, section 3). This box now holds only a draft to recover and the retry for a queue that could not be read. #}
         <div id="cos-queue" class="cos-queue" aria-live="polite" hidden></div>
         <div id="cos-pending" class="cos-queue" role="region" aria-label="Waiting for your approval" hidden></div>
         {# A state, not a setting, so it stays in view above the box, on a phone too (#510). #}
@@ -102,6 +106,9 @@
         <div class="input-row">
           <input id="attach-input" type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.png,.jpg,.jpeg,.gif,.webp">
           <button id="btn-attach" type="button" title="Add a file or picture" aria-label="Attach a file">＋</button>
+          {# Same tools cluster as MC's .mc-tools: Send now then ⋯, margin-right auto so mic and Send stay on the right. #}
+          <div class="cos-tools">
+          {% if send_now_enabled %}<button id="btn-send-now" hidden style="white-space:nowrap;flex:none" class="btn-mini" type="button" title="Stop the current typed reply and answer this next. Work already started may finish.">Send now</button>{% endif %}
           {# Occasional settings under one small menu beside ＋, as MC's (Robert, 7 Nov). The mic beside Send is the one way to start voice. #}
           <details class="cos-options" data-cos-options>
             <summary aria-label="Conversation options" title="Options"><span aria-hidden="true">•••</span></summary>
@@ -113,6 +120,7 @@
               {{ partner_menu("cos", dictate=dictate_btn, private=private_btn) }}
             </div>
           </details>
+          </div>
           <textarea id="send-input" rows="1" placeholder="Message CoS…" autocomplete="off" autofocus></textarea>
           <button id="btn-voice" title="Start voice conversation" aria-label="Start voice conversation">🎤</button>
           <button id="btn-send">Send</button>
@@ -289,7 +297,10 @@ const btnSend   = document.getElementById('btn-send');
 // Downloads are links, not fetches, so the portal does not rewrite them: build them from this page's own place
 // (/app/cos/ui/confer through the portal, /ui/confer directly).
 const UI_BASE = location.pathname.replace(/\/ui(\/[^/]*)?\/?$/, '') + '/ui/';
-function downloadHref(path) {
+function downloadHref(path, chat) {
+  if (chat && /^turn\/[a-f0-9]{32}$/.test(path)) {
+    return UI_BASE + 'files/' + path + '?conversation_id=' + encodeURIComponent(chat);
+  }
   return UI_BASE + 'files/' + String(path).split('/').map(encodeURIComponent).join('/');
 }
 
@@ -313,15 +324,17 @@ function appendMsg(role, text, files) {
     for (const f of files) {
       if (!f || typeof f.path !== 'string') continue;
       const a = document.createElement('a');
-      a.href = downloadHref(f.path);
+      a.href = downloadHref(f.path, f.conversation_id);
       a.setAttribute('download', f.name || '');
-      a.textContent = '⬇ ' + f.path + ' (' + fmtBytes(f.bytes) + ')';
+      a.textContent = '⬇ ' + (f.conversation_id ? f.name : f.path) + ' (' + fmtBytes(f.bytes) + ')';
       list.appendChild(a);
     }
     wrap.appendChild(list);
   }
   chatLog.appendChild(wrap);
+  window.cosKeepHeldLast?.();
   chatLog.scrollTop = chatLog.scrollHeight;
+  return wrap;
 }
 
 function appendThinking() {
@@ -331,6 +344,7 @@ function appendThinking() {
   const words = document.createElement('span'); words.className = 'msg-thinking-text'; words.textContent = 'Working…';
   el.append(dot, words);
   chatLog.appendChild(el);
+  window.cosKeepHeldLast?.();
   chatLog.scrollTop = chatLog.scrollHeight;
   return el;
 }
@@ -413,7 +427,20 @@ async function runTurn(payload, thinking) {
   });
   const data = await resp.json().catch(() => ({}));
   if (resp.status !== 202 || !data.turn) return { resp, data };
-  const stop = window.cosHistory?.stopButton(payload.conversation_id, 't-' + payload.request_id.replaceAll('-', ''));
+  if (payload.send_now && window.cosHistory?.conversationId === payload.conversation_id) {
+    window.cosVoiceTyped?.(payload.text);
+    const line = document.createElement('div');
+    line.className = 'msg';
+    line.textContent = 'Priority request received · ' + payload.text;
+    thinking.before(line);
+  }
+  let stopped = false;
+  const stop = window.cosHistory?.stopButton(payload.conversation_id, 't-' + payload.request_id.replaceAll('-', ''), () => {
+    stopped = true;
+    if (thinking.dataset) thinking.dataset.stopConfirmed = '1';
+    const words = thinking.querySelector('.msg-thinking-text');
+    if (words) words.textContent = 'Stop confirmed. Background work may still finish and incur cost.';
+  });
   if (stop) thinking.append(stop);              // a small Stop inside the working line, not a bar of its own
   const started = Date.now();
   try {
@@ -424,7 +451,9 @@ async function runTurn(payload, thinking) {
     catch (err) { continue; }            // a dropped poll is retried; the turn keeps running on the server
     const d = await r.json().catch(() => ({}));
     if (d.state === 'running') {
-      thinking.querySelector('.msg-thinking-text').textContent = d.progress || ('Working… ' + (d.seconds || 0) + ' s');
+      if (stopped || thinking.dataset?.stopConfirmed) continue;
+      const words = thinking.querySelector('.msg-thinking-text');
+      if (words && thinking.isConnected !== false) words.textContent = d.progress || ('Working… ' + (d.seconds || 0) + ' s');
       continue;
     }
     return { resp: r, data: d };
@@ -446,7 +475,15 @@ function pendingIsLast() {
   return !pendingSeenAt || created >= pendingSeenAt;
 }
 
+let pendingView = 0, pendingRead = 0;
+const pendingReplies = new Set();
+document.addEventListener('cos:conversation', () => {
+  pendingView++;
+  const box = document.getElementById('cos-pending');
+  if (box) { box.replaceChildren(); box.hidden = true; }
+});
 async function paintPending() {
+  const view = pendingView, read = ++pendingRead;
   const box = document.getElementById('cos-pending');
   const cid = window.cosHistory?.conversationId;
   if (!box || !cid) return;
@@ -455,6 +492,7 @@ async function paintPending() {
     const res = await fetch('/ui/pending?conversation_id=' + encodeURIComponent(cid), { headers: { Accept: 'application/json' }, cache: 'no-store' });
     data = await res.json();
   } catch (err) { return; }
+  if (view !== pendingView || read !== pendingRead || cid !== window.cosHistory?.conversationId) return;
   const items = Array.isArray(data.items) ? data.items : [];
   box.replaceChildren();
   if (!items.length) { box.hidden = true; return; }
@@ -508,29 +546,111 @@ async function paintPending() {
 function pendingReply(text) {
   const cid = window.cosHistory?.conversationId;
   if (!cid || attached.length || !PENDING_WORDS.test(text)) return false;
+  if (!window.cosHistory.ready || pendingReplies.has(cid)) return true;
+  const view = pendingView, version = draftVersion;
+  const current = () => view === pendingView && window.cosHistory?.ready &&
+    window.cosHistory.conversationId === cid && version === draftVersion &&
+    !attached.length && !uploading && sendInput.value.trim() === text;
+  pendingReplies.add(cid);
   fetch('/ui/pending/reply', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...cosWriteHeaders() },
     body: JSON.stringify({ conversation_id: cid, text }) })
-    .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
-    .then((res) => {
-      const body = res.data || {};
-      const taken = res.ok && body.handled !== false && body.outcome !== 'ignored'
-        && !(body.outcome === 'gone' && !body.action);
-      if (!taken) { deliverPendingFallback(text); return; }
+    .then(async res => {
+      const body = await res.json();
+      if (!res.ok || typeof body?.handled !== 'boolean' || body.available === false) throw new Error('unknown');
+      if (!current()) return;
+      if (!body.handled || body.outcome === 'ignored' || (body.outcome === 'gone' && !body.action)) {
+        return deliverPendingFallback(text);
+      }
       sendInput.value = '';
       window.cosHistory.persistDraft();
       paintPending();
     })
-    .catch(() => deliverPendingFallback(text));
+    .catch(() => {
+      if (view === pendingView && cid === window.cosHistory?.conversationId)
+        window.MiniMoiNotices?.show('cos-pending-reply', 'Approval status unconfirmed. Check the original conversation before retrying.');
+    })
+    .finally(() => pendingReplies.delete(cid));
   return true;
 }
 
 function deliverPendingFallback(text) {
+  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length || queueWrites.has(window.cosHistory.conversationId)) return queueMessage(text, attached);
   pendingSeenAt = Date.now();
   const requestId = window.cosHistory.requestId(text, []);
   if (!requestId) return;
   sendInput.value = '';
-  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queued.length) return queueMessage(text, []);
   deliver(text, [], requestId).then(drainQueue);
+}
+
+// Priority bypasses pendingReply. No approval or replacement of the current pending request id.
+let priorityInFlight = null;
+const priorityButton = document.getElementById('btn-send-now');
+// Send now is offered only where it can do something: a writable chat with a typed reply running or a line held.
+// While one priority request is in flight it is not offered at all: a second click was a silent no-op (20 Dec).
+function syncPriorityButton() {
+  if (!priorityButton) return;
+  const h = window.cosHistory;
+  const cid = h?.conversationId;
+  priorityButton.hidden = !!window.cosPriorityBusy || !h?.ready || !cid || sendInput.disabled || sendInput.readOnly ||
+    !(window.cosActiveTyped?.cid === cid || h.pendingTyped?.cid === cid ||
+      queued.some(q => q.conversation_id === cid));
+}
+if (priorityButton) {
+  for (const event of ['cos:history-ready', 'cos:conversation-selected', 'cos:chat-rendered']) {
+    document.addEventListener(event, syncPriorityButton);
+  }
+  let retry = null;
+  window.cosPrioritySend = async (item = null) => {
+    const h = window.cosHistory;
+    if (!h?.ready || window.cosPriorityBusy || uploading || sendInput.disabled || sendInput.readOnly) return;
+    const cid = h.conversationId;
+    if (item && cid !== item.conversation_id) return;
+    const text = item ? item.text : sendInput.value.trim();
+    const files = item ? item.attachments || [] : attached;
+    if (!text && !files.length) return;
+    const key = JSON.stringify([cid, text, files.map(f => f.file_id), item?.request_id]);
+    const id = item?.request_id || (retry?.key === key ? retry.id : crypto.randomUUID());
+    const active = window.cosActiveTyped;
+    const target = active?.cid === cid ? active.id : h.pendingTyped?.cid === cid ? h.pendingTyped.id : null;
+    retry = {key,id};
+    window.cosPriorityBusy = window.cosTurnRunning = priorityButton.disabled = true;
+    priorityInFlight = {cid, id};
+    if (!item) { sendInput.value = ''; attached = []; renderTray(); h.persistDraft(); }
+    const thinking = appendThinking();
+    thinking.querySelector('.msg-thinking-text').textContent = 'Sending now…';
+    let confirmed = false, commandFirst = false;
+    try {
+      renderQueue();
+      const {resp, data} = await runTurn({text, channel:'html_text', conversation_id:cid, device:h.device,
+          request_id:id, send_now:true, from_queue:!!item, interrupt_turn:target, attachments:files.map(f=>f.file_id)}, thinking);
+      // A line the platform acts on itself is not an interruption: it is held first and runs when the reply ends.
+      if (resp.ok && data?.command_first === true) {
+        commandFirst = true; retry = null;
+        window.MiniMoiNotices?.show('cos-priority', data.reply || 'This command will run first when the reply ends.');
+        return;
+      }
+      confirmed = !!(resp.ok && data?.history?.saved);
+      if (!confirmed) throw new Error(data?.reply || 'Send now unconfirmed. Check the thread before retrying.');
+      retry = null;
+      if (h.conversationId === cid) window.cosVoiceTyped?.(data.reply, 'The chat answered him in writing during the call');
+    } catch (error) {
+      if (h.conversationId === cid && !item) {
+        if (!sendInput.value.trim()) sendInput.value = text;
+        if (!attached.length) { attached = files; renderTray(); }
+        h.persistDraft();
+      }
+      window.MiniMoiNotices?.show('cos-priority', error.message);
+    } finally {
+      thinking.remove();
+      priorityInFlight = null;
+      window.cosPriorityBusy = priorityButton.disabled = false;
+      window.cosTurnRunning = !!window.cosActiveTyped;
+      await loadQueue();
+      if (!commandFirst) document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail:{id:cid}}));
+      if (confirmed || commandFirst) drainQueue();
+    }
+  };
+  priorityButton.onclick = () => window.cosPrioritySend();
 }
 
 async function sendMessage() {
@@ -543,7 +663,7 @@ async function sendMessage() {
   if (!window.cosHistory?.ready) return;
   pendingSeenAt = Date.now();
   // While CoS works, or while others already wait, a new message joins the line: it never jumps it.
-  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queued.length) return queueMessage(text, files);
+  if (window.cosTurnRunning || window.cosHistory.pendingTurn || queueUnavailable || queued.length || queueWrites.has(window.cosHistory.conversationId)) return queueMessage(text, files);
   const requestId = window.cosHistory.requestId(text, files);
   if (!requestId) return;
   sendInput.value = '';
@@ -554,13 +674,25 @@ async function sendMessage() {
 }
 
 // One message through the ordinary send path. True when CoS answered and the answer was saved.
-async function deliver(text, files, requestId) {
+// ``rest`` are held lines offered to go with it, in order. The server rules which of them it takes and names them
+// in history.lines; a line it did not take stays held and is sent after. 'retry' means a held line was no longer
+// waiting as this page knew it: nothing was sent, read the line again.
+const shownAs = (text, files) => [text, ...(files || []).map(f => '📎 ' + f.name)].filter(Boolean).join('\n');
+// ``held``: this line is a held line. The server then checks it against the queue (first in line, not paused) and it
+// stays held when the send does not go: the draft is not restored over it.
+const HELD_REREAD = ['queue_item_missing', 'already_sent', 'not_next', 'not_joinable', 'request_mismatch', 'withdrawn', 'held_unknown'];
+const HELD_WAIT = ['held_paused', 'held_waiting', 'chat_busy'];
+async function deliver(text, files, requestId, rest = [], held = false) {
   const conversationId = window.cosHistory.conversationId;
+  window.cosActiveTyped = {cid: conversationId, id: 't-' + requestId.replaceAll('-', '')};
+  syncPriorityButton();
   window.cosTurnRunning = true;               // ＋ stays usable: a file can go with a queued message
-  appendMsg('user', [text, ...files.map(f => '📎 ' + f.name)].filter(Boolean).join('\n'));
-  window.cosVoiceTyped?.(text);
+  appendMsg('user', shownAs(text, files));
+  const extra = rest.map(q => appendMsg('user', shownAs(q.text, q.attachments)));
+  window.cosVoiceTyped?.([text, ...rest.map(q => q.text)].filter(Boolean).join('\n\n'));
   const thinking = appendThinking();
   const restore = () => {
+    if (held) return;
     if (!sendInput.value.trim()) sendInput.value = text;
     if (!attached.length) { attached = files; renderTray(); }
     window.cosHistory.persistDraft();
@@ -573,95 +705,317 @@ async function deliver(text, files, requestId) {
       device: window.cosHistory.device,
       request_id: requestId,
       attachments: files.map(f => f.file_id),
+      ...(held ? {from_queue: true} : {}),
+      ...(rest.length ? {together: rest.map(q => ({request_id: q.request_id, text: q.text,
+                                                    attachments: (q.attachments || []).map(f => f.file_id)}))} : {}),
     }, thinking);
     thinking.remove();
     if (!resp.ok || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.reply !== 'string' || !data.reply.trim()) {
+      for (const node of extra) node?.remove();
+      if (held && HELD_REREAD.includes(data?.history?.refused)) {
+        window.cosHistory.uncertain(data.history);
+        return 'retry';
+      }
+      if (held && HELD_WAIT.includes(data?.history?.refused)) return false;    // nothing failed: the line waits
       window.cosHistory.uncertain(data?.history);
       restore();
       const confirmedRefusal = resp.status === 403 && data?.error === 'csrf';
+      const historyGone = resp.status === 503 && data?.history?.refused === 'history_unavailable';
       window.MiniMoiNotices?.show('cos-chat:' + conversationId + ':' + requestId, confirmedRefusal
         ? 'Message was not sent: request verification failed. Your draft is preserved.'
+        : historyGone
+          ? (typeof data?.reply === 'string' && data.reply.trim() ? data.reply + ' ' : '')
+            + 'Stop is not confirmed. History is unavailable. Your draft is preserved; check the record before retrying.'
         : (resp.status === 400 && typeof data?.reply === 'string' && data.reply.trim())
           ? data.reply + ' Your draft is preserved.'
           : 'Delivery is unconfirmed. Your draft is preserved; check the record before retrying.');
       return false;
     }
+    const took = new Set(Array.isArray(data.history?.lines) ? data.history.lines : []);
+    rest.forEach((q, i) => { if (!took.has(q.request_id)) extra[i]?.remove(); });   // not taken: still held, shown as held
+    // A turn can be saved and still have failed: HTTP 200 with the failure as its reply. That is a failure, and the
+    // lines behind it stay held (the server pauses them; this stops the loop here as well).
+    const failedTurn = data.history?.status === 'failed' && data.history?.failure_code !== 'owner_stop';
     window.cosHistory.confirm(data.history, data.operation);
     window.MiniMoiNotices?.clear('cos-chat:' + conversationId + ':' + requestId);
     if (window.cosHistory.conversationId === conversationId) appendMsg('cos', data.reply, data.files);
     window.cosVoiceTyped?.(data.reply, 'The chat answered him in writing during the call');
     if (Array.isArray(data.files) && data.files.length) loadCosFiles();
     document.dispatchEvent(new CustomEvent('cos:turn-completed', {detail: {id: conversationId}}));
-    return true;
+    return failedTurn ? false : true;
   } catch(err) {
     thinking.remove();
+    for (const node of extra) node?.remove();
     window.cosHistory.uncertain();
     restore();
     window.MiniMoiNotices?.show('cos-chat:' + conversationId + ':' + requestId, 'Delivery is unconfirmed. Your draft is preserved; check the record before retrying.');
     return false;
   } finally {
-    window.cosTurnRunning = false;
+    window.cosActiveTyped = null;
+    syncPriorityButton();
+    window.cosTurnRunning = !!window.cosPriorityBusy;
     sendInput.focus();
   }
 }
 
-// ── Waiting messages ──────────────────────────────────────────────────────────
-// Kept on CoS's server (GET/POST /ui/queue), so a reload or another device shows the same line. This page sends the
-// first one, through the ordinary send path with its own signed request, once CoS is free. Nothing sends while no page
-// is open: the messages simply wait.
+// ── Held lines ────────────────────────────────────────────────────────────────
+// In-flight notes build spec, section 3. A line sent while CoS writes is kept on CoS's server (GET/POST /ui/queue),
+// so a reload or another device shows it, and it shows in the thread at once as his message. The running reply is not
+// stopped. When it ends, this page sends the held lines through the ordinary send path with its own signed request:
+// plain lines together as one turn, a line the platform acts on (a note, a reminder, a command) alone.
+// Nothing sends while no page is open: the lines simply wait. A line is never an approval.
 const queueBox = document.getElementById('cos-queue');
 let queued = [];
+let queueRevision = 0;
+let queueUnavailable = false;
 window.cosTurnRunning = false;
 // Each write names its path inside fetch('…') itself: the portal prefixes only those literals (proxy._rewrite_js).
 const queueInit = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...cosWriteHeaders() }, body: JSON.stringify(body) });
 
-function renderQueue() {
-  queueBox.replaceChildren();
-  queueBox.hidden = !queued.length;
-  if (!queued.length) return;
-  const head = document.createElement('div');
-  head.className = 'cos-queue-head';
-  head.textContent = queued.length === 1 ? 'Queued · sends when CoS finishes' : queued.length + ' queued · sent in order when CoS finishes';
-  queueBox.append(head);
-  for (const q of queued) {
-    const row = document.createElement('div');
-    row.className = 'cos-queue-item';
-    const t = document.createElement('span');
-    t.className = 'cos-queue-text';
-    t.textContent = [q.text, ...(q.attachments || []).map(f => '📎 ' + f.name)].filter(Boolean).join('  ');
-    t.title = q.text;
-    const x = document.createElement('button');
-    x.type = 'button'; x.className = 'cos-queue-remove'; x.textContent = '×';
-    x.setAttribute('aria-label', 'Remove this queued message'); x.title = 'Remove';
-    x.onclick = async () => {
-      x.disabled = true;
+// Keep each uncertain submission separate from the draft being typed.
+const recoveredQueues = new Map();
+function recoveredDrafts(id) {
+  if (!recoveredQueues.has(id)) {
+    let rows;
+    try { rows = JSON.parse(sessionStorage.getItem('cos-recovery:' + id)); } catch (_) {}
+    recoveredQueues.set(id, Array.isArray(rows) ? rows : []);
+  }
+  return recoveredQueues.get(id);
+}
+function storeRecovered(id) {
+  try { sessionStorage.setItem('cos-recovery:' + id, JSON.stringify(recoveredDrafts(id))); }
+  catch (_) { window.MiniMoiNotices?.show('cos-recovery', 'Keep this tab open to recover your draft.'); }
+}
+function recoverSubmission(id, text, files) {
+  const active = window.cosHistory.conversationId === id && window.cosHistory.ready;
+  if (active && !uploading && !sendInput.value && !attached.length) {
+    sendInput.value = text;
+    attached = files;
+    renderTray();
+    window.cosHistory.persistDraft();
+  } else if (active || !window.cosHistory.restoreQueueDraft(id, text, files)) {
+    recoveredDrafts(id).push({text, files});
+    storeRecovered(id);
+    if (active) renderQueue();
+  }
+}
+function renderRecovery() {
+  const id = window.cosHistory?.conversationId;
+  if (!id || !window.cosHistory.ready) return;
+  const drafts = recoveredDrafts(id);
+  if (!drafts.length) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn-mini';
+  button.textContent = 'Recover draft (' + drafts.length + ') · check chat before resending';
+  button.onclick = () => {
+    if (!window.cosHistory.ready || window.cosHistory.conversationId !== id || !drafts.length) return;
+    if (sendInput.value || attached.length || uploading) {
+      button.textContent = 'Finish your current draft first';
+      return;
+    }
+    const row = drafts.shift();
+    sendInput.value = row.text;
+    attached = row.files;
+    renderTray();
+    window.cosHistory.persistDraft();
+    storeRecovered(id);
+    renderQueue();
+  };
+  queueBox.append(button);
+}
+
+const sending = new Set();        // request ids this page is delivering now: no longer held, not yet in the history
+const heldNodes = [];
+let heldShown = '';
+let queuePause = null;            // the server's pause on this chat's held lines, or null
+function heldWords(q) {
+  if (queuePause) return 'Held · waiting for you';
+  if (q?.first) return window.cosTurnRunning || window.cosHistory?.pendingTurn
+    ? 'Held · this command runs first when the reply ends' : 'Held · this command runs next';
+  if (window.cosPriorityBusy) return priorityInFlight?.cid === window.cosHistory?.conversationId
+    ? 'Held · a priority reply is in progress' : 'Held · a priority reply is running in another chat';
+  return window.cosTurnRunning || window.cosHistory?.pendingTurn
+    ? 'Held · CoS answers this when the current reply ends' : 'Held · goes to CoS next';
+}
+function heldRow(q) {
+  const row = document.createElement('div');
+  row.className = 'msg msg-user msg-held';
+  row.setAttribute('data-held', q.request_id);
+  const label = document.createElement('div');
+  label.className = 'msg-label'; label.textContent = 'You';
+  const body = document.createElement('div');
+  body.className = 'msg-text'; body.textContent = shownAs(q.text, q.attachments);
+  const foot = document.createElement('div');
+  foot.className = 'msg-held-foot';
+  const state = document.createElement('span');
+  state.className = 'msg-held-state'; state.textContent = heldWords(q);
+  foot.append(state);
+  // No Send now while a priority request is in flight: the handler would refuse it, and a button that does nothing
+  // is what failed on 20 December. It returns with the next paint.
+  if (window.cosPrioritySend && !window.cosPriorityBusy && !q.first) {
+    const now = document.createElement('button');
+    now.type = 'button'; now.className = 'btn-mini'; now.textContent = 'Send now';
+    now.title = 'Stop the current typed reply and answer this message next';
+    now.onclick = () => window.cosPrioritySend(q);
+    foot.append(now);
+  }
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'btn-mini msg-held-remove'; x.textContent = 'Take back';
+  x.setAttribute('aria-label', 'Take this message back'); x.title = 'Take it back into the box, to edit or drop';
+  x.onclick = async () => {
+    x.disabled = true;
+    try {
+      const r = await fetch('/ui/queue/cancel', queueInit({ request_id: q.request_id }));
+      if (!r.ok) throw new Error('refused');
+      if (window.cosHistory.conversationId === q.conversation_id && !sendInput.value.trim()) { sendInput.value = q.text; window.cosHistory.persistDraft(); }
+      await loadQueue();
+    } catch (_) {
+      x.disabled = false;
+      window.MiniMoiNotices?.show('cos-queue', 'That message could not be taken back. It is still held.');
+    }
+  };
+  foot.append(x);
+  row.append(label, body, foot);
+  return row;
+}
+// Held lines stay last in the thread: whatever is said before they are answered goes above them.
+window.cosKeepHeldLast = () => { for (const node of heldNodes) chatLog.appendChild(node); };
+// After a failure the held lines wait for him. The server keeps the pause, so a reload or another device shows the
+// same row; nothing is sent past it until he chooses here.
+function pauseRow(pause) {
+  const row = document.createElement('div');
+  row.className = 'msg cos-held-pause';
+  row.setAttribute('data-held-pause', pause.reason);
+  row.setAttribute('role', 'status');
+  const body = document.createElement('div');
+  body.className = 'msg-text';
+  const unknown = pause.reason !== 'failed';
+  body.textContent = pause.held
+    ? (unknown ? 'The first held message may or may not have been carried out. Check before you send it again. Nothing after it has been sent.'
+               : 'The first held message could not be carried out. Nothing after it has been sent.')
+    : (unknown ? 'The last message may not have gone through. Your held messages have not been sent.'
+               : 'The last message failed. Your held messages have not been sent.');
+  const foot = document.createElement('div');
+  foot.className = 'msg-held-foot';
+  const buttons = [];
+  const act = (label, action, title) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn-mini'; b.textContent = label; b.title = title;
+    b.setAttribute('data-held-resume', action);
+    buttons.push(b);
+    b.onclick = async () => {
+      for (const other of buttons) other.disabled = true;
       try {
-        const r = await fetch('/ui/queue/cancel', queueInit({ request_id: q.request_id }));
+        const r = await fetch('/ui/queue/resume', queueInit({ conversation_id: window.cosHistory.conversationId, action }));
         if (!r.ok) throw new Error('refused');
-        if (!sendInput.value.trim()) { sendInput.value = q.text; window.cosHistory.persistDraft(); }   // back in the box, to edit or drop
+        window.MiniMoiNotices?.clear('cos-queue');
         await loadQueue();
+        drainQueue();
       } catch (_) {
-        x.disabled = false;
-        window.MiniMoiNotices?.show('cos-queue', 'That message could not be removed. It is still queued.');
+        for (const other of buttons) other.disabled = false;
+        window.MiniMoiNotices?.show('cos-queue', 'That could not be done. Your messages are still held.');
       }
     };
-    row.append(t, x);
-    queueBox.append(row);
+    foot.append(b);
+  };
+  if (!unknown) act('Retry', 'retry', 'Send the failed message again, first');
+  if (pause.held) act('Drop it', 'drop', 'Drop the message that failed and send the rest');
+  else act('Send the rest', 'send_rest', 'Leave the failed message as it is and send the held messages');
+  row.append(body, foot);
+  return row;
+}
+function paintHeld(waiting) {
+  for (const node of heldNodes.splice(0)) node.remove();
+  if (queuePause && waiting.length) heldNodes.push(pauseRow(queuePause));
+  for (const q of waiting) heldNodes.push(heldRow(q));
+  window.cosKeepHeldLast();
+  const shown = waiting.map(q => q.request_id).join(' ');
+  if (shown && shown !== heldShown) chatLog.scrollTop = chatLog.scrollHeight;   // a new line: show it; a repaint never moves him
+  heldShown = shown;
+}
+
+function renderQueue() {
+  syncPriorityButton();
+  queueBox.replaceChildren();
+  renderRecovery();
+  if (queueUnavailable) {
+    paintHeld([]);
+    queueBox.hidden = false;
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn-mini';
+    retry.textContent = 'Held messages unavailable · Retry';
+    retry.onclick = () => resumeQueue();
+    queueBox.append(retry);
+    return;
   }
+  queueBox.hidden = !queueBox.childElementCount;
+  // Until a priority request settles, a refresh may still include its old row; a line being delivered is in the thread already.
+  paintHeld(queued.filter(q => !sending.has(q.request_id) &&
+    (q.request_id !== priorityInFlight?.id || q.conversation_id !== priorityInFlight?.cid)));
+}
+
+function validQueue(items, cid) {
+  return Array.isArray(items) && items.every(q => q?.conversation_id === cid
+    && typeof q.request_id === 'string' && q.request_id && typeof q.text === 'string'
+    && Array.isArray(q.attachments));
 }
 
 async function loadQueue() {
   const cid = window.cosHistory?.conversationId;
   if (!cid) return [];
+  const revision = ++queueRevision;
+  const current = () => window.cosHistory.conversationId === cid && revision === queueRevision;
   try {
-    const d = await fetch('/ui/queue?conversation_id=' + encodeURIComponent(cid), { cache: 'no-store' }).then(r => r.json());
-    if (window.cosHistory.conversationId === cid) { queued = Array.isArray(d.items) ? d.items : []; renderQueue(); }
-  } catch (_) { /* the line stays as last shown; nothing is sent from a guess */ }
-  return queued;
+    const response = await fetch('/ui/queue?conversation_id=' + encodeURIComponent(cid), { cache: 'no-store' });
+    if (!response.ok) throw new Error("queue_unavailable");
+    const d = await response.json();
+    if (!current()) return [];
+    if (!validQueue(d?.items, cid)) {
+      throw new Error('queue_mismatch');
+    }
+    queueUnavailable = false;
+    queued = d.items;
+    queuePause = d.pause || null;
+    renderQueue();
+    return queued;
+  } catch (_) {
+    // Unknown is not an empty queue. Never send past a possible earlier entry.
+    if (current()) {
+      queueUnavailable = true;
+      queued = [];
+      renderQueue();
+    }
+    return [];
+  }
 }
 
+const queueWrites = new Map();
 async function queueMessage(text, files) {
   const conversationId = window.cosHistory.conversationId;
+  const prior = queueWrites.get(conversationId);
+  if (prior) {
+    // Leave the later draft in its editor until the preceding save is known.
+    const version = draftVersion;
+    const originalFiles = JSON.stringify(files.map(f => [f.file_id, f.name]));
+    const saved = await prior;
+    if (!saved || version !== draftVersion || !window.cosHistory.ready ||
+        window.cosHistory.conversationId !== conversationId ||
+        sendInput.value.trim() !== text || attached !== files || uploading ||
+        JSON.stringify(attached.map(f => [f.file_id, f.name])) !== originalFiles) return;
+  }
+  const write = saveQueuedMessage(conversationId, text, files);
+  queueWrites.set(conversationId, write);
+  try { return await write; }
+  finally { if (queueWrites.get(conversationId) === write) queueWrites.delete(conversationId); }
+}
+
+let draftVersion = 0;
+sendInput.addEventListener?.('input', () => { draftVersion++; });
+document.addEventListener('cos:conversation', () => { draftVersion++; });
+
+async function saveQueuedMessage(conversationId, text, files) {
   const body = { conversation_id: conversationId, request_id: crypto.randomUUID(), text,
                  attachments: files.map(f => ({ file_id: f.file_id, name: f.name })) };
   sendInput.value = ''; attached = []; renderTray(); window.cosHistory.persistDraft();
@@ -669,56 +1023,108 @@ async function queueMessage(text, files) {
     const r = await fetch('/ui/queue', queueInit(body));
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'refused');
-    window.MiniMoiNotices?.clear('cos-queue');
-    if (window.cosHistory.conversationId === conversationId) { queued = d.items; renderQueue(); }
+    if (!validQueue(d?.items, conversationId) || !d.items.some(q => q.request_id === body.request_id)) {
+      // The POST may already have succeeded. Read back without repeating it.
+      const saved = window.cosHistory.conversationId === conversationId ? await loadQueue() : [];
+      if (!saved.some(q => q.request_id === body.request_id)) {
+        recoverSubmission(conversationId, text, files);
+        window.MiniMoiNotices?.show('cos-queue', 'Queue save unconfirmed. Check the original conversation before retrying.');
+        return;
+      }
+      if (window.cosHistory.conversationId !== conversationId) return;
+      if (window.cosHistory.ready && !window.cosTurnRunning && !window.cosHistory.pendingTurn) drainQueue();
+      return true;
+    }
+    if (window.cosHistory.conversationId === conversationId) {
+      window.MiniMoiNotices?.clear('cos-queue');
+      queueRevision++;
+      queueUnavailable = false;
+      queued = d.items;
+      renderQueue();
+      if (!window.cosTurnRunning && window.cosHistory.ready && !window.cosHistory.pendingTurn) drainQueue();
+    }
+    return true;
   } catch (e) {
-    if (!sendInput.value.trim()) sendInput.value = text;
-    if (!attached.length) { attached = files; renderTray(); }
-    window.cosHistory.persistDraft();
+    recoverSubmission(conversationId, text, files);
     window.MiniMoiNotices?.show('cos-queue', e.message === 'queue_full'
-      ? 'Five messages are already queued. Your draft is kept.'
-      : 'That message could not be queued. Your draft is kept.');
+      ? 'Five messages are already held. Your draft is kept.'
+      : 'Queue save unconfirmed. Check the original chat before retrying.');
   }
 }
 
 let draining = false;
+let drainRequested = false;
 async function drainQueue() {
-  if (draining) return;
+  if (draining) { drainRequested = true; return; }
   draining = true;
+  let rereads = 0;
   try {
     for (;;) {
       if (window.cosTurnRunning || window.cosHistory?.pendingTurn || !window.cosHistory?.ready) break;
-      const next = (await loadQueue())[0];
-      if (!next || window.cosTurnRunning) break;
+      const items = await loadQueue();
+      const next = items[0];
+      if (queuePause) break;                       // paused after a failure: only he resumes it
+      if (!next || window.cosTurnRunning || !window.cosHistory.ready || window.cosHistory.pendingTurn
+          || next.conversation_id !== window.cosHistory.conversationId) break;
+      // Plain lines that follow a plain line go with it, in order. The server ruled each line plain or not when it
+      // was held, and rules again when this is sent.
+      const rest = [];
+      if (next.plain === true) for (const q of items.slice(1)) { if (q.plain !== true) break; rest.push(q); }
       const id = window.cosHistory.adopt(next.request_id, next.text, next.attachments || []);
       if (!id) break;
-      queued = queued.slice(1); renderQueue();
-      if (!(await deliver(next.text, next.attachments || [], id))) { await loadQueue(); break; }   // a failed send stops the line
+      const batch = [next, ...rest];
+      for (const q of batch) sending.add(q.request_id);
+      renderQueue();
+      let sent;
+      try { sent = await deliver(next.text, next.attachments || [], id, rest, true); }
+      finally { for (const q of batch) sending.delete(q.request_id); }
+      if (sent === 'retry' && ++rereads <= 2) continue;
+      if (sent !== true) {
+        await loadQueue();
+        drainRequested = false; // A failed send stops the line.
+        break;
+      }
     }
-  } finally { draining = false; }
+  } finally {
+    draining = false;
+    if (drainRequested) {
+      drainRequested = false;
+      await drainQueue();
+    }
+  }
 }
 const resumeQueue = () => { if (window.cosHistory?.ready) loadQueue().then(drainQueue); };
+document.addEventListener('cos:conversation', () => {
+  queueRevision++;
+  queueUnavailable = false;
+  queuePause = null;
+  queued = [];
+  renderQueue();
+});
 document.addEventListener('cos:conversation-selected', resumeQueue);
 document.addEventListener('cos:history-ready', resumeQueue);       // first load: the line waiting from before a reload
-document.addEventListener('cos:chat-rendered', () => { if (queued.length && !window.cosHistory?.pendingTurn) drainQueue(); });
+// The history repaint replaces the thread: put the held lines back under it, with the words for what is running now.
+document.addEventListener('cos:chat-rendered', () => { renderQueue(); if (queued.length && !window.cosHistory?.pendingTurn) drainQueue(); });
 
 // ── Files from CoS (its outbox) ───────────────────────────────────────────────
 async function loadCosFiles() {
   const list = document.getElementById('cos-files-list');
   const note = text => { list.textContent = ''; const li = document.createElement('li'); li.className = 'muted'; li.textContent = text; list.appendChild(li); };
   try {
-    const d = await fetch('/ui/files').then(r => r.json());
+    const cid = window.cosHistory?.conversationId || '';
+    const d = await fetch(UI_BASE + 'files?conversation_id=' + encodeURIComponent(cid)).then(r => r.json());
+    if (cid !== (window.cosHistory?.conversationId || '')) return;
     if (!d.available) return note('Not available here yet.');
     if (!d.files.length) return note('Nothing yet. Ask CoS to save a result as a file.');
     list.textContent = '';
     for (const f of d.files) {
       const li = document.createElement('li');
       const a = document.createElement('a');
-      a.href = downloadHref(f.path);
+      a.href = downloadHref(f.path, f.conversation_id);
       a.setAttribute('download', f.name);
-      a.textContent = f.path;
+      a.textContent = f.revision ? f.name + ' @' + f.revision : (f.conversation_id ? f.name : f.path);
       li.appendChild(a);
-      li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + ' · ' + (f.modified || '').replace('T', ' ').slice(0, 16) + ' UTC'));
+      li.appendChild(document.createTextNode(' · ' + fmtBytes(f.bytes) + (f.modified ? ' · ' + f.modified.replace('T', ' ').slice(0, 16) + ' UTC' : '')));
       list.appendChild(li);
     }
   } catch (err) {
@@ -1053,7 +1459,7 @@ paintPending();
 setInterval(paintPending, 1500);
 void readDirect();
 </script>
-<script src="/static/cos-history-ui.js?v={{ founders_ui_version }}"></script>
+<script src="/static/cos-history-ui.js?v={{ founders_ui_version }}-priority1"></script>
 <script type="module">
 // The shared ⋯ menu (#661), as MC's: the owner's Voice, kept by MiniMoi for every device and chat; the Model follows it.
 import { initPartnerMenu } from '/founders-ui/partner-menu.js?v={{ founders_ui_version }}';

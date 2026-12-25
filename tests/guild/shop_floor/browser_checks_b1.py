@@ -2733,7 +2733,7 @@ def test_s1_stop_ends_it_and_says_what_it_cannot_save(browser, server, streaming
     if SHOTS:
         page.screenshot(path=f"{SHOTS}/s1-desktop-writing-with-stop.png")
     line.locator("[data-mc-stop]").click()
-    expect(line.locator('[data-slot="state"]')).to_have_text("Stopped")
+    expect(line.locator('[data-slot="state"]')).to_have_text("Stopped · partial answer not saved")
     expect(line).to_contain_text("A partial")                             # shown once, never kept
     expect(line).not_to_have_attribute("aria-busy", "true")
     platform = page.locator('[data-mc-thread] [data-kind="platform"]').last
@@ -3538,7 +3538,7 @@ def test_s4_desktop_signin_draft_chat_files_agent_and_pause(browser, server, roo
     ctx, page = _context(browser, server, 1440, 900)
     errors = _errors(page)
     go(page, f"{server['url']}/guild-next/guild/rooms")
-    expect(page.locator(".guild-subnav > [aria-current='page']")).to_have_text("Rooms")
+    expect(page.locator(".subnav-link[data-section=rooms][aria-current='page']")).to_have_text("Guildhall")
     # Signed in to mini-moi and nothing else: no Records sign-in is offered, and the draft is kept.
     expect(page.locator("[data-rm-blocked]")).to_be_hidden()
     assert "Sign in to Rooms" not in page.content() and "/app/records/\"" not in page.content()
@@ -5602,3 +5602,37 @@ def test_w19_each_message_has_a_keyboard_and_tap_reachable_details_control_and_t
         ctx.close()
     finally:
         services.mc, services.mc_health, services.mc_turns = saved
+
+
+def test_pr955_sync_applies_final_note_then_sleeps_until_reconnect(browser, server, floor, tmp_path):
+    """One real pending request, then a final report. Two idle poll periods must produce no sync."""
+    svc, helper, rid, ctx, page, restore = _ask_mc_once(browser, server, tmp_path)
+    try:
+        url = page.url
+        page.goto("about:blank")
+        calls = []
+        def observe(route):
+            response = route.fetch()
+            calls.append(response.json()["outstanding"])
+            route.fulfill(response=response)
+        page.route("**/agent-requests/sync", observe)
+        page.goto(url)
+        page.wait_for_selector("body[data-ready=true]")
+        expect(page.locator("[data-mc-thread]")).to_contain_text("Asked Claude Code")
+        assert helper("receipt", rid, "--as", "claude-code", "--session", "session-test").returncode == 0
+        assert helper("result", rid, "--as", "claude-code", "Tabs are fine.").returncode == 0
+        report = page.locator("[data-mc-thread] li", has_text="Claude Code's report")
+        expect(report).to_have_count(1, timeout=20000)
+        # An extra poll can see the receipt while the report is still being written.
+        assert calls[:-1] and all(n == 1 for n in calls[:-1]) and calls[-1] == 0
+        settled = calls.copy()
+        # agent_requests.js uses a 5000 ms poll interval. Wait through two intervals.
+        page.wait_for_timeout(11000)
+        assert calls == settled
+        with page.expect_response("**/agent-requests/sync"):
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+        assert calls == settled + [0]
+        expect(report).to_have_count(1)
+    finally:
+        ctx.close()
+        restore()

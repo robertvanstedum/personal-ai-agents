@@ -2,18 +2,18 @@
 
 Every ledger-enabled turn is recorded and claimed BEFORE it is dispatched:
 
-- one running turn per owner, across conversations, restarts and workers. A transaction-scoped
+- by default one running turn per owner, across conversations, restarts and workers. A transaction-scoped
   advisory lock orders the decision, and a partial unique index is the backstop;
 - a claim carries a random token and a generation. Only that token can extend the lease or
   finish the turn: no process id or worker name is authority;
 - a claim whose lease runs out is "unknown": its outcome is not known and the backend may still
   be working. It is never replayed. It sets a persisted pause (barrier) that only an
-  authenticated Continue naming that entry can lift;
+  authenticated Continue naming that entry can lift, and only in that conversation;
 - an entry that already exists is never dispatched again: a finished one returns its earlier
   content-free outcome, and a running one says so. A replay must match the entry exactly
   (owner, conversation, both ids, kind, files and topic items); anything else is refused;
 - a turn refused before dispatch is finished "not_sent" (no pause). A turn that failed or whose
-  outcome is unknown after dispatch pauses the owner's turns until Continue.
+  outcome is unknown after dispatch pauses that conversation until Continue. Other chats stay sendable.
 
 Nothing here stores a message, reply, file or topic text: only ids, states and outcomes. The
 lease clock is the database's, so host clock skew cannot shorten or extend a claim.
@@ -37,7 +37,10 @@ LEASE_S = 120                     # a claim without a heartbeat for this long is
 QUEUE_MAX = 5                     # waiting turns per owner (issue #346 P2)
 QUEUE_TTL_S = 24 * 3600           # a waiting turn not sent within this is expired (never sent)
 HEARTBEAT_S = 30
-TERMINAL = ("answered", "failed", "unknown", "not_sent", "cancelled", "expired")
+# 'joined': a held line answered together with the lines before it. Its entry names the turn that took it
+# (outcome.joined_to) and that turn lists its lines (outcome.lines); specs/in-flight-notes.md, section 5.
+TERMINAL = ("answered", "failed", "unknown", "not_sent", "cancelled", "expired", "joined")
+JOIN_MAX = 4                      # lines a turn may take after its own: five in all, as the queue holds
 FINISH_STATES = ("answered", "failed", "unknown", "not_sent", "cancelled")
 # A wake turn (mc_wake.py) is started by the platform, with no tools and voice only: nothing it does can still be
 # working on anything when it ends badly, so its unknown or failed end never pauses the owner's own turns. Its note id
@@ -53,6 +56,19 @@ KINDS = ("typed", "voice")
 
 class LedgerUnavailable(Exception):
     """The ledger could not be read or written; nothing was dispatched."""
+
+
+_CLAIM_INDEXES = frozenset({
+    "mc_one_class_claim", "mc_one_chat_claim", "mc_pair_first", "mc_pair_second",
+})
+
+
+def _claim_index_conflict(exc):
+    """A unique index refused a second live claim. That is busy, not an outage."""
+    if getattr(exc, "pgcode", None) != "23505" and type(exc).__name__ != "UniqueViolation":
+        return False
+    name = getattr(getattr(exc, "diag", None), "constraint_name", None)
+    return name in _CLAIM_INDEXES
 
 
 @dataclass(frozen=True)
@@ -79,6 +95,20 @@ def _default_connect(url: str):
     return psycopg2.connect(url, connect_timeout=4, options="-c statement_timeout=4000")
 
 
+# Send now puts a line ahead of the others: a conversation line (send_now) interrupts the reply, a platform command
+# (first) waits for it to end and then runs first. A failed turn the owner retries goes ahead as well. Among lines
+# sent ahead, the earlier one still goes first.
+_ORDER = ("(COALESCE(outcome->>'send_now', 'false') = 'true' OR COALESCE(outcome->>'first', 'false') = 'true' "
+          "OR COALESCE(outcome->>'retry', 'false') = 'true') DESC, id")
+# What a retried turn keeps of its record: the lines it took and whether it is a command sent first. Everything
+# that described the failed attempt, or bound it to a reply it interrupted, goes.
+_RETRY_KEEPS = ("lines", "first")
+
+
+def line_ids(entry: dict) -> list:
+    """The permanent ids (kept notes) of the lines a turn took, in order. One for an ordinary turn."""
+    found = (entry.get("outcome") or {}).get("lines")
+    return list(found) if isinstance(found, list) and found else [entry["note_request_id"]]
 _COLS = ("id, principal, conversation_id, note_request_id, turn_request_id, kind, attachment_ids, topic_refs, "
          "state, claim_generation, lease_until, queued_at, created_at, updated_at, outcome")
 
@@ -190,7 +220,11 @@ def _clean_refs(topic_refs) -> list:
 
 class TurnLedger:
     def __init__(self, database_url: Callable[[], str | None], *, connect: Callable | None = None,
-                 lease_s: int = LEASE_S, worker: str | None = None):
+                 lease_s: int = LEASE_S, worker: str | None = None, split: bool = False, pair: bool = False):
+        self.split = split is True
+        self.pair = pair is True
+        if self.pair and not self.split:
+            raise ValueError("pair requires split admission")
         self._database_url = database_url
         self._connect = connect or _default_connect
         self.lease_s = int(lease_s)
@@ -209,6 +243,23 @@ class TurnLedger:
         try:
             with conn:
                 with conn.cursor() as cur:
+                    if self.pair:
+                        cur.execute("LOCK TABLE guild.mc_turn_ledger IN ROW EXCLUSIVE MODE")
+                        cur.execute("SELECT to_regclass('guild.mc_pair_first') IS NOT NULL "
+                                    "AND to_regclass('guild.mc_pair_second') IS NOT NULL "
+                                    "AND to_regclass('guild.mc_one_chat_claim') IS NOT NULL")
+                        if not cur.fetchone()[0]:
+                            raise LedgerUnavailable("pair_schema_required")
+                        cur.execute("SET LOCAL minimoi.admission = 'chat_pair_v1'")
+                    elif self.split:
+                        # Serialize schema changes with the transaction. A reverted
+                        # schema cannot accept split queue or claim decisions.
+                        cur.execute("LOCK TABLE guild.mc_turn_ledger IN ROW EXCLUSIVE MODE")
+                        cur.execute("SELECT to_regclass('guild.mc_one_chat_claim') IS NOT NULL "
+                                    "AND to_regclass('guild.mc_one_class_claim') IS NOT NULL")
+                        if not cur.fetchone()[0]:
+                            raise LedgerUnavailable("split_schema_required")
+                        cur.execute("SET LOCAL minimoi.admission = 'split_v1'")
                     if principal is not None:
                         # One decision at a time per owner, across every worker.
                         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ("mc_turn:" + principal,))
@@ -218,6 +269,8 @@ class TurnLedger:
         except (ValueError, TypeError):
             raise
         except Exception as exc:
+            if _claim_index_conflict(exc):
+                raise
             raise LedgerUnavailable("unavailable") from exc
         finally:
             conn.close()
@@ -230,8 +283,9 @@ class TurnLedger:
                     "WHERE principal = %s AND state = 'claimed' AND lease_until < now() RETURNING " + _COLS, (principal,))
         released = [_entry(r) for r in cur.fetchall()]
         for e in (e for e in released if pauses(e)):
-            cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, 'unknown') "
-                        "ON CONFLICT (principal) DO NOTHING", (principal, e["id"]))
+            cur.execute("INSERT INTO guild.mc_turn_barrier (principal, conversation_id, ledger_id, reason) "
+                        "VALUES (%s, %s, %s, 'unknown') ON CONFLICT (principal, conversation_id) DO NOTHING",
+                        (principal, e["conversation_id"], e["id"]))
         return released
 
     # ── admission ─────────────────────────────────────────────────────────────
@@ -245,8 +299,7 @@ class TurnLedger:
             raise ValueError("unknown turn kind")
         return _clean_files(attachment_ids), _clean_refs(topic_refs)
 
-    @staticmethod
-    def _expire_waiting(cur, principal: str) -> int:
+    def _expire_waiting(self, cur, principal: str) -> int:
         """A waiting turn not sent within QUEUE_TTL_S of being queued is expired (reason queue_expired).
         The waiting turns queued after it are then cancelled (reason earlier_expired): a later
         message must never run without the earlier one it followed, and they did not themselves
@@ -254,8 +307,25 @@ class TurnLedger:
         cur.execute("UPDATE guild.mc_turn_ledger SET state = 'expired', updated_at = now(), "
                     "outcome = COALESCE(outcome, '{}'::jsonb) || '{\"reason\": \"queue_expired\"}'::jsonb "
                     "WHERE principal = %s AND state = 'queued' AND queued_at < now() - make_interval(secs => %s) "
-                    "RETURNING id", (principal, QUEUE_TTL_S))
-        expired = [r[0] for r in cur.fetchall()]
+                    "RETURNING id, conversation_id", (principal, QUEUE_TTL_S))
+        rows = cur.fetchall()
+        if rows:
+            # A turn that was put back with the lines it had taken: those lines waited as long and expire with it,
+            # each under its own id, so none is left recorded as taken by a turn that never ran.
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'expired', updated_at = now(), "
+                        "outcome = (COALESCE(outcome, '{}'::jsonb) - 'joined_to') || '{\"reason\": \"queue_expired\"}'::jsonb "
+                        "WHERE principal = %s AND state = 'joined' AND (outcome->>'joined_to')::bigint = ANY(%s)",
+                        (principal, [int(r[0]) for r in rows]))
+        if self.split:
+            cancelled = 0
+            for expired_id, cid in rows:
+                cur.execute("UPDATE guild.mc_turn_ledger SET state='cancelled', updated_at=now(), "
+                            "outcome=COALESCE(outcome,'{}'::jsonb) || jsonb_build_object('reason','earlier_expired') "
+                            "WHERE principal=%s AND conversation_id=%s AND state='queued' AND id>%s",
+                            (principal, cid, expired_id))
+                cancelled += cur.rowcount
+            return len(rows) + cancelled
+        expired = [r[0] for r in rows]
         if not expired:
             return 0
         cur.execute("UPDATE guild.mc_turn_ledger SET state = 'cancelled', updated_at = now(), "
@@ -263,11 +333,73 @@ class TurnLedger:
                     "WHERE principal = %s AND state = 'queued' AND id > %s", (principal, min(expired)))
         return len(expired) + (cur.rowcount or 0)
 
+    def _schedule(self, cur, principal):
+        """Read under the principal transaction lock. The queue is bounded by QUEUE_MAX."""
+        cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger "
+                    "WHERE principal=%s AND state='claimed' ORDER BY id", (principal,))
+        active = [_entry(row) for row in cur.fetchall()]
+        cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger "
+                    "WHERE principal=%s AND state='queued' ORDER BY " + _ORDER, (principal,))
+        waiting = [_entry(row) for row in cur.fetchall()]
+        if self.split:
+            # Each chat keeps its own order, with a line sent ahead (_ORDER) at its front, so Send now is next in its
+            # chat. Between chats, one that cannot start now ranks last: this list says who may go next, and must
+            # not be read as a line's place in its own chat (_position).
+            held = {row["conversation_id"] for row in active if self.pair or row["kind"] == "lead_review"}
+            by_chat = {}
+            for row in waiting:
+                by_chat.setdefault(row["conversation_id"], []).append(row)
+            waiting = []
+            while by_chat:
+                def rank(cid):
+                    row = by_chat[cid][0]
+                    return (cid in held, not (row.get("outcome") or {}).get("send_now"), row["id"])
+                cid = min(by_chat, key=rank)
+                waiting.append(by_chat[cid].pop(0))
+                if not by_chat[cid]:
+                    del by_chat[cid]
+        return active, waiting
+
+    def review_available(self, principal, cid):
+        """A scheduling hint only. Never claim, expire or settle a turn here."""
+        with self._tx(principal) as cur:
+            active, waiting = self._schedule(cur, principal)
+            return not self._blocked(active, cid, review=True) and not any(
+                self.pair or not self.split or row["conversation_id"] == cid for row in waiting)
+
+    def _position(self, cur, principal, ledger_id):
+        """The line's place among those it really waits behind, 1 is next: the lines of its own chat under split or
+        pair admission, where claim_queued orders each chat by itself; all the owner's lines otherwise."""
+        _, waiting = self._schedule(cur, principal)
+        if self.split:
+            chat = next(row["conversation_id"] for row in waiting if row["id"] == ledger_id)
+            waiting = [row for row in waiting if row["conversation_id"] == chat]
+        return next(i for i, row in enumerate(waiting, 1) if row["id"] == ledger_id)
+
     @staticmethod
-    def _position(cur, principal: str, ledger_id: int) -> int:
-        cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued' AND id <= %s",
-                    (principal, ledger_id))
-        return int(cur.fetchone()[0])
+    def _chat_barrier(cur, principal, conversation_id=None):
+        if conversation_id:
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier "
+                        "WHERE principal = %s AND conversation_id = %s", (principal, conversation_id))
+        else:
+            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier "
+                        "WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1", (principal,))
+        return _barrier(cur.fetchone())
+
+    def _blocked(self, active, cid, review=False, *, typed=True):
+        if self.pair:
+            if not active:
+                return None
+            if review or not typed or len(active) >= 2:
+                return active[0]
+            writer = active[0]
+            if writer["kind"] != "typed" or writer["conversation_id"] == cid:
+                return writer
+            return None
+        if not self.split:
+            return active[0] if active else None
+        from core.lead_wake.admission import conflicts
+        return conflicts(active, cid, review=review)
 
     def _existing(self, cur, principal, conversation_id, note_request_id, turn_request_id, kind, files, refs):
         """An entry already using these ids: its admission (never a new dispatch), or None."""
@@ -298,43 +430,46 @@ class TurnLedger:
         if _service_source is not None and kind != "lead_review":
             raise ValueError("service source requires service-origin kind")
         token = secrets.token_hex(16)
-        with self._tx(principal) as cur:
-            released = self._release_abandoned(cur, principal)
-            self._expire_waiting(cur, principal)
-            if _service_source is not None:
-                cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE principal=%s AND conversation_id=%s AND note_request_id=%s AND kind IN ('typed','voice')",
-                            (principal,conversation_id,_service_source))
-                origin = cur.fetchone()
-                # Continue lifts an owner pause; it does not prove that an
-                # unknown backend has stopped. Service work needs settlement.
-                if origin is None or origin[0] not in ("answered", "failed", "not_sent", "cancelled", "expired"):
-                    return Admission("busy", released=released)
-            known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, kind, files, refs)
-            if known is not None:
-                known.released = released
-                return known
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
-                        (principal,))
-            barrier = _barrier(cur.fetchone())
-            if barrier is not None:
-                return Admission("paused", barrier=barrier, released=released)
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'claimed'",
-                        (principal,))
-            active = cur.fetchone()
-            if active is not None:
-                return Admission("busy", entry=_entry(active), released=released)
-            cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
-            if int(cur.fetchone()[0]) > 0:
-                return Admission("queue_pending", released=released)
-            cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
-                        "kind, attachment_ids, topic_refs, state, claim_token, claim_generation, claimed_by, lease_until) "
-                        "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, 'claimed', %s, 1, %s, "
-                        "now() + make_interval(secs => %s)) RETURNING " + _COLS,
-                        (principal, conversation_id, note_request_id, turn_request_id, kind, json.dumps(files),
-                         json.dumps(refs), token, self.worker, self.lease_s))
-            entry = _entry(cur.fetchone())
-            return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
-                             released=released)
+        try:
+            with self._tx(principal) as cur:
+                released = self._release_abandoned(cur, principal)
+                self._expire_waiting(cur, principal)
+                if _service_source is not None:
+                    cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE principal=%s AND conversation_id=%s AND note_request_id=%s AND kind IN ('typed','voice')",
+                                (principal,conversation_id,_service_source))
+                    origin = cur.fetchone()
+                    # Continue lifts an owner pause; it does not prove that an
+                    # unknown backend has stopped. Service work needs settlement.
+                    if origin is None or origin[0] not in ("answered", "failed", "not_sent", "cancelled", "expired"):
+                        return Admission("busy", released=released)
+                known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, kind, files, refs)
+                if known is not None:
+                    known.released = released
+                    return known
+                barrier = self._chat_barrier(cur, principal, conversation_id)
+                if barrier is not None:
+                    return Admission("paused", barrier=barrier, released=released)
+                active, waiting = self._schedule(cur, principal)
+                review = kind == "lead_review"
+                blocked = self._blocked(active, conversation_id, review, typed=kind == "typed")
+                if blocked:
+                    return Admission("busy", entry=blocked, released=released)
+                mine = [row for row in waiting if row["conversation_id"] == conversation_id]
+                if mine or (not self.split and waiting):
+                    return Admission("queue_pending", released=released)
+                cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
+                            "kind, attachment_ids, topic_refs, state, claim_token, claim_generation, claimed_by, lease_until) "
+                            "VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, 'claimed', %s, 1, %s, "
+                            "now() + make_interval(secs => %s)) RETURNING " + _COLS,
+                            (principal, conversation_id, note_request_id, turn_request_id, kind, json.dumps(files),
+                             json.dumps(refs), token, self.worker, self.lease_s))
+                entry = _entry(cur.fetchone())
+                return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
+                                 released=released)
+        except Exception as exc:
+            if _claim_index_conflict(exc):
+                return Admission("busy")
+            raise
 
     def admit_service_review(self, *, principal, conversation_id, source_note_request_id, operation_id):
         """Host-only continuation on the same owner-wide lane, behind queued owner turns.
@@ -350,66 +485,163 @@ class TurnLedger:
 
     # ── the queue (P2): waiting turns, sent strictly in order ─────────────────
     def enqueue(self, *, principal: str, conversation_id: str, note_request_id: str, turn_request_id: str,
-                attachment_ids: list | None = None, topic_refs: list | None = None) -> Admission:
-        """Record a typed turn as waiting (state queued). Owner-wide FIFO; at most QUEUE_MAX waiting.
-        Nothing is dispatched here. An exact replay returns the same entry; a mismatch is refused."""
+                attachment_ids: list | None = None, topic_refs: list | None = None, send_now=False,
+                first=False) -> Admission:
+        """Record a typed turn as waiting (state queued), in order; at most QUEUE_MAX waiting (per chat under split
+        admission, per owner otherwise).
+        Nothing is dispatched here. An exact replay returns the same entry; a mismatch is refused.
+        ``send_now`` puts it ahead and binds the reply to interrupt. ``first`` (a platform command sent with Send
+        now) puts it ahead and binds nothing: the running reply is never stopped for it."""
         files, refs = self._validate(principal, conversation_id, note_request_id, turn_request_id, "typed",
                                      attachment_ids, topic_refs)
         with self._tx(principal) as cur:
             released = self._release_abandoned(cur, principal)
             self._expire_waiting(cur, principal)
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
-                        (principal,))
-            barrier = _barrier(cur.fetchone())          # the answer says whether the queue is held, replay or not
+            barrier = self._chat_barrier(cur, principal, conversation_id)
             known = self._existing(cur, principal, conversation_id, note_request_id, turn_request_id, "typed", files, refs)
             if known is not None:
                 known.released, known.barrier = released, barrier
                 return known
-            cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
-            if int(cur.fetchone()[0]) >= QUEUE_MAX:
-                return Admission("queue_full", released=released)
+            if self.split:
+                cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND conversation_id = %s AND state = 'queued'",
+                            (principal, conversation_id))
+            else:
+                cur.execute("SELECT count(*) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
+            if int(cur.fetchone()[0]) >= QUEUE_MAX + int(send_now is True or first is True):
+                return Admission("queue_full", released=released, barrier=barrier)
             cur.execute("INSERT INTO guild.mc_turn_ledger (principal, conversation_id, note_request_id, turn_request_id, "
                         "kind, attachment_ids, topic_refs, state, queued_at) "
                         "VALUES (%s, %s, %s, %s, 'typed', %s::jsonb, %s::jsonb, 'queued', now()) RETURNING " + _COLS,
                         (principal, conversation_id, note_request_id, turn_request_id, json.dumps(files), json.dumps(refs)))
             entry = _entry(cur.fetchone())
+            if first is True:
+                entry = self._prioritize(cur, principal, entry, interrupt=False)
+            elif send_now is True:
+                entry = self._prioritize(cur, principal, entry)
             return Admission("queued", entry=entry, position=self._position(cur, principal, entry["id"]),
                              barrier=barrier, released=released)
 
-    def claim_queued(self, principal: str, ledger_id: int) -> Admission:
-        """Claim the owner's next waiting turn, only if it is this one and nothing is running or paused."""
+    @staticmethod
+    def _prioritize(cur, principal, entry, *, interrupt=True):
+        # Bind only the typed claim visible at admission. A retry must never stop its successor.
+        # interrupt=False (a platform command): ahead of the others, bound to no running reply.
+        if (entry.get("outcome") or {}).get("send_now") or (entry.get("outcome") or {}).get("first"):
+            return entry
+        if not interrupt:
+            cur.execute("UPDATE guild.mc_turn_ledger SET outcome = COALESCE(outcome, '{}'::jsonb) || '{\"first\": true}'::jsonb "
+                        "WHERE id = %s AND principal = %s AND state = 'queued' RETURNING " + _COLS, (entry["id"], principal))
+            return _entry(cur.fetchone())
+        flags = {"send_now": True}
+        cur.execute("SELECT id, note_request_id FROM guild.mc_turn_ledger WHERE principal = %s "
+                    "AND conversation_id = %s AND state = 'claimed' AND kind = 'typed'",
+                    (principal, entry["conversation_id"]))
+        prior = cur.fetchone()
+        if prior:
+            flags.update(previous_id=int(prior[0]), previous_note=prior[1])
+        cur.execute("UPDATE guild.mc_turn_ledger SET outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                    "WHERE id = %s AND principal = %s AND state = 'queued' RETURNING " + _COLS,
+                    (json.dumps(flags), entry["id"], principal))
+        return _entry(cur.fetchone())
+
+    def promote(self, principal, ledger_id, *, interrupt=True):
+        with self._tx(principal) as cur:
+            self._release_abandoned(cur, principal)
+            self._expire_waiting(cur, principal)
+            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s "
+                        "AND id = %s AND state = 'queued'", (principal, ledger_id))
+            row = cur.fetchone()
+            if not row:
+                return None
+            entry = self._prioritize(cur, principal, _entry(row), interrupt=interrupt)
+            return entry, self._position(cur, principal, ledger_id)
+
+    def claim_queued(self, principal: str, ledger_id: int, together=()) -> Admission:
+        """Claim the owner's next waiting turn, only if it is this one and nothing is running or paused.
+
+        ``together``: ledger ids of held lines to answer in the same turn. Only those that are the very next waiting
+        entries, in that order, in the same conversation, typed, with no files or topic items and no Send now, are
+        taken; the first that is not ends the list. Each one taken ends in state 'joined' and the claimed entry's
+        outcome lists the notes of all its lines. The caller decides which lines are conversation; this method
+        guarantees order and that no line is taken twice. If the store refuses the new state, the turn is claimed
+        with its own line only."""
         if type(ledger_id) is not int or ledger_id <= 0:
             raise ValueError("ledger_id is required")
+        together = list(together or ())[:JOIN_MAX]
+        if any(type(i) is not int or i <= 0 for i in together):
+            raise ValueError("together takes ledger ids")
         token = secrets.token_hex(16)
-        with self._tx(principal) as cur:
-            released = self._release_abandoned(cur, principal)
-            self._expire_waiting(cur, principal)
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
-                        (principal,))
-            barrier = _barrier(cur.fetchone())
-            if barrier is not None:
-                return Admission("paused", barrier=barrier, released=released)
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'claimed'",
-                        (principal,))
-            active = cur.fetchone()
-            if active is not None:
-                return Admission("busy", entry=_entry(active), released=released)
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
-            row = cur.fetchone()
-            if row is None or _entry(row)["state"] != "queued":
-                return Admission("gone", entry=_entry(row) if row else None, released=released)
-            cur.execute("SELECT min(id) FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued'", (principal,))
-            if int(cur.fetchone()[0]) != ledger_id:
-                return Admission("not_next", entry=_entry(row), position=self._position(cur, principal, ledger_id),
+        try:
+            with self._tx(principal) as cur:
+                released = self._release_abandoned(cur, principal)
+                self._expire_waiting(cur, principal)
+                cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
+                row = cur.fetchone()
+                if row is None or _entry(row)["state"] != "queued":
+                    return Admission("gone", entry=_entry(row) if row else None, released=released)
+                entry = _entry(row)
+                barrier = self._chat_barrier(cur, principal, entry["conversation_id"])
+                if barrier is not None:
+                    return Admission("paused", barrier=barrier, released=released)
+                active, waiting = self._schedule(cur, principal)
+                if active and not self.split:
+                    return Admission("busy", entry=active[0], released=released)
+                blocked = self._blocked(active, entry["conversation_id"])
+                if blocked:
+                    return Admission("busy", entry=blocked, released=released)
+                if self.split:
+                    waiting = [w for w in waiting if w["conversation_id"] == entry["conversation_id"]]
+                if not waiting or waiting[0]["id"] != ledger_id:
+                    return Admission("not_next", entry=_entry(row), position=self._position(cur, principal, ledger_id),
+                                     released=released)
+                cur.execute("UPDATE guild.mc_turn_ledger SET state = 'claimed', claim_token = %s, "
+                            "claim_generation = claim_generation + 1, claimed_by = %s, "
+                            "lease_until = now() + make_interval(secs => %s), updated_at = now() "
+                            "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
+                            (token, self.worker, self.lease_s, ledger_id))
+                row = cur.fetchone()
+                if row is None:
+                    return Admission("gone", released=released)
+                entry = _entry(row)
+                if together and not (entry.get("outcome") or {}).get("lines"):
+                    entry = self._join(cur, principal, entry, waiting[1:], together)
+                return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
                                  released=released)
-            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'claimed', claim_token = %s, "
-                        "claim_generation = claim_generation + 1, claimed_by = %s, "
-                        "lease_until = now() + make_interval(secs => %s), updated_at = now() "
-                        "WHERE id = %s AND state = 'queued' RETURNING " + _COLS,
-                        (token, self.worker, self.lease_s, ledger_id))
-            entry = _entry(cur.fetchone())
-            return Admission("claimed", entry=entry, claim=Claim(entry["id"], token, entry["claim_generation"]),
-                             released=released)
+        except Exception as exc:
+            if _claim_index_conflict(exc):
+                return Admission("busy")
+            raise
+
+    @staticmethod
+    def _join(cur, principal, head, after, together):
+        """Give the claimed turn the held lines that follow it. Returns the turn's entry, with its lines if any
+        were taken. All or nothing inside a savepoint: a store that refuses leaves the turn with its own line."""
+        take = []
+        for row, wanted in zip(after, together):
+            if (row["id"] != wanted or row["conversation_id"] != head["conversation_id"] or row["kind"] != "typed"
+                    or row["attachment_ids"] or row["topic_refs"] or (row.get("outcome") or {}).get("send_now")
+                    or (row.get("outcome") or {}).get("first")):
+                break
+            take.append(row)
+        if (not take or head["kind"] != "typed" or (head.get("outcome") or {}).get("send_now")
+                or (head.get("outcome") or {}).get("first")):
+            return head
+        notes = [head["note_request_id"]] + [row["note_request_id"] for row in take]
+        cur.execute("SAVEPOINT held_lines")
+        try:
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'joined', updated_at = now(), "
+                        "outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                        "WHERE principal = %s AND state = 'queued' AND id = ANY(%s) RETURNING id",
+                        (json.dumps({"joined_to": head["id"]}), principal, [row["id"] for row in take]))
+            if len(cur.fetchall()) != len(take):
+                raise LookupError("a held line changed")
+            cur.execute("UPDATE guild.mc_turn_ledger SET outcome = COALESCE(outcome, '{}'::jsonb) || %s::jsonb "
+                        "WHERE id = %s AND state = 'claimed' RETURNING " + _COLS, (json.dumps({"lines": notes}), head["id"]))
+            joined = _entry(cur.fetchone())
+            cur.execute("RELEASE SAVEPOINT held_lines")
+            return joined
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT held_lines")
+            return head
 
     def requeue(self, claim: Claim) -> bool:
         """A turn claimed FROM the queue was refused before anything was sent (MC unavailable, a
@@ -428,14 +660,23 @@ class TurnLedger:
             return cur.fetchone() is not None
 
     def cancel(self, principal: str, ledger_id: int) -> dict:
-        """Cancel a waiting turn. Anything already claimed, finished or unknown cannot be cancelled."""
+        """Cancel a waiting turn. Anything already claimed, finished or unknown cannot be cancelled.
+        Lines the turn had taken (it was claimed with them and put back) are held again, never left as taken."""
         if type(ledger_id) is not int or ledger_id <= 0:
             raise ValueError("ledger_id is required")
         with self._tx(principal) as cur:
-            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'cancelled', updated_at = now() "
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'cancelled', updated_at = now(), "
+                        "outcome = CASE WHEN outcome IS NULL THEN NULL ELSE outcome - 'lines' END "
                         "WHERE id = %s AND principal = %s AND state = 'queued' RETURNING id", (ledger_id, principal))
             if cur.fetchone() is not None:
-                return {"result": "cancelled", "ledger_id": ledger_id}
+                # A turn that was put back with lines it had taken: he cancelled this one line. The others are
+                # held again, each by itself and in its own place, and the cancelled entry lists no lines.
+                cur.execute("UPDATE guild.mc_turn_ledger SET state = 'queued', updated_at = now(), "
+                            "outcome = NULLIF(outcome - 'joined_to', '{}'::jsonb) "
+                            "WHERE principal = %s AND state = 'joined' AND (outcome->>'joined_to')::bigint = %s RETURNING id",
+                            (principal, ledger_id))
+                released = [int(r[0]) for r in cur.fetchall()]
+                return {"result": "cancelled", "ledger_id": ledger_id, **({"released": released} if released else {})}
             cur.execute("SELECT state FROM guild.mc_turn_ledger WHERE id = %s AND principal = %s", (ledger_id, principal))
             row = cur.fetchone()
         return {"result": "not_queued", "ledger_id": ledger_id, "state": row[0] if row else None}
@@ -474,7 +715,7 @@ class TurnLedger:
         taken over changes nothing and returns False.
 
         not_sent: refused before anything was dispatched (no pause). failed or unknown: after
-        dispatch, which pauses the owner's turns until an authenticated Continue."""
+        dispatch, which pauses that conversation until an authenticated Continue."""
         if state not in FINISH_STATES:
             raise ValueError("unknown finish state")
         clean = _clean_outcome(outcome)
@@ -497,8 +738,9 @@ class TurnLedger:
                 return False
             entry = _entry(done)
             if state in ("failed", "unknown") and pauses(entry):
-                cur.execute("INSERT INTO guild.mc_turn_barrier (principal, ledger_id, reason) VALUES (%s, %s, %s) "
-                            "ON CONFLICT (principal) DO NOTHING", (principal, entry["id"], state))
+                cur.execute("INSERT INTO guild.mc_turn_barrier (principal, conversation_id, ledger_id, reason) "
+                            "VALUES (%s, %s, %s, %s) ON CONFLICT (principal, conversation_id) DO NOTHING",
+                            (principal, entry["conversation_id"], entry["id"], state))
             return True
 
     # ── a lost stream, settled on proof ───────────────────────────────────────
@@ -537,38 +779,82 @@ class TurnLedger:
         return True
 
     # ── owner view and Continue ───────────────────────────────────────────────
-    def status(self, principal: str, *, recent: int = 10) -> dict:
-        """The owner's running entry, pause, waiting entries in order and most recent entries (content-free)."""
+    def status(self, principal: str, *, recent: int = 10, conversation_id: str | None = None) -> dict:
+        """The owner's running entry, pause, waiting entries in order and most recent entries (content-free).
+
+        When conversation_id is set, pause and queued are that chat only so a
+        new chat is not held by another chat's failed turn or waiting notes.
+        """
         with self._tx(principal) as cur:
             released = self._release_abandoned(cur, principal)
             self._expire_waiting(cur, principal)
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'queued' "
-                        "ORDER BY id", (principal,))
-            waiting = [_entry(r) for r in cur.fetchall()]
-            cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND state = 'claimed'",
-                        (principal,))
-            running = cur.fetchone()
-            cur.execute("SELECT principal, ledger_id, reason, created_at FROM guild.mc_turn_barrier WHERE principal = %s",
-                        (principal,))
-            barrier = _barrier(cur.fetchone())
+            active, waiting = self._schedule(cur, principal)
+            running = next((r for r in active if not self.split or r["kind"] != "lead_review"), None)
+            if conversation_id:
+                barrier = self._chat_barrier(cur, principal, conversation_id)
+                waiting = [w for w in waiting if w["conversation_id"] == conversation_id]
+                running = next((r for r in active if r["conversation_id"] == conversation_id
+                                and (not self.split or r["kind"] != "lead_review")), None)
+            else:
+                barrier = self._chat_barrier(cur, principal)
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s ORDER BY id DESC LIMIT %s",
                         (principal, max(1, min(int(recent), 50))))
             entries = [_entry(r) for r in cur.fetchall()]
-        return {"running": _entry(running) if running else None, "pause": barrier,
+        pair_view = {}
+        if self.pair:
+            # Return the eligible head only as a hint. claim_queued rechecks
+            # capacity and priority under the owner lock after every poll.
+            head = waiting[0] if waiting else None
+            eligible = head and not barrier and not self._blocked(active, head["conversation_id"])
+            pair_view = {"running_chats": active, "ready_id": head["id"] if eligible else None}
+        return {"running": running, "pause": barrier, **pair_view,
+                **({"reviewing": next((r for r in active if r["kind"] == "lead_review"), None)} if self.split else {}),
                 "queued": waiting, "recent": entries, "released": released}
 
     def paused_entry(self, principal: str) -> dict | None:
-        """The ledger entry the owner's pause names (its conversation is where the paused turn and its Continue
-        are), or None when nothing is paused. Read-only: nothing is released, expired or lifted here (#690)."""
+        """The oldest pause's ledger entry (so a link can open that conversation), or None.
+        Other chats stay sendable. Read-only: nothing is released, expired or lifted here (#690)."""
         with self._tx(principal) as cur:
             cur.execute("SELECT " + _COLS + " FROM guild.mc_turn_ledger WHERE principal = %s AND id = "
-                        "(SELECT ledger_id FROM guild.mc_turn_barrier WHERE principal = %s)", (principal, principal))
+                        "(SELECT ledger_id FROM guild.mc_turn_barrier WHERE principal = %s ORDER BY created_at, ledger_id LIMIT 1)", (principal, principal))
             row = cur.fetchone()
         return _entry(row) if row else None
 
+    def retry_after(self, principal: str, ledger_id: int) -> dict:
+        """The owner retries the failed turn that paused this chat: it waits again, first, with the lines it took,
+        and the pause is lifted, in one transaction (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 6).
+
+        Only a turn recorded 'failed' whose pause says 'failed'. A turn whose outcome is unknown may have run, or
+        may still be running: it is refused ``unknown_outcome`` and is never sent again by the platform. Returns
+        {"result": "retrying" | "not_paused" | "unknown_outcome", ...}; nothing changes unless "retrying"."""
+        if type(ledger_id) is not int or ledger_id <= 0:
+            raise ValueError("ledger_id is required")
+        with self._tx(principal) as cur:
+            cur.execute("SELECT reason FROM guild.mc_turn_barrier WHERE principal = %s AND ledger_id = %s FOR UPDATE",
+                        (principal, ledger_id))
+            pause = cur.fetchone()
+            if pause is None:
+                return {"result": "not_paused"}
+            cur.execute("SELECT state, outcome, turn_request_id FROM guild.mc_turn_ledger WHERE principal = %s AND id = %s "
+                        "FOR UPDATE", (principal, ledger_id))
+            row = cur.fetchone()
+            if pause[0] != "failed" or row is None or row[0] != "failed":
+                return {"result": "unknown_outcome", "reason": pause[0]}
+            before = _json(row[1]) or {}
+            outcome = {**{k: before[k] for k in _RETRY_KEEPS if k in before},
+                       "retry": True, "retries": int(before.get("retries") or 0) + 1}
+            cur.execute("UPDATE guild.mc_turn_ledger SET state = 'queued', queued_at = now(), updated_at = now(), "
+                        "outcome = %s::jsonb WHERE principal = %s AND id = %s AND state = 'failed'",
+                        (json.dumps(outcome), principal, ledger_id))
+            if cur.rowcount != 1:
+                return {"result": "unknown_outcome", "reason": pause[0]}
+            cur.execute("DELETE FROM guild.mc_turn_barrier WHERE principal = %s AND ledger_id = %s", (principal, ledger_id))
+            return {"result": "retrying", "ledger_id": ledger_id, "retries": outcome["retries"], "turn_request_id": row[2],
+                    "message": "Retrying the failed message first. The messages held behind it follow."}
+
     def continue_after(self, principal: str, ledger_id: int) -> dict:
-        """Lift the owner's pause, only when it names this entry. The earlier work's outcome stays
-        unknown: it may have run, or may still be running."""
+        """Lift the pause that names this entry. Other chats were never held by it. The earlier
+        work's outcome stays unknown: it may have run, or may still be running."""
         if type(ledger_id) is not int or ledger_id <= 0:
             raise ValueError("ledger_id is required")
         with self._tx(principal) as cur:

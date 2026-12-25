@@ -111,3 +111,29 @@ def test_sending_a_queued_message_takes_it_out_of_the_line(cos, monkeypatch):
     # Sent once: queueing the same request again is refused rather than run twice.
     again = client.post("/ui/queue", json={"conversation_id": cid, "request_id": QUEUED, "text": "next"}, headers=OWNER_HEADERS)
     assert again.status_code == 409 and again.get_json()["error"] == "already_sent"
+
+
+def test_sidebar_activity_counts_only_current_owner_queue_and_deduplicates_claims(hist):
+    from flask import Flask
+    from domains.cos.history_api import create_blueprint
+
+    a, b = hist.ensure_default()["conversation_id"], hist.create("B")["conversation_id"]
+    hist.queue_add(OWNER, conversation_id=a, request_id=RID.format(1), text="queue secret")
+    hist.queue_add(OWNER, conversation_id=b, request_id=RID.format(2), text="queue secret")
+    hist.queue_add("other", conversation_id=b, request_id=RID.format(3), text="other queue")
+    tid = turn_id_for(RID.format(1))
+    hist.begin(send(a, tid))
+    app = Flask(__name__)
+    app.register_blueprint(create_blueprint(hist, resolve_owner=lambda req: req.headers.get("X-Owner")))
+    client = app.test_client()
+    url = "/ui/history/conversations"
+    def snapshot():
+        response = client.get(url, headers={"X-Owner": OWNER})
+        assert b"queue secret" not in response.data and b"other queue" not in response.data
+        return {row["conversation_id"]: (row["pending_count"], row["queued_count"])
+                for row in response.get_json()["items"]}
+    assert snapshot() == {a: (1, 0), b: (0, 1)}
+    assert all("queued_count" not in row and "pending_count" not in row
+               for row in client.get(url).get_json()["items"])
+    hist.answer(a, tid, "done")
+    assert snapshot() == {a: (0, 0), b: (0, 1)}

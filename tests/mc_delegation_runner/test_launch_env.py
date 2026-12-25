@@ -66,7 +66,7 @@ def test_the_environment_is_built_from_the_list_never_inherited():
 
 
 def test_the_extras_are_a_reviewed_list_each_with_its_reason():
-    assert set(L.EXTRA_ALLOW) == {"MINIMOI_AGENT_REQUESTS_DIR", "DISABLE_AUTOUPDATER", "LANG", "GIT_TERMINAL_PROMPT"}
+    assert set(L.EXTRA_ALLOW) == {"MINIMOI_AGENT_REQUESTS_DIR", "DISABLE_AUTOUPDATER", "LANG", "GIT_TERMINAL_PROMPT", "MINIMOI_THREAD"}
     for name, reason in L.EXTRA_ALLOW.items():
         assert isinstance(reason, str) and len(reason) > 20, name
         L.check_extra(name)                                       # every reviewed extra passes the policy's own checks
@@ -115,7 +115,7 @@ def test_refusal_ignores_case():
 
 
 def test_the_only_override_of_a_deny_pattern_is_the_ledger_folder():
-    assert L.DENY_OVERRIDES == {"MINIMOI_AGENT_REQUESTS_DIR"}
+    assert L.DENY_OVERRIDES == {"MINIMOI_AGENT_REQUESTS_DIR", "MINIMOI_THREAD"}
     env = L.child_env({"MINIMOI_AGENT_REQUESTS_DIR": "/ledger", "DISABLE_AUTOUPDATER": "1"}, environ={"HOME": "/h"})
     assert env == {"HOME": "/h", "MINIMOI_AGENT_REQUESTS_DIR": "/ledger", "DISABLE_AUTOUPDATER": "1"}
 

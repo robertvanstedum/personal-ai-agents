@@ -10,7 +10,7 @@ import pytest
 import requests
 from flask import Flask
 
-from test_worker import env  # noqa: F401
+from test_rooms_worker import env  # noqa: F401
 from test_cos_meeting_verifier import rig  # noqa: F401
 from worker_helpers import FakeRelay, Session
 from core.recent_talk import MeetingTalk
@@ -169,6 +169,25 @@ def test_what_was_said_while_a_guest_was_there_never_reaches_his_chats(met):
     m.e.say("Everyone, this is said after the guest left")
     idle(m)
     assert "after the guest left" in str(m.rows()) and "with a guest here" not in str(m.rows())
+
+
+def test_a_pending_invitation_does_not_keep_the_meeting_from_his_chats_and_joining_does(met):
+    """Only a member who has joined counts (specs/mm13-path2.md section 3)."""
+    m, guest = met, "rooms-worker-cos"
+    m.e.say("Everyone, this was said before the invitation")
+    idle(m)
+    with m.e.store.connect() as db:
+        db.execute("INSERT INTO members(room,actor,role) VALUES(?,?,'contributor')", (m.e.room, guest))
+        db.execute("INSERT INTO member_rsvp VALUES(?,?,'invited',NULL,NULL)", (m.e.room, guest))
+        m.e.store._event(db, m.e.room, "robert", "membership", f"{guest}: invited", guest)
+    m.e.say("Everyone, this is said while it waits")
+    idle(m)
+    assert "while it waits" in str(m.rows())
+    with m.e.store.connect() as db:
+        db.execute("UPDATE member_rsvp SET rsvp='accepted' WHERE actor=?", (guest,))
+    m.e.say("Everyone, this is said with the guest here")
+    idle(m)
+    assert "with the guest here" not in str(m.rows())
 
 
 @pytest.mark.parametrize("mode,speaker,text", [

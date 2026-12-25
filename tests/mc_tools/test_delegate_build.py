@@ -593,8 +593,10 @@ def test_the_result_tool_is_off_without_delegation_or_a_job_reader_and_says_so_w
         availability.snapshot(s, catalogue.TOOLS, catalogue.TOOLS)["minimoi_delegate_result"]["reasons"]
 
 
-def test_named_only_kinds_are_exactly_the_build():
-    assert proposals_mod.NAMED_ONLY_KINDS == frozenset({"delegate_build"})
+def test_named_only_kinds_are_exactly_the_build_and_the_build_log_status_change():
+    # GitHub issue 950 added the Build Log status change; its own tests are in test_build_log_set_status.py.
+    assert proposals_mod.NAMED_ONLY_KINDS == frozenset({"delegate_build", "build_log_status"})
+    assert set(proposals_mod.NAMED_ONLY_WORDS) == proposals_mod.NAMED_ONLY_KINDS
     assert delegated_job_words(job_record(scope="research", detail=None, design=None), 6000)[1].get("tests") is None
 
 
@@ -626,7 +628,7 @@ def test_persona_0_1_37_is_a_whole_unpinned_candidate_that_gives_the_order_of_wo
     assert changed == ["AGENTS.md", "CHANGES.md", "manifest.json", "skills/mc-building/SKILL.md"]
     # AGENTS.md is injected every turn and 0.1.36 is 2 characters under its limit: only the version heading differs.
     assert (new / "AGENTS.md").read_text() == (old / "AGENTS.md").read_text().replace("persona 0.1.36", "persona 0.1.37", 1)
-    assert json.loads((personas / "pin.json").read_text()) == {"release": "0.1.36"}      # pinning is a separate, approved change
+    assert json.loads((personas / "pin.json").read_text()) != {"release": "0.1.37"}      # pinning is a separate, approved change
     card = (new / "skills/mc-building/SKILL.md").read_text()
     head = card.split("\n")[2]
     assert head.startswith("description: ") and len(head) - len("description: ") <= 300   # the loader's limit

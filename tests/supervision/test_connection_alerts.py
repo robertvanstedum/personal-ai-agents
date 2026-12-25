@@ -523,3 +523,14 @@ def test_on_staging_the_note_never_claims_the_phone(services):
     line = CA.context_lines(ViewStore({"claude-code": mirror(30, fresh())}, {"claude-code": open_alert}),
                             {"MINIMOI_SUPERVISION_TELEGRAM_TO": "file"})[1]
     assert "Telegram written to the staging test file 23:58 CST" in line
+
+
+def test_staging_split_feed_does_not_reuse_old_claude_status():
+    from types import SimpleNamespace
+    from minimoi_portal.guild_ui.connection_alerts import context_lines
+    store = SimpleNamespace(connection_view=lambda: {"agents":{"claude-code":{"doc":{"state":"idle"}}}})
+    env = dict(MINIMOI_ENV="staging", MINIMOI_HANDOFF_13="1", MINIMOI_ROOM_STATUS_FEED="codex")
+    lines = context_lines(store, env)
+    assert "Claude Code room status unknown" in lines[1]
+    assert "last seen" not in lines[1]
+    assert "Codex" in lines[2]

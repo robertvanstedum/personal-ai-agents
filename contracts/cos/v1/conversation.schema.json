@@ -83,7 +83,24 @@
         "failure_code": { "type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]{0,63}$" },
         "channel": { "enum": ["web", "voice", "telegram"] },
         "audience": {"description": "cos_and_mc while MC is in the conversation (a participant_event joined, not yet left); the turn then belongs to the Room record too.", "enum": ["cos", "cos_and_mc"]},
-        "context_ref": { "$ref": "#/$defs/record_ref" }
+        "context_ref": { "$ref": "#/$defs/record_ref" },
+        "lines": {
+          "description": "The lines this turn took, in the order the owner sent them; the first is the turn's own request. One line for an ordinary typed turn, several when one turn answers lines he sent while an earlier reply was running. user_text is these texts joined by a blank line. Each request_id is answered by this turn and by no other. Absent on turns saved before this field and on turns that did not come from a typed line.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["request_id", "text", "attachments"],
+            "properties": {
+              "request_id": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$" },
+              "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+              "attachments": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 200 } },
+              "file_ids": { "description": "The ids of the files sent with this line, in the order of attachments.", "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 200 } }
+            }
+          }
+        }
       },
       "allOf": [
         { "if": { "properties": { "status": { "const": "answered" } } }, "then": { "properties": { "reply_text": { "type": "string" }, "answered_at": { "type": "string" }, "durable_ack_at": { "type": "string" } } } },

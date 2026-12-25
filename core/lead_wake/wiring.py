@@ -17,7 +17,7 @@ from services.partnership_tasks.charters import load_if_approved
 from services.helper_seats.spend import Ledger
 
 
-def install(app,*,environ,lead,host,access,start=True):
+def install(app,*,environ,lead,host,access,start=True,planning_factory=None):
     env=environ
     if env.get(lead.upper()+'_HELPER_RETURN')!='1':return None
     principal=env['LEAD_RETURN_PRINCIPAL']
@@ -49,13 +49,30 @@ def install(app,*,environ,lead,host,access,start=True):
     app.register_blueprint(blueprint(token=lambda:read_token(env['LEAD_RETURN_INGRESS_TOKEN_FILE']),
                                     inbox=WakeDestination(inbox,reader),publication=publication,access=access,
                                     access_token=(lambda:read_token(access_path)) if access_path else None))
+    planning = None
+    if planning_factory is not None:
+        if env.get('MINIMOI_ENV') != 'staging' or environment != 'dev' or env.get('MINIMOI_ROLE') != 'standby':
+            raise ValueError('planning wake requires staging standby')
+        planning = planning_factory(runtime)
+        if planning.runtime is not runtime:
+            raise ValueError('planning wake runtime mismatch')
+        app.extensions['planning_wake'] = planning
     stop=threading.Event()
     def consume():
         while not stop.is_set():
             with app.app_context():
                 try:runtime.pass_once()
                 except Exception:app.logger.warning('helper return pass unavailable')
+                if planning is not None:
+                    try:
+                        planning.after_pass()
+                    except Exception:
+                        app.logger.warning('planning refresh unavailable')
             stop.wait(5)
+        if planning is not None:
+            planning.driver.close()
     app.extensions['lead_return']={'runtime':runtime,'publication':publication,'stop':stop}
+    if start and planning is not None:
+        planning.worker.start()
     if start:threading.Thread(target=consume,name=lead+'-helper-return',daemon=True).start()
     return runtime

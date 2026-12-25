@@ -1,0 +1,5 @@
+FROM minimoi-staging/night-cos-parent:20261214
+COPY core/ /app/core/
+COPY domains/ /app/domains/
+ARG FLOW_SOURCE
+ENV MINIMOI_FLOW_SOURCE=$FLOW_SOURCE MINIMOI_COS_FLOW=1

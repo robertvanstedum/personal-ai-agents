@@ -1,26 +1,18 @@
-"""Owner approvals in Guildhall (#681 A/B; Lane G spec v0.2 changes 1-4).
+"""Approval cards and Guildhall: a meeting is talk only (owner, 24 December 2026; specs/mm13-path2.md section 3).
 
-Records owns a registry of the proposals MC and CoS publish into owner-private rooms. Routing reads the registry,
-never message text:
+No partner's card is posted in a meeting and none is answered there: cards live in the owner's private chats with MC and
+CoS. What stays here keeps that true for what is typed and for what was posted before:
 
-- **Publication.** A partner's committed reply may carry ``room_proposal`` (built by the partner's platform code, not
-  its model). Inside the commit's transaction Records checks the room is owner-private and the turn's addressee is
-  MC or CoS, inserts the row, and posts the card as a separate ``proposal`` event under the reply. A row cannot exist
-  without its card, and a card that was never published cannot be approved.
-- **Routing.** An owner message in an owner-private room that is exactly a room command (``parse``) and names a
-  published, unexpired code becomes an *action turn* for the row's partner, linked to the row. A code with no row,
-  or an expired one, gets a routing note and no turn: nobody is called.
-- **Decision.** The approval turn's committed reply carries ``room_decision``; Records records it once against the
-  row (``decided_turn_id``), so a replay after a restart finds the first decision.
-
-Authority stays with the partner's executor (MC's ToolProposals, CoS's owner confirm through the portal): Records
-only says which partner published which code here, and when.
+- ``route``: "yes P-XXXX" or "no P-XXXX" from the owner in a meeting calls nobody and changes no card. The page shows a
+  note that says where to answer it.
+- ``for_turn`` and ``decide``: an answer that was already queued when this rule came in still reaches the partner's
+  host, which refuses it, and the card stays open. ``room_proposals`` holds the cards posted until then.
 """
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS room_proposals(
@@ -33,9 +25,6 @@ CREATE TABLE IF NOT EXISTS room_approval_turns(
 """
 
 PARTNERS = {"mc": "MC", "cos": "CoS"}
-CODE = re.compile(r"^P-[A-Z0-9]{4}$")
-EXPIRY_S = 3600
-STATES = ("published", "confirmed", "cancelled", "expired", "failed", "refused")
 DECISIONS = {"confirmed", "cancelled", "failed", "refused"}
 # The whole message: an optional teammate name, yes or no, the code, an optional full stop. Nothing else.
 _COMMAND = re.compile(
@@ -70,92 +59,17 @@ def _iso(moment):
     return moment.isoformat()
 
 
-def owner_private(db, room, principal="robert"):
-    members = [r["actor"] for r in db.execute("SELECT actor FROM members WHERE room=?", (room,))]
-    return bool(members) and all(m in {principal, *PARTNERS} for m in members)
-
-
-def card_text(partner, code, summary, expires_at):
-    """The platform card. ``summary`` is the partner's own stored proposal text (MC's shown_text; CoS's outcome and
-    done-when), never the model's reply."""
-    at = datetime.fromisoformat(expires_at).astimezone(timezone.utc).strftime("%H:%M UTC")
-    return (f"Proposal {code} from {PARTNERS[partner]}:\n{summary}\n\n"
-            f"To approve, reply here: yes {code} (or no {code}). It expires at {at}.")
-
-
-def publish(db, store, turn, reply_event, proposal):
-    """Inside the commit's transaction. Raises ValueError (the reply is refused) when the proposal is malformed or
-    the room is not owner-private; the caller turns that into a 409."""
-    if not isinstance(proposal, dict) or set(proposal) != {"code", "source_ref", "payload_digest", "summary"}:
-        raise ValueError("room_proposal_invalid")
-    partner = turn["addressee"]
-    code, source_ref = proposal["code"], proposal["source_ref"]
-    digest, summary = proposal["payload_digest"], proposal["summary"]
-    if (partner not in PARTNERS or not isinstance(code, str) or not CODE.match(code)
-            or not isinstance(source_ref, str) or not 1 <= len(source_ref) <= 200
-            or not isinstance(digest, str) or not 8 <= len(digest) <= 100
-            or not isinstance(summary, str) or not summary.strip() or len(summary) > 6000):
-        raise ValueError("room_proposal_invalid")
-    if not owner_private(db, turn["room"]):
-        raise ValueError("room_proposal_not_private")
-    existing = db.execute("SELECT * FROM room_proposals WHERE room=? AND code=?", (turn["room"], code)).fetchone()
-    if existing is not None:
-        if (existing["partner"], existing["source_ref"], existing["payload_digest"]) == (partner, source_ref, digest):
-            return dict(existing)                       # the same card again (a recovery delivery): no second card
-        return None                                     # a code collision here: the card stays in its own app
-    moment = _now()
-    expires = _iso(moment + timedelta(seconds=EXPIRY_S))
-    card = store._event(db, turn["room"], partner, "proposal", card_text(partner, code, summary.strip(), expires),
-                        None, reply_event["id"], None, {"mode": "platform_card", "code": code})
-    db.execute("INSERT INTO room_proposals VALUES(?,?,?,?,?,?,?,?,?,'published',NULL,NULL,?,?)",
-               (turn["room"], code, partner, source_ref, digest, summary.strip(), card["id"], turn["id"], expires,
-                _iso(moment), _iso(moment)))
-    return {"code": code, "card_event": card["id"], "expires_at": expires}
-
-
-def _current(db, room, code):
-    row = db.execute("SELECT * FROM room_proposals WHERE room=? AND code=?", (room, code)).fetchone()
-    if row is not None and row["state"] == "published" and row["expires_at"] <= _iso(_now()):
-        db.execute("UPDATE room_proposals SET state='expired',updated=? WHERE room=? AND code=?",
-                   (_iso(_now()), room, code))
-        row = db.execute("SELECT * FROM room_proposals WHERE room=? AND code=?", (room, code)).fetchone()
-    return row
-
-
-def route(meetings, db, room, event, meeting, recipients_or_target=None):
-    """Called first for an owner message. True when it was a room command and has been handled (a turn for the
-    publishing partner, or a routing note); False to route the message as usual."""
+def route(db, room, event, meeting):
+    """Called first for an owner message. True when it was an answer to a card, which is noted and goes to nobody; False
+    to route the message as usual."""
     if meeting.get("kind") == "proof":
         return False
     parsed = parse(event["body"])
-    if parsed is None or not owner_private(db, room):
+    if parsed is None:
         return False
-    kind, code, named = parsed
-    chosen = recipients_or_target if isinstance(recipients_or_target, list) else (
-        [recipients_or_target] if recipients_or_target else [])
-    chosen = [c.lower() for c in chosen if isinstance(c, str) and c.lower() not in ("everyone", "all")]
-    if named is None and len(chosen) == 1 and chosen[0] in PARTNERS:
-        named = chosen[0]                               # "To: MC" counts like "MC, yes P-XXXX"
-    row = _current(db, room, code)
-
-    def note(disposition, label=code):
-        db.execute("INSERT OR IGNORE INTO routing_notes VALUES(?,?,?,?,?,?)",
-                   (room, event["seq"], label.lower(), label, disposition, _iso(_now())))
-        db.execute("UPDATE meetings SET cursor=MAX(cursor,?),updated=? WHERE room=?", (event["seq"], _iso(_now()), room))
-        return True
-
-    if row is None or (named is not None and named != row["partner"]):
-        return note("no_such_proposal")
-    if row["state"] == "expired":
-        return note("proposal_expired")
-    if row["state"] != "published":
-        return note("proposal_already_" + row["state"])
-    refused = meetings.ineligible(db, room, row["partner"])
-    if refused:
-        return note(refused, PARTNERS[row["partner"]])
-    turn = meetings.queue_turn(db, room, row["partner"], event["seq"], 1)
-    db.execute("INSERT INTO turn_order VALUES(?,?,?,?,?,NULL,NULL)", (turn, event["id"], 0, None, _iso(_now())))
-    db.execute("INSERT INTO room_approval_turns VALUES(?,?,?,?)", (turn, room, code, kind))
+    code = parsed[1]
+    db.execute("INSERT OR IGNORE INTO routing_notes VALUES(?,?,?,?,?,?)",
+               (room, event["seq"], code.lower(), code, "answer_in_private_chat", _iso(_now())))
     db.execute("UPDATE meetings SET cursor=MAX(cursor,?),updated=? WHERE room=?", (event["seq"], _iso(_now()), room))
     return True
 

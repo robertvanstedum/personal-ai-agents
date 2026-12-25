@@ -29,16 +29,18 @@ from .binding import TurnBinding
 PROPOSAL_CAPABILITIES = ("guest.propose_reject", "issue.propose_comment", "issue.propose_data_repair",
                          "issue.propose_create", "issue.propose_update",
                          "lessons.propose", "delegate.propose_research", "access.propose_invite",
-                         "delegate.propose_build")
+                         "delegate.propose_build",
+                         "guild.build_log.propose_status")      # GitHub issue 950: MC asks; only the owner's yes changes it
 # Consequential effects: one exact owner approval each. delegate.start_research queues a capped request;
 # spend admission stays with the delegation runner, which enforces the job's cap or refuses it.
 EXACT_CAPABILITIES = ("lessons.adopt", "guest.reject_request", "issue.comment", "issue.create_data_repair",
                       "issue.create", "issue.update", "delegate.start_research",
                       "delegate.start_build",
-                      "access.invite_user")
+                      "access.invite_user",
+                      "guild.build_log.set_status")              # GitHub issue 950: cancelled, superseded or deferred only
 # Tier 2 (spec §8.2): ordinary private actions with read-back and undo, done at once under the owner-approved
 # installation policy for the current owner request; no exact approval, zero spend.
-STANDING_CAPABILITIES = ("planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
+STANDING_CAPABILITIES = ("planning.initiative.write", "team.repository.save", "work.artifact.save", "host.career.synthetic", "agent.contact.existing", "agent.watch", "agent.ask.owner_note", "agent.ask.own_words", "owner.escalate", "host.artifacts.create", "host.conversation.export", "lessons.keep_preference", "lessons.revoke_preference", "work.record_gap", "work.withdraw_gap",
                          "owner.telegram.send",          # #789: one Telegram to Robert's own chat, on his request
                          "guild.build.publish_update", "guild.build_log.add", "guild.build_log.add_to", "agent.request.typed", "agent.request.withdraw",
                          "guild.board.note.create", "guild.board.note.update", "guild.board.operation.undo",

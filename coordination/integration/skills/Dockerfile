@@ -1,0 +1,4 @@
+FROM minimoi-staging/night43:20261214
+COPY core/ /app/core/
+ARG FLOW_SOURCE
+ENV MINIMOI_FLOW_SOURCE=$FLOW_SOURCE

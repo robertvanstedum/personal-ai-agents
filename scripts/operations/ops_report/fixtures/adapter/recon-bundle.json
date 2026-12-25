@@ -1,0 +1,31 @@
+{
+  "as_of": "2026-12-17T18:00:00Z",
+  "stale_after_s": 120,
+  "missing_sources": ["served_model", "plan_sign_in", "provider usage"],
+  "attempts": [
+    {"attempt": "u1", "outcome": "unresolved"},
+    {"attempt": "u2", "outcome": "ok"}
+  ],
+  "settlements": [
+    {"settlement_id": "s1", "delivery_id": "d1", "attempt": "t2", "spend_micros": 3200, "monitor": "down"},
+    {"settlement_id": "s1", "delivery_id": "d9", "attempt": "t2", "spend_micros": 3200, "monitor": "down"}
+  ],
+  "receipts": [
+    {"instance": "i1", "event": "e", "ask": "one", "spend_micros": 100},
+    {"instance": "i1", "event": "e", "ask": "two", "spend_micros": 100}
+  ],
+  "restart_events": [
+    {
+      "instance": "i1",
+      "event": "e1",
+      "kind": "committed",
+      "work": "w",
+      "ask": "a",
+      "source_at": "2026-12-17T17:00:00Z",
+      "attempt": null,
+      "spend_micros": null,
+      "resolved": false
+    }
+  ],
+  "heartbeats": []
+}

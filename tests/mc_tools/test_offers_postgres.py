@@ -41,6 +41,11 @@ class OfferTests(Base, unittest.TestCase):
 
     # ── A04: display crash windows, on the implemented admission and approval paths ──────────────────────────────
 
+    def cards(self):
+        """The page's notes without refusal notices: those appear only when the database has the refusals table, which
+        another test file creates, so counting them would make the result depend on what ran before."""
+        return [key for _, key in self.page if not key.startswith("tool-refusal-")]
+
     def test_a04_crash_after_commit_before_the_note_leaves_an_offer_nobody_can_approve(self):
         def crash(*a):
             raise Crash()
@@ -137,7 +142,7 @@ class OfferTests(Base, unittest.TestCase):
         self.assertEqual(self.offer()["status"], "needs_confirmation")
         self.assertEqual(self.offer()["code"], "one_proposal_per_turn")
         self.assertEqual(self.one("SELECT count(*) FROM guild.mc_tool_proposals")[0], 1)
-        self.assertEqual(len(self.page), 1)
+        self.assertEqual(len(self.cards()), 1)
 
     def test_a21_a_legacy_offer_is_never_approvable(self):
         with self.connect() as conn, conn.cursor() as cur:
@@ -186,7 +191,7 @@ class OfferTests(Base, unittest.TestCase):
             t.join()
         self.assertEqual(sorted(r["status"] for r in results), ["needs_confirmation", "refused", "refused", "refused"])
         self.assertEqual(self.one("SELECT count(*) FROM guild.mc_tool_proposals WHERE state='pending'")[0], 1)
-        self.assertEqual(len(self.page), 1)
+        self.assertEqual(len(self.cards()), 1)
 
     def test_a03_the_database_also_refuses_a_second_pending_offer(self):
         self.offer()

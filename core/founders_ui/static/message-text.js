@@ -52,12 +52,12 @@
   }
 
   // [words](address) on one line. An http(s) address, or one of the read-only pages the platform's own text links to
-  // (Master Craftsman's chat /guild-next/guild/build?c=…, a Board note, Chief of Staff's page /app/cos), becomes a
-  // new-tab link. Any other address (another site path, an API or action route, javascript:, data:, //host, …) shows the
+  // (Master Craftsman's chat /guild-next/guild/build?c=…, a Board note, Chief of Staff's page /app/cos, a read-only agent report), becomes a
+  // new-tab link. Any other address (another site path, another API or action route, javascript:, data:, //host, …) shows the
   // words alone, never the raw Markdown. The words are text only, so no markup and no link inside a link. The page list
   // is the same as Master Craftsman's (markdown_render.py _BOARD_NOTE_HREF and _SITE_PAGE_HREF): the partners are twins.
   const HTTP_HREF = /^https?:\/\/[^\s\/\\][^\s]*$/i;
-  const SITE_PAGE_HREF = /^(?:\/guild-next\/guild\/build(?:\?c=[A-Za-z0-9._:-]{1,96})?|\/guild-next\/guild\/board\?note=[1-9][0-9]{0,18}|\/app\/cos)$/;
+  const SITE_PAGE_HREF = /^(?:\/guild-next\/guild\/build(?:\?c=[A-Za-z0-9._:-]{1,96})?|\/guild-next\/guild\/board\?note=[1-9][0-9]{0,18}|\/app\/cos|\/guild-next\/api\/v1\/conversations\/(?:shop-floor-thread|c-[0-9a-f]{12})\/agent-requests\/r-[0-9a-f]{20,40}\/report)$/;
   function markdownLink(text, i) {
     const lineEnd = text.indexOf('\n', i) === -1 ? text.length : text.indexOf('\n', i);
     const close = text.indexOf('](', i + 1);

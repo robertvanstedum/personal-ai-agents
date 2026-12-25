@@ -1,0 +1,23 @@
+# Package 43 · isolated MiniMoi staging service
+
+Robert authorized staging merge, push and deployment on 14 December 2026. Production remains gated. Use the private staging integration branch. The public application base and the private native component remain separately versioned.
+
+Run a separate copy of the MiniMoi portal and CoS on the active staging host. No shared account mounts, scheduler, public listener, internet access or paid models. Use one dedicated PostgreSQL cluster, five separate login roles, independent random passwords and synthetic conversation histories. Provision once under the installation identity. Only role credentials and synthetic portal users belong in runtime storage. A restart must reopen the same route and history without extending the seven-day grant. Limit the host to 24 cases. Use the operator smoke client inside the isolated service to log in separately, submit an internal review, check approval privacy, verify a digest and confirm one delivered note. A restart check must read the same evidence without resubmitting work.
+
+Roll back by stopping the dedicated portal and database containers. Preserve both private volumes and disable new access. Never reconnect a stale restored session store. Follow the session continuity procedure before a restore. Shared MiniMoi traffic continues on its existing portal throughout. This release does not enable personal accounts or route real work.
+
+## Operator procedure
+
+Use only the active staging host and the private operator directory `/opt/minimoi-staging/operators/native43-host2-20261214`. It contains the staging subdirectory, the pinned patch, manifest, checker and the verified wheel under wheel/. The build verifies the original archive, dependency images and wheel and applies the host patch to a separate extracted copy. There are no app mounts from the shared installation. The native client uses five role logins. The separate application login has no coordination schema usage. Only bootstrap commands mount the database administrator file into a one-shot application container.
+
+For a fresh installation use `bash staging/build.sh`, then `bash staging/deploy.sh` with each argument in order: `init`, wait for PostgreSQL readiness on /socket, `provision`, `host-login`, `start`, wait for the internal portal and run `check create` once. The initializers deliberately refuse existing state. Investigate partial initialization before taking recovery action. No startup job renews the grant. The server is a single-host, loopback-only Dev process running both Flask applications with scheduling suppressed. No public or shared staging web link is configured. The synthetic operator client runs inside that container.
+
+For an existing installation use `bash staging/deploy.sh check read`. This signs in and out of five trial accounts and verifies prior delivery. It never submits another review. Use `stop` to quiesce the pair and `resume` to start retained containers in order. Recheck after service readiness. A stopped pair retains data and credentials in the restricted staging state directory. Do not re-run the bootstrap commands for recovery.
+
+## AWS evidence · 14 December 2026
+
+- Exact base archive commit 654f5e5d4f82b2c756cfdd24a0491c50be6b8291. Native component ff6a618bcfb07570bcafcb19dbf1b091131cb213. All 14 host paths matched. Application image sha256:e8854cb36cf409261f7e290af71e47ba78bf8b3e05848165d559a1258d9ef63c.
+- Initial build found unreadable extracted files under the unprivileged runtime. The corrected build makes source readable inside the private package. First startup revealed a missing application DSN. Provisioned the distinct application identity and retained the stopped initial container. The successful run did not reinitialize the route.
+- Systems Manager 573c9f28-c5d5-497c-a4d0-a404d917f2db completed the synthetic HTTP walkthrough. Case a39eb16d-c71f-5fd3-af23-0b1a01f4dcf8 had eight events and one original CoS note. Approval was hidden from all four other seats.
+- Systems Manager 4e4e66fd-555a-420b-bca4-1bdaf64496b0 stopped and resumed both containers and verified that same case, history and delivery count. The settings checksum was unchanged. Five client logins and logouts succeeded again. Both containers reported network mode none. The shared portal and scheduler remained on 4a645ad1aa5e and 08ad8a7943b1. The synthetic grant expires 21 December 2026 at 18:00:33 UTC.
+- Independent staging review identified the need for the resume procedure. The restart test exercised it. The five-seat browser run remains local evidence. AWS testing used HTTP clients with synthetic accounts.

@@ -278,6 +278,9 @@ def view(environ, *, prefix="", user=None, without=(), cos_session=None, ledger_
                ("notices", read_notices),
                ("agent_requests", lambda: read_agent_requests(prefix, ledger_root)),
                ("send_cards", lambda: read_send_cards(prefix, ledger_root))]
+    from . import escalations
+    if escalations.on():
+        readers.append(("escalations", lambda: escalations.for_owner(f"{prefix}/guild/threads")))
     readers = [(n, r) for n, r in readers if n not in without]
     partial = []
 

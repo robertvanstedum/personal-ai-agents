@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from test_worker import env, _load, BACKEND  # noqa: F401  (env is a fixture)
+from test_rooms_worker import env, _load, BACKEND  # noqa: F401  (env is a fixture)
 from worker_helpers import FakeRelay, Session
 from services.rooms_worker.journal import TurnJournal
 from services.rooms_worker.worker import Worker

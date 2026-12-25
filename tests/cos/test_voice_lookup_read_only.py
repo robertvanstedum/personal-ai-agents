@@ -1,15 +1,19 @@
 """A spoken lookup's CoS turn may only read (Robert, 8 Nov 2026: "I don't need you to ask me for permission to read
 things, maybe just to write things"). Its binding is kept read-only, and the bound listener refuses every operation
 that changes anything before it is admitted."""
+import hashlib
 import sqlite3
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from domains.cos import tool_listener  # noqa: E402
 from domains.cos.binding import BindingStore, TurnBinder  # noqa: E402
-from test_cos_tool_listener import RUN, USER, rig, tool  # noqa: E402,F401  (fixture)
+from test_cos_tool_listener import RUN, TOKEN, USER, StoreWriter, rig, sealed, tool  # noqa: E402,F401  (fixture)
 
 
 def lookup(bindings, turn="t1", run=1, read_only=True):
@@ -66,8 +70,47 @@ def test_an_older_bindings_file_gains_the_column(tmp_path):
 
 def test_only_reading_operations_pass_on_a_lookup():
     # cos_tasks reads joined on 10 Nov (0690fcf3, work modes): status, helper results and work lookups change nothing.
-    # Repository and Planning Studio reads and their receipts joined on 28 Nov (6701b405, 5c8abcea). The matching
-    # writes (repository_save, planning_write) stay out: a spoken lookup changes nothing.
+    # Repository and Planning Studio reads and their receipts joined on 28 Nov (6701b405, 5c8abcea). Harbor lookup
+    # (cos_shared_lookup) is a read. The matching writes (repository_save, planning_write) stay out.
     assert tool_listener.READ_OPERATIONS == {"cos_tasks": {"status", "helper_result", "work_find", "work_read", "initiative_list", "initiative_read", "initiative_find", "initiative_doc_read",
                                                            "repository_catalog", "repository_list", "repository_read", "repository_receipt", "planning_read", "planning_receipt"},
-                                             "cos_actions": {"list", "get"}, "cos_board": {"read", "list", "result"}, "cos_vault": {"search"}}
+                                             "cos_actions": {"list", "get"}, "cos_board": {"read", "list", "result"}, "cos_vault": {"search"},
+                                             "cos_shared_lookup": {"lookup"}}
+
+
+def begin_meeting(bindings, scope, turn="m2"):
+    assert TurnBinder(bindings).begin(
+        turn_id=turn, session_user=USER, agent_entry="cos-meeting", conversation_id="room", meeting_scope=scope,
+        binding={"origin": "meeting", "principal": "robert", "audience": "room", "claim_id": "c", "room_generation": "g",
+                 "read_only": False}) == turn
+    assert bindings.attach_run(turn, RUN.format(9))
+
+
+@pytest.mark.parametrize("scope", ["owner_private", "workshop"])
+def test_a_meeting_reads_and_refuses_a_change_in_its_own_words(rig, scope):
+    """Talk only (specs/mm13-path2.md section 3), whatever the caller passed."""
+    client, bindings, writer = rig
+    begin_meeting(bindings, scope)
+    ask = lambda args, call: tool(client, args, run=9, call=call, agent="cos-meeting",
+                                  session=f"agent:cos-meeting:openai-user:{USER}")
+    assert ask({"operation": "list"}, "r1")["status"] == "done"
+    refused = ask({"operation": "open", "title": "Prepare deck"}, "w1")
+    assert refused["code"] == "read_only" and "Nothing is changed from a meeting" in refused["message"]
+    assert writer.docs("cos.in_flight") == []
+
+
+@pytest.mark.parametrize("scope", ["owner_private", "workshop"])
+def test_a_meeting_reaches_no_task_change_and_every_task_read(tmp_path, scope):
+    from domains.cos.task_tools import ARGS
+    served, bindings = [], BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
+    bindings.start_epoch("e1")
+    tasks = SimpleNamespace(serve=lambda b, op, args: served.append(op) or {"status": 200, "body": {"message": "ok"}})
+    client = tool_listener.create_app(bindings=bindings, writer=StoreWriter(tmp_path / "store", "dev"), wait_s=0, task_tools=tasks,
+                                      token_sha256=hashlib.sha256(TOKEN.encode()).hexdigest()).test_client()
+    head = lambda call: sealed(run=9, call=call, agent="cos-meeting", session=f"agent:cos-meeting:openai-user:{USER}")
+    client.post("/internal/cos/v1/instance", json={"instance": head("x")["X-CoS-Instance"]}, headers=head("x"))
+    begin_meeting(bindings, scope)
+    call = lambda op, n: client.post("/internal/cos/v1/tools/cos_tasks", json={"arguments": {"operation": op}}, headers=head(f"c{n}")).json
+    changes = sorted(set(ARGS) - tool_listener.READ_OPERATIONS["cos_tasks"])
+    assert "propose" in changes and {call(op, n)["code"] for n, op in enumerate(changes)} == {"read_only"} and served == []
+    assert call("status", "read")["status"] == "done" and served == ["status"]

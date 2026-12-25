@@ -37,14 +37,43 @@ OWNER_WORDS = {
     "register_busy": "The work register was busy, so nothing was saved.",
     "register_refused": "The work register did not accept it.",
     "build_log_refused": "The Build Log refused it, so nothing was added.",
+    "thread_reference_invalid": "That is not a work thread reference, so nothing was read.",
+    "thread_not_found": "Master Craftsman is on no work thread with that reference.",
+    "thread_message_not_found": "The work thread has no message with that number.",
+    "note_reference_invalid": "That is not a note's reference, so nothing was read.",
+    "note_not_found": "The copy of the agents' notes here has no note with that reference.",
+    "thread_not_lead": "Master Craftsman does not lead that work thread, so nothing was sent.",
+    "thread_not_open": "That work thread is stopped or concluded, so nothing was sent.",
+    "thread_ask_refused": "The work thread did not take the ask, so nothing was sent.",
+    "thread_ask_unconfirmed": "It could not be confirmed whether the ask reached the work thread.",
+    "escalations_off": "Escalations are not switched on here, so nothing was raised.",
+    "escalation_limit": "Master Craftsman raised as many as he can in an hour, so this one was not raised.",
+    "escalation_not_found": "There is no escalation with that number.",
+    "escalation_closed": "That escalation is already settled.",
+    "escalation_by_rule": "The platform raised that escalation and settles it itself.",
+    "escalation_not_yours": "Master Craftsman can close or re-level only what he raised.",
+    "escalation_refused": "The escalation record did not take it, so nothing changed.",
+    "escalation_unconfirmed": "It could not be confirmed whether the escalation was recorded.",
+    "next_steps_off": "Next steps are not switched on here, so nothing was sent.",
+    "work_requests_off": "Work requests are switched off here, so an agent can only answer, and nothing was sent.",
+    "work_request_unsuitable": "A reply to an agent's question and a paired check can't be a work request, so nothing was sent.",
+    "agent_unavailable": "An agent it named can't be asked here, so nothing was sent.",
     "not_found": "What was asked for was not found.",
     "rate_limited": "The service's request limit is reached.",
     "unreachable": "The service could not be reached.",
     "not_permitted": "Master Craftsman has no access to that.",
     "unauthenticated": "The service did not accept the sign-in.",
     "unreadable": "The service's answer could not be read.",
+    "artifact_id_unknown": "The save named a working document that does not exist, so that attempt saved nothing.",
+    "artifact_id_missing": "The save did not say which working document to revise, so that attempt saved nothing.",
+    "artifact_revision_conflict": "The save did not match the document's current revision, so that attempt saved "
+                                  "nothing and the document is unchanged.",
+    "tool_meeting_read_only": "Nothing is changed from a meeting. Ask for it in your private chat with MC, and confirm it there.",
     "source_changed": "What was asked for does not match what GitHub holds now, so nothing was read.",
 }
+# Refusals the model is told to correct in the same turn: their words speak of that attempt, never of the whole reply.
+SAVE_WORDS = {code: OWNER_WORDS[code] for code in ("artifact_id_unknown", "artifact_id_missing",
+                                                 "artifact_revision_conflict")}
 # These end after something may already have been written: never "nothing was done" for them.
 NOT_CONFIRMED = "It could not be confirmed that this was done; look before asking for it again."
 _UNSURE_ENDS, _UNSURE_CODES = ("not_verified", "_unconfirmed"), ("artifact_readback_mismatch",)
@@ -75,7 +104,7 @@ def owner_line(code, name=None, arguments=None):
 
 def reason_words(code):
     from .service import REFUSED_WORDS
-    return REFUSED_WORDS.get(code, OTHER_WORDS)
+    return SAVE_WORDS.get(code) or REFUSED_WORDS.get(code, OTHER_WORDS)
 
 
 def record(service, name, answer, **context):
@@ -123,15 +152,21 @@ def record(service, name, answer, **context):
 
 
 def for_turn(conn, *, principal, environment, ledger_id, generation, conversation_id, note_id):
-    """Fixed reasons for exactly one owner turn, never another turn or raw tool output."""
+    """Fixed reasons for exactly one owner turn, never another turn or raw tool output. When the same tool was done
+    after its last such refusal, the line says so, or a true "Saved as ..." would stand beside a line that denies it. It
+    never says the later call was the same request, which the record cannot show."""
     with conn.cursor() as cur:
-        cur.execute("""SELECT r.tool, r.code FROM guild.mc_tool_refusals r
+        cur.execute("""SELECT r.tool, r.code, EXISTS (SELECT 1 FROM guild.mc_tool_admissions a
+                WHERE a.ledger_id=r.ledger_id AND a.claim_generation=r.claim_generation AND a.tool=r.tool
+                  AND a.result_status='done' AND a.admitted_at > r.recorded_at)
+            FROM guild.mc_tool_refusals r
             JOIN guild.mc_tool_turns t ON t.ledger_id=r.ledger_id AND t.claim_generation=r.claim_generation
             WHERE r.principal=%s AND r.environment=%s AND r.ledger_id=%s AND r.claim_generation=%s
               AND t.principal=%s AND t.conversation_id=%s AND t.note_request_id=%s
             ORDER BY r.recorded_at, r.refusal_id LIMIT 20""",
             (principal, environment, ledger_id, generation, principal, conversation_id, note_id))
-        rows = [(row[0], row[1]) for row in cur.fetchall()]
+        rows = {(row[0], row[1]): row[2] for row in cur.fetchall()}      # in time order: the last refusal decides
     return [f"Platform: in this reply, a tool request of MC's was refused "
             f"({f'{tool}, ' if tool in catalogue.TOOLS else ''}{code}): {reason_words(code)}"
-            for tool, code in dict.fromkeys(rows) if _identifier(code, CODE)]
+            f"{' A later request with the same tool in this reply was done.' if done_later else ''}"
+            for (tool, code), done_later in rows.items() if _identifier(code, CODE)]

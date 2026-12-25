@@ -29,6 +29,7 @@ TRIPWIRE = ("claude", "codex", "grok", "openclaw", "litellm")
 # PR #436's lists, frozen as they were in launch_env.py before it read the policy file (978e9341): the file must give
 # exactly these (no behaviour change for today's lists).
 PR436_BASE = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "SHELL")
+# MINIMOI_THREAD was added after PR #436, by its own review (specs/mm13-path2.md section 6).
 PR436_EXTRAS = {"MINIMOI_AGENT_REQUESTS_DIR", "DISABLE_AUTOUPDATER", "LANG", "GIT_TERMINAL_PROMPT"}
 PR436_DENY = (
     r"^GH_", r"^GITHUB_", r"^AWS_", r"^MINIMOI_", r"_API_KEY$", r"_TOKEN$", r"^DATABASE_URL", r"^SSH_AUTH_SOCK$",
@@ -45,8 +46,8 @@ PR436_DENY = (
 
 # ── the policy file and its reader (R6.7-d) ───────────────────────────────────────────────────────────────────────────
 def test_the_policy_file_gives_exactly_pr_436s_lists_and_its_digest_is_the_files():
-    assert L.BASE_ALLOW == PR436_BASE and set(L.EXTRA_ALLOW) == PR436_EXTRAS and L.DENY_PATTERNS == PR436_DENY
-    assert L.DENY_OVERRIDES == {"MINIMOI_AGENT_REQUESTS_DIR"}
+    assert L.BASE_ALLOW == PR436_BASE and set(L.EXTRA_ALLOW) == PR436_EXTRAS | {"MINIMOI_THREAD"} and L.DENY_PATTERNS == PR436_DENY
+    assert L.DENY_OVERRIDES == {"MINIMOI_AGENT_REQUESTS_DIR", "MINIMOI_THREAD"}
     raw = L.POLICY_PATH.read_bytes()
     assert L.POLICY_DIGEST == "sha256:" + hashlib.sha256(raw).hexdigest() and L.POLICY_VERSION == 1
     assert L.POLICY_PATH.parent == Path(commands.__file__).resolve().parent     # in the runner's bundle (installer)
@@ -114,7 +115,9 @@ _DELETE = object()
                              {"name": "HOME", "way": "inherited", "profiles": ["unattended", "supervised"],
                               "reason": "the base name"},
                              {"name": "MINIMOI_AGENT_REQUESTS_DIR", "way": "extra",
-                              "profiles": ["unattended", "supervised"], "reason": "the ledger folder"}]),
+                              "profiles": ["unattended", "supervised"], "reason": "the ledger folder"},
+                             {"name": "MINIMOI_THREAD", "way": "extra",
+                              "profiles": ["unattended", "supervised"], "reason": "a thread's reference"}]),
      "launch_policy_unattended_ssh_agent"),
     # a route's key name must be one every other child loses; a test route is one by its name, never by a flag
     (_policy(**{"routes__fakework.api__key_name": "FAKEWORK_ROUTE"}), "launch_policy_route_invalid:fakework.api"),

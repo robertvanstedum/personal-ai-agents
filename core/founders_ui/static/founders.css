@@ -132,8 +132,9 @@
 .founders-cos .conv-menu-note{margin:0 10px 4px;color:var(--mute);font-size:12px}
 .founders-cos .voice-live-floating{position:fixed;right:16px;bottom:16px;z-index:60;max-width:calc(100vw - 32px);padding:8px 12px;background:#fffdf8;border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
 .founders-cos .voice-live-floating[hidden]{display:none}
-.founders-cos .cos-options{position:relative;margin-right:auto}
-.founders-cos .cos-options>summary{width:38px;height:38px;display:grid;place-items:center;border-radius:50%;color:var(--soft);font-size:11px;letter-spacing:1px;list-style:none;cursor:pointer;user-select:none}
+.founders-cos .cos-tools{display:flex;align-items:center;gap:6px;margin-right:auto;flex:0 1 auto;width:auto}
+.founders-cos .cos-options{position:relative}
+.founders-cos .cos-options>summary{width:34px;height:34px;display:grid;place-items:center;border-radius:50%;color:var(--soft);font-size:13px;letter-spacing:1px;list-style:none;cursor:pointer;user-select:none;white-space:nowrap}
 .founders-cos .cos-options>summary::-webkit-details-marker{display:none}
 .founders-cos .cos-options>summary:hover,.founders-cos .cos-options[open]>summary{background:var(--paper-mid)}
 .founders-cos .cos-options-body{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;display:flex;flex-direction:column;gap:2px;width:min(320px,calc(100vw - 32px));padding:6px;background:#fffdf8;border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.14)}
@@ -202,6 +203,9 @@
 .founders-cos #btn-dictate[aria-pressed=true]::before{content:"■";font-size:13px}
 .founders-cos .input-row>#btn-send{width:auto;padding:0 16px;border-radius:999px;background:var(--green);color:#fff;font:600 14px var(--sans)}
 .founders-cos .input-row>#btn-send:hover:not(:disabled){background:var(--green-deep)}
+/* Send now is MC's btn-mini in .mc-tools: compact chip, not a stadium pill or a 34px circle. */
+.founders-cos .input-row #btn-send-now{width:auto;height:auto;min-width:0;min-height:26px;padding:1px 6px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--soft);font:12px/1.4 var(--sans);white-space:nowrap;letter-spacing:0;display:inline-flex;align-items:center}
+.founders-cos .input-row #btn-send-now:hover:not(:disabled){background:var(--paper-mid)}
 /* Voice starts from ⋯; its button stays in the composer (its handlers live there) and shows only while a session runs. */
 .founders-cos .input-row>#btn-voice:not([aria-pressed=true]){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .founders-cos .input-row>#btn-voice[aria-pressed=true]{background:#8a3020;color:#fff;font-size:13px}

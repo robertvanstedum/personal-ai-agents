@@ -34,6 +34,14 @@ def file_name(args):
 def _hash(raw):return hashlib.sha256(raw).hexdigest()
 
 
+# Read by the model right before it answers. OpenClaw's own prompt (since 2026.12.16) tells it to hand a file over as a
+# file:// link; that path is on the host, opens nothing for the owner, and once ended the reply in an error (relay_v2.mjs,
+# APPEND_ONLY). The chat's Files panel lists exactly these capabilities (guild_ui/mc_files_panel.py).
+HOW_TO_HAND_OVER=(' The owner downloads it with the Files button of this chat. In your reply give the file name only: '
+                  'no path, no file:// link and no MEDIA: line.')
+_IN_FILES_PANEL=('host.conversation.export','host.artifacts.create')
+
+
 def _receipt(row, *, fresh_verification=False):
     from .service import result
     if row['state']=='prepared':
@@ -44,7 +52,8 @@ def _receipt(row, *, fresh_verification=False):
     return result('done' if row['state']=='verified' else 'unknown','artifact_'+row['state'],
         (('Artifact bytes verified by this host readback.' if fresh_verification else
           'Retained verified artifact receipt. No fresh filesystem check was performed for this response; current file presence or hashes are not established.') if row['state']=='verified' else
-         'Artifact outcome is uncertain. Recover this operation by read-only inspection; never repeat its write.'),
+         'Artifact outcome is uncertain. Recover this operation by read-only inspection; never repeat its write.')
+        +(HOW_TO_HAND_OVER if row['state']=='verified' and row['capability'] in _IN_FILES_PANEL else ''),
         {'operation_id':str(row['operation_id']),'path':row['root']+'/mc-artifacts/'+str(row['operation_id']),
          'payload_sha256':row['payload_sha256'],'files':row['expected'],'state':row['state'],**row['summary'],
          'verification_provenance':'fresh_host_readback' if fresh_verification else 'retained_receipt',

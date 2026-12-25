@@ -67,6 +67,12 @@ HANDLERS = {
     # door, agent_ask.AskService); the agents treat a request as data, never as authority. No model text is sent.
     "agent_ask_v1": Handler("minimoi_agent_ask", "agent.ask.owner_note", frozenset({2}), "agent_request_readback_v1",
                             "none"),
+    # MC's own words on a work thread the owner opened and MC leads (specs/mm13-path2.md section 4). A write, tier 2, so any
+    # place that admits only reads, such as a voice lookup, refuses it.
+    "thread_ask_v1": Handler("minimoi_thread_ask", "agent.ask.own_words", frozenset({2}), "agent_request_readback_v1", "none"),
+    # MC raises something to the owner with a level (section 9). The record is written here; the portal's own program sends
+    # a fixed line to the owner's phone, so the egress is his Telegram although no words of MC's go there.
+    "escalate_v1": Handler("minimoi_escalate", "owner.escalate", frozenset({2}), "escalation_readback_v1", "telegram_owner"),
     # An idea on the Build Log (MC front door spec §4.1): his note kept whole, MC's take apart from it. Builds nothing.
     # A typed review or analysis request (spec §4.2): server-built from the item and his note; it can never carry a build.
     "agent_request_v1": Handler("minimoi_agent_request", "agent.request.typed", frozenset({2}), "agent_request_readback_v1", "none"),
@@ -74,6 +80,10 @@ HANDLERS = {
     "build_log_search_v1": Handler("minimoi_build_log_search", "guild.build_log.search", frozenset({1}), None, "none"),
     "build_log_add_to_v1": Handler("minimoi_build_log_add_to", "guild.build_log.add_to", frozenset({2}), "build_log_readback_v1", "none"),
     "build_log_add_v1": Handler("minimoi_build_log_add", "guild.build_log.add", frozenset({2}), "build_log_readback_v1", "none"),
+    # GitHub issue 950: one Build Log item to cancelled, superseded or deferred. It takes an item out of the working views,
+    # so it is tier 3 only: the owner's yes naming the proposal's code, for the exact item, status and note he was shown.
+    "build_log_status_v1": Handler("minimoi_build_log_set_status", "guild.build_log.set_status", frozenset({3}),
+                                   "build_log_readback_v1", "none"),
     "career_trial_v1": Handler("minimoi_career_trial", "host.career.synthetic", frozenset({2}), "host_artifact_readback_v1", "none"),
     "working_write_v1": Handler("minimoi_working_write", "host.artifacts.create", frozenset({2}), "host_artifact_readback_v1", "none"),
     "conversation_export_v1": Handler("minimoi_conversation_export", "host.conversation.export", frozenset({2}), "host_artifact_readback_v1", "none"),
@@ -103,6 +113,8 @@ HANDLERS = {
     "open_card_v1": Handler("minimoi_open_card", "mc.skill.read", frozenset({1}), None, "none"),
     # #594: keyword search of MC's own Vault index (the owner's access rules apply at index time); read-only, internal only.
     "vault_search_v1": Handler("minimoi_vault_search", "vault.mc.search", frozenset({1}), None, "none"),
+    # T12: sealed Harbor Planning snapshots, host-injected; read-only, no live git or Dropbox.
+    "shared_lookup_v1": Handler("minimoi_shared_lookup", "planning.harbor.lookup", frozenset({1}), None, "none"),
     "guest_reject_v1": Handler("minimoi_guest_request_reject", "guest.reject_request", frozenset({3}),
                                "guest_readback_v1", "none"),
     "issue_comment_v1": Handler("minimoi_issue_comment", "issue.comment", frozenset({3}), "github_receipt_v1",
@@ -142,6 +154,10 @@ HANDLERS = {
     # #913: the Build Log as its page shows it (core/mc_tools/build_log_read.py): a view or one item, from the queue file.
     "build_log_view_v1": Handler("minimoi_build_log_view", "guild.build_log.view", frozenset({1}), None, "none"),
     "build_log_item_v1": Handler("minimoi_build_log_item", "guild.build_log.item", frozenset({1}), None, "none"),
+    # specs/mm13-path2.md section 1: the work threads MC is on (core/mc_tools/work_threads_read.py), read as mc.
+    "work_threads_read_v1": Handler("minimoi_work_threads", "work.threads.read", frozenset({1}), None, "none"),
+    # section 17: the notes the agents leave for him (core/mc_tools/agent_notes_read.py), from the register's files.
+    "agent_notes_read_v1": Handler("minimoi_agent_notes", "notes.agents.read", frozenset({1}), None, "none"),
     "access_invite_v1": Handler("minimoi_access_invite", "access.invite_user", frozenset({3}), "account_readback_v1",
                                 "email"),
 }

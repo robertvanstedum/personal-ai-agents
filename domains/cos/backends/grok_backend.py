@@ -40,7 +40,9 @@ def _record(route, started, resp, error):
     if _usage is None:
         return
     try:
-        _usage.model_call(name="cos-grok-backend", actor="cos", route=route, provider="xai", model=_MODEL,
+        named = getattr(resp, "model", None) if resp is not None else None
+        served = named.strip() if isinstance(named, str) and named.strip() and "\n" not in named else "unknown"
+        _usage.model_call(name="cos-grok-backend", actor="cos", route=route, provider="xai", model=served,
                           response=resp, latency_ms=(time.monotonic() - started) * 1000, error=error)
     except Exception:
         pass

@@ -97,6 +97,25 @@ def test_images_are_kept_only_when_asked(monkeypatch):
     assert "images/minimoi-staging_portal_x.tar.gz" in full and "images/postgres_latest.tar.gz" in full
 
 
+def test_lab_postgres_is_skipped_so_it_cannot_fail_the_night(monkeypatch):
+    out = {"docker ps": ("minimoi-portal minimoi-staging/portal:x\n"
+                         "postgres-ai-agents postgres:latest\n"
+                         "ms1-postgres postgres:16-alpine\n"
+                         "native43-staging-db postgres:16\n"
+                         "prl-rvs-skeleton-db postgres:latest"),
+           "docker volume": ""}
+    monkeypatch.setattr(backup, "lines", lambda cmd: out[" ".join(cmd[:2])].splitlines())
+    daily = [name for name, _, _ in backup.pieces(False)]
+    assert "databases/postgres-ai-agents.pg_dumpall.sql.gz" in daily
+    assert "databases/ms1-postgres.pg_dumpall.sql.gz" not in daily
+    assert "databases/native43-staging-db.pg_dumpall.sql.gz" not in daily
+    assert "databases/prl-rvs-skeleton-db.pg_dumpall.sql.gz" not in daily
+    lab = [name for name, _, _ in backup.pieces(False, include_lab_databases=True)]
+    assert "databases/ms1-postgres.pg_dumpall.sql.gz" in lab
+    assert backup.required_postgres("postgres-ai-agents") is True
+    assert backup.required_postgres("ms1-postgres") is False
+
+
 def test_the_dev_installer_adds_the_nightly_backup_timer_and_copies_the_script(tmp_path):
     calls = tmp_path / "calls"
     fake = tmp_path / "systemctl"

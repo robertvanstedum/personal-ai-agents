@@ -495,6 +495,9 @@ class Store:
             data["members"] = [dict(r) for r in db.execute("""SELECT p.id,p.label,p.kind,m.role,
                 (SELECT MAX(created) FROM events WHERE room=m.room AND actor=p.id) AS last_contribution
                 FROM members m JOIN principals p ON p.id=m.actor WHERE m.room=? ORDER BY p.created""",(room,))]
+            from domains.records.approved_agents import room_members
+            here = {m["id"] for m in room_members(db, room)}
+            for member in data["members"]: member["joined"] = member["id"] in here   # an open invitation: False
             data["documents"] = [dict(r) for r in db.execute("""SELECT id,name,mime,sha256,created,source_note,context_class,
                 length(content) AS size,actor FROM documents WHERE room=? ORDER BY created""",(room,))]
             data["artifact_refs"] = [dict(r) for r in db.execute("SELECT * FROM artifact_refs WHERE room=? ORDER BY created",(room,))]

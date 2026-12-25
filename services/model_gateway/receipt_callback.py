@@ -69,8 +69,43 @@ def _receipt_identity(kwargs: dict) -> tuple[str, str] | None:
     return None
 
 
-def _provider_and_model(kwargs: dict) -> tuple[str, str]:
-    served_model = str(kwargs.get("model") or "").strip()
+UNKNOWN = "unknown"
+_SAFE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def served_from(value) -> str:
+    if not isinstance(value, str):
+        return UNKNOWN
+    text = value.strip()
+    if not text or "\n" in text or "\r" in text or len(text) > 128:
+        return UNKNOWN
+    if not _SAFE_MODEL.fullmatch(text):
+        return UNKNOWN
+    return text
+
+
+def served_from_object(obj, attr="model") -> str:
+    if obj is None:
+        return UNKNOWN
+    if isinstance(obj, dict):
+        return served_from(obj.get(attr))
+    return served_from(getattr(obj, attr, None))
+
+
+def _requested_model(kwargs: dict) -> str:
+    return served_from(kwargs.get("model"))
+
+
+def _served_from_response(response: dict, response_obj) -> str:
+    if isinstance(response, dict) and "model" in response:
+        return served_from(response.get("model"))
+    if response_obj is not None and response_obj is not response:
+        return served_from_object(response_obj, "model")
+    return UNKNOWN
+
+
+def _provider(kwargs: dict) -> str:
+    requested = str(kwargs.get("model") or "").strip()
     litellm_params = kwargs.get("litellm_params") or {}
     provider = str(litellm_params.get("custom_llm_provider") or "").strip()
     model_info = litellm_params.get("model_info") or {}
@@ -79,11 +114,11 @@ def _provider_and_model(kwargs: dict) -> tuple[str, str]:
         # The /v1/responses path (the web-search route) leaves litellm_params
         # without custom_llm_provider; LiteLLM still passes it at the top level.
         provider = str(kwargs.get("custom_llm_provider") or "").strip()
-    if not provider and "/" in served_model:
-        provider = served_model.split("/", 1)[0]
+    if not provider and "/" in requested:
+        provider = requested.split("/", 1)[0]
     if not provider and "/" in base_model:
         provider = base_model.split("/", 1)[0]
-    return provider or "unknown", served_model or "unknown"
+    return provider or UNKNOWN
 
 
 def _operational_identity(kwargs: dict, response: dict) -> tuple[str, str] | None:
@@ -115,7 +150,8 @@ def build_receipt(kwargs: dict, response_obj, start_time, end_time) -> dict | No
     litellm_params = kwargs.get("litellm_params") or {}
     metadata = litellm_params.get("metadata") or {}
     model_info = litellm_params.get("model_info") or {}
-    provider, served_model = _provider_and_model(kwargs)
+    provider = _provider(kwargs)
+    served_model = _served_from_response(response, response_obj)
     usage = _model_dump(response.get("usage") or getattr(response_obj, "usage", {}))
     # The /v1/responses path can arrive without a usage block LiteLLM has
     # normalized; its standard logging object carries the counted tokens.
@@ -129,6 +165,7 @@ def build_receipt(kwargs: dict, response_obj, start_time, end_time) -> dict | No
             str(model_info.get("id")) if model_info.get("id") is not None else None
         ),
         "served_provider": provider,
+        "requested_model": _requested_model(kwargs),
         "served_model": served_model,
         "latency_ms": round(latency_ms, 3),
         "input_tokens": _first(usage.get("prompt_tokens"), usage.get("input_tokens"), logged.get("prompt_tokens")),

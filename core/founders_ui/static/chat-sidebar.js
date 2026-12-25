@@ -18,7 +18,35 @@
     return {label, full, days};
   }
   const group = (iso, now) => { const n = when(iso, now).days; return n === null ? 'Earlier' : n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : 'Earlier'; };
-  window.MiniMoiChatSidebar = { when, group, mount(c) {
+  // A status is a snapshot, never proof that an agent has received a message.
+  function activityLabel(pending, queued) {
+    const parts = [];
+    if (Number.isSafeInteger(pending) && pending > 0) parts.push(pending === 1 ? 'Pending' : pending + ' pending');
+    if (Number.isSafeInteger(queued) && queued > 0) parts.push(queued + ' queued');
+    return parts.join(' · ');
+  }
+
+  // Only pass the authorized ledger for the current lead. Prefer a pending claim
+  // to a queue entry for the same turn when the two views overlap.
+  function activityByConversation(pending, queued) {
+    const groups = new Map();
+    for (const items of [pending, queued]) {
+      for (const row of items || []) {
+        const cid = row?.conversation_id, id = row?.id;
+        if (typeof cid !== 'string' || !cid.trim()) continue;
+        if (!(typeof id === 'string' && id.trim()) && !Number.isSafeInteger(id)) continue;
+        if (!groups.has(cid)) groups.set(cid, {pending: new Set(), queued: new Set()});
+        const group = groups.get(cid);
+        if (items === pending) group.pending.add(String(id));
+        else if (!group.pending.has(String(id))) group.queued.add(String(id));
+      }
+    }
+    const labels = new Map();
+    for (const [cid, group] of groups) labels.set(cid, activityLabel(group.pending.size, group.queued.size));
+    return labels;
+  }
+
+  window.MiniMoiChatSidebar = { when, group, activityLabel, activityByConversation, mount(c) {
     if (!c.panel) return {open() {}, closeDrawer() {}};
     const body = document.body, panel = c.panel, media = matchMedia('(min-width: 900px)');
     const all = s => s ? [...document.querySelectorAll(s)] : [];

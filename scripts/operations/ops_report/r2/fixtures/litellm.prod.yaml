@@ -1,0 +1,205 @@
+# MinimoI shared model gateway — production routes
+# Production intentionally omits the Mac-hosted Ollama fallback.
+
+model_list:
+  # ── Tiers (#458): three providers × strong / mid / low ────────────────────────
+  # Each tier is a route callable by name and a YAML anchor (`&<provider>-<tier>`).
+  # Role routes below take their model and effort from a tier with one merge line,
+  # `<<: *<provider>-<tier>`, so moving a role to another model is that one line,
+  # then a gateway restart (docs/runbooks/model_tiers.md). Effort is explicit on
+  # every tier: Opus 5.5 would otherwise default to medium. These are role
+  # equivalents in our routing, not claims of matched performance.
+  - model_name: minimoi-anthropic-strong
+    litellm_params: &anthropic-strong
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      reasoning_effort: high
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
+    model_info: {id: tier-anthropic-strong, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-anthropic-mid
+    litellm_params: &anthropic-mid
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      reasoning_effort: medium
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
+    model_info: {id: tier-anthropic-mid, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-anthropic-low
+    litellm_params: &anthropic-low
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      reasoning_effort: low
+      # Anthropic caches only what a request marks; the partners send no mark, so the gateway adds it (#824).
+      cache_control_injection_points:
+        - {location: message, role: system}
+        - {location: message, index: -1}
+    model_info: {id: tier-anthropic-low, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-openai-strong
+    litellm_params: &openai-strong
+      model: openai/gpt-6-astra
+      api_key: os.environ/OPENAI_API_KEY
+      reasoning_effort: high
+    model_info: {id: tier-openai-strong, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-openai-mid
+    litellm_params: &openai-mid
+      model: openai/gpt-6.1-sol
+      api_key: os.environ/OPENAI_API_KEY
+      reasoning_effort: medium
+    model_info: {id: tier-openai-mid, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-openai-low
+    litellm_params: &openai-low
+      model: openai/gpt-6-luna
+      api_key: os.environ/OPENAI_API_KEY
+      reasoning_effort: low
+    model_info: {id: tier-openai-low, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-xai-strong
+    litellm_params: &xai-strong
+      model: xai/grok-4.7
+      api_key: os.environ/XAI_API_KEY
+      # Low while chat (MC, CoS) is this tier's only user: at high, Grok 4.7 spent 45-67 s a call reasoning and MC's
+      # turns outran the page's connection (10 Nov). Raise it for work that needs depth.
+      reasoning_effort: low
+    model_info: {id: tier-xai-strong, mode: chat, supports_function_calling: true}
+  # Depth chosen per turn (#567): the same model at high effort, as on Dev. Used only when a host catalogue names it in
+  # a conversation role's depth_routes and the caller's capped key allows it; otherwise nothing routes here.
+  - model_name: minimoi-xai-strong-deep
+    litellm_params:
+      model: xai/grok-4.7
+      api_key: os.environ/XAI_API_KEY
+      reasoning_effort: high
+    model_info: {id: tier-xai-strong-deep, mode: chat, supports_function_calling: true}
+  # Short everyday turns (#593): a greeting or a short general question, chosen at admission by
+  # core/model_routes/depth.py when a host catalogue names this alias as a conversation's "light" route and the
+  # caller's capped key allows it; otherwise nothing routes here. Same model as minimoi-xai-strong, minimal reasoning.
+  - model_name: minimoi-xai-strong-light
+    litellm_params:
+      model: xai/grok-4.7
+      api_key: os.environ/XAI_API_KEY
+      reasoning_effort: minimal   # xAI refuses `none` on Grok 4.7 (Dev check, 14 Nov)
+    model_info: {id: tier-xai-strong-light, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-xai-mid
+    litellm_params: &xai-mid
+      model: xai/grok-4.6
+      api_key: os.environ/XAI_API_KEY
+      reasoning_effort: medium
+    model_info: {id: tier-xai-mid, mode: chat, supports_function_calling: true}
+  - model_name: minimoi-xai-low
+    litellm_params: &xai-low
+      model: xai/grok-4.3
+      api_key: os.environ/XAI_API_KEY
+      reasoning_effort: low
+    model_info: {id: tier-xai-low, mode: chat, supports_function_calling: true}
+
+  # ── Roles: the names callers ask for. To switch one, change its `<<:` line. ──
+  # All xAI for now (#466), Claude at the same level when xAI cannot serve. The route
+  # names keep their history (`-xai-fast`, `cos-xai-*` ids) so callers, fallbacks
+  # and receipts stay continuous; the merge line is what serves them.
+  # A role sets only what is its own: timeout, effort where it must differ from
+  # its tier (the latency routes run without reasoning), and its receipt
+  # identity (model_info.id, fallback_position), which stays put across switches.
+  - model_name: minimoi-cos-agent
+    litellm_params: {<<: *xai-strong, timeout: 120}
+    model_info: {id: cos-xai-primary, mode: chat, supports_function_calling: true, fallback_position: 0}
+
+  - model_name: minimoi-cos-agent-xai-fast
+    litellm_params: {<<: *anthropic-strong, timeout: 120}
+    model_info: {id: cos-xai-fast, mode: chat, supports_function_calling: true, fallback_position: 1}
+
+  - model_name: minimoi-cos-web-search
+    # Stable search route used by the bounded OpenClaw provider; callers reach it
+    # on /v1/responses. No `mode: responses`: LiteLLM records a deployment's mode
+    # on the shared backend key and never downgrades it, which sent every Grok
+    # chat route through the Responses bridge and dropped the system message
+    # (#454, #455).
+    litellm_params: {<<: *xai-low, timeout: 60}
+    model_info: {id: cos-xai-bounded-web-search, supports_web_search: true}
+
+  - model_name: minimoi-cos-agent-anthropic
+    litellm_params: {<<: *anthropic-mid, timeout: 120}
+    model_info: {id: cos-anthropic-secondary, mode: chat, supports_function_calling: true, fallback_position: 2}
+
+  # The voice summary (Spec 165 §5.4, D22 (a)): one plain completion, no tools, after a voice session ends. Reached only
+  # with the capped keys voice-summary-mc and voice-summary-cos (core/realtime_voice/summary_gateway.py). The server bounds
+  # each attempt at 35 s.
+  - model_name: minimoi-voice-summary
+    litellm_params:
+      model: xai/grok-4.3
+      api_key: os.environ/XAI_API_KEY
+      timeout: 30
+      reasoning_effort: none
+    model_info:
+      id: voice-summary-xai
+      base_model: xai/grok-4.3
+      mode: chat
+
+  # The voice understanding call (confirm by voice, v3; core/realtime_voice/intent_gateway.py): one plain completion of a
+  # few tokens, no tools, for one finished owner utterance the grammar did not hear; it answers one word and acts on
+  # nothing. Reached only with the same capped keys as the summary (voice-summary-mc, voice-summary-cos). The server
+  # bounds each call at 2.5 s and never retries.
+  - model_name: minimoi-voice-intent
+    litellm_params:
+      model: xai/grok-4.3
+      api_key: os.environ/XAI_API_KEY
+      timeout: 5
+      reasoning_effort: none
+    model_info:
+      id: voice-intent-xai
+      base_model: xai/grok-4.3
+      mode: chat
+
+  # Claude's answer to the same one word, only when xAI cannot serve (router_settings.fallbacks), so a busy xAI does not turn
+  # every spoken request into chat. Reached only through that fallback and the capped voice keys.
+  - model_name: minimoi-voice-intent-anthropic
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      timeout: 5
+      reasoning_effort: low
+      # Haiku thinks unless told not to, and thinking uses up the call's 16 tokens: the answer comes back empty, read as chat.
+      thinking: {type: disabled}
+    model_info:
+      id: voice-intent-anthropic
+      base_model: anthropic/claude-haiku-5-5
+      mode: chat
+
+  # MC's Guildhall discussion replies (services/rooms_worker/discussion.py): tool-free, reached only with its capped key.
+  - model_name: minimoi-mc-agent
+    litellm_params: {<<: *xai-strong, timeout: 120}
+    model_info: {id: mc-guildhall-discussion, mode: chat, supports_function_calling: true}
+
+router_settings:
+  fallbacks:
+    - minimoi-cos-agent:
+        - minimoi-cos-agent-xai-fast
+        - minimoi-cos-agent-anthropic
+    - minimoi-voice-intent:
+        - minimoi-voice-intent-anthropic
+    - minimoi-mc-agent:
+        - minimoi-anthropic-strong
+  num_retries: 0
+  allowed_fails: 1
+  cooldown_time: 60
+  timeout: 180
+  enable_pre_call_checks: true
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  callbacks:
+    - receipt_callback.receipt_callback
+    # One warm xAI cache per conversation (#553): the request's prompt_cache_key becomes x-grok-conv-id on xAI calls.
+    - cache_affinity.cache_affinity
+    # One standard usage record per call, written only where the environment sets MINIMOI_USAGE_DIR.
+    - usage_recorder.usage_recorder
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  disable_spend_logs: true
+  disable_error_logs: false
+  store_model_in_db: false
+  disable_admin_ui: true

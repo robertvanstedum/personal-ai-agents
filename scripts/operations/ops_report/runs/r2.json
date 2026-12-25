@@ -1,0 +1,7 @@
+{
+  "provenance": "synthetic-r2-g11",
+  "kind": "r2_events",
+  "inputs": {
+    "source": "../fixtures/r2/source-v1.json"
+  }
+}

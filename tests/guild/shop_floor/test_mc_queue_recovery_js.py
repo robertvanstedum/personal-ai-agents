@@ -17,8 +17,8 @@ export const live = {known:true,off:false};
 export const onChange = () => {};
 export const calls=[];
 export let views=[];
-export const setViews = v => {views=v};
-export const apiGet = async path => {calls.push(path);return {ok:true,body:views.shift()}};
+export const setViews = v => {views=v.map(body=>body?.http || {ok:true,body})};
+export const apiGet = async path => {calls.push(path);return await views.shift()};
 export const apiPost = () => {throw Error('unexpected write')};
 """)
     script = """
@@ -44,7 +44,7 @@ def test_reload_running_with_empty_queue_reads_final_answer_and_stops(tmp_path):
 setViews([view({conversation_id:'c1'}),view()]);boot();await flush();
 const delays=timers.map(t=>t.ms);await timers.shift().fn();await flush();
 console.log(JSON.stringify({calls,readbacks,dispatches,delays,left:timers.length}));
-""") == {'calls':['/mc/turns/ledger']*2,'readbacks':2,'dispatches':0,'delays':[2000],'left':0}
+""") == {'calls':['/mc/turns/ledger?conversation_id=c1']*2,'readbacks':2,'dispatches':0,'delays':[2000],'left':0}
 
 @pytest.mark.parametrize('state', ['live.off=true', 'live.known=false'])
 def test_private_and_unknown_do_not_start_recovery_reads(tmp_path,state):
@@ -72,3 +72,53 @@ document.hidden=true;setViews([{...view(),queued:[{id:1,note_request_id:'n1',con
 initQueue({page:{conversation:{id:'c1'}},thread,dispatch:async()=>{dispatches++;return {error:null}}});
 await flush();console.log(JSON.stringify([dispatches,calls.length,timers.length]));
 """) == [1,2,0]
+
+
+def test_signed_out_clears_controls_and_fences_late_readback(tmp_path):
+    assert run(tmp_path, """
+let resume, removed=0;
+const delayed=new Promise(resolve=>{resume=resolve});
+setViews([{...view(), queued:[{id:9,note_request_id:'req'}]}, {http:{ok:false,status:401}}]);
+const q=boot(()=>delayed);
+await flush();
+thread.querySelectorAll=()=>[{remove(){removed++}}];
+q.queued({});await flush();
+resume(true);await flush();
+console.log(JSON.stringify([q.view,removed,dispatches,timers.length]));
+""") == [None,1,0,0]
+
+
+def test_signed_out_after_enqueue_stops_refresh(tmp_path):
+    assert run(tmp_path, """
+setViews([view(), {http:{ok:false,status:401}}]);
+const q=boot();await flush();
+q.queued({});await flush();
+console.log(JSON.stringify([q.view,calls.length,dispatches,timers.length]));
+""") == [None,2,0,0]
+
+
+def test_pair_reload_follows_own_chat_while_other_chat_is_paused(tmp_path):
+    assert run(tmp_path, """
+const other={id:1,conversation_id:'c2'}, here={id:2,conversation_id:'c1'};
+const pause={reason:'unknown',ledger_id:3};
+setViews([{...view(other),running_chats:[other,here],pause},
+          {...view(),running_chats:[],pause}]);
+const q=boot();await flush();
+const id=q.view.running.id;
+await timers.shift().fn();await flush();
+console.log(JSON.stringify([id,readbacks,q.view.running,dispatches,timers.length]));
+""") == [2, 2, None, 0, 0]
+
+
+def test_pair_pump_respects_eligible_head(tmp_path):
+    assert run(tmp_path, """
+const here={id:2,conversation_id:'c1'}, head={id:5,conversation_id:'c2',note_request_id:'n2'};
+const status={...view(here),running_chats:[here],queued:[head]};
+setViews([{...status,ready_id:null},{...status,ready_id:5},view()]);
+const sent=[];
+initQueue({page:{conversation:{id:'c1'}},thread,dispatch:async item=>{sent.push(item.id);return {}}});
+await flush();
+const first=sent.length;
+await timers.shift().fn();await flush();
+console.log(JSON.stringify([first,sent]));
+""") == [0,[5]]

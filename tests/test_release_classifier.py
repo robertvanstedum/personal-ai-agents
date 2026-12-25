@@ -143,7 +143,10 @@ def test_dormant_master_craftsman_files_redeploy_nothing_until_a_service_uses_th
             users.append(path.name)
     assert users == []
     # Only MC's own Dockerfile builds from docker/mc-agent/.
-    builders = sorted(p.name for p in (root / "docker").glob("Dockerfile*") if "docker/mc-agent" in p.read_text())
+    # Instructions only: a comment that names another image's file builds nothing from it.
+    def builds_from(path):
+        return any("docker/mc-agent/" in line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+    builders = sorted(p.name for p in (root / "docker").glob("Dockerfile*") if builds_from(p))
     assert builders == ["Dockerfile.mc-agent"]
 
 
@@ -220,6 +223,10 @@ BACKEND_IMPORT_EXPECTED = {
     "scripts/watch/watch.py": ("core.jobs",),
     "scripts/watch/install_mac.py": ("core.jobs",),
     "scripts/morning/gather.py": ("core.jobs",),
+    # MC's live-status reading checks staging's delivery record with core.jobs.health (issue 952). It is loaded by the
+    # portal only, which any core/jobs change rebuilds.
+    "core/mc_tools/readings.py": ("core.jobs.health",),
+    "core/meeting_care.py": ("utils.credential_scrub",),   # read by the portal and cos-scheduler, which that file rebuilds
     "core/morning/record.py": ("utils.credential_scrub",),   # in the portal image, which any utils change rebuilds
     # Pure Board text policy moved from the portal; all classified Guild consumers ship utils.
     "domains/guild/board_text.py": ("utils.payment_scrub",),
@@ -319,6 +326,16 @@ def _imported_names(source):
     return names
 
 
+def _all_imports(rel, source):
+    """``_imported_names`` plus the file's relative imports, resolved from its place in the repository."""
+    names, package = _imported_names(source), rel.parent.parts
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            base = ".".join((*package[:len(package) - node.level + 1], *([node.module] if node.module else [])))
+            names |= {base, *(f"{base}.{a.name}" for a in node.names)}
+    return names
+
+
 def _uses_workshop_backend(source):
     return any(name == module or name.startswith(module + ".")
                for name in _imported_names(source) for module in WORKSHOP_BACKEND_MODULES)
@@ -415,6 +432,9 @@ GUILD_ALLOWED_FILES = {"core/limits.py", "scripts/agent_connection.py", "scripts
                        "core/supervision/relay.py",
                        # Host bridge (runs from the installed agent-bridge bundle on the Mac host; no production image).
                        "scripts/mc_host/agent_worker.py", "scripts/mc_host/claude_send_guard.py",
+                       # Staging's Grok connection: a LaunchAgent on the owner's Mac, installed by
+                       # install_grok_responder_dev.sh; no production image holds it.
+                       "scripts/mc_host/grok_responder.py",
                        # Who holds Claude Code's address, for the managed helper's guard (a4309189, in 81f69e16). Both partners
                        # import the module, but only the portal reaches the ledger: Chief of Staff passes no root
                        # (domains/cos/pending_routes.ledger_root), so a core/agent_requests change stays portal-only.
@@ -424,6 +444,10 @@ SHARED_LIMIT_CONSUMERS = {"core/realtime_voice/budget.py"}
 LOCAL_GUILD_ALLOWED_PREFIXES = ("tests/", "prototype-lab/projects/project-records-room-poc/tests/",
                                 "services/rooms_connector/", "services/rooms_worker/", "services/agent_installer/")
 LOCAL_GUILD_ALLOWED_FILES = {"scripts/agent_connection.py", "scripts/agent_requests.py"}
+
+
+# The only files outside core/agent_requests/ that may import what the Mac's connections run (AGENT_CONNECTION_LOCAL_FILES).
+CONNECTION_TOOLS = {"scripts/agent_connection.py", "scripts/rooms/production_connector.py"}
 
 
 def _guild_importers(root):
@@ -475,6 +499,54 @@ def test_guild_guard_detects_new_consumers_even_with_dynamic_or_aliased_imports(
         target.parent.mkdir(parents=True)
         target.write_text(source)
         assert _guild_importers(root) == ["domains/cos/consumer.py"]
+
+
+def _connection_importers(root):
+    """Files that import a module only the Mac's connections run, and are neither one of them nor one of their two Mac tools."""
+    from scripts.ci.classify_release import AGENT_CONNECTION_LOCAL_FILES
+    modules = tuple(f[:-3].replace("/", ".") for f in AGENT_CONNECTION_LOCAL_FILES)
+    found = []
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if (SKIPPED_DIRS.intersection(rel.split("/")) or rel.startswith(("tests/", "prototype-lab/", "planning-studio/"))
+                or rel in AGENT_CONNECTION_LOCAL_FILES | CONNECTION_TOOLS):
+            continue
+        try:
+            names = _all_imports(path.relative_to(root), path.read_text(errors="ignore"))
+        except SyntaxError:
+            continue
+        if any(n == m or n.startswith(m + ".") for n in names for m in modules):
+            found.append(rel)
+    return found
+
+
+def test_a_change_to_the_mac_connections_releases_nothing_and_its_neighbours_release_the_portal():
+    from scripts.ci.classify_release import AGENT_CONNECTION_LOCAL_FILES, GUILD_LOCAL_TOOLS
+    root = Path(__file__).resolve().parent.parent
+    assert CONNECTION_TOOLS <= GUILD_LOCAL_TOOLS
+    for path in AGENT_CONNECTION_LOCAL_FILES:
+        assert (root / path).is_file(), path
+        assert classify([path]) == ("documents", ()), path
+    # Every other file there, and a new or similarly named one, still releases the portal.
+    others = {p.relative_to(root).as_posix() for p in (root / "core/agent_requests").glob("*.py")} - AGENT_CONNECTION_LOCAL_FILES
+    for path in others | {"core/agent_requests/new_module.py", "core/agent_requests/connection.py.bak"}:
+        assert classify([path]) == ("domain", ("portal",)), path
+
+
+def test_only_the_macs_own_tools_import_the_connection_files(tmp_path):
+    assert _connection_importers(Path(__file__).resolve().parent.parent) == []
+    forms = {"minimoi_portal/guild_ui/consumer.py": "def late():\n    from core.agent_requests import processes\n",
+             "services/supervisor/consumer.py": "import core.agent_requests.connection as c\n",
+             "domains/cos/consumer.py": "import importlib\nm = importlib.import_module('core.agent_requests.work_trees')\n",
+             # A file the portal does load may not bring one in either, by its full name or a relative one.
+             "core/agent_requests/ledger.py": "from core.agent_requests.thread_sessions import ThreadSessions\n",
+             "core/agent_requests/__init__.py": "from . import claude_stream\n",
+             "core/agent_requests/status_v2.py": "from .codex_app_server import CodexAppServerProvider\n"}
+    for index, (rel, source) in enumerate(forms.items()):
+        target = tmp_path / str(index) / rel
+        target.parent.mkdir(parents=True)
+        target.write_text(source)
+        assert _connection_importers(tmp_path / str(index)) == [rel]
 
 
 def test_chief_of_staff_never_reads_the_guild_ledger(monkeypatch):
@@ -578,8 +650,13 @@ def _runner_names(rel, source):
     return names
 
 
+# What the Mac's connections share with the runner beyond the portal files: ending a process group, and the builder's sandbox and
+# command rules. Nothing else of the runner: publish.py, for one, can push, and a work session never pushes.
+MC_RUNNER_CONNECTION_MODULES = (f"{MC_RUNNER}.runner", f"{MC_RUNNER}.commands")
+
+
 def _mc_runner_importers(root):
-    from scripts.ci.classify_release import MC_RUNNER_PORTAL_FILES
+    from scripts.ci.classify_release import AGENT_CONNECTION_LOCAL_FILES, MC_RUNNER_PORTAL_FILES
     portal_modules = tuple(MC_RUNNER + "." + Path(f).stem for f in MC_RUNNER_PORTAL_FILES if not f.endswith("__init__.py"))
     found = []
     for path in sorted(root.rglob("*.py")):
@@ -594,6 +671,8 @@ def _mc_runner_importers(root):
         used = {n for n in used if not any(other.startswith(n + ".") for other in used)}      # judge the most specific module
         if rel.startswith("core/mc_delegation_runner/") and rel not in MC_RUNNER_PORTAL_FILES:
             allowed = (MC_RUNNER,)                                   # a runner-only file may use the whole package
+        elif rel in AGENT_CONNECTION_LOCAL_FILES or rel == "scripts/agent_connection.py":
+            allowed = (*portal_modules, *MC_RUNNER_CONNECTION_MODULES)   # Mac only: _connection_importers keeps services off them
         elif rel in MC_RUNNER_PORTAL_FILES or rel.startswith(MC_RUNNER_PORTAL_HOMES):
             allowed = portal_modules                                 # the portal side reaches only the portal files
         else:
@@ -624,13 +703,7 @@ def _reached(root, starts):
     by = dict.fromkeys(queue)
     while queue:
         path = queue.pop()
-        source = path.read_text(errors="ignore")
-        names = _imported_names(source)
-        package = path.relative_to(root).parent.parts
-        for node in ast.walk(ast.parse(source)):
-            if isinstance(node, ast.ImportFrom) and node.level:
-                base = ".".join((*package[:len(package) - node.level + 1], *([node.module] if node.module else [])))
-                names |= {base, *(f"{base}.{a.name}" for a in node.names)}
+        names = _all_imports(path.relative_to(root), path.read_text(errors="ignore"))
         names |= {".".join(n.split(".")[:i]) for n in names for i in range(1, n.count(".") + 1)}      # a package's __init__ runs too
         for found in filter(None, map(file_of, names)):
             if found not in by:
@@ -642,14 +715,15 @@ def _reached(root, starts):
 def test_live_services_reach_only_the_runner_files_they_release():
     """Read from the code, not from a list: every runner file a live service loads is released with that service, and no live
     service loads the Mac's or the new worker's own files. (8 Dec 2026: four files the scheduler loads released only the portal.)"""
-    from scripts.ci.classify_release import MC_RUNNER_LOCAL_FILES
+    from scripts.ci.classify_release import AGENT_CONNECTION_LOCAL_FILES, MC_RUNNER_LOCAL_FILES
     root = Path(__file__).resolve().parent.parent
     for service, entries in LIVE_ENTRIES.items():
         reached = _reached(root, entries)
         runner = sorted(f for f in reached if f.startswith("core/mc_delegation_runner/"))
         assert "core/mc_delegation_runner/envelope.py" in runner                       # the trace works
         assert {f: reached[f] for f in runner if service not in classify([f])[1]} == {}, service
-        assert {f: by for f, by in reached.items() if f in MC_RUNNER_LOCAL_FILES | NEW_WORKER_FILES or f.startswith(NEW_WORKER_HOMES)} == {}, service
+        assert "core/agent_requests/ledger.py" in reached                              # the folder's portal half is really loaded
+        assert {f: by for f, by in reached.items() if f in MC_RUNNER_LOCAL_FILES | AGENT_CONNECTION_LOCAL_FILES | NEW_WORKER_FILES or f.startswith(NEW_WORKER_HOMES)} == {}, service
 
 
 def test_the_trace_follows_relative_late_and_package_imports(tmp_path):
@@ -704,6 +778,8 @@ def test_mc_runner_guard_detects_new_consumers_and_runner_only_files_reaching_th
     allowed = {"core/mc_delegation_dispatcher/store.py": "from core.mc_delegation_runner import envelope as env_mod\n",
                "core/mc_delegation_dispatcher/door.py": "def late():\n    from core.mc_delegation_runner.dispatcher_adapter import output_of\n",
                "core/agent_requests/claude_stream.py": "from core.mc_delegation_runner import launch_env\n",
+               "core/agent_requests/processes.py": "from core.mc_delegation_runner.runner import _kill_group\n",
+               "scripts/agent_connection.py": "from core.mc_delegation_runner.commands import builder_tmp\n",
                "minimoi_portal/guild_ui/jobs_wiring.py": "from core.mc_delegation_dispatcher.store import DispatcherStore\n",
                "core/mc_delegation_runner/workspace.py": "from core.mc_delegation_runner import launch_env\n",
                "core/mc_delegation_runner/runner.py": "from . import commands, envelope as env_mod, workspace\n",
@@ -719,6 +795,9 @@ def test_mc_runner_guard_detects_new_consumers_and_runner_only_files_reaching_th
                   "domains/curator/dispatcher.py": "from core.mc_delegation_dispatcher import store\n",
                   "minimoi_portal/runner_only.py": "from core.mc_delegation_runner import workspace\n",
                   "core/agent_requests/wider.py": "from core.mc_delegation_runner.runner import run_once\n",
+                  "core/agent_requests/ledger.py": "from core.mc_delegation_runner import commands\n",
+                  "core/agent_requests/work_trees.py": "from core.mc_delegation_runner import publish\n",
+                  "scripts/agent_requests.py": "from core.mc_delegation_runner import commands\n",
                   "core/mc_delegation_runner/launch_env.py": "from . import workspace\n"}
     for rel, source in violations.items():
         target = tmp_path / rel
@@ -1070,7 +1149,8 @@ def test_the_outside_watcher_is_release_only():
 def test_ops_only_scripts_are_release_only():
     for path in ("scripts/credentials/sync_cos_runtime_secrets_from_ssm.sh", "scripts/credentials/credential_manager.py",
                  "scripts/credentials/ensure_model_gateway_key.py", "scripts/operations/deploy_mc_container_ec2.sh",
-                 "scripts/operations/mc_prod_db_migrate.sh"):
+                 "scripts/operations/mc_prod_db_migrate.sh", "scripts/operations/mm13_production/setup.py",
+                 "scripts/operations/mm13_production/seats.production.json"):
         assert classify([path]) == ("documents", ()), path
     # Neighbours keep the full fallback.
     for path in ("scripts/credentialsx/tool.sh", "scripts/operations/deploy_mc_container_ec2_extra.sh",
@@ -1094,7 +1174,7 @@ def test_no_service_image_runs_the_ops_only_scripts():
             importers.append(rel)
     assert importers == []
     markers = ("scripts/credentials", "credential_manager", "ensure_model_gateway_key", "ensure_cos_agent_a_token",
-               "deploy_mc_container_ec2", "mc_prod_db_migrate")
+               "deploy_mc_container_ec2", "mc_prod_db_migrate", "mm13_production")
     def code(path):
         return "\n".join(line for line in path.read_text(errors="ignore").splitlines() if not line.lstrip().startswith("#"))
     production = [root / "docker-compose.prod.yml", root / "scripts/operations/deploy_scoped_release.sh"]
@@ -1171,7 +1251,8 @@ def test_mc_persona_releases_redeploy_the_portal_only():
 
 
 def test_mc_persona_tools_redeploy_nothing():
-    assert classify(["scripts/mc_persona/make_header_release.py", "scripts/mc_persona/project_agents.py"]) == ("documents", ())
+    assert classify(["scripts/mc_persona/make_header_release.py", "scripts/mc_persona/project_agents.py",
+                     "scripts/mc_persona/pin_release.py"]) == ("documents", ())
     assert classify(["scripts/mc_personas/x.py"]) == ("full", ALL_SERVICES)
     assert classify(["scripts/mc_persona/project_agents.py", "minimoi_portal/app.py"]) == ("domain", ("portal",))
 
@@ -1427,3 +1508,63 @@ def test_area_docs_preserve_real_code_and_explicit_host_shipments():
     assert release_class_with_stacks(
         kind, guildhall([], services), ["core/jobs/SPEC.md"], shipped={"core/jobs/SPEC.md"},
     ) == "host"
+
+
+# --- F1 · coordination package (Package 43) ------------------------------------------------------------------
+
+def test_coordination_source_rebuilds_portal_only():
+    """The portal is the only production consumer (minimoi_portal/native_review.py)."""
+    release_class, services = classify(["coordination/src/native_coordination/__init__.py"])
+    assert release_class == "domain"
+    assert services == ("portal",)
+
+
+def test_coordination_schema_rebuilds_portal_only():
+    release_class, services = classify(["coordination/src/native_coordination/schema.sql"])
+    assert release_class == "domain"
+    assert services == ("portal",)
+
+
+def test_coordination_tests_and_docs_deploy_nothing():
+    """Package tests, integration tooling, docs and the demo are not in any service image."""
+    for path in (
+        "coordination/tests/run.sh",
+        "coordination/tests/exercise.py",
+        "coordination/integration/staging/service.py",
+        "coordination/integration/skills/SPEC.md",
+        "coordination/demo/local.py",
+        "coordination/adapters/minimoi.py",
+        "coordination/OPERATING_GUIDE.md",
+        "coordination/TEST_RESULTS.txt",
+        "coordination/pyproject.toml",
+    ):
+        release_class, services = classify([path])
+        assert services == (), f"{path} should deploy nothing but got {services}"
+        assert release_class == "documents", f"{path} should be documents but got {release_class}"
+
+
+def test_coordination_mixed_with_service_change():
+    """A coordination source change alongside a CoS change selects both consumers."""
+    release_class, services = classify([
+        "coordination/src/native_coordination/__init__.py",
+        "domains/cos/chief_of_staff.py",
+    ])
+    assert release_class == "domain"
+    assert "portal" in services
+    assert "cos-bot" in services
+    assert "cos-scheduler" in services
+
+
+def test_coordination_does_not_trigger_full_release():
+    """The coordination prefix is known, so it must not hit the unknown-path fallback."""
+    release_class, services = classify([
+        "coordination/src/native_coordination/schema.sql",
+    ])
+    assert release_class != "full"
+
+
+def test_unknown_path_still_falls_back_to_full():
+    """Genuinely unknown paths must still trigger the full-deploy fallback."""
+    release_class, services = classify(["unexpected/runtime_file.py"])
+    assert release_class == "full"
+    assert services == ALL_SERVICES

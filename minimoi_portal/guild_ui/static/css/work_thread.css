@@ -1,0 +1,53 @@
+/* The All work list and the thread page (Spec 60, annex 60A). Inside the Guild frame: shared tokens and components
+   first, and only what threads need that no other page has. */
+.wt { max-width: 56rem; margin: 0 auto; }
+.wt-head h1 { margin: 0 0 var(--gu-s2); font: 700 var(--gu-size-h1, 1.4rem) var(--gu-font-body); }
+.wt-head .small, .wt .meta { color: var(--gu-text-muted); font-size: var(--gu-size-sm); }
+.wt a { color: var(--gu-accent); }
+.wt ul, .wt ol { list-style: none; margin: 0; padding: 0; }
+.wt .wt-body { white-space: pre-wrap; overflow-wrap: anywhere; margin: .25rem 0 0; }
+.wt .controls { display: flex; flex-wrap: wrap; gap: var(--gu-s2); align-items: center; margin: var(--gu-s2) 0; }
+.wt textarea, .wt input[type=search], .wt input[type=date], .wt select { font: inherit; padding: .4rem .5rem; background: var(--gu-input-bg); border: 1px solid var(--gu-border-strong); border-radius: var(--gu-radius); color: var(--gu-text); }
+.wt textarea { display: block; width: 100%; box-sizing: border-box; }
+.wt label { color: var(--gu-text-muted); font-size: var(--gu-size-sm); }
+.wt button:focus-visible, .wt a:focus-visible, .wt input:focus-visible, .wt select:focus-visible, .wt textarea:focus-visible { outline: 2px solid var(--gu-accent-strong); outline-offset: 2px; }
+
+/* the list */
+.wt-filters { display: flex; flex-wrap: wrap; gap: var(--gu-s2); align-items: end; margin: var(--gu-s3) 0; }
+.wt-filters > div { display: grid; gap: 2px; }
+.wt-filters input[type=search] { min-width: 14rem; }
+.wt-counts { display: flex; flex-wrap: wrap; gap: var(--gu-s2); margin: var(--gu-s2) 0; }
+.wt-rows { display: grid; gap: var(--gu-s1, 6px); margin: var(--gu-s2) 0 var(--gu-s3); }
+.wt-row { display: grid; gap: 2px; padding: var(--gu-s2) var(--gu-s3); }
+.wt-line { display: flex; flex-wrap: wrap; gap: var(--gu-s2); justify-content: space-between; align-items: baseline; margin: 0; }
+.wt-row .wt-title { font: 600 1rem/1.35 var(--gu-font-body); overflow-wrap: anywhere; flex: 1 1 18rem; }
+.wt-row .wt-title a { font: inherit; }
+.wt-row .wt-title a { text-decoration: none; }
+.wt-row .wt-title a:hover { text-decoration: underline; }
+.wt-row p { margin: 0; }
+.wt-row.needs { border-width: 2px; border-color: var(--gu-accent-strong); }
+.wt-state { display: inline-block; border: 1px solid var(--gu-border-strong); background: var(--gu-surface-2); border-radius: 999px; padding: 0 .6rem; font-size: var(--gu-size-sm); }
+.wt-state.needs { background: var(--gu-accent); color: var(--gu-on-dark); border-color: var(--gu-accent-strong); }
+.wt-pager { display: flex; flex-wrap: wrap; gap: var(--gu-s2); align-items: center; margin: var(--gu-s3) 0; }
+.wt-pager [aria-disabled=true] { opacity: .55; pointer-events: none; }
+
+/* the thread */
+.wt-head.sticky { position: sticky; top: 0; z-index: 3; background: var(--gu-bg); padding: var(--gu-s2) 0; border-bottom: 1px solid var(--gu-border); }
+.wt-attention { border: 2px solid var(--gu-accent-strong); background: var(--gu-zone-needs); border-radius: var(--gu-radius); padding: var(--gu-s2) var(--gu-s3); margin: var(--gu-s2) 0; }
+.wt-attention a { margin-right: var(--gu-s3); }
+#messages li { background: var(--gu-surface); border: 1px solid var(--gu-border); border-radius: var(--gu-radius); padding: .6rem .8rem; margin: .5rem 0; }
+#messages li.owner { background: var(--gu-msg-own-bg); }
+#messages li.system { background: none; border: 0; padding: 0 .8rem; color: var(--gu-text-muted); font-size: var(--gu-size-sm); }
+#messages li.unread-mark { background: none; border: 0; border-top: 2px solid var(--gu-accent-strong); border-radius: 0; padding: .2rem 0 0; color: var(--gu-accent-strong); font-size: var(--gu-size-sm); font-weight: 600; }
+.wt .who { font-weight: 600; color: var(--gu-text); }
+#waiting li { padding: .3rem .8rem; color: var(--gu-text-muted); font-style: italic; }
+#proposals, #outcome { margin: var(--gu-s3) 0; scroll-margin-top: 7rem; }
+#proposals h2, #outcome h2 { margin: 0 0 var(--gu-s2); }
+#proposals li { background: var(--gu-surface); border: 2px solid var(--gu-accent-strong); border-radius: var(--gu-radius); padding: .6rem .8rem; margin: .5rem 0; }
+#proposals .commit { overflow-wrap: anywhere; }
+#outcome textarea { margin: .3rem 0; }
+#decided:empty, #concluded:empty { display: none; }
+#add { margin-top: var(--gu-s3); display: grid; gap: .4rem; }
+#earlier, #latest { justify-self: start; }
+@media (max-width: 700px) { .wt-filters input[type=search] { min-width: 0; width: 100%; } .wt-head.sticky { position: static; } }
+#unread { scroll-margin-top: 13rem; }

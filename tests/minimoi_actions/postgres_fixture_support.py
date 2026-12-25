@@ -11,6 +11,9 @@ class PostgresFixture:
 
     @classmethod
     def setUpClass(cls):
+        if not DSN:                                  # opt-in: without a test database these are skipped, not errors
+            import unittest
+            raise unittest.SkipTest('MC_BINDING_TEST_DSN is not set')
         import psycopg2
         from psycopg2.extensions import parse_dsn
         params = parse_dsn(DSN)

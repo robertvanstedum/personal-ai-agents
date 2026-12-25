@@ -5,6 +5,95 @@ import pytest
 from minimoi_portal.guild_ui.mc.turn_ledger import Claim, LedgerUnavailable, TurnLedger, _clean_outcome
 
 
+def test_claim_index_conflict_is_busy_not_an_outage():
+    class Unique(Exception):
+        pgcode = "23505"
+
+        class diag:
+            constraint_name = "mc_pair_first"
+
+    class Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, args=None):
+            text = " ".join(sql.split())
+            if text.startswith("INSERT INTO guild.mc_turn_ledger"):
+                raise Unique()
+            self._one = (True,) if "to_regclass" in text else None
+            self._many = []
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return list(self._many)
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return Cur()
+
+        def close(self):
+            pass
+
+    led = TurnLedger(lambda: "postgresql://synthetic", connect=lambda url: Conn(), split=True, pair=True)
+    got = led.admit(principal="p", conversation_id="c-z", note_request_id="n-z", turn_request_id="t-z")
+    assert got.result == "busy" and got.claim is None
+
+
+def test_other_unique_violations_stay_unavailable():
+    class Unique(Exception):
+        pgcode = "23505"
+
+        class diag:
+            constraint_name = "mc_turn_ledger_note_request_id_key"
+
+    class Cur:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, args=None):
+            if "INSERT INTO guild.mc_turn_ledger" in " ".join(sql.split()):
+                raise Unique()
+            self._one = (True,) if "to_regclass" in sql else None
+            self._many = []
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return list(self._many)
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return Cur()
+
+        def close(self):
+            pass
+
+    led = TurnLedger(lambda: "postgresql://synthetic", connect=lambda url: Conn(), split=True, pair=True)
+    with pytest.raises(LedgerUnavailable):
+        led.admit(principal="p", conversation_id="c", note_request_id="n", turn_request_id="t")
+
+
 def test_unconfigured_database_refuses():
     with pytest.raises(LedgerUnavailable):
         TurnLedger(lambda: None).admit(principal="p", conversation_id="c", note_request_id="n", turn_request_id="t")

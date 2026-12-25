@@ -113,7 +113,7 @@ def test_committed_receipt_is_byte_identical_on_retry(flow, crash_at, uninjected
     content = "A draft interrupted after publication.\n"
     operation_id = new_operation_id()
     crash_at("P10")
-    from conftest import Crash
+    from work_support import Crash
 
     with pytest.raises(Crash):
         flow.write(work_id, content, operation_id=operation_id)

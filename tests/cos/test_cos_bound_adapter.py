@@ -185,6 +185,11 @@ def test_request_binding_comes_only_from_the_signed_assertion(monkeypatch, tmp_p
             got = cos._request_binding()
         assert (got and {k: got[k] for k in ("origin", "principal")}) == want or got == want
     assert cos._request_binding() is None                 # no request: no binding
+    rid = "3b758c81-6233-49c4-a2f6-e4e3aa147046"
+    monkeypatch.setattr(oa, "verified_subject", lambda: "owner:robert")
+    with app.test_request_context("/ui/send", method="POST", json={"text": "hi", "request_id": rid}):
+        got = cos._request_binding()
+    assert got == {"origin": "owner", "principal": "robert", "owner_request_id": rid}
 
 
 def test_a_stream_that_never_ends_hits_the_turn_deadline(store, monkeypatch):

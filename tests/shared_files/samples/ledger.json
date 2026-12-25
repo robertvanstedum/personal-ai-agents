@@ -1,0 +1,122 @@
+[
+  {
+    "file": "232f525dbf78c2a0f68af8df",
+    "revision": "2ebb6bd34b853b357252e5f6",
+    "parent": "",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 5525,
+    "format": "pptx",
+    "digest": "625ff557fbeb59302179e2b82b0b1d1bd1a9dcaa4ce567ce757f8dd4472a2a16",
+    "kind": "Output",
+    "ref": "232f525dbf78c2a0f68af8df.2ebb6bd34b853b357252e5f6"
+  },
+  {
+    "file": "232f525dbf78c2a0f68af8df",
+    "revision": "aa2570ab9e002d2f0583463e",
+    "parent": "232f525dbf78c2a0f68af8df.2ebb6bd34b853b357252e5f6",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 5541,
+    "format": "pptx",
+    "digest": "7082f793b00cb29051cf7cf9a2afded6de4fd2619b7c6dd11725f7eed33b063e",
+    "kind": "Output",
+    "ref": "232f525dbf78c2a0f68af8df.aa2570ab9e002d2f0583463e"
+  },
+  {
+    "file": "75b8ed81655b7cbeb822e27a",
+    "revision": "7f11c8afacac2cda04f3aea1",
+    "parent": "",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 36682,
+    "format": "docx",
+    "digest": "68514ba5c65cda3afb09359c852b3f853d7729961d43601779def241e4bf1c4f",
+    "kind": "Output",
+    "ref": "75b8ed81655b7cbeb822e27a.7f11c8afacac2cda04f3aea1"
+  },
+  {
+    "file": "75b8ed81655b7cbeb822e27a",
+    "revision": "0ba532a776893dc014fa30a5",
+    "parent": "75b8ed81655b7cbeb822e27a.7f11c8afacac2cda04f3aea1",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 36687,
+    "format": "docx",
+    "digest": "87be5f70465b99b273a639ba545619280212adf04437b2c6ce558a3a988560ee",
+    "kind": "Output",
+    "ref": "75b8ed81655b7cbeb822e27a.0ba532a776893dc014fa30a5"
+  },
+  {
+    "file": "277c5f86ba63cfbae6d8183d",
+    "revision": "6a2184ea02e91b54615629ab",
+    "parent": "",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1936,
+    "format": "xlsx",
+    "digest": "e4e7176379dd6df6a0f465db0d613c125564ea625ea0ae7d3c7be3771e9f952a",
+    "kind": "Output",
+    "ref": "277c5f86ba63cfbae6d8183d.6a2184ea02e91b54615629ab"
+  },
+  {
+    "file": "277c5f86ba63cfbae6d8183d",
+    "revision": "1c4e8ac6dd9c972f6763f3c8",
+    "parent": "277c5f86ba63cfbae6d8183d.6a2184ea02e91b54615629ab",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1941,
+    "format": "xlsx",
+    "digest": "9c71e0ecb433897c58866c2e832d8e96f13b40689c6dd919b966982c25036bba",
+    "kind": "Output",
+    "ref": "277c5f86ba63cfbae6d8183d.1c4e8ac6dd9c972f6763f3c8"
+  },
+  {
+    "file": "c24746505b8b2f734312b00e",
+    "revision": "7d757b1d8a97bca536c01f53",
+    "parent": "",
+    "author": "CoS",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1413,
+    "format": "pdf",
+    "digest": "62ea3fadab2df7c184764392bf053e160dc4214d0a24a7f3b5c995a2b2ab5314",
+    "kind": "Output",
+    "ref": "c24746505b8b2f734312b00e.7d757b1d8a97bca536c01f53"
+  },
+  {
+    "file": "c24746505b8b2f734312b00e",
+    "revision": "53ea678b1bcbe09a997ecef0",
+    "parent": "c24746505b8b2f734312b00e.7d757b1d8a97bca536c01f53",
+    "author": "MC",
+    "sources": [
+      "ca638538244a2364f5a7d384.d0e02c9696cb8631bdef3901",
+      "766330f3e2bdd050720c26ca.682f473e95a505b535fedf47"
+    ],
+    "size": 1420,
+    "format": "pdf",
+    "digest": "a0ca50219402ab691dcca513de8cc562d1976c2a7acf6b4866b41a88857abd6f",
+    "kind": "Output",
+    "ref": "c24746505b8b2f734312b00e.53ea678b1bcbe09a997ecef0"
+  }
+]

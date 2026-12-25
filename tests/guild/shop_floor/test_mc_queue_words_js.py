@@ -22,8 +22,8 @@ def run(script: str):
 
 def test_chip_words_say_waiting_and_place_only():
     assert run("return [W.chipWords(1, false), W.chipWords(1, true), W.chipWords(2, true), W.chipWords(5, false)];") == [
-        "Not sent · next to send", "Not sent · next to send · waits for MC's current answer",
-        "Not sent · 2nd in line · waits for MC's current answer", "Not sent · 5th in line"]
+        "Held · next to send", "Held · MC answers this when the current reply ends",
+        "Held · 2nd in line · answered after the current reply", "Held · 5th in line"]
 
 
 def test_pause_words_never_claim_an_outcome():
@@ -70,3 +70,9 @@ def test_retry_delays_back_off_and_cap():
 
 def test_confirmed_stop_never_claims_the_message_was_not_sent():
     assert run("return W.notSentWords({state:'cancelled', outcome:{status:'stopped', reason:'owner_stop_acknowledged'}});") == 'Stopped · cancellation confirmed; no answer saved'
+
+
+def test_a_command_sent_first_says_when_it_runs():
+    """SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 3: priority is shown, and no interruption is claimed."""
+    assert run("return [W.firstWords(true), W.firstWords(false)];") == [
+        "Held · this command runs first when the reply ends", "Held · this command runs next"]

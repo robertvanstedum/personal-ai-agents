@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 import requests
 
 from core import owner_referent as R
+from core.mc_tools.keep_here import says_keep_here
 from core import portal_assertion as PA
 from core.canonical_json import digest
 from domains.cos.in_flight import _TZ
@@ -68,6 +69,9 @@ _LEAD = re.compile(r"(?:(?:!cos|please|just|hey|ok|okay|so|and|then|also|thanks|
                    r"|(?:can|could|would|will)\s+you\s+|go\s+ahead\s+and\s+|i\s+(?:want|need)\s+you\s+to\s+"
                    r"|i(?:'|’)?d\s+like\s+you\s+to\s+|try\s+(?:to|and)\s+)*", re.I)
 _MC = r"(?:mc|master\s+craftsman)\b"
+# A routing acknowledgement is not an order. Require the complete nested
+# instruction in this same owner message, outside quotes and code.
+_VIA_MC = re.compile(r"\A(?:ja, *über|yes, *via) +mc: +(?=ask +mc +to +ask +(?:codex|claude +code): +\S)", re.I)
 _NAMED = re.compile(r"\b(?:tell|ask|message|ping|notify|inform|contact|show|let|have|get|write\s+to|reach\s+out\s+to"
                     r"|get\s+in\s+touch\s+with)\s+" + _MC + r"(?:\s+know\b)?", re.I)
 _CARRY = re.compile(r"\b(?:send|pass|forward|give|hand|relay|share|show|take)\b(?P<mid>.*?)\b(?:to|with)\s+" + _MC, re.I | re.S)
@@ -76,6 +80,14 @@ _NOTHING = re.compile(r"(?:nothing|no\b|not\b|never\b)", re.I)
 _ACK = re.compile(r"(?:(?:thanks|thank\s+you|ok|okay|great|perfect|good|nice|yes|yeah|right|cool)[\s,.!]*)*", re.I)
 _SPLIT = re.compile(r"[.!?;\n]")
 # #652: a plain yes to CoS's own offer to ask MC (_accepted_offer). It must open his message and nothing may decline.
+_MC_CHOICE = R.question_choice("mc", "master craftsman")
+_QUESTION_OFFER = re.compile(
+    r"(?:^|[.!?]\s+)(?:(?:do you )?want me to|would you like me to|shall I|should I) "
+    r"(?:ask|send) " + _MC + r" (?:that|this|your|the same) question\?", re.I)
+_OWNER_QUESTION = re.compile(
+    r"(?:(?:strange|odd|interesting) that [\w ’'-]+\. +)?"
+    r"(?:how|what|where|why|when|who|which) +[^?!;\r\n]+\?", re.I)
+_OTHER_AGENT = re.compile(r"\b(?:codex|claude|grok)\b", re.I)
 _YES_LEAD = re.compile(r"\A\W*(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please(?:\s+do)?|go\s+ahead|do\s+(?:it|that)|send\s+it"
                        r"|ask\s+(?:him|mc|master\s+craftsman)|put\s+it\s+there|ja|bitte|mach\s+das)\b", re.I)
 _DECLINE = re.compile(r"\b(?:no|nope|don'?t|don’t|do\s+not|not\s+now|never\s*mind|cancel|stop|nein|forget\s+it)\b", re.I)
@@ -121,6 +133,11 @@ def parse(text) -> dict | None:
     he asked and named nothing to send."""
     if not isinstance(text, str) or not text.strip():
         return None
+    via = _VIA_MC.match(text)
+    if via:
+        if not _VIA_MC.match(_masked(text)) or _DECLINE.search(text) or says_keep_here(text):
+            return None
+        text = text[via.end():]
     found = _instruction(text)
     if found is None:
         return None
@@ -152,11 +169,72 @@ def delivery_id(environment: str, turn_id: str) -> str:
     return digest(f"{environment}\0cos-to-mc\0{turn_id}")[7:47]
 
 
+def explicit_agent_task(text):
+    """Skip unrelated context without widening routing or changing tool permissions."""
+    if not isinstance(text, str):
+        return False
+    direct = _VIA_MC.sub("", text, count=1)
+    if not re.match(r"^(?:please +)?ask +mc +to +(?:ask|reply +to) +(?:codex|claude +code): +\S", direct, re.I):
+        return False
+    parsed = parse(text)
+    return bool(parsed and parsed["words"] and not parsed["pointer"] and not _DECLINE.search(text))
+
+
+def fresh_agent_question(text: str) -> bool:
+    """Only a complete, direct request. Recall, quotations and pointers keep normal context."""
+    if explicit_agent_task(text) and re.fullmatch(
+            r"(?:please +)?ask +mc +to +reply +to +(?:codex|claude +code): +[\w-]{1,80}", text, re.I):
+        return True
+    direct = _VIA_MC.sub("", text, count=1)
+    if not re.match(r"^(?:please +)?ask +mc +to +ask +(?:codex|claude +code): +\S", direct, re.I):
+        return False
+    parsed = parse(text)
+    if not parsed or parsed["pointer"] or not parsed["words"] or _DECLINE.search(text):
+        return False
+    # Avoid substituting a receipt for a substantive response to a compound request.
+    return bool(re.fullmatch(
+        r"ask +(?:codex|claude +code): +(?:what|when|where|why|how|which|who|is|are|does|did|has|have) "
+        r"[^?!;\r\n]+\?(?: +give only the answer\.?)?", parsed["words"], re.I))
+
+
+
 class CosMcSend:
     def __init__(self, *, bindings, history, url, key_file, env, post=None):
         self.bindings, self.history, self.url = bindings, history, url
         self.key_file, self.env = key_file, env
         self.post = post or requests.post
+
+    def is_fresh_question(self, ref, text) -> bool:
+        if not isinstance(ref, dict) or not ref.get("conversation_id") or not ref.get("turn_id") or not fresh_agent_question(text):
+            return False
+        try:
+            chat = self.history.conversation(ref["conversation_id"])
+            turn = self.history.turn(ref["conversation_id"], ref["turn_id"])
+        except OSError:
+            return False
+        return bool(chat and not chat.get("private") and not chat.get("read_only")
+                    and turn and turn.get("user_text") == text)
+
+    def delivery_status(self, turn_id: str, cid: str) -> str:
+        """A model reply, even one citing an earlier result, cannot certify today's send."""
+        unknown = "I couldn't confirm delivery of this request to MC. Check the work record before retrying."
+        try:
+            did = delivery_id(self.bindings.environment, turn_id)
+            row = self.bindings.delivery(did)
+        except Exception:
+            _log.exception("cos to mc: delivery check unavailable")
+            return unknown
+        if not row or row.get("conversation_id") != cid or row.get("turn_id") != turn_id or row.get("delivery_id") != did:
+            return unknown
+        receipt = row.get("receipt")
+        if (row.get("state") == "sent" and isinstance(receipt, dict)
+                and isinstance(receipt.get("conversation_id"), str) and receipt["conversation_id"]):
+            return "MC received this request. A reply will appear in this chat when it arrives."
+        if row.get("state") == "refused":
+            if isinstance(receipt, dict) and receipt.get("code") == "paused":
+                return "MC is holding new requests. Check the hold in Craft before retrying."
+            return "This request was not accepted for delivery to MC. Check the work record before retrying."
+        return unknown
 
     def serve(self, binding, op: str, args: dict) -> dict:
         if op != "send":
@@ -174,10 +252,15 @@ class CosMcSend:
         source, conversation, refusal = self._words(binding)
         if refusal:
             return refusal
-        asked = parse(source)
+        asked = None if _MC_CHOICE.fullmatch(source.strip()) else parse(source)
         if asked is None:
             accepted = self._accepted_offer(binding, source, conversation)
             if accepted is None:
+                if re.search(r"\bask +(?:codex|claude +code)\b", _masked(source), re.I):
+                    return _refuse(403, "not_asked", NOT_ASKED + "Explain once that the route is through MC. "
+                                   "If Robert wants to send, ask for one complete message beginning "
+                                   "'Ask MC to ask Codex: ' or 'Ask MC to ask Claude Code: ' followed by his question. "
+                                   "A bare yes does not choose a recipient.")
                 return _refuse(403, "not_asked", NOT_ASKED_CHAT if binding.origin == "owner" else NOT_ASKED_TELEGRAM)
             words, attached = accepted
             if len(words) > WORDS_MAX:
@@ -227,7 +310,10 @@ class CosMcSend:
         attachment) or None."""
         if binding.origin != "owner" or conversation is None:
             return None
-        if not _YES_LEAD.match(source or "") or _DECLINE.search(_masked(source)):
+        choice = _MC_CHOICE.fullmatch(source.strip())
+        if _OTHER_AGENT.search(source) or _DECLINE.search(_masked(source)) or says_keep_here(source):
+            return None
+        if not choice and not _YES_LEAD.match(source):
             return None
         turn = conversation["turn"]
         try:
@@ -245,6 +331,18 @@ class CosMcSend:
         last = prior.get("answered_at") or prior["created_at"]
         if any(_after(n["created_at"], last) and not _after(n["created_at"], turn["created_at"]) for n in page.get("notes") or ()):
             return None                                        # a note came between: the yes may answer that
+        if says_keep_here(words) or _after(last, turn["created_at"]):
+            return None
+        if choice:
+            # Ignore quoted examples. Only the adjacent owner question travels.
+            visible = _masked(reply).strip()
+            if (_OTHER_AGENT.search(reply) or visible.count("?") != 1
+                    or not _QUESTION_OFFER.search(visible)
+                    or not prior.get("answered_at") or _OTHER_AGENT.search(words)
+                    or not _OWNER_QUESTION.fullmatch(words.strip())
+                    or re.search(r"\b(?:private|confidential|attached|ask|tell|send|forward|delegate|contact|deploy|publish|delete)\b", words, re.I)):
+                return None
+            return words.strip(), None
         offer = [part for part in re.split(r"(?<=[.!?])\s+", reply.strip()) if part.strip()]
         if not offer or not _OFFER_TO_MC.search(offer[-1]) or not re.search(_MC, reply, re.I):
             return None
@@ -285,6 +383,12 @@ class CosMcSend:
         if key is None or not self.env:
             return _refuse(503, "signing_unavailable", "Nothing was sent: the link to MC is not set up here.")
         record = {"schema": SCHEMA, "delivery_id": did, "words": words, "attachment": attached, "origin": binding.origin}
+        # Bind the signed envelope to the authenticated chat, never to model text.
+        if binding.origin == "owner":
+            if not conversation or not conversation.get("conversation_id"):
+                return _refuse(403, "missing_source", "Nothing was sent. The source chat is unavailable.")
+            source = digest(["cos-to-mc-source", binding.environment, conversation["conversation_id"]])[7:47]
+            record.update(schema="minimoi.cos.to_mc/2", source=source)
         raw = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
         cid = conversation["conversation_id"] if conversation else None
         if not self.bindings.claim_delivery(did, binding.turn_id, cid):
@@ -311,24 +415,51 @@ class CosMcSend:
         return _from_record({"state": state, "receipt": receipt}, replayed=False)
 
     def reply(self, body) -> tuple[int, dict]:
-        """MC's answer, on the signed reply path: one note per delivery, into the conversation THIS service recorded."""
-        if not isinstance(body, dict) or set(body) - {"delivery_id", "outcome", "text"} \
-                or not _DELIVERY.fullmatch(str(body.get("delivery_id"))) or body.get("outcome") not in ("answered", "not_answered") \
-                or not isinstance(body.get("text"), str) or not body["text"].strip():
+        """One acknowledgement, distinct questions and one result per agent on the original signed delivery."""
+        if not isinstance(body, dict):
+            return 400, {"error": "reply_invalid"}
+        question = body.get("outcome") == "question"
+        report = body.get("outcome") == "report"
+        keys = {"delivery_id", "outcome", "text"}
+        if question:
+            keys.add("event")
+            if not isinstance(body.get("event"), str) or not re.fullmatch("[0-9a-f]{16}", body["event"]):
+                return 400, {"error": "reply_invalid"}
+        if report or question:
+            keys.add("agent")
+        if (set(body) != keys or not isinstance(body.get("delivery_id"), str)
+                or not _DELIVERY.fullmatch(body["delivery_id"])
+                or body["outcome"] not in ("answered", "not_answered", "report", "question")
+                or ((report or question) and body["agent"] not in ("codex", "claude-code"))
+                or not isinstance(body["text"], str) or not body["text"].strip()):
             return 400, {"error": "reply_invalid"}
         row = self.bindings.delivery(body["delivery_id"])
         if row is None or row["state"] != "sent":
             return 404, {"error": "no_such_delivery"}
         from domains.cos.history import HistoryRefused
         note_id = NOTE_PREFIX + body["delivery_id"]
+        if report or question:
+            if not row.get("conversation_id"):
+                return 404, {"error": "no_such_delivery"}
+            note_id += "-" + body["agent"]
+            if question:
+                note_id += "-question-" + body["event"]
         try:
             cid = row.get("conversation_id") or self.history.ensure_default()["conversation_id"]
             head = ANSWERED_HEAD if body["outcome"] == "answered" else NOT_ANSWERED_HEAD
+            if report or question:
+                who = "Codex" if body["agent"] == "codex" else "Claude Code"
+                head = (f"{who} has a question through MC.\n\n" if question else f"{who} answered through MC.\n\n")
             note = {"schema": "minimoi.cos.stream_note/1", "note_id": note_id, "conversation_id": cid, "kind": "consult",
                     "created_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "text": _bounded(head + body["text"])}
-            self.history.add_note(note)
+            if report or question:
+                self.history.add_note(note, replay_payload=True)
+            else:
+                self.history.add_note(note)
         except HistoryRefused as exc:
-            if exc.code != "note_id_reused":                   # a retry carries a new time: the first note stands
+            if exc.code == "note_id_reused" and (report or question):
+                return 409, {"error": "report_conflict"}
+            if exc.code != "note_id_reused":
                 return 409, {"error": exc.code}
         except OSError:
             return 503, {"error": "history_unavailable"}
@@ -341,7 +472,9 @@ def is_answer(note) -> bool:
 
 def _answer(note, code) -> str:
     text, said = str(note["text"]), "answered"
-    if text.startswith(NOT_ANSWERED_HEAD):
+    if "-question-" in note["note_id"]:
+        said = "relayed a question"
+    elif text.startswith(NOT_ANSWERED_HEAD):
         text, said = text[len(NOT_ANSWERED_HEAD):], "did not answer"
     elif text.startswith(ANSWERED_HEAD):
         text = text[len(ANSWERED_HEAD):]

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -230,7 +231,7 @@ def settle_earlier(mc, platform, *, day, items, environment, scope) -> None:
         if task.get("artifact_sets"):
             outcome = result_of(mc, task)
             if outcome.get("stopped"):
-                reason = f"the helper stopped ({outcome.get('stopped')})"
+                reason = stopped_words(outcome)
             else:
                 try:
                     accepted = review(mc, platform, task, outcome, items, environment=environment, scope=scope)
@@ -252,6 +253,16 @@ def result_of(mc, task) -> dict:
         return json.loads(record["content"])["outcome"]
     except (TypeError, ValueError, KeyError):
         return {}
+
+
+def stopped_words(outcome: dict) -> str:
+    """Why the helper stopped, for the note and the failed task's reason. For a crash the worker records only the error's
+    class name, and it is added here: without it a missing file read "failed" for a month (issue 953). Anything that is
+    not a plain class name is left out, since a helper's words are data."""
+    words, detail = str(outcome.get("stopped")), outcome.get("note")
+    if words == "failed" and isinstance(detail, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,59}", detail):
+        words += f": {detail}"
+    return f"the helper stopped ({words})"
 
 
 def run_once(mc, platform, charter, *, environment, health_dir, now, scope="personal", wait_s=WAIT_S, sleep=time.sleep,
@@ -283,7 +294,7 @@ def run_once(mc, platform, charter, *, environment, health_dir, now, scope="pers
     outcome = result_of(mc, task)
     note["drafted_by"] = seat
     if outcome.get("stopped"):
-        note["why"] = f"the helper stopped ({outcome.get('stopped')})"
+        note["why"] = stopped_words(outcome)
         close_unaccepted(mc, tid, note["why"], environment=environment, scope=scope)
         return note
     try:

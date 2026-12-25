@@ -60,3 +60,12 @@ def cut(text: str, limit: int) -> tuple[str, bool]:
 def attachment(label: str, text: str, limit: int) -> str:
     head = ATTACH_PREFACE + label + "\n\n"
     return head + cut(text, max(0, limit - len(head)))[0]
+
+
+def question_choice(*recipients):
+    """Match a whole owner instruction. Each adapter supplies its own allowed destinations."""
+    names = "|".join(re.escape(name) for name in recipients)
+    return re.compile(
+        r"(?i)(?:(?:yes|ok|okay|sure)[, ]+)?(?:let['’]s +)?(?:please +)?ask +(?P<agent>" + names + r")"
+        r"(?: +(?:that|this|the same)(?: exact)? question)?"
+        r"(?:[, ]+(?:it|they|he|she) (?:may|might|could) have (?:some )?(?:better|more) context)?[.!]?")

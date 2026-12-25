@@ -67,6 +67,8 @@ CORE_TESTS = (
     "tests/test_deploy_command_size.py",
     # A compose edit must not bind a folder from inside one an agent container can write.
     "tests/test_compose_mc_repo_binds.py",
+    # Two test files with one name stop the nightly run before it runs anything.
+    "tests/ci/test_test_module_names.py",
 )
 
 # The test harness: every test depends on these, so a change runs everything.
@@ -333,6 +335,14 @@ RECORDS_PREFIXES = ("domains/records/", "prototype-lab/projects/project-records-
                     "services/records_", "tests/test_records_package.py")
 RECORDS_PACKAGING = {"docker/Dockerfile.records", "docker-compose.records.yml", "scripts/staging/records.sh"}
 
+# The native coordination package (Package 43): its own wheel, PostgreSQL
+# harness and focused tests live under coordination/ and are run by
+# coordination/tests/run.sh.  The harness is invoked as a separate CI job
+# (deploy.yml, coordination-test); this flag lets select_tests attach it.
+COORDINATION_HARNESS = "coordination/tests/run.sh"
+COORDINATION_PREFIXES = ("coordination/src/", "coordination/tests/", "coordination/adapters/")
+COORDINATION_FILES = {"coordination/pyproject.toml"}
+
 
 def select(paths: list[str], release_class: str, event: str = "push", repo: Repo | None = None) -> dict:
     """Keep the retained Records acceptance suite attached to its runtime."""
@@ -341,6 +351,12 @@ def select(paths: list[str], release_class: str, event: str = "push", repo: Repo
     if any(path.startswith(RECORDS_PREFIXES) or path in RECORDS_PACKAGING for path in paths):
         result["test_targets"] = sorted(set(result["test_targets"]) | {RECORDS_TESTS})
         result["reason"] += "; Records acceptance suite"
+    if any(path.startswith(("coordination/", "packages/coordination/", "platform/coordination/"))
+           and not path.endswith((".md", ".txt")) or path in {
+               "services/partnership_tasks/auth.py", "minimoi_portal/native_review.py",
+               "domains/cos/native_review.py"} for path in paths):
+        result["coordination_harness"] = True
+        result["reason"] += "; coordination package harness"
     return result
 
 
@@ -361,6 +377,7 @@ def main() -> int:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write(f"test_scope={result['test_scope']}\n")
             stream.write(f"test_targets={' '.join(result['test_targets'])}\n")
+            stream.write(f"coordination_harness={'true' if result.get('coordination_harness') else 'false'}\n")
     print(json.dumps(result))
     return 0
 

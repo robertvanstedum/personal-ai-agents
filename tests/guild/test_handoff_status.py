@@ -40,7 +40,8 @@ def test_a_finished_handoff_is_one_line_across_conversations_without_its_content
     text, ids = hs.line(root, conversation_id=HERE)
     finished = text.splitlines()[1]
     assert finished.startswith("Finished: ") and finished.count(";") == 1
-    assert f"Claude Code returned a report on {done}" in finished and f"conversation {THERE}" in finished
+    assert f"Claude Code returned a report on {done}" in finished and f"ANOTHER conversation, not this one: conversation {THERE}" in finished
+    assert text.endswith(hs.ELSEWHERE)
     assert f"Codex was cancelled on {gone}" in finished and "this conversation" in finished
     assert "Still open, with activity in the last 3 days: 1." in finished
     assert "SECRET" not in text and "do done" not in text                     # ids and outcomes only, never the report
@@ -96,3 +97,15 @@ def test_an_unreadable_ledger_leaves_the_turn_as_before(root):
             mock.patch("minimoi_portal.guild_ui.api._tools_own_actions", lambda principal: True), \
             mock.patch.object(hs, "line", side_effect=OSError("disk")):
         assert agent_ask.turn_state({"id": HERE}) is None
+
+
+def test_one_from_another_conversation_reads_as_such_and_one_from_here_does_not(root):
+    """What Master Craftsman opened a new conversation with on staging: a finish from another thread, not said to be one."""
+    rid = ar.create_request(root, request_id=ar.request_id_for("there"), frm="mc", to="claude-code", action="add up", thread="T-1a2b3c4d",
+                            conversation_id=THERE, origin="owner_message_via_mc")[0]["request_id"]
+    ar.result(root, rid, "claude-code", "5")
+    away, ids = hs.line(root, conversation_id=HERE)
+    assert f"ANOTHER conversation, not this one: work thread T-1a2b3c4d, conversation {THERE}" in away
+    assert "say so in the line, with the work thread" in away and len(ids) == 1
+    here, _ = hs.line(root, conversation_id=THERE)
+    assert "this conversation)" in here and "ANOTHER" not in here and hs.ELSEWHERE not in here

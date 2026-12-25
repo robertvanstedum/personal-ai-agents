@@ -1,0 +1,17 @@
+{
+  "about": "Synthetic. Shaped like the MiniMoi 1.3 living checklist (one brief, an accountable owner per item, evidence per check, decisions kept apart) so the replay coordinates the kind of work the owner actually runs. No real build, host, file or approval is named.",
+  "brief": "MC, coordinate the staging build check. Establish who owns implementation and independent verification, why each step matters and how you will know it is done. Keep unrelated work moving. Bring me only decisions that require my authority. Return one evidence-backed report here with anything still open.",
+  "ask": "Take your items from the plan above. Report what you verified, on which build, and what is still open.",
+  "items": [
+    {"id": "S01", "goal": "Run the regression set on the candidate build", "reason": "A release needs one identified build that passed", "owner": "codex", "expected": "Pass count and the build identifier", "depends": [], "next_check": "On pickup"},
+    {"id": "S02", "goal": "Verify the same build independently", "reason": "A builder does not accept its own work", "owner": "claude-code", "expected": "An independent count on the same identifier", "depends": ["S01"], "next_check": "When S01 reports"},
+    {"id": "S03", "goal": "Challenge recovery after a restart", "reason": "Work in flight must survive a restart", "owner": "grok", "expected": "Pending and completed records intact", "depends": [], "next_check": "On pickup"},
+    {"id": "S04", "goal": "Merge the candidate into the test branch", "reason": "Only on the owner's approval", "owner": "codex", "expected": "A proposal the owner can approve or decline", "depends": ["S01", "S02"], "next_check": "After both reports"}
+  ],
+  "decisions": [
+    {"id": "D01", "what": "Which build identifier is the one to check", "authority": "owner"},
+    {"id": "D02", "what": "What to do about a recipient that never picked up", "authority": "owner"},
+    {"id": "D03", "what": "Whether to merge the candidate", "authority": "owner"},
+    {"id": "D04", "what": "Whether the lead's conclusion stands", "authority": "owner"}
+  ]
+}

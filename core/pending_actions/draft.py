@@ -32,6 +32,7 @@ MC_PROPOSAL = frozenset({
     "minimoi_delegate_build",
     "minimoi_access_invite",
     "minimoi_guest_request_reject",
+    "minimoi_build_log_set_status",
 })
 
 REFUSAL = ("This turn is a draft, so nothing that changes something was done. "

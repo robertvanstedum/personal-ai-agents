@@ -741,6 +741,24 @@
       "max_operations_per_turn": 1
     },
     {
+      "capability": "guild.build_log.set_status",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 3,
+      "approval": "exact",
+      "source_requirement": "current_owner_turn",
+      "handler": "build_log_status_v1",
+      "verify": "build_log_readback_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
       "capability": "guild.build_log.add",
       "version": 1,
       "actors": [
@@ -1065,6 +1083,24 @@
       "max_operations_per_turn": 6
     },
     {
+      "capability": "planning.harbor.lookup",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "shared_lookup_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
       "capability": "planning.initiative.read",
       "version": 1,
       "actors": [
@@ -1261,6 +1297,78 @@
       "undo": null,
       "egress": "none",
       "max_operations_per_turn": 3
+    },
+    {
+      "capability": "work.threads.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "work_threads_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 8
+    },
+    {
+      "capability": "notes.agents.read",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 1,
+      "approval": "none",
+      "source_requirement": "current_owner_turn",
+      "handler": "agent_notes_read_v1",
+      "verify": null,
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 5
+    },
+    {
+      "capability": "agent.ask.own_words",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "thread_ask_v1",
+      "verify": "agent_request_readback_v1",
+      "undo": null,
+      "egress": "none",
+      "max_operations_per_turn": 3
+    },
+    {
+      "capability": "owner.escalate",
+      "version": 1,
+      "actors": [
+        "mc"
+      ],
+      "origins": [
+        "owner_turn"
+      ],
+      "tier": 2,
+      "approval": "standing",
+      "source_requirement": "current_owner_turn",
+      "handler": "escalate_v1",
+      "verify": "escalation_readback_v1",
+      "undo": null,
+      "egress": "telegram_owner",
+      "max_operations_per_turn": 2
     }
   ]
 }

@@ -1,0 +1,80 @@
+{
+  "case": "a39eb16d-c71f-5fd3-af23-0b1a01f4dcf8",
+  "brief": "Which catalogue records can be indexed?",
+  "answer": "Index public catalogue metadata. Exclude private notes.",
+  "events": [
+    {
+      "action": "request",
+      "actor": "Trial lead",
+      "at": "2026-12-14T18:01:25.922773+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#1",
+      "revision": 1
+    },
+    {
+      "action": "assign",
+      "actor": "Trial coordinator",
+      "at": "2026-12-14T18:01:25.958278+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#2",
+      "revision": 2
+    },
+    {
+      "action": "offer",
+      "actor": "Trial coordinator",
+      "at": "2026-12-14T18:01:26.002382+00:00",
+      "reason": "The reviewer covers catalogue access.",
+      "recipient": "Trial reviewer",
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#3",
+      "revision": 3
+    },
+    {
+      "action": "approve",
+      "actor": "Trial approver",
+      "at": "2026-12-14T18:01:26.232372+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#4",
+      "revision": 4
+    },
+    {
+      "action": "claim",
+      "actor": "Trial reviewer",
+      "at": "2026-12-14T18:01:26.276417+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#5",
+      "revision": 5
+    },
+    {
+      "action": "return",
+      "actor": "Trial reviewer",
+      "at": "2026-12-14T18:01:26.310258+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#6",
+      "revision": 6
+    },
+    {
+      "action": "verify",
+      "actor": "Trial verifier",
+      "at": "2026-12-14T18:01:26.410008+00:00",
+      "reason": "unknown",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#7",
+      "revision": 7
+    },
+    {
+      "action": "accept",
+      "actor": "Trial lead",
+      "at": "2026-12-14T18:01:26.465746+00:00",
+      "reason": "The scope excludes private records.",
+      "recipient": null,
+      "reference": "5e14ade0-a344-5af5-8021-3fdea57038e6#8",
+      "revision": 8
+    }
+  ],
+  "delivery": "kept"
+}

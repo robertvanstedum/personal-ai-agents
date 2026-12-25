@@ -23,7 +23,10 @@ class BrowserLedger:
         self.rows, self.barrier, self.lock = [], None, threading.Lock()
 
     def _waiting(self, principal):
-        return [r for r in self.rows if r["state"] == "queued" and r["principal"] == principal]
+        # The store's order (turn_ledger._ORDER): Send now, a command sent first and a retry are ahead.
+        ahead = lambda r: bool({"send_now", "first", "retry"} & {k for k, v in (r.get("outcome") or {}).items() if v})
+        return sorted((r for r in self.rows if r["state"] == "queued" and r["principal"] == principal),
+                      key=lambda r: not ahead(r))
 
     def _pos(self, row):
         return [r["id"] for r in self._waiting(row["principal"])].index(row["id"]) + 1
@@ -49,14 +52,22 @@ class BrowserLedger:
             return Admission("claimed", entry=dict(row), claim=Claim(row["id"], "tok", 1))
 
     def enqueue(self, **kw):
+        first = kw.pop("first", False)
         with self.lock:
             same = self._same(kw)
             if same:
                 return Admission("queued", entry=same, position=self._pos(same), barrier=self.barrier)
             if len(self._waiting(kw["principal"])) >= QUEUE_MAX:
-                return Admission("queue_full")
+                return Admission("queue_full", barrier=self.barrier)
             row = {"id": len(self.rows) + 1, "state": "queued", "queued_at": "2026-10-19T22:00:00+00:00",
                    "claim_generation": 0, "outcome": {}, "kind": "typed", **kw}
+            if first:
+                row["outcome"]["first"] = True      # a platform command sent with Send now: ahead, interrupts nothing
+            elif kw.get("send_now"):
+                prior = next((r for r in self.rows if r["state"] == "claimed" and
+                              r["conversation_id"] == kw["conversation_id"]), None)
+                if prior:
+                    row["outcome"].update(send_now=True, previous_id=prior["id"], previous_note=prior["note_request_id"])
             self.rows.append(row)
             return Admission("queued", entry=dict(row), position=self._pos(row), barrier=self.barrier)
 
@@ -91,6 +102,22 @@ class BrowserLedger:
                 return {"result": "cancelled", "ledger_id": ledger_id}
             return {"result": "not_queued", "ledger_id": ledger_id, "state": row["state"] if row else None}
 
+    def retry_after(self, principal, ledger_id):
+        """The store's rule (turn_ledger.retry_after): only a confirmed failure; back to waiting, first, pause lifted."""
+        with self.lock:
+            if not self.barrier or self.barrier["ledger_id"] != ledger_id:
+                return {"result": "not_paused"}
+            row = next((r for r in self.rows if r["id"] == ledger_id and r["principal"] == principal), None)
+            if self.barrier["reason"] != "failed" or row is None or row["state"] != "failed":
+                return {"result": "unknown_outcome", "reason": self.barrier["reason"]}
+            before = row.get("outcome") or {}
+            row["outcome"] = {**{k: before[k] for k in ("lines", "first") if k in before}, "retry": True,
+                              "retries": int(before.get("retries") or 0) + 1}
+            row["state"], row["queued_at"], self.barrier = "queued", "2026-10-19T23:00:00+00:00", None
+            row.setdefault("claim_generation", 0)
+            return {"result": "retrying", "ledger_id": ledger_id, "retries": row["outcome"]["retries"],
+                    "message": "Retrying.", "turn_request_id": row["turn_request_id"]}
+
     def held(self, claim, interval_s=30):
         class Hold:
             def __enter__(self):
@@ -106,13 +133,13 @@ class BrowserLedger:
             row = self.rows[claim.ledger_id - 1]
             if row["state"] != "claimed":
                 return False
-            row["state"], row["outcome"] = state, clean
+            row["state"], row["outcome"] = state, {**row["outcome"], **(clean or {})}
             if state in ("failed", "unknown") and self.barrier is None:
                 self.barrier = {"principal": row["principal"], "ledger_id": row["id"], "reason": state,
                                 "created_at": "2026-10-19T22:00:00+00:00"}
             return True
 
-    def status(self, principal, recent=10):
+    def status(self, principal, recent=10, conversation_id=None):
         with self.lock:
             mine = [dict(r) for r in self.rows if r["principal"] == principal]
             pause = dict(self.barrier) if self.barrier else None
@@ -201,8 +228,7 @@ def test_send_is_free_while_an_answer_runs_and_the_next_message_waits_with_its_o
     _say(page, "Second question, no file")
     chip = page.locator("[data-queued-chip]")
     expect(chip).to_have_count(1)
-    expect(chip).to_contain_text("Not sent")
-    expect(chip).to_contain_text("next to send")
+    expect(chip).to_contain_text("Held · MC answers this when the current reply ends")   # never "Not sent": it will be answered
     expect(page.locator("[data-mc-queue-bar]")).to_contain_text("1 message waiting")
     expect(page.locator("[data-mc-queue-text]")).to_have_text("1 message waiting")
     time.sleep(1.0)
@@ -241,24 +267,51 @@ def test_cancel_a_waiting_message(browser, server, queued):
     ctx.close()
 
 
-def test_a_pause_holds_waiting_messages_until_continue(browser, server, queued):
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_pause_holds_waiting_messages_until_continue(browser, server, queued, width):
     runtime = queued["runtime"]
     runtime.script = _script("Answered after Continue.", *FINISH)
     queued["ledger"].barrier = {"principal": "robert", "ledger_id": 99, "reason": "unknown", "created_at": "x"}
-    ctx, page = _context(browser, server, 390, 900)
+    ctx, page = _context(browser, server, width, 900)
     go(page, f"{server['url']}{BUILD}")
     bar = page.locator("[data-mc-queue-bar]")
-    expect(bar).to_contain_text("outcome is unknown")
+    expect(bar).to_contain_text("It may have run, or may still be running.")
+    expect(page.locator("[data-mc-queue-retry]")).to_be_hidden()      # an unknown outcome is never offered for retry
     _say(page, "Held behind the pause")
-    expect(bar).to_contain_text("1 message waits until you continue")
+    expect(bar).to_contain_text("1 waiting message is held; Continue sends it.")
     time.sleep(1.0)
     assert _chat_posts(runtime) == []
     cont = page.locator("[data-mc-queue-continue]")
-    assert cont.bounding_box()["height"] >= 44
+    if width < 641:
+        assert cont.bounding_box()["height"] >= 44
     cont.click()
     assert _wait(lambda: len(_chat_posts(runtime)) == 1)
     expect(bar).to_be_hidden()
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_confirmed_failure_offers_continue_and_retry(browser, server, queued, width):
+    """1.3, with held lines in (owner, 23 Dec): a failed turn pauses that chat; Continue sends the rest, and Retry is
+    offered because the failure is confirmed. What Retry does is the next-but-one test."""
+    runtime = queued["runtime"]
+    runtime.script = _script("Answered after Continue.", *FINISH)
+    queued["ledger"].barrier = {"principal": "robert", "ledger_id": 99, "reason": "failed", "created_at": "x"}
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        bar = page.locator("[data-mc-queue-bar]")
+        expect(bar).to_contain_text("didn't get an answer")
+        expect(page.locator("[data-mc-queue-continue]")).to_be_visible()
+        expect(page.locator("[data-mc-queue-retry]")).to_be_visible()
+        expect(bar).to_contain_text("Retry sends the failed message again first.")
+        _say(page, "Held behind the pause")
+        expect(bar).to_contain_text("1 waiting message is held; Continue sends it.")
+        if width < 641:
+            assert page.locator("[data-mc-queue-continue]").bounding_box()["height"] >= 44
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        ctx.close()
 
 
 def test_reload_restores_waiting_messages_and_sends_them_afterwards(browser, server, queued):
@@ -465,3 +518,200 @@ def test_lost_stream_receipt_recovers_saved_answer_without_failure_or_redispatch
     expect(page.locator('[data-note]').filter(has_text='The saved recovery answer.')).to_have_count(1)
     assert len(_chat_posts(runtime)) == 1
     ctx.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_send_now_posts_priority_while_a_typed_reply_runs(browser, server, queued, monkeypatch, width):
+    from minimoi_portal.guild_ui.mc import send_now
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    runtime = queued["runtime"]
+    _held(runtime)
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "Start a comparison")
+        assert _wait(lambda: len(_chat_posts(runtime)) == 1)
+        page.fill("#mc-input", "Focus on operations")
+        page.locator("[data-mc-send-now]").click(timeout=6000)
+        assert _wait(lambda: len(queued["ledger"].rows) == 2, timeout=8)
+        assert queued["ledger"].rows[1]["send_now"] is True
+        assert len(_chat_posts(runtime)) == 1
+    finally:
+        runtime.gate.set()
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_failed_message_offers_retry_and_retry_sends_it_again_first(browser, server, queued, width):
+    """In-flight notes build spec, section 15: after a confirmed failure the pause offers Retry; the same ledger
+    entry goes again, ahead of what waits, and is answered once."""
+    runtime, ledger = queued["runtime"], queued["ledger"]
+    runtime.status, runtime.error_text = 502, '{"error": {"message": "upstream"}}'
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "This one fails first")
+        assert _wait(lambda: ledger.rows and ledger.rows[0]["state"] == "failed", page=page), [r["state"] for r in ledger.rows]
+        bar, retry = page.locator("[data-mc-queue-bar]"), page.locator("[data-mc-queue-retry]")
+        expect(bar).to_contain_text("Retry sends the failed message again first.")
+        expect(retry).to_be_visible()
+        if width < 641:
+            assert retry.bounding_box()["height"] >= 44
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        _say(page, "Held behind the pause")
+        expect(bar).to_contain_text("1 waiting message is held")
+        sent = len(_chat_posts(runtime))
+        runtime.status, runtime.script = 200, _script("Answered on the retry.", *FINISH)
+        retry.click()
+        assert _wait(lambda: [r["state"] for r in ledger.rows] == ["answered", "answered"], page=page), ledger.rows
+        posts = _chat_posts(runtime)[sent:]
+        assert len(posts) == 2 and "This one fails first" in posts[0]["body"]["messages"][0]["content"]   # the retry went first
+        assert ledger.rows[0]["outcome"].get("retries") == 1
+        expect(bar).to_be_hidden()
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_command_sent_with_send_now_is_held_first_and_the_reply_goes_on(browser, server, queued, monkeypatch, width):
+    """In-flight notes build spec, section 4: a platform command with Send now is held first; the chip says so,
+    the running reply is not stopped, and the command is not sent to Master Craftsman."""
+    from minimoi_portal.guild_ui.mc import send_now
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    runtime, ledger = queued["runtime"], queued["ledger"]
+    _held(runtime)
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "Start a comparison")
+        assert _wait(lambda: len(_chat_posts(runtime)) == 1)
+        _say(page, "And add the costs")                               # a held conversation line, sent before the command
+        expect(page.locator("[data-queued-chip]")).to_have_count(1)
+        page.fill("#mc-input", "dismiss W-12")
+        page.locator("[data-mc-send-now]").click(timeout=6000)
+        assert _wait(lambda: len(ledger.rows) == 3, timeout=8, page=page)
+        assert ledger.rows[2]["outcome"].get("first") is True and not ledger.rows[2]["outcome"].get("send_now")
+        chips = page.locator("[data-queued-chip]")
+        expect(chips).to_have_count(2)
+        first = page.locator('[data-queued-chip][data-ledger-id="3"]')
+        expect(first).to_contain_text("Held · this command runs first when the reply ends")
+        assert first.locator("[data-queued-now]").count() == 0 or first.locator("[data-queued-now]").is_hidden()
+        page.wait_for_timeout(800)
+        assert len(_chat_posts(runtime)) == 1 and not runtime.stopped.is_set()      # the reply was not stopped
+        assert ledger.rows[0]["state"] == "claimed"
+        if width < 641:
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        runtime.gate.set()
+        ctx.close()
+
+
+@pytest.mark.parametrize("width,partial", [(390, ""), (1440, "An unfinished greeting")])
+def test_happy_friday_interrupt(browser, server, queued, monkeypatch, width, partial):
+    from minimoi_portal.guild_ui.mc import send_now
+    monkeypatch.setattr(send_now, "enabled", lambda: True)
+    runtime = queued["runtime"]
+    runtime.script = _script(*([partial] if partial else []), "WAIT", *FINISH)
+    ctx, page = _context(browser, server, width, 900)
+    try:
+        go(page, f"{server['url']}{BUILD}")
+        _say(page, "Happy Friday!")
+        assert _wait(runtime.waiting.is_set, page=page)
+        if partial:
+            expect(page.locator("[data-live-turn]")).to_contain_text(partial)
+        runtime.script = _script("Schönen Freitag!", *FINISH)
+        page.fill("#mc-input", "how do you say that in german")
+        page.locator("[data-mc-send-now]").click(timeout=6000)
+        thread = page.locator("[data-mc-thread]")
+        for replay in ("live", "reload", "older"):
+            if replay == "older":
+                status = queued["ledger"].status
+                monkeypatch.setattr(queued["ledger"], "status", lambda *a, **kw: {**status(*a, **kw), "recent": []})
+            if replay != "live":
+                page.reload()
+                page.wait_for_selector("body[data-ready=true]")
+            expect(thread).to_contain_text("Schönen Freitag!", timeout=12000)
+            details = thread.locator('[data-author-kind="owner"] [data-send-now-details]')
+            expect(details).to_have_count(1)
+            expect(details.locator("summary")).to_be_visible()
+            assert "No reply text was shown" not in thread.inner_text()
+            assert "cancellation confirmed" not in thread.inner_text().lower()
+            assert "relay confirmed" not in thread.inner_text()
+            expect(thread.locator('[data-stop-notice]')).to_have_count(0)
+            from browser_checks_b1 import SHOTS
+            if SHOTS and replay == "reload":
+                page.screenshot(path=f"{SHOTS}/send-now-{width}.png")
+            details.locator("summary").click()
+            expect(details).to_contain_text("billed")
+            if partial:
+                expect(details).to_contain_text(partial)
+    finally:
+        runtime.gate.set()
+        ctx.close()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_new_chat_protects_old_chat_during_creation(browser, server, queued, width):
+    from browser_checks_b1 import _fresh_conversation
+
+    runtime = queued["runtime"]
+    runtime.script = ["WAIT", *_script("A response", *FINISH)]
+    ctx, page = _context(browser, server, width=width, height=844)
+    pending = []
+
+    def hold(route):
+        if route.request.method == "POST":
+            pending.append(route)
+        else:
+            route.continue_()
+
+    try:
+        page.clock.install()
+        a = _fresh_conversation(page, server)
+        _say(page, "Synthetic A")
+        assert runtime.waiting.wait(3)
+        expect(page.locator("[data-mc-send]")).to_be_enabled()
+        page.route("**/conversations", hold)
+        new = page.locator("[data-conv-new]:visible,[data-conv-new-proxy]:visible").first
+        box = page.locator("#mc-input")
+        box.fill("draft belongs to A")
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        new.click()
+        expect(box).not_to_be_editable()
+        page.locator("[data-mc-composer]").dispatch_event("submit")
+        assert not _wait(lambda: len(pending) > 1 or len(queued["ledger"].rows) > 1, timeout=0.4, page=page)
+        pending.pop().fulfill(status=409, json={"message": "Denied for test"})
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+        page.get_by_role("button", name="Dismiss notice").click()
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        expect(box).not_to_be_editable()
+        page.clock.fast_forward(12500)
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+        pending.pop().fulfill(status=200, json={"conversation": {"id": "c-late"}})
+        page.get_by_role("button", name="Dismiss notice").click()
+        assert "c=" + a in page.url
+        assert len(queued["ledger"].rows) == 1
+        new.click()
+        assert _wait(lambda: pending, timeout=3, page=page)
+        pending.pop().continue_()
+        page.wait_for_url(lambda url: "c=" in url and a not in url)
+        page.wait_for_selector("body[data-ready=true]")
+        expect(box).to_be_editable()
+        expect(box).to_have_value("")
+        _say(page, "Synthetic B in B")
+        rows = queued["ledger"].rows
+        assert _wait(lambda: len(rows) == 2, timeout=3, page=page)
+        assert rows[0]["conversation_id"] == a
+        assert rows[1]["conversation_id"] != a
+        assert "c=" + rows[1]["conversation_id"] in page.url
+        page.go_back()
+        page.wait_for_selector("body[data-ready=true]")
+        expect(box).to_be_editable()
+        expect(box).to_have_value("draft belongs to A")
+    finally:
+        runtime.gate.set()
+        ctx.close()

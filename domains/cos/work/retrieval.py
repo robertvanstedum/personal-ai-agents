@@ -66,6 +66,7 @@ from .confine import (
     sha256_bytes,
     sha256_confined,
 )
+from .documents import READ_EXTENSIONS, source_text
 from .envelope import (
     SEARCH_TRUNCATED,
     InvalidRequest,
@@ -507,12 +508,9 @@ class Accumulation:
 
         require_identifier(root_ref, "root_ref")
         root: SourceRoot = self._configuration.resolve(subject, root_ref)
-        confined = confine(root.path, relative_path)
-        raw = read_bytes(confined)
-        try:
-            content = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise UnsupportedMedia(confined.relative_path) from exc
+        confined = confine(root.path, relative_path, allowed_extensions=READ_EXTENSIONS)
+        raw = read_bytes(confined, allowed_extensions=READ_EXTENSIONS)
+        content = source_text(confined.relative_path, raw)
         return ReadOutcome(
             subject=subject,
             root_ref=root_ref,
@@ -545,14 +543,11 @@ class Accumulation:
             raise NotFound(shown)
 
         base = self._approved_base(subject)
-        confined = confine(base, match.relative_path)
-        raw = read_bytes(confined)
+        confined = confine(base, match.relative_path, allowed_extensions=READ_EXTENSIONS)
+        raw = read_bytes(confined, allowed_extensions=READ_EXTENSIONS)
         if sha256_bytes(raw) != match.sha256:
             raise StaleContext(shown)
-        try:
-            content = raw.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise UnsupportedMedia(confined.relative_path) from exc
+        content = source_text(confined.relative_path, raw)
         return ReadOutcome(
             subject=subject,
             root_ref=root_ref,

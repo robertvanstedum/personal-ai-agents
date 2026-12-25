@@ -59,7 +59,7 @@ class LaunchAuthority:
     def _prior_usage(self,row,intent):
         # Existing physical allocations supply containment evidence, not a new
         # task registry. Missing/uncertain prior usage never becomes zero.
-        conn=sqlite3.connect(self.ownership.path.as_uri()+'?mode=ro',uri=True,timeout=.25)
+        conn=sqlite3.connect(self.ownership.path.as_uri()+'?mode=ro',uri=True,timeout=1)   # inside check's two seconds
         try:records=conn.execute('SELECT body FROM allocations LIMIT 257').fetchall()
         finally:conn.close()
         need(len(records)<=256);earlier=Decimal(0);seen=set()

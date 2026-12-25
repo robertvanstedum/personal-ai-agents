@@ -1,7 +1,9 @@
 """M1.4 knowledge of the house and the deferred Wörter gap (spec v1.2 §11.1, §16.1; A09, A09b) on real PostgreSQL, the
 real work register and the real policy. Run with tests/mc_tools/run_postgres.sh <pgbin>."""
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from test_tool_path_postgres import Base, CONV, DSN, NOTE, OWNER  # noqa: F401
 from core.work_registers import RegisterStore
@@ -107,6 +109,32 @@ class HouseTests(Base, unittest.TestCase):
         other = self.gap("And this one too: „Na klar.“")
         self.assertEqual((other["code"], other["data"]["reference"]), ("already_tracked", "MC-0001"))
         self.assertEqual(len(self.registers.projection("mc")["entries"]), 1)
+
+    def test_a09b_a_retry_at_a_later_second_answers_with_the_same_reference(self):
+        # The card says when the capability was observed, so a later retry composes other text for the same request.
+        with mock.patch("core.mc_tools.house._now", return_value="2026-12-24T01:23:10Z"):
+            first = self.gap()
+        with mock.patch("core.mc_tools.house._now", return_value="2026-12-24T01:23:11Z"):
+            again = self.gap()
+        self.assertEqual((first["status"], first["code"], first["data"]["reference"]), ("done", "recorded", "MC-0001"))
+        self.assertEqual((again["status"], again["code"], again["data"]), ("done", "recorded", first["data"]))
+        [card] = self.registers.projection("mc")["entries"]
+        self.assertEqual(card["revision"], 1)
+        self.assertIn("observed 2026-12-24T01:23:10Z", card["body"])          # the first record stands, unedited
+        self.assertEqual([x[:2] for x in self.receipts()], [("work.record_gap", "verified")])
+
+    def test_a09b_a_withdrawal_retried_after_midnight_answers_the_same(self):
+        r = self.gap()
+
+        class Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(days=1)
+        first = self.call("minimoi_withdraw_gap", r["data"]["undo"])
+        with mock.patch("core.mc_tools.service.datetime", Tomorrow):          # the card's closing date differs
+            again = self.call("minimoi_withdraw_gap", r["data"]["undo"])
+        self.assertEqual((first["status"], first["code"]), ("done", "withdrawn"))
+        self.assertEqual((again["status"], again["code"], again["data"]), ("done", "withdrawn", first["data"]))
 
     def test_a09b_no_gap_for_what_works_and_none_from_words_he_did_not_write(self):
         self.assertEqual(self.gap(domain="guild", capability="guest.list")["code"], "capability_available")

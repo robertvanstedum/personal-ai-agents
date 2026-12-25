@@ -12,8 +12,8 @@ CONFIG_PATH = REPO_ROOT / "docker" / "cos-agent-a" / "openclaw.json"
 DOCKERFILE_PATH = REPO_ROOT / "docker" / "Dockerfile.cos-agent-a"
 APPLY_CONFIG_PATH = REPO_ROOT / "docker" / "cos-agent-a" / "apply-config.sh"
 PINNED_IMAGE = (
-    "ghcr.io/openclaw/openclaw:2026.9.6"
-    "@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15"
+    "ghcr.io/openclaw/openclaw:2026.12.16"
+    "@sha256:66683153cbaeca24ef0ffcacffd189b4a106747830ef6ee3bf5a7d7a53588dfa"
 )
 AGENT_A_TOOLS = ["session_status", "web_search"]
 SEARCH_PLUGIN_PATH = (
@@ -104,7 +104,7 @@ def test_gateway_is_internal_token_authenticated_and_not_model_hardcoded():
 ROLE_TOOLS = ["read", "ls", "write", "edit", "exec", "web_search", "web_fetch",
               "memory_search", "memory_get", "pdf", "view_image"]
 # Later CoS record tools; cos_actions is served by the bound cos-bound plugin (F2 step 5).
-RECORD_TOOLS = ["cos_actions", "cos_tasks", "cos_board", "cos_send_to_mc", "cos_send_telegram", "cos_vault", "cos_github_issues"]
+RECORD_TOOLS = ["cos_actions", "cos_tasks", "cos_board", "cos_send_to_mc", "cos_send_telegram", "cos_vault", "cos_github_issues", "cos_shared_lookup", "cos_output"]
 
 
 def test_owner_access_is_narrowed_to_the_role_tools_with_idle_jobs():

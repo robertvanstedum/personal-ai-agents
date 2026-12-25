@@ -90,9 +90,21 @@ class GatewaySummary:
     def __call__(self, system, prompt):
         if not self._key:
             return None, "no_summary_key"
-        payload, error = bounded_post(self._post or _streamed(time.monotonic() + TOTAL_TIMEOUT_S), self.url,
-                                      self.request(system, prompt), self._key, total_s=TOTAL_TIMEOUT_S,
-                                      timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), thread="voice-summary-gateway")
+        from services.helper_seats.turn_spend_host import SpendRefused, run_host_attempt
+        from uuid import uuid4
+
+        def _send():
+            return bounded_post(self._post or _streamed(time.monotonic() + TOTAL_TIMEOUT_S), self.url,
+                                self.request(system, prompt), self._key, total_s=TOTAL_TIMEOUT_S,
+                                timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S), thread="voice-summary-gateway")
+
+        try:
+            _, outcome = run_host_attempt(
+                caller="voice", work_ref="voice:" + self.key_name, attempt_ref=str(uuid4()),
+                route_ref=SUMMARY_MODEL, invoke=_send)
+        except SpendRefused:
+            return None, "cap_reached"
+        payload, error = outcome
         return (None, error) if error is not None else answer_text(payload)
 
 

@@ -5,7 +5,8 @@
 #
 #   ExecStart=/bin/bash -c '/opt/minimoi-staging-src/uat/scripts/uat/uat_watch.sh >> /opt/minimoi-staging/uat/watch.log 2>&1'
 #
-# * It hashes the sorted list of running container names and image ids (the UAT's own container excluded).
+# * It hashes the sorted list of running container names and image ids (the UAT's own container and the Vault feed's
+#   short-lived one excluded).
 # * When that hash differs from the last tested one and has stayed the same for 3 minutes, it runs
 #   run_staging_uat.sh under flock (no overlapping runs).
 # * The cases come from the release staging runs, not from this checkout: uat_cases.sh exports tests/uat at the commit
@@ -29,9 +30,11 @@ GH_REPO="${UAT_GH_REPO:-robertvanstedum/personal-ai-agents}"
 mkdir -p "$STATE_DIR"
 
 container_hash() {
-  # name + image id of every running container, sorted; the UAT runner's own container is left out
+  # name + image id of every running container, sorted. Left out: the UAT runner's own container, and the Vault
+  # feed's (dev-memory-feed-…), which starts every five minutes and is no deploy; counting it marked a run STALE and
+  # ran the whole set again, with paid model calls (issue 856).
   docker ps -q | xargs -r docker inspect --format '{{.Name}} {{.Image}}' \
-    | grep -v '^/minimoi-uat-' | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+    | grep -v -e '^/minimoi-uat-' -e '^/dev-memory-feed-' | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 }
 
 read_state() { cat "$STATE_DIR/$1" 2>/dev/null || true; }

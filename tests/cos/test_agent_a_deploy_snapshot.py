@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.host_bash import BASH, REASON
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/operations/deploy_scoped_release.sh"
@@ -22,6 +24,8 @@ TAG = "a1b2c3d"
 STAMP = "20260928T120000Z"
 OLD_IMAGE = f"{REGISTRY}/cos-scheduler:agent-a-oldsha"
 NEW_IMAGE = f"{REGISTRY}/cos-scheduler:agent-a-{TAG}"
+
+pytestmark = pytest.mark.skipif(BASH is None, reason=REASON)
 
 DOCKER_STUB = r'''#!/bin/bash
 echo "docker $*" >> "$STUB_LOG"
@@ -193,7 +197,7 @@ def harness(tmp_path):
             "STUB_TAG": TAG,
         }
         result = subprocess.run(
-            ["bash", str(script), TAG, *services],
+            [BASH, str(script), TAG, *services],
             env=env, capture_output=True, text=True, check=False,
         )
         log = (tmp_path / "calls.log").read_text() if (tmp_path / "calls.log").exists() else ""

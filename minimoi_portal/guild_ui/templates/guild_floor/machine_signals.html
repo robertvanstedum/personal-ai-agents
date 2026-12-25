@@ -1,0 +1,48 @@
+{% extends 'guild_floor/_base.html' %}
+{% block title %}Machine Signals · Prototype Lab{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('.asset', filename='machine_signals.css') }}">
+<script type="module" src="{{ url_for('.asset', filename='js/machine_signals.js') }}"></script>
+{% endblock %}
+{% block main %}
+<article id="ms-lab" class="gu-reference area-page" data-endpoint="{{ url_for('.machine_control') }}" data-token="{{ lab_token }}">
+  <header><a href="{{ urls.experiment }}">← Prototype Lab</a><span>STAGING · SIMULATED TEXTS</span></header>
+  <h1>Machine Signals</h1>
+  <p>North Pit · Test the supervisor’s response to a fault. Time moves only when you act.</p>
+  <div class="ms-start" id="run">
+    <button data-op="start" class="ms-primary">Start guided case</button>
+    <select aria-label="Choose a scenario" id="ms-example">
+      <option value="s12_full_trail">Escalate to Lee, then clear</option>
+      <option value="s14_fleeting">Fleeting fault</option>
+      <option value="s15_chattering">Repeated faults and repair</option>
+      <option value="s16_standing_acknowledged">Standing fault</option>
+      <option value="s17_return_after_claim">Clear and return before sending</option>
+      <option value="s18_summary_survives_clear">One held alarm clears</option>
+      <option value="s18_summary_counts">Summary and message limit</option>
+      <option value="s5_duplicate">Duplicate after restart</option>
+      <option value="s3_repeats">300 repeat reports</option>
+    </select>
+    <button data-example>Run example</button><button data-refresh>Refresh</button>
+  </div>
+  <small>Starting a case or running an example replaces this shared lab run. No real machine or phone is connected.</small>
+  <p id="ms-notice" role="status" aria-live="polite">Connecting to the staging lab…</p>
+  <div id="ms-view" hidden>
+    <section class="ms-banner"><div><small id="ms-identity"></small><h2 id="ms-state"></h2><div id="ms-owner"></div></div>
+      <div><small>VIRTUAL TIME · CENTRAL</small><h2 id="ms-clock"></h2></div></section>
+    <section id="ms-controls" hidden>
+      <h2>Play the supervisor</h2>
+      <p id="ms-hint"></p>
+      <div class="ms-line"><select aria-label="Act as" id="ms-actor"><option>Dana</option><option>Lee</option><option>Ruiz</option></select>
+        <button class="ms-primary" data-op="ack">Acknowledge</button>
+        <button data-op="minute">+1 min</button><button data-op="five">+5 min</button><button data-op="ten">+10 min</button><button data-op="thirty">+30 min</button>
+      </div>
+      <div class="ms-line"><button data-op="clear">Clear fault</button><button data-op="raise">Report fault again</button><button data-op="repeat">Repeat report</button><button data-op="complete">Complete inspection as Nolan</button></div>
+      <small>Machine reports advance time by one minute. The clock buttons advance from the current time.</small>
+    </section>
+    <section><h2>Provider messages <span id="ms-count"></span></h2><div id="ms-messages"></div></section>
+    <section id="ms-other"><h2>Held alarms and maintenance</h2><div id="ms-orders"></div></section>
+    <section><h2>Case trail</h2><label>Show <select id="ms-filter" aria-label="Filter case trail"></select></label>
+      <p><small>Newest first · up to 600 entries · all times Central</small></p><div id="ms-trail"></div></section>
+  </div>
+</article>
+{% endblock %}

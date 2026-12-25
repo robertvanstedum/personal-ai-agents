@@ -16,6 +16,7 @@
     {"name": "MINIMOI_AGENT_REQUESTS_DIR", "reason": "a connection's own ledger folder, a path and not a credential: the ledger helper (scripts/agent_requests.py) falls back to it when a command has no --root, so the session never reaches the global default ledger"},
     {"name": "DISABLE_AUTOUPDATER", "reason": "Claude Code: the pinned CLI never replaces itself (the CLI reads it; the installed connection plist set it to 1)"},
     {"name": "LANG", "reason": "a UTF-8 locale (en_US.UTF-8) for the agents and the commands they run. Under launchd the manager has no LANG; Python's locale coercion (PEP 538) gave it LC_CTYPE=C.UTF-8, which the whole-environment copy used to pass on. The fixed sender and the Codex read observer set the same value."},
+    {"name": "MINIMOI_THREAD", "reason": "the reference of the one work thread a connection's session was started for (T- and eight hex characters, opaque, not a credential): the commit hook and the handoff helper read it, so nobody copies it by hand (specs/mm13-path2.md section 6)"},
     {"name": "GIT_TERMINAL_PROMPT", "reason": "the delegation runner's git never waits on a credential prompt (value 0)"}
   ],
   "profiles": {
@@ -91,6 +92,7 @@
   ],
   "deny_overrides": [
     {"name": "MINIMOI_AGENT_REQUESTS_DIR", "way": "extra", "profiles": ["unattended", "supervised"], "reason": "matches ^MINIMOI_ but is a ledger folder path, never a credential (R6.7-d's own example: claude_stream.py against workspace.py)"},
+    {"name": "MINIMOI_THREAD", "way": "extra", "profiles": ["unattended", "supervised"], "reason": "matches ^MINIMOI_ but is a work thread's opaque reference, never a credential"},
     {"name": "HOME", "way": "inherited", "profiles": ["unattended", "supervised"], "reason": "a base name, copied from the parent only; ^HOME$ exists so that no caller can move it as an extra"},
     {"name": "SSH_AUTH_SOCK", "way": "inherited", "profiles": ["supervised"], "reason": "Robert's own ssh agent, with him present (the supervised profile only; never unattended)"}
   ],

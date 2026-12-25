@@ -93,10 +93,12 @@ def mint_ephemeral_credential(
         session_config["tools"] = tools
         session_config["tool_choice"] = tool_choice or "auto"
 
+    named = data.get("model") if isinstance(data, dict) else None
+    served = named.strip() if isinstance(named, str) and named.strip() and "\n" not in named else "unknown"
     return {
         "provider": "xai",
         "ephemeral_token": token,
         "expires_after_seconds": _TOKEN_EXPIRES_AFTER_SECONDS,
-        "model": _DEFAULT_MODEL,
+        "model": served,
         "session_config": session_config,
     }

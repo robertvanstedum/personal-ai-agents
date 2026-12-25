@@ -63,3 +63,54 @@ def test_owner_source_scrubbed_before_retention():
     assert 'secret_credential_123456789' not in retained
     assert 'Full canonical source sha256:' in retained
     assert 'conversation:turn' in retained
+
+
+def _connected(rig, tmp_path):
+    svc = rig.svc
+    svc.bindings._by_hash = {k: replace(b, work_artifacts=frozenset({'read', 'save'}))
+                            if b.seat in ('mc', 'cos') else b for k, b in svc.bindings._by_hash.items()}
+    rig.adapter.client = TaskClient('http://tasks:8772', 'tok-mc',
+                                    session=Session(create_app(svc, work_artifacts_root=tmp_path / 'private-work')))
+
+    def save(**changed):
+        args = {'title': 'Note', 'content': 'Forty-two pebbles.', 'expected_revision': 0, 'unresolved': [], **changed}
+        return rig.adapter.work_save(rig.host, catalogue.validate('minimoi_work_save', args), caller())
+    return save
+
+
+def test_an_invented_id_is_told_what_to_send_and_the_corrected_save_works(rig, tmp_path):
+    save = _connected(rig, tmp_path)
+    out = save(artifact_id='wa-' + '0' * 32)
+    assert (out['status'], out['code']) == ('refused', 'artifact_id_unknown'), out
+    assert 'call minimoi_work_save again now' in out['message'] and 'artifact_id left out' in out['message']
+    assert 'in a few words' not in out['message']
+    fixed = save()
+    assert fixed['status'] == 'done' and fixed['data']['artifact']['artifact_id'] != 'wa-' + '0' * 32
+
+
+def test_new_and_a_left_out_id_are_one_request(rig, tmp_path):
+    save = _connected(rig, tmp_path)
+    first, again = save(artifact_id='new'), save()
+    assert first['status'] == 'done', first
+    assert again['data']['artifact']['duplicate'] is True
+    assert again['data']['artifact']['artifact_id'] == first['data']['artifact']['artifact_id']
+
+
+def test_a_real_conflict_names_the_current_revision_and_changes_nothing(rig, tmp_path):
+    save = _connected(rig, tmp_path)
+    real = save()['data']['artifact']['artifact_id']
+    stale = save(artifact_id=real, expected_revision=4, content='Other')
+    assert (stale['status'], stale['code']) == ('refused', 'artifact_revision_conflict'), stale
+    assert 'now at revision 1, not 4' in stale['message'] and 'first read it' in stale['message']
+    assert 'For a new document' not in stale['message']
+    zero = save(artifact_id=real, content='Other')
+    assert zero['code'] == 'artifact_revision_conflict' and 'For a new document' in zero['message']
+
+
+def test_the_schema_says_how_a_new_document_is_expressed():
+    spec = catalogue.TOOLS['minimoi_work_save']
+    fields = spec['parameters']['properties']
+    assert 'never make one up' in spec['description']
+    assert 'For a new document leave this out, or send "new"' in fields['artifact_id']['description']
+    assert fields['expected_revision']['description'].startswith('0 for a new document')
+    assert 'artifact_id' not in spec['parameters']['required']

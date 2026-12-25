@@ -6,7 +6,8 @@ from minimoi_portal.guild_ui.mc.turn_ledger import TurnLedger
 
 @unittest.skipUnless(DSN,'requires disposable MC_BINDING_TEST_DSN')
 class LeadReviewLane(Base,unittest.TestCase):
-    migrations=Base.migrations+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',)
+    migrations=Base.migrations+('minimoi_portal/guild_ui/sql/009_mc_lead_review_lane.sql',
+                                'minimoi_portal/guild_ui/sql/012_pause_per_chat.sql')
 
     def review(self,ledger,op='a'*40):
         return ledger.admit_service_review(principal=OWNER,conversation_id=CONV,
@@ -48,8 +49,8 @@ class LeadReviewLane(Base,unittest.TestCase):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("UPDATE guild.mc_turn_ledger SET state='unknown', claim_token=NULL, lease_until=NULL WHERE id=%s",
                         (self.ledger_id,))
-            cur.execute("INSERT INTO guild.mc_turn_barrier (principal,ledger_id,reason) VALUES (%s,%s,'unknown')",
-                        (OWNER,self.ledger_id))
+            cur.execute("INSERT INTO guild.mc_turn_barrier (principal,conversation_id,ledger_id,reason) VALUES (%s,%s,%s,'unknown')",
+                        (OWNER,CONV,self.ledger_id))
         self.assertEqual(ledger.continue_after(OWNER,self.ledger_id)['result'],'continued')
         self.assertEqual(self.review(ledger).result,'busy')
         self.finish_turn(self.ledger_id)

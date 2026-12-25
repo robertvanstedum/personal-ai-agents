@@ -33,7 +33,7 @@ def test_cos_bound_replaces_cos_actions_and_is_configured_for_both_entries():
     plugins = CONFIG["plugins"]
     assert "cos-actions" not in plugins["allow"] and "cos-actions" not in plugins["entries"]
     cfg = plugins["entries"]["cos-bound"]["config"]
-    assert cfg["enabled"] is True and cfg["agents"] == ["cos-agent-a", "cos-meeting"]
+    assert cfg["enabled"] is True and cfg["outputEnabled"] is True and cfg["agents"] == ["cos-agent-a", "cos-meeting"]
     assert cfg["acceptCredentialReadableBy"] == ["cos-agent-a"]          # the recorded Q1 residual, owner entry only
     assert re.fullmatch(r"http://cos-scheduler:\d+/internal/cos/v1", cfg["endpoint"])
     schema = json.loads((ROOT / "docker/cos-agent-a/plugins/cos-bound/openclaw.plugin.json").read_text())

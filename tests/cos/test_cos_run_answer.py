@@ -55,3 +55,37 @@ def test_the_reply_waits_for_the_report_only_on_a_host_that_records_run_ends(mon
             return (None, True, True)
     backend._binder = Ended()
     assert backend._run_answer(RUN.format(1)) is None                                 # the run ended with no answer report
+
+
+# OpenClaw 2026.12.16 can end a whole answer with its own append-only error (a reply ending in a file:// link line). The
+# twin of the relay's rule for MC (tests/test_mc_relay_v2_routes.py).
+APPEND_ONLY = {"error": {"type": "api_error", "message": "Assistant output cannot be represented as an append-only response stream."}}
+FILE_REPLY = "Here it is.\n\n[note.md](file:///home/node/note.md)"
+
+
+def _turn(tmp_path, report, error=APPEND_ONLY, text=FILE_REPLY):
+    from domains.cos.binding import BindingStore
+    from tests.cos.test_cos_bound_adapter import OWNER, Stream, backend, chunks, ctx
+    store = BindingStore(tmp_path / "b" / "bindings.sqlite3", "dev")
+    store.start_epoch("e1")
+    store.register_instance("a" * 32)
+    b = backend(store, Stream(chunks(text)[:-1] + [error]))
+    b._binder.run_report = lambda run: (report, True, True)
+    c = ctx(OWNER)
+    return b.call_backend("hi", c, {}), c
+
+
+def test_a_whole_recorded_answer_survives_openclaws_append_only_error(tmp_path):
+    reply, c = _turn(tmp_path, FILE_REPLY, text="I'll write it.|" + FILE_REPLY)
+    assert reply == FILE_REPLY and c["completion_evidence"]["state"] == "complete"
+
+
+def test_an_unproven_answer_or_another_error_still_fails_and_the_log_says_why(tmp_path, caplog):
+    import pytest
+    from domains.cos.backends.openclaw_backend import AgentRuntimeError
+    for n, (report, error) in enumerate(((None, APPEND_ONLY), ("Other words.", APPEND_ONLY),
+                                         (FILE_REPLY, {"error": {"type": "api_error", "message": "internal error " + "k" * 40}}))):
+        with pytest.raises(AgentRuntimeError):
+            _turn(tmp_path / str(n), report, error)
+    assert "append-only response stream" in caplog.text and "internal error [masked]" in caplog.text
+    assert "note.md" not in caplog.text                       # never the reply's words

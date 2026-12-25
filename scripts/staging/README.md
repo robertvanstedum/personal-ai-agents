@@ -559,6 +559,25 @@ first (MC's own `/key/info` 200 with its real key, and the master key's
 - MC's volumes (`minimoi-staging-mc-agent-{state,auth}`) are never removed by a
   script; remove them by hand only when MC is retired.
 
+## Recording what a hand promotion put on staging
+
+The last step of every hand promotion on the staging host, after its checks pass (issue 952). As root:
+
+```sh
+python3 -I -B record_delivery.py --release mm13-20261223 --commit <full commit> --branch <branch> \
+  --by <seat, such as claude-code> --container minimoi-portal --container minimoi-cos-scheduler
+```
+
+Name each container the promotion replaced. After a rollback run it again with `--status rolled_back` and the
+withdrawn commit. It writes nothing on production or when a named container is not running.
+
+- Master Craftsman on staging reads it at once: `/minimoi/docs/delivery/DEV.md`, and `minimoi_live_status`.
+- Master Craftsman on production reads it through `minimoi_live_status` within about an hour or two: staging's hourly
+  watchdog puts it in the health report that production already collects.
+- "Confirmed" needs each promoted image to record its own commit. Build with
+  `--build-arg MINIMOI_BUILD_COMMIT=<full commit>` where the Dockerfile takes it (the portal's does), and otherwise with
+  `--label org.opencontainers.image.revision=<full commit>`. Without either, the record says "not confirmed".
+
 ## Master Craftsman's repository copy on the Dev host
 
 MC reads a copy of the repository at `/opt/minimoi-staging/mc/repo`. Production refreshes its copy in `deploy.yml`;
@@ -1211,3 +1230,13 @@ MINIMOI_ROLE=standby GERMAN_STATE_DIR=/tmp/german-dev-state PORT=18567 \
   `.venv/bin/python prototype-lab/projects/guild-interaction-prototype/app.py --port 18895`.
 - When the change is ready: PR, review, merge, then `build.sh` + `up.sh` +
   `verify.sh` puts it on dev.minimoi.ai.
+
+## Promoting a candidate by hand
+
+`promote_candidate.sh` is the whole hand promotion of the portal and Chief of Staff's scheduler, run as root on the
+staging host (for example through the SSM helper): it waits for the automatic test's lock, builds both images from one
+named commit, swaps one container at a time with `clone_container.py` (hardening and limits copied, or set again with
+options such as `--cap-drop ALL`; old container kept as `NAME-prev`; rollback on a failed health check), checks the names the portal must resolve, and writes both records: the deploy record the automatic
+test takes its cases from (`operators/<release>/applied.json`) and the delivery record Master Craftsman reads
+(`record_delivery.py`). Switches go in `PORTAL_SET` and `SCHEDULER_SET`; secrets never do. A promotion done any other
+way leaves no record, and the automatic test then runs an older release's cases.

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import tree_snapshot
+from work_support import tree_snapshot
 from domains.cos.work import adapter, records, store
 
 

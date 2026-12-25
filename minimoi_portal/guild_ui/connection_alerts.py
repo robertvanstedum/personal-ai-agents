@@ -208,6 +208,16 @@ def context_lines(store, environ=None) -> list[str]:
     file_notifier = telegram_to(environ) == "file"
     view = store.connection_view()
     agents, alerts = view.get("agents") or {}, view.get("alerts") or {}
+    if (environ and environ.get("MINIMOI_ENV") == "staging"
+            and environ.get("MINIMOI_HANDOFF_13") == "1"
+            and environ.get("MINIMOI_ROOM_STATUS_FEED") == "codex"):
+        return [
+            "Staging room records. This feed covers Codex only. It cannot establish managed request pickup, "
+            "agent reading, desktop session health or delegated job status. For a handoff use its own receipts.",
+            "- Claude Code room status unknown. This feed does not monitor it. Do not infer inactivity or "
+            "predict managed delivery from this missing signal.",
+            _agent_line("codex", agents.get("codex"), alerts.get("codex"), file_notifier),
+        ]
     if not agents and not alerts:
         return []
     return [PREFACE] + [_agent_line(a, agents.get(a), alerts.get(a), file_notifier) for a in CONNECTED]

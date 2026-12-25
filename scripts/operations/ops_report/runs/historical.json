@@ -1,0 +1,9 @@
+{
+  "provenance": "historical-staging-2026-12-18",
+  "kind": "historical_asks",
+  "inputs": {
+    "asks": "../fixtures/historical/asks.json",
+    "timings": "../fixtures/historical/STAGING_TIMINGS.csv",
+    "host": "../fixtures/historical/STAGING_HOST.json"
+  }
+}

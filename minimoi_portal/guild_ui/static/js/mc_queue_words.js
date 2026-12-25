@@ -1,12 +1,21 @@
-// What the waiting-messages line and chips say (issue #346 P3). Pure: no page, no network; tested in node.
+// What the waiting-messages line and chips say (issue #346 P3; held-line wording: in-flight notes build spec,
+// specs/in-flight-notes.md, section 3). Pure: no page, no network; tested in node.
 // Each phrase claims only what the server's ledger view says. Waiting means not sent yet.
 const ORD = ['next', '2nd', '3rd', '4th', '5th'];
 export const place = (position) => (position === 1 ? 'next to send' : `${ORD[position - 1] || `${position}th`} in line`);
 
-// While MC is answering, the chip says what it waits for (Dev, 11 Nov 2026: a note typed during a long turn looked stuck).
+// A line sent while MC writes is his message, held, and answered when the reply ends with no action from him
+// (in-flight notes build spec, section 3: "Not sent" read as if it had been ignored). The chip says what it waits for.
+// "Not sent" stays for a line that will never go (notSentWords below): cancelled or expired.
 export function chipWords(position, running) {
-  return `Not sent · ${place(position)}${running ? " · waits for MC's current answer" : ''}`;
+  if (!running) return `Held · ${place(position)}`;
+  return position === 1 ? 'Held · MC answers this when the current reply ends'
+    : `Held · ${place(position)} · answered after the current reply`;
 }
+
+// A platform command sent with Send now (SPEC_CONFER_INFLIGHT_NOTES v0.8 section 4, item 3): it is held first, the
+// reply is not stopped, and the platform carries it out when the reply ends.
+export const firstWords = (running) => (running ? 'Held · this command runs first when the reply ends' : 'Held · this command runs next');
 
 // When it paused, what is uncertain, and what Continue does (Dev, 11 Nov 2026: the earlier wording did not say).
 const timeOf = (iso) => { const d = new Date(iso || ''); return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
@@ -19,7 +28,8 @@ export function pauseWords(pause, waiting) {
   const next = waiting
     ? ` ${waiting === 1 ? '1 waiting message is' : `${waiting} waiting messages are`} held; Continue sends ${waiting === 1 ? 'it' : 'them'}.`
     : ' Continue lets new messages go through again.';
-  return head + what + next;
+  // After a confirmed failure he may also send the failed message again. After an unknown outcome he may not.
+  return head + what + next + (pause.reason === 'failed' ? ' Retry sends the failed message again first.' : '');
 }
 
 export function notSentWords(entry) {

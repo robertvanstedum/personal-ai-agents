@@ -1,7 +1,7 @@
 # Master Craftsman's own container (spec_mc_agent_container v0.2, phase 1). Build context: the repository root.
-# Same pinned OpenClaw 2026.9.6 index digest as docker/Dockerfile.mc-agent. The same image runs the egress proxy
+# Same pinned OpenClaw 2026.12.16 index digest as docker/Dockerfile.mc-agent. The same image runs the egress proxy
 # (entrypoint override), so there is no second base to trust.
-FROM ghcr.io/openclaw/openclaw:2026.9.6@sha256:0a5ff5e682e62afa19149df126aa50063bf65ef885b5c94713ce32dc0eb12e15
+FROM ghcr.io/openclaw/openclaw:2026.12.16@sha256:66683153cbaeca24ef0ffcacffd189b4a106747830ef6ee3bf5a7d7a53588dfa
 
 # Claude Code, pinned and never self-updating: OpenClaw's claude-cli runtime runs it on Robert's plan. Its sign-in
 # state lives only on the dedicated volume mounted at CLAUDE_CONFIG_DIR, never in the image.
@@ -24,7 +24,7 @@ ENV DISABLE_AUTOUPDATER=1 \
 COPY --chown=root:root docker/mc-agent-container/openclaw.json docker/mc-agent-container/start.sh docker/mc-agent-container/model-access.cjs docker/mc-agent-container/egress-proxy.mjs docker/mc-agent-container/mc-fetch.mjs docker/mc-agent-container/handbook.mjs /opt/minimoi/mc-agent/
 # The reviewed portal relay (relay v2; byte-identical to the pinned native relay source). Runs as the mc-relay service.
 COPY --chown=root:root docker/mc-agent/relay_v2.mjs /opt/minimoi/mc-agent/relay_v2.mjs
-COPY --chown=root:root services/mc_operations/personas/mc-chat/releases/0.1.36/ /opt/minimoi/mc-agent/persona/
+COPY --chown=root:root services/mc_operations/personas/mc-chat/releases/0.1.38/ /opt/minimoi/mc-agent/persona/
 # The handbook the persona release pins (its manifest.json "handbook"); start.sh checks it and lays it out on every start.
 COPY --chown=root:root services/mc_operations/handbook/manifest.json /opt/minimoi/mc-agent/handbook/manifest.json
 COPY --chown=root:root services/mc_operations/handbook/v0.1.3/ /opt/minimoi/mc-agent/handbook/v0.1.3/
@@ -60,4 +60,4 @@ USER node
 ENTRYPOINT ["tini", "-g", "--", "/opt/minimoi/mc-agent/start.sh"]
 ARG MINIMOI_RELEASE_SHA=unknown
 ENV MINIMOI_RELEASE_SHA=${MINIMOI_RELEASE_SHA}
-LABEL minimoi.runtime.role=guild-mc minimoi.runtime.implementation=openclaw minimoi.persona=0.1.36 minimoi.handbook=0.1.3
+LABEL minimoi.runtime.role=guild-mc minimoi.runtime.implementation=openclaw minimoi.persona=0.1.38 minimoi.handbook=0.1.3

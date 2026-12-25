@@ -47,6 +47,21 @@ def test_voice_starts_from_one_place_and_the_options_hold_dictate_and_voice():
     assert 'id="btn-voice"' in template.split('class="input-row"')[1]
 
 
+def test_send_now_sits_with_options_as_mc():
+    """Send now is MC's btn-mini inside the tools cluster with ⋯, not a 34px circle beside Send."""
+    template = (ROOT / "domains/cos/templates/cos_ui.html").read_text(encoding="utf-8")
+    start = template.index('class="input-row"')
+    row = template[start:template.index('id="voice-live"', start)]
+    tools = row[row.index('class="cos-tools"'):row.index("</div>", row.index('class="cos-tools"'))]
+    assert "btn-send-now" in tools and "data-cos-options" in tools
+    assert tools.index("btn-send-now") < tools.index("data-cos-options")
+    assert row.index("btn-send-now") < row.index('id="btn-voice"')
+    css = (ROOT / "core/founders_ui/static/founders.css").read_text(encoding="utf-8")
+    assert ".founders-cos .cos-tools{" in css
+    rule = css.split(".founders-cos .input-row #btn-send-now")[1].split("}", 1)[0]
+    assert "white-space:nowrap" in rule and "width:auto" in rule and "border-radius:8px" in rule
+
+
 def test_cos_page_assets_change_address_whenever_their_bytes_change():
     """Robert, 7 Nov: the side-by-side fix was live, but the page kept a cached stylesheet under an unchanged address."""
     from pathlib import Path

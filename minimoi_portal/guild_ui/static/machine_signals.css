@@ -1,0 +1,22 @@
+#ms-lab{max-width:1040px;margin:auto;padding:clamp(12px,3vw,36px);font-size:16px;line-height:1.5;color:#183243;background:#f3f6f7;border-radius:16px}
+#ms-lab [hidden]{display:none!important}
+#ms-lab :is(header,.ms-start,.ms-line,.ms-banner){display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#ms-lab header,#ms-lab .ms-banner{justify-content:space-between}
+#ms-lab header{font-size:13px;font-weight:650;letter-spacing:.05em}
+#ms-lab a{color:#07597d}
+#ms-lab h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.04em;margin:20px 0 0;color:inherit}
+#ms-lab h2{font-size:20px;margin:0 0 8px;color:inherit}
+#ms-lab p{margin:6px 0 14px;color:inherit}
+#ms-lab .ms-start,#ms-lab .ms-line{margin:12px 0}
+#ms-lab :is(button,select){font:inherit;font-size:15px;max-width:100%;padding:9px 13px;border:1px solid #97b3bd;border-radius:8px;color:#123b49;background:white;cursor:pointer}
+#ms-lab button:hover{background:#e2eff2}
+#ms-lab button.ms-primary{background:#066656;color:white;border-color:#066656;font-weight:650}
+#ms-lab button:disabled{opacity:.55;cursor:progress}
+#ms-lab section{background:white;padding:clamp(14px,2vw,24px);margin:14px 0;border:1px solid #d7e2e6;border-radius:12px}
+#ms-lab .ms-banner{background:#133846;color:white}
+#ms-lab .ms-banner h2{font-size:clamp(22px,3vw,32px);margin:2px 0}
+#ms-lab .ms-banner small{color:#ace4d9;font-weight:650;letter-spacing:.08em}
+#ms-lab #ms-notice{margin-top:14px;font-weight:600;color:#075c54}
+#ms-lab .ms-row{display:grid;grid-template-columns:minmax(150px,29%) 1fr;gap:8px;padding:12px 0;border-top:1px solid #e2e9eb;overflow-wrap:anywhere;font-size:15px}
+#ms-lab .ms-row b{color:#15576b;font-size:14px}
+@media(max-width:640px){#ms-lab .ms-row{grid-template-columns:1fr;gap:3px}}

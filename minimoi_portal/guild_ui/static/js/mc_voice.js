@@ -148,6 +148,14 @@ export function initMcVoice(page) {
   };
   const paint = (on) => { pressed=on;button.setAttribute('aria-pressed', String(on));draw();button.disabled=restartBlocked||Boolean(ending); };
   const headers = () => ({ 'Content-Type':'application/json', 'X-CSRF-Token': page.csrf_token, 'X-Record-Mode': recordMode() });
+  // Walk sessions already consume the typed event in mc_voice_walk. Other realtime
+  // calls receive context only, without a response request, cancellation or action.
+  document.addEventListener('guild:walk-note', ({ detail }) => {
+    if (!detail?.sendNow || detail.conversationId !== page.conversation?.id || !controller) return;
+    const line = 'Owner typed this correction for the next natural pause. No action or approval: ' + JSON.stringify(detail.text);
+    if (directSession) directSession.context?.(line);
+    else controller.ownerContext?.(line);
+  });
   const busy = () => Boolean(controller || starting || ending);
   // A note the chat just showed, while this direct call is open. The walk listens for the same event itself.
   document.addEventListener('guild:call-news', (event) => {
@@ -516,7 +524,7 @@ export function initMcVoice(page) {
           latestTurns=result.turns||[];
           paintTranscript();
         }});
-      controller={stop:reason=>c.endSession(reason)};
+      controller={stop:reason=>c.endSession(reason), ownerContext:line=>c.addContext?.(line)};
       // The managed path is OpenAI only (the controller refuses any other provider before a request): it never reads the
       // shared Voice, which may say Grok, so the server's own refusal (an unresolved earlier session or action) still shows.
       await c.startSession({provider:'openai',conversation_id:cid});
