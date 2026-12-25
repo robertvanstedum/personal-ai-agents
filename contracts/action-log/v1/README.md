@@ -14,4 +14,6 @@ The shape of what the partnership task service keeps for the Action Log. The des
 
 `schema_version` is the version of the shape. `revision` counts the edits to one action. They are separate.
 
-A test loads these records into relational tables and rebuilds them (`tests/partnership/test_action_log.py`).
+Tests load every kind of record into relational tables and rebuild them unchanged (`tests/partnership/test_action_log.py`).
+
+Ids that exist today are kept when Chief of Staff's rows move: `IF-…` for an action, `rem-` with 12 characters for a reminder, `rcpt-` with 16 for a receipt. The service itself makes only the long form.

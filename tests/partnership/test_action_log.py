@@ -370,6 +370,29 @@ def test_every_stored_record_matches_the_versioned_shape(env):
         check("reminder", json.loads(path.read_text()))
 
 
+def test_ids_that_already_exist_on_chief_of_staffs_rows_fit_the_shape_unchanged(env):
+    """Codex's pre-save review: a moved reminder and a moved receipt keep the ids they have today
+    (domains/cos/reminders.py and domains/cos/store/writer.py). The service still makes only the new form."""
+    import jsonschema
+    from pathlib import Path
+    schema = json.loads((Path(__file__).resolve().parents[2] / "contracts/action-log/v1/records.schema.json").read_text())
+    valid = lambda kind, value: jsonschema.Draft202012Validator(
+        {"$ref": "#/$defs/" + kind, "$defs": schema["$defs"]}).is_valid(value)
+    env(MC, "open", PLAN)
+    line = json.loads((env.root / "journal.jsonl").read_text().splitlines()[0])
+    entries = {e["record"]: e for e in line["entries"]}
+    receipt, history, reminder = entries["receipt"], entries["history"], entries["reminder"]
+    assert receipt["id"].startswith("rcp-") and len(receipt["id"]) == 36 and len(reminder["id"]) == 36
+    old_receipt, old_reminder, old_action = "rcpt-0123456789abcdef", "rem-0123456789ab", "IF-op-20261201-abc"
+    assert valid("receipt", dict(receipt, id=old_receipt, action_id=old_action))
+    assert valid("history", dict(history, receipt_id=old_receipt, action_id=old_action))
+    assert valid("reminder", dict(reminder, id=old_reminder, action_id=old_action))
+    for bad in ("rcpt-0123", "rcp-0123456789abcdef", "rcpt-" + "0" * 32, "receipt for the plan"):
+        assert not valid("receipt", dict(receipt, id=bad))
+    for bad in ("rem-0123", "rem-" + "0" * 16, "rem-call-the-bank"):
+        assert not valid("reminder", dict(reminder, id=bad))
+
+
 def test_the_records_load_into_tables_and_come_back_the_same(env):
     """Codex's check 3: the shape goes into relational tables and is rebuilt with no invented default and no parsing
     of display text."""
@@ -415,3 +438,51 @@ def test_the_records_load_into_tables_and_come_back_the_same(env):
     joined = db.execute("select c.text from comments c join actions a on a.id = c.action_id where a.title = ?",
                         (PLAN["title"],)).fetchall()
     assert sorted(t for (t,) in joined) == ["More.", PLAN["detail"]]
+
+
+def test_every_receipt_reminder_and_history_entry_loads_into_tables_and_comes_back_the_same(env):
+    """Codex's pre-save review: the round trip covers receipts, reminders and the complete history, not only actions.
+    Each kind gets one table of plain columns; a history entry's changes get a child table. A reminder keeps one id
+    through a new date and a close, so its states are rows in journal order."""
+    import sqlite3
+    a = env(MC, "open", PLAN)["action"]
+    env(MC, "comment", {"id": a["id"], "revision": 1, "text": "More."})
+    env(OWNER, "update", {"id": a["id"], "revision": 2, "due": "2026-12-30"})            # the reminder is moved
+    env(OWNER, "share", {"id": a["id"], "revision": 3, "visible_to": ["owner", "mc", "cos"]})
+    env(OWNER, "close", {"id": a["id"], "revision": 4, "note": "Done."})                 # the reminder is cancelled
+    env(OWNER, "open", {"type": "note", "title": "A note", "party": "codex", "about_id": a["id"]})
+    entries = [e for l in (env.root / "journal.jsonl").read_text().splitlines() for e in json.loads(l)["entries"]]
+    kinds = sorted({e["record"] for e in entries})
+    assert kinds == ["comment", "history", "receipt", "reminder"]
+    columns = {}
+    for kind in kinds:
+        shapes = {tuple(sorted(k for k in e if k != "changes")) for e in entries if e["record"] == kind}
+        assert len(shapes) == 1, kind                                        # one set of fields per kind, nothing optional
+        columns[kind] = list(shapes.pop())
+    db = sqlite3.connect(":memory:")
+    for kind, cols in columns.items():
+        db.execute(f"create table {kind} (entry_no primary key, {', '.join(cols)})")
+    db.execute("create table history_changes (history_id, field, value_from, value_to, primary key (history_id, field))")
+    for n, e in enumerate(entries):
+        cols = columns[e["record"]]
+        assert all(e[c] is None or isinstance(e[c], (str, int)) for c in cols)           # flat: no list or object in a column
+        db.execute(f"insert into {e['record']} values (?, {', '.join('?' * len(cols))})", [n, *(e[c] for c in cols)])
+        if e["record"] == "history":
+            db.executemany("insert into history_changes values (?, ?, ?, ?)", [
+                (e["id"], f, json.dumps(c["from"]), json.dumps(c["to"])) for f, c in e["changes"].items()])
+    rebuilt = {}
+    for kind, cols in columns.items():
+        for row in db.execute(f"select entry_no, {', '.join(cols)} from {kind}"):
+            entry = dict(zip(cols, row[1:]))
+            if kind == "history":
+                entry["changes"] = {f: {"from": json.loads(x), "to": json.loads(y)} for f, x, y in db.execute(
+                    "select field, value_from, value_to from history_changes where history_id = ?", (entry["id"],))}
+            rebuilt[row[0]] = entry
+    assert [rebuilt[n] for n in range(len(entries))] == entries
+    for kind in ("comment", "history", "receipt"):                                       # written once, never again
+        assert db.execute(f"select count(*), count(distinct id) from {kind}").fetchone() in ((3, 3), (6, 6))
+    assert db.execute("select count(distinct id) from reminder").fetchone()[0] == 1
+    assert [r[0] for r in db.execute("select state from reminder order by entry_no")] == ["pending", "pending", "cancelled"]
+    assert db.execute("select count(*) from history h join receipt r on r.id = h.receipt_id "
+                      "where r.action_id = h.action_id and r.revision = h.revision").fetchone()[0] == 6
+

@@ -341,7 +341,8 @@
         },
         "receipt_id": {
           "type": "string",
-          "pattern": "^rcp-[0-9a-f]{32}$"
+          "pattern": "^(rcp-[0-9a-f]{32}|rcpt-[0-9a-f]{16})$",
+          "description": "rcp-: made by the service. rcpt-: a receipt moved from Chief of Staff's list keeps its id."
         },
         "changes": {
           "type": "object",
@@ -385,7 +386,8 @@
         },
         "id": {
           "type": "string",
-          "pattern": "^rem-[0-9a-f]{32}$"
+          "pattern": "^rem-([0-9a-f]{32}|[0-9a-f]{12})$",
+          "description": "32 characters: made by the service. 12: a reminder moved from Chief of Staff's list keeps its id."
         },
         "action_id": {
           "type": "string",
@@ -444,7 +446,8 @@
         },
         "id": {
           "type": "string",
-          "pattern": "^rcp-[0-9a-f]{32}$"
+          "pattern": "^(rcp-[0-9a-f]{32}|rcpt-[0-9a-f]{16})$",
+          "description": "rcp-: made by the service. rcpt-: a receipt moved from Chief of Staff's list keeps its id."
         },
         "operation_key": {
           "type": "string",
