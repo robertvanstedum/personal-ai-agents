@@ -4,7 +4,8 @@
 #   PROMOTE_COMMIT=<full sha> PROMOTE_BRANCH=<branch> PROMOTE_RELEASE=<name> PROMOTE_BY=<seat> bash promote_candidate.sh
 #
 # Optional: PROMOTE_SRC (an isolated checkout on the host, never the live release folder), PORTAL_SET and SCHEDULER_SET
-# (space-separated KEY=VALUE switches, never secrets), PROMOTE_SQL (space-separated repeatable SQL files to apply first,
+# (space-separated KEY=VALUE switches, never secrets), PORTAL_MOUNT_RO and SCHEDULER_MOUNT_RO (space-separated
+# /host/path:/container/path pairs added read-only; a later swap carries them like any other mount), PROMOTE_SQL (space-separated repeatable SQL files to apply first,
 # paths inside the checkout).
 #
 # What it does, in order, under the automatic test's lock so no test runs across a swap:
@@ -48,6 +49,8 @@ for f in ${PROMOTE_SQL:-}; do "${PSQL[@]}" < "$f" && echo "applied $f"; done
 # Switches as --set arguments (no arrays read from a command: this must also parse under the Mac's older bash).
 S_SET=(); for kv in ${SCHEDULER_SET:-} "MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT"; do S_SET+=(--set "$kv"); done
 P_SET=(); for kv in ${PORTAL_SET:-} "MINIMOI_BUILD_COMMIT=$PROMOTE_COMMIT"; do P_SET+=(--set "$kv"); done
+for m in ${SCHEDULER_MOUNT_RO:-}; do S_SET+=(--mount-ro "$m"); done
+for m in ${PORTAL_MOUNT_RO:-}; do P_SET+=(--mount-ro "$m"); done
 python3 -B scripts/staging/clone_container.py minimoi-cos-scheduler "candidate-scheduler:$TAG" http://127.0.0.1:8769/health "${S_SET[@]}"
 python3 -B scripts/staging/clone_container.py minimoi-portal "candidate-portal:$TAG" http://127.0.0.1:5001/health "${P_SET[@]}"
 

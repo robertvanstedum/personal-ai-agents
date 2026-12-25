@@ -111,3 +111,11 @@ its build, identity, time and Codex as the independent reviewer. A local pass is
 The owner's approvals from the plan: the first manifest of real folders, the read-only consent for production, the
 grants, real files on staging, then production itself, with issue 977 as the ticket. The staging consent made for the
 earlier probes carries write scopes; a read-only consent replaces it before real files are used.
+
+## 8. Staging swap tool: a read-only mount in the same swap (added 25 December)
+
+The two tool services need the copy mounted read-only, and the hand-promotion swap (`scripts/staging/clone_container.py`)
+could only copy the mounts a container already had. It now takes `--mount-ro /host/path:/container/path`, and
+`promote_candidate.sh` passes `PORTAL_MOUNT_RO` and `SCHEDULER_MOUNT_RO` to it. It adds a read-only view only: a
+relative path, a missing source, or a destination already mounted is refused before anything stops. There is no way
+to add a writable mount. Checked by `tests/staging/test_clone_container.py`. Not yet used on a host.
