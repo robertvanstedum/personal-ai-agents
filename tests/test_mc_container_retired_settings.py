@@ -1,6 +1,7 @@
 """MC starts on a live config that an older image wrote (specs/mm13-path2.md section 20): settings this OpenClaw rejects are
 taken out before anything loads the file. The function itself, then start.sh's own step 3 with a stand-in for OpenClaw that,
-like 2026.12.16, refuses every config command on a file that holds one."""
+like 2026.12.16, refuses every config command on a file that holds one. Also the meaning of the one that was only moved: every
+start ends with the Skill Workshop unable to learn in the background."""
 import copy
 import json
 import os
@@ -291,3 +292,140 @@ def test_a_number_no_program_can_hold_does_not_stop_the_start_and_is_kept(start)
     r, calls = start()
     assert r.returncode == 0 and calls == ["validate"], r.stderr
     assert b'"n": 9007199254740993' in start.live.read_bytes()
+
+
+# ── The Skill Workshop stays off (section 20, "What the first version missed") ──
+
+ADDED_BY_THE_GATEWAY = {"modelPolicyAllowlist": True, "skillLibraryToolSplit": True, "skillWorkshopPlugin": True, "utilityModelSeparation": True}
+
+
+def before_this_policy():
+    """What the 1.3 image left in a volume: neither the old setting nor anything in its new place."""
+    c = copy.deepcopy(SEED)
+    del c["plugins"]["deny"], c["plugins"]["entries"]["skill-workshop"]
+    return c
+
+
+def upgraded_volume():
+    c = before_this_policy()
+    c["skills"]["workshop"] = {"autonomous": {"mode": "off"}}
+    return c
+
+
+def production_shape():
+    """Production on 25 December: the gateway allowed the plugin by itself and left it an empty config, so it learns."""
+    c = before_this_policy()
+    c["plugins"]["allow"] += ["skill-workshop"]
+    c["plugins"]["entries"]["skill-workshop"] = {"config": {}}
+    c["meta"] = {"migrations": ADDED_BY_THE_GATEWAY}
+    return c
+
+
+def staging_shape():
+    c = before_this_policy()
+    c["plugins"].update(deny=["skill-workshop"])
+    c["plugins"]["entries"]["skill-workshop"] = {"enabled": False}
+    return c
+
+
+def assert_workshop_off(config):
+    plugins = config["plugins"]
+    assert plugins["deny"] == ["skill-workshop"] and "skill-workshop" not in plugins["allow"]
+    assert plugins["entries"]["skill-workshop"]["enabled"] is False
+    assert "workshop" not in config["skills"]
+
+
+@pytest.mark.parametrize("live, first", [
+    (upgraded_volume, ["patch", "validate"]),
+    (before_this_policy, ["patch", "validate"]),
+    (production_shape, ["patch", "validate"]),
+    (staging_shape, ["validate"]),
+    (None, ["validate"]),
+], ids=["old-setting-off", "never-had-it", "production-now", "staging-now", "fresh-volume"])
+def test_every_starting_state_ends_with_the_skill_workshop_off(start, live, first):
+    if live:
+        write(start.live, live())
+    r, calls = start()
+    assert r.returncode == 0 and calls == first, r.stderr
+    got = json.loads(start.live.read_text())
+    assert_workshop_off(got)
+    assert got.get("meta") == (live() if live else SEED).get("meta")
+    r, calls = start()                                    # settled: the next start has nothing to patch
+    assert r.returncode == 0 and calls == ["validate"], r.stderr
+
+
+def test_a_gateway_that_allows_the_plugin_again_does_not_stop_the_next_start(start):
+    """On a fresh volume the gateway's own migration may add it to plugins.allow, next to our deny."""
+    r, _ = start()
+    assert r.returncode == 0, r.stderr
+    c = json.loads(start.live.read_text())
+    c["plugins"]["allow"].append("skill-workshop")
+    write(start.live, c)
+    r, calls = start()
+    assert r.returncode == 0 and calls == ["patch", "validate"], r.stderr
+    assert_workshop_off(json.loads(start.live.read_text()))
+
+
+def test_what_was_allowed_by_a_sign_in_or_denied_by_hand_stays(start):
+    c = production_shape()
+    c["plugins"]["allow"].append("codex")
+    c["plugins"]["deny"] = ["another-plugin"]
+    write(start.live, c)
+    r, _ = start()
+    assert r.returncode == 0, r.stderr
+    got = json.loads(start.live.read_text())["plugins"]
+    assert got["allow"] == SEED["plugins"]["allow"] + ["codex"] and got["deny"] == ["skill-workshop", "another-plugin"]
+
+
+def test_an_allowed_plugin_nobody_approved_still_refuses_the_start(start):
+    c = production_shape()
+    c["plugins"]["allow"].append("unknown-plugin")
+    write(start.live, c)
+    r, calls = start()
+    assert r.returncode == 78 and calls == []
+    assert "plugins not permitted: unknown-plugin\n" in r.stderr
+
+
+def validate(config, env):
+    js = "try{require(process.argv[1]).validate(JSON.parse(process.argv[2]),process.env)}catch(e){console.error(e.message);process.exit(1)}"
+    return subprocess.run(["node", "-e", js, str(ACCESS), json.dumps(config)], capture_output=True, text=True, timeout=20,
+                          env={"PATH": os.environ["PATH"], **env})
+
+
+def with_workshop(deny, entry):
+    c = before_this_policy()
+    if deny is not None:
+        c["plugins"]["deny"] = deny
+    if entry is not None:
+        c["plugins"]["entries"]["skill-workshop"] = entry
+    return c
+
+
+@pytest.mark.parametrize("config", [
+    with_workshop(None, None), with_workshop([], {"config": {}}), with_workshop(["other"], {"enabled": True}),
+    with_workshop("skill-workshop", None),                                     # not a list, so not a deny list
+    with_workshop(None, {"config": {"autonomous": {"mode": "auto"}}}),
+    with_workshop(None, {"config": {"autonomous": {"mode": "off"}}}),          # a gateway without the marker deletes it
+    {},
+], ids=["absent", "production-now", "enabled", "deny-is-text", "auto", "mode-off-only", "no-plugins"])
+def test_a_config_in_which_it_could_learn_is_refused_by_name_only(config):
+    r = validate({**config, "gateway": {"auth": {"token": "secret-value"}}}, {})
+    assert r.returncode == 1
+    assert "Skill Workshop could learn in the background" in r.stderr and "plugins.deny" in r.stderr
+    assert "secret-value" not in r.stderr
+
+
+@pytest.mark.parametrize("config", [with_workshop(["skill-workshop"], {"enabled": True}), with_workshop(None, {"enabled": False})],
+                         ids=["denied", "disabled"])
+def test_either_way_of_keeping_it_from_loading_is_enough(config):
+    assert validate(config, {}).returncode == 0
+
+
+def test_the_start_is_refused_if_the_policy_does_not_reach_the_installed_config(start, tmp_path):
+    """OpenClaw's patch command says it worked but leaves the plugin on: the check after the patch stops the gateway."""
+    write(start.live, production_shape())
+    fake = tmp_path / "openclaw.cjs"
+    fake.write_text(OPENCLAW.replace("if(verb==='patch'){", "if(verb==='patch'){process.exit(0);"))
+    r, calls = start()
+    assert r.returncode == 78 and calls == ["patch"]
+    assert "Skill Workshop could learn in the background" in r.stderr and "REFUSED: installed model access policy refused" in r.stderr

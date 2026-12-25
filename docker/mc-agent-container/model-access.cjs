@@ -1,6 +1,8 @@
 // Master Craftsman's model access and start-up config, used by start.sh before the gateway runs:
 // - which models he may reach: the plan routes, the optional metered and failover tiers, and the dev-only gateway mode (a
 //   virtual key is not a provider credential). overlay() builds that policy and validate() refuses any config outside it.
+// - which plugins may load: pluginLists() merges the allow and deny lists, and validate() refuses a config in which the
+//   Skill Workshop could load.
 // - the start-up helper retireSettings(), the only code here that writes his live config: it takes out settings his OpenClaw
 //   no longer accepts, and changes nothing else in the file (specs/mm13-path2.md section 20).
 const fs = require('node:fs');
@@ -128,7 +130,27 @@ function overlay(env) {
     agents: {defaults: {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}, entries: Object.fromEntries(['mc-agent','mc-chat'].map(id => [id, {model, modelPolicy: policy, utilityModel: '', decisionModel: ''}]))}
   };
 }
+// The Skill Workshop is OpenClaw's bundled plugin that writes and archives skills on its own after a turn; its default is on.
+// The owner wants no background learning, so MC never loads it (openclaw.json denies and disables it). Its own mode "off" is
+// not accepted instead: a gateway without the marker meta.migrations.skillWorkshopPlugin deletes that setting when it starts,
+// and a fresh volume has no marker (specs/mm13-path2.md section 20).
+const WORKSHOP = 'skill-workshop';
+function workshopCanLoad(config) {
+  const {deny, entries} = config.plugins || {};
+  return !(Array.isArray(deny) && deny.includes(WORKSHOP)) && entries?.[WORKSHOP]?.enabled !== false;
+}
+// The two plugin lists of the merged config, from the image's policy and the live config. Both are unions, so what a sign-in
+// allowed and what someone denied by hand stay. What the image denies is taken out of allow: a gateway adds skill-workshop
+// there by itself, and start.sh refuses an allowed plugin it does not know. It does not check that list; start.sh does.
+function pluginLists(image, live) {
+  const union = key => [...new Set([...(image.plugins?.[key] || []), ...(live.plugins?.[key] || [])])];
+  const denied = image.plugins?.deny || [];
+  return {allow: union('allow').filter(p => !denied.includes(p)), deny: union('deny')};
+}
+// Throws, with names and never values, on a config outside MC's policy. The Skill Workshop check comes first because it
+// holds in every mode, the legacy plan included, where the model checks return early.
 function validate(config, env) {
+  if (workshopCanLoad(config)) throw Error('Skill Workshop could learn in the background: plugins.deny must name skill-workshop, or plugins.entries.skill-workshop.enabled must be false');
   if (mode(env) === 'plan') {
     if (!env.MC_PLAN_MODEL) return; // preserve legacy plan behavior until explicitly selected
     const wanted = overlay(env);
@@ -181,8 +203,9 @@ function retire(live, env) {
 // Settings an earlier image put in the live config and this image's OpenClaw (the Dockerfile's pin) rejects as unrecognized
 // (specs/mm13-path2.md section 20). One of them is enough for `openclaw config patch`, `config unset` and `config validate`
 // to refuse the whole file, so MC cannot start. '*' stands for every key at that level. Add a path here in the same change
-// that drops it from openclaw.json; a path the image still sets must never be listed. It lives in this file, not a module
-// of its own, because every way MC's files reach a host already carries this one.
+// that drops it from openclaw.json; a path the image still sets must never be listed. If OpenClaw moved the setting, put its
+// meaning in the new place in that same change: skills.workshop (off) is now the plugin policy above. The list lives in this
+// file, not a module of its own, because every way MC's files reach a host already carries this one.
 const RETIRED_SETTINGS = [
   ['agents', 'defaults', 'compaction', 'mode'],
   ['agents', 'entries', '*', 'heartbeat'],
@@ -267,7 +290,7 @@ function retireSettings(file) {
   }
   return removed;
 }
-module.exports = {RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
+module.exports = {pluginLists, RETIRED_SETTINGS, removeRetired, retireSettings, mode, overlay, validate, planRoutes, meteredRoutes, primaryRef, failoverRoutes, retire, claudeSettings, ROUTE};
 if (require.main === module) {
   try { mode(process.env); } catch (e) { console.error(e.message); process.exit(78); }
 }

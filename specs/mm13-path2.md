@@ -1697,8 +1697,35 @@ held, on staging and on production.
 
 **Why not `openclaw doctor --fix`.** It changes more than the config.
 
-**The rule for later.** Whoever drops a setting from the image's `openclaw.json` because OpenClaw no longer knows it adds it to the list in the
-same change.
+**What the first version missed (25 December, found on production after the release).** `skills.workshop` was not only an old setting. It held
+a decision of the owner: OpenClaw's Skill Workshop must not learn in the background, that is, not write or archive skills on its own.
+OpenClaw 2026.12.16 made the Workshop a plugin that is on unless told otherwise. The first version took the old setting out and put nothing
+in its place, so on production the Workshop went to its default, learning on its own. Staging was right only because of a hand setting that
+was not in the repository.
+
+There was a second fault. The gateway had added `skill-workshop` to `plugins.allow` by itself. The start refuses an allowed plugin that is
+not on its own list, so the next start on that config would have stopped with "plugins not permitted: skill-workshop".
+
+**What the image says now.** `openclaw.json` denies the plugin (`plugins.deny`) and disables it (`plugins.entries.skill-workshop.enabled: false`).
+That is what staging ran with. The merge keeps what was denied by hand on a host, and takes what the image denies out of `plugins.allow`.
+
+- **Why not the plugin's own mode "off".** A gateway deletes that setting at its first start, unless the marker
+  `meta.migrations.skillWorkshopPlugin` is there. A fresh volume has no marker. A plugin that isn't loaded can't learn, whatever its mode.
+- **Why both, deny and disabled.** Each is enough alone, and deny wins over allow (OpenClaw's plugin documentation). If one is ever lost, the
+  other holds.
+- **The check.** The start is refused if neither is in the config, before the patch and again on the installed file. The message names the two
+  settings, never a value. Mode "off" alone is also refused, for the reason above. The check runs before the gateway starts; it doesn't
+  watch what the gateway changes later.
+
+| The live config at the start | Before this change | Now |
+|---|---|---|
+| Still has the old `skills.workshop`, off | Taken out, the Workshop learns | Taken out, the Workshop is denied and disabled |
+| Never had it, or a fresh volume | The Workshop learns | Denied and disabled |
+| Production now: the gateway allowed the plugin, with an empty config | The start is refused | Taken out of `plugins.allow`, denied and disabled |
+
+**The rule for later.** Retiring a setting must carry its meaning to the new place in the same change. Whoever drops a setting from the
+image's `openclaw.json` because OpenClaw no longer knows it adds it to the list, finds out what it was there for, and sets that where OpenClaw
+now keeps it, with a test.
 
 **Going back.** An older image sets its own settings again when it starts, so nothing is lost for a rollback.
 
@@ -1711,5 +1738,17 @@ heartbeat off then.
 **To prove on staging.** Stop his container, put the three settings into the live config, start the new image. Expect: healthy, the line in
 the log, the settings gone, `config validate` passes. A second start does not log the line.
 
+For the Skill Workshop, on two volumes: a copy with production's present shape (`skill-workshop` in `plugins.allow`, its entry
+`{"config": {}}`, no `plugins.deny`), and a new, empty one. On each, start twice and expect after both starts:
+
+- The gateway's start line lists its plugins without `skill-workshop`: 6 on production's shape, where it was 7.
+- `config get plugins.deny` gives `["skill-workshop"]`, and `config get plugins.entries.skill-workshop` has `enabled: false`.
+- `plugins list` shows `skill-workshop` as not loaded.
+- `config validate` passes. A warning about a disabled plugin with a config is acceptable; an error is not.
+
+On the new volume, also look at the config after the first start: whether the gateway's own migration left the deny and the disabled entry
+alone. That can't be seen without the real 2026.12.16. If it put the plugin back in `plugins.allow`, the second start takes it out.
+
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
 row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.
+The same step is run from each starting state of the Skill Workshop, and the check from each config it must refuse.

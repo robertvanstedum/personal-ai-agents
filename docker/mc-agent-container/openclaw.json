@@ -35,6 +35,9 @@
       "minimoi-tools",
       "mc-bounded-search"
     ],
+    "deny": [
+      "skill-workshop"
+    ],
     "entries": {
       "memory-core": {
         "config": {
@@ -148,6 +151,9 @@
       },
       "mc-bounded-search": {
         "enabled": true
+      },
+      "skill-workshop": {
+        "enabled": false
       }
     },
     "load": {

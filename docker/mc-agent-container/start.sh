@@ -64,7 +64,8 @@ if [ -d "$WORKSPACE/skills" ]; then log "skills: $(ls "$WORKSPACE/skills" | tr '
 
 # 3. Config: merge the image's policy into the live config, refuse a metered route, validate.
 #    The image config is authoritative for every key it sets (objects merge recursively; image scalars and arrays win),
-#    except plugins.allow, which is the union with the live list restricted to PLUGINS_PERMITTED. Keys only OpenClaw or
+#    except plugins.allow and plugins.deny, which are unions with the live lists (pluginLists in model-access.cjs): what the
+#    image denies is taken out of allow, and allow is restricted to PLUGINS_PERMITTED. Keys only OpenClaw or
 #    a plan sign-in added (e.g. the codex plugin entry after ChatGPT OAuth, gateway.controlUi.allowedOrigins) are kept.
 #    The file is rewritten only when the merge changes it: OpenClaw refuses to start if its config changes mid-start,
 #    and replacing it wholesale on every start erased sign-in entries and caused exactly that loop (25 Oct).
@@ -74,6 +75,9 @@ mkdir -p "$STATE"
 #     model-access.cjs; specs/mm13-path2.md section 20). It has to be a direct write: every `openclaw config` command refuses
 #     to load such a file, the ones that would remove the setting included. It has to be here, with the gateway not yet
 #     started: a running gateway takes an outside write for an accidental clobber and restores its own copy (seen 25 Oct).
+#     The order matters for skills.workshop, which held the owner's "no background learning". 3a only removes it. The policy
+#     merged next puts the same meaning in its new place (plugins.deny and plugins.entries.skill-workshop), and validate
+#     refuses the start if it is not there. The gateway never runs in between.
 gone=$(node -e '
 try { console.log(require(process.argv[2]).retireSettings(process.argv[1]).join(", ")); }
 catch (e) { console.error(e.message); process.exit(1); }
@@ -92,16 +96,16 @@ if (process.env.MINIMOI_DEPTH_PROOF === "1") {
 }
 const retired=policy.retire(L,process.env);
 const out=merge(I,L);
+const {allow,deny}=policy.pluginLists(I,L);
+Object.assign(out.plugins,{allow,deny});
 policy.validate(out,process.env);
-const allow=[...new Set([...(I.plugins?.allow||[]),...(L.plugins?.allow||[])])];
 const bad=allow.filter(p=>!PLUGINS_PERMITTED.has(p));
 if(bad.length){console.error("plugins not permitted: "+bad.join(","));process.exit(1);}
-out.plugins.allow=allow;
 // Compare ignoring OpenClaw-owned bookkeeping (meta). The policy goes in through OpenClaw itself: emit a patch for
 // `openclaw config patch`. Only step 3a writes the file directly, for what that command cannot load.
 const strip=o=>{const c={...o};delete c.meta;return c;};
 const changed=Boolean(retired)||JSON.stringify(strip(out))!==JSON.stringify(strip(L));
-const patch={...(retired?merge(I,retired):I),plugins:{...I.plugins,allow}};
+const patch={...(retired?merge(I,retired):I),plugins:{...I.plugins,allow,deny}};
 fs.writeFileSync("/tmp/mc-config.patch.json",JSON.stringify(patch));
 console.error(changed?"config differs from image policy: patching":"config unchanged");
 process.exit(changed?10:0);
