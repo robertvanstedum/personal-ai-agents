@@ -61,7 +61,7 @@ def test_canonical_mismatch_leaves_seed_untouched(tmp_path):
 def test_existing_adaptations_preserved_by_actual_startup_script(tmp_path):
     # Execute actual shell loader with only pinned /opt paths redirected to synthetic fixtures.
     sh=(REPO/'docker/cos-agent-a/apply-config.sh').read_text()
-    pinned=tmp_path/'pinned';pinned.mkdir();(pinned/'openclaw.json').write_text('{}');(pinned/'AGENTS.md').write_text('reviewed operations')
+    pinned=tmp_path/'pinned';pinned.mkdir();[(pinned/n).write_bytes((REPO/'docker/cos-agent-a'/n).read_bytes()) for n in ('openclaw.json','plan-access.cjs')];(pinned/'AGENTS.md').write_text('reviewed operations')
     sh=sh.replace('/opt/minimoi/cos-agent-a/',str(pinned)+'/')
     script=tmp_path/'apply.sh';script.write_text(sh)
     work=tmp_path/'workspace';work.mkdir();config=tmp_path/'openclaw.json'

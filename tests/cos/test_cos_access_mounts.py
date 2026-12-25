@@ -7,6 +7,7 @@ no master key in its environment.
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -90,15 +91,16 @@ def test_master_key_is_withheld_once_cos_has_its_own():
 
 def _apply(tmp_path, key_text, master):
     script = (REPO / "docker/cos-agent-a/apply-config.sh").read_text()
-    for name in ("openclaw.json", "AGENTS.md"):
-        (tmp_path / name).write_text("{}" if name.endswith("json") else "# policy")
+    shutil.copy(REPO / "docker/cos-agent-a/openclaw.json", tmp_path)
+    (tmp_path / "AGENTS.md").write_text("# policy")
     script = script.replace("PINNED_CONFIG=/opt/minimoi/cos-agent-a/openclaw.json", f"PINNED_CONFIG={tmp_path}/openclaw.json")
     script = script.replace("PINNED_POLICY=/opt/minimoi/cos-agent-a/AGENTS.md", f"PINNED_POLICY={tmp_path}/AGENTS.md")
+    script = script.replace("/opt/minimoi/cos-agent-a/plan-access.cjs", str(REPO / "docker/cos-agent-a/plan-access.cjs"))
     (tmp_path / "apply.sh").write_text(script)
     keyfile = tmp_path / "key"
     if key_text is not None:
         keyfile.write_text(key_text)
-    env = {"PATH": "/usr/bin:/bin", "OPENCLAW_CONFIG_PATH": str(tmp_path / "state/openclaw.json"),
+    env = {"PATH": os.environ["PATH"], "OPENCLAW_CONFIG_PATH": str(tmp_path / "state/openclaw.json"),
            "COS_GATEWAY_KEY_FILE": str(keyfile)}
     if master is not None:
         env["MINIMOI_MODEL_GATEWAY_KEY"] = master
@@ -134,7 +136,7 @@ def test_cos_loads_only_its_allowed_plugins_and_no_paired_node_tools():
     # cos-github was added after this test; cos-bound replaces cos-actions (F2 step 5) and cos-board (F2 M2, the
     # Board key no longer lives in the agent).
     assert set(allow) == {"memory-core", "anthropic", "xai", "openai", "cos-bounded-search", "mc-cutoff-delivery",
-                          "cos-bound", "cos-github"}
+                          "cos-bound", "cos-github", "skill-workshop"}         # the last one proposes only (section 21)
     assert "cos-actions" not in allow and "cos-board" not in allow
     for stock in ("file-transfer", "device-pair", "linux-node", "browser", "canvas", "cua-computer", "github"):
         assert stock not in allow

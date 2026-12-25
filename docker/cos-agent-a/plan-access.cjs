@@ -10,7 +10,10 @@
  * in plan mode only and never a config fallback: MiniMoi decides a switch from the turn's signal and tool evidence. It needs
  * proof CoS holds its own capped key, never the master key: the key file, or COS_GATEWAY_KEY_CAPPED=1 where a host passes
  * its own key by environment. A key file holding the master key isn't proof. Without that proof there is no target, so no
- * switch; CoS still starts. */
+ * switch; CoS still starts.
+ * It also holds what CoS may do on her own (specs/mm13-path2.md section 21): `background` refuses a start in which she could
+ * change a skill, or spend a model turn on a schedule, by herself. `keep-deny` carries a host's "no" to the Skill Workshop
+ * over the file the start replaces. Both live here because every way CoS's files reach a host already carries this file. */
 'use strict';
 const fs = require('node:fs');
 const REF = /^openai\/[a-zA-Z0-9._-]+$/;      // Claude needs its CLI in this image and its own limits first
@@ -108,11 +111,90 @@ function validate(config, env) {
   for (const p of Object.values(config.auth?.profiles || {})) if (p.mode !== 'oauth') throw Error('Only a signed-in plan profile is allowed');
 }
 
-if (require.main === module) {
-  const file = process.argv[2];
-  const out = apply(JSON.parse(fs.readFileSync(file, 'utf8')), process.env);
+// OpenClaw's bundled plugin that looks back on a conversation and learns skills. Its default, "auto", writes and archives them by
+// itself. The owner's decision of 25 December, for CoS as for MC: she proposes, he decides. "propose" only saves drafts.
+// WORKSHOP_MODE is the one mode she may start in. It is MC's constant of the same name (docker/mc-agent-container/model-access.cjs):
+// two images that share no file, so tests/cos/test_cos_skill_workshop.py holds the two words together.
+const WORKSHOP = 'skill-workshop';
+const WORKSHOP_MODE = 'propose';
+const denied = config => Array.isArray(config.plugins?.deny) && config.plugins.deny.includes(WORKSHOP);
+
+/** What the Skill Workshop will do on this config, for the log. Throws, with names and never values, unless it can only propose or
+ *  is off. It judges the file; it can't see what a running gateway changes later.
+ *  OpenClaw 2026.12.16 obeys the policy, a deny included, only in a file that carries its marker skillWorkshopPlugin; from one
+ *  without it, it deletes the policy when the gateway starts and learns in "auto" (src/config/skill-workshop-plugin-migration.ts).
+ *  Without the marker skillLibraryToolSplit it gives every agent that has skill_workshop a second tool, skill_library, which
+ *  publishes skills at once (src/config/skill-library-tool-split-migration.ts). */
+function workshopState(config) {
+  const marks = config.meta?.migrations || {}, entry = config.plugins?.entries?.[WORKSHOP];
+  for (const mark of ['skillWorkshopPlugin', 'skillLibraryToolSplit'])
+    if (marks[mark] !== true) throw Error('OpenClaw would not keep the Skill Workshop policy: meta.migrations.' + mark + ' is missing');
+  if (denied(config)) return 'denied on this host (plugins.deny); no drafts';
+  if (entry?.enabled === false) return 'disabled; no drafts';
+  if (entry?.config?.autonomous?.mode !== WORKSHOP_MODE)
+    throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be ' + WORKSHOP_MODE);
+  return 'mode ' + WORKSHOP_MODE;
+}
+
+/** Throws if this config could start a model turn on a schedule. In OpenClaw 2026.12.16 a heartbeat is an
+ *  ordinary scheduled job, and a `heartbeat` setting is only read to make one. So none may be there, and cron.enabled false keeps
+ *  every job from running. */
+function scheduleOff(config) {
+  const agents = config.agents || {};
+  for (const [name, agent] of [['defaults', agents.defaults], ...Object.entries(agents.entries || {})])
+    if (agent && Object.hasOwn(agent, 'heartbeat')) throw Error('heartbeat is set for ' + name + ': this OpenClaw would make a scheduled job of it');
+  if (config.cron?.enabled !== false) throw Error('cron.enabled must be false: scheduled jobs would run model turns');
+  if (config.plugins?.entries?.['memory-core']?.config?.dreaming?.enabled !== false) throw Error('memory-core dreaming must be disabled');
+}
+
+/** The names of the enabled jobs in OpenClaw's state database, read only. No database yet, or none of its job table: no jobs. */
+function enabledJobs(file) {
+  if (!fs.existsSync(file)) return [];
+  const {DatabaseSync} = require('node:sqlite');
+  const db = new DatabaseSync(file, {readOnly: true});
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cron_jobs'").get()) return [];
+    return db.prepare('SELECT name FROM cron_jobs WHERE enabled <> 0 ORDER BY name').all().map(row => row.name);
+  } finally { db.close(); }
+}
+
+/** The image's config with the live file's deny of the Skill Workshop, if it has one: the start replaces the whole file, and an
+ *  operator's "no" on one host must outlive that, as it does for MC. Nothing else of the live file is taken over. */
+function keepDeny(image, live) {
+  if (!denied(live) || denied(image)) return image;
+  return {...image, plugins: {...image.plugins, deny: [...(image.plugins.deny || []), WORKSHOP]}};
+}
+
+function readConfig(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { throw Error('not valid JSON: ' + file); }       // never the parser's words: they can quote the file
+}
+function writeConfig(file, config) {
   const tmp = `${file}.plan.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', {mode: 0o600});
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', {mode: 0o600});
   fs.renameSync(tmp, file);
 }
-module.exports = {apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};
+const COMMANDS = {
+  // background <config> <state database>: refuse, or say what the Skill Workshop will do
+  background([file, database]) {
+    const config = readConfig(file), workshop = workshopState(config);
+    scheduleOff(config);
+    let jobs;
+    try { jobs = enabledJobs(database); } catch (e) { throw Error('the scheduled jobs could not be read (' + (e.code || e.name) + ')'); }
+    if (jobs.length) throw Error('scheduled jobs are enabled: ' + jobs.join(', '));
+    console.log('Skill Workshop: ' + workshop + '; no heartbeat, no scheduled jobs');
+  },
+  // keep-deny <live config> <the image's copy that will replace it>
+  'keep-deny'([live, copy]) {
+    const image = readConfig(copy), out = keepDeny(image, readConfig(live));
+    if (out !== image) writeConfig(copy, out);
+  },
+};
+
+if (require.main === module) {
+  const [verb, ...rest] = process.argv.slice(2);
+  if (Object.hasOwn(COMMANDS, verb)) {
+    try { COMMANDS[verb](rest); } catch (e) { console.error('cos-agent-a: ' + e.message); process.exit(1); }
+  } else writeConfig(verb, apply(JSON.parse(fs.readFileSync(verb, 'utf8')), process.env));
+}
+module.exports = {WORKSHOP_MODE, workshopState, scheduleOff, enabledJobs, keepDeny, apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};

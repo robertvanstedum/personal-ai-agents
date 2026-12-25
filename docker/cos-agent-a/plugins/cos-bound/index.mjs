@@ -239,8 +239,19 @@ export function toolFactory({outputEnabled = false, endpoint, token, tokenFile, 
   };
 }
 
+/** CoS proposes skills, the owner decides (25 December; specs/mm13-path2.md section 21). MC's twin is workshopGate in minimoi-tools.
+ *  OpenClaw's "propose" mode binds only its background reviews: in a conversation its skill_workshop tool can still publish,
+ *  change, archive or restore a skill at once, and discard a draft nobody has read. So these are the only actions any agent here
+ *  gets; an action not named is refused. Its sister tool skill_library only publishes, so it is refused whole. */
+const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);
+export function workshopGate(event) {
+  const name = event?.toolName;
+  if (name !== 'skill_library' && (name !== 'skill_workshop' || WORKSHOP_ACTIONS.has(event.params?.action))) return undefined;
+  return {block: true, blockReason: 'Skills are proposed here, never changed directly: use skill_workshop with action=draft. The owner decides which drafts become skills.'};
+}
+
 /** before_tool_call: seal cos_actions calls (or block them without a complete host identity); report native calls to
- *  the log and let them run. Any other tool passes untouched. */
+ *  the log and let them run. A skill tool may only propose (workshopGate). Any other tool passes untouched. */
 export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = INSTANCE, fetchImpl = fetch}) {
   const allowed = new Set(agents);
   return (event, ctx) => {
@@ -267,7 +278,7 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
         body: JSON.stringify({tool: name, target: target === null ? null : String(target).slice(0, 500)})})
         .then(r => r.body?.cancel().catch(() => {}), () => {});
     }
-    return undefined;                                  // never blocks a native call (Q1)
+    return workshopGate(event);                        // a native call (Q1) is never blocked, a skill change always
   };
 }
 
@@ -328,7 +339,8 @@ export function answerHook({agents, url, token, instance = INSTANCE, fetchImpl =
 
 export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   const config = api.pluginConfig || {};
-  if (config.enabled !== true) return;
+  // The skill gate holds without this plugin's own tools and credential too: it is about OpenClaw's tool, not ours.
+  if (config.enabled !== true) { api.on?.('before_tool_call', workshopGate); return; }
   let factory, url, token, agents;
   try {
     agents = config.agents || ['cos-agent-a', 'cos-meeting'];
@@ -338,6 +350,7 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
                            acceptCredentialReadableBy: config.acceptCredentialReadableBy || []});
   } catch {
     (api.logger?.warn ?? console.warn).call(api.logger ?? console, 'cos-bound: not registered (credential or configuration unavailable)');
+    api.on?.('before_tool_call', workshopGate);
     return;
   }
   const toolsHook = hook({agents, url, token});

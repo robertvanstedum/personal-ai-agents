@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {toolFactory, hook, endpointUrl} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
+import plugin, {toolFactory, hook, endpointUrl, workshopGate} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
 import {runSealer} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
 
 const TOKEN = 't'.repeat(40);
@@ -224,6 +224,28 @@ test('an answer failing the existing checks is still unknown and adds none of it
   const out = await tool.execute('call-3', params);
   assert.equal(out.details.status, 'unknown');
   assert.ok(!JSON.stringify(out).includes('SERVER WORDS'));
+});
+
+test('skills: the conversation agent may list, view and draft; a change, a publish or a discard is refused, and meetings get nothing', () => {
+  const {h, context} = rig();
+  const call = (params, toolName = 'skill_workshop', agentId = 'cos-agent-a') => h({toolName, params}, {...context, agentId, runId: 'review-1', toolCallId: 'c'});
+  for (const action of ['list', 'view', 'draft']) assert.equal(call({action, name: 'x'}), undefined);
+  for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', 'Draft', 'new', undefined]) {
+    assert.equal(call({action, name: 'x'}).block, true);
+    assert.match(call({action, name: 'x'}).blockReason, /action=draft/);
+  }
+  assert.equal(call(undefined).block, true);
+  for (const action of ['list', 'create', 'draft']) assert.equal(call({action}, 'skill_library').block, true);
+  for (const agentId of ['cos-meeting', 'cos-closed']) assert.equal(call({action: 'draft', name: 'x'}, 'skill_workshop', agentId).block, true);
+  assert.equal(workshopGate({toolName: 'read', params: {action: 'create'}}), undefined);
+});
+
+test('the skill gate is there without the credential, and with this plugin switched off', () => {
+  for (const pluginConfig of [{enabled: false}, {enabled: true, endpoint: ENDPOINT, tokenFile: '/nonexistent/token'}]) {
+    const hooks = [];
+    plugin.register({pluginConfig, on: (name, handler) => hooks.push([name, handler]), registerTool: () => assert.fail('registered'), logger: {warn: () => {}}});
+    assert.deepEqual(hooks, [['before_tool_call', workshopGate]]);
+  }
 });
 
 test('hooks that read conversation content are registered only where the host grants that access', () => {

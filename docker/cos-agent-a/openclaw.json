@@ -1,4 +1,10 @@
 {
+  "meta": {
+    "migrations": {
+      "skillWorkshopPlugin": true,
+      "skillLibraryToolSplit": true
+    }
+  },
   "gateway": {
     "mode": "local",
     "port": 18789,
@@ -66,7 +72,8 @@
       "cos-bounded-search",
       "mc-cutoff-delivery",
       "cos-bound",
-      "cos-github"
+      "cos-github",
+      "skill-workshop"
     ],
     "load": {
       "paths": [
@@ -108,13 +115,15 @@
       },
       "cos-github": {
         "enabled": true
-      }
-    }
-  },
-  "skills": {
-    "workshop": {
-      "autonomous": {
-        "mode": "off"
+      },
+      "skill-workshop": {
+        "enabled": true,
+        "config": {
+          "autonomous": {
+            "mode": "propose",
+            "channelNotices": false
+          }
+        }
       }
     }
   },
@@ -138,6 +147,7 @@
     "toolSearch": false
   },
   "agents": {
+    "ownership": "explicit",
     "defaults": {
       "imageModel": {
         "primary": "minimoi-gateway/minimoi-cos-agent"
@@ -174,9 +184,6 @@
           ]
         },
         "skills": [],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -202,10 +209,12 @@
             "cos_vault",
             "cos_github_issues",
             "cos_shared_lookup",
-            "cos_output"
+            "cos_output",
+            "skill_workshop"
           ],
           "deny": [
-            "gateway"
+            "gateway",
+            "skill_library"
           ],
           "elevated": {
             "enabled": false
@@ -225,9 +234,6 @@
           ]
         },
         "skills": [],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -259,7 +265,9 @@
             "view_image",
             "cos_board",
             "cos_send_to_mc",
-            "cos_send_telegram"
+            "cos_send_telegram",
+            "skill_workshop",
+            "skill_library"
           ],
           "fs": {
             "workspaceOnly": true
@@ -282,9 +290,6 @@
           ]
         },
         "skills": [],
-        "heartbeat": {
-          "every": "0m"
-        },
         "sandbox": {
           "mode": "off"
         },
@@ -312,6 +317,8 @@
             "pdf",
             "process",
             "read",
+            "skill_library",
+            "skill_workshop",
             "view_image",
             "web_fetch",
             "web_search",

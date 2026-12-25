@@ -105,6 +105,8 @@ ROLE_TOOLS = ["read", "ls", "write", "edit", "exec", "web_search", "web_fetch",
               "memory_search", "memory_get", "pdf", "view_image"]
 # Later CoS record tools; cos_actions is served by the bound cos-bound plugin (F2 step 5).
 RECORD_TOOLS = ["cos_actions", "cos_tasks", "cos_board", "cos_send_to_mc", "cos_send_telegram", "cos_vault", "cos_github_issues", "cos_shared_lookup", "cos_output"]
+# OpenClaw's own tool: she may list, view and draft with it, nothing else (cos-bound's gate, specs/mm13-path2.md section 21).
+SKILL_TOOLS = ["skill_workshop"]
 
 
 def test_owner_access_is_narrowed_to_the_role_tools_with_idle_jobs():
@@ -112,10 +114,10 @@ def test_owner_access_is_narrowed_to_the_role_tools_with_idle_jobs():
     agent = _agent(config)
     assert "channels" not in config
     assert agent["skills"] == []
-    assert agent["heartbeat"]["every"] == "0m"
+    assert "heartbeat" not in agent
     assert config["tools"]["profile"] == agent["tools"]["profile"] == "minimal"
-    assert agent["tools"]["alsoAllow"] == ROLE_TOOLS + RECORD_TOOLS
-    assert agent["tools"]["deny"] == ["gateway"]
+    assert agent["tools"]["alsoAllow"] == ROLE_TOOLS + RECORD_TOOLS + SKILL_TOOLS
+    assert agent["tools"]["deny"] == ["gateway", "skill_library"]
     assert not agent["tools"].get("allow")
     assert agent["tools"]["elevated"] == {"enabled": False}
     assert config["tools"]["exec"] == {"mode": "full"}
@@ -172,20 +174,25 @@ def test_no_retired_or_unsupported_keys_for_openclaw_2026_9():
     # place on the state volume at start, which 7.1 can then no longer read.
     assert "list" not in config["agents"]
     assert '"default"' not in text
-    assert "meta" not in config
+    # Only the two marks without which this OpenClaw drops the Skill Workshop policy or adds a tool beside it
+    # (tests/cos/test_cos_skill_workshop.py); never a version stamp, which belongs to the gateway.
+    assert config["meta"] == {"migrations": {"skillWorkshopPlugin": True, "skillLibraryToolSplit": True}}
 
 
-def test_every_model_calling_background_job_is_disabled():
+def test_the_only_model_turn_nobody_asked_for_is_a_review_that_saves_a_draft():
+    """Until 25 December 2026 the rule was: Agent A never spends on model turns unasked. The owner changed it that day ("for
+    both": Master Craftsman and Chief of Staff learn by proposing; issue 981, specs/mm13-path2.md section 21). A look back
+    on a conversation is a model turn nobody asked for, it is paid like that conversation, and it is now allowed.
+
+    Still forbidden: heartbeat turns, scheduled jobs, the nightly memory turn, the Skill Workshop's "auto" mode (which also runs
+    its own cleanup turns), and any skill change that takes effect without the owner."""
     config = _config()
 
-    # 2026.8.1+ turns on a nightly model-backed "Memory Dreaming Promotion"
-    # turn (toolsAllow ["*"]) and a weekly Skill Workshop review turn by
-    # default. Agent A must never spend on the real key unasked.
     memory_core = config["plugins"]["entries"]["memory-core"]
     assert memory_core == {"config": {"dreaming": {"enabled": False}}}
-    assert config["skills"]["workshop"]["autonomous"]["mode"] == "off"
+    assert config["plugins"]["entries"]["skill-workshop"]["config"]["autonomous"] == {"mode": "propose", "channelNotices": False}
     assert config["cron"] == {"enabled": False}
-    assert _agent(config)["heartbeat"]["every"] == "0m"
+    assert not any("heartbeat" in agent for agent in [config["agents"]["defaults"], *config["agents"]["entries"].values()])
 
 
 def test_update_check_and_hosted_catalog_refresh_are_off():
@@ -226,6 +233,7 @@ def _run_apply_config(tmp_path: Path, state_dir: Path) -> subprocess.CompletedPr
             "PINNED_CONFIG=/opt/minimoi/cos-agent-a/openclaw.json",
             f"PINNED_CONFIG={pinned}",
         ).replace("PINNED_POLICY=/opt/minimoi/cos-agent-a/AGENTS.md", f"PINNED_POLICY={policy}")
+        .replace("/opt/minimoi/cos-agent-a/plan-access.cjs", str(REPO_ROOT / "docker/cos-agent-a/plan-access.cjs"))
     )
     marker = tmp_path / "gateway-started"
     return subprocess.run(
@@ -315,8 +323,9 @@ def test_unchanged_or_fresh_volume_starts_without_a_replaced_copy(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "gateway-started").exists()
     assert not (fresh / "openclaw.json.replaced-by-image").exists()
-    # Only the key line (which key, never its value): no replaced-config notice.
-    assert result.stderr == "cos-agent-a: gateway key: master (no CoS key file)\n"
+    # Only what she may do by herself and the key line (which key, never its value): no replaced-config notice.
+    assert result.stderr == ("cos-agent-a: Skill Workshop: mode propose; no heartbeat, no scheduled jobs\n"
+                             "cos-agent-a: gateway key: master (no CoS key file)\n")
 
 
 COS_MODEL_ROUTES = ["minimoi-gateway/minimoi-cos-agent"]

@@ -6,7 +6,7 @@
 # existing state volume (staging, production) would otherwise keep whatever
 # openclaw.json it was first created with, so a config change in the repo would
 # never reach it. The managed openclaw.json and workspace AGENTS.md are
-# replaced. Auth profiles, sessions, the state database and adaptable workspace
+# replaced; a deny of the Skill Workshop is carried over. Auth profiles, sessions, the state database and adaptable workspace
 # files (SOUL, MEMORY and USER) are preserved.
 #
 # If the volume held a different file, one copy of it is kept beside the new
@@ -30,6 +30,10 @@ fi
 tmp="$dest.image-apply.$$"
 cp "$PINNED_CONFIG" "$tmp"
 chmod 600 "$tmp"
+# One thing of the replaced file is kept: a host's deny of the Skill Workshop. A file that cannot be read holds none.
+if [ -f "$dest" ]; then
+  node /opt/minimoi/cos-agent-a/plan-access.cjs keep-deny "$dest" "$tmp" || echo "cos-agent-a: the replaced config was not read; a Skill Workshop deny in it is lost" >&2
+fi
 mv -f "$tmp" "$dest"
 
 # A host that asks for its subscription gets it here, every start; anything wrong refuses rather than falling to the API.
@@ -46,6 +50,12 @@ if [ "${MINIMOI_DEPTH_PROOF:-0}" = 1 ]; then
   c.plugins.entries["cos-bound"].hooks={...c.plugins.entries["cos-bound"].hooks,allowConversationAccess:true};
   fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n",{mode:0o600});' "$dest"
 fi
+
+# The last look at the finished config, before anything can start: CoS may propose skills but never change one herself, and
+# nothing may start a model turn on a schedule (specs/mm13-path2.md section 21).
+background=$(node --no-warnings /opt/minimoi/cos-agent-a/plan-access.cjs background "$dest" "${OPENCLAW_STATE_DIR:-$(dirname "$dest")}/state/openclaw.sqlite") || {
+  echo "cos-agent-a: background work is not held to its policy; refusing to start" >&2; exit 1; }
+echo "cos-agent-a: $background" >&2
 
 # Existing volumes must receive the reviewed owner-directed runtime policy too.
 # Preserve adaptable SOUL/MEMORY/USER files, credentials and sessions.
