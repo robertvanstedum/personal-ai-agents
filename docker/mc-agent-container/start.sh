@@ -70,8 +70,9 @@ if [ -d "$WORKSPACE/skills" ]; then log "skills: $(ls "$WORKSPACE/skills" | tr '
 #    The file is rewritten only when the merge changes it: OpenClaw refuses to start if its config changes mid-start,
 #    and replacing it wholesale on every start erased sign-in entries and caused exactly that loop (25 Oct).
 mkdir -p "$STATE"
-# A new volume gets the image's config without the Skill Workshop's entry; the patch below adds it. OpenClaw ignores, and later
-# deletes, an entry that was in the file before it recorded its own migration (firstConfig in model-access.cjs says how).
+# A new volume gets the image's config without the Skill Workshop's entry and its tool; the patch below adds both. OpenClaw
+# ignores, and later deletes, an entry that was in the file before it recorded its own migration, and it puts skill_library,
+# which publishes skills, beside a tool that was already listed (firstConfig in model-access.cjs says how).
 [ -f "$STATE/openclaw.json" ] || node -e '
 const fs=require("fs"),[img,live,policy]=process.argv.slice(1);
 fs.writeFileSync(live+".new",JSON.stringify(require(policy).firstConfig(JSON.parse(fs.readFileSync(img))),null,2)+"\n");

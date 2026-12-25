@@ -145,6 +145,29 @@ async function retryScenarios() {
     assert.equal(t.beforeTool({}, {...c, toolCallId: 'y'}).block, true);
   }
 
+  { // a Skill Workshop review may save a draft, and nothing else; it leaves no row and no receipt
+    const {t, timers, receipts, states} = harness();
+    const run = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+    // The digest is written out (sha256 of the run's name, first 16 digits), so the test does not repeat the module's own sum.
+    const review = {agentId: 'mc-chat', runId: run, sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    const call = (toolName, params, c = review) => t.beforeTool({toolName, params}, {...c, toolCallId: 'r1'});
+    t.modelStarted({callId: 'r'}, review);
+    assert.equal(call('skill_workshop', {action: 'draft', name: 'x'}), undefined);
+    for (const params of [{action: 'list'}, {action: 'view'}, {action: 'create'}, {action: 'discard'}, {action: 'Draft'}, {}, undefined])
+      assert.match(call('skill_workshop', params).blockReason, /action=draft/);
+    for (const tool of ['exec', 'write', 'skill_library', 'minimoi_working_write', undefined])
+      assert.equal(call(tool, {action: 'draft'}).block, true);
+    const draft = c => call('skill_workshop', {action: 'draft'}, c);
+    for (const wrong of [
+      {agentId: 'mc-agent'}, {agentId: undefined}, {sessionKey: undefined}, {sessionKey: 'agent:mc-chat:main'}, {sessionKey: ctx.sessionKey},
+      {sessionKey: review.sessionKey.slice(0, -1) + 'x'}, {sessionKey: review.sessionKey.replace('effects:', 'effects:incognito-')},
+      {runId: run.replace('55555555', '66666666')}, {runId: run + '0'}, {runId: 'x' + run}, {runId: 'skill-workshop-review:broken'}, {runId: undefined},
+    ]) assert.match(draft({...review, ...wrong}).blockReason, /tracking is unavailable/, JSON.stringify(wrong));
+    assert.match(t.beforeTool({toolName: 'skill_workshop', params: {action: 'draft'}, runId: 'other'}, review).blockReason, /conflicts/);
+    await t.ended({success: true}, review); await t.ended({success: false}, review);
+    assert.deepEqual([receipts.length, states.size, timers.pending.size], [0, 0, 0]);
+  }
+
   { // native CLI runs are unchanged: no tracking, no timers, no receipts, their own tool policy
     const {t, timers, receipts} = harness(), n = {...ctx, runId: '44444444-3333-4333-8333-333333333333'};
     t.modelStarted({callId: 'n1'}, n);

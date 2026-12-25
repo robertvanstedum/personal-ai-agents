@@ -147,10 +147,37 @@ function workshopApproved(config) {
 // but only if the file held neither before that write, and it refuses to have the marker set by hand. So on a file without
 // the marker the policy must arrive through `config patch`, never be there already. The three functions below hold that.
 const workshopRecorded = config => config.meta?.migrations?.skillWorkshopPlugin === true;
-// The config a new volume starts from: the image's, without the Skill Workshop's entry, which the first patch then adds.
+// skill_library, the tool that publishes a skill at once, is a second thing OpenClaw does by itself: a file without its marker
+// meta.migrations.skillLibraryToolSplit gets the tool added beside skill_workshop in every tool list that a write leaves as it
+// was, or at the gateway's start (src/config/skill-library-tool-split-migration.ts, same tag). A list that same write changes
+// is left alone. So skill_workshop, too, must arrive through the first patch. Both agents also deny the tool: a deny beats any
+// allow. Staging showed it on a new volume on 25 December.
+const LIBRARY_TOOL = 'skill_library';
+const isLibraryTool = name => typeof name === 'string' && name.trim().toLowerCase() === LIBRARY_TOOL;
+// The dotted places where the config lets some agent have skill_library, by name or by not denying it. Empty: nobody can.
+function libraryOpenings(config) {
+  const found = [], entries = config.agents?.entries || {};
+  for (const id of new Set(['mc-agent', 'mc-chat', ...Object.keys(entries)])) {
+    const deny = entries[id]?.tools?.deny;
+    if (!Array.isArray(deny) || !deny.some(isLibraryTool)) found.push(`agents.entries.${id}.tools.deny (missing there)`);
+  }
+  const walk = (node, trail) => {
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node)) {
+      if (['allow', 'alsoAllow', 'toolsAllow'].includes(key) && Array.isArray(value) && value.some(isLibraryTool)) found.push([...trail, key].join('.'));
+      walk(value, [...trail, key]);
+    }
+  };
+  for (const root of ['tools', 'agents', 'channels', 'gateway']) walk(config[root], [root]);
+  return found;
+}
+// The config a new volume starts from: the image's, without the Skill Workshop's entry and without its tool in any agent's
+// list. The first patch then adds both.
 function firstConfig(image) {
   const {[WORKSHOP]: _patched, ...entries} = image.plugins.entries;
-  return {...image, plugins: {...image.plugins, entries}};
+  const agents = Object.fromEntries(Object.entries(image.agents.entries).map(([id, agent]) => [id, agent.tools?.alsoAllow
+    ? {...agent, tools: {...agent.tools, alsoAllow: agent.tools.alsoAllow.filter(t => t !== 'skill_workshop')}} : agent]));
+  return {...image, agents: {...image.agents, entries: agents}, plugins: {...image.plugins, entries}};
 }
 // Before the merge: a file whose Skill Workshop policy OpenClaw would throw away. `config patch` refuses it as well.
 function refuseUnrecordedWorkshop(live) {
@@ -161,6 +188,7 @@ function refuseUnrecordedWorkshop(live) {
 // After the patch, on the installed file: what the Skill Workshop will do, for the log. Throws if OpenClaw would not obey it.
 function workshopState(config) {
   if (!workshopRecorded(config)) throw Error('Skill Workshop policy is not recorded by OpenClaw: meta.migrations.skillWorkshopPlugin is missing, so it would learn on its own');
+  if (config.meta.migrations.skillLibraryToolSplit !== true) throw Error('meta.migrations.skillLibraryToolSplit is missing, so OpenClaw would add skill_library to the tool lists itself');
   if (!workshopApproved(config)) throw Error('Skill Workshop is not in its approved mode');
   if (denied(config.plugins)) return 'denied on this host (plugins.deny); no drafts';
   return config.plugins.entries[WORKSHOP].enabled === false ? 'disabled; no drafts' : 'mode ' + WORKSHOP_MODE;
@@ -173,11 +201,13 @@ function pluginLists(image, live) {
   const imageDenies = image.plugins?.deny || [], deny = union('deny');
   return {allow: union('allow').filter(p => !imageDenies.includes(p)), ...(deny.length ? {deny} : {})};
 }
-// Throws, with names and never values, on a config outside MC's policy. The Skill Workshop check comes first because it
-// holds in every mode, the legacy plan included, where the model checks return early.
+// Throws, with names and never values, on a config outside MC's policy. The two checks on skills come first because they
+// hold in every mode, the legacy plan included, where the model checks return early.
 function validate(config, env) {
   if (!workshopApproved(config)) throw Error('Skill Workshop could change skills on its own: plugins.entries.skill-workshop.config.autonomous.mode must be '
     + WORKSHOP_MODE + ', or plugins.deny must name skill-workshop');
+  const openings = libraryOpenings(config);
+  if (openings.length) throw Error('An agent could publish skills with skill_library: every agent must deny it and no list may allow it; see ' + openings.join(', '));
   if (mode(env) === 'plan') {
     if (!env.MC_PLAN_MODEL) return; // preserve legacy plan behavior until explicitly selected
     const wanted = overlay(env);
