@@ -1,7 +1,10 @@
 /** Shared with MC's minimoi-tools plugin, copied verbatim (tests/cos/test_cos_bound_plugin.py fails if they drift).
- * The run sealer, the credential reader and the bounded JSON reader. */
+ * The run sealer, the refusal line, the skills-folder rule, the credential reader and the bounded JSON reader. */
 import {openSync, closeSync, fstatSync, readSync, lstatSync, constants} from 'node:fs';
 import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
+import {homedir} from 'node:os';
+import {posix} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 const MAX_BYTES = 65536;
 const MAX_ARGUMENT_BYTES = 128 * 1024;
@@ -37,6 +40,39 @@ export function refusalLog(plugin, write = line => console.warn(line)) {
       write(`${plugin}: tool call refused ${JSON.stringify({...line, rule, review: typeof run === 'string' && run.startsWith('skill-workshop-review:')})}`);
     } catch { /* a report never changes the refusal */ }
   };
+}
+
+// Skill folders (specs/mm13-path2.md section 20). The names OpenClaw 2026.12.16 loads skills from, wherever its loader puts them:
+// a workspace's skills and .agents/skills, the state folder's skills and plugin-skills, an agent's workshop-skills, and the
+// program's own skills and custodian-skills. Only below these homes, so that a code checkout elsewhere may have a folder called
+// skills. /proc is one because it reaches every other folder under a second name.
+const SKILL_FOLDERS = new Set(['skills', 'workshop-skills', 'plugin-skills', 'custodian-skills']);
+const SKILL_HOMES = [process.env.OPENCLAW_STATE_DIR, `${homedir()}/.openclaw`, `${homedir()}/.agents`, '/home/node', '/app', '/proc']
+  .filter(p => typeof p === 'string' && p.startsWith('/')).map(p => posix.join(p, '/')).filter(p => p !== '/');
+const PATCH_TARGET = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.*)$/s;           // s: a line may hold other line-break characters
+// Reads a path the way OpenClaw's file tools do (@ prefix, file:// address, ~, then a normalization without looking at the disk).
+// The hook is not told the working folder, so a relative path counts as inside a home.
+const inSkillFolder = raw => {
+  let p = raw.startsWith('@') ? raw.slice(1) : raw;
+  if (/^file:\/\//i.test(p)) try { p = fileURLToPath(p); } catch { /* no valid address: OpenClaw takes it as a relative path */ }
+  if (p === '~' || p.startsWith('~/')) p = homedir() + p.slice(1);
+  p = posix.normalize(p);
+  return p.split('/').some(part => SKILL_FOLDERS.has(part.toLowerCase())) && (!p.startsWith('/') || SKILL_HOMES.some(home => p.startsWith(home)));
+};
+/** True if this call is write, edit or apply_patch and one of its targets is a skills folder or lies in one. Every target of a
+ *  patch counts: added, changed, deleted, moved to. When in doubt it says true. It does not see a shell's writes, and it does not
+ *  follow symbolic links: neither file tool can make one, and who has a shell needs none. Never throws. */
+export function writesSkillFolder(event) {
+  const tool = typeof event?.toolName === 'string' ? event.toolName.trim().toLowerCase().replaceAll('-', '_') : '';
+  const params = event?.params ?? {};
+  const targets = [];
+  if (tool === 'write' || tool === 'edit') targets.push(params.path, params.file_path, params.filePath);
+  else if (tool === 'apply_patch') {
+    // OpenClaw trims a header line before it reads it, so an indented one counts here too.
+    for (const line of (typeof params.input === 'string' ? params.input : '').split(/\r?\n/)) targets.push(line.trim().match(PATCH_TARGET)?.[1]);
+    if (Array.isArray(event.derivedPaths)) targets.push(...event.derivedPaths);   // OpenClaw's own reading, with the working folder
+  }
+  return targets.some(target => typeof target === 'string' && inSkillFolder(target));
 }
 
 export function runSealer(key = randomBytes(32)) {

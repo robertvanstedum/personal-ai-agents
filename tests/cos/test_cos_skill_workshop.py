@@ -119,6 +119,8 @@ def test_both_partners_have_the_same_mode_word_and_the_same_actions():
     assert mc["plugins"]["entries"]["skill-workshop"] == PINNED["plugins"]["entries"]["skill-workshop"]
     actions = [re.findall(r"const WORKSHOP_ACTIONS = .*", p.read_text()) for p in (IMAGE / "plugins/cos-bound/index.mjs", MC_PLUGIN)]
     assert actions[0] == actions[1] == ["const WORKSHOP_ACTIONS = new Set(['list', 'view', 'draft']);"]
+    gates = [re.search(r"export function workshopGate\(.*?\n}\n", p.read_text(), re.S)[0] for p in (IMAGE / "plugins/cos-bound/index.mjs", MC_PLUGIN)]
+    assert gates[0] == gates[1] and "skill_folder_write" in gates[0]          # the same rules in the same words
 
 
 # ── The start ──
@@ -207,6 +209,7 @@ def mode(value):
     (lambda c: (c.pop("meta"), c["plugins"].update(deny=["skill-workshop"])), "skillWorkshopPlugin is missing"),   # a deny it would delete
     (lambda c: c["agents"]["entries"]["cos-closed"].update(heartbeat={"every": "0m"}), "heartbeat is set for cos-closed"),
     (lambda c: c["agents"]["defaults"].update(heartbeat={"every": "30m"}), "heartbeat is set for defaults"),
+    (without(["agents", "entries", "cos-agent-a", "skills"]), "agents.entries.cos-agent-a.skills is not a list"),   # it would load every skill it finds
     (without(["cron"]), "cron.enabled must be false"), (lambda c: c["cron"].update(enabled=True), "cron.enabled must be false"),
     (without(["plugins", "entries", "memory-core"]), "dreaming must be disabled"),
 ])

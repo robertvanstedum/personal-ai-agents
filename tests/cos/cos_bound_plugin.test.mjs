@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'no
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import plugin, {toolFactory, hook, endpointUrl, workshopGate} from '../../docker/cos-agent-a/plugins/cos-bound/index.mjs';
-import {runSealer} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
+import {runSealer, writesSkillFolder} from '../../docker/cos-agent-a/plugins/cos-bound/shared.mjs';
 
 const TOKEN = 't'.repeat(40);
 const RUN = 'chatcmpl_00000001-0000-0000-0000-000000000000';
@@ -61,7 +61,7 @@ test('the hook blocks cos_actions without a complete identity or for another age
   assert.equal(h({toolName: 'cos_actions', params: {}}, {...context, agentId: 'mc-chat', runId: RUN, toolCallId: 'c'}).block, true);
 });
 
-test('native write and exec are logged and never blocked', async () => {
+test('native write and exec are logged and not blocked', async () => {
   const {h, context, fetchImpl} = rig();
   assert.equal(h({toolName: 'exec', params: {command: 'python3 make_deck.py'}}, {...context, runId: RUN, toolCallId: 'n1'}), undefined);
   assert.equal(h({toolName: 'write', params: {path: '/minimoi/outbox/deck.pptx'}}, {...context, runId: RUN, toolCallId: 'n2'}), undefined);
@@ -274,6 +274,55 @@ test('a refusal is one line with names only: tool, skill action, rule, review; n
   ];
   for (const [event, c, line] of cases) assert.deepEqual(warned(() => assert.equal(h(event, c).block, true)), ['cos-bound: tool call refused ' + line]);
   assert.deepEqual(warned(() => { h({toolName: 'exec', params}, ctx); h({toolName: 'skill_workshop', params: {...params, action: 'draft'}}, ctx); }), []);
+});
+
+// The same cases in tests/mc_tools/test_minimoi_tools_plugin.mjs: the partners share one rule.
+const W = '/home/node/.openclaw/workspace-x';
+const patch = (...lines) => ({input: ['*** Begin Patch', ...lines, '*** End Patch'].join('\n')});
+const INTO_SKILLS = [
+  `${W}/skills/probe/SKILL.md`, 'skills/probe/SKILL.md', './skills/probe/SKILL.md', 'notes/../skills/x.md', `${W}//skills///x.md`, `${W}/notes/../skills/x`,
+  '../workspace-x/skills/x', '@skills/x.md', `@${W}/skills/x.md`, '~/.openclaw/skills/x/SKILL.md', '~/.agents/skills/x/SKILL.md', `${W}/.agents/skills/x/SKILL.md`,
+  `file://${W}/skills/x.md`, `FILE://${W}/%73kills/x.md`, `${W}/Skills/x.md`, `${W}/skills`, `${W}/skills/`, '/home/node/.openclaw/skills/x/SKILL.md',
+  '/home/node/.openclaw/plugin-skills/x', '/home/node/.openclaw/agents/a/agent/workshop-skills/x/SKILL.md', '/home/node/.openclaw/agents/a/workshop-skills/.drafts/x/SKILL.md',
+  '/app/skills/x/SKILL.md', '/proc/self/cwd/skills/x', '/proc/self/root/home/node/.openclaw/skills/x', 'skills/a\u2028b\rc.md'];
+const ELSEWHERE = [`${W}/notes.md`, 'skills.md', 'notes/my-skills/x.md', 'skills/../notes.md', `${W}/skills/../notes.md`, '/minimoi/work/repo/skills/x.md', '/tmp/skills/x', '', undefined, 7];
+
+test('a direct write, edit or patch into a skills folder is refused; elsewhere, and reading, is not', () => {
+  for (const path of INTO_SKILLS) {
+    for (const event of [{toolName: 'write', params: {path, content: 'x'}}, {toolName: 'edit', params: {path, edits: []}},
+      {toolName: 'apply_patch', params: patch(`*** Add File: ${path}`, '+x')}, {toolName: 'apply_patch', params: patch(`*** Delete File: ${path}`)},
+      {toolName: 'apply_patch', params: patch(`*** Update File: ${path}`, '@@', '-a', '+b')},
+      {toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+x', '*** Update File: a.md', `  *** Move to: ${path}  `, '@@', '-a', '+b')}])
+      assert.equal(writesSkillFolder(event), true, `${event.toolName} ${path}`);
+    for (const toolName of ['read', 'ls', 'exec', 'skills_read']) assert.equal(writesSkillFolder({toolName, params: {path, command: `ls ${path}`}}), false);
+  }
+  for (const path of ELSEWHERE) {
+    assert.equal(writesSkillFolder({toolName: 'write', params: {path}}), false, String(path));
+    assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch(`*** Add File: ${path}`, '+x')}), false, String(path));
+  }
+  // Text inside a file is no target; OpenClaw's own reading of the targets counts too; a broken call is left to the tool to refuse.
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+*** Add File: skills/x.md')}), false);
+  assert.equal(writesSkillFolder({toolName: 'write', params: {path: 'notes.md', content: '*** Add File: skills/x.md'}}), false);
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: patch('*** Add File: x.md'), derivedPaths: [`${W}/skills/x.md`]}), true);
+  assert.equal(writesSkillFolder({toolName: 'apply_patch', params: {input: patch('*** Add File: skills/x.md').input.replaceAll('\n', '\r\n')}}), true);
+  for (const event of [undefined, {}, {toolName: 'write'}, {toolName: 'apply_patch', params: null}, {toolName: 'apply_patch', params: {input: 7}}]) assert.equal(writesSkillFolder(event), false);
+});
+
+test('the refusal of a skill file names the draft, also for a call inside code mode, logs no path, and is not reported as run', async () => {
+  const {h, context, fetchImpl} = rig();
+  for (const gate of [h, workshopGate]) for (const [toolName, params] of [
+    ['write', {path: `skills/${PRIVATE}/SKILL.md`, content: PRIVATE}], ['edit', {path: `skills/${PRIVATE}/SKILL.md`, edits: []}],
+    ['apply_patch', patch(`*** Add File: ${W}/skills/${PRIVATE}/SKILL.md`, `+${PRIVATE}`)]]) {
+    let out;
+    const ctx = {...context, agentId: 'cos-agent-a', runId: RUN, toolCallId: `tool_call:call_1:${toolName}:1`};     // OpenClaw's id for a call from exec's program
+    assert.deepEqual(warned(() => { out = gate({toolName, params}, ctx); }),
+      [`cos-bound: tool call refused {"tool":"${toolName}","rule":"skill_folder_write","review":false}`]);
+    assert.equal(out.block, true);
+    assert.match(out.blockReason, /skill_workshop with action=draft/);
+  }
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(fetchImpl.calls.filter(c => c.url.endsWith('/native')).length, 0);
+  assert.equal(h({toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+x')}, {...context, runId: RUN, toolCallId: 'n'}), undefined);
 });
 
 test('with depth proof on, a review of her own conversations may list, view and save a draft, and nothing else gets through', async t => {
