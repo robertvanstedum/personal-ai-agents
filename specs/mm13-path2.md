@@ -1593,3 +1593,59 @@ change. The two checks run from the checkout. **Back:** the earlier portal and c
 
 **Tests.** `tests/mc_tools/test_agent_ask_tool.py`, `tests/mc_tools/test_thread_ask_tool.py` (with a disposable PostgreSQL: the refusal, then
 his own ask in the same turn), `tests/test_uat_runner_offline.py`.
+
+## 19. Production gets its database, login and switches from one script
+
+24 December 2026. Author: Claude Code builder. Built and tested here on a local PostgreSQL; not run on any host.
+
+**Why.** 1.3 could not go to production as the repository stood. The new portal reads a column on every message to Master Craftsman, and
+nothing would have added it. Work threads need a database part, a login and a file, and staging got those by hand. Setup must not depend
+on somebody's memory. We will know it worked when the release goes through with this script and its runbook alone, and a rollback too.
+
+### 19.1 One pause table for two portals
+
+- **The problem.** Production's portal keeps one pause per owner; the new one keeps one per chat (migration 012). After
+  012 the older portal can't record a pause: it names no chat, and its `ON CONFLICT (principal)` finds no such key. Before 012 the new
+  portal fails on every message. So 012 alone fits neither before nor after the release without a gap.
+- **A default for the column is not enough.** The key itself has to stay, and with it a second paused chat has no place. No single form of the
+  table serves both portals fully.
+- **What was chosen: two steps.** `012_pause_per_chat_before.sql` adds the column and a second unique key, and keeps the old key. The older
+  portal works fully on it, so it goes in before the release and may stay after a rollback. The new portal works on it, except that a second
+  chat of one owner can't be paused as well. 012 itself follows directly after the release and removes that limit.
+- **Back.** `012_pause_per_chat_down.sql` returns to the form both portals use, and must run before an older portal starts.
+  `012_pause_per_chat_before_down.sql` returns to the original table.
+
+012 gained one line, which removes the extra key of the first step. On staging, where that key never was, it does nothing.
+
+### 19.2 The script
+
+`scripts/operations/mm13_production/setup.py`, with its runbook beside it. Its steps: `pause-both`, `joined-lines` (optional), `threads`,
+`secret`, `login`, `seats`, `pause-new`, `switch`. It has `check`, `rehearse`, `apply`, `back` and `bundle`.
+
+- **Not in `mc_prod_db_migrate.sh`,** where the other production migrations are listed. That script reaches the host with Master Craftsman's
+  release, after the portal, and this must come before. It has no check, and it runs all its migrations each time.
+- **It refuses rather than repairs.** The pause table must have one of three exact forms. The work-thread record must be absent or exactly what
+  the SQL of the release makes: every function and column is compared with `work_threads_expected.json`.
+- **The staging trial stays out.** 011, 013, 014 and `chat_pair_trial` are not in it, and a database that holds any of their objects is
+  refused. A test fails when a new Guild migration is in neither list.
+- **It rehearses on a copy** of the real database, in a container without a network, forward, again, back and forward.
+- **A record that holds work is not dropped.** The way back is the switch. Only restoring the database copy removes it.
+
+### 19.3 Seats
+
+The installation is named `production`; no code fixed a name for it. The login is `coordwork_lead`, as on staging. Differences from staging:
+
+- **Codex, Grok and the merge runner are not entered.** An ask to one of them is refused at once and nothing is sent, also when the same
+  sentence asks Claude Code, who gets his part. An entry that nobody serves would let an ask wait for ever.
+- **Three of the four seats point nowhere.** Work threads use `lead` only; the portal's reader wants all four.
+- **The password has a file of its own,** not `.env`, which every service on the host reads.
+
+### 19.4 Open
+
+- Not run on a copy of production's data, and the local PostgreSQL is version 16 where production has 18. `rehearse` on the host settles both.
+- An ask to Codex on a thread is refused with "The work thread refused it (invalid). Nothing was sent." True, but it does not say that he is
+  held. The words are the portal's, and the portal was not changed here.
+- Whether an agent works with one session per thread is set on the Mac and can't be checked from the host.
+
+**Tests.** `tests/mm13_production/test_production_setup_postgres.py`. The start is the earlier release's own SQL from its own commit, and both
+releases' real ledger code runs against each form of the table.

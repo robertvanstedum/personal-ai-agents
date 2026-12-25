@@ -104,7 +104,9 @@ def _is_release_only(path: str) -> bool:
 # service deploy, which pushes it before running it. MC's host scripts ship in
 # MC's own image through deploy-mc-agent.yml (docker/mc-agent-container), never
 # through this pipeline.
-OPS_ONLY_PREFIXES = ("scripts/credentials/",)
+# scripts/operations/mm13_production/ is the one-time setup of the 1.3 release (specs/mm13-path2.md, section 19): an
+# operator brings it to the host as its own bundle, before the release, and no service reads it.
+OPS_ONLY_PREFIXES = ("scripts/credentials/", "scripts/operations/mm13_production/")
 OPS_ONLY_FILES = frozenset({"scripts/operations/deploy_mc_container_ec2.sh",
                             "scripts/operations/mc_prod_db_migrate.sh",
                             # Host runtime P1-a's production Compose layer: no workflow ships it; an operator copies the
