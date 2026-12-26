@@ -1447,7 +1447,7 @@ class ToolService:
         words, refusal = self._owner_words(b)
         if refusal:
             return refusal
-        if not OT.asked(words):
+        if not OT.asked(self._said_to_mc(b, words)):
             return _telegram_answer(OT.outcome("refused", "not_asked"))
         text, problem = OT.clean(args["text"])
         if problem:
@@ -1594,9 +1594,13 @@ class ToolService:
         to = list(ASK_AGENTS) if args["to"] == ["all"] else [a for a in ASK_AGENTS if a in args["to"]]
         with self._tx() as conn:
             b = self._bind(conn, caller)
-        text, refusal = self._owner_words(b)
+        whole, refusal = self._owner_words(b)
         if refusal:
             return refusal
+        text = self._said_to_mc(b, whole)        # "keep this here" counts wherever in the message it stands
+        kept_here = self._kept_here(whole, "nothing was sent to anyone") if text != whole else None
+        if kept_here:
+            return kept_here
         from . import card_reads
         on_threads = False                       # Spec 60: no send card; the ask goes on the work thread
         if __import__('os').environ.get('MINIMOI_WORK_THREADS'):
@@ -2346,6 +2350,12 @@ class ToolService:
         if not isinstance(note, dict) or not isinstance(note.get("text"), str):
             return None, refused("owner_note_unavailable")
         return note["text"], None
+
+    def _said_to_mc(self, b, words):
+        """A note that came through Chief of Staff is the owner's whole message to her. What he asks MC to do, and what may
+        go to an agent, is only the part of it he says to MC. Every other note is that part whole."""
+        said = getattr(self.agent_ask, "instruction", None)
+        return said(b.note_request_id, words) if callable(said) else words
 
     def _tier2(self, caller):
         return caller.rule is not None and caller.rule.tier == 2

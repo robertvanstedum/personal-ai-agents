@@ -54,7 +54,8 @@ def thread_question(reader, cid, turn, recipient, principal):
         require(row.get('record_mode') == 'on_record' and (row.get('context') or {}).get('page') != 'voice')
     offers = list(_OFFER.finditer(offer.get('text') or ''))
     require(len(offers) == 1 and recipient in offers[0]['agents'].lower().split(' or '))
-    text = exact(question.get('text'))
+    from .cos_delivery import instruction
+    text = exact(instruction(question.get('request_id'), question.get('text')))
     # Avoid both automatic attachment paths (pasted handoffs and PR diffs).
     require(not HANDOFF_WORDS.search(text) and not _PR_NAMED.search(text))
     topic = offers[0]['topic']
