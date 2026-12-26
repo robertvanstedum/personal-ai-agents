@@ -157,3 +157,31 @@ one encrypted value in Parameter Store, read from the file by the AWS tool itsel
 in a command's history. `working_files_worker.sh consent dev|ec2` (host) writes it into the secrets folder, mode 0600,
 and keeps the old consent unless the new one is a complete record for the account and app the register names.
 Neither prints the value. Tests: `tests/test_working_files_consent.py`, with a stand-in for the AWS tool.
+
+## 12. Real documents on staging, and what the owner's first questions showed
+
+The owner approved a first manifest of real folders for staging: every initiative folder, documents only. The
+publisher's manifest gained an optional `include` list of name patterns for this; the never-publish rules still
+apply. 4,379 documents (about 403 MB) were published; two files carrying a database address with a password were
+held back by name until the owner has looked.
+
+| Check, 4,382 files in the copy | Result |
+|---|---|
+| Load | No failed pass; passes of several minutes each while the store uploaded |
+| Steady pass, nothing changing | about 7 seconds |
+| Find, in both tool services | about 2 seconds |
+| Cases E20 and E21 | both pass |
+
+Two defects came from the owner's own questions on staging, and both are fixed here.
+
+1. **A partner did not look.** Asked whether an initiative was in progress, Master Craftsman asked the filed record,
+   got "not found", and said so. The host log shows no call to the working-files lookup, although the copy held 27
+   files for that initiative. The lookup's description now says when to use it (an initiative, a document, a draft,
+   the newest file; always before saying something does not exist), and the filed-record tool points to it on
+   "not found". Chief of Staff's lookup says the same. This is wording a model reads, so it is proved only by asking.
+2. **"Newest" meant "arrived last".** After a bulk publish every file carried the same arrival time. The view now
+   dates and orders files by the workstation's own time (`modified`) and reports the arrival time beside it
+   (`arrived`).
+
+Open: during a pass longer than the staleness limit the view reports stale although the worker is working; search
+quality at this size is not judged; the three fabricated files that cases E20 and E21 read are still in the store.
