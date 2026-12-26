@@ -128,7 +128,10 @@ esac
 node -e 'require(process.argv[2]).validate(JSON.parse(require("fs").readFileSync(process.argv[1])),process.env)' \
   "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs" || die "installed model access policy refused"
 workshop=$(node -e '
-try { console.log(require(process.argv[2]).workshopState(JSON.parse(require("fs").readFileSync(process.argv[1])))); }
+try {
+  const policy=require(process.argv[2]),c=JSON.parse(require("fs").readFileSync(process.argv[1]));
+  console.log(policy.workshopState(c)+"; code mode engine "+policy.codeEngine(c));
+}
 catch (e) { console.error(e.message); process.exit(1); }
 ' "$STATE/openclaw.json" "$IMAGE_DIR/model-access.cjs") || die "Skill Workshop policy would not hold"
 log "Skill Workshop: $workshop"

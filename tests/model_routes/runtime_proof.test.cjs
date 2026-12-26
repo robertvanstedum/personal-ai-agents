@@ -168,6 +168,41 @@ async function retryScenarios() {
     assert.deepEqual([receipts.length, states.size, timers.pending.size], [0, 0, 0]);
   }
 
+  { // on the isolated engine a review may run a code-mode program; what the program calls keeps the review's rule
+    const run = 'skill-workshop-review:55555555-3333-4333-8333-333333333333';
+    const review = {agentId: 'mc-chat', runId: run, toolCallId: 'r1', sessionKey: 'agent:mc-chat:internal-session-effects:skill-workshop-review_55555555-3333-4333-8333-33-63c4de9a480fba0c'};
+    const program = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: 'x', command: 'x'}}, wait = {toolName: 'wait', params: {runId: 'cm_1'}};
+    const make = isolated => { const states = new Map(), asked = [];
+      return {states, asked, t: tracker({instance, states, publish: async () => assert.fail('no receipt'), ...(isolated && {isolated: agent => { asked.push(agent); return isolated(agent); }})})}; };
+    const open = make(() => true);
+    for (const event of [program, wait]) assert.equal(open.t.beforeTool(event, review), undefined);
+    assert.deepEqual(open.asked, ['mc-chat', 'mc-chat']);
+    for (const action of ['list', 'view', 'draft']) assert.equal(open.t.beforeTool({toolName: 'skill_workshop', params: {action}}, review), undefined);
+    for (const event of [
+      {toolName: 'exec', params: {command: 'x'}}, {toolName: 'exec', toolKind: 'other', params: {command: 'x'}},                // the shell, also from inside a program
+      {toolName: 'exec', params: {command: 'x', toolKind: 'code_mode_exec'}},                                                    // the model can write arguments, not the mark
+      {toolName: 'write', toolKind: 'code_mode_exec', params: {}}, {toolName: 'process', params: {}}, {toolName: 'apply_patch', params: {}},
+      {toolName: 'skills_read', params: {}}, {toolName: 'skill_library', params: {action: 'list'}}, {toolName: 'skill_workshop', params: {action: 'create'}},
+      {toolName: 'skill_workshop', toolKind: 'code_mode_exec', params: {action: 'create'}},
+    ]) assert.match(open.t.beforeTool(event, review).blockReason, /action=draft/, JSON.stringify(event));
+    for (const wrong of [{sessionKey: 'agent:mc-chat:main'}, {agentId: 'mc-agent'}, {runId: run + '0'}])                           // no review: tracked like any run
+      for (const event of [program, wait]) assert.match(open.t.beforeTool(event, {...review, ...wrong}).blockReason, /tracking is unavailable/);
+    assert.equal(open.states.size, 0);
+    for (const shut of [undefined, () => false, () => undefined, () => 'quickjs', () => { throw Error('no config'); }])
+      for (const event of [program, wait]) assert.match(make(shut).t.beforeTool(event, review).blockReason, /action=draft/);
+  }
+
+  { // which engine a config names for an agent: its own setting first, and nothing set is not the isolated one
+    const {isolatedEngine} = require('../../core/model_routes/runtime_proof.cjs');
+    const config = (general, own) => ({tools: {codeMode: general}, agents: {entries: {a: {tools: {codeMode: own}}}}});
+    const quick = {enabled: 'auto', executor: 'quickjs'}, node = {executor: 'node'};
+    for (const [general, own, want] of [[quick, undefined, true], [quick, true, true], [quick, {enabled: false}, true], [node, quick, true], [undefined, quick, true],
+      [quick, node, false], [node, undefined, false], [undefined, undefined, false], [true, undefined, false], ['auto', undefined, false], [{enabled: true}, undefined, false]])
+      assert.equal(isolatedEngine(config(general, own), 'a'), want, JSON.stringify([general, own]));
+    assert.equal(isolatedEngine(config(quick, node), 'b'), true);
+    for (const none of [undefined, null, {}]) assert.equal(isolatedEngine(none, 'a'), false);
+  }
+
   { // every refusal is reported once, with its rule; an allowed call is not reported, and a failing report changes nothing
     const said = [], c = id('abababab'), late = id('cdcdcdcd'), timers = fakeTimers();
     const t = tracker({instance, states: new Map(), timers, publish: async () => {}, onRefuse: (rule, event, x) => said.push([rule, event.toolName, x.runId])});

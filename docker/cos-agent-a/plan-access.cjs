@@ -12,7 +12,7 @@
  * its own key by environment. A key file holding the master key isn't proof. Without that proof there is no target, so no
  * switch; CoS still starts.
  * It also holds what CoS may do on her own (specs/mm13-path2.md section 21): `background` refuses a start in which she could
- * change a skill, or spend a model turn on a schedule, by herself. `keep-deny` carries a host's "no" to the Skill Workshop
+ * change a skill, or spend a model turn on a schedule, by herself, or run a program of the model's on an engine that is not isolated. `keep-deny` carries a host's "no" to the Skill Workshop
  * over the file the start replaces. Both live here because every way CoS's files reach a host already carries this file. */
 'use strict';
 const fs = require('node:fs');
@@ -139,6 +139,23 @@ function workshopState(config) {
   return 'mode ' + WORKSHOP_MODE;
 }
 
+// Code mode: on some models OpenClaw lets the model write a small program that calls the tools (specs/mm13-path2.md section 20).
+// CODE_ENGINE is the only engine such a program may run on here: OpenClaw's isolated one. Its default, `node`, is by its own
+// documentation not a security boundary. If the engine cannot load, OpenClaw fails the run and never falls back to the other
+// (src/agents/code-mode-executor.ts, v2026.12.16), so the setting is all there is to check. MC and CoS have the same words here.
+const CODE_ENGINE = 'quickjs';
+/** The engine's name, for the log. Throws, with the names of the settings and never a value, if any agent's code mode could run on
+ *  another engine: nothing set counts as another, and an agent's own setting beats the general one. It does not ask whether code mode is on. */
+function codeEngine(config) {
+  const own = Object.entries(config.agents?.entries || {}).filter(([, agent]) => {
+    const setting = agent?.tools?.codeMode;
+    return setting && typeof setting === 'object' && Object.hasOwn(setting, 'executor') && setting.executor !== CODE_ENGINE;
+  }).map(([id]) => `agents.entries.${id}.tools.codeMode.executor`);
+  const wrong = [...(config.tools?.codeMode?.executor === CODE_ENGINE ? [] : ['tools.codeMode.executor']), ...own];
+  if (wrong.length) throw Error('Code mode could run on an engine that is not isolated: must be ' + CODE_ENGINE + ': ' + wrong.join(', '));
+  return CODE_ENGINE;
+}
+
 /** Throws if this config could start a model turn on a schedule. In OpenClaw 2026.12.16 a heartbeat is an
  *  ordinary scheduled job, and a `heartbeat` setting is only read to make one. So none may be there, and cron.enabled false keeps
  *  every job from running. */
@@ -178,14 +195,15 @@ function writeConfig(file, config) {
   fs.renameSync(tmp, file);
 }
 const COMMANDS = {
-  // background <config> <state database>: refuse, or say what the Skill Workshop will do
+  // background <config> <state database>: refuse, or say what the Skill Workshop will do and which engine runs code mode
   background([file, database]) {
     const config = readConfig(file), workshop = workshopState(config);
     scheduleOff(config);
+    const engine = codeEngine(config);
     let jobs;
     try { jobs = enabledJobs(database); } catch (e) { throw Error('the scheduled jobs could not be read (' + (e.code || e.name) + ')'); }
     if (jobs.length) throw Error('scheduled jobs are enabled: ' + jobs.join(', '));
-    console.log('Skill Workshop: ' + workshop + '; no heartbeat, no scheduled jobs');
+    console.log('Skill Workshop: ' + workshop + '; no heartbeat, no scheduled jobs; code mode engine ' + engine);
   },
   // keep-deny <live config> <the image's copy that will replace it>
   'keep-deny'([live, copy]) {
@@ -200,4 +218,4 @@ if (require.main === module) {
     try { COMMANDS[verb](rest); } catch (e) { console.error('cos-agent-a: ' + e.message); process.exit(1); }
   } else writeConfig(verb, apply(JSON.parse(fs.readFileSync(verb, 'utf8')), process.env));
 }
-module.exports = {WORKSHOP_MODE, workshopState, scheduleOff, enabledJobs, keepDeny, apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};
+module.exports = {WORKSHOP_MODE, CODE_ENGINE, codeEngine, workshopState, scheduleOff, enabledJobs, keepDeny, apply, validate, routes, meteredRoutes, offeredRoutes, failoverRoutes};

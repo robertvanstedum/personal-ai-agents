@@ -1772,7 +1772,7 @@ So the start does it in that order, and nobody edits `meta`:
 1. A new volume starts from the image's config without the Skill Workshop's entry, and without its tool `skill_workshop`.
 2. `openclaw config patch` adds both. That same write records this marker and the one for `skill_library`.
 3. The start reads the installed file. A marker missing, `skill_library` open to an agent, or mode not "propose": refused. The gateway never runs in "auto".
-4. The log says which: `Skill Workshop: mode propose`, or `Skill Workshop: denied on this host (plugins.deny); no drafts`.
+4. The log says which: `Skill Workshop: mode propose`, or `Skill Workshop: denied on this host (plugins.deny); no drafts`. The engine of code mode follows on the same line.
 
 If a config without the marker already holds a policy for this plugin, the start is refused before anything is changed. OpenClaw would ignore
 that policy, and its patch command refuses such a file. The message names what to take out.
@@ -1838,7 +1838,7 @@ saved. Now a review may call `skill_workshop` with action `list`, `view` or `dra
   (section 21, also for the quick staging update, which had left this file out for both partners).
 - **Why `list` and `view` too.** OpenClaw's instructions to a review say so (`extensions/skill-workshop/src/experience-review-prompt.ts`, v2026.12.16): "Before
   writing, call skill_workshop action=list". The first version refused both, so a review could give up, or propose something he already has.
-- **Limit: not enough on the OpenAI plan route.** See the next part.
+- **On the OpenAI plan route** a review calls the tool through code mode. See the next parts.
 
 **What a review calls, by the source.** Its prompt names one tool, `skill_workshop`: `list`, then `view` of a skill or a draft, then in propose mode one `draft`. If
 nothing is worth keeping it calls nothing and answers `NO_REPLY`. The prompt still offers the other actions of the tool. OpenClaw refuses changes in propose mode itself, and
@@ -1848,12 +1848,109 @@ The model sees the conversation's other tools too, but OpenClaw refuses to run t
 **On GPT-6 models the call has another name.** OpenClaw runs a model marked `codeMode: preferred` in *code mode*, unless the config says otherwise; ours doesn't. Marked are
 `gpt-6-astra`, `gpt-6-sol` and `gpt-6-luna` (`extensions/openai/openclaw.plugin.json`), not the Grok tiers. In code mode the model has two tools, `exec` and `wait`. It writes a
 small program for `exec`, and the program calls the other tools. This `exec` is not the shell, although it has the same name. The gate is asked about `exec` first, and about
-`skill_workshop` only once the program runs. So on the OpenAI plan route, with depth proof on, a review is still refused at `exec`, whatever it wanted to do. This follows from the source and from
-staging's count of calls (section 21). No log has named the refused tool yet; the new line below will.
+`skill_workshop` only once the program runs. So on the OpenAI plan route, with depth proof on, a review was refused at `exec`, whatever it wanted to do. This follows from the source and from
+staging's count of calls (section 21). Staging's log has since named it: `"tool":"exec","code_mode":true,"rule":"proof_review","review":true`.
 
-**Not built, to be decided.** A review could be let through to `exec` and `wait` when OpenClaw itself marks the call as code mode (`toolKind: code_mode_exec`). The calls inside
-the program would then each meet the gate. That opens a second tool to reviews, so it needs its own decision and its own proof that every inner call is asked about. `wait` carries no such mark.
-The other way is to set `codeMode` off for the agent, which changes how every turn on these models works.
+**Looked at and kept closed (25 December).** Author: Claude Code builder. The owner agreed to let reviews through to code mode's `exec`, once it was proved that calls inside it are still checked.
+That much is proved: on staging, in normal turns on a GPT-6 model, `skill_workshop` with action `create` and an `apply_patch` into a skills folder were both refused from inside code mode, each under its own
+name. But the check sees only what the program asks OpenClaw to call. It does not see the program itself, and the engine that runs the program does not lock it in. So nothing was opened, and no code changed.
+
+*Why.* OpenClaw 2026.12.16 can run the program in two ways (`docs/tools/code-mode/executors.md`):
+
+| Engine | What OpenClaw says about it |
+|---|---|
+| `node`, the default (`src/agents/code-mode-runtime.ts`) | "not a security boundary". It has the rights of the gateway's own process. The checks on tool calls "cannot contain hostile code that escapes" |
+| `quickjs`, comes with OpenClaw, has to be chosen | An isolated engine without files, network, processes or environment of its own |
+
+Such a program is meant to reach nothing but tools: no files, network, processes or environment are offered to it. With `node` that is a convention, not a lock. A review reads a whole conversation, others' words
+in it included, and nobody is watching. Its rule is "look, save one draft, nothing else", and with `node` that could not be guaranteed. That it can be broken was not tried; OpenClaw's own statement is enough.
+
+*What the source says on the other questions* (v2026.12.16, read, not run):
+
+1. **Telling the two `exec` apart: safe.** OpenClaw marks its own tool object and sets `toolKind: code_mode_exec` from that, beside the arguments (`src/agents/code-mode-control-tools.ts`,
+   `agent-tools.before-tool-call.policy.ts`). The model can't set it, and the shell never has it.
+2. **Who an inner call belongs to: the same review.** It is wrapped with the context of the run it is in: same run name, session and agent (`applyToolCatalogCompaction` in `tool-search-catalog.ts`). Only the call's id
+   is new. Today's rule would fit as it is. Seen on staging for normal turns only, not for a review.
+3. **`wait`.** Needed only if the program outlasts its time, 10 seconds by default. It carries no mark. It takes one id and resumes that program, only for the same run, session and agent
+   (`code-mode-wait-errors.ts`). It reaches nothing else, but it runs the same program on, so it opens or stays closed with `exec`.
+4. **What the program can do:** the table above.
+5. **The side effect on a running answer** (above, "What it costs"): a little worse if opened, for Master Craftsman only. Every program would leave a mark, also one that calls nothing. A refused call leaves none.
+   The Chief of Staff's check looks at the answer's own run, so a review can't disturb it.
+
+*What stayed as it was at that point.* With depth proof on, a review may call `skill_workshop` directly with `list`, `view` or `draft`. Code mode's `exec`, `wait` and the shell are refused with `proof_review`. So there are no drafts from
+conversations on GPT-6 models while depth proof is on.
+
+*What would open it, for the owner to decide.* He chose the first on 25 December; the next part says what is built.
+
+- **Choose the isolated engine** for the agents that propose skills: `tools.codeMode.executor: "quickjs"` on the agent's own entry, `enabled` left alone. Then let a review through to the marked `exec`
+  and to `wait`. The gate is not told which engine runs, so the start must refuse any other one while reviews are let through. It needs its own test on staging first. **Recommended.** Nothing in
+  the source spoke against it, but the engine itself was not reviewed here.
+- **Switch code mode off** for the agent. A review then calls `skill_workshop` directly and today's rule is enough. It changes how every turn on these models works, and costs more text per turn.
+- **Leave it.** Drafts come only from conversations on models that call tools directly, such as the Grok tiers.
+
+**Code mode runs on the isolated engine (25 December).** Author: Claude Code builder. Built and tested here, not run on staging yet.
+
+*Why.* The owner chose the first way above. The rule is now: a program that a model writes runs on OpenClaw's isolated engine, or the partner does not start.
+
+*What is built,* the same for both partners:
+
+- **The setting.** The image's `openclaw.json` has `tools.codeMode` with `executor: "quickjs"` and `enabled: "auto"`. It holds for every agent. `auto` is what OpenClaw does with no setting: the model decides
+  whether code mode is used. It has to be written down, because a `codeMode` object without `enabled` switches code mode off.
+- **Master Craftsman's live config gets it too.** The start's patch carries the setting into the config that a host already has.
+- **The check.** The start is refused unless `tools.codeMode.executor` is `quickjs`, and no agent has another one of its own (`codeEngine` in `docker/mc-agent-container/model-access.cjs`). Nothing set is
+  refused as well. It holds also while code mode is off. The message names the settings, never a value:
+  `Code mode could run on an engine that is not isolated: must be quickjs: tools.codeMode.executor`
+- **The log line** ends with the engine: `Skill Workshop: mode propose; code mode engine quickjs`.
+
+*Where the facts come from* (v2026.12.16, read, not run). The key and its two values, `node` and `quickjs`: `CodeModeSchema` in `src/config/zod-schema.agent-runtime.ts`. How a general setting and an agent's
+own are combined: `readCodeModeRawConfig` in `src/agents/code-mode-runtime.ts`.
+
+*Is the engine there?* Yes. It is a plugin that comes with OpenClaw, `code-mode-quickjs`, with its engine file inside. The file list of the pinned image (amd64) has it under
+`/app/dist/extensions/code-mode-quickjs/`, `assets/quickjs.wasm` included. It needs no entry in `plugins.allow`: naming the engine is enough (`src/plugins/code-mode-executor.ts`).
+
+*What if it can't load?* The program fails with `runtime_unavailable`. OpenClaw does not go over to the other engine (`src/agents/code-mode-executor.ts`), so the check of the setting is enough. If a host
+denies or disables `code-mode-quickjs`, every program fails there. That is safe, but the partner is of little use on those models. The start does not look for it.
+
+*To prove on staging,* per partner, on a GPT-6 model:
+
+1. The log line above, on a volume that had no such setting before. For Master Craftsman a second start logs "config unchanged".
+2. An ordinary conversation with several tool calls, among them one that takes longer than 10 seconds, so that `wait` is used. The answers are right, and no `runtime_unavailable` in the log.
+3. How long the calls take and how much memory the container uses, compared with before.
+4. `tools.codeMode.executor` set to the other value for one agent of Master Craftsman, on a scratch volume: the start is refused with the message above.
+
+*Not proved:* all of these. The engine itself was not reviewed or attacked here; that it is isolated is OpenClaw's statement.
+
+**A review may run a program, on the isolated engine only (25 December).** Author: Claude Code builder. Built and tested here, not run on staging yet.
+
+*Why.* On GPT-6 models a review can reach `skill_workshop` only through a program, so it could never save a draft while depth proof was on. With the program locked in, the reason to refuse it is gone.
+
+*What a review may call now,* with depth proof on:
+
+| Call | Answer |
+|---|---|
+| Code mode's `exec`, known by OpenClaw's mark `toolKind: code_mode_exec` | Let through, if the engine is the isolated one |
+| Code mode's `wait`, which lets a program that took too long go on | The same. OpenClaw does not mark it, so it goes by name |
+| `skill_workshop` with `list`, `view` or `draft`, directly or from the program | Let through, as before |
+| Everything else, directly or from the program: the shell `exec` too, every other action and tool | Refused with `proof_review`, as before |
+
+*Two locks.* The start refuses any other engine (the part before this). And the gate itself looks at the config at each call: only if that names the isolated engine for this agent are `exec` and `wait` let through. If the
+config can't be read, they are refused. OpenClaw doesn't tell the gate which engine really ran a program, so both locks go by the setting. The code: `isolatedEngine` and `reviewProgram` in
+`core/model_routes/runtime_proof.cjs`.
+
+*What a program can do without asking the gate,* by the source (`src/agents/code-mode-bridge.ts`, v2026.12.16): look up the names and descriptions of tools, list the names and descriptions of the agent's own
+skills, wait, print, and keep small values for itself. The values are kept in the review's own session, which is separate from the conversation. None of it changes a file or a skill, or sends
+anything. Reading a whole skill with `skills.read` does go through the gate, and is refused.
+
+*What was not built.* Nothing for reviews while depth proof is off: OpenClaw's own limits hold there, with the skill gate, as before. No limit on how many programs a review runs. And a program of a review leaves a mark
+that can keep a running answer of Master Craftsman from switching to the paid route by itself (point 5 above). Reviews wait until nothing else runs, so that should be rare.
+
+*Not proved:* that a review on a GPT-6 model now saves a draft. By the source the program's calls carry the review's name and session. Staging has shown that for normal turns only. Also by the
+source, OpenClaw itself does not stop a review's program: it first shuts every tool that is not the review's, and only then adds code mode's `exec` and `wait` (`attempt-tool-catalog.ts`,
+`src/agents/harness/tool-surface-runtime.ts`). Step 6 below shows whether it is so.
+
+*A refusal in the log now means something is wrong.* Before, this line was expected on the OpenAI plan route. Now it says that the config does not name the isolated engine (`minimoi-tools` for Master Craftsman):
+
+`cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}`
 
 **Every refusal now leaves one line in the container's log.** On 25 December nobody could tell what had been refused. The line has the same shape for the gate, for the
 plugin's own checks and for depth proof:
@@ -1932,10 +2029,11 @@ Then on A, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
    First with `MINIMOI_DEPTH_PROOF` not set. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. A review may rightly save
    nothing, so try up to three times before calling it a fault. In the log: `experience review skipped: reason=…` says why there was none, and `skill
    experience review failed` is a fault. No line at all means fewer than 10 model calls, or that the conversation is not quiet yet.
-6. Step 5 once more with `MINIMOI_DEPTH_PROOF` set, on a Grok tier and then on the OpenAI plan route. On the Grok tier expect a draft here too, and a normal turn's
+6. Step 5 once more with `MINIMOI_DEPTH_PROOF` set, on a Grok tier and then on the OpenAI plan route. On both expect a draft here too, and a normal turn's
    receipt as before. **After every try without a draft, read the refusals first:** `docker logs <container> 2>&1 | grep 'tool call refused' | grep '"review":true'`.
    - No such line: nothing was refused. The review saved nothing by its own choice, was read-only, or did not run (the reasons of step 5).
-   - `"tool":"exec","code_mode":true,"rule":"proof_review"`: the review was stopped at code mode, as expected on the OpenAI plan route. Trying again gives the same.
+   - `"tool":"exec","code_mode":true,"rule":"proof_review"`, or the same with `"tool":"wait"`: a fault. The config does not name the isolated engine, or the image has an older depth-proof file.
+   - `"tool":"exec"` without `code_mode`, or another tool: the review's program tried something else and was refused, as it should be.
    - `"rule":"proof_review"` with another tool or action: the line names what the review wanted. A fault only if it is `list`, `view` or `draft`.
    - `"rule":"proof_untracked"`: a fault. The run or session name differs from the source.
 7. Step 5 on the Claude plan route. Expect `reason=ineligible-context` and no draft.
@@ -1951,7 +2049,7 @@ text.
 was held on the OpenAI plan route to get a draft.
 
 **Not proved without the real program:** that the first start on a new volume now ends without `skill_library`; that a review may now look before it
-drafts; what a review on a GPT-6 model is refused; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
+drafts; which routes give reviews; the cost of one. The plugin's own refusal of `skill_library` is proved only by its unit test, because the
 deny answers first.
 
 **A skill file written directly is refused (25 December).** Author: Claude Code builder. The rule is that partners propose skills and the owner decides. The gate
@@ -1977,7 +2075,8 @@ names what to do instead, `skill_workshop` with `action=draft`. The log has one 
 
 *Inside code mode.* On GPT-6 models the model calls `exec`, and its program calls `apply_patch`. By the source that inner call is wrapped with the same check as a direct one and arrives under its own name
 (`applyToolCatalogCompaction` in `src/agents/tool-search-catalog.ts` binds the check to each tool; `tool-search-runtime.ts` calls the bound tool). It fits what we see: MiniMoi's own tools, which
-work only if the check has sealed the call, work from code mode. So the program's text is not searched. A log line from staging has to confirm it.
+work only if the check has sealed the call, work from code mode. So the program's text is not searched. Staging confirmed it on 25 December, on the
+Chief of Staff: her line of this kind came from inside code mode. This holds for calls the program makes through OpenClaw; what the program itself is held to is another matter ("Code mode runs on the isolated engine" above).
 
 *Not covered.*
 
@@ -2003,9 +2102,10 @@ The file from the first test, `skills/staging-probe`, is still in the Chief of S
 **Tests.** `tests/test_mc_container_retired_settings.py`: the function, with the file's bytes compared before and after for each
 row of the table, and the start script's own config step with a stand-in for OpenClaw that refuses such a file as the real one does.
 The same step is run from each starting state of the Skill Workshop, followed by what the source says the gateway does to the file, and the
-check from each config it must refuse. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
+check from each config it must refuse. Also that every start ends on the isolated engine of code mode, and is refused on any other. The stand-in is written from OpenClaw's source, so it proves our steps, not OpenClaw.
 `tests/mc_tools/test_minimoi_tools_plugin.mjs`: which actions of the skill tool are let through, that `skill_library` never is, and which paths a file tool may not write.
-`tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's `list`, `view` and `draft` pass, and every other call, session, agent or run name does not; each refusal is
+`tests/model_routes/runtime_proof.test.cjs`: with depth proof on, a review's `list`, `view` and `draft` pass, and every other call, session, agent or run name does not; code mode's
+`exec` and `wait` pass only on the isolated engine, and the shell never does; each refusal is
 reported once. The plugin's own test registers it as OpenClaw does, with depth proof on, and checks the refusal line and that it carries no argument.
 
 ## 21. Chief of Staff proposes skills too
@@ -2034,6 +2134,7 @@ investigation of 25 December saw this. Taking the old settings out was not enoug
 | `agents.ownership` | `explicit` | Needed with more than one agent |
 | `plugins.allow` | also `skill-workshop` | The gateway added it itself before |
 | `plugins.entries.skill-workshop` | enabled, mode `propose`, no notices | The decision |
+| `tools.codeMode` | `executor: "quickjs"`, `enabled: "auto"` | A program that a model writes runs on the isolated engine only (section 20) |
 | `meta.migrations.skillWorkshopPlugin` | true | Without it the gateway deletes the mode, or a deny, and learns in "auto" |
 | `meta.migrations.skillLibraryToolSplit` | true | Without it the gateway gives `skill_library` to an agent that has `skill_workshop`. That tool publishes skills at once |
 
@@ -2075,8 +2176,10 @@ gate covers the tools, not what a command in that shell does. A skill file writt
 - Every agent has its own list of skills. Without one it would load every skill it finds.
 - No agent has a `heartbeat` setting. `cron.enabled` is false. The nightly memory turn is disabled.
 - OpenClaw's database has no enabled scheduled job. If the database can't be read, the start is refused.
+- Code mode's engine is `quickjs`, and no agent has another one of its own. Nothing set is refused too. The check and its message are the same as Master Craftsman's (section 20, "Code mode runs
+  on the isolated engine"). Her file is replaced whole at each start, so a host gets the setting with the image, and a change made by hand does not last.
 
-The log then says `Skill Workshop: mode propose; no heartbeat, no scheduled jobs`. The approved word is `WORKSHOP_MODE`, once in each partner's image. A
+The log then says `Skill Workshop: mode propose; no heartbeat, no scheduled jobs; code mode engine quickjs`. The approved word is `WORKSHOP_MODE`, once in each partner's image. A
 test holds the two together, and the list of allowed actions too.
 
 **What keeps heartbeat off.** Four things, and any one is enough today: no heartbeat setting to make a job from; `cron.enabled: false`, so no job runs;
@@ -2112,14 +2215,14 @@ her image has no Claude program, and `plan-access.cjs` accepts only OpenAI model
 | Route | Names | Drafts |
 |---|---|---|
 | Grok tiers | `minimoi-xai-strong` (production's default), `-strong-deep`, `-strong-light`, `-mid`, `-low` | Yes, by the source |
-| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none today, refused at code mode's `exec` (below). With it off: yes, by the source |
+| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | Yes, by the source, through code mode on the isolated engine (section 20). Not seen on staging yet |
 | Her gateway role, on a host without a plan | `minimoi-cos-agent` | Expected: called the same way as the Grok tiers |
 | Paid routes a turn can switch to | `minimoi-openai-strong`, `-mid`, `-low`; `minimoi-anthropic-strong`, `-mid`, `-low` | Expected: called the same way as the Grok tiers |
 | Claude plan | `plan-anthropic-strong`, `plan-anthropic-mid` | None, and not hers today |
 
 **With depth proof on (`MINIMOI_DEPTH_PROOF`).** The rule of section 20 works for her as it is. It names no agent and no plugin: it takes the agent from the call
 and compares the run's name and session. Her image copies the same file, `core/model_routes/runtime_proof.cjs`, and `cos-bound` asks it first and
-its own gate second. So a review of `cos-agent-a` may `list`, `view` and save a `draft`, and nothing else. The meeting agents stay refused, by `cos-bound`'s own list.
+its own gate second. So a review of `cos-agent-a` may `list`, `view` and save a `draft`, directly or from a program, and nothing else. The meeting agents stay refused, by `cos-bound`'s own list.
 Every refusal leaves one line in the container's log, `cos-bound: tool call refused {…}`, with the words of section 20. One more rule is hers: `meeting_tools`.
 
 **What staging showed (b8fb7403c, 25 December): no draft from four conversations.** Three were web chats on `openai/gpt-6-sol`, one was held by command line on a Grok tier. For
@@ -2130,7 +2233,17 @@ the last web chat OpenClaw's debug log was on. A review started about 30 seconds
   (section 20). Staging's own count agrees: in the two web chats whose calls were counted, `gpt-6-sol` made 28 calls each, all named `exec`, while it read files one by one. The same work on the Grok tier was
   counted as `read` and `ls`. What the program inside `exec` would have done is not known; OpenClaw's instructions say `list` first.
 - **So allowing `list` and `view` does not by itself give drafts on that route** while depth proof is on. It helps where `skill_workshop` is called directly, as on the Grok tiers.
-  Letting reviews through code mode is a decision that is still open (section 20).
+  Staging's log has since named the refused call: `cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}`.
+- **Looked at and kept closed (25 December).** Author: Claude Code builder. Calls from inside code mode do meet her gate: staging refused a `skill_workshop` create and an `apply_patch` into a skills folder there,
+  each under its own name. But OpenClaw's default engine does not contain the program that makes the calls, and OpenClaw says so itself. So a review could still not call `exec` or `wait`, and no code changed.
+  Section 20, "Looked at and kept closed", has the reasons, the sources and the three ways on. It matters more for her where her chats run on GPT-6, as on staging: those gave no draft while depth proof was on.
+  The recommended way was the isolated engine, with a check at her start.
+- **Code mode runs on the isolated engine (25 December).** Author: Claude Code builder. The owner chose that way. It is built for all three of her agents, with the check above, and not run on staging yet. Section 20
+  has the sources, what happens if the engine can't load, and the steps to prove it.
+- **A review may run a program (25 December).** With depth proof on, a review of `cos-agent-a` may now call code mode's `exec` and `wait`, while the config names the isolated engine. What the program calls keeps the
+  rule: `skill_workshop` with `list`, `view` or `draft`, nothing else. Section 20 has the table, the two locks and what is not proved. Her meeting agents stay refused.
+- **Hers alone.** `cos-bound` keeps a private record of her file and shell calls, with the start of the command. A review's program is not put in it: it is no shell call, and its text can quote
+  the conversation.
 - **Why the Grok conversation gave no draft is not known.** No debug log was on. The review may not have run, may have been refused at `list`, or may have found nothing to save.
 
 One way to a host missed the file. The quick staging update (`beta_dev_deploy.py update`) copies only listed files into the running image, and this file was
@@ -2189,8 +2302,7 @@ Then on B, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
    wait a minute. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. Then read the spend again: the difference includes the review. Do this on a Grok tier first,
    then on the OpenAI plan route. **After every try without a draft, read the refusals before trying again:**
    `docker logs <container> 2>&1 | grep 'tool call refused' | grep '"review":true'`. What each line means is in section 20, step 6. In short:
-   - `"tool":"exec","code_mode":true,"rule":"proof_review"`: stopped at code mode, expected on the OpenAI plan route with depth proof on. More tries give the same. If instead the line there
-     names `skill_workshop`, section 20 is wrong about code mode.
+   - `"tool":"exec","code_mode":true,"rule":"proof_review"`, or the same with `"tool":"wait"`: a fault. The config does not name the isolated engine, or the image has an older depth-proof file.
    - `list`, `view` or `draft` with `proof_review`, or any `proof_untracked`: a fault.
    - No line: nothing was refused. `experience review skipped: reason=…` in the debug log says why there was no review, and `skill experience review failed` is a fault. No line at all
      there either means fewer than 10 model calls, or not quiet yet. A review may also rightly save nothing: try up to three times.
@@ -2207,6 +2319,7 @@ read-only where the conversation is, and it then only suggests in words.
 
 **Tests.** `tests/cos/test_cos_skill_workshop.py` runs the real start script from each starting state in each model mode, twice, with every config and job it
 must refuse. What the gateway does to the file is a stand-in written from OpenClaw's source. `tests/cos/cos_bound_plugin.test.mjs`: the gate, and, with
-depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent and nothing else does, and that each refusal is one line without arguments.
+depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent, and code mode's `exec` and `wait` on the isolated engine, and nothing else does, and that each refusal is one line without arguments.
+`test_cos_skill_workshop.py` also holds the engine of code mode, and that both partners check it in the same words.
 `tests/cos/test_cos_access_mounts.py`: the start log's line for each source of her gateway key. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
 `tests/cos/test_cos_agent_a_runtime_config.py`: the rule "no model turn unasked" now allows this one kind, and names what stays forbidden.
