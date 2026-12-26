@@ -283,7 +283,10 @@ export function hook({sealer = PROCESS_SEALER, agents, url, token, instance = IN
     }
     const gated = workshopGate(event, ctx);                 // first: the native log holds only calls that may run
     if (gated) return gated;
-    if (NATIVE.has(name) && allowed.has(agentId) && url) {
+    // A Skill Workshop review reports nothing. Its code-mode exec is no shell call, and the report would carry the start of the program,
+    // which can quote the conversation.
+    const reviewProgram = event?.toolKind === 'code_mode_exec' && typeof runId === 'string' && runId.startsWith('skill-workshop-review:');
+    if (NATIVE.has(name) && allowed.has(agentId) && url && !reviewProgram) {
       const p = event?.params || {};
       const target = typeof p.command === 'string' ? p.command : typeof p.path === 'string' ? p.path
         : typeof p.file_path === 'string' ? p.file_path : null;
@@ -371,8 +374,10 @@ export default {id: 'cos-bound', name: 'CoS bound tools', register(api) {
   }
   const toolsHook = hook({agents, url, token});
   if (process.env.MINIMOI_DEPTH_PROOF === '1') {
-    const {tracker} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
-    const proof = tracker({instance: INSTANCE, onRefuse: refused, publish: async evidence => {
+    const {tracker, isolatedEngine} = createRequire(import.meta.url)(process.env.MINIMOI_RUNTIME_PROOF_MODULE || '../../../../core/model_routes/runtime_proof.cjs');
+    // The config as it is at the call, not at the start. The start already refused any other engine; this is the second lock.
+    const isolated = agent => isolatedEngine(api.runtime?.config?.current?.() ?? api.config, agent);
+    const proof = tracker({instance: INSTANCE, onRefuse: refused, isolated, publish: async evidence => {
       const response = await fetch(`${url.href}/terminal`, {method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
         headers: headers(token, {sessionKey: evidence.session, agentId: evidence.agent, run: evidence.run, toolCallId: '', instance: INSTANCE}),
         body: JSON.stringify(evidence)});

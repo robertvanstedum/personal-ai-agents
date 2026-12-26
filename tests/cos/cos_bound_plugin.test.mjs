@@ -325,7 +325,7 @@ test('the refusal of a skill file names the draft, also for a call inside code m
   assert.equal(h({toolName: 'apply_patch', params: patch('*** Add File: notes.md', '+x')}, {...context, runId: RUN, toolCallId: 'n'}), undefined);
 });
 
-test('with depth proof on, a review of her own conversations may list, view and save a draft, and nothing else gets through', async t => {
+test('with depth proof on, a review of her own conversations may list, view and save a draft, from a program on the isolated engine too, and nothing else gets through', async t => {
   const dir = mkdtempSync(realpathSync(tmpdir()) + '/cos-bound-'), saved = {proof: process.env.MINIMOI_DEPTH_PROOF, module: process.env.MINIMOI_RUNTIME_PROOF_MODULE, fetch: globalThis.fetch};
   t.after(() => {
     rmSync(dir, {recursive: true});
@@ -339,7 +339,9 @@ test('with depth proof on, a review of her own conversations may list, view and 
   delete process.env.MINIMOI_RUNTIME_PROOF_MODULE;                       // the repository's file, the one her Dockerfile copies
   globalThis.fetch = fakeFetch();
   const hooks = {};
+  let current = {};                                                      // the gateway's config at the moment of the call
   plugin.register({pluginConfig: {enabled: true, endpoint: ENDPOINT, tokenFile: dir + '/token'}, registerTool: () => {},
+                   config: {tools: {codeMode: {executor: 'quickjs'}}}, runtime: {config: {current: () => current}},
                    on: (name, handler) => { (hooks[name] ??= []).push(handler); }, logger: {warn: m => assert.fail(m)}});
   assert.equal(hooks.before_tool_call.length, 1);
   const reviewOf = agentId => ({agentId, runId: 'skill-workshop-review:55555555-3333-4333-8333-333333333333', toolCallId: 'r1',
@@ -350,7 +352,19 @@ test('with depth proof on, a review of her own conversations may list, view and 
   for (const action of ['create', 'patch', 'write_file', 'remove_file', 'archive', 'restore', 'discard', undefined]) assert.match(call('skill_workshop', {action}).blockReason, /action=draft/);
   for (const tool of ['skill_library', 'exec', 'wait', 'write', 'cos_actions', 'cos_send_telegram'])
     for (const action of ['list', 'view', 'draft']) assert.equal(call(tool, {action}).block, true);
-  // Each refusal is one line that names what was refused, and on a GPT-6 model that is code mode's exec.
+  // Code mode's exec and wait: only while the config names the isolated engine for her, asked at each call. Never the shell, never in a meeting.
+  const program = {toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}, wait = {toolName: 'wait', params: {runId: 'cm_1'}};
+  const ask = (event, agentId = 'cos-agent-a') => hooks.before_tool_call[0](event, reviewOf(agentId));
+  for (current of [{tools: {codeMode: {executor: 'quickjs'}}}, undefined]) {
+    for (const event of [program, wait]) {
+      assert.equal(ask(event), undefined);
+      for (const agentId of ['cos-meeting', 'cos-closed']) assert.match(ask(event, agentId).blockReason, /not available in this meeting/);
+    }
+    assert.equal(ask({toolName: 'exec', params: {command: PRIVATE}}).block, true);
+  }
+  for (current of [{tools: {codeMode: {executor: 'quickjs'}}, agents: {entries: {'cos-agent-a': {tools: {codeMode: {executor: 'node'}}}}}}, {tools: {codeMode: {executor: 'node'}}}, {}])
+    for (const event of [program, wait]) assert.match(ask(event).blockReason, /action=draft/);
+  // Each refusal is one line that names what was refused. Here the config names no engine, so code mode's exec is refused too.
   const said = (event, ctx = reviewOf('cos-agent-a')) => warned(() => assert.equal(hooks.before_tool_call[0](event, ctx).block, true));
   assert.deepEqual(said({toolName: 'exec', toolKind: 'code_mode_exec', params: {code: PRIVATE, command: PRIVATE}}), ['cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}']);
   assert.deepEqual(said({toolName: 'skill_workshop', params: {action: 'patch', name: PRIVATE}}), ['cos-bound: tool call refused {"tool":"skill_workshop","action":"patch","rule":"proof_review","review":true}']);

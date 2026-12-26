@@ -2215,14 +2215,14 @@ her image has no Claude program, and `plan-access.cjs` accepts only OpenAI model
 | Route | Names | Drafts |
 |---|---|---|
 | Grok tiers | `minimoi-xai-strong` (production's default), `-strong-deep`, `-strong-light`, `-mid`, `-low` | Yes, by the source |
-| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | With depth proof on: none today, refused at code mode's `exec`, on purpose (below). With it off: yes, by the source |
+| OpenAI plan | `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6-luna` | Yes, by the source, through code mode on the isolated engine (section 20). Not seen on staging yet |
 | Her gateway role, on a host without a plan | `minimoi-cos-agent` | Expected: called the same way as the Grok tiers |
 | Paid routes a turn can switch to | `minimoi-openai-strong`, `-mid`, `-low`; `minimoi-anthropic-strong`, `-mid`, `-low` | Expected: called the same way as the Grok tiers |
 | Claude plan | `plan-anthropic-strong`, `plan-anthropic-mid` | None, and not hers today |
 
 **With depth proof on (`MINIMOI_DEPTH_PROOF`).** The rule of section 20 works for her as it is. It names no agent and no plugin: it takes the agent from the call
 and compares the run's name and session. Her image copies the same file, `core/model_routes/runtime_proof.cjs`, and `cos-bound` asks it first and
-its own gate second. So a review of `cos-agent-a` may `list`, `view` and save a `draft`, and nothing else. The meeting agents stay refused, by `cos-bound`'s own list.
+its own gate second. So a review of `cos-agent-a` may `list`, `view` and save a `draft`, directly or from a program, and nothing else. The meeting agents stay refused, by `cos-bound`'s own list.
 Every refusal leaves one line in the container's log, `cos-bound: tool call refused {…}`, with the words of section 20. One more rule is hers: `meeting_tools`.
 
 **What staging showed (b8fb7403c, 25 December): no draft from four conversations.** Three were web chats on `openai/gpt-6-sol`, one was held by command line on a Grok tier. For
@@ -2236,10 +2236,14 @@ the last web chat OpenClaw's debug log was on. A review started about 30 seconds
   Staging's log has since named the refused call: `cos-bound: tool call refused {"tool":"exec","code_mode":true,"rule":"proof_review","review":true}`.
 - **Looked at and kept closed (25 December).** Author: Claude Code builder. Calls from inside code mode do meet her gate: staging refused a `skill_workshop` create and an `apply_patch` into a skills folder there,
   each under its own name. But OpenClaw's default engine does not contain the program that makes the calls, and OpenClaw says so itself. So a review could still not call `exec` or `wait`, and no code changed.
-  Section 20, "Looked at and kept closed", has the reasons, the sources and the three ways on. It matters more for her where her chats run on GPT-6, as on staging: those give no draft while depth proof is on.
+  Section 20, "Looked at and kept closed", has the reasons, the sources and the three ways on. It matters more for her where her chats run on GPT-6, as on staging: those gave no draft while depth proof was on.
   The recommended way was the isolated engine, with a check at her start.
 - **Code mode runs on the isolated engine (25 December).** Author: Claude Code builder. The owner chose that way. It is built for all three of her agents, with the check above, and not run on staging yet. Section 20
   has the sources, what happens if the engine can't load, and the steps to prove it.
+- **A review may run a program (25 December).** With depth proof on, a review of `cos-agent-a` may now call code mode's `exec` and `wait`, while the config names the isolated engine. What the program calls keeps the
+  rule: `skill_workshop` with `list`, `view` or `draft`, nothing else. Section 20 has the table, the two locks and what is not proved. Her meeting agents stay refused.
+- **Hers alone.** `cos-bound` keeps a private record of her file and shell calls, with the start of the command. A review's program is not put in it: it is no shell call, and its text can quote
+  the conversation.
 - **Why the Grok conversation gave no draft is not known.** No debug log was on. The review may not have run, may have been refused at `list`, or may have found nothing to save.
 
 One way to a host missed the file. The quick staging update (`beta_dev_deploy.py update`) copies only listed files into the running image, and this file was
@@ -2298,8 +2302,7 @@ Then on B, with `OPENCLAW_LOG_LEVEL` set to the debug level for the test only. T
    wait a minute. Expect a new folder in `.drafts`, and nothing else in `workshop-skills`. Then read the spend again: the difference includes the review. Do this on a Grok tier first,
    then on the OpenAI plan route. **After every try without a draft, read the refusals before trying again:**
    `docker logs <container> 2>&1 | grep 'tool call refused' | grep '"review":true'`. What each line means is in section 20, step 6. In short:
-   - `"tool":"exec","code_mode":true,"rule":"proof_review"`: stopped at code mode, expected on the OpenAI plan route with depth proof on. More tries give the same. If instead the line there
-     names `skill_workshop`, section 20 is wrong about code mode.
+   - `"tool":"exec","code_mode":true,"rule":"proof_review"`, or the same with `"tool":"wait"`: a fault. The config does not name the isolated engine, or the image has an older depth-proof file.
    - `list`, `view` or `draft` with `proof_review`, or any `proof_untracked`: a fault.
    - No line: nothing was refused. `experience review skipped: reason=…` in the debug log says why there was no review, and `skill experience review failed` is a fault. No line at all
      there either means fewer than 10 model calls, or not quiet yet. A review may also rightly save nothing: try up to three times.
@@ -2316,7 +2319,7 @@ read-only where the conversation is, and it then only suggests in words.
 
 **Tests.** `tests/cos/test_cos_skill_workshop.py` runs the real start script from each starting state in each model mode, twice, with every config and job it
 must refuse. What the gateway does to the file is a stand-in written from OpenClaw's source. `tests/cos/cos_bound_plugin.test.mjs`: the gate, and, with
-depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent and nothing else does, and that each refusal is one line without arguments.
+depth proof on, that a review's `list`, `view` and `draft` pass for her conversation agent, and code mode's `exec` and `wait` on the isolated engine, and nothing else does, and that each refusal is one line without arguments.
 `test_cos_skill_workshop.py` also holds the engine of code mode, and that both partners check it in the same words.
 `tests/cos/test_cos_access_mounts.py`: the start log's line for each source of her gateway key. `tests/staging/test_beta_dev_deploy.py`: the quick update carries the depth-proof file.
 `tests/cos/test_cos_agent_a_runtime_config.py`: the rule "no model turn unasked" now allows this one kind, and names what stays forbidden.
