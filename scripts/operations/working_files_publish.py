@@ -180,7 +180,7 @@ def source_id(src: Path, seen, now_ns: int) -> tuple:
     return content_id(src), stamp
 
 
-def in_store(target: Path, sha: str, size: int, seen) -> bool:
+def in_store(target: Path, sha: str, size: int, seen, unread=None) -> bool:
     """Whether the store folder already holds this content at this path."""
     try:
         there = target.stat()
@@ -193,6 +193,8 @@ def in_store(target: Path, sha: str, size: int, seen) -> bool:
     try:
         return content_id(target) == sha   # no record, or the copy changed: compare the content itself
     except OSError:
+        if unread is not None:
+            unread.append(1)               # counted, never named
         return False                       # cannot be read here (kept online-only): publish it again
 
 
@@ -228,7 +230,17 @@ def store_listing(manifest, files):
 
 
 def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None) -> dict:
-    """Copy what changed, then write the marker.
+    """Copy what changed, then write the marker. A refused file operation carries the step it was in (.step)."""
+    at = {"step": "start"}
+    try:
+        return _publish(manifest, at, prune=prune, dry_run=dry_run, clock=clock, home=home)
+    except OSError as exc:
+        exc.step = at["step"]
+        raise
+
+
+def _publish(manifest, at, *, prune, dry_run, clock, home) -> dict:
+    """The work of publish(); `at` names the step under way, for the failure report.
 
     Guarantees, in this order: the whole source is scanned and every file's content identified before anything is
     written, so a scan that fails changes nothing (no copy, no removal, no new marker); a file appears in the
@@ -236,6 +248,7 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None)
     file is removed from the store only with prune, and only after a complete scan of both sides.
     """
     home = HOME if home is None else home
+    at["step"] = "scan the source"
     files, left_out = walk(manifest)
     dest = manifest["destination"]
     ledger, now_ns = read_ledger(home), int(clock() * 1e9)
@@ -249,6 +262,7 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None)
         except OSError as exc:
             raise Refused("a file could not be read; nothing was changed") from exc
         plan[rel] = (src, target, sha, stamp)
+    at["step"] = "list the store folder"
     try:
         extra, listed = store_listing(manifest, files), True
     except (Refused, OSError):
@@ -256,22 +270,27 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None)
             raise Refused("the store folder could not be listed, so nothing was removed or changed")
         # Not asked to remove anything: count from this workstation's own record instead, and say so.
         extra, listed = [dest / rel for rel in ledger if rel not in files], False
-    copied, fresh = 0, {}
+    copied, fresh, unread = 0, {}, []
     try:
         for rel, (src, target, sha, stamp) in plan.items():
-            if in_store(target, sha, stamp[0], ledger.get(rel)):
+            at["step"] = "compare with the store copy"
+            if in_store(target, sha, stamp[0], ledger.get(rel), unread):
                 there = target.stat()
                 fresh[rel] = {"sha": sha, "stamp": stamp, "at": now_ns, "stored": [there.st_size, there.st_mtime_ns]}
                 continue
             copied += 1
             if dry_run:
                 continue
+            at["step"] = "make a folder in the store"
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name("." + target.name + ".publishing")
             try:
+                at["step"] = "write a new copy beside the store copy"
                 shutil.copy2(src, tmp)
+                at["step"] = "read the new copy back"
                 if content_id(tmp) != sha:                 # the owner saved again while it was being copied
                     raise Refused("a file changed while it was being copied; the next run takes it")
+                at["step"] = "replace the store copy with the new copy"
                 os.replace(tmp, target)
             except (OSError, Refused):
                 # Leave nothing half-made in the store folder: the copy beside the target is ours to remove.
@@ -292,6 +311,7 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None)
                 pass
     removed = 0
     if prune and not dry_run:
+        at["step"] = "remove a store file the source no longer has"
         for full in extra:
             full.unlink()
             removed += 1
@@ -304,11 +324,13 @@ def publish(manifest, *, prune=False, dry_run=False, clock=time.time, home=None)
     marker = {"published": clock(), "files": len(files), "digest": hashlib.sha256(listing.encode()).hexdigest()}
     if not dry_run:
         tmp = dest / ("." + MARKER + ".publishing")
+        at["step"] = "write the new marker beside the old one"
         tmp.write_text(json.dumps(marker) + "\n")
+        at["step"] = "replace the marker"
         os.replace(tmp, dest / MARKER)
     return {"files": len(files), "copied": copied, "left_out": left_out,
             "no_longer_in_source": len(extra) - removed, "removed": removed, "dry_run": dry_run,
-            "store_listed": listed}
+            "store_listed": listed, "store_copies_unreadable": len(unread)}
 
 
 def main(argv=None) -> int:
@@ -329,7 +351,9 @@ def main(argv=None) -> int:
     except OSError as exc:
         # The error's name and code only: a path could carry a private file name into a status file or a log.
         code = errno.errorcode.get(exc.errno, str(exc.errno)) if exc.errno else "no code"
-        record = {"ok": False, "reason": "copy failed: %s (%s)" % (type(exc).__name__, code)}
+        # The step is one of the fixed phrases in publish(), so it names the operation and still no path.
+        record = {"ok": False, "reason": "copy failed at step '%s': %s (%s)"
+                                         % (getattr(exc, "step", "start"), type(exc).__name__, code)}
     record.update(job="working-files-publish", started=started, finished=time.time())
     if not args.dry_run:
         try:
