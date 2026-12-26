@@ -75,16 +75,20 @@ class Ledger:
 
     def __init__(self):
         self.seen, self.finished, self.busy, self.paused = {}, [], False, False
+        self.states = {}                                       # how a recorded delivery ended, when it was not answered
 
     def admit(self, *, principal, conversation_id, note_request_id, turn_request_id, kind, attachment_ids, topic_refs):
         if note_request_id in self.seen:
-            return Admission("done", entry={"id": 1, "state": "answered", "outcome": {}})
+            return Admission("done", entry={"id": 1, "state": self.states.get(note_request_id, "answered"), "outcome": {}})
         if self.busy:
             return Admission("busy", entry={"id": 9})
         if self.paused:
             return Admission("paused", barrier={"ledger_id": 8, "reason": "unknown"})
         self.seen[note_request_id] = kind
         return Admission("claimed", entry={"id": 1, "queued_at": None}, claim=Claim(1, "token", 1))
+
+    def recorded(self, principal, note_request_id):
+        return {"id": 1, "conversation_id": "c-through-cos-0001", "state": "claimed"} if note_request_id in self.seen else None
 
     @contextmanager
     def held(self, claim):
@@ -125,6 +129,7 @@ class Rig:
         self.tool = CosMcSend(bindings=self.bindings, history=self.history, url=url, key_file=str(key_file), env="test", post=self._post)
         for name, value in (("minimoi_portal.guild_ui.conversations.conversations_of", lambda _s: self.conversations),
                             ("minimoi_portal.guild_ui.floor_state.mc_view", lambda *_a, **_k: {"turns": True}),
+                            ("minimoi_portal.guild_ui.api._MC_INFLIGHT", set()),         # MC is free at the start of every test
                             ("minimoi_portal.guild_ui.api.run_mc_turn", self._run)):
             monkeypatch.setattr(name, value)
 
@@ -1338,3 +1343,188 @@ def test_reading_a_long_message_stays_quick():
         start = time.monotonic()
         parse(text), mc_send.leaning(text)
         assert time.monotonic() - start < 0.5, text[:20]
+
+
+# ── a hand-over while MC is still answering another one (issue 991) ──
+# The ledger here admits every turn, as the real one may for two chats: only the claim at the door can tell that MC is busy.
+SECOND = "Ask MC to look at the kiln"
+AGAIN = "Ask MC again"
+
+
+def _held(rig):
+    """MC's turns wait in ``rig.work`` instead of running, as in the portal, where a worker runs them."""
+    rig.work = []
+    rig.receiver.spawn = rig.work.append
+    return rig.work
+
+
+def _ids(rig):
+    return [json.loads(raw)["delivery_id"] for raw in rig.posts]
+
+
+def _other_chat(rig):
+    return rig.history.create("Another chat")["conversation_id"]
+
+
+@pytest.mark.parametrize("same_chat", [False, True])
+def test_two_hand_overs_at_once_are_one_answer_and_one_plain_refusal_and_the_second_goes_later(rig, same_chat):
+    work, chat = _held(rig), rig.cid if same_chat else _other_chat(rig)
+    assert rig.send(ASK_CLAUDE, tid="2")["body"]["state"] == "sent"
+    b = rig.bound(SECOND, tid="3", conversation=chat)
+    out = rig.tool.serve(b, "send", {})
+    assert out["status"] == 409 and out["body"]["error"] == "busy" and out["body"]["message"].startswith("Not sent.")
+    assert "not waiting in line" in out["body"]["message"] and AGAIN in out["body"]["message"]
+    assert [n["text"] for n in rig.floor.notes.values()] == [ASK_CLAUDE] and len(work) == 1           # nothing of the second is kept
+    assert rig.tool.serve(b, "send", {})["body"] == out["body"] and len(rig.posts) == 2             # asked again in the same turn: not posted
+    work.pop()()
+    assert [r[1]["outcome"] for r in rig.replies] == ["answered"] and rig.ledger.finished == ["answered"]     # nothing says not_sent later
+    # MC is free. He asks again, and the same delivery goes, once, with the words of the refused message.
+    retry = rig.bound(AGAIN, tid="4", conversation=chat)
+    told = rig.tool.serve(retry, "send", {})["body"]
+    assert told["state"] == "sent" and "earlier message MC had not taken" in told["message"]
+    assert rig.tool.serve(retry, "send", {})["body"]["replayed"] is True and len(rig.posts) == 3
+    first, refused, again = [json.loads(raw) for raw in rig.posts]
+    assert again == refused and again["words"] == SECOND and again["delivery_id"] != first["delivery_id"]
+    work.pop()()
+    assert not work and [r[1]["delivery_id"] for r in rig.replies] == [first["delivery_id"], again["delivery_id"]]
+    assert rig.tool.reply(rig.replies[-1][1])[0] == 200                       # and its answer is taken for that delivery, in that chat
+    assert rig.history.turns(chat)["notes"][-1]["text"].endswith("On it.")
+    assert rig.ledger.finished == ["answered", "answered"]
+
+
+def test_a_second_try_that_finds_mc_busy_too_is_refused_and_a_third_still_sends_the_first_message(rig):
+    work = _held(rig)
+    rig.send(ASK_CLAUDE, tid="2")
+    rig.send(SECOND, tid="3")
+    assert rig.send(AGAIN, tid="4")["body"]["error"] == "busy"
+    work.pop()()
+    assert rig.send("yes, please ask Master Craftsman again now.", tid="5")["body"]["state"] == "sent"
+    ids = _ids(rig)
+    assert len(ids) == 4 and ids[1] == ids[2] == ids[3] != ids[0]
+    assert json.loads(rig.posts[-1])["words"] == SECOND
+    assert rig.bindings.delivery(ids[1])["state"] == "sent"
+
+
+def test_a_message_sent_again_carries_the_exchange_it_leaned_on(rig):
+    rig.turn(POST, tid="1", reply=VIEW)
+    rig.ledger.busy = True
+    assert rig.send(DO_IT, tid="2")["body"]["error"] == "busy"
+    rig.ledger.busy = False
+    assert rig.send(AGAIN, tid="3")["body"]["state"] == "sent"
+    refused, sent = [json.loads(raw) for raw in rig.posts]
+    assert sent == refused and [i["text"] for i in sent["attachments"]] == [POST, VIEW]
+
+
+def test_ask_again_after_a_pause_sends_the_refused_message(rig):
+    rig.ledger.paused = True
+    assert AGAIN in rig.send(SECOND, tid="2")["body"]["message"]
+    rig.ledger.paused = False
+    assert rig.send(AGAIN, tid="3")["body"]["state"] == "sent" and len(set(_ids(rig))) == 1
+
+
+@pytest.mark.parametrize("outcome", ["sent", "unknown", "mc_unreachable"])
+def test_only_a_refusal_for_a_busy_mc_is_ever_posted_again(rig, outcome):
+    """Whatever may have reached MC is never posted under that id again: "Ask MC again" is then a new message of his."""
+    if outcome == "unknown":
+        rig.tool.post = mock.Mock(side_effect=requests.ReadTimeout("late"))
+    elif outcome == "mc_unreachable":
+        rig.tool.post = mock.Mock(side_effect=requests.ConnectTimeout("no route"))
+    rig.send(SECOND, tid="2")
+    rig.tool.post, before = rig._post, _ids(rig)
+    old = rig.bindings.last_delivery(rig.cid)["delivery_id"]
+    rig.send(AGAIN, tid="3")
+    assert old not in _ids(rig)[len(before):] and json.loads(rig.posts[-1])["words"] == AGAIN
+
+
+@pytest.mark.parametrize("text", ["Ask MC again about the kiln", "Don't ask MC again", "Send it again", "Tell Codex again"])
+def test_other_words_are_not_the_refused_message_again(rig, text):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    rig.send(text, tid="3")
+    assert all(json.loads(raw)["words"] == text for raw in rig.posts[1:])
+
+
+def test_two_tries_of_the_same_message_at_once_post_it_once(rig):
+    rig.ledger.busy = True
+    rig.send(SECOND, tid="2")
+    rig.ledger.busy = False
+    one, two = rig.bound(AGAIN, tid="3"), rig.bound(AGAIN, tid="4")
+    inner, seen = rig._post, []
+
+    def during(url, **kw):                                      # the second try comes while the first is on its way
+        rig.tool.post = inner
+        seen.append(rig.tool.serve(two, "send", {})["body"]["state"])
+        return inner(url, **kw)
+    first = rig.bindings.last_delivery(rig.cid)
+    rig.tool.post = during
+    assert rig.tool.serve(one, "send", {})["body"]["state"] == "sent"
+    # The second found no refused message to send again; what it did send is his own new message, and MC was free for it.
+    assert _ids(rig).count(first["delivery_id"]) == 2 and len(seen) == 1             # refused once, sent once
+    assert rig.bindings.reopen_delivery(first["delivery_id"], first["receipt"]) is False
+
+
+def test_telegram_is_told_to_write_the_whole_message_again(rig):
+    rig.ledger.busy = True
+    told = rig.send(SECOND, origin="service:telegram", tid="2")["body"]
+    assert told["error"] == "busy" and "the whole of it" in told["message"] and AGAIN not in told["message"]
+    rig.ledger.busy = False
+    assert rig.send(AGAIN, origin="service:telegram", tid="3")["body"]["message"] == mc_send.AGAIN_TELEGRAM and len(rig.posts) == 1
+
+
+def _raw(did, words="hello"):
+    return json.dumps({"schema": "minimoi.cos.to_mc/3", "delivery_id": did, "words": words, "attachments": [], "origin": "owner",
+                       "source": did}).encode()
+
+
+def test_of_two_deliveries_in_the_same_moment_exactly_one_is_accepted(rig):
+    import threading
+    work, gate, answers = _held(rig), threading.Barrier(2), []
+
+    def go(raw, header):
+        with rig.client.application.test_client() as client:
+            gate.wait()
+            answers.append(client.post(TARGET_PATH, data=raw, headers={HEADER: header}).get_json())
+    for n in range(8):
+        raws = [_raw(f"{2 * n + side:040x}") for side in (0, 1)]
+        threads = [threading.Thread(target=go, args=(raw, _sign(raw))) for raw in raws]
+        [t.start() for t in threads], [t.join() for t in threads]
+        assert sorted(a["state"] for a in answers) == ["accepted", "refused"] and len(work) == 1
+        assert next(a["code"] for a in answers if a["state"] == "refused") == "busy"
+        work.pop()()
+        answers.clear()
+
+
+def test_the_door_knows_the_same_delivery_from_a_busy_mc(rig):
+    work, raw = _held(rig), _raw("a" * 40)
+    ask = lambda body: rig.client.post(TARGET_PATH, data=body, headers={HEADER: _sign(body)})
+    assert ask(raw).status_code == 202
+    same = ask(raw).get_json()                                  # it is running: accepted already, never "busy"
+    assert same["state"] == "accepted" and same["replayed"] is True and len(work) == 1
+    assert ask(_raw("b" * 40)).get_json()["code"] == "busy"
+    rig.ledger.recorded = mock.Mock(side_effect=OSError("down"))
+    assert mc_send._classify(SimpleNamespace(status_code=503, json=ask(raw).get_json))[0] == "unknown"
+    work.pop()()
+    # One that is on record as never read by MC is not called accepted.
+    rig.ledger.states["cos-" + "a" * 40] = "not_sent"
+    assert ask(raw).get_json()["code"] == "not_delivered" and not work
+
+
+@pytest.mark.parametrize("fault", ["note", "worker", "turn", "ledger"])
+def test_mc_is_free_again_after_any_failure(rig, fault):
+    keep, spawn, run = rig.floor.add_note, rig.receiver.spawn, rig.run
+
+    def broken(*_a, **_k):
+        raise RuntimeError("broken")
+    if fault == "note":
+        rig.floor.add_note = broken
+    elif fault == "worker":
+        rig.receiver.spawn = broken
+    elif fault == "turn":
+        rig.run = broken
+    else:
+        rig.ledger.busy = True
+    first = rig.send(ASK_CLAUDE, tid="2")["body"]
+    assert (first.get("state") == "sent") == (fault == "turn")
+    rig.floor.add_note, rig.receiver.spawn, rig.run, rig.ledger.busy = keep, spawn, run, False
+    assert rig.send(SECOND, tid="3")["body"]["state"] == "sent" and rig.replies[-1][1]["outcome"] == "answered"

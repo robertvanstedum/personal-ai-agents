@@ -3055,7 +3055,7 @@ def conversation_retry_release(cid):
 
 def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_id,
                 request_id: str | None = None, capture: bool = True, attachment_ids=None, host_channel=None,
-                ledger_turn=None, voice_only: bool = False, delivered_data=None) -> tuple[dict, int]:
+                ledger_turn=None, voice_only: bool = False, delivered_data=None, slot_held: bool = False) -> tuple[dict, int]:
     """One Master Craftsman turn for a kept owner note, after the route's
     guards (write guard, turn gate, the note is this owner's): one reply per
     note, MC's state must allow turns, one turn in flight per owner, the note
@@ -3065,6 +3065,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
     operator probes); ``history_saved`` in the answer says whether it was
     written (absent when nothing was meant to be). A capture failure never
     changes the answer, the status or the kept notes.
+    ``slot_held``: the caller already holds this owner's in-flight slot (``_mc_acquire``) and releases it itself; so a
+    caller that has to say "accepted" before the turn runs cannot find MC busy afterwards (cos_delivery.py).
     Used by the /mc/turns route and by the operator-only cost probe
     (mc/cost_probe.py), which reaches it only through docker exec."""
     import hashlib
@@ -3151,12 +3153,13 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         carried, route_refusal = _carried_history(services, conv, principal, route, note)
     if route_refusal is not None:
         return {"error": route_refusal.code, "message": route_refusal.message}, 409
-    if not _mc_acquire(principal):
+    if not slot_held and not _mc_acquire(principal):
         return {"error": "busy", "message": MC_WORDS["busy"], "mc_state": shown["state"]}, 409
     if request_id:
         earlier = DISPATCHED.claim(request_id, principal, turn_id)
         if earlier is not None:
-            _mc_release(principal)
+            if not slot_held:
+                _mc_release(principal)
             return DISPATCHED.refusal(earlier, principal), 409
     staged_copy = None
     try:
@@ -3311,7 +3314,8 @@ def run_mc_turn(services, *, conversations, floor, conv, principal, note, note_i
         _mc_log().info("mc turn %s end status=%s class=%s echo=%s response=%s", turn_id, result.status,
                        result.failure_class, trace.get("correlation_echo") == turn_id, bool(trace.get("response_id")))
     finally:
-        _mc_release(principal)
+        if not slot_held:
+            _mc_release(principal)
         if services.mc_health is not None:
             services.mc_health.invalidate()
     answer = {"turn_id": turn_id, "status": result.status, "backend_kind": result.backend_kind,

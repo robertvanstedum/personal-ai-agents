@@ -38,6 +38,12 @@ class FakeLedger:
             return Admission("paused", barrier=self.barrier or {"ledger_id": 41, "reason": "unknown"})
         return Admission(self.result, entry=self.earlier or {"id": 40, "state": "answered", "outcome": {"turn_id": "t0"}})
 
+    def recorded(self, principal, note_request_id):
+        for name, kw in self.events:
+            if name == "admit" and kw["principal"] == principal and kw["note_request_id"] == note_request_id:
+                return {"id": 1, "state": "claimed", **kw}
+        return None
+
     def held(self, claim, interval_s=30):
         ledger = self
 

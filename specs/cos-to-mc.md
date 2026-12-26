@@ -4,7 +4,7 @@ Serves:       issue 991, "Hand-over from Chief of Staff to Master Craftsman lose
 Purpose:      Master Craftsman receives what the owner meant when the owner speaks to him through Chief of Staff
 Departs:      Replaces one built rule, by issue 991: the delivery carried only the words after "MC"; it now carries the whole message
 Supersedes:   None (the hand-over had no spec; its rules stood in the code)
-Status:       draft, built, not yet run on staging   Author: Claude Code   Date: 26 December 2026
+Status:       draft, built; the part "While he is busy" not yet run on staging   Author: Claude Code   Date: 26 December 2026
 ```
 
 # From Chief of Staff to Master Craftsman
@@ -60,6 +60,26 @@ The reading of "leans on" is generous on purpose. A false match adds a labelled 
 
 **Unchanged.** Private conversations and meetings send nothing. A message Master Craftsman relayed cannot go back. One delivery for each message to Chief of Staff, recorded before it is sent; an unknown outcome is never sent again.
 
+### While he is busy
+
+*The fault* (issue 991, found on staging). Master Craftsman takes one hand-over at a time. A second one was accepted, Chief of Staff said it was sent, and only then his worker found him busy. It ended as not sent, reason `busy`, and nothing waited. The cause: a turn needs two claims, the turn record and his one in-flight slot. The record may admit two of the owner's turns in two chats; a turn on this path runs only when no other one does. Only the first claim was taken before "accepted" was said.
+
+*Now both are claimed at the door,* before anything is kept and before it answers. So each hand-over has one of two outcomes at the moment of sending:
+
+- **Accepted.** He has it, and no other turn can take his attention before it runs. The claims are given back when it ends, however it ends.
+- **Refused as busy.** Nothing of it is kept on his side. Chief of Staff is told that it did not go, is not waiting in line and will not be sent by itself, and she tells the owner. The same holds while the owner is in a turn with Master Craftsman himself.
+
+Of two that arrive in the same moment exactly one is accepted.
+
+*Sending it again.* Nothing retries by itself, and calling the tool again in the same reply returns the same refusal without sending. When the owner writes "Ask MC again" in that chat, the refused message goes, whole, with what was attached to it. It goes as the same delivery, under the same identifier:
+
+- Only a refusal that recorded nothing on his side and passes with time is sent again: he is busy, other messages wait first, or he is paused. What was sent, or may have arrived, never is.
+- His side knows a delivery by its identifier. If it already has it, it says so and starts nothing. So one message reaches him at most once, however often it is asked for.
+- It must be the newest hand-over of that chat, at most six messages back, and the words must say only that, with his name in them ("Ask MC again", "send it to Master Craftsman again, please"). Anything more is a new message.
+- If he is busy again, the next "Ask MC again" still means that first message.
+
+*Why not a queue.* The owner's own waiting messages have one, but his page works it off, and it holds identifiers only. A hand-over would need its attached messages and its platform block kept, a worker that sends it later, and rules for a chat that has moved on or been paused in between. A message could then go long after he asked. A refusal in the same reply is true at once, and he decides.
+
 ## 4. The delivery format
 
 `minimoi.cos.to_mc/3`: `delivery_id`, `words`, `attachments` (a list of up to three), `origin`, `source`. Each item keeps the five fields it had: author, label, text, whether it was cut, full length. A list was chosen over one combined text because each message keeps its own author, its own cut and its own note in the record. The door also takes `/1` and `/2` (one item), so an old delivery can be replayed.
@@ -71,11 +91,11 @@ The two sides are separate containers, so during a release they differ for a whi
 | new | old | The old door refuses `/3` before it keeps anything. She is told that nothing arrived and that he can send it again in a new message in a few minutes. Nothing is retried by itself. |
 | old | new | Works as it did before the change: the words after "MC" and at most one item. |
 
-Releasing `portal` before `cos-scheduler` avoids the refusals.
+Releasing `portal` before `cos-scheduler` avoids the refusals. The refusal at the door is `portal`'s: with an older `portal`, a second hand-over can still be accepted and lost.
 
 ## 5. Telegram
 
-A Telegram message has no conversation record here. His whole message goes, and speaking to Master Craftsman by name works in the tool. Nothing earlier can be attached: a message that leans on something goes with a receipt that says so, and "send this to MC" is still refused. The line in the turn that reminds Chief of Staff to send is given only in her web chat.
+A Telegram message has no conversation record here. His whole message goes, and speaking to Master Craftsman by name works in the tool. Nothing earlier can be attached: a message that leans on something goes with a receipt that says so, and "send this to MC" is still refused. For the same reason "Ask MC again" cannot find a refused message: he is asked to write the whole message again. The line in the turn that reminds Chief of Staff to send is given only in her web chat.
 
 ## 6. The other direction
 
@@ -83,7 +103,12 @@ Master Craftsman has no tool that sends the owner's words to Chief of Staff, so 
 
 ## 7. Not built, and not proved
 
-- Not run on staging or with a real model. Whether Master Craftsman now answers instead of asking which agent, and whether Chief of Staff calls the tool when he is addressed by name and reports the receipt faithfully, only staging can show.
+- No queue: a hand-over that finds him busy does not wait, and Chief of Staff is not told when he is free.
+- "Ask MC again" reaches the newest refused hand-over of the chat only. An older one has to be written again.
+- An accepted hand-over can still end without an answer, for example when its route is refused or his runtime fails. Then a note in Chief of Staff's chat says so. It is not sent again by itself.
+- The in-flight slot is one process's own. The turn record is shared, and it settles two turns in the same chat; with more than one `portal` process, two chats could again both be accepted. One process runs today's door (`minimoi_portal/guild_ui/cos_delivery.py`).
+- The hand-over itself was seen on staging on 26 December (issue 991, points 1 to 6). Not shown there: Telegram, a yes to Chief of Staff's offer, and the correction note left out of the relayed answer.
+- "While he is busy" is not run on staging or with a real model. Only that can show whether Chief of Staff says plainly that a message did not go, and whether she calls the tool on "Ask MC again".
 - Nothing on the host checks Chief of Staff's sentence about attachments against the receipt; she is told, not prevented.
 - `docker/cos-agent-a/COS_AGENTS.md`, "Sending to MC", still describes the older rule (one latest message; no mention of speaking by name). It is a persona source and changes with the persona.
 - The words that lean are read in English. Speaking to him by name also works with German and Portuguese "you".
@@ -91,4 +116,4 @@ Master Craftsman has no tool that sends the owner's words to Chief of Staff, so 
 
 ## 8. Checks
 
-`tests/cos/test_cos_send_to_mc.py` holds the sentences of issue 991, the declines, the receipts and the mixed versions. `tests/guild/shop_floor/test_cos_delivery_real_turn.py` runs a delivery through the real door and notes. `tests/mc_tools/test_agent_ask_tool.py` holds who may be asked.
+`tests/cos/test_cos_send_to_mc.py` holds the sentences of issue 991, the declines, the receipts and the mixed versions. `tests/guild/shop_floor/test_cos_delivery_real_turn.py` runs a delivery through the real door, notes and turn, and a second one while the first is being answered. Both files hold section 3's part on a busy Master Craftsman: two at once, the same one twice, and the retry when he is free. `tests/mc_tools/test_agent_ask_tool.py` holds who may be asked.

@@ -10,8 +10,10 @@ Spec: specs/cos-to-mc.md. The model supplies nothing but the wish to send: the t
   (``service:mc``, so no loops) are refused;
 - when they point at or lean on something earlier, the last exchange of that conversation goes with them, each message a
   separate quoted part with its true author, never his words (core/owner_referent.py);
-- one delivery per CoS turn, recorded before the POST: a retry reads the record and never posts again. An unknown outcome
-  stays unknown. CoS reports only what the receipt says, and the receipt names what was attached.
+- one delivery per CoS turn, recorded before the POST: calling again in that turn reads the record and never posts again. An
+  unknown outcome stays unknown. CoS reports only what the receipt says, and the receipt names what was attached;
+- a hand-over MC was too busy for is refused, and nothing waits in line. When Robert says "Ask MC again", the SAME delivery is
+  posted once more under its own id (``_again``), so it can reach MC only once. Nothing is retried without his words.
 
 Signing: the same assertion format as owner_assertion, in the other direction. cos-scheduler already holds the key it shares
 with the portal; audience ``mc-from-cos`` and subject ``service:cos`` keep this direction apart from the portal's own
@@ -62,7 +64,17 @@ NOT_ASKED_TELEGRAM = (NOT_ASKED + "If he does want it sent, say that it has not 
                       "that begins with: Tell MC")
 PAUSED = ("Not sent. Sending again will not help yet: MC is holding new messages because an earlier one failed or has an unknown "
           "outcome, and only Robert can lift that. Tell him: open Craft in the Guild, MC's own page, and press Continue above the "
-          "message box. Then he asks you again here in a new message.")
+          "message box. Then ")
+BUSY = ("Not sent. MC is busy with an earlier message, so he did not take this one. It is not waiting in line, and nothing will send it "
+        "by itself. Tell Robert plainly that it did not go. Do not call this tool again for it now: it gives this same answer. "
+        "When MC is free, ")
+# How he sends it again, by whether this refusal can be found again from his chat (_again).
+AGAIN_HERE = 'he writes here: "Ask MC again". That sends this same message, once, whole and unchanged.'
+AGAIN_ANEW = "he sends it again here in a new message, the whole of it."
+# MC's refusals that recorded nothing on his side and pass with time (guild_ui.cos_delivery._claim): the same delivery may be posted again.
+TRY_LATER = ("busy", "queue_pending", "paused")
+AGAIN_TELEGRAM = ("Nothing was sent: Telegram keeps no earlier messages on record here, so I can't tell what to send again. "
+                  "Ask Robert to write the whole message again.")
 TOO_LONG = (f"Nothing was sent: Robert's message is over {WORDS_MAX:,} characters, and his words are never cut. Ask him to shorten "
             "it or attach it in MC.")
 OLDER_MC = ("Not sent. MC's side did not accept the delivery, so MC received nothing. This happens while a new version is being put "
@@ -113,6 +125,12 @@ _YES_NO = re.compile(r"(?:is|are|was|were|does|did|has)\b[^.!;\n]*\?", re.I)
 # "No, MC, never mind" declines; "MC, don't deploy yet" is said to MC and goes.
 _CALLED_OFF = re.compile(r"\W*(?:never\s*mind|forget\s+(?:it|that|about)|cancel|stop|nothing|no\b|not\s+(?:now|needed|necessary)"
                          r"|(?:don['\u2019]?t|do\s+not)(?:\s*(?:[.!,]|\Z)|\s+(?:send|forward|pass|bother|worry)\b))", re.I)
+
+
+# The whole message says to send again and names MC. Any other word makes it a new message with something to say.
+_AGAIN = re.compile(r"(?:(?:ok|okay|yes|please|now|and|so)\b[\s,]*)*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+                    r"(?:(?:ask|tell|try)\s+" + _MC + r"\s+again|(?:send|give|pass)\s+(?:it|this|that)\s+(?:to\s+" + _MC
+                    + r"\s+again|again\s+to\s+" + _MC + r"))(?:[\s,]+(?:now|please))*[\s.!?]*", re.I)
 
 
 def enabled(environ=None) -> bool:
@@ -293,6 +311,9 @@ class CosMcSend:
         if row.get("state") == "refused":
             if isinstance(receipt, dict) and receipt.get("code") == "paused":
                 return "MC is holding new requests. Check the hold in Craft before retrying."
+            if isinstance(receipt, dict) and receipt.get("code") in TRY_LATER:
+                return ("MC is busy with an earlier message, so this request was not sent, and it is not waiting in line. "
+                        "When MC is free, write: Ask MC again.")
             return "This request was not accepted for delivery to MC. Check the work record before retrying."
         return unknown
 
@@ -312,24 +333,57 @@ class CosMcSend:
         source, conversation, refusal = self._words(binding)
         if refusal:
             return refusal
+        again = self._again(source, conversation)
+        if again:
+            row, turn = again
+            words, items, missing, refusal = self._chosen(binding, turn["user_text"], dict(conversation, turn=turn))
+            if refusal:
+                return refusal
+            return self._deliver(binding, did, words, items, missing, conversation, first=row)
+        if conversation is None and _AGAIN.fullmatch(source.strip()):
+            return _refuse(409, "no_referent", AGAIN_TELEGRAM)
+        words, items, missing, refusal = self._chosen(binding, source, conversation)
+        return refusal or self._deliver(binding, did, words, items, missing, conversation)
+
+    def _again(self, source, conversation):
+        """(the refused delivery, his turn it came from) when his whole message says to ask MC again and the newest hand-over of
+        this chat is one MC refused for a passing reason, not more than LOOK_BACK turns ago. None: his message is a new one."""
+        if conversation is None or not _AGAIN.fullmatch(source.strip()):
+            return None
+        last = self.bindings.last_delivery(conversation["conversation_id"])
+        receipt = (last or {}).get("receipt") or {}
+        if not last or last["state"] != "refused" or receipt.get("code") not in TRY_LATER or not receipt.get("turn"):
+            return None
+        row = self.bindings.delivery(receipt["delivery"])      # an earlier "again" that was refused too names the first one
+        try:
+            page = self.history.turns(conversation["conversation_id"], before_seq=conversation["turn"]["seq"], limit=LOOK_BACK)
+        except OSError:
+            return None
+        turn = next((t for t in page["items"] if t["turn_id"] == receipt["turn"]), None)
+        return (row, turn) if row and turn else None
+
+    def _chosen(self, binding, source, conversation):
+        """(words, items, what is missing and why, refusal) for one of his messages. The same message gives the same choice, so
+        a delivery posted once more carries what the refused one did."""
         asked = None if _MC_CHOICE.fullmatch(source.strip()) else parse(source)
         if asked is None:
             accepted = self._accepted_offer(binding, source, conversation)
             if accepted is None:
                 if re.search(r"\bask +(?:codex|claude +code)\b", _masked(source), re.I):
-                    return _refuse(403, "not_asked", NOT_ASKED + "Explain once that the route is through MC. "
-                                   "If Robert wants to send, ask for one complete message beginning "
-                                   "'Ask MC to ask Codex: ' or 'Ask MC to ask Claude Code: ' followed by his question. "
-                                   "A bare yes does not choose a recipient.")
-                return _refuse(403, "not_asked", NOT_ASKED_CHAT if binding.origin == "owner" else NOT_ASKED_TELEGRAM)
+                    return None, [], None, _refuse(
+                        403, "not_asked", NOT_ASKED + "Explain once that the route is through MC. "
+                        "If Robert wants to send, ask for one complete message beginning "
+                        "'Ask MC to ask Codex: ' or 'Ask MC to ask Claude Code: ' followed by his question. "
+                        "A bare yes does not choose a recipient.")
+                return None, [], None, _refuse(403, "not_asked", NOT_ASKED_CHAT if binding.origin == "owner" else NOT_ASKED_TELEGRAM)
             words, items, missing = accepted
         else:
             words, (items, missing, refusal) = source, self._earlier(conversation, source, asked)
             if refusal:
-                return refusal
+                return None, [], None, refusal
         if len(words) > WORDS_MAX:
-            return _refuse(422, "words_too_long", TOO_LONG)
-        return self._deliver(binding, did, words, items, missing, conversation)
+            return None, [], None, _refuse(422, "words_too_long", TOO_LONG)
+        return words, items, missing, None
 
     def _words(self, binding):
         if binding.origin == "service:telegram":
@@ -460,11 +514,15 @@ class CosMcSend:
             missing.append("a later note in this chat did not go")
         return items, "; ".join(missing) or None, None
 
-    def _deliver(self, binding, did, words, items, missing, conversation):
+    def _deliver(self, binding, did, words, items, missing, conversation, first=None):
+        """Post it once and record what MC said. ``first``: the refused delivery this turn sends again. It goes under that id, so
+        MC's side recognises it, and both records get the outcome."""
+        sent_as = first["delivery_id"] if first else did
+        dids = [did, sent_as] if first else [did]
         key = PA.load_key(self.key_file)
         if key is None or not self.env:
             return _refuse(503, "signing_unavailable", "Nothing was sent: the link to MC is not set up here.")
-        record = {"schema": SCHEMA, "delivery_id": did, "words": words, "attachments": items, "origin": binding.origin, "source": None}
+        record = {"schema": SCHEMA, "delivery_id": sent_as, "words": words, "attachments": items, "origin": binding.origin, "source": None}
         # Bind the signed envelope to the authenticated chat, never to model text.
         if binding.origin == "owner":
             if not conversation or not conversation.get("conversation_id"):
@@ -475,26 +533,35 @@ class CosMcSend:
         cid = conversation["conversation_id"] if conversation else None
         if not self.bindings.claim_delivery(did, binding.turn_id, cid):
             return _from_record(self.bindings.delivery(did), replayed=True)
+        if first and not self.bindings.reopen_delivery(sent_as, first["receipt"]):       # another turn is sending it, or has
+            now = self.bindings.delivery(sent_as)
+            state = "unknown" if now["state"] == "sending" else now["state"]
+            return self._close([did], state, now["receipt"] or {"code": "outcome_unknown"})
         try:
             header = PA.sign(key, audience=AUDIENCE, subject=SUBJECT, method="POST", target=TARGET_PATH, body=raw, env=self.env)
             response = self.post(self.url, data=raw, timeout=TIMEOUT_S, allow_redirects=False,
                                  headers={"Content-Type": "application/json", HEADER: header})
         except (requests.ConnectTimeout, requests.ConnectionError) as exc:
             state = "refused" if _never_connected(exc) else "unknown"
-            return self._close(did, state, {"code": "mc_unreachable" if state == "refused" else "outcome_unknown"})
+            return self._close(dids, state, {"code": "mc_unreachable" if state == "refused" else "outcome_unknown"})
         except Exception:
             _log.warning("cos to mc: outcome unknown")
-            return self._close(did, "unknown", {"code": "outcome_unknown"})
+            return self._close(dids, "unknown", {"code": "outcome_unknown"})
         state, receipt = _classify(response)
         if state == "sent":                                    # what CoS may say went: only what MC's receipt counts
             confirmed = receipt.pop("attached", None) == len(items)
             receipt["attached"] = [{k: item[k] for k in ("author", "label", "cut")} for item in items] if confirmed else None
             receipt["not_attached"] = missing
-        return self._close(did, state, receipt)
+            if first:
+                receipt["again"] = True
+        elif state == "refused" and receipt["code"] in TRY_LATER and conversation:       # what _again needs to find it
+            receipt.update(delivery=sent_as, turn=first["receipt"]["turn"] if first else conversation["turn"]["turn_id"])
+        return self._close(dids, state, receipt)
 
-    def _close(self, did, state, receipt):
+    def _close(self, dids, state, receipt):
         try:
-            self.bindings.finish_delivery(did, state, receipt)
+            for did in dids:
+                self.bindings.finish_delivery(did, state, receipt)
         except Exception:
             _log.exception("cos to mc: receipt not recorded")
             return _from_record({"state": "unknown", "receipt": {"code": "outcome_unknown"}}, replayed=False)
@@ -671,10 +738,13 @@ def _from_record(row, *, replayed):
     state, receipt = row["state"], row.get("receipt") or {}
     if state == "sent":
         return {"status": 200, "body": {"schema": SCHEMA, "state": "sent", **receipt, "replayed": replayed,
-                                        "message": "Sent to MC, with a receipt: Robert's own message, whole and unchanged. "
+                                        "message": "Sent to MC, with a receipt: "
+                                                   + ("the earlier message MC had not taken, " if receipt.get("again") else "Robert's own message, ")
+                                                   + "whole and unchanged. "
                                                    + _attached_words(receipt) + " " + WHERE}}
-    if state == "refused" and receipt.get("code") == "paused":
-        return _refuse(409, "paused", PAUSED)
+    if state == "refused" and receipt.get("code") in TRY_LATER:
+        return _refuse(409, receipt["code"], (PAUSED if receipt["code"] == "paused" else BUSY)
+                       + (AGAIN_HERE if receipt.get("turn") else AGAIN_ANEW))
     if state == "refused" and receipt.get("code") == "delivery_invalid":
         return _refuse(409, "delivery_invalid", OLDER_MC)
     if state == "refused":
