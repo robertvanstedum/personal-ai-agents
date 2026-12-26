@@ -155,3 +155,34 @@ Then unset `MINIMOI_WORKING_VIEW` in the two tool services and recreate them. Th
 before this change; the filed view is untouched. To end all server access, withdraw the app's consent in the store's
 console. The copy on the host and the copies in the store are copies: delete them or keep them on the owner's word.
 No original is touched and there is nothing to migrate back.
+
+## The upload route for the workstation's publisher (built, not switched on)
+
+Why it exists: on the owner's workstation the scheduled publish job cannot replace, read or list files in the
+store's desktop folder (`copy failed at step 'replace the store copy with the new copy': PermissionError (EPERM)`),
+while the same script in a terminal can. With the upload route the publisher sends files to the store over the
+store's API and does not touch that folder, so no macOS permission is involved.
+
+What it needs, each the owner's step:
+1. A consent on the workstation that may write, in its own file, separate from the host's read-only consent:
+   ```
+   MINIMOI_DROPBOX_OAUTH_STORE="$HOME/minimoi-runtime/secrets/working-files-publish-oauth.json" PYTHONPATH=. venv/bin/python scripts/dropbox_oauth_authorize.py
+   ```
+   The store's app is limited to its own app folder, so this consent can write there and nowhere else in the
+   owner's store. The host keeps its read-only consent.
+2. The app key in a file only the owner can read (`chmod 600`), for example
+   `~/minimoi-runtime/secrets/working-files-app-key`. The system Python that runs the job cannot read the Keychain
+   entry the other scripts use.
+3. In `~/minimoi-runtime/working-files/manifest.json`, replace `destination` with
+   `"upload": {"consent": "<file from 1>", "app_key_file": "<file from 2>", "path": "/MiniMoi/planning-studio"}`.
+   A manifest with both is refused.
+4. Dry run from a terminal, then the installed job as before:
+   `/usr/bin/python3 ~/minimoi-runtime/working-files/working_files_publish.py --dry-run`
+
+How it decides: the whole source is scanned and every file's content identified first, then the store is listed; if
+either fails, nothing is changed. A file is uploaded only when the store's own content hash differs from the
+source's, so quick same-size edits are seen and no record on the workstation is needed. Removal only with
+`--prune`. The marker is uploaded last. A failure reads `upload failed at step '<step>': HTTP <code> <reason>`, no
+path. One file per call, at most 25 MB (the publisher's existing limit).
+
+To go back: put `destination` back in the manifest and remove `upload`.
